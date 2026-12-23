@@ -1,6 +1,6 @@
 //! Obstacle-aware orthogonal wire router.
 //!
-//! Replaces the per-edge `route_orthogonal` Z/L heuristic for cases
+//! Replaces the per-edge `lunco_canvas::route_orthogonal` Z/L heuristic for cases
 //! where a straight L is wrong because an icon body sits between the
 //! ports. Runs A* on a sparse Manhattan grid:
 //!

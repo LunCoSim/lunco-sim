@@ -51,7 +51,7 @@ use bevy::prelude::*;
 use bevy::render::gpu_readback::{Readback, ReadbackComplete};
 use bevy::render::render_resource::{Extent3d, TextureDimension};
 use bevy::render::renderer::RenderDevice;
-use bevy::render::view::screenshot::{Capturing, Screenshot, ScreenshotCaptured};
+use bevy::render::view::screenshot::{Captured, Capturing, Screenshot, ScreenshotCaptured};
 use lunco_api::executor::ApiResponseEvent;
 use lunco_api_core::ApiResponse;
 use lunco_command_contracts::{Ack, OpId, Reject};
@@ -109,7 +109,15 @@ fn on_measure_screenshot(
     capture_target: Option<Res<OfflineCaptureTarget>>,
     recording: Res<OfflineRecordingState>,
     pending_recording: Option<Res<PendingShotStart>>,
-    pending_captures: Query<(), Or<(With<PendingCapture>, With<PendingTextureReadback>)>>,
+    // A delivered capture stays in the World until the next frame clears it.
+    // Its result is out, so it no longer counts as pending.
+    pending_captures: Query<
+        (),
+        (
+            Or<(With<PendingCapture>, With<PendingTextureReadback>)>,
+            Without<Captured>,
+        ),
+    >,
     mut commands: Commands,
 ) -> Result<Ack, Reject> {
     let cmd = trigger.event();
@@ -624,6 +632,9 @@ fn forward_texture_readback(
                     request.save_path.as_deref().unwrap_or(""),
                     Some(message.clone()),
                 );
+            }
+            if let Some(measure) = request.measure.take() {
+                publish_measure(&mut commands, &measure, Err(message.clone()));
             }
             if let Some(correlation_id) = request
                 .completion_correlation_id
@@ -2744,6 +2755,45 @@ mod recording_readiness_tests {
                 .0
                 .contains("source disappeared")
         );
+    }
+
+    #[test]
+    fn a_measurement_whose_readback_fails_reports_the_failure() {
+        #[derive(Resource, Default)]
+        struct Reported(Vec<String>);
+        let mut world = World::new();
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<OfflineRecordingState>();
+        world.init_resource::<Reported>();
+        world.add_observer(
+            |event: On<lunco_telemetry_core::TelemetryEvent>, mut reported: ResMut<Reported>| {
+                reported.0.push(event.name.clone());
+            },
+        );
+        world.add_observer(forward_texture_readback);
+        let request = world
+            .spawn((
+                Readback::texture(Handle::default()),
+                PendingCapture {
+                    correlation_id: None,
+                    completion_correlation_id: None,
+                    save_path: None,
+                    region: None,
+                    evidence: None,
+                    measure: Some(MeasureRequest {
+                        request: "shown".into(),
+                        threshold: 0.5,
+                    }),
+                },
+            ))
+            .id();
+        world.trigger(ReadbackComplete {
+            entity: request,
+            data: Vec::new(),
+        });
+        world.flush();
+        assert_eq!(world.resource::<Reported>().0, ["viewport.image.failed"]);
+        assert!(world.get_entity(request).is_err());
     }
 
     #[test]

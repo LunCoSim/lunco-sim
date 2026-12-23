@@ -62,8 +62,9 @@ def Xform "GroundStation" (
     # `fadeEnd` is the interesting number. A 70 m dish on a true-scale Earth
     # (6371 km radius) is ~1/91,000 of the body — sub-pixel from any camera that
     # can see the whole globe, so the LABEL is the only thing that marks the site
-    # at that range. 50,000 km covers every sane globe-view camera distance
-    # (Earth auto-focus sits near 3× radius ≈ 19,000 km) while staying well under
+    # at that range. A label keeps full strength over half its range, and a camera
+    # with a 50 mm lens that shows the whole globe stands some 45,000 km from the
+    # site, so 150,000 km keeps the name readable there. It stays well under
     # the 384,400 km lunar distance, so six Earth stations do NOT stack their
     # labels onto the Earth disc in the lunar sky, where they would be unreadable
     # clutter rather than information. Raise it per instance if a scene wants
@@ -71,7 +72,7 @@ def Xform "GroundStation" (
     custom bool lunco:billboard = true
     custom string lunco:billboard:text = "{label}\n{lat:.4}, {lon:.4}"
     custom float lunco:billboard:offsetY = 45.0
-    custom float lunco:billboard:fadeEnd = 50000000.0
+    custom float lunco:billboard:fadeEnd = 150000000.0
     # A name on the far side of the Earth would read as one on the near side.
     custom bool lunco:billboard:occlude = true
 

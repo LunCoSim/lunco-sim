@@ -566,10 +566,10 @@ pub fn run_asset_app(app: &mut App) -> AppExit {
     exit
 }
 
-/// Register the generic text asset type after Bevy's [`AssetPlugin`] has been
-/// installed by the composition root.
+/// Register the text and time-series asset types after Bevy's [`AssetPlugin`]
+/// has been installed by the composition root.
 pub fn register_lunco_asset_types(app: &mut App) {
-    app.add_plugins(crate::TextAssetPlugin);
+    app.add_plugins((crate::TextAssetPlugin, crate::TimeSeriesAssetPlugin));
 }
 
 #[cfg(test)]

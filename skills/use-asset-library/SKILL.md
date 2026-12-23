@@ -440,7 +440,7 @@ in their own layers. A tutorial only projects metadata from that stage.
 
 Interpret a language reference once, then return a typed asset location. Use
 `lunco-assets-core::registered_read` for bounded source/directory bytes and the
-optional `lunco-assets-runtime::ui_loader::AssetBytesLoader` for egui. Do not add
+`lunco-ui::egui_images::AssetBytesLoader` for egui. Do not add
 per-language byte readers, cache searches, percent decoders or pending-load
 caches. Standard URI components decode at their boundary; literal internal
 asset addresses do not. Scheme case normalizes without changing name/path case.

@@ -26,6 +26,8 @@ pub(crate) struct RhaiReplPanel {
     input: String,
     /// Newest last: `(submitted code, response text)`.
     history: Vec<(String, String)>,
+    /// Submitted scripts that have not answered yet, oldest first.
+    running: Vec<String>,
     inbox: Inbox,
 }
 
@@ -34,6 +36,7 @@ impl Default for RhaiReplPanel {
         Self {
             input: String::new(),
             history: Vec::new(),
+            running: Vec::new(),
             inbox: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -57,6 +60,11 @@ impl Panel for RhaiReplPanel {
     fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
         // Drain any completed submissions into the visible history.
         if let Ok(mut pending) = self.inbox.lock() {
+            for (code, _) in pending.iter() {
+                if let Some(at) = self.running.iter().position(|running| running == code) {
+                    self.running.remove(at);
+                }
+            }
             self.history.append(&mut pending);
         }
 
@@ -77,7 +85,7 @@ impl Panel for RhaiReplPanel {
             .stick_to_bottom(true)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                if self.history.is_empty() {
+                if self.history.is_empty() && self.running.is_empty() {
                     ui.label(egui::RichText::new("No output yet. Try: pause()").weak());
                 }
                 for (code, out) in &self.history {
@@ -87,6 +95,15 @@ impl Panel for RhaiReplPanel {
                             .strong(),
                     );
                     ui.label(egui::RichText::new(out).monospace().weak());
+                    ui.add_space(4.0);
+                }
+                for code in &self.running {
+                    ui.label(
+                        egui::RichText::new(format!("› {code}"))
+                            .monospace()
+                            .strong(),
+                    );
+                    ui.label(egui::RichText::new("Running…").weak().italics());
                     ui.add_space(4.0);
                 }
             });
@@ -114,7 +131,10 @@ impl Panel for RhaiReplPanel {
         if (key_submit || btn_submit) && !self.input.trim().is_empty() {
             let code = std::mem::take(&mut self.input);
             match ctx.resource::<lunco_api_transport::ApiBridge>().cloned() {
-                Some(bridge) => spawn_rhai(bridge, code, self.inbox.clone()),
+                Some(bridge) => {
+                    self.running.push(code.clone());
+                    spawn_rhai(bridge, code, self.inbox.clone());
+                }
                 None => {
                     // Bridge not installed (a build without the API transport).
                     self.history

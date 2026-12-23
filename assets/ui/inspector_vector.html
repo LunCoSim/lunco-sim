@@ -1,0 +1,12 @@
+<template>
+  <property name="key">—</property>
+  <property name="label">—</property>
+  <property name="axes">—</property>
+  <property name="step">1</property>
+  <property name="unit">—</property>
+
+  <node tag:class="form-row inspector-row">
+    <text tag:class="inspector-label">{label}</text>
+    <vector tag:ui_form="sandbox_inspector" tag:ui_field="{key}" tag:row="{key}" tag:aria_label="{label}" tag:ui_action="inspector.edit" tag:ui_axes="{axes}" tag:ui_step="{step}" tag:ui_unit="{unit}" />
+  </node>
+</template>

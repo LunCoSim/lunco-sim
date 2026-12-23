@@ -1,0 +1,26 @@
+<template>
+  <property name="twin">No Twin is open</property>
+  <property name="fault">none</property>
+  <property name="fault_display">none</property>
+  <property name="interface_label">Use default interface</property>
+  <property name="interface_display">none</property>
+  <property name="close_twin_label">Close Twin</property>
+  <property name="close_twin_display">none</property>
+  <property name="exit_label">Exit</property>
+  <property name="unsaved">none</property>
+  <property name="unsaved_display">none</property>
+
+  <node id="system-menu-root" pickable="true false">
+    <node id="system-menu-dialog" pickable="true false">
+      <text id="system-menu-title">LunCoSim</text>
+      <text id="system-menu-twin">{twin}</text>
+      <text id="system-menu-fault">{fault}</text>
+      <button id="system-menu-resume" on_press="runtime_ui_authored_action" tag:action="system.close" tag:class="system-button"><text>Back to the interface</text></button>
+      <button id="system-menu-interface" on_press="runtime_ui_authored_action" tag:action="system.interface" tag:class="system-button"><text>{interface_label}</text></button>
+      <button id="system-menu-close-twin" on_press="runtime_ui_authored_action" tag:action="system.close_twin" tag:class="system-button"><text>{close_twin_label}</text></button>
+      <button id="system-menu-exit" on_press="runtime_ui_authored_action" tag:action="system.exit" tag:class="system-button"><text>{exit_label}</text></button>
+      <text id="system-menu-unsaved">{unsaved}</text>
+      <text id="system-menu-hint">F10 opens and closes this menu</text>
+    </node>
+  </node>
+</template>

@@ -1,51 +1,26 @@
-//! Journal panel — chronological edit log for the active document.
+//! Data of the Change history panel: the edits made to the active document.
 //!
-//! Bottom-dock tab next to Console / Diagnostics. Reads directly from
-//! the canonical Twin journal ([`lunco_doc_bevy::JournalResource`]) — no
-//! per-doc denormalised cache. The journal is the single source of
-//! truth for "what happened in this Twin".
-//!
-//! Entries shown:
-//! - **Op entries** (`EntryKind::Op`) — domain ops (Modelica
-//!   AddComponent / SetParameter / …). Tag + colour derived from the
-//!   summary's `kind` field.
-//! - **Lifecycle entries** (`EntryKind::Lifecycle`) — Opened / Saved /
-//!   Closed. Useful as session boundaries in the timeline.
-//! - **TextEdit entries** (`EntryKind::TextEdit`) — raw byte-range edits
-//!   (code-pane commits, future text-CRDT path).
-//! - **Snapshot entries** (`EntryKind::Snapshot`) — full source
-//!   snapshots (file imports, save points).
-//!
-//! Why no per-frame cache layer (the previous design):
-//! - Single-source-of-truth: panel and audit see identical data.
-//! - Lock-and-clone keeps render allocation-free on the steady state
-//!   (lock briefly, copy the slice, release; egui paints from the
-//!   local Vec).
-//! - Generation-based polling is unnecessary because the journal is
-//!   append-only and entry counts are the natural change signal.
+//! The panel is `assets/ui/journal.html`. [`publish_journal`] fills its
+//! `modelica_journal` namespace from the canonical Twin journal
+//! ([`JournalResource`]) while the panel is visible. The journal is append-only,
+//! so its length and the active document tell whether anything changed.
 
 use bevy::prelude::*;
-use bevy_egui::egui;
+use lunco_doc::DocumentId;
 use lunco_doc_bevy::JournalResource;
+use lunco_exposure_core::{EngineExposures, ExposureValue};
 use lunco_settings::SettingsSection;
 use lunco_twin_journal::{EntryKind, JournalEntry, LifecycleKind};
-use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
+use lunco_workbench_core::{PanelId, WorkbenchSnapshot};
 use serde::{Deserialize, Serialize};
 
-/// Panel id.
-pub const JOURNAL_PANEL_ID: PanelId = PanelId("modelica_journal");
+/// Panel id and exposure namespace.
+const JOURNAL: &str = "modelica_journal";
 
-/// Persisted preferences for the Journal panel.
-///
-/// Per AGENTS.md §3 (Tunability), bounded display sizes and other
-/// user-visible knobs go through `lunco-settings`. The previous
-/// hard-coded `MAX_VISIBLE_ROWS = 1000` constant lived here as a
-/// magic number; it's now `JournalPanelSettings::max_visible_rows`,
-/// reachable from the in-app settings UI.
+/// Persisted preferences of the panel.
 #[derive(Resource, Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 pub struct JournalPanelSettings {
-    /// Max rows rendered at once. Larger journals still scroll;
-    /// cap exists to keep render allocation-bounded on long sessions.
+    /// Most rows shown; the newest are kept.
     pub max_visible_rows: usize,
 }
 
@@ -61,221 +36,134 @@ impl SettingsSection for JournalPanelSettings {
     const KEY: &'static str = "modelica_journal_panel";
 }
 
-pub struct JournalPanel;
+fn journal_visible(workbench: Option<Res<WorkbenchSnapshot>>) -> bool {
+    workbench.is_some_and(|snapshot| snapshot.is_panel_visible(PanelId(JOURNAL)))
+}
 
-impl Panel for JournalPanel {
-    fn id(&self) -> PanelId {
-        JOURNAL_PANEL_ID
+fn publish_journal(
+    mut exposures: ResMut<EngineExposures>,
+    workspace: Res<lunco_workspace::WorkspaceResource>,
+    journal: Option<Res<JournalResource>>,
+    settings: Res<JournalPanelSettings>,
+    mut shown: Local<Option<(Option<DocumentId>, usize)>>,
+) {
+    let document = workspace.active_document;
+    let length = journal
+        .as_ref()
+        .map_or(0, |journal| journal.with_read(|journal| journal.len()));
+    if *shown == Some((document, length)) && !settings.is_changed() {
+        return;
     }
+    *shown = Some((document, length));
 
-    fn title(&self) -> String {
-        "Change history".into()
-    }
-
-    fn menu_group(&self) -> lunco_workbench_core::PanelMenuGroup {
-        lunco_workbench_core::PanelMenuGroup::Editor
-    }
-
-    fn default_slot(&self) -> PanelSlot {
-        PanelSlot::Bottom
-    }
-
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        let theme = ctx
-            .resource::<lunco_theme::Theme>()
-            .cloned()
-            .unwrap_or_else(lunco_theme::Theme::default);
-        let muted = theme.tokens.text_subdued;
-
-        let active_doc = ctx
-            .resource::<lunco_workspace::WorkspaceResource>()
-            .and_then(|ws| ws.active_document);
-
-        // Tunability: the row cap comes from `lunco-settings`. Falls
-        // back to the type's default if the section hasn't been
-        // registered (headless tests, unit-only setups).
-        let max_rows = ctx
-            .resource::<JournalPanelSettings>()
-            .copied()
-            .unwrap_or_default()
-            .max_visible_rows;
-
-        // Snapshot the journal slice for the active doc. Brief lock,
-        // bounded copy — render path holds nothing across egui calls.
-        let entries: Vec<DisplayRow> = match (active_doc, ctx.resource::<JournalResource>()) {
-            (Some(doc), Some(journal)) => {
-                journal.with_read(|j| j.entries_for_doc(doc).map(display_row).collect::<Vec<_>>())
-            }
-            _ => Vec::new(),
-        };
-        let total = entries.len();
-        let display: &[DisplayRow] = if total > max_rows {
-            &entries[total - max_rows..]
+    let (total, rows) = match (document, &journal) {
+        (Some(document), Some(journal)) => journal.with_read(|journal| {
+            let entries: Vec<&JournalEntry> = journal.entries_for_doc(document).collect();
+            let start = entries.first().map_or(0, |entry| entry.at_ms);
+            let skipped = entries.len().saturating_sub(settings.max_visible_rows);
+            let rows = entries[skipped..]
+                .iter()
+                .map(|entry| row(entry, start))
+                .collect();
+            (entries.len(), rows)
+        }),
+        _ => (0, Vec::new()),
+    };
+    exposures.retain_across_scenes(JOURNAL);
+    let mut surface = exposures.writer(JOURNAL);
+    surface.property(
+        "state",
+        match (document, total) {
+            (None, _) => "no_document",
+            (Some(_), 0) => "unchanged",
+            _ => "changed",
+        },
+    );
+    let noun = if total == 1 { "entry" } else { "entries" };
+    surface.property(
+        "count",
+        if total > settings.max_visible_rows {
+            format!(
+                "{total} {noun}, the last {} shown",
+                settings.max_visible_rows
+            )
         } else {
-            &entries
-        };
-
-        ui.horizontal(|ui| {
-            let label = match active_doc {
-                Some(_) => {
-                    let noun = if total == 1 { "entry" } else { "entries" };
-                    if total > max_rows {
-                        format!("{total} {noun} (showing last {max_rows})")
-                    } else {
-                        format!("{total} {noun}")
-                    }
-                }
-                None => "(no active document)".to_string(),
-            };
-            ui.label(
-                egui::RichText::new(label)
-                    .text_style(lunco_theme::TypographyRole::Caption.text_style())
-                    .color(muted),
-            );
-        });
-        ui.separator();
-
-        if display.is_empty() {
-            let (title, guidance) = match active_doc {
-                Some(_) => (
-                    "No changes yet",
-                    "Edits to this document are listed here as you make them.",
-                ),
-                None => (
-                    "No document open",
-                    "Open a document to see the changes made to it.",
-                ),
-            };
-            lunco_workbench_widgets::empty_state(
-                ui,
-                lunco_workbench_widgets::UiIcon::Info,
-                title,
-                guidance,
-                &[],
-            );
-            return;
-        }
-
-        let session_start_ms = display.first().map(|r| r.at_ms).unwrap_or(0);
-
-        egui::ScrollArea::both()
-            .stick_to_bottom(true)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for row in display {
-                    let offset = (row.at_ms.saturating_sub(session_start_ms) as f32) / 1000.0;
-                    let ts = format!("[+{offset:>6.2}s]");
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            egui::RichText::new(&ts)
-                                .text_style(lunco_theme::TypographyRole::DenseCode.text_style())
-                                .color(muted),
-                        );
-                        ui.label(
-                            egui::RichText::new(format!("L{:>4}", row.lamport))
-                                .monospace()
-                                .text_style(lunco_theme::TypographyRole::DenseCode.text_style())
-                                .color(muted),
-                        );
-                        ui.label(
-                            egui::RichText::new(&row.tag)
-                                .monospace()
-                                .text_style(lunco_theme::TypographyRole::DenseCode.text_style())
-                                .strong()
-                                .color(row.color),
-                        );
-                        ui.label(
-                            egui::RichText::new(&row.summary)
-                                .monospace()
-                                .text_style(lunco_theme::TypographyRole::DenseCode.text_style())
-                                .color(theme.tokens.text),
-                        );
-                        if !row.author.is_empty() {
-                            ui.label(
-                                egui::RichText::new(format!("@{}", row.author))
-                                    .monospace()
-                                    .text_style(lunco_theme::TypographyRole::DenseCode.text_style())
-                                    .color(muted),
-                            );
-                        }
-                    });
-                }
-            });
-    }
+            format!("{total} {noun}")
+        },
+    );
+    surface.property("entries", ExposureValue::Array(rows));
+    surface.visible(true);
 }
 
-struct DisplayRow {
-    at_ms: u64,
-    lamport: u64,
-    tag: String,
-    summary: String,
-    color: egui::Color32,
-    author: String,
+pub(crate) fn install(app: &mut App) {
+    use lunco_settings::AppSettingsExt;
+    app.register_settings_section::<JournalPanelSettings>();
+    app.add_systems(
+        Update,
+        publish_journal
+            .run_if(journal_visible)
+            .run_if(super::log_publication_due()),
+    );
 }
 
-fn display_row(entry: &JournalEntry) -> DisplayRow {
-    let (tag, summary, color) = match &entry.kind {
+/// One table row; times count from the document's first entry.
+fn row(entry: &JournalEntry, start_ms: u64) -> ExposureValue {
+    let (tag, summary, class) = match &entry.kind {
         EntryKind::Op { op, .. } => summarize_op(op),
         EntryKind::TextEdit {
             range, replacement, ..
         } => (
-            "TEXT".to_string(),
+            "TEXT".to_owned(),
             format!(
                 "{}..{} ← {} bytes",
                 range.start,
                 range.end,
                 replacement.len()
             ),
-            egui::Color32::from_rgb(180, 180, 180),
+            "plain",
         ),
         EntryKind::Snapshot { source, .. } => (
-            "SNAP".to_string(),
+            "SNAP".to_owned(),
             format!("source snapshot ({} bytes)", source.len()),
-            egui::Color32::from_rgb(140, 140, 200),
+            "plain",
         ),
-        EntryKind::Lifecycle(kind) => match kind {
-            LifecycleKind::Opened { .. } => (
-                "OPEN".to_string(),
-                "document opened".to_string(),
-                egui::Color32::from_rgb(140, 200, 200),
-            ),
-            LifecycleKind::Saved => (
-                "SAVE".to_string(),
-                "document saved".to_string(),
-                egui::Color32::from_rgb(120, 200, 130),
-            ),
-            LifecycleKind::Closed => (
-                "CLOS".to_string(),
-                "document closed".to_string(),
-                egui::Color32::from_rgb(180, 130, 180),
-            ),
-        },
+        EntryKind::Lifecycle(kind) => {
+            let (tag, summary) = match kind {
+                LifecycleKind::Opened { .. } => ("OPEN", "document opened"),
+                LifecycleKind::Saved => ("SAVE", "document saved"),
+                LifecycleKind::Closed => ("CLOS", "document closed"),
+            };
+            (tag.to_owned(), summary.to_owned(), "session")
+        }
     };
-
-    // Show author only when it differs from the default local user, to
-    // keep single-user rows uncluttered.
-    let author_label = if entry.author.user == "local" && entry.author.tool == "workbench" {
+    // The default local user is not named, to keep single-user rows short.
+    let author = if entry.author.user == "local" && entry.author.tool == "workbench" {
         String::new()
     } else if entry.author.tool.is_empty() {
         entry.author.user.clone()
     } else {
         format!("{}/{}", entry.author.user, entry.author.tool)
     };
-
-    DisplayRow {
-        at_ms: entry.at_ms,
-        lamport: entry.id.lamport,
-        tag,
-        summary,
-        color,
-        author: author_label,
-    }
+    let seconds = entry.at_ms.saturating_sub(start_ms) as f64 / 1000.0;
+    ExposureValue::Map(
+        [
+            ("key", format!("{}/{}", entry.id.author.0, entry.id.lamport)),
+            ("time", format!("+{seconds:.2} s")),
+            ("order", entry.id.lamport.to_string()),
+            ("tag", tag),
+            ("summary", summary),
+            ("author", author),
+            ("class", class.to_owned()),
+        ]
+        .map(|(name, value)| (name.to_owned(), ExposureValue::from(value)))
+        .to_vec(),
+    )
 }
 
 /// Map an op summary (built by `crate::journal::summarize_op`) to a
-/// row tag + label + color. Reads the `kind` discriminant string and
+/// row tag, label and class. Reads the `kind` discriminant string and
 /// known field shapes; unknown kinds fall through to a generic display.
-fn summarize_op(payload: &serde_json::Value) -> (String, String, egui::Color32) {
+fn summarize_op(payload: &serde_json::Value) -> (String, String, &'static str) {
     // Modelica records a labelled summary; USD records its lossless externally
     // tagged operation. Both are canonical journal persistence formats.
     let (kind, payload) = if let Some(kind) = payload.get("kind").and_then(|v| v.as_str()) {
@@ -296,13 +184,6 @@ fn summarize_op(payload: &serde_json::Value) -> (String, String, egui::Color32) 
     let to = payload.get("to").and_then(|v| v.as_str()).unwrap_or("");
     let path = payload.get("path").and_then(|v| v.as_str()).unwrap_or("");
 
-    let green = egui::Color32::from_rgb(120, 200, 130);
-    let red = egui::Color32::from_rgb(220, 120, 120);
-    let blue = egui::Color32::from_rgb(140, 180, 220);
-    let orange = egui::Color32::from_rgb(220, 160, 100);
-    let yellow = egui::Color32::from_rgb(220, 200, 120);
-    let neutral = egui::Color32::from_rgb(180, 180, 180);
-
     match kind {
         "AddPrim" => {
             let parent = payload
@@ -312,10 +193,10 @@ fn summarize_op(payload: &serde_json::Value) -> (String, String, egui::Color32) 
             (
                 "ADD".into(),
                 format!("{}/{name}", parent.trim_end_matches('/')),
-                green,
+                "added",
             )
         }
-        "RemovePrim" => ("DEL".into(), path.into(), red),
+        "RemovePrim" => ("DEL".into(), path.into(), "removed"),
         "SetAttribute" => {
             let value = payload.get("value").and_then(|v| v.as_str()).unwrap_or("");
             // Mesh arrays stay in the journal; the narrow history pane only
@@ -325,35 +206,35 @@ fn summarize_op(payload: &serde_json::Value) -> (String, String, egui::Color32) 
             } else {
                 value.to_string()
             };
-            ("EDIT".into(), format!("{path}.{name} = {value}"), yellow)
+            ("EDIT".into(), format!("{path}.{name} = {value}"), "changed")
         }
         "SetTranslate" | "SetRotate" | "SetScale" => {
-            ("MOVE".into(), format!("{kind} {path}"), neutral)
+            ("MOVE".into(), format!("{kind} {path}"), "plain")
         }
-        "SetConnection" | "SetRelationship" => ("LINK".into(), format!("{path}.{name}"), blue),
-        "AddComponent" => ("ADD ".into(), format!("{class} added {name}"), green),
-        "RemoveComponent" => ("DEL ".into(), format!("{class} removed {name}"), red),
+        "SetConnection" | "SetRelationship" => ("LINK".into(), format!("{path}.{name}"), "linked"),
+        "AddComponent" => ("ADD".into(), format!("{class} added {name}"), "added"),
+        "RemoveComponent" => ("DEL".into(), format!("{class} removed {name}"), "removed"),
         "AddConnection" => (
             "WIRE".into(),
             format!("{class}: {from} connected to {to}"),
-            blue,
+            "linked",
         ),
         "RemoveConnection" => (
             "UNWR".into(),
             format!("{class}: {from} disconnected from {to}"),
-            orange,
+            "unlinked",
         ),
-        "SetPlacement" => ("MOVE".into(), format!("{class}.{name}"), neutral),
+        "SetPlacement" => ("MOVE".into(), format!("{class}.{name}"), "plain"),
         "SetParameter" => {
             let param = payload.get("param").and_then(|v| v.as_str()).unwrap_or("");
             let value = payload.get("value").and_then(|v| v.as_str()).unwrap_or("");
             (
                 "PARM".into(),
                 format!("{class}.{component}.{param} = {value}"),
-                yellow,
+                "changed",
             )
         }
-        "ReplaceSource" => ("TEXT".into(), "source replaced".into(), neutral),
+        "ReplaceSource" => ("TEXT".into(), "source replaced".into(), "plain"),
         "EditText" => {
             let range = payload.get("range").and_then(|v| v.as_array());
             let len = payload
@@ -375,28 +256,28 @@ fn summarize_op(payload: &serde_json::Value) -> (String, String, egui::Color32) 
                 }
                 _ => format!("{}b", len),
             };
-            ("EDIT".into(), span, neutral)
+            ("EDIT".into(), span, "plain")
         }
-        "AddClass" => ("CLAS".into(), format!("{class}/{name}"), green),
+        "AddClass" => ("CLAS".into(), format!("{class}/{name}"), "added"),
         "RemoveClass" => {
             let qualified = payload
                 .get("qualified")
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            ("CLAS".into(), format!("removed {qualified}"), red)
+            ("CLAS".into(), format!("removed {qualified}"), "removed")
         }
-        "AddShortClass" => ("CLAS".into(), format!("{class}/{name} (short)"), green),
-        "AddVariable" => ("VAR ".into(), format!("{class} added {name}"), green),
-        "RemoveVariable" => ("VAR ".into(), format!("{class} removed {name}"), red),
-        "AddEquation" => ("EQN ".into(), class.to_string(), blue),
+        "AddShortClass" => ("CLAS".into(), format!("{class}/{name} (short)"), "added"),
+        "AddVariable" => ("VAR".into(), format!("{class} added {name}"), "added"),
+        "RemoveVariable" => ("VAR".into(), format!("{class} removed {name}"), "removed"),
+        "AddEquation" => ("EQN".into(), class.to_string(), "linked"),
         "AddPlotNode" | "RemovePlotNode" | "SetPlotNodeExtent" | "SetPlotNodeTitle" => {
-            ("PLOT".into(), class.to_string(), neutral)
+            ("PLOT".into(), class.to_string(), "plain")
         }
-        "AddIconGraphic" | "AddDiagramGraphic" => ("GFX ".into(), class.to_string(), neutral),
+        "AddIconGraphic" | "AddDiagramGraphic" => ("GFX".into(), class.to_string(), "plain"),
         "SetDiagramTextExtent" | "SetDiagramTextString" | "RemoveDiagramText" => {
-            ("TXT ".into(), class.to_string(), neutral)
+            ("TXT".into(), class.to_string(), "plain")
         }
-        "SetExperimentAnnotation" => ("EXP ".into(), class.to_string(), neutral),
+        "SetExperimentAnnotation" => ("EXP".into(), class.to_string(), "plain"),
         // Fallback for unknown / new variants.
         _ => (
             "EDIT".into(),
@@ -405,7 +286,7 @@ fn summarize_op(payload: &serde_json::Value) -> (String, String, egui::Color32) 
             } else {
                 format!("{kind} {path}")
             },
-            neutral,
+            "plain",
         ),
     }
 }

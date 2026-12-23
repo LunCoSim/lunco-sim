@@ -1,0 +1,9 @@
+<template>
+  <property name="key">—</property>
+  <property name="label">—</property>
+
+  <node tag:class="form-row inspector-row">
+    <text tag:class="inspector-label">{label}</text>
+    <input type="text" tag:class="form-input" tag:ui_form="sandbox_inspector" tag:ui_field="{key}" tag:row="{key}" tag:aria_label="{label}" tag:ui_action="inspector.edit" />
+  </node>
+</template>

@@ -6,9 +6,26 @@ use std::collections::HashMap;
 
 use crate::{PanelCtx, PanelId};
 
-/// A window camera for retained overlays that stack above the dock shell.
-#[derive(bevy::prelude::Component)]
-pub struct WorkbenchOverlayCamera;
+/// A window camera for one layer of retained surfaces above the dock shell.
+#[derive(bevy::prelude::Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkbenchOverlayCamera {
+    /// Overlays of the application and the Twin.
+    Interface,
+    /// The system layer, above everything a Twin can draw.
+    System,
+}
+
+impl WorkbenchOverlayCamera {
+    pub const ALL: [Self; 2] = [Self::Interface, Self::System];
+
+    /// Window composition order.
+    pub fn order(self) -> isize {
+        match self {
+            Self::Interface => RETAINED_OVERLAY_CAMERA_ORDER,
+            Self::System => SYSTEM_LAYER_CAMERA_ORDER,
+        }
+    }
+}
 
 /// Window composition order. The scene camera renders at order 0.
 ///
@@ -18,6 +35,8 @@ pub const SCENE_OVERLAY_CAMERA_ORDER: isize = 1;
 pub const EGUI_HOST_CAMERA_ORDER: isize = 2;
 /// Retained overlays that stack above the dock shell.
 pub const RETAINED_OVERLAY_CAMERA_ORDER: isize = 3;
+/// The system layer.
+pub const SYSTEM_LAYER_CAMERA_ORDER: isize = 4;
 
 /// Smallest and largest operator interface scale. The range keeps every
 /// shell control reachable on a laptop panel and every glyph above the
@@ -100,6 +119,16 @@ impl HelpAnchors {
                 key.strip_prefix("panel.")
                     .and_then(|panel| self.panel_rects.get(panel).copied())
             })
+    }
+
+    /// The area that shows the scene and nothing else: the docked viewport
+    /// panel, or everything between the menu and the status bar in a
+    /// perspective without docked panels.
+    pub fn scene_area(&self) -> Option<Rect> {
+        self.panel_rects
+            .get(crate::viewport::VIEWPORT_PANEL_ID.as_str())
+            .copied()
+            .or_else(|| self.get("panel.center"))
     }
 
     /// Drop all recorded rectangles at the start of a new UI frame.

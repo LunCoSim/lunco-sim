@@ -1,12 +1,13 @@
 use avian3d::physics_transform::{Position, Rotation};
 use avian3d::prelude::*;
-use bevy::math::{DMat4, DVec3};
+use bevy::math::{DMat4, DQuat, DVec3};
 use bevy::prelude::*;
 use lunco_usd_avian_contracts::AvianMeshApproximation;
 use lunco_usd_bevy_mesh::build_nurbs_collision_mesh_with_refinement_limit;
 use lunco_usd_bevy_scene::{
-    ShapeDims, read_mesh_collision_approximation, read_primitive_axis, read_shape_dims,
-    read_usd_mesh_indexed, read_usd_mesh_topology, usd_axis_to_quat, usd_plane_surface_vertices,
+    ShapeDims, primitive_frame_is_shared, read_geometry_orientation,
+    read_mesh_collision_approximation, read_primitive_axis, read_shape_dims, read_usd_mesh_indexed,
+    read_usd_mesh_topology, usd_axis_to_quat, usd_plane_surface_vertices,
 };
 use lunco_usd_bevy_stage::{TransformReadError, local_transform_at};
 use openusd::sdf::{Path as SdfPath, Value as SdfValue};
@@ -654,8 +655,9 @@ fn gather_body_collider_candidates(
 /// - **Sphere**: `double radius` (default 1.0).
 /// - **Cylinder**: `double radius`, `double height` (defaults 1, 2). Avian's
 ///   cylinder is Y-axial and its plane surface is +Y-normal; authored axes are
-///   applied by `collect_body_colliders_from_usd` for body-owned colliders,
-///   and by the entity transform for standalone geometry.
+///   applied by `collect_body_colliders_from_usd` for body-owned colliders.
+///   Standalone geometry takes its axis from the entity transform, or from
+///   this shape when prim children share that frame.
 ///
 /// `UsdGeomCube` is cubic: `size` is its only dimension. A non-uniform box is
 /// `size` plus a non-uniform `xformOp:scale`, which the scale tail applies.
@@ -672,7 +674,35 @@ pub fn build_collider_from_usd(
             detail: "collider scale is not finite or f32-representable".to_owned(),
         });
     }
-    build_collider_from_usd_at_scale(reader, sdf_path, scale)
+    let shares_frame = primitive_frame_is_shared(reader, sdf_path);
+    let basis = read_geometry_orientation(reader, sdf_path)
+        .filter(|basis| shares_frame && !basis.abs_diff_eq(DQuat::IDENTITY, 1e-6));
+    let Some(basis) = basis else {
+        return build_collider_from_usd_at_scale(reader, sdf_path, scale);
+    };
+    Ok(
+        match build_collider_from_usd_at_scale(reader, sdf_path, Vec3::ONE)? {
+            ColliderBuildOutcome::Built(collider) => {
+                let mut collider = oriented_collider(collider, basis);
+                collider.set_scale(scale, 10);
+                ColliderBuildOutcome::Built(collider)
+            }
+            outcome => outcome,
+        },
+    )
+}
+
+/// Turn a generated collider onto its prim's authored axis, inside a frame
+/// that excludes that geometry basis.
+pub fn oriented_collider(collider: Collider, basis: DQuat) -> Collider {
+    if basis.abs_diff_eq(DQuat::IDENTITY, 1e-12) {
+        collider
+    } else {
+        Collider::from(avian3d::parry::shape::SharedShape::compound(vec![(
+            avian3d::parry::math::Pose::from_parts(DVec3::ZERO, basis.into()),
+            collider.shape_scaled().clone(),
+        )]))
+    }
 }
 
 /// Build a collider with a scale already composed from the owning body frame to

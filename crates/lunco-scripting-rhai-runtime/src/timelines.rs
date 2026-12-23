@@ -361,14 +361,16 @@ fn drain_pending_twin_timelines(
         {
             continue;
         }
-        if lunco_assets_datasets::required_asset_data_pending(
+        if lunco_assets_datasets::required_asset_data_wait(
             id,
             &asset_server,
             datasets.as_deref(),
             roots.as_deref(),
             mount.as_ref().and_then(|mount| mount.active_root()),
             &mut commands,
-        ) {
+        )
+        .is_some()
+        {
             still_pending.push(item);
             continue;
         }

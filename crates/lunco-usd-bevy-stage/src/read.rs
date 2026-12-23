@@ -1343,6 +1343,7 @@ pub fn runtime_port_provider(view: &dyn UsdReadObject, prim: &SdfPath) -> Option
         "PhysicsRigidBodyAPI",
         "LunCoEnvironmentProbeAPI",
         "LunCoOrbitStateAPI",
+        "LunCoDatasetAPI",
         "LunCoRaycastAPI",
         "LunCoProgramAPI",
     ];

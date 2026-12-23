@@ -1,0 +1,47 @@
+<template>
+  <property name="twin">—</property>
+  <property name="problem">—</property>
+  <property name="limit_note">—</property>
+  <property name="list_note">—</property>
+  <property name="none_display">none</property>
+  <property name="open_display">none</property>
+  <property name="problem_display">none</property>
+  <property name="limit_reset_display">none</property>
+  <property name="list_note_display">none</property>
+
+  <node id="twin-settings" tag:class="panel">
+    <text tag:class="panel-heading">Twin settings</text>
+    <text id="twin-settings-none" tag:class="panel-note">No Twin is open.</text>
+    <node id="twin-settings-open">
+      <text id="twin-settings-name">{twin}</text>
+      <text tag:class="panel-note">Twin scope · twin.toml [settings]</text>
+      <text id="twin-settings-problem" tag:class="form-problem">{problem}</text>
+      <node tag:class="form-scroll" tag:ui_scroll_area="vertical">
+        <node tag:class="form-row">
+          <text tag:class="form-label">Default scene on open</text>
+          <select id="twin-settings-scene" tag:ui_form="lunco.workbench.twin_settings" tag:ui_field="default_scene" tag:ui_source="scene_options"
+                  tag:aria_label="Default scene on open" tag:ui_action="twin_settings.choose" tag:setting="scene.load_default" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="form-label">Finite-world escape containment</text>
+          <select id="twin-settings-guard" tag:ui_form="lunco.workbench.twin_settings" tag:ui_field="escape_guard" tag:ui_source="guard_options"
+                  tag:aria_label="Finite-world escape containment" tag:ui_action="twin_settings.choose" tag:setting="physics.finite_world_escape_guard" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="form-label">Live telemetry channels</text>
+          <number id="twin-settings-limit" tag:ui_form="lunco.workbench.twin_settings" tag:ui_field="channel_limit" tag:aria_label="Live telemetry channels"
+                  tag:ui_whole="true" tag:ui_min="1" tag:ui_action="twin_settings.edit" tag:setting="telemetry.max_channels" tag:field="channel_limit" />
+          <button id="twin-settings-limit-reset" tag:class="panel-button" on_press="runtime_ui_authored_action"
+                  tag:action="twin_settings.reset" tag:setting="telemetry.max_channels"><text>Use project/system setting</text></button>
+          <text tag:class="panel-note">{limit_note}</text>
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="form-label">Find a setting</text>
+          <input id="twin-settings-query" type="text" tag:class="form-input" tag:aria_label="Find a setting by key or namespace" tag:ui_form="lunco.workbench.twin_settings" tag:ui_field="query" />
+        </node>
+        <text id="twin-settings-list-note" tag:class="panel-note">{list_note}</text>
+        <node id="twin-settings-rows" tag:class="form-rows"></node>
+      </node>
+    </node>
+  </node>
+</template>

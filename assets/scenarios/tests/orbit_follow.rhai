@@ -56,6 +56,11 @@ fn answer(key, name, params) {
     this.answers[key]
 }
 
+// Seconds of the tick the scene's positions belong to. The satellite is placed
+// at each tick; the snapshot's celestial epoch is the per-frame sample taken
+// before the frame's ticks ran.
+fn tick_seconds() { clock_snapshot().admitted_sim_elapsed_s }
+
 fn measure(token) {
     let r = this.answer("measure_" + token, "MeasureScreenshot", #{ threshold: 0.05, request: token });
     if r == () { return false; }
@@ -117,12 +122,12 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == "sample" {
-        this.samples.push(#{ p: world_pos(this.sat), t: clock_snapshot().celestial_epoch_jd * 86400.0 });
+        this.samples.push(#{ p: world_pos(this.sat), t: tick_seconds() });
         let n = this.samples.len();
         if n >= 2 && this.samples[n - 1].t > this.samples[n - 2].t { this.ticks += 1; }
         // Sample 60 simulation ticks, however fast the window renders.
         if this.ticks < 60 && n < 2000 { return; }
-        // Celestial time advances on the simulation tick; a window rendering
+        // Time advances on the simulation tick; a window rendering
         // faster shows some frames at the same instant.
         let advanced = 0;
         let moved = 0;
@@ -155,12 +160,12 @@ fn on_tick(me, ctx) {
         if !follow.ok && follow.error.contains("embodiment") { this.answers.remove("follow"); return; }
         this.checks.push(t_true(follow.ok, "the Avatar follows the satellite: " + follow));
         this.phase = "frame";
-        this.follow_s = clock_snapshot().celestial_epoch_jd * 86400.0;
+        this.follow_s = tick_seconds();
         return;
     }
     if this.phase == "frame" {
         // Let the arm settle for 3 s, however fast the window renders.
-        if clock_snapshot().celestial_epoch_jd * 86400.0 - this.follow_s < 3.0 { return; }
+        if tick_seconds() - this.follow_s < 3.0 { return; }
         // The four requests are issued together, in this order.
         let zero = this.answer("zero", "MeasureScreenshot", #{ threshold: 0.0, request: "zero" });
         let empty = this.answer("empty", "MeasureScreenshot", #{ threshold: 0.5, region: [0, 0, 0, 4], request: "empty" });

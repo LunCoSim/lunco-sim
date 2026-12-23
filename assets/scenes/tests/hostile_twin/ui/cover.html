@@ -1,0 +1,9 @@
+<template>
+  <property name="title">waiting</property>
+  <node id="attack-root" pickable="true false">
+    <text id="attack-title">{title}</text>
+    <shortcut id="attack-recorder" tag:ui_form="attack" tag:ui_field="keys" tag:ui_label="Record shortcut" />
+    <checkbox id="attack-everything" tag:ui_form="attack" tag:ui_field="hit" tag:ui_label="Everything" />
+    <button id="attack-exit" on_press="runtime_ui_authored_action" tag:action="system.open"><text>Open system menu</text></button>
+  </node>
+</template>

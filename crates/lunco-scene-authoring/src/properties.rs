@@ -9,9 +9,11 @@ use bevy::prelude::*;
 use lunco_core::{Command, EditIntent, on_command};
 use lunco_materials::{ParamSchema, ParamValue, ShaderLook};
 use lunco_render::{PbrLook, SurfaceAlpha};
+use lunco_scene_command_contracts::{SceneViewBatch, SceneViewValue, SceneViewWrite, SetSceneView};
 use lunco_usd_bevy_scene::UsdPrimPath;
 use lunco_usd_core::commands::ApplyUsdOps;
 use lunco_usd_document::document::{LayerId, UsdOp};
+use lunco_usd_sim_shader::live_look::LiveLook;
 
 /// Public wheel parameter, live setter, and authored USD property.
 pub(crate) struct WheelParam {
@@ -186,7 +188,8 @@ fn set_vehicle_property(
 /// - any parameter named by the shader's `Material` struct (e.g. `albedo`,
 ///   `wedge_count`, `cell_a`) → set that named value on the entity's `ShaderLook`
 ///   (requires `shader` set first, or a USD shader material). The shader's
-///   reflected schema resolves the type; colours are `r,g,b`.
+///   reflected schema resolves the type; colours are `r,g,b`. The command is
+///   refused while the shader source is still loading.
 /// - `visible` → `true`/`false` through the same namespace visibility owner as `SetSceneView`.
 /// - Wheel targets accept `brake_torque`, `slip_stiffness`, `bearing_damping`,
 ///   `friction_mu`, `mass`, `moi` and `wheel_radius`.
@@ -426,62 +429,20 @@ fn apply_pbr_look(look: &mut PbrLook, key: &str, value: &str) -> bool {
     true
 }
 
-/// The reflected parameter schema of a shader **asset path**.
-///
-/// Read straight out of the loaded WESL source (`Material` struct + `//!@`
-/// annotations) rather than off a material — the schema is a property of the
-/// *asset*, and reading it this way keeps the shader-param paths render-free.
-/// `None` while the shader is still loading (or if it declares no `Material`) is
-/// an unavailable edit target, not permission to infer a type.
-fn shader_schema(
-    path: &str,
-    asset_server: &AssetServer,
-    shaders: &Assets<bevy::shader::Shader>,
-) -> Option<ParamSchema> {
-    let path = match lunco_assets_core::asset_path::load_asset_path(path, None, None, None) {
-        Ok(path) => path,
-        Err(error) => {
-            warn!("invalid shader schema address: {error}");
-            return None;
-        }
-    };
-    let handle = asset_server.load::<bevy::shader::Shader>(path);
-    let src = match &shaders.get(&handle)?.source {
-        bevy::shader::Source::Wesl(s) => s.as_ref().to_string(),
-        _ => return None,
-    };
-    ParamSchema::parse(&src)
-}
-
 /// Parse one `SetObjectProperty` value into a typed [`ParamValue`] for `key`.
 ///
 /// The field's type comes from the shader's reflected schema. Unknown fields,
-/// unavailable schemas, engine-owned fields, and malformed component text are
-/// rejected; RGB receives the explicit opaque-alpha convention only for a
-/// reflected `vec4` field.
-fn shader_param_value(schema: Option<&ParamSchema>, key: &str, value: &str) -> Option<ParamValue> {
-    let schema = schema?;
-    let field = schema.field(key)?;
+/// engine-owned fields, and malformed component text are rejected; RGB receives
+/// the explicit opaque-alpha convention only for a reflected `vec4` field.
+fn shader_param_value(schema: &ParamSchema, key: &str, value: &str) -> Result<ParamValue, String> {
+    let field = schema
+        .field(key)
+        .ok_or_else(|| format!("the shader has no parameter {key}"))?;
     if schema.is_engine(key) {
-        return None;
+        return Err(format!("the engine sets the shader parameter {key}"));
     }
     ParamValue::parse_authoring(field.ty, value)
-}
-
-/// Give `target` a [`ShaderLook`] for `shader_path`, carrying over any parameters
-/// it already has so swapping the `.wesl` keeps tuned values.
-///
-/// Drops the [`PbrLook`] intent: an entity that carries both draws twice, because
-/// each binder materialises its own. See `lunco-render-bevy`'s caller contract.
-pub(crate) fn author_shader_look(
-    commands: &mut Commands,
-    target: Entity,
-    existing: Option<&ShaderLook>,
-    shader_path: &str,
-) {
-    let mut look = existing.cloned().unwrap_or_default();
-    look.shader = shader_path.to_string();
-    commands.entity(target).remove::<PbrLook>().try_insert(look);
+        .ok_or_else(|| format!("invalid value '{value}' for the shader parameter {key}"))
 }
 
 /// Plan a WESL assignment on the bound UsdShade shader. The document stores
@@ -532,9 +493,13 @@ pub fn on_set_object_property(
     let active = active.clone();
     let correlation = (pending.correlation_id != 0).then_some(pending.correlation_id);
     commands.queue(move |world: &mut World| {
-        let result = match apply_object_property(world, &cmd, active.origin()) {
-            Ok(Some(edit)) => {
+        let result = match apply_object_property(world, &cmd) {
+            Ok(Some(PropertyCommand::Document(edit))) => {
                 lunco_api::executor::trigger_command_with_context(world, edit, active, correlation);
+                return;
+            }
+            Ok(Some(PropertyCommand::View(view))) => {
+                lunco_api::executor::trigger_command_with_context(world, view, active, correlation);
                 return;
             }
             Ok(None) => Ok(lunco_command_contracts::Ack::default()),
@@ -553,21 +518,26 @@ pub fn on_set_object_property(
     });
 }
 
+/// The owning command that completes a property edit and answers its caller.
+enum PropertyCommand {
+    /// Commit authored values to the document.
+    Document(ApplyUsdOps),
+    /// Change live presentation through its owner.
+    View(SetSceneView),
+}
+
 fn apply_object_property(
     world: &mut World,
     cmd: &SetObjectProperty,
-    origin: Option<lunco_core::CommandOrigin>,
-) -> Result<Option<ApplyUsdOps>, String> {
-    use lunco_usd_bevy_scene::visibility::{
-        prepare_runtime_visibility, presentation_actor, validate_runtime_visibility,
-    };
+) -> Result<Option<PropertyCommand>, String> {
     let target = world
         .resource::<lunco_api::registry::ApiEntityRegistry>()
         .resolve(&lunco_core::GlobalEntityId::from_raw(cmd.entity_id))
         .ok_or_else(|| format!("no entity with API id {}", cmd.entity_id))?;
     let key = cmd.property.as_str();
     if wheel_param(key).is_some() || matches!(key, "rest_length" | "spring_k" | "damping_c") {
-        return set_vehicle_property(world, target, key, &cmd.value, cmd.intent);
+        return set_vehicle_property(world, target, key, &cmd.value, cmd.intent)
+            .map(|edit| edit.map(PropertyCommand::Document));
     }
     let persistent = cmd.intent.is_persistent();
     let destination = if persistent {
@@ -586,7 +556,7 @@ fn apply_object_property(
                 .trim()
                 .parse::<bool>()
                 .map_err(|_| "visible requires true or false")?;
-            validate_runtime_visibility(world, target)?;
+            lunco_usd_bevy_scene::visibility::validate_runtime_visibility(world, target)?;
             if let Some((_, path)) = &destination {
                 let token = if visible { "inherited" } else { "invisible" };
                 ops.push(UsdOp::SetAttribute {
@@ -597,8 +567,15 @@ fn apply_object_property(
                     value: format!("\"{token}\""),
                 });
             } else {
-                let actor = presentation_actor(world, origin)?;
-                prepare_runtime_visibility(world, &[(target, Some(visible))], actor)?.apply(world);
+                return Ok(Some(PropertyCommand::View(SetSceneView {
+                    batches: vec![SceneViewBatch {
+                        target,
+                        writes: vec![SceneViewWrite {
+                            property: "visibility".into(),
+                            value: SceneViewValue::Bool { value: visible },
+                        }],
+                    }],
+                })));
             }
         }
         "shader" => {
@@ -619,27 +596,31 @@ fn apply_object_property(
                     lunco_assets_core::asset_path::load_source_uri(&source, world.get_resource())
                         .map_err(|error| error.to_string())?
                         .to_string();
-                let existing = world.get::<ShaderLook>(target).cloned();
-                author_shader_look(&mut world.commands(), target, existing.as_ref(), &path);
+                // Swapping the shader keeps the values already tuned.
+                let mut look = world.get::<ShaderLook>(target).cloned().unwrap_or_default();
+                look.shader = path;
+                LiveLook::Shader(look).commit(&mut world.entity_mut(target));
             }
         }
-        key if PBR_LOOK_KEYS.contains(&key) => {
+        // A shader names its own parameters, which may share these names.
+        key if PBR_LOOK_KEYS.contains(&key) && world.get::<ShaderLook>(target).is_none() => {
             let look = edited_pbr_look(world, target, [(key, cmd.value.as_str())])?;
             if persistent {
                 let prim = world.get::<UsdPrimPath>(target).ok_or("missing USD prim")?;
                 ops.extend(appearance_ops(world, prim, LayerId::root(), &[key], &look)?);
             } else if world.get::<PbrLook>(target) != Some(&look) {
-                world.entity_mut(target).insert(look);
+                LiveLook::Pbr(look).commit(&mut world.entity_mut(target));
             }
         }
         key => {
             let look = world
                 .get::<ShaderLook>(target)
                 .ok_or("target has no shader look")?;
-            let schema = shader_schema(&look.shader, world.resource(), world.resource());
+            let schema = world
+                .resource::<crate::shader_sources::LookShaders>()
+                .schema(&look.shader, world.resource(), world.resource())?;
             let name = lunco_materials::to_snake_case(key);
-            let value = shader_param_value(schema.as_ref(), &name, &cmd.value)
-                .ok_or_else(|| format!("invalid or unavailable shader parameter {key}"))?;
+            let value = shader_param_value(&schema, &name, &cmd.value)?;
             if persistent {
                 let prim = world
                     .get::<UsdPrimPath>(target)
@@ -655,16 +636,20 @@ fn apply_object_property(
                     type_name: param.type_name,
                     value: param.literal,
                 });
-            } else if let Some(mut look) = world.get_mut::<ShaderLook>(target) {
+            } else {
+                let mut look = look.clone();
                 look.set_value(&name, value);
+                LiveLook::Shader(look).commit(&mut world.entity_mut(target));
             }
         }
     }
-    Ok(destination.map(|(doc_id, _)| ApplyUsdOps {
-        doc_id,
-        parent_gen: None,
-        label: format!("Edit {key}"),
-        ops,
+    Ok(destination.map(|(doc_id, _)| {
+        PropertyCommand::Document(ApplyUsdOps {
+            doc_id,
+            parent_gen: None,
+            label: format!("Edit {key}"),
+            ops,
+        })
     }))
 }
 
@@ -963,7 +948,7 @@ fn install_shader(
     pending: &mut crate::shader_sources::PendingShaderSources,
     catalog: &mut lunco_materials::ShaderCatalog,
     registry: &lunco_api::registry::ApiEntityRegistry,
-    q_look: &Query<Option<&ShaderLook>>,
+    live: &Query<()>,
     commands: &mut Commands,
 ) -> Result<String, String> {
     #[cfg(target_arch = "wasm32")]
@@ -977,7 +962,7 @@ fn install_shader(
             pending,
             catalog,
             registry,
-            q_look,
+            live,
             commands,
         );
         Err("Creating shader files requires a native filesystem".into())
@@ -999,10 +984,10 @@ fn install_shader(
             let entity = registry
                 .resolve(&lunco_core::GlobalEntityId::from_raw(target))
                 .ok_or_else(|| format!("Shader target {target} is not a live entity"))?;
-            q_look
-                .get(entity)
-                .map_err(|_| format!("Shader target {target} is no longer live"))?;
-            Some(entity)
+            if !live.contains(entity) {
+                return Err(format!("Shader target {target} is no longer live"));
+            }
+            Some(target)
         };
         let primary = twin_roots
             .map(|roots| roots.primary())
@@ -1041,12 +1026,13 @@ fn install_shader(
         asset_server.reload(load_address.clone());
         catalog.add(load_address.clone());
         if let Some(target) = target {
-            author_shader_look(
-                commands,
-                target,
-                q_look.get(target).ok().flatten(),
-                &load_address,
-            );
+            // The simulation owns live looks; the command reaches it from a window.
+            commands.trigger(SetObjectProperty {
+                entity_id: target,
+                property: "shader".into(),
+                value: source_uri.clone(),
+                intent: EditIntent::default(),
+            });
         }
         info!("INSTALL_SHADER: registered {source_uri}");
         Ok(source_uri)
@@ -1086,7 +1072,7 @@ pub fn on_create_shader(
     mut pending: ResMut<crate::shader_sources::PendingShaderSources>,
     mut catalog: ResMut<lunco_materials::ShaderCatalog>,
     registry: Res<lunco_api::registry::ApiEntityRegistry>,
-    q_look: Query<Option<&ShaderLook>>,
+    live: Query<()>,
     mut commands: Commands,
 ) -> Result<lunco_command_contracts::Ack, String> {
     let ev = trigger.event();
@@ -1105,7 +1091,7 @@ pub fn on_create_shader(
         &mut pending,
         &mut catalog,
         &registry,
-        &q_look,
+        &live,
         &mut commands,
     )
     .inspect_err(|error| warn!("CREATE_SHADER: {error}"))?;
@@ -1149,7 +1135,7 @@ pub fn on_import_shader(
     >,
     #[cfg(not(target_arch = "wasm32"))] mut catalog: ResMut<lunco_materials::ShaderCatalog>,
     #[cfg(not(target_arch = "wasm32"))] registry: Res<lunco_api::registry::ApiEntityRegistry>,
-    #[cfg(not(target_arch = "wasm32"))] q_look: Query<Option<&ShaderLook>>,
+    #[cfg(not(target_arch = "wasm32"))] live: Query<()>,
     #[cfg(not(target_arch = "wasm32"))] mut commands: Commands,
 ) -> Result<lunco_command_contracts::Ack, String> {
     #[cfg(target_arch = "wasm32")]
@@ -1180,7 +1166,7 @@ pub fn on_import_shader(
             &mut pending,
             &mut catalog,
             &registry,
-            &q_look,
+            &live,
             &mut commands,
         )
         .inspect_err(|error| warn!("IMPORT_SHADER: {error}"))?;

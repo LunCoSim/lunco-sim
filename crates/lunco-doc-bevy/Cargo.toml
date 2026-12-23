@@ -7,9 +7,6 @@ description = "Bevy integration for the LunCoSim Document System — generic doc
 
 [dependencies]
 bevy = { workspace = true }
-# egui powers document-view repaint fanout. Optional so a headless `--no-default-features` build (server) drops
-# egui→winit entirely; the document-lifecycle events/types stay egui-free.
-bevy_egui = { workspace = true, optional = true }
 # `Command`, `on_command`, `register_commands` macro re-exports.
 lunco-core = { path = "../lunco-core" }
 lunco-doc = { path = "../lunco-doc" }
@@ -19,13 +16,6 @@ lunco-twin-journal = { path = "../lunco-twin-journal" }
 # back into the domain's `D::Op` — the networked-edit consume path.
 serde = { workspace = true }
 serde_json = { workspace = true }
-# Durable journal persistence (headless-safe): byte-level I/O + the user config
-# dir. Both are egui-free, so they don't pull UI into the headless server.
-
-[features]
-default = ["ui"]
-# The egui-dependent view-sync systems. Off ⇒ no bevy_egui.
-ui = ["dep:bevy_egui"]
 
 [lints]
 workspace = true

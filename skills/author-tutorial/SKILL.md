@@ -101,6 +101,8 @@ Use the shared prelude:
 
 - `hint(...)`, `spotlight(anchor, caption)`, and `notify_kind(...)` for
   presentation;
+- `guided_hud_signals(list)` for a live chart or gauge of a recorded signal, with
+  a threshold line, on the lesson's card;
 - `coach_step(steps, index)` with `tutorials::tour_event` for a guided tour;
 - `mission(me, ctx)` and `objective(...)` for an objective-driven exercise;
 - `input_binding(...)`/`input_hint(...)` for the controller-owned semantic

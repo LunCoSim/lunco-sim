@@ -18,7 +18,8 @@ export LUNCOSIM_EPHEMERAL_SETTINGS=1
 export LUNCOSIM_ISOLATED_RUN=1
 
 BIN="${LUNCOSIM_BIN:-target/debug/luncosim}"
-CONTRACT_TIMEOUT="${RENDER_CONTRACT_TIMEOUT:-120}"
+# Ends a hung process. A test that waits for loading reports its own stall.
+CONTRACT_TIMEOUT="${RENDER_CONTRACT_TIMEOUT:-900}"
 API_PORT="${RENDER_CONTRACT_API_PORT:-4800}"
 LOG_DIR="target/scene-tests"
 RUN_ID="$(date +%Y%m%dT%H%M%S)-$$"

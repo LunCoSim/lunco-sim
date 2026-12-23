@@ -151,6 +151,20 @@ selects that prefix without sorting the full pending population and retains the
 remainder for the next pass. This bounds discovery spikes while preserving
 deterministic projection order.
 
+A generated Cylinder, Cone, Capsule or Plane runs along +Y, and its geometry
+basis turns it onto the authored `axis`. `primitive_frame_is_shared` in
+`lunco-usd-bevy-scene` decides where that basis goes. A prim with prim
+children, `PhysicsRigidBodyAPI` or `PhysxVehicleWheelAPI` shares its frame, so
+its entity keeps the authored pose and a child named by `UsdVisualMeshTarget`
+carries the basis, the mesh and the look; a standalone collider applies the
+basis to its own shape. Any other axial prim composes the basis into its
+entity pose and records it in `UsdPoseGeometryBasis`, which every later writer
+of the authored rotation applies (live edits and transform animation). Adding
+a first child to such a prim projects it again. Mesh-local +Y remains the
+primitive's axis in both cases, which is the contract shaders use. The editor
+scene test `primitive_axis_frames` checks both cases in the running scene and
+in the editor preview.
+
 Wheel coordinates keep three independent facts: the authored rigid-body pose,
 the mechanical axle/steering directions, and the geometry basis. The shared
 `lunco-usd-bevy-scene::read_geometry_orientation` reader maps generated
@@ -162,6 +176,8 @@ projector prepares native collision geometry and its basis together, then
 applies that basis once inside the authored body frame. Rendering narrows the
 same basis explicitly for its visual child. `PhysicalWheel` retains independent
 mechanical and geometry bases so client roll is `roll_about_axle * geometry_basis`.
+Every prim child of a wheel moves with the hub in both realizations, except a
+strut part marked with `LunCoSuspensionVisualAPI`.
 An explicit child with standard `purpose=render` is the wheel's render root.
 Its rest rotation and geometry basis affect presentation only; both wheel
 realizations roll about the authored mechanical axle. Hide the collision
@@ -196,7 +212,9 @@ retained mesh contact needs measured rolling, slip and penetration validation.
 projection slice. Its default loading scale of three applies to the time and
 entity limits for both prim projection and direct-child admission. The host
 returns between updates to service status and input. A completed scene uses
-the regular budgets for subsequent updates and edits.
+the regular budgets for subsequent updates and edits. Resetting or retiring a prim
+discards its unfinished child admission, so a rebuild that starts during another
+admits every child again.
 
 `UsdSimulationProjectionSettings` keeps simulation and ownerless marker work
 separately bounded (32 and 128 per Update by default); zero limits raise a
@@ -1165,6 +1183,7 @@ and a malformed value raises `usd-physics-scene-tuning-invalid` and changes noth
 
 | Attribute | Avian setting | Engine default |
 |---|---|---|
+| `lunco:physics:substeps` | `SubstepCount`, 1 to 64; every `PhysicsScene` that authors it must agree | 8 |
 | `physxScene:bounceThreshold` | `SolverConfig::restitution_threshold` | Avian's, 1 m/s |
 | `lunco:physics:speculativeByDefault` | speculative contacts for bodies that author nothing | simulator setting |
 | `physxScene:enableCCD` | false turns swept CCD off for every body, as in PhysX | not restricted |
@@ -1198,8 +1217,11 @@ body stops at the surface instead of being found inside it, without extra
 substeps, while a swept body is also traced along its trajectory once it moves
 faster than the sweep threshold. Static and kinematic bodies are neither swept
 nor speculative. The physical wheel component authors `enableCCD = true`.
-`lunco-physics::scene_tuning` owns the mapping; the substep count is not authored
-here and stays the engine standard.
+`lunco-physics::scene_tuning` owns the mapping. PhysX has no scene substep
+count, because its solver iterations are authored per body, so the count is a
+LunCo attribute. A script may change it live with `set_physics_substeps(n)`;
+scene teardown restores the engine standard. An invalid or disagreeing count is
+not applied and lint reports `physics-scene-substeps-invalid`.
 
 ### Structural limits and crashes
 
@@ -1737,7 +1759,7 @@ codes. Native ordered-transform variation and consumed appearance samples determ
 An animated rigid body is demoted to `RigidBody::Kinematic` (`lunco-usd-avian`) so the
 sampler's writes don't fight the physics solver. Unbound authored animation follows
 `SimulationPresentationTime`; an explicit `TimeBinding` may select the editor's
-**animation-preview** domain, driven by `ControlAnimation` and the Inspector
+**animation-preview** domain, driven by `ControlAnimation` and the Environment panel's
 **Animation** section. See [`19-unified-time-and-clock.md`](19-unified-time-and-clock.md)
 for the clock model.
 

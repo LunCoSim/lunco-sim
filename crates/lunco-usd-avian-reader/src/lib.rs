@@ -14,55 +14,66 @@ pub mod joint;
 /// PhysxSceneAPI's step rate: fixed simulation steps per simulated second.
 pub const PHYSX_SCENE_TIME_STEPS_PER_SECOND: &str = "physxScene:timeStepsPerSecond";
 
+/// `LunCoPhysicsSceneAPI`'s solver substeps per fixed simulation step. PhysX
+/// authors solver iterations per body and has no scene substep count.
+pub const LUNCO_PHYSICS_SUBSTEPS: &str = "lunco:physics:substeps";
+
 /// The scene's step rate from its `PhysicsScene` prims. A scene that authors
 /// none runs at the default rate; every authored value must agree, because
 /// one scene has one simulation clock.
 pub fn scene_steps_per_second(reader: &dyn UsdReadObject) -> Result<u32, String> {
+    let steps = agreed_scene_count(reader, PHYSX_SCENE_TIME_STEPS_PER_SECOND, |steps| {
+        lunco_core_runtime::validate_simulation_hz(steps as f64).map(|_| ())
+    })?;
+    Ok(steps.unwrap_or(lunco_core_runtime::DEFAULT_SIMULATION_HZ as u32))
+}
+
+/// The solver substeps the scene's `PhysicsScene` prims author, or `None` for
+/// the engine standard. Every authored value must agree, because one scene has
+/// one solver.
+pub fn scene_physics_substeps(reader: &dyn UsdReadObject) -> Result<Option<u32>, String> {
+    agreed_scene_count(reader, LUNCO_PHYSICS_SUBSTEPS, |count| {
+        u32::try_from(count)
+            .map_err(|_| "outside the supported range".to_string())
+            .and_then(lunco_physics::validate_substep_count)
+    })
+}
+
+/// One whole number that every `PhysicsScene` authoring `attr` agrees on.
+fn agreed_scene_count(
+    reader: &dyn UsdReadObject,
+    attr: &str,
+    validate: impl Fn(i128) -> Result<(), String>,
+) -> Result<Option<u32>, String> {
     let mut selected: Option<(u32, SdfPath)> = None;
     for path in reader.prim_paths_matching(&["PhysicsScene"], &[]) {
-        let steps = match reader.attr_value(&path, PHYSX_SCENE_TIME_STEPS_PER_SECOND) {
-            None if reader.has_authored_attribute(&path, PHYSX_SCENE_TIME_STEPS_PER_SECOND) => {
-                return Err(format!(
-                    "{path}.{PHYSX_SCENE_TIME_STEPS_PER_SECOND} has no readable value"
-                ));
+        let count = match reader.attr_value(&path, attr) {
+            None if reader.has_authored_attribute(&path, attr) => {
+                return Err(format!("{path}.{attr} has no readable value"));
             }
             None => continue,
-            Some(openusd::sdf::Value::Uint(steps)) => i128::from(steps),
-            Some(openusd::sdf::Value::Uint64(steps)) => i128::from(steps),
-            Some(openusd::sdf::Value::Int(steps)) => i128::from(steps),
-            Some(openusd::sdf::Value::Int64(steps)) => i128::from(steps),
+            Some(openusd::sdf::Value::Uint(count)) => i128::from(count),
+            Some(openusd::sdf::Value::Uint64(count)) => i128::from(count),
+            Some(openusd::sdf::Value::Int(count)) => i128::from(count),
+            Some(openusd::sdf::Value::Int64(count)) => i128::from(count),
             Some(other) => {
-                return Err(format!(
-                    "{path}.{PHYSX_SCENE_TIME_STEPS_PER_SECOND} must be an integer, found {other:?}"
-                ));
+                return Err(format!("{path}.{attr} must be an integer, found {other:?}"));
             }
         };
-        let steps = u32::try_from(steps)
-            .map_err(|_| {
-                format!(
-                    "{path}.{PHYSX_SCENE_TIME_STEPS_PER_SECOND} = {steps} is outside 1..={} steps per second",
-                    lunco_core_runtime::MAX_SIMULATION_HZ as u32
-                )
-            })
-            .and_then(|steps| {
-                lunco_core_runtime::validate_simulation_hz(f64::from(steps))
-                    .map(|_| steps)
-                    .map_err(|error| format!("{path}.{PHYSX_SCENE_TIME_STEPS_PER_SECOND}: {error}"))
-            })?;
+        validate(count).map_err(|error| format!("{path}.{attr} = {count}: {error}"))?;
+        let count = u32::try_from(count)
+            .map_err(|_| format!("{path}.{attr} = {count} is outside the supported range"))?;
         match &selected {
-            Some((first, first_path)) if *first != steps => {
+            Some((first, first_path)) if *first != count => {
                 return Err(format!(
-                    "PhysicsScene step rates disagree: {first_path} authors {first} and {path} authors {steps}"
+                    "PhysicsScene values disagree: {first_path}.{attr} is {first} and {path}.{attr} is {count}"
                 ));
             }
             Some(_) => {}
-            None => selected = Some((steps, path)),
+            None => selected = Some((count, path)),
         }
     }
-    Ok(selected.map_or(
-        lunco_core_runtime::DEFAULT_SIMULATION_HZ as u32,
-        |(steps, _)| steps,
-    ))
+    Ok(selected.map(|(count, _)| count))
 }
 
 /// Read a scalar only when its authored value is readable. `None` is reserved

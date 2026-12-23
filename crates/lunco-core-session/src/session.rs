@@ -34,6 +34,7 @@
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use lunco_command_contracts::{Reject, SessionId};
+use lunco_telemetry_core::{OrderedTelemetryEvent, Severity, TelemetryEvent, TelemetryValue};
 use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,
@@ -779,6 +780,9 @@ pub enum SessionInputProducer {
     LocalUser { session_id: SessionId },
     /// Internal simulation-owner lifecycle action, such as releasing disconnected input holds.
     RuntimeLifecycle,
+    /// Reader of a device or service outside the simulation. The payload names
+    /// what it read.
+    ExternalSource,
 }
 
 impl SessionInputProducer {
@@ -865,6 +869,7 @@ impl SessionInputProducer {
             Self::LocalUser { .. } => "local_user",
             Self::Network { .. } => "network",
             Self::RuntimeLifecycle => "runtime_lifecycle",
+            Self::ExternalSource => "external_source",
         }
     }
 
@@ -879,7 +884,8 @@ impl SessionInputProducer {
             Self::PhysicalController { .. }
             | Self::LocalUser { .. }
             | Self::Network { .. }
-            | Self::RuntimeLifecycle => None,
+            | Self::RuntimeLifecycle
+            | Self::ExternalSource => None,
         }
     }
 }
@@ -968,6 +974,38 @@ pub enum SessionInputPayload {
     /// Release controller holds at a lifecycle boundary while preserving
     /// authored program setpoints.
     ControlInputsReleased,
+    /// A participant replays recorded data: which artifact, and its content.
+    /// Written when a capture starts and whenever the artifact is replaced, so
+    /// the capture states every external value the run read.
+    SourceArtifact {
+        /// Address of the artifact.
+        artifact: String,
+        /// SHA-256 of its bytes, in lowercase hexadecimal.
+        sha256: String,
+    },
+    /// A reading from a device or service, published as a telemetry event at
+    /// its fixed tick. It belongs to the scene rather than to one participant,
+    /// so the record's `target` is the scene's world grid.
+    ExternalEvent {
+        /// Name of the published event.
+        name: String,
+        /// What was read, exactly as scripts receive it.
+        data: TelemetryValue,
+    },
+}
+
+/// Whether every number in `value` is finite, so that a record compares equal
+/// to its own replay.
+fn is_finite_value(value: &TelemetryValue) -> bool {
+    match value {
+        TelemetryValue::F64(value) => value.is_finite(),
+        TelemetryValue::Array(values) => values.iter().all(is_finite_value),
+        TelemetryValue::Map(entries) => entries.values().all(is_finite_value),
+        TelemetryValue::I64(_)
+        | TelemetryValue::U64(_)
+        | TelemetryValue::Bool(_)
+        | TelemetryValue::String(_) => true,
+    }
 }
 
 /// Named writes for one participant in a multi-target port transaction.
@@ -1198,6 +1236,22 @@ fn validate_session_input(
             }
         }
         SessionInputPayload::ControlInputsReleased => {}
+        SessionInputPayload::SourceArtifact { artifact, sha256 } => {
+            if artifact.trim().is_empty() {
+                return Err("source artifact requires an address".to_owned());
+            }
+            if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err("source artifact requires a SHA-256 digest".to_owned());
+            }
+        }
+        SessionInputPayload::ExternalEvent { name, data } => {
+            if name.trim().is_empty() {
+                return Err("external event requires a name".to_owned());
+            }
+            if !is_finite_value(data) {
+                return Err(format!("external event '{name}' holds a non-finite number"));
+            }
+        }
     }
 
     if target.get() == 0 {
@@ -1292,7 +1346,17 @@ fn validate_session_input(
             SessionInputPayload::PortInputRelease { .. }
             | SessionInputPayload::ControlInputRelease { .. },
         )
-        | (SessionInputProducer::RuntimeLifecycle, SessionInputPayload::ControlInputsReleased) => {}
+        | (
+            SessionInputProducer::RuntimeLifecycle,
+            SessionInputPayload::ControlInputsReleased | SessionInputPayload::SourceArtifact { .. },
+        )
+        | (SessionInputProducer::ExternalSource, SessionInputPayload::ExternalEvent { .. }) => {}
+        (SessionInputProducer::ExternalSource, _) => {
+            return Err("external source producer requires an external event".to_owned());
+        }
+        (_, SessionInputPayload::ExternalEvent { .. }) => {
+            return Err("external event requires an external source producer".to_owned());
+        }
         (SessionInputProducer::PhysicalController { .. }, _) => {
             return Err("physical controller producer requires a physical intent frame".to_owned());
         }
@@ -1301,6 +1365,9 @@ fn validate_session_input(
         }
         (SessionInputProducer::RuntimeLifecycle, _) => {
             return Err("runtime lifecycle producer requires a lifecycle payload".to_owned());
+        }
+        (_, SessionInputPayload::SourceArtifact { .. }) => {
+            return Err("source artifact requires a runtime lifecycle producer".to_owned());
         }
         (_, SessionInputPayload::ControlInputsReleased) => {
             return Err(
@@ -1736,6 +1803,23 @@ pub fn commit_due_session_inputs(world: &mut World) {
         });
         world.flush();
     }
+}
+
+/// Publish an admitted reading to telemetry subscribers. Commits run one after
+/// another in admission order, so the event keeps that order.
+pub(crate) fn publish_external_event(commit: On<SessionInputCommit>, mut commands: Commands) {
+    let SessionInputPayload::ExternalEvent { name, data } = &commit.record().payload else {
+        return;
+    };
+    commands.trigger(OrderedTelemetryEvent(TelemetryEvent {
+        name: name.clone(),
+        source: 0,
+        severity: Severity::Info,
+        data: data.clone(),
+        timestamp: 0.0,
+        sim_secs: 0.0,
+        sim_tick: 0,
+    }));
 }
 
 fn report_session_input_error(world: &mut World, message: String) {

@@ -936,7 +936,7 @@ And the last edge before that one was a **single billboard `Text2d` label on a s
 text label. **Only `cargo tree` sees any of this.**
 
 Hence [`scripts/check_render_decoupling.sh`](../../scripts/check_render_decoupling.sh):
-it asserts the server links none of `wgpu`/`bevy_render`/`bevy_pbr`/`bevy_core_pipeline`/`egui`/`winit`,
+it asserts the server links none of `wgpu`/`bevy_render`/`bevy_pbr`/`bevy_core_pipeline`/`egui`/`winit`/`bevy_input_focus`,
 and that `bevy_pbr` remains confined to the explicit render boundaries (`lunco-render-bevy`,
 `lunco-workbench`, the GUI application, and USD visual dev targets). The review's central lesson was
 *the craft is high, the enforcement is absent.* This is the enforcement.

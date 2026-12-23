@@ -8,10 +8,9 @@
 //! paint helpers [`paint_hover_card`] and [`paint_flow_dots`].
 
 use bevy_egui::egui;
-use lunco_canvas::{DrawCtx, Node as CanvasNode, NodeVisual, Pos as CanvasPos};
+use lunco_canvas::{DrawCtx, Node as CanvasNode, NodeVisual, Pos as CanvasPos, port_edge_dir};
 use lunco_theme::ColorAlpha;
 
-use super::edge::port_edge_dir;
 use super::paint::paint_dashed_rect;
 use super::port::{PortShape, paint_input_control_widget, paint_port_shape};
 use super::theme::{canvas_theme_from_ctx, modelica_icon_palette_from_ctx};

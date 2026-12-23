@@ -437,7 +437,13 @@ The globe's resident mesh cap defaults to 72 MiB. A Twin can override it in
 `twin.toml` with the positive integer byte setting
 `[settings] "celestial.globe_lod.max_resident_mesh_bytes" = 100663296`.
 The application applies the override when the active Twin settings change,
-not in the frame loop. An invalid value is reported and holds globe LOD
+not in the frame loop; the simulation reads the setting and the window, which
+draws the globe, mirrors it. One selected cover takes at most half of the cap,
+so its replacement can load while the view moves. A view that asks for more gets
+a coarser globe that still covers the whole body, and Recent Events reports
+"Globe detail is reduced" once per scene; raise the setting to get the detail
+back. `scenes/tests/globe_memory_limit/runner.usda` is the acceptance scene.
+An invalid value is reported and holds globe LOD
 reconciliation; correct the Twin setting before diagnosing a coverage failure.
 A geodetic site frame without an authored local surface uses the body terrain
 directly and requests no local handoff. Validate this and duplicate-surface
@@ -489,8 +495,8 @@ no pending stream work. Derived-map preparation is separate from simulation
 readiness; a usable viewport alone does not prove that preparation has finished.
 The main camera stays inactive behind the loading backdrop while the
 simulation prepares the scene, then renders behind it until the view's first
-complete frame (`first_frame`): terrain cover, textures and GPU pipelines are
-prepared before the backdrop lifts. Validate the first visible main-view screenshot as
+complete frame (`first_frame`): terrain cover, textures, GPU pipelines and the
+Twin's workbench layout are prepared before the backdrop lifts. Validate the first visible main-view screenshot as
 well as settled coverage, since main-world draw publication is not GPU receipt.
 Use `TerrainLodStatus.exposed_viewport_camera` for the exposed-camera milestone,
 not a nonzero tile count. The progressive-startup driver checks the first

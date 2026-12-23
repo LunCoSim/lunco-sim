@@ -49,6 +49,14 @@ pub const JOINT_FORCE_PORT: &str = "force";
 /// Completed torque on body2 along a revolute joint's positive hinge axis (N m).
 pub const JOINT_TORQUE_PORT: &str = "torque";
 
+/// Torque of gravity along a revolute joint's positive coordinate, from the
+/// bodies it carries (N m). See [`crate::articulation::joint_gravity_effort`].
+pub const JOINT_GRAVITY_TORQUE_PORT: &str = "gravity_torque";
+
+/// Force of gravity along a prismatic joint's positive coordinate, from the
+/// bodies it carries (N). See [`crate::articulation::joint_gravity_effort`].
+pub const JOINT_GRAVITY_FORCE_PORT: &str = "gravity_force";
+
 /// A solved scalar torque applied across a revolute joint.
 ///
 /// The scalar is a physical torque from an authored runtime port. The joint

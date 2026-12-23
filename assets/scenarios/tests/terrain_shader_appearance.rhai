@@ -2,7 +2,8 @@
 // The camera is authored in USD so near/middle/far coverage is stable and this
 // scenario also enables the native depth, normal, and motion-vector passes.
 const TEST_KIND = "graphics";
-const WAIT_S = 3.0;
+// Real seconds in which no part of the terrain moves before the wait fails.
+const STALL_S = 60.0;
 const CAMERA = "/TerrainShaderAppearance/TerrainCamera";
 
 fn simulation_dependencies(me, ctx) {
@@ -14,7 +15,7 @@ fn nonzero_u64(value) { value.to_string() != "0" }
 fn zero_u64(value) { value.to_string() == "0" }
 
 fn on_start(me, ctx) {
-    this.elapsed = 0.0;
+    this.wait = ();
     this.done = false;
     let camera = find_path(CAMERA);
     report_verdict([
@@ -27,8 +28,6 @@ fn on_start(me, ctx) {
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-
     let status = query("TerrainLodStatus", #{});
     let stream = ();
     let status_ok = status != () && status.stream != ();
@@ -41,6 +40,12 @@ fn on_tick(me, ctx) {
         && zero_u64(stream.pending)
         && stream.resident == stream.wanted
         && stream.focus_resident == stream.focus_wanted;
+
+    this.wait = t_progress(this.wait, if status_ok {
+        #{ camera: status.viewport_camera, wanted: stream.wanted, resident: stream.resident,
+           pending: stream.pending, failed: stream.failed,
+           focus_wanted: stream.focus_wanted, focus_resident: stream.focus_resident }
+    } else { "no terrain status" });
 
     if settled {
         this.done = true;
@@ -55,8 +60,9 @@ fn on_tick(me, ctx) {
         return;
     }
 
-    if this.elapsed >= WAIT_S {
+    if this.wait.stalled_s >= STALL_S {
         this.done = true;
+        print("terrain stopped loading at " + this.wait.state);
         report_verdict([
             t_true(status_ok, "TerrainLodStatus did not return stream state"),
             t_true(active, "terrain did not publish an active visual camera demand"),

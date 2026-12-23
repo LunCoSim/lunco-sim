@@ -23,12 +23,10 @@ use lunco_api::queries::{
 };
 use lunco_api_core::{ApiErrorCode, ApiValue, api_value};
 use lunco_core::{AppSceneExt, Command, SceneResource, on_command, register_commands};
-use lunco_geotiff::{GeoRaster, SampleFilter};
+use lunco_geotiff::{GeoRaster, MAX_HELD_SAMPLES, SampleFilter};
 
 /// Largest source file read for one layer, bytes.
 const MAX_SOURCE_BYTES: usize = 256 * 1024 * 1024;
-/// Largest band held for one layer, samples.
-const MAX_SAMPLES: u64 = 8192 * 8192;
 /// Most points one `RasterLayer` query samples.
 const MAX_POINTS: usize = 65_536;
 
@@ -155,7 +153,7 @@ async fn read_layer(server: AssetServer, path: AssetPath<'static>) -> Result<Geo
     )
     .await
     .map_err(|error| format!("reading `{path}`: {error}"))?;
-    GeoRaster::decode(&bytes, MAX_SAMPLES).map_err(|error| format!("`{path}`: {error}"))
+    GeoRaster::decode(&bytes, MAX_HELD_SAMPLES).map_err(|error| format!("`{path}`: {error}"))
 }
 
 /// Publish completed loads whose generation is still current.

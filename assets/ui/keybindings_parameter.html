@@ -1,0 +1,13 @@
+<template>
+  <property name="key">—</property>
+  <property name="name_field">—</property>
+  <property name="value_field">—</property>
+  <property name="type_field">—</property>
+
+  <node tag:class="form-row">
+    <input type="text" tag:class="form-input keybinding-parameter-name" tag:aria_label="Parameter name" tag:ui_form="input_keybindings" tag:ui_field="{name_field}" />
+    <input type="text" tag:class="form-input keybinding-parameter-value" tag:aria_label="Parameter value" tag:ui_form="input_keybindings" tag:ui_field="{value_field}" />
+    <select tag:ui_form="input_keybindings" tag:ui_field="{type_field}" tag:ui_source="parameter_types" tag:aria_label="Parameter type" tag:ui_action="keybindings.parameter_type" tag:parameter="{key}" />
+    <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="keybindings.remove_parameter" tag:parameter="{key}"><text>Remove</text></button>
+  </node>
+</template>

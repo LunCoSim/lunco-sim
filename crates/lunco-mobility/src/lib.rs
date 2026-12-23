@@ -157,8 +157,6 @@ impl Plugin for LunCoMobilityPlugin {
             .register_type::<JointedWheelTire>()
             .register_type::<TireLateralStiffnessGraph>()
             .register_type::<DifferentialCoupling>()
-            .register_type::<SuspensionPiston>()
-            .register_type::<SuspensionSpring>()
             .register_type::<WheelBodyMount>()
             .register_type::<RaycastMassContribution>()
             .add_observer(mark_wheel_ports_causal)
@@ -215,7 +213,6 @@ impl Plugin for LunCoMobilityPlugin {
                     refresh_dynamically_fixed_bodies,
                     apply_wheel_suspension,
                     update_raycast_support_state,
-                    update_suspension_visuals,
                     // HEADING, then SOLVE THE TIRE, then APPLY IT. Heading first so the
                     // contact basis is this tick's heading; the spin solve produces the
                     // patch force; `apply_wheel_drive` only hands it to the body. The
@@ -300,13 +297,10 @@ impl Plugin for LunCoMobilityPlugin {
         )
         // Publish each raycast wheel's axle state from this tick's spin and
         // the rays cast against the stepped bodies, before the snapshot, and
-        // pose this World's wheel visuals from it.
+        // pose this World's wheel parts from it.
         .add_systems(
             FixedPostUpdate,
-            (
-                wheel_axle::publish_wheel_axle,
-                wheel_axle::pose_wheel_visuals,
-            )
+            (wheel_axle::publish_wheel_axle, wheel_axle::pose_wheel_parts)
                 .chain()
                 .after(WheelRaycastResultsSet)
                 .run_if(any_with_component::<WheelRaycast>),
@@ -330,7 +324,6 @@ impl Plugin for LunCoMobilityPlugin {
                 refresh_dynamically_fixed_bodies,
                 apply_wheel_suspension,
                 update_raycast_support_state,
-                update_suspension_visuals,
                 // HEADING, then SOLVE THE TIRE, then APPLY IT. Heading first so the
                 // contact basis is this tick's heading; the spin solve produces the
                 // patch force; `apply_wheel_drive` only hands it to the body. The
@@ -2921,12 +2914,10 @@ pub struct WheelRaycast {
     pub wheel_radius: f64,
     /// Full authored tire width used by generic presentation consumers.
     pub wheel_width: f64,
-    /// Entity for the visual mesh to be transformed.
-    pub visual_entity: Option<Entity>,
-    /// Render-root rest rotation composed with its geometry basis from USD.
-    /// Independent of the mechanical axle; mesh geometry has no primitive basis.
-    /// This is a render-boundary quaternion; physics state remains f64.
-    pub visual_base_rotation: Quat,
+    /// Rest rotation of the child that draws the wheel prim's own mesh, from
+    /// its USD geometry basis. `None` when an authored render root draws the
+    /// wheel. This is a render-boundary quaternion; physics state remains f64.
+    pub visual_mount_basis: Option<Quat>,
     /// Resultant normal force from the last physics tick, used for friction calculations.
     pub last_normal_force: f64,
     /// Drives the visible spin of the wheel mesh.
@@ -2997,8 +2988,7 @@ impl Default for WheelRaycast {
             heading_port: Entity::PLACEHOLDER,
             wheel_radius: 0.0,
             wheel_width: 0.0,
-            visual_entity: None,
-            visual_base_rotation: Quat::IDENTITY,
+            visual_mount_basis: None,
             last_normal_force: 0.0,
             spin_angle: 0.0,
             spin_velocity: 0.0,
@@ -4936,88 +4926,6 @@ mod oracle {
             assert!(chi.is_finite() && force.is_finite());
             assert!(*force >= 0.0);
             assert!(*force <= 2.0 * k * chi.max(0.0) + 1.0);
-        }
-    }
-}
-
-/// Marker component added to an entity representing the suspension piston visual.
-/// Stores the initial Y coordinate so that we can offset it relative to the wheel's
-/// visual displacement.
-#[derive(Component, Debug, Clone, Reflect)]
-#[reflect(Component)]
-pub struct SuspensionPiston {
-    pub initial_y: f32,
-}
-
-/// Marker component added to an entity representing the suspension spring visual.
-#[derive(Component, Debug, Clone, Reflect)]
-#[reflect(Component)]
-pub struct SuspensionSpring;
-
-/// Animate USD-authored visual suspension components (casing, piston, spring)
-/// based on the raycast wheel's dynamic suspension compression.
-///
-/// The `SuspensionPiston` / `SuspensionSpring` marker components are stamped at
-/// LOAD time by `process_usd_sim_prim_read` (lunco-usd-sim) from the prim's
-/// authored `lunco:suspensionVisual:role` token — NOT detected here by name and
-/// NOT lazy-attached. This system only reads the markers and
-/// translates/scales the visuals along the Y-axis relative to their rest
-/// positions. See `assets/components/mobility/suspensions/standard.usda`.
-fn update_suspension_visuals(
-    q_wheels: Query<(&WheelRaycast, &Suspension, &RayHits, Option<&Children>)>,
-    mut q_piston: Query<(&mut Transform, &SuspensionPiston), Without<WheelRaycast>>,
-    mut q_spring: Query<
-        &mut Transform,
-        (
-            With<SuspensionSpring>,
-            Without<WheelRaycast>,
-            Without<SuspensionPiston>,
-        ),
-    >,
-) {
-    for (wheel, susp, hits, children) in q_wheels.iter() {
-        let Some(children) = children else {
-            continue;
-        };
-
-        let mut current_distance = susp.rest_length;
-        if let Some(hit) = hits.iter_sorted().next() {
-            if f64::from(hit.distance) < susp.rest_length {
-                current_distance = f64::from(hit.distance);
-            }
-        }
-
-        // Hub and strut top in WHEEL-LOCAL Y (the wheel prim is the axle): the hub
-        // rises by the compression, the top is fixed at `strut_offset`.
-        let hub_y = susp.rest_length - current_distance;
-        let top_y = strut_offset(susp.rest_length, wheel.wheel_radius);
-        let delta_y = susp.rest_length - current_distance;
-
-        for child in children.iter() {
-            if Some(child) == wheel.visual_entity {
-                continue;
-            }
-
-            if let Ok((mut tf, piston)) = q_piston.get_mut(child) {
-                let translation_y = (piston.initial_y as f64 + delta_y) as f32;
-                if tf.translation.y != translation_y {
-                    tf.translation.y = translation_y;
-                }
-            } else if let Ok(mut tf) = q_spring.get_mut(child) {
-                let rest_susp_length = strut_offset(susp.rest_length, wheel.wheel_radius);
-                if rest_susp_length > 1e-4 {
-                    let current_susp_length = (current_distance - wheel.wheel_radius).max(0.0);
-                    let scale_y = (current_susp_length / rest_susp_length) as f32;
-                    if tf.scale.y != scale_y {
-                        tf.scale.y = scale_y;
-                    }
-                    // The coil spans hub → strut top, so it sits at their midpoint.
-                    let translation_y = ((hub_y + top_y) / 2.0) as f32;
-                    if tf.translation.y != translation_y {
-                        tf.translation.y = translation_y;
-                    }
-                }
-            }
         }
     }
 }

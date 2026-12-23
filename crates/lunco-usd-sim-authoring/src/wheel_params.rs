@@ -636,11 +636,9 @@ impl WheelParams {
         drive_port: Entity,
         speed_port: Entity,
         heading_port: Entity,
-        visual_entity: Option<Entity>,
     ) -> WheelRaycast {
         let mut wheel = WheelRaycast {
             wheel_radius: self.radius,
-            visual_entity,
             drive_port,
             speed_port,
             heading_port,
@@ -652,7 +650,7 @@ impl WheelParams {
 
     /// Write the tunable numbers into an existing `WheelRaycast` — the same
     /// mapping `to_wheel_raycast` uses, exposed so the live resync path can
-    /// re-derive a spawned wheel in place (ports/visual/state untouched).
+    /// re-derive a spawned wheel in place (ports/state untouched).
     pub fn apply_to_raycast(&self, wheel: &mut WheelRaycast) {
         wheel.wheel_radius = self.radius;
         wheel.wheel_width = self.width;

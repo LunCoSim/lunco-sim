@@ -25,8 +25,8 @@ actions into authored document operations: explicit Persistent `SpawnEntity` use
 replication.
 `AcquireControl`, `SetPorts`, terrain spawning, time control, and other
 transient runtime actions still lack complete session capture, so deterministic
-session replay is not built. Archive version 7 retains typed producers,
-Modelica inputs, port transactions and explicit releases. Its reader accepts
+session replay is not built. Archive version 9 retains typed producers,
+Modelica inputs, port transactions, explicit releases and external readings. Its reader accepts
 exactly that version and rejects every other discriminator before decoding.
 A completed capture can be exported as a bounded binary archive; baseline state, remaining command
 inputs, and a playback consumer are still absent.
@@ -189,12 +189,17 @@ uses that external ingress queue and capture stream. Its typed record retains
 the producer, scene-root and active-frame identities, catalog entry, exact
 `f64` pose, correlation id, assigned tick and sequence, and reserved root
 `GlobalEntityId`; commit applies the reserved identity before ordinary entity
-admission and network replication. The canonical `WorldGrid` has deterministic
+admission and network replication. A `source_artifact` record names each data
+file a dataset participant replays, with its SHA-256. An `external_event` record
+holds one reading of a device or service (`WatchModbus`, `WatchSerialLines`,
+`WatchJson`) exactly as scripts receive it, under the `external_source` producer
+and the scene's world grid as target; its commit publishes the event, so the
+record names the tick on which scripts could first act on the reading. The canonical `WorldGrid` has deterministic
 content provenance for stable active-frame identity. Explicit Persistent spawning
 continues through `ApplyUsdOps` and the Twin journal, without a duplicate
 session-input record. `SessionInputCaptureArchive` checks the record contract
-and encodes version 7 archives bounded to 65,536 records and 16 MiB. The reader
-requires exactly version 7, including authenticated network producer identities.
+and encodes version 9 archives bounded to 65,536 records and 16 MiB. The reader
+requires exactly version 9, including authenticated network producer identities.
 On native hosts, `ExportSessionInputCapture` accepts a completed capture,
 shares its immutable records with a `Background`-priority `AsyncWorkAdmission`
 job, encodes away from the simulation schedule, and writes through

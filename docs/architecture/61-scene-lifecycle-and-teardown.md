@@ -107,8 +107,9 @@ with scene preparation for the CPU. Once the simulation is prepared, the camera
 renders behind the backdrop (`SceneViewport::rendering_behind_cover`) until the
 window World draws the view's first complete frame (`first_frame`
 presentation readiness: meshes loaded, no surface waiting for its textures, no
-visual subsystem busy on the status bus, and the view's mesh items drawn with
-compiled pipelines). Camera-local terrain selection and GPU pipeline
+visual subsystem busy on the status bus, the view's mesh items drawn with
+compiled pipelines, and the active Twin's workbench layout restored, so no panel
+that is about to be replaced covers the scene). Camera-local terrain selection and GPU pipeline
 preparation therefore run behind the backdrop, which lifts once per scene. A
 camera is bound to the view some frames after the scene is prepared, and the
 backdrop waits for it; a scene whose camera contract failed has no frame to wait
@@ -424,7 +425,9 @@ pending tree builds, port snapshots, row indexes and edit drafts are resources
 rather than fields on application-owned panel objects; hidden panels therefore
 release outgoing data without painting. Tree publication revisions remain
 monotonic across reset and are independent of worker submission revisions.
-The live Inspector snapshot is a registered scene resource. Parameter drafts
+The live Inspector snapshot and the edits of its shown rows are registered scene
+resources. A row's key names the selected object, so an edit that arrives after the
+selection changed is refused. Parameter drafts
 belong to an explicit preview and document, survive unrelated scene reloads,
 and retire immediately at `DocumentClosed` or when the preview owner removes
 or replaces that session. Draft retirement runs independently of panel paint.

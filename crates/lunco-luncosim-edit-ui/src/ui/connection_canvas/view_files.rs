@@ -2,10 +2,11 @@
 
 use super::{UsdCanvasSessionState, UsdCanvasState};
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
 use lunco_core::{ActiveCommandId, Command, CommandResults, on_command, register_commands};
 use lunco_doc::diagram_view::{DiagramPosition, DiagramView, DiagramViewOp, DiagramViews};
 use lunco_doc::{Ack, Document, DocumentId, Mutation, OpId};
+use lunco_status_core::status_bus::{BusyScope, StatusBus};
+use lunco_status_core::tracked_task::{TrackedTask, spawn_tracked};
 
 /// Create an independent named scope and layout in the bound diagram view document.
 #[Command(default, window)]
@@ -452,7 +453,7 @@ struct FileResult {
 struct PendingViewFile {
     lease: super::CanvasSourceLease,
     command_id: Option<u64>,
-    task: Task<FileResult>,
+    task: TrackedTask<FileResult>,
 }
 #[derive(Resource, Default)]
 pub struct PendingViewFiles {
@@ -506,6 +507,7 @@ fn view_file(
     trigger: On<ConnectionViewFile>,
     mut views: ResMut<UsdCanvasState>,
     mut pending: ResMut<PendingViewFiles>,
+    mut status: ResMut<StatusBus>,
     command: Res<ActiveCommandId>,
     mut results: ResMut<CommandResults>,
 ) {
@@ -564,53 +566,63 @@ fn view_file(
         let path = cmd.path.clone();
         let save = cmd.save;
         let command_id = command.get();
+        let label = format!(
+            "{} diagram view {path}",
+            if save { "Saving" } else { "Loading" }
+        );
         pending.tasks.insert(
             cmd.view_id,
             PendingViewFile {
                 lease,
                 command_id,
-                task: AsyncComputeTaskPool::get().spawn(async move {
-                    let mut loaded = None;
-                    let mut warnings = Vec::new();
-                    let result = (|| -> Result<(), String> {
-                        let file = std::path::Path::new(&path);
-                        if save {
-                            data.validate().map_err(|error| error.to_string())?;
-                            let bytes =
-                                toml::to_string_pretty(&data).map_err(|error| error.to_string())?;
-                            lunco_storage::write_file_sync(file, bytes.as_bytes())
-                                .map_err(|error| error.to_string())?;
-                        } else {
-                            match lunco_storage::read_text_file_sync(file) {
-                                Ok(text) => {
-                                    let (imported, issues) = read_views(&text, &data.source);
-                                    warnings = issues;
-                                    loaded = Some(imported);
-                                }
-                                Err(error) => {
-                                    warnings.push(format!(
-                                        "View file unavailable: {error}; using automatic layout"
-                                    ));
-                                    loaded = Some(
-                                        lunco_doc::diagram_view::DiagramViewDocument::new(
-                                            data.source.clone(),
-                                        )
-                                        .data()
-                                        .clone(),
-                                    );
+                task: spawn_tracked(
+                    &mut status,
+                    BusyScope::Global,
+                    "connection-view",
+                    label,
+                    async move {
+                        let mut loaded = None;
+                        let mut warnings = Vec::new();
+                        let result = (|| -> Result<(), String> {
+                            let file = std::path::Path::new(&path);
+                            if save {
+                                data.validate().map_err(|error| error.to_string())?;
+                                let bytes = toml::to_string_pretty(&data)
+                                    .map_err(|error| error.to_string())?;
+                                lunco_storage::write_file_sync(file, bytes.as_bytes())
+                                    .map_err(|error| error.to_string())?;
+                            } else {
+                                match lunco_storage::read_text_file_sync(file) {
+                                    Ok(text) => {
+                                        let (imported, issues) = read_views(&text, &data.source);
+                                        warnings = issues;
+                                        loaded = Some(imported);
+                                    }
+                                    Err(error) => {
+                                        warnings.push(format!(
+                                            "View file unavailable: {error}; using automatic layout"
+                                        ));
+                                        loaded = Some(
+                                            lunco_doc::diagram_view::DiagramViewDocument::new(
+                                                data.source.clone(),
+                                            )
+                                            .data()
+                                            .clone(),
+                                        );
+                                    }
                                 }
                             }
+                            Ok(())
+                        })();
+                        FileResult {
+                            data: loaded,
+                            path,
+                            generation,
+                            result,
+                            warnings,
                         }
-                        Ok(())
-                    })();
-                    FileResult {
-                        data: loaded,
-                        path,
-                        generation,
-                        result,
-                        warnings,
-                    }
-                }),
+                    },
+                ),
             },
         );
         state.last_error = None;
@@ -647,7 +659,9 @@ pub fn poll_view_files(
         .tasks
         .iter_mut()
         .filter_map(|(id, pending)| {
-            future::block_on(future::poll_once(&mut pending.task))
+            pending
+                .task
+                .poll_once()
                 .map(|result| (*id, pending.lease, pending.command_id, result))
         })
         .collect();
@@ -874,12 +888,13 @@ mod lifecycle_tests {
 
     #[test]
     fn scene_lifecycle_fences_diagram_work_and_preserves_live_previews() {
-        let pool = AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+        bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
         let mut app = App::new();
         app.init_scene_resource::<UsdCanvasState>()
             .init_scene_resource::<LayoutJobs>()
             .init_scene_resource::<PendingViewFiles>()
             .init_resource::<CommandResults>()
+            .init_resource::<StatusBus>()
             .add_systems(lunco_core::SceneTeardown, retire_scene_view_files)
             .add_systems(Update, poll_view_files)
             .add_observer(super::super::retire_closed_diagram_document);
@@ -927,6 +942,13 @@ mod lifecycle_tests {
             app.world_mut()
                 .resource_mut::<CommandResults>()
                 .insert(command, CommandOutcome::Pending);
+            let task = spawn_tracked(
+                &mut app.world_mut().resource_mut::<StatusBus>(),
+                BusyScope::Global,
+                "connection-view",
+                "Loading",
+                std::future::pending(),
+            );
             app.world_mut()
                 .resource_mut::<PendingViewFiles>()
                 .tasks
@@ -935,7 +957,7 @@ mod lifecycle_tests {
                     PendingViewFile {
                         lease,
                         command_id: Some(command),
-                        task: pool.spawn(future::pending()),
+                        task,
                     },
                 );
         }

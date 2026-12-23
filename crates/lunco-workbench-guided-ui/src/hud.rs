@@ -1,16 +1,21 @@
 //! Independently owned HUD cards, perspective scope, and explicit callback lifetimes.
 
 use crate::GuidedCaller;
+use crate::signals::{GuidedHudSignal, GuidedHudSignals, SignalReport, validate};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 use lunco_command_contracts::{Ack, OpId, Reject};
-use lunco_core::{AppSceneExt, Command, SceneResource, on_command, register_commands};
+use lunco_core::{
+    AppSceneExt, Command, DiagnosticSeverity, RuntimeDiagnostic, RuntimeDiagnostics, SceneResource,
+    on_command, register_commands,
+};
+use lunco_exposure_core::{ChartFeeds, GUIDED_HUD_DIAGNOSTIC_PRODUCER};
 use lunco_scripting_bridge_core::ToolHookBinding;
 use lunco_workbench_core::{
     HudVisibility, Panel, PanelCtx, PanelId, PanelSlot, PerspectiveId, WorkbenchPanelAppExt,
     WorkbenchSnapshot, presentation::HelpAnchors,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Host default for the scene HUD's complete hint/objectives/action card.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
@@ -55,6 +60,7 @@ struct HudCard {
     title: Option<String>,
     hint: String,
     objectives: String,
+    signals: GuidedHudSignals,
     actions: Option<BoundActions>,
     // None uses the host default; Some([]) explicitly allows all perspectives.
     perspectives: Option<Vec<String>>,
@@ -113,7 +119,10 @@ impl HudCard {
     }
 
     fn has_content(&self) -> bool {
-        !self.hint.is_empty() || !self.objectives.is_empty() || self.actions.is_some()
+        !self.hint.is_empty()
+            || !self.objectives.is_empty()
+            || !self.signals.is_empty()
+            || self.actions.is_some()
     }
 }
 
@@ -512,7 +521,9 @@ pub(crate) fn install(app: &mut App) {
     app.register_panel(GuidancePanel)
         .init_scene_resource::<GuidedHuds>()
         .init_resource::<GuidedHudVisibility>()
+        .init_resource::<ChartFeeds>()
         .add_systems(Startup, register_hud_menu)
+        .add_systems(Update, sync_signals)
         .add_observer(set_card_visibility)
         .add_observer(set_card_docked)
         .add_observer(toggle_card_collapsed)
@@ -528,6 +539,7 @@ pub(crate) fn install(app: &mut App) {
         .mark_client_local::<SetObjectives>()
         .mark_client_local::<SetGuidedHudActions>()
         .mark_client_local::<SetGuidedHudPerspectives>()
+        .mark_client_local::<SetGuidedHudSignals>()
         .mark_client_local::<SetGuidedHudLayout>()
         .mark_client_local::<InspectGuidedHud>();
 }
@@ -597,6 +609,22 @@ pub struct SetGuidedHudActions {
     /// Current button set in display order.
     #[serde(default)]
     pub actions: Vec<GuidedHudAction>,
+}
+
+/// Show recorded signals on the HUD card as small time charts or gauges, up to
+/// six. The set replaces the previous one; an empty `signals` list clears it.
+/// An invalid entry rejects the whole set. A signal that nothing records shows
+/// the reason on the card and raises a `guided-hud` diagnostic. Rhai:
+/// `guided_hud_signals(list)`.
+#[Command(default, window)]
+pub struct SetGuidedHudSignals {
+    /// Scene card id. Omitted/empty uses the calling script's own card.
+    #[serde(default)]
+    #[reflect(default)]
+    pub hud: String,
+    /// Signals in display order.
+    #[serde(default)]
+    pub signals: Vec<GuidedHudSignal>,
 }
 
 /// Set the whole card's perspective scope. Empty `perspectives` allows all.
@@ -760,6 +788,76 @@ fn on_set_guided_hud_actions(
     Ok(Ack::new(OpId::new()))
 }
 
+#[on_command(SetGuidedHudSignals)]
+fn on_set_guided_hud_signals(
+    trigger: On<SetGuidedHudSignals>,
+    mut hud: ResMut<GuidedHuds>,
+    caller: GuidedCaller,
+) -> Result<Ack, String> {
+    let clearing = cmd.signals.is_empty();
+    let owner = publication_owner(&cmd.hud, &caller, clearing)?;
+    validate(&cmd.signals).inspect_err(|error| warn!("[guided-hud] {error}"))?;
+    hud.update_card(owner, clearing, |card| card.signals.replace(&cmd.signals));
+    Ok(Ack::new(OpId::new()))
+}
+
+/// Ask the chart feed for the signals of every card, and give the cards what it
+/// published. Runs only when the cards or the published data change.
+fn sync_signals(
+    mut huds: ResMut<GuidedHuds>,
+    mut feeds: ResMut<ChartFeeds>,
+    findings: Option<ResMut<RuntimeDiagnostics>>,
+    mut seen: Local<Option<u64>>,
+) {
+    let cards_changed = huds.is_changed();
+    if !cards_changed && *seen == Some(feeds.data_revision) {
+        return;
+    }
+    let had_signals = !feeds.requests_of(GUIDED_HUD_DIAGNOSTIC_PRODUCER).is_empty();
+    if cards_changed {
+        let requests: BTreeSet<_> = huds
+            .cards
+            .values()
+            .flat_map(|card| card.signals.iter().map(GuidedHudSignal::request))
+            .collect();
+        if requests != *feeds.requests_of(GUIDED_HUD_DIAGNOSTIC_PRODUCER) {
+            feeds.set_requests(GUIDED_HUD_DIAGNOSTIC_PRODUCER, requests, BTreeSet::new());
+        }
+    }
+    *seen = Some(feeds.data_revision);
+    if !had_signals && feeds.requests_of(GUIDED_HUD_DIAGNOSTIC_PRODUCER).is_empty() {
+        return;
+    }
+    for card in huds.cards.values_mut() {
+        card.signals.read(&feeds);
+    }
+    let Some(mut findings) = findings else {
+        return;
+    };
+    let current: Vec<_> = huds
+        .cards
+        .values()
+        .flat_map(|card| card.signals.missing())
+        .map(|(signal, reason)| RuntimeDiagnostic {
+            code: "guided-hud-signal-missing".into(),
+            severity: DiagnosticSeverity::Warning,
+            producer: GUIDED_HUD_DIAGNOSTIC_PRODUCER.into(),
+            subject: signal.prim.clone(),
+            message: format!(
+                "HUD {} `{}` reads signal `{}` of `{}`: {reason}",
+                signal.kind, signal.label, signal.signal, signal.prim
+            ),
+        })
+        .collect();
+    let known = findings
+        .findings
+        .iter()
+        .filter(|finding| finding.producer == GUIDED_HUD_DIAGNOSTIC_PRODUCER);
+    if !known.eq(&current) {
+        findings.replace_producer(GUIDED_HUD_DIAGNOSTIC_PRODUCER, current);
+    }
+}
+
 #[on_command(SetGuidedHudPerspectives)]
 fn on_set_guided_hud_perspectives(
     trigger: On<SetGuidedHudPerspectives>,
@@ -790,6 +888,7 @@ struct HudCardReport<'a> {
     author: Option<u64>,
     hint: &'a str,
     objectives: &'a str,
+    signals: Vec<SignalReport<'a>>,
     actions: &'a [GuidedHudAction],
     perspectives: &'a Option<Vec<String>>,
     visible: bool,
@@ -881,6 +980,7 @@ fn on_inspect_guided_hud(
                 },
                 hint: &card.hint,
                 objectives: &card.objectives,
+                signals: card.signals.report(),
                 actions: card
                     .actions
                     .as_ref()
@@ -970,8 +1070,14 @@ fn render_card_content(
         }
         ui.label(egui::RichText::new(&hud.hint).color(theme.tokens.text));
     }
-    if let Some(actions) = &hud.actions {
+    if !hud.signals.is_empty() {
         if !hud.hint.is_empty() || show_objectives {
+            ui.add_space(8.0);
+        }
+        hud.signals.render(ui, theme, hud.layout.text_scale);
+    }
+    if let Some(actions) = &hud.actions {
+        if !hud.hint.is_empty() || show_objectives || !hud.signals.is_empty() {
             ui.add_space(8.0);
             ui.separator();
             ui.add_space(6.0);
@@ -1125,6 +1231,7 @@ register_commands!(
     on_set_hint,
     on_set_objectives,
     on_set_guided_hud_actions,
+    on_set_guided_hud_signals,
     on_set_guided_hud_perspectives,
     on_inspect_guided_hud,
 );

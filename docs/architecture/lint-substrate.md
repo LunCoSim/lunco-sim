@@ -95,7 +95,7 @@ facts.vehicle_parts[] #{ path, type, vehicle, body, purpose, collision_api,
                          render_excluded_by_proxy, visual_only, shape_valid,
                          contract }
 facts.stage     #{ meters_per_unit_authored, fixed_hz, step_rate_error,
-                   physics_substeps, substep_dt }
+                   physics_substeps, physics_substeps_error, substep_dt }
 facts.drives[]  #{ path, joint_type, body0, body1, valid, realization,
                    stiffness, damping, max_force }
 facts.armatures[] #{ path, joint_type, armature, valid, error }
@@ -388,12 +388,14 @@ unbind_policy("lint.usd");                                // remove the active i
 ## Change-driven solver-profile lint
 
 `lunco-physics` owns the live native `SubstepCount`, the default of eight and the
-supported diagnostic range 1–64. More than eight remains allowed. The owner
+supported range 1–64, and the count a scene authors with
+`lunco:physics:substeps`. A live count above the scene's own remains allowed. The owner
 publishes `PhysicsSolverConfigurationChanged` after an actual configuration
 change; writing the same value does not publish again.
 
 `lunco-scene-validation::physics_lint` consumes that event and invokes
-`lint.physics` with typed integer facts `{substeps, standard_substeps}` and the
+`lint.physics` with typed integer facts `{substeps, standard_substeps}`, where the
+standard is the count the scene authors or the default, and the
 contact facts described below. The
 startup-installed application policy chooses the threshold, severity and wording.
 The execution context is Application / Lifecycle / Event; it does not inherit a

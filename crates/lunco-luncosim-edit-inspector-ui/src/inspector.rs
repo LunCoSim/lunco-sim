@@ -1,25 +1,20 @@
-//! Inspector panel — `lunco-workbench::Panel` implementation.
+//! The Inspector's sections and the edits they make.
 //!
-//! Migrates the old standalone egui window to use bevy_workbench docking.
-//! Provides editable sliders for transform, physics, and wheel parameters.
-//!
-//! **WP-8 reactive shape:** `render` takes a capability-narrowed
-//! [`PanelCtx`] — no raw `&mut World`. Reads go through
-//! [`PanelCtx::resource`]/[`PanelCtx::get`] (and, for query-derived data
-//! like the scene sun / camera / joint, the change-driven
-//! [`InspectorView`] view-model produced by [`populate_inspector_view`]);
-//! every mutation is emitted as a typed intent and applied by an observer after
-//! the egui pass.
+//! [`inspector_rows`] describes the selection as [`Rows`], which
+//! `assets/ui/inspector.html` shows. Reads go through [`PanelCtx`] and, for
+//! query-derived data such as the camera or joint, the change-driven
+//! [`InspectorView`]. Every edit is a typed event, applied by an observer below or
+//! by the command's own owner.
 
+use crate::rows::{Limits, Rows};
 use bevy::prelude::*;
-use egui;
 use lunco_command_contracts::OpId;
 use lunco_control_core::{EguiFocus, IntentState, UserIntent};
 use lunco_core::EditIntent;
 use lunco_doc::Document;
 use lunco_embodiment_core::roles::{Embodiment, LocalEmbodiment};
 use lunco_modelica_runtime::SetModelicaParameter;
-use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
+use lunco_workbench_core::PanelCtx;
 // Appearance INTENT. The Material (PBR) section edits this component, not the
 // material asset — see `material_pbr_section`.
 use lunco_luncosim_edit_inspector_core::{InspectorView, JointReadout};
@@ -27,7 +22,6 @@ use lunco_materials::{ParamValue, ShaderLook};
 use lunco_render::PbrLook;
 use lunco_scene_command_contracts::{DeleteEntity, MoveEntity};
 
-use lunco_obstacle_field::{ObstacleFieldSpec, Pattern, plugin::UpdateObstacleFieldSpec};
 use lunco_physics::joint::JOINT_ANGLE_PORT;
 
 use lunco_scene_selection::SelectedEntities;
@@ -623,141 +617,6 @@ pub(crate) fn on_pbr_material_requested(trigger: On<PbrMaterialRequested>, mut c
 // View-model (WP-8) — query-derived inspector state.
 // ─────────────────────────────────────────────────────────────────────
 
-/// Inspector panel — editable entity parameters.
-#[derive(Default)]
-pub struct Inspector {
-    editable_parts_cache: Option<EditablePartsCache>,
-}
-
-struct EditablePartsCache {
-    root: Entity,
-    stage_revision: Option<u64>,
-    parts: Vec<Entity>,
-}
-
-impl Inspector {
-    /// Reuse the selected USD root's material-bearing entity index until its
-    /// selection or projected stage changes.
-    fn cached_editable_parts<'a>(&'a mut self, ctx: &PanelCtx, root: Entity) -> &'a [Entity] {
-        let stage_revision = ctx
-            .get::<lunco_usd_bevy_scene::UsdPrimPath>(root)
-            .and_then(|_| {
-                ctx.resource::<lunco_usd_bevy_scene::UsdStageRevision>()
-                    .map(|revision| revision.0)
-            });
-        let current = stage_revision.is_some()
-            && self
-                .editable_parts_cache
-                .as_ref()
-                .is_some_and(|cache| cache.root == root && cache.stage_revision == stage_revision);
-
-        if !current {
-            self.editable_parts_cache = Some(EditablePartsCache {
-                root,
-                stage_revision,
-                parts: editable_parts(ctx, root),
-            });
-        }
-
-        &self
-            .editable_parts_cache
-            .as_ref()
-            .expect("the material part index was just populated")
-            .parts
-    }
-}
-
-impl Panel for Inspector {
-    fn id(&self) -> PanelId {
-        PanelId("sandbox_inspector")
-    }
-    fn title(&self) -> String {
-        "Scene Properties".into()
-    }
-    fn default_slot(&self) -> PanelSlot {
-        PanelSlot::RightInspector
-    }
-    fn menu_group(&self) -> lunco_workbench_core::PanelMenuGroup {
-        lunco_workbench_core::PanelMenuGroup::Builder
-    }
-    fn transparent_background(&self) -> bool {
-        true
-    }
-
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        ctx.panel_content_frame().show(ui, |ui| {
-            // The Inspector stacks many sections (Environment, Transform,
-            // Physics, Wheel, Shader, Material, Modelica) and can exceed the
-            // panel height — scroll so the lower sections stay reachable.
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, true])
-                .show(ui, |ui| inspector_content(self, ui, ctx));
-        });
-    }
-}
-
-/// Environment panel — global scene environment, lighting, terrain, LOD & obstacle field settings.
-pub struct EnvironmentPanel;
-
-impl Panel for EnvironmentPanel {
-    fn id(&self) -> PanelId {
-        PanelId("sandbox_environment")
-    }
-    fn title(&self) -> String {
-        "Environment".into()
-    }
-    fn default_slot(&self) -> PanelSlot {
-        PanelSlot::RightInspector
-    }
-    fn menu_group(&self) -> lunco_workbench_core::PanelMenuGroup {
-        lunco_workbench_core::PanelMenuGroup::Editor
-    }
-    fn transparent_background(&self) -> bool {
-        true
-    }
-
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        ctx.panel_content_frame().show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, true])
-                .show(ui, |ui| environment_panel_content(self, ui, ctx));
-        });
-    }
-}
-
-fn environment_panel_content(_panel: &mut EnvironmentPanel, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-    ui.heading("Environment");
-
-    // ── Environment (sun + ambient) ──────────────────────────────
-    egui::CollapsingHeader::new("Sun & Ambient")
-        .default_open(true)
-        .show(ui, |ui| environment_section(ui, ctx));
-    ui.separator();
-
-    // ── Animation transport (play/pause/scrub/rate) ──────────────
-    egui::CollapsingHeader::new("Animation")
-        .default_open(true)
-        .show(ui, |ui| animation_transport_section(ui, ctx));
-    ui.separator();
-
-    // ── Camera (exposure + post-process) ─────────────────────────
-    egui::CollapsingHeader::new("Camera")
-        .default_open(true)
-        .show(ui, |ui| camera_section(ui, ctx));
-    ui.separator();
-
-    // ── Terrain Overlay (slope-hazard analysis VIEW) ─────────────
-    egui::CollapsingHeader::new("Terrain Overlay")
-        .default_open(true)
-        .show(ui, |ui| terrain_overlay_section(ui, ctx));
-    ui.separator();
-
-    // ── Obstacle Field (procedural craters + rocks) ──────────────
-    egui::CollapsingHeader::new("Obstacle Field (Craters & Rocks)")
-        .default_open(true)
-        .show(ui, |ui| obstacle_field_section(ui, ctx));
-}
-
 /// Delete the selected entity through the same typed command as the Inspector
 /// button. The shortcut comes from `UserIntent::DeleteSelection`, so it remains
 /// rebindable and never fires while an egui field or cursor tool owns input.
@@ -802,89 +661,6 @@ impl DeleteSelectionIntent<'_, '_> {
                 .iter()
                 .any(|intent| intent.just_pressed(&UserIntent::DeleteSelection))
     }
-}
-
-/// Show the document lease that owns the focused Editor projection.
-///
-/// The Inspector is shared with the live simulation, so the document context
-/// must be visible before any selected-entity fields. This is a read-only
-/// projection of the existing viewport, document registry, and proposal
-/// review state; it does not infer a document from an ECS entity.
-fn usd_editor_session_context(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-    let Some((preview, doc, edit_target, projected_generation, projection_ready)) = ctx
-        .resource::<lunco_usd_viewport_core::UsdViewportState>()
-        .and_then(|viewport| {
-            viewport.focused_session().map(|session| {
-                (
-                    session.id(),
-                    session.doc(),
-                    session.edit_target().clone(),
-                    session.projected_generation(),
-                    session.projection_ready(),
-                )
-            })
-        })
-    else {
-        return;
-    };
-    let document_state = ctx
-        .resource::<lunco_doc_bevy::DocumentRegistry<lunco_usd_document::document::UsdDocument>>()
-        .and_then(|registry| registry.host(doc))
-        .map(|host| {
-            let document = host.document();
-            (
-                document.generation(),
-                document.base_revision(),
-                document.is_dirty(),
-            )
-        });
-    let proposals = ctx
-        .resource::<lunco_usd_core::edit_session::UsdEditSessions>()
-        .map(|sessions| {
-            sessions
-                .for_document(doc)
-                .map(|proposal| proposal.summary())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-
-    ui.group(|ui| {
-        ui.collapsing("Document diagnostics", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.small(format!("preview {}", preview.0));
-                ui.small(format!("document {doc}"));
-                ui.small(format!("target {}", edit_target.as_str()));
-            });
-            ui.horizontal_wrapped(|ui| {
-                if projection_ready {
-                    ui.small(format!("projected generation {projected_generation}"));
-                } else {
-                    ui.label("USD projection pending");
-                }
-                if let Some((generation, base_revision, dirty)) = document_state {
-                    ui.small(format!("document generation {generation}"));
-                    ui.small(format!("base revision {base_revision}"));
-                    ui.small(if dirty { "modified" } else { "saved" });
-                } else {
-                    ui.colored_label(ui.visuals().error_fg_color, "document is not open");
-                }
-            });
-            if proposals.is_empty() {
-                ui.label("proposal: none");
-            } else {
-                for proposal in proposals {
-                    ui.small(format!(
-                        "proposal #{} · {} · {} · {} op(s)",
-                        proposal.id.0,
-                        proposal.scope.as_str(),
-                        proposal.state.as_str(),
-                        proposal.operation_count
-                    ));
-                }
-            }
-        });
-    });
-    ui.separator();
 }
 
 /// The explicit authoring lease for one entity in the focused USD preview.
@@ -941,40 +717,285 @@ fn focused_preview_prim_context(ctx: &PanelCtx, entity: Entity) -> Option<Previe
     })
 }
 
-/// Values from the current pointer gesture, keyed to the exact preview sample.
-#[derive(Resource, Default)]
-pub(crate) struct PreviewPoseDraft(Option<(egui::Id, [[f64; 3]; 3])>);
-impl lunco_core::SceneResource for PreviewPoseDraft {}
+/// The Inspector's rows for the current selection.
+pub(crate) fn inspector_rows(parts: &mut EditablePartsCache, rows: &mut Rows, ctx: &mut PanelCtx) {
+    usd_editor_session_context(rows, ctx);
 
-fn usd_edit_released(response: &egui::Response) -> bool {
-    response.drag_stopped() || (response.changed() && !response.dragged())
+    let Some(entity) = ctx.resource::<SelectedEntities>().and_then(|s| s.primary()) else {
+        rows.heading("No entity selected");
+        rows.note(
+            "Click an entity in the viewport or the Entity List; Shift extends and Ctrl removes.",
+        );
+        return;
+    };
+
+    let name = ctx.get::<Name>(entity).map(|name| name.as_str().to_owned());
+    let semantic_name = lunco_core::entity_display_name(
+        ctx.get::<Name>(entity),
+        ctx.get::<lunco_core::markers::Callsign>(entity),
+        ctx.get::<lunco_core::CatalogEntryId>(entity),
+    );
+    let display_name = ctx
+        .resource::<InspectorView>()
+        .and_then(|view| view.selected_display_name.clone())
+        .unwrap_or(semantic_name);
+    if !display_name.is_empty() {
+        rows.heading(&display_name);
+    }
+    if let Some(path) = name.filter(|path| path.starts_with('/')) {
+        rows.value("path", "USD path", path);
+    }
+    if let Some(id) = ctx
+        .resource::<lunco_api::registry::ApiEntityRegistry>()
+        .and_then(|registry| registry.api_id_for(entity))
+    {
+        rows.value("api", "API entity", id.get().to_string());
+    }
+
+    if let Some(projection) = ctx.get::<Projection>(entity).cloned() {
+        camera_projection_section(rows, entity, projection);
+    }
+    comms_orbit_section(rows, ctx, entity);
+    // Attributes that author a `customData {min,max,unit}` UI hint.
+    usd_parameters_section(rows, ctx, entity);
+    // Which configuration this prim composes with: a rover's drivetrain, a
+    // scenario scene's terrain site.
+    usd_variants_section(rows, ctx, entity);
+    // Snap an attached part onto the socket it declares (doc 48 §3.1).
+    mount_section(rows, ctx, entity);
+    // Authored USD Physics joint facts are distinct from the live joint setpoint
+    // below.
+    crate::usd_joint::authored_joint_section(rows, ctx, entity);
+    crate::usd_animation::authored_animation_section(rows, ctx, entity);
+
+    // A USD preview has no live entity identity or physics body. Its transform
+    // is edited in the document; only live simulation entities use MoveEntity.
+    if let Some(preview) = focused_preview_prim_context(ctx, entity) {
+        usd_preview_transform_section(rows, ctx, entity, preview);
+    } else if inspector_preview_root(ctx, entity).is_none()
+        && ctx.get::<Transform>(entity).is_some()
+    {
+        live_position_section(rows, ctx, entity);
+    }
+    physics_section(rows, ctx, entity);
+    appearance_sections(parts, rows, ctx, entity);
+    modelica_parameters_section(rows, ctx, entity);
+    if let Some(joint) = ctx.resource::<InspectorView>().and_then(|view| view.joint)
+        && rows.section("joint", "Joint", true)
+    {
+        joint_control_rows(rows, joint);
+    }
+
+    if !rows.section("remove", "Remove", true) {
+        return;
+    }
+    if inspector_preview_root(ctx, entity).is_some() {
+        if let Some(lease) = focused_preview_prim_context(ctx, entity) {
+            rows.action("deactivate", "Deactivate prim in USD", move |ctx| {
+                ctx.trigger(ApplyUsdOps {
+                    doc_id: lease.doc,
+                    parent_gen: Some(lease.generation),
+                    label: "Deactivate prim in USD".into(),
+                    ops: vec![UsdOp::SetActive {
+                        edit_target: lease.edit_target.clone(),
+                        path: lease.path.clone(),
+                        active: false,
+                    }],
+                });
+            });
+        }
+    } else {
+        let delete = |intent: EditIntent| {
+            move |ctx: &mut PanelCtx| {
+                ctx.trigger(DeleteEntity {
+                    target: entity,
+                    intent,
+                })
+            }
+        };
+        rows.action(
+            "live",
+            "Remove from live scene (Del)",
+            delete(EditIntent::Interactive),
+        );
+        if ctx.get::<UsdPrimPath>(entity).is_some() {
+            rows.action(
+                "usd",
+                "Delete from mounted USD",
+                delete(EditIntent::Persistent),
+            );
+        }
+    }
 }
 
-/// Edit the selected preview prim's canonical local transform.
+/// The shortest decimal that names the same `f32`, as an `f64`.
+fn exact(value: f32) -> f64 {
+    value.to_string().parse().unwrap_or(f64::from(value))
+}
+
+/// Show the document lease that owns the focused Editor projection.
 ///
-/// The controls intentionally author only after a drag or typed value is
-/// committed. A single Inspector gesture therefore produces one
-/// `ApplyUsdOps` journal/change-set, while the document projector remains the
-/// only source that updates the preview after the commit.
+/// The Inspector is shared with the live simulation, so the document context
+/// comes before any selected-entity fields. It is a read-only projection of the
+/// viewport, document registry and proposal review state.
+fn usd_editor_session_context(rows: &mut Rows, ctx: &PanelCtx) {
+    let Some(session) = ctx
+        .resource::<lunco_usd_viewport_core::UsdViewportState>()
+        .and_then(|viewport| viewport.focused_session())
+    else {
+        return;
+    };
+    if !rows.section("document", "Document diagnostics", false) {
+        return;
+    }
+    let doc = session.doc();
+    rows.value("preview", "Preview", session.id().0.to_string());
+    rows.value("document", "Document", doc.to_string());
+    rows.value("target", "Edit target", session.edit_target().as_str());
+    if session.projection_ready() {
+        let generation = session.projected_generation().to_string();
+        rows.value("projected", "Projected generation", generation);
+    } else {
+        rows.note("USD projection pending");
+    }
+    let host = ctx
+        .resource::<lunco_doc_bevy::DocumentRegistry<lunco_usd_document::document::UsdDocument>>()
+        .and_then(|registry| registry.host(doc));
+    if let Some(host) = host {
+        let document = host.document();
+        rows.value(
+            "generation",
+            "Document generation",
+            document.generation().to_string(),
+        );
+        rows.value(
+            "base",
+            "Base revision",
+            document.base_revision().to_string(),
+        );
+        let state = if document.is_dirty() {
+            "modified"
+        } else {
+            "saved"
+        };
+        rows.value("state", "State", state);
+    } else {
+        rows.problem("document is not open");
+    }
+    let mut none = true;
+    if let Some(sessions) = ctx.resource::<lunco_usd_core::edit_session::UsdEditSessions>() {
+        for proposal in sessions.for_document(doc) {
+            let proposal = proposal.summary();
+            none = false;
+            rows.note(format!(
+                "proposal #{} · {} · {} · {} op(s)",
+                proposal.id.0,
+                proposal.scope.as_str(),
+                proposal.state.as_str(),
+                proposal.operation_count
+            ));
+        }
+    }
+    if none {
+        rows.note("proposal: none");
+    }
+}
+
+/// Edit the selected preview prim's canonical local transform. One gesture is one
+/// `ApplyUsdOps` change set; the document projector is the only source that
+/// updates the preview.
 fn usd_preview_transform_section(
-    ui: &mut egui::Ui,
-    ctx: &mut PanelCtx,
+    rows: &mut Rows,
+    ctx: &PanelCtx,
     entity: Entity,
     preview: PreviewPrimContext,
 ) {
-    let Some(prim) = ctx.get::<UsdPrimPath>(entity) else {
+    if !rows.section("transform", "USD transform", true) {
         return;
+    }
+    let matrix = with_preview_pose(ctx, entity, |reader, time_code| {
+        lunco_usd_bevy_stage::local_pose_matrix(reader, &preview.path, time_code)
+            .map_err(|error| error.to_string())
+    });
+    let matrix = match matrix {
+        Some(Ok(matrix)) => matrix,
+        Some(Err(error)) => return rows.problem(error),
+        None => return rows.note("Preparing USD transform"),
     };
-    let Some((stages, asset)) = ctx
-        .non_send::<lunco_usd_bevy_stage::canonical::CanonicalStages>()
-        .zip(
-            ctx.resource::<Assets<lunco_usd_bevy_stage::UsdStageAsset>>()
-                .and_then(|assets| assets.get(prim.stage_handle.id())),
-        )
-    else {
-        ui.label("Preparing USD transform");
-        return;
+    let (scale, rotation, translation) = matrix.to_scale_rotation_translation();
+    rows.note("Local · canonical metres · Euler XYZ degrees · scale unitless");
+    let author = |channel: PoseChannel, current: [f64; 3], shown: [f64; 3]| {
+        let preview = preview.clone();
+        move |ctx: &mut PanelCtx, edited: &[f64]| {
+            let value = edited_axes(current, shown, edited);
+            author_preview_pose(ctx, entity, &preview, channel, value.into());
+        }
     };
+    let (translation, scale) = (translation.to_array(), scale.to_array());
+    let rotation = lunco_usd_document::document::usd_rotate_xyz_degrees(rotation);
+    // Angles are derived from the matrix; its last digits are noise.
+    let shown_rotation = rounded(rotation, 1e9);
+    rows.vector(
+        "translate",
+        "Position",
+        &translation,
+        "X Y Z",
+        Limits::free(0.1).unit("m"),
+        author(PoseChannel::Translation, translation, translation),
+    );
+    rows.vector(
+        "rotate",
+        "Rotation",
+        &shown_rotation,
+        "X Y Z",
+        Limits::free(0.5).unit("°"),
+        author(PoseChannel::Rotation, rotation, shown_rotation),
+    );
+    rows.vector(
+        "scale",
+        "Scale",
+        &scale,
+        "X Y Z",
+        Limits::free(0.01),
+        author(PoseChannel::Scale, scale, scale),
+    );
+}
+
+/// `values` rounded for reading, at `per_unit` steps in one unit.
+fn rounded(values: [f64; 3], per_unit: f64) -> [f64; 3] {
+    values.map(|value| (value * per_unit).round() / per_unit)
+}
+
+/// The axes the user changed, and the exact current value of the others.
+fn edited_axes(current: [f64; 3], shown: [f64; 3], edited: &[f64]) -> [f64; 3] {
+    std::array::from_fn(|axis| {
+        if edited[axis] == shown[axis] {
+            current[axis]
+        } else {
+            edited[axis]
+        }
+    })
+}
+
+#[derive(Clone, Copy)]
+enum PoseChannel {
+    Translation,
+    Rotation,
+    Scale,
+}
+
+/// Read the composed stage of a preview prim at the time its pose is shown.
+/// `None` while the stage is still loading.
+fn with_preview_pose<T>(
+    ctx: &PanelCtx,
+    entity: Entity,
+    read: impl FnOnce(&lunco_usd_bevy_stage::UsdReadSource<'_>, f64) -> T,
+) -> Option<T> {
+    let prim = ctx.get::<UsdPrimPath>(entity)?;
+    let stages = ctx.non_send::<lunco_usd_bevy_stage::canonical::CanonicalStages>()?;
+    let asset = ctx
+        .resource::<Assets<lunco_usd_bevy_stage::UsdStageAsset>>()?
+        .get(prim.stage_handle.id())?;
     let (reader, _) = stages.reader_for_composed_query(
         prim.stage_handle.id(),
         asset,
@@ -983,463 +1004,96 @@ fn usd_preview_transform_section(
     let time_code = ctx
         .get::<lunco_usd_bevy_scene::UsdAnimated>(entity)
         .map_or(0.0, |animation| animation.pose_time_code);
-    let matrix = match lunco_usd_bevy_stage::local_pose_matrix(&reader, &preview.path, time_code) {
-        Ok(matrix) => matrix,
-        Err(error) => {
-            ui.label(error.to_string());
-            return;
-        }
-    };
-    let (s, r, t) = matrix.to_scale_rotation_translation();
-    let key = ui.make_persistent_id((
-        entity,
-        preview.preview,
-        preview.generation,
-        &preview.edit_target,
-        time_code.to_bits(),
-    ));
-    let draft = ctx.resource::<PreviewPoseDraft>().and_then(|draft| draft.0);
-    let authored = [
-        t.to_array(),
-        lunco_usd_document::document::usd_rotate_xyz_degrees(r),
-        s.to_array(),
-    ];
-    let mut channels = draft
-        .filter(|(id, _)| *id == key)
-        .map_or(authored, |(_, values)| values);
-    let mut committed = [false; 3];
-    let mut dragging = false;
-    ui.push_id(key, |ui| {
-        egui::CollapsingHeader::new("USD transform")
-            .default_open(true)
-            .show(ui, |ui| {
-                ui.label("Local · canonical metres · Euler XYZ degrees · scale unitless");
-                for (index, (labels, speed)) in [
-                    (["X: ", "Y: ", "Z: "], 0.1),
-                    (["Rx: ", "Ry: ", "Rz: "], 0.5),
-                    (["Sx: ", "Sy: ", "Sz: "], 0.01),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    ui.horizontal(|ui| {
-                        for (value, label) in channels[index].iter_mut().zip(labels) {
-                            let response = ui.add(
-                                egui::DragValue::new(value)
-                                    .speed(speed)
-                                    .prefix(label)
-                                    .update_while_editing(false),
-                            );
-                            dragging |= response.dragged();
-                            committed[index] |= usd_edit_released(&response);
-                        }
-                    });
-                }
-            });
-    });
-    if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-        if draft.is_some() {
-            ctx.set_resource(PreviewPoseDraft::default());
-        }
-        return;
-    }
-    let [translation_commit, rotation_commit, scale_commit] = committed;
-    if !committed.into_iter().any(|changed| changed) || channels == authored {
-        let next = dragging.then_some((key, channels));
-        if draft != next {
-            ctx.set_resource(PreviewPoseDraft(next));
-        }
-        return;
-    }
-    let [translation, rotation, scale] = channels;
-    let result = lunco_scene_authoring::local_pose::local_pose_ops(
-        &reader,
-        &preview.edit_target,
-        &preview.path,
-        time_code,
-        translation_commit.then(|| bevy::math::DVec3::from_array(translation)),
-        rotation_commit.then(|| lunco_usd_document::document::usd_rotate_xyz_quaternion(rotation)),
-        scale_commit.then(|| bevy::math::DVec3::from_array(scale)),
-    );
-    if draft.is_some() {
-        ctx.set_resource(PreviewPoseDraft::default());
-    }
-    let ops = match result {
-        Ok(ops) => ops,
-        Err(error) => {
-            ctx.trigger(lunco_core::RuntimeError {
-                name: "usd-pose-edit-rejected".into(),
-                message: error,
-            });
-            return;
-        }
-    };
-    ctx.trigger(lunco_usd_core::commands::ApplyUsdOps {
-        doc_id: preview.doc,
-        parent_gen: Some(preview.generation),
-        label: "Edit USD transform".to_string(),
-        ops,
-    });
+    Some(read(&reader, time_code))
 }
 
-fn inspector_content(panel: &mut Inspector, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-    // Esc / Backspace deselection lives in the Bevy `handle_entity_selection`
-    // system (the single mutation path), not here.
-
-    ui.heading("Scene Properties");
-    usd_editor_session_context(ui, ctx);
-
-    // Get current selection
-    let Some(entity) = ctx.resource::<SelectedEntities>().and_then(|s| s.primary()) else {
-        lunco_workbench_widgets::empty_state(
-            ui,
-            lunco_workbench_widgets::UiIcon::Info,
-            "No entity selected",
-            "Click an entity in the viewport or the Entity List; Shift extends and Ctrl removes.",
-            &[],
-        );
-        return;
-    };
-
-    let name = ctx.get::<Name>(entity);
-    let callsign = ctx.get::<lunco_core::markers::Callsign>(entity);
-    let catalog_id = ctx.get::<lunco_core::CatalogEntryId>(entity);
-    let semantic_name = lunco_core::entity_display_name(name, callsign, catalog_id);
-    let camera_name = ctx
-        .resource::<InspectorView>()
-        .and_then(|view| view.selected_display_name.as_deref());
-    let display_name = camera_name.unwrap_or(semantic_name.as_str());
-    if !display_name.is_empty() {
-        let response = ui.strong(display_name).on_hover_text(
-            ctx.resource::<lunco_api::registry::ApiEntityRegistry>()
-                .and_then(|registry| registry.api_id_for(entity))
-                .map(|id| format!("API entity {}", id.get()))
-                .unwrap_or_default(),
-        );
-        if let Some(name) = name.map(Name::as_str) {
-            if display_name != name {
-                response.on_hover_text(name);
-            }
-        }
-    }
-    if let Some(path) = name.map(Name::as_str).filter(|path| path.starts_with('/')) {
-        ui.label(format!("USD path: {path}"));
-    }
-
-    if let Some(projection) = ctx.get::<Projection>(entity).cloned() {
-        camera_projection_section(ui, ctx, entity, projection);
-    }
-
-    ui.separator();
-
-    // ── Comms & Orbit (doc 43): geodetic anchor / Kepler orbit /
-    //    antenna params + live link state ─────────────────────────
-    comms_orbit_section(ui, ctx, entity);
-
-    // ── USD parameters: data-driven bounded sliders for attributes that
-    //    author a `customData {min,max,unit}` UI hint. ────────────────
-    usd_parameters_section(ui, ctx, entity);
-
-    // ── Variants: which configuration this prim composes with — a rover's
-    //    drivetrain, a scenario scene's terrain site. ─────────────────
-    usd_variants_section(ui, ctx, entity);
-
-    // ── Mount: snap an attached part onto the socket it declares, re-deriving
-    //    its placement + joint anchor from the mount frames (doc 48 §3.1). ──
-    mount_section(ui, ctx, entity);
-
-    // Authored USD Physics joint facts are distinct from the live joint
-    // setpoint readout below. The editor writes bodies, frames, limits, and
-    // drives through the same journaled USD operation surface as Rhai/API.
-    crate::usd_joint::authored_joint_section(ui, ctx, entity);
-    crate::usd_animation::authored_animation_section(ui, ctx, entity);
-
-    // ── Transform component ──────────────────────────────────────
-    // A USD preview has no live entity identity or physics body. Its
-    // document-backed transform is handled by the explicit preview lease;
-    // only live simulation entities use MoveEntity below.
-    if let Some(preview) = focused_preview_prim_context(ctx, entity) {
-        usd_preview_transform_section(ui, ctx, entity, preview);
-    } else if inspector_preview_root(ctx, entity).is_none()
-        && ctx.get::<Transform>(entity).is_some()
-    {
-        egui::CollapsingHeader::new("Live position (m)")
-            .default_open(true)
-            .show(ui, |ui| {
-                // GRID-ABSOLUTE, not `Transform.translation`: on a
-                // grid-direct prim the raw local is only the cell
-                // remainder, so the sliders showed a number that agreed with
-                // neither the authored USD nor the object's actual place —
-                // and committing it fed that short value to `MoveEntity`,
-                // teleporting the object one cell. This is the same frame
-                // the gizmo authors and the same one `MoveEntity` expects.
-                match grid_absolute_of(ctx, entity) {
-                    Ok(position) => {
-                        let (mut x, mut y, mut z) = (position.x, position.y, position.z);
-                        // `DragValue`, not a ±1000 `Slider`: a grid-absolute
-                        // coordinate is unbounded (a moonbase prim sits well
-                        // outside ±1000 m of the grid origin), and a slider would
-                        // CLAMP it — merely showing the panel and nudging one axis
-                        // would have hauled the object back inside the range.
-                        let rx = ui.add(egui::DragValue::new(&mut x).speed(0.1).prefix("X: "));
-                        let ry = ui.add(egui::DragValue::new(&mut y).speed(0.1).prefix("Y: "));
-                        let rz = ui.add(egui::DragValue::new(&mut z).speed(0.1).prefix("Z: "));
-                        if rx.changed() || ry.changed() || rz.changed() {
-                            let Some(gid) = ctx.get::<lunco_core::GlobalEntityId>(entity).copied()
-                            else {
-                                warn!("INSPECTOR: {entity:?} has no GlobalEntityId — not movable");
-                                ctx.trigger(lunco_telemetry_core::TelemetryEvent {
-                                    name: "inspector-move-failed".to_string(),
-                                    source: 0,
-                                    severity: lunco_telemetry_core::Severity::Error,
-                                    data: lunco_telemetry_core::TelemetryValue::String(
-                                        "The selected object has no stable entity identity and cannot be moved"
-                                            .to_string(),
-                                    ),
-                                    timestamp: 0.0,
-                                    sim_secs: 0.0,
-                                    sim_tick: 0,
-                                });
-                                return;
-                            };
-                            ctx.trigger(MoveEntity {
-                                intent: lunco_core::EditIntent::Interactive,
-                                entity_id: gid.get(),
-                                translation: [x, y, z],
-                            });
-                        }
-                    }
-                    Err(error) => {
-                        ui.weak(format!("Position unavailable: {error}"));
-                    }
-                }
-            });
-    }
-
-    // ── Physics component ────────────────────────────────────────
-    let has_physics = ctx.get::<avian3d::prelude::RigidBody>(entity).is_some()
-        || ctx.get::<avian3d::prelude::Mass>(entity).is_some()
-        || ctx.get::<avian3d::prelude::LinearDamping>(entity).is_some()
-        || ctx
-            .get::<avian3d::prelude::AngularDamping>(entity)
-            .is_some();
-    if has_physics {
-        egui::CollapsingHeader::new("Physics")
-            .default_open(false)
-            .show(ui, |ui| {
-                if let Some(rb) = ctx
-                    .get::<avian3d::prelude::RigidBody>(entity)
-                    .map(|rb| format!("{rb:?}"))
-                {
-                    ui.label(format!("Type: {rb}"));
-                }
-                if let Some(cur) = ctx.get::<avian3d::prelude::Mass>(entity).map(|c| c.0) {
-                    let mut m = cur;
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut m, 0.1..=100000.0)
-                                .text("Mass (kg)")
-                                .logarithmic(true),
-                        )
-                        .changed()
-                    {
-                        send_port_write(ctx, entity, "mass", f64::from(m));
-                    }
-                }
-                if let Some(cur) = ctx
-                    .get::<avian3d::prelude::LinearDamping>(entity)
-                    .map(|c| c.0 as f32)
-                {
-                    let mut d = cur;
-                    if ui
-                        .add(egui::Slider::new(&mut d, 0.0..=10.0).text("Linear Damping"))
-                        .changed()
-                    {
-                        send_port_write(ctx, entity, "linear_damping", f64::from(d));
-                    }
-                }
-                if let Some(cur) = ctx
-                    .get::<avian3d::prelude::AngularDamping>(entity)
-                    .map(|c| c.0 as f32)
-                {
-                    let mut d = cur;
-                    if ui
-                        .add(egui::Slider::new(&mut d, 0.0..=10.0).text("Angular Damping"))
-                        .changed()
-                    {
-                        send_port_write(ctx, entity, "angular_damping", f64::from(d));
-                    }
-                }
-            });
-    }
-
-    // Wheel + suspension dynamics have NO hand-coded sections here: they are
-    // USD-authored (`lunco:wheel:*`, `lunco:suspension:*`, `physxVehicle*`)
-    // and surface as derived sliders via `usd_parameters_section` (customData
-    // UI hints). Edits go through `ApplyUsdOp` and re-derive the spawned
-    // components in place through the registered USD live-edit owner.
-    // — the direct-ECS sliders that used to live here bypassed the document,
-    // so their edits neither persisted, journaled, nor replicated, and the
-    // resync would now overwrite them on the next document change.
-
-    // ── Materials ────────────────────────────────────────────────
-    let parts = panel.cached_editable_parts(ctx, entity);
-    if !parts.is_empty() {
-        let stored = ctx
-            .resource::<lunco_scene_selection::SelectionTarget>()
-            .and_then(|t| t.part)
-            .filter(|part| parts.contains(part));
-        let mut target = stored.or_else(|| default_part(ctx, &parts));
-        if stored.is_none() {
-            if let Some(t) = target {
-                ctx.resource_scope::<lunco_scene_selection::SelectionTarget, _>(|_, target| {
-                    target.part = Some(t);
-                });
-            }
-        }
-        // Multi-part object → a dropdown to switch parts (may retarget).
-        if parts.len() > 1 {
-            target = parts_selector(ui, ctx, &parts, target);
-        }
-
-        if let Some(part) = target {
-            if let Some(target) = InspectorAppearanceTarget::for_part(ctx, part) {
-                shader_picker_for_part(ui, ctx, part, &target);
-                shader_tools_ui(ui, ctx, part, &target);
-            }
-
-            // Reuse the selected root's material-bearing entities to find the
-            // chosen part's surfaces without another child-tree traversal.
-            let (pbr_parts, shader_holder) = part_materials(ctx, part, &parts);
-            if let Some(holder) = shader_holder
-                && let Some(target) = InspectorAppearanceTarget::for_part(ctx, holder)
-            {
-                egui::CollapsingHeader::new(format!("{} shader parameters", target.destination()))
-                    .default_open(true)
-                    .show(ui, |ui| shader_parameters_section(ui, ctx, holder, &target));
-            }
-            if !pbr_parts.is_empty()
-                && let Some(target) = InspectorAppearanceTarget::for_part(ctx, part)
-            {
-                egui::CollapsingHeader::new(format!("{} material (PBR)", target.destination()))
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        material_pbr_section(ui, ctx, part, &pbr_parts, &target)
-                    });
-            }
-        }
-    }
-
-    // ── Modelica parameters component ───────────────────────────
-    let has_modelica = ctx
-        .get::<lunco_modelica_runtime::ModelicaModel>(entity)
-        .is_some();
-    if has_modelica {
-        egui::CollapsingHeader::new("Modelica Parameters")
-            .default_open(true)
-            .show(ui, |ui| {
-                modelica_parameters_section(ui, ctx, entity);
-            });
-    }
-
-    // ── Joint control ───────────────────────────────────────────
-    let joint = ctx.resource::<InspectorView>().and_then(|v| v.joint);
-    if let Some(j) = joint {
-        egui::CollapsingHeader::new("Joint")
-            .default_open(true)
-            .show(ui, |ui| {
-                joint_control_section(ui, ctx, j);
-            });
-    }
-
-    ui.separator();
-    if inspector_preview_root(ctx, entity).is_some() {
-        if let Some(lease) = focused_preview_prim_context(ctx, entity)
-            && ui.button("Deactivate prim in USD").clicked()
-        {
-            ctx.trigger(ApplyUsdOps {
-                doc_id: lease.doc,
-                parent_gen: Some(lease.generation),
-                label: "Deactivate prim in USD".into(),
-                ops: vec![UsdOp::SetActive {
-                    edit_target: lease.edit_target,
-                    path: lease.path,
-                    active: false,
-                }],
-            });
-        }
-    } else {
-        if ui.button("Remove from live scene (Del)").clicked() {
-            ctx.trigger(DeleteEntity {
-                target: entity,
-                intent: EditIntent::Interactive,
-            });
-        }
-        if ctx.get::<UsdPrimPath>(entity).is_some()
-            && ui.button("Delete from mounted USD").clicked()
-        {
-            ctx.trigger(DeleteEntity {
-                target: entity,
-                intent: EditIntent::Persistent,
-            });
-        }
-    }
-}
-
-/// Edit the selected camera's live projection. `Projection` is the shared
-/// camera contract: USD import, the free-flight camera, and the render binder
-/// all use it, so the Inspector does not maintain a second FOV or clipping
-/// state. The render pipeline never replaces this component.
-fn camera_projection_section(
-    ui: &mut egui::Ui,
+fn author_preview_pose(
     ctx: &mut PanelCtx,
     entity: Entity,
-    projection: Projection,
+    preview: &PreviewPrimContext,
+    channel: PoseChannel,
+    value: bevy::math::DVec3,
 ) {
-    let Projection::Perspective(mut perspective) = projection else {
-        return;
-    };
-    egui::CollapsingHeader::new("Camera Projection")
-        .default_open(true)
-        .show(ui, |ui| {
-            let mut fov_deg = perspective.fov.to_degrees();
-            let mut near = perspective.near;
-            let mut far = perspective.far;
-            let fov_changed = ui
-                .add(egui::Slider::new(&mut fov_deg, 1.0..=179.0).text("Vertical FOV"))
-                .changed();
-            let near_changed = ui
-                .add(egui::DragValue::new(&mut near).speed(0.01).prefix("Near: "))
-                .changed();
-            let far_changed = ui
-                .add(egui::DragValue::new(&mut far).speed(100.0).prefix("Far: "))
-                .changed();
-            if !(fov_changed || near_changed || far_changed) {
-                return;
-            }
-            perspective.fov = fov_deg.to_radians();
-            perspective.near = near.max(0.001);
-            perspective.far = far.max(perspective.near + 0.001);
-            let authored_fov = perspective.fov;
-            let authored_near = perspective.near;
-            let authored_far = perspective.far;
-            ctx.trigger(ProjectionEditRequested {
-                entity,
-                projection: Projection::Perspective(perspective),
-                fov: authored_fov,
-                near: authored_near,
-                far: authored_far,
-            });
-        });
+    let ops = with_preview_pose(ctx, entity, |reader, time_code| {
+        lunco_scene_authoring::local_pose::local_pose_ops(
+            reader,
+            &preview.edit_target,
+            &preview.path,
+            time_code,
+            matches!(channel, PoseChannel::Translation).then_some(value),
+            matches!(channel, PoseChannel::Rotation)
+                .then(|| lunco_usd_document::document::usd_rotate_xyz_quaternion(value.to_array())),
+            matches!(channel, PoseChannel::Scale).then_some(value),
+        )
+    })
+    .unwrap_or_else(|| Err("The USD stage is not loaded".into()));
+    match ops {
+        Ok(ops) => ctx.trigger(ApplyUsdOps {
+            doc_id: preview.doc,
+            parent_gen: Some(preview.generation),
+            label: "Edit USD transform".to_string(),
+            ops,
+        }),
+        Err(message) => ctx.trigger(lunco_core::RuntimeError {
+            name: "usd-pose-edit-rejected".into(),
+            message,
+        }),
+    }
 }
 
-/// Edit standard USD scalar properties exposed by the selected prim's
-/// `customData`-ranged attributes. Component prims use the same typed proposal
-/// boundary as Rhai/AI plans; non-component legacy parameter views retain the
-/// direct grouped edit command until their owning schema gets a proposal UI.
+/// Edit the live camera projection. `Projection` is the shared camera contract:
+/// USD import, the free-flight camera and the render binder all use it.
+fn camera_projection_section(rows: &mut Rows, entity: Entity, projection: Projection) {
+    let Projection::Perspective(perspective) = projection else {
+        return;
+    };
+    if !rows.section("camera", "Camera Projection", true) {
+        return;
+    }
+    let (fov, near, far) = (perspective.fov, perspective.near, perspective.far);
+    let request = move |ctx: &mut PanelCtx, fov: f32, near: f32, far: f32| {
+        let mut perspective = perspective.clone();
+        perspective.fov = fov;
+        perspective.near = near;
+        perspective.far = far.max(near + 0.001);
+        ctx.trigger(ProjectionEditRequested {
+            entity,
+            fov,
+            near,
+            far: perspective.far,
+            projection: Projection::Perspective(perspective),
+        });
+    };
+    rows.number(
+        "fov",
+        "Vertical FOV",
+        exact(fov.to_degrees()),
+        Limits::range(1.0, 179.0).unit("°"),
+        {
+            let request = request.clone();
+            move |ctx, value| request(ctx, (value as f32).to_radians(), near, far)
+        },
+    );
+    rows.number(
+        "near",
+        "Near",
+        exact(near),
+        Limits::free(0.01).within(Some(0.001), None).unit("m"),
+        {
+            let request = request.clone();
+            move |ctx, value| request(ctx, fov, value as f32, far)
+        },
+    );
+    rows.number(
+        "far",
+        "Far",
+        exact(far),
+        Limits::free(100.0).within(Some(0.002), None).unit("m"),
+        move |ctx, value| request(ctx, fov, near, value as f32),
+    );
+}
+
 /// Grid-absolute translation of `entity`, the frame `MoveEntity` takes.
-///
-/// Resolve the selected entity through the shared spatial contract.
 ///
 /// `PanelCtx` exposes one-component-at-a-time reads rather than Bevy queries,
 /// so this gathers the component facts and delegates coordinate interpretation
@@ -1458,6 +1112,102 @@ fn grid_absolute_of(
         .map(|position| position.0)
 }
 
+/// The position in the frame the gizmo authors and `MoveEntity` expects. A raw
+/// `Transform.translation` is only the remainder inside a grid cell.
+fn live_position_section(rows: &mut Rows, ctx: &PanelCtx, entity: Entity) {
+    if !rows.section("position", "Live position", true) {
+        return;
+    }
+    let position = match grid_absolute_of(ctx, entity) {
+        Ok(position) => position,
+        Err(error) => return rows.note(format!("Position unavailable: {error}")),
+    };
+    // A tenth of a millimetre is enough to read. An axis the user leaves alone
+    // keeps the position the object has when the edit arrives.
+    let shown = rounded(position.to_array(), 1e4);
+    rows.vector(
+        "xyz",
+        "Position",
+        &shown,
+        "X Y Z",
+        Limits::free(0.1).unit("m"),
+        move |ctx, edited| {
+            let translation = match grid_absolute_of(ctx, entity) {
+                Ok(position) => edited_axes(position.to_array(), shown, edited),
+                Err(error) => return report_move_failure(ctx, error.to_string()),
+            };
+            let Some(gid) = ctx.get::<lunco_core::GlobalEntityId>(entity).copied() else {
+                return report_move_failure(
+                    ctx,
+                    "The selected object has no stable entity identity and cannot be moved".into(),
+                );
+            };
+            ctx.trigger(MoveEntity {
+                intent: EditIntent::Interactive,
+                entity_id: gid.get(),
+                translation,
+            });
+        },
+    );
+}
+
+fn report_move_failure(ctx: &mut PanelCtx, message: String) {
+    ctx.trigger(lunco_core::RuntimeError {
+        name: "inspector-move-failed".into(),
+        message,
+    });
+}
+
+/// Wheel and suspension dynamics have no rows here: they are USD-authored
+/// attributes with `customData` hints and appear under Parameters.
+fn physics_section(rows: &mut Rows, ctx: &PanelCtx, entity: Entity) {
+    use avian3d::prelude::{AngularDamping, LinearDamping, Mass, RigidBody};
+    let body = ctx.get::<RigidBody>(entity).map(|body| format!("{body:?}"));
+    let mass = ctx.get::<Mass>(entity).map(|mass| exact(mass.0));
+    let linear = ctx
+        .get::<LinearDamping>(entity)
+        .map(|damping| exact(damping.0));
+    let angular = ctx
+        .get::<AngularDamping>(entity)
+        .map(|damping| exact(damping.0));
+    if body.is_none() && mass.is_none() && linear.is_none() && angular.is_none() {
+        return;
+    }
+    if !rows.section("physics", "Physics", false) {
+        return;
+    }
+    if let Some(body) = body {
+        rows.value("type", "Type", body);
+    }
+    let write = |port: &'static str| {
+        move |ctx: &mut PanelCtx, value: f64| send_port_write(ctx, entity, port, value)
+    };
+    if let Some(mass) = mass {
+        let limits = Limits::free(1.0).within(Some(0.1), Some(100_000.0));
+        rows.number("mass", "Mass", mass, limits.unit("kg"), write("mass"));
+    }
+    if let Some(linear) = linear {
+        let limits = Limits::range(0.0, 10.0);
+        rows.number(
+            "linear",
+            "Linear damping",
+            linear,
+            limits,
+            write("linear_damping"),
+        );
+    }
+    if let Some(angular) = angular {
+        let limits = Limits::range(0.0, 10.0);
+        rows.number(
+            "angular",
+            "Angular damping",
+            angular,
+            limits,
+            write("angular_damping"),
+        );
+    }
+}
+
 fn usd_edit_scope_label(scope: UsdEditScope) -> &'static str {
     match scope {
         UsdEditScope::SourceAsset => "Source asset",
@@ -1466,400 +1216,1186 @@ fn usd_edit_scope_label(scope: UsdEditScope) -> &'static str {
     }
 }
 
-fn usd_parameters_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, entity: Entity) {
-    // The producer aims the view at the DRILLED prim-backed part when one is
-    // set (see `produce_usd_param_view`), else at the primary. Render whenever
-    // the view belongs to this inspector context — primary or its drill.
+const USD_EDIT_SCOPES: [UsdEditScope; 3] = [
+    UsdEditScope::Assembly,
+    UsdEditScope::InstanceOverride,
+    UsdEditScope::SourceAsset,
+];
+
+/// Edit the numeric USD attributes that author a `customData` range. Values
+/// collect in a draft. Component prims turn it into a proposal, the review path
+/// Rhai and AI plans use; other prims apply it as one grouped edit.
+fn usd_parameters_section(rows: &mut Rows, ctx: &PanelCtx, entity: Entity) {
+    // The producer aims the view at the drilled prim-backed part when one is
+    // set (see `produce_usd_param_view`), else at the primary.
     let part = ctx
         .resource::<lunco_scene_selection::SelectionTarget>()
-        .and_then(|t| t.part);
-    let (preview, doc, edit_target, target, path, generation, kind, params): (
-        lunco_usd_viewport_core::UsdPreviewId,
-        lunco_doc::DocumentId,
-        LayerId,
-        Entity,
-        String,
-        u64,
-        Option<String>,
-        Vec<crate::usd_params::UsdParam>,
-    ) = match ctx
+        .and_then(|target| target.part);
+    let Some(view) = ctx
         .resource::<lunco_usd_viewport_core::UsdViewportState>()
         .and_then(|viewport| {
-            ctx.resource::<crate::usd_params::UsdParamView>()
-                .and_then(|views| views.focused(viewport))
-        }) {
-        Some(v)
-            if (v.kind.as_deref() == Some("component") || !v.params.is_empty())
-                && (v.entity == Some(entity) || (v.entity.is_some() && v.entity == part)) =>
-        {
-            (
-                v.preview,
-                v.doc,
-                v.edit_target.clone(),
-                v.entity.unwrap(),
-                v.path.clone(),
-                v.generation,
-                v.kind.clone(),
-                v.params.clone(),
-            )
-        }
-        _ => return,
+            ctx.resource::<crate::usd_params::UsdParamView>()?
+                .focused(viewport)
+        })
+        .filter(|view| view.kind.as_deref() == Some("component") || !view.params.is_empty())
+        .cloned()
+    else {
+        return;
     };
-    let is_component = kind.as_deref() == Some("component");
-    let proposals = if is_component {
-        ctx.resource::<lunco_usd_core::edit_session::UsdEditSessions>()
-            .map(|sessions| {
-                sessions
-                    .for_document(doc)
-                    .filter(|proposal| proposal.affected_paths.iter().any(|p| p == &path))
-                    .map(|proposal| proposal.summary())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default()
-    } else {
-        Vec::new()
+    let Some(target) = view
+        .entity
+        .filter(|target| *target == entity || Some(*target) == part)
+    else {
+        return;
     };
-    egui::CollapsingHeader::new(if is_component {
+    let is_component = view.kind.as_deref() == Some("component");
+    let title = if is_component {
         "Component parameters"
     } else {
         "Parameters"
-    })
-    .default_open(true)
-    .show(ui, |ui| {
-        // Breadcrumb when drilled into a subpart: name the part being
-        // edited and offer the way back to the whole vehicle.
-        if target != entity {
-            ui.horizontal(|ui| {
-                let part_name = lunco_core::entity_display_name(
-                    ctx.get::<Name>(target),
-                    ctx.get::<lunco_core::markers::Callsign>(target),
-                    ctx.get::<lunco_core::CatalogEntryId>(target),
-                );
-                let part_name = if part_name.is_empty() {
-                    "Unnamed entity".to_string()
-                } else {
-                    part_name
-                };
-                ui.label(egui::RichText::new(format!("part: {part_name}")).italics());
-                if ui.small_button("⏶ back to root").clicked() {
-                    ctx.resource_scope::<lunco_scene_selection::SelectionTarget, _>(|_, target| {
-                        target.part = None;
-                    });
-                }
+    };
+    if !rows.section("parameters", title, true) {
+        return;
+    }
+    if target != entity {
+        rows.value("part", "Part", editable_part_label(ctx, target));
+        rows.action("root", "Back to root", |ctx| {
+            ctx.resource_scope::<lunco_scene_selection::SelectionTarget, _>(|_, target| {
+                target.part = None;
             });
-            ui.separator();
-        }
-        if is_component {
-            ui.label("Standard USD properties · component policy stays in Rhai");
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Recipe:");
-                ui.monospace("component_editor::update_plan");
-                ui.label("(explicit bundle and bindings)");
-            });
-        }
-
-        let draft_key = (preview, path.clone());
-        let mut apply_values: Option<std::collections::HashMap<String, f64>> = None;
-        let mut prepare_values: Option<(std::collections::HashMap<String, f64>, UsdEditScope)> =
-            None;
-        let mut cancel = false;
-        let mut proposal_action: Option<(UsdProposalId, bool)> = None;
-        ctx.resource_scope::<crate::usd_params::UsdParamDrafts, _>(|_, drafts| {
-            let draft = drafts.entries.entry(draft_key.clone()).or_insert_with(|| {
-                crate::usd_params::UsdParamDraft {
+        });
+    }
+    let draft_key = (view.preview, view.path.clone());
+    let (doc, generation) = (view.doc, view.generation);
+    let draft = ctx
+        .resource::<crate::usd_params::UsdParamDrafts>()
+        .and_then(|drafts| drafts.entries.get(&draft_key))
+        .filter(|draft| draft.document == doc && draft.generation == generation);
+    let drafted = draft.map(|draft| draft.values.clone()).unwrap_or_default();
+    let scope = draft.map_or(UsdEditScope::Assembly, |draft| draft.scope);
+    let change = {
+        let draft_key = draft_key.clone();
+        move |ctx: &mut PanelCtx, change: &dyn Fn(&mut crate::usd_params::UsdParamDraft)| {
+            ctx.resource_scope::<crate::usd_params::UsdParamDrafts, _>(|_, drafts| {
+                let empty = || crate::usd_params::UsdParamDraft {
                     document: doc,
                     generation,
-                    values: params
-                        .iter()
-                        .filter(|p| p.valid)
-                        .map(|p| (p.name.clone(), p.value))
-                        .collect(),
+                    values: Default::default(),
                     scope: UsdEditScope::Assembly,
-                }
-            });
-            if draft.document != doc || draft.generation != generation {
-                draft.document = doc;
-                draft.generation = generation;
-                draft.values = params
-                    .iter()
-                    .filter(|p| p.valid)
-                    .map(|p| (p.name.clone(), p.value))
-                    .collect();
-                draft.scope = UsdEditScope::Assembly;
-            }
-
-            if is_component {
-                egui::ComboBox::from_id_salt(("usd-component-edit-scope", preview, &path))
-                    .selected_text(usd_edit_scope_label(draft.scope))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            &mut draft.scope,
-                            UsdEditScope::Assembly,
-                            usd_edit_scope_label(UsdEditScope::Assembly),
-                        );
-                        ui.selectable_value(
-                            &mut draft.scope,
-                            UsdEditScope::InstanceOverride,
-                            usd_edit_scope_label(UsdEditScope::InstanceOverride),
-                        );
-                        ui.selectable_value(
-                            &mut draft.scope,
-                            UsdEditScope::SourceAsset,
-                            usd_edit_scope_label(UsdEditScope::SourceAsset),
-                        );
-                    });
-            }
-
-            for p in &params {
-                let provenance = if p.authored { "authored" } else { "inherited" };
-                if !p.valid && (!is_component || !p.numeric) {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(ui.visuals().error_fg_color, &p.label);
-                        ui.colored_label(
-                            ui.visuals().error_fg_color,
-                            format!("invalid · {provenance}"),
-                        );
-                        if let Some(diagnostic) = &p.diagnostic {
-                            ui.label(diagnostic);
-                        }
-                    });
-                    continue;
-                }
-                let value = draft.values.entry(p.name.clone()).or_insert(p.value);
-                let text = if p.unit.is_empty() {
-                    p.label.clone()
-                } else {
-                    format!("{} ({})", p.label, p.unit)
                 };
-                if is_component {
-                    let status = if p.valid {
-                        provenance.to_string()
-                    } else {
-                        format!("invalid · {provenance}")
-                    };
-                    ui.horizontal(|ui| {
-                        ui.label(text);
-                        ui.add(egui::DragValue::new(value).speed((p.max - p.min) / 100.0));
-                        ui.small(format!("[{:.4}, {:.4}] · {status}", p.min, p.max));
-                    });
-                    if let Some(diagnostic) = &p.diagnostic {
-                        ui.colored_label(ui.visuals().error_fg_color, diagnostic);
-                    }
-                } else {
-                    ui.add(egui::Slider::new(value, p.min..=p.max).text(text));
+                let draft = drafts
+                    .entries
+                    .entry(draft_key.clone())
+                    .or_insert_with(empty);
+                if draft.document != doc || draft.generation != generation {
+                    *draft = empty();
                 }
-            }
-
-            let has_changes = params
-                .iter()
-                .filter(|p| if is_component { p.numeric } else { p.valid })
-                .any(|p| draft.values.get(&p.name).copied().unwrap_or(p.value) != p.value);
-            let invalid_count = params
-                .iter()
-                .filter(|p| {
-                    if !p.numeric {
-                        true
-                    } else {
-                        let value = draft.values.get(&p.name).copied().unwrap_or(p.value);
-                        !value.is_finite() || value < p.min || value > p.max
-                    }
-                })
-                .count();
-            if is_component && invalid_count != 0 {
-                ui.colored_label(
-                    ui.visuals().error_fg_color,
-                    format!("{invalid_count} value(s) must be fixed before preparing a proposal"),
-                );
-            }
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(
-                        has_changes && (!is_component || invalid_count == 0),
-                        egui::Button::new(if is_component {
-                            "Prepare component proposal"
-                        } else {
-                            "Apply parameters"
-                        }),
-                    )
-                    .on_disabled_hover_text(if has_changes {
-                        "Fix the invalid values first"
-                    } else {
-                        "Change a parameter first"
-                    })
-                    .clicked()
-                {
-                    if is_component {
-                        prepare_values = Some((draft.values.clone(), draft.scope));
-                    } else {
-                        apply_values = Some(draft.values.clone());
-                    }
-                }
-                if ui
-                    .add_enabled(has_changes, egui::Button::new("Cancel"))
-                    .on_disabled_hover_text("No parameter changes to cancel")
-                    .clicked()
-                {
-                    cancel = true;
-                }
-            });
-
-            if is_component {
-                ui.separator();
-                ui.label(egui::RichText::new("Review proposals").strong());
-                if proposals.is_empty() {
-                    ui.label("No proposal for this component.");
-                } else {
-                    for proposal in &proposals {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.small(format!(
-                                "#{} · {} · {} op(s)",
-                                proposal.id.0,
-                                usd_edit_scope_label(proposal.scope),
-                                proposal.operation_count
-                            ));
-                            match proposal.state {
-                                UsdProposalState::Pending => {
-                                    if ui.small_button("Commit").clicked() {
-                                        proposal_action = Some((proposal.id, true));
-                                    }
-                                    if ui.small_button("Reject").clicked() {
-                                        proposal_action = Some((proposal.id, false));
-                                    }
-                                }
-                                UsdProposalState::Conflict => {
-                                    ui.colored_label(
-                                        ui.visuals().error_fg_color,
-                                        "conflict; prepare again",
-                                    );
-                                }
-                                UsdProposalState::Muted => {
-                                    ui.label("muted; review it in the USD browser");
-                                }
-                            }
-                        });
-                        for diagnostic in &proposal.diagnostics {
-                            ui.colored_label(ui.visuals().error_fg_color, diagnostic);
-                        }
-                    }
-                }
-            }
-        });
-
-        if let Some(values) = apply_values {
-            let edits = params
-                .iter()
-                .filter_map(|p| {
-                    let value = values.get(&p.name).copied().unwrap_or(p.value);
-                    (value != p.value)
-                        .then(|| (p.name.clone(), p.type_name.clone(), value.to_string()))
-                })
-                .collect::<Vec<_>>();
-            if !edits.is_empty() {
-                ctx.trigger(UsdAttributeBatchEditRequested {
-                    entity: target,
-                    edits,
-                });
-            }
-            ctx.resource_scope::<crate::usd_params::UsdParamDrafts, _>(|_, drafts| {
-                drafts.entries.remove(&draft_key);
-            });
-        } else if cancel {
-            ctx.resource_scope::<crate::usd_params::UsdParamDrafts, _>(|_, drafts| {
-                drafts.entries.remove(&draft_key);
+                change(draft);
             });
         }
+    };
 
-        if let Some((values, scope)) = prepare_values {
-            let ops = params
-                .iter()
-                .filter(|p| p.numeric)
-                .filter_map(|p| {
-                    let value = values.get(&p.name).copied().unwrap_or(p.value);
-                    (value != p.value).then(|| UsdOp::SetAttribute {
-                        edit_target: edit_target.clone(),
-                        path: path.clone(),
-                        name: p.name.clone(),
-                        type_name: p.type_name.clone(),
-                        value: value.to_string(),
-                    })
-                })
-                .collect::<Vec<_>>();
-            if !ops.is_empty() {
+    if is_component {
+        rows.note("Standard USD properties; component policy stays in Rhai: component_editor::update_plan");
+        let change = change.clone();
+        rows.choice(
+            "scope",
+            "Edit scope",
+            usd_edit_scope_label(scope),
+            USD_EDIT_SCOPES
+                .map(usd_edit_scope_label)
+                .map(|label| (label.to_owned(), label.to_owned())),
+            move |ctx, chosen| {
+                if let Some(scope) = USD_EDIT_SCOPES
+                    .into_iter()
+                    .find(|scope| usd_edit_scope_label(*scope) == chosen)
+                {
+                    change(ctx, &|draft| draft.scope = scope);
+                }
+            },
+        );
+    }
+
+    let current = |param: &crate::usd_params::UsdParam| {
+        drafted.get(&param.name).copied().unwrap_or(param.value)
+    };
+    let mut unusable = 0;
+    for param in &view.params {
+        let provenance = if param.authored {
+            "authored"
+        } else {
+            "inherited"
+        };
+        let value = current(param);
+        let usable = param.numeric && value.is_finite() && value >= param.min && value <= param.max;
+        unusable += usize::from(!usable);
+        if !param.valid {
+            let reason = param.diagnostic.as_deref().unwrap_or("unusable value");
+            rows.problem(format!(
+                "{}: invalid · {provenance} · {reason}",
+                param.label
+            ));
+            if !is_component || !param.numeric {
+                continue;
+            }
+        }
+        let label = if is_component && !param.authored {
+            format!("{} (inherited)", param.label)
+        } else {
+            param.label.clone()
+        };
+        let (change, name) = (change.clone(), param.name.clone());
+        rows.number(
+            &param.name,
+            &label,
+            value,
+            Limits::range(param.min, param.max).unit(&param.unit),
+            move |ctx, value| {
+                change(ctx, &|draft| {
+                    draft.values.insert(name.clone(), value);
+                });
+            },
+        );
+    }
+
+    let changed: Vec<(crate::usd_params::UsdParam, f64)> = view
+        .params
+        .iter()
+        .filter(|param| {
+            if is_component {
+                param.numeric
+            } else {
+                param.valid
+            }
+        })
+        .map(|param| (param.clone(), current(param)))
+        .filter(|(param, value)| *value != param.value)
+        .collect();
+    if is_component && unusable != 0 {
+        rows.problem(format!(
+            "{unusable} value(s) must be fixed before preparing a proposal"
+        ));
+    }
+    if !changed.is_empty() {
+        let forget = {
+            let draft_key = draft_key.clone();
+            move |ctx: &mut PanelCtx| {
+                ctx.resource_scope::<crate::usd_params::UsdParamDrafts, _>(|_, drafts| {
+                    drafts.entries.remove(&draft_key);
+                });
+            }
+        };
+        if !is_component {
+            let forget = forget.clone();
+            rows.action("apply", "Apply parameters", move |ctx| {
+                ctx.trigger(UsdAttributeBatchEditRequested {
+                    entity: target,
+                    edits: changed
+                        .iter()
+                        .map(|(param, value)| {
+                            (
+                                param.name.clone(),
+                                param.type_name.clone(),
+                                value.to_string(),
+                            )
+                        })
+                        .collect(),
+                });
+                forget(ctx);
+            });
+        } else if unusable == 0 {
+            let forget = forget.clone();
+            let (edit_target, path) = (view.edit_target.clone(), view.path.clone());
+            rows.action("prepare", "Prepare component proposal", move |ctx| {
                 ctx.trigger(CreateUsdProposal {
                     doc_id: doc,
                     scope,
                     label: "Edit component parameters".to_string(),
                     parent_gen: generation,
-                    ops,
+                    ops: changed
+                        .iter()
+                        .map(|(param, value)| UsdOp::SetAttribute {
+                            edit_target: edit_target.clone(),
+                            path: path.clone(),
+                            name: param.name.clone(),
+                            type_name: param.type_name.clone(),
+                            value: value.to_string(),
+                        })
+                        .collect(),
                 });
-                ctx.resource_scope::<crate::usd_params::UsdParamDrafts, _>(|_, drafts| {
-                    drafts.entries.remove(&draft_key);
-                });
-            }
+                forget(ctx);
+            });
         }
+        rows.action("cancel", "Cancel parameter changes", forget);
+    }
+    if is_component {
+        proposal_rows(rows, ctx, doc, &view.path);
+    }
+}
 
-        if let Some((proposal, commit)) = proposal_action {
-            if commit {
-                ctx.trigger(CommitUsdProposal { proposal });
-            } else {
-                ctx.trigger(ReviewUsdProposal {
-                    proposal,
-                    action: UsdProposalReviewAction::Reject,
+fn proposal_rows(rows: &mut Rows, ctx: &PanelCtx, doc: lunco_doc::DocumentId, path: &str) {
+    rows.heading("Review proposals");
+    let proposals: Vec<_> = ctx
+        .resource::<lunco_usd_core::edit_session::UsdEditSessions>()
+        .into_iter()
+        .flat_map(|sessions| sessions.for_document(doc))
+        .filter(|proposal| proposal.affected_paths.iter().any(|p| p == path))
+        .map(|proposal| proposal.summary())
+        .collect();
+    if proposals.is_empty() {
+        rows.note("No proposal for this component.");
+    }
+    for summary in proposals {
+        let proposal: UsdProposalId = summary.id;
+        rows.note(format!(
+            "#{} · {} · {} op(s)",
+            proposal.0,
+            usd_edit_scope_label(summary.scope),
+            summary.operation_count
+        ));
+        match summary.state {
+            UsdProposalState::Pending => {
+                rows.action(
+                    &format!("commit-{}", proposal.0),
+                    &format!("Commit #{}", proposal.0),
+                    move |ctx| ctx.trigger(CommitUsdProposal { proposal }),
+                );
+                rows.action(
+                    &format!("reject-{}", proposal.0),
+                    &format!("Reject #{}", proposal.0),
+                    move |ctx| {
+                        ctx.trigger(ReviewUsdProposal {
+                            proposal,
+                            action: UsdProposalReviewAction::Reject,
+                        })
+                    },
+                );
+            }
+            UsdProposalState::Conflict => rows.problem("conflict; prepare again"),
+            UsdProposalState::Muted => rows.note("muted; review it in the USD browser"),
+        }
+        for diagnostic in &summary.diagnostics {
+            rows.problem(diagnostic);
+        }
+    }
+}
+
+fn usd_variants_section(rows: &mut Rows, ctx: &PanelCtx, entity: Entity) {
+    let Some(view) = ctx
+        .resource::<lunco_usd_viewport_core::UsdViewportState>()
+        .and_then(|viewport| {
+            ctx.resource::<crate::usd_variants::UsdVariantView>()?
+                .focused(viewport)
+        })
+        .filter(|view| view.entity == Some(entity) && !view.sets.is_empty())
+    else {
+        return;
+    };
+    if !rows.section("variants", "Variants", true) {
+        return;
+    }
+    for set in &view.sets {
+        let (prim_path, name) = (view.prim_path.clone(), set.name.clone());
+        let selection = set.selection.clone().unwrap_or_default();
+        rows.choice(
+            &set.name,
+            &set.name,
+            &selection.clone(),
+            set.options.iter().map(|o| (o.clone(), o.clone())),
+            move |ctx, variant| {
+                if variant != selection {
+                    ctx.trigger(UsdVariantEditRequested {
+                        entity,
+                        prim_path: prim_path.clone(),
+                        set: name.clone(),
+                        variant: variant.to_owned(),
+                    });
+                }
+            },
+        );
+    }
+}
+
+/// One group of rows per socket the selected host advertises.
+///
+/// A socket holding a part offers Snap: re-author that part's transform and joint
+/// anchor from the mount frames, so both follow the socket. An empty socket that
+/// names a default asset (`lunco:mount:asset`) offers Attach.
+///
+/// Reads the pre-resolved [`UsdMountView`](crate::usd_mount::UsdMountView); the
+/// socket frame math ran in its producer.
+fn mount_section(rows: &mut Rows, ctx: &PanelCtx, entity: Entity) {
+    let Some(view) = ctx
+        .resource::<lunco_usd_viewport_core::UsdViewportState>()
+        .and_then(|viewport| {
+            ctx.resource::<crate::usd_mount::UsdMountView>()?
+                .focused(viewport)
+        })
+        .filter(|view| {
+            view.entity == Some(entity) && !(view.items.is_empty() && view.diagnostics.is_empty())
+        })
+        .cloned()
+    else {
+        return;
+    };
+    if !rows.section("mount", "Mount", true) {
+        return;
+    }
+    for diagnostic in &view.diagnostics {
+        rows.problem(format!("{}: {}", diagnostic.path, diagnostic.message));
+    }
+    for item in &view.items {
+        let joint = match &item.axis {
+            Some(axis) => format!("{} {axis}", item.joint),
+            None => item.joint.clone(),
+        };
+        rows.heading(format!("{} ({}, {joint})", item.socket, item.accepts));
+        if let (Some(part), Some(leaf)) = (&item.part_path, &item.part_leaf) {
+            let Some(joint_path) = item.joint_path.clone() else {
+                rows.problem("invalid attachment metadata");
+                continue;
+            };
+            match (item.placement, item.rotate_deg) {
+                (Some(_), Some(_)) if item.aligned => rows.note("aligned"),
+                (Some(placement), Some(rotate)) => {
+                    let (part, joint) = (part.clone(), joint_path.clone());
+                    rows.action(
+                        &format!("snap-{}", item.socket_path),
+                        &format!("Snap {leaf}"),
+                        move |ctx| {
+                            ctx.trigger(MountSnapRequested {
+                                entity,
+                                part: part.clone(),
+                                joint: joint.clone(),
+                                placement,
+                                rotate,
+                            });
+                        },
+                    );
+                    rows.note(format!(
+                        "to ({:.2}, {:.2}, {:.2})",
+                        placement[0], placement[1], placement[2]
+                    ));
+                }
+                _ => rows.problem("invalid mount frame or plug metadata"),
+            }
+            let (component_path, socket_path) = (part.clone(), item.socket_path.clone());
+            rows.action(
+                &format!("remove-{}", item.socket_path),
+                &format!("Remove {leaf}"),
+                move |ctx| {
+                    ctx.trigger(MountDetachRequested {
+                        entity,
+                        component_path: component_path.clone(),
+                        joint_path: joint_path.clone(),
+                        socket_path: Some(socket_path.clone()),
+                    });
+                },
+            );
+            continue;
+        }
+        rows.note("empty");
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(asset) = &item.attach_asset {
+            let leaf = asset.rsplit('/').next().unwrap_or(asset);
+            let Some(joint) = attach_joint_from(&item.joint, item.axis.as_deref()) else {
+                rows.problem("invalid joint metadata; nothing can be attached");
+                continue;
+            };
+            let (item, asset, host_path) = (item.clone(), asset.clone(), view.host_path.clone());
+            rows.action(
+                &format!("attach-{}", item.socket_path),
+                &format!("Attach {leaf}"),
+                move |ctx| {
+                    ctx.trigger(AttachAtSocketRequested {
+                        entity,
+                        host_path: host_path.clone(),
+                        socket_path: item.socket_path.clone(),
+                        name: item.socket.clone(),
+                        // Only a valid USD leaf identity: the attached component
+                        // relation is authoritative.
+                        joint_name: format!("constraint_{}", OpId::new().0),
+                        asset: asset.clone(),
+                        accepts: item.accepts.clone(),
+                        joint: joint.clone(),
+                        socket_frame: item.socket_frame,
+                    });
+                },
+            );
+        }
+    }
+}
+
+fn joint_control_rows(rows: &mut Rows, joint: JointReadout) {
+    match joint.measured {
+        Some(measured) => rows.value(
+            "measured",
+            "Measured",
+            format!("{measured:.3} rad ({:.1}°)", measured.to_degrees()),
+        ),
+        None => rows.note("measured: waiting for a sample"),
+    }
+    if let Some(commanded) = joint.commanded {
+        rows.number(
+            "setpoint",
+            "Setpoint",
+            commanded,
+            Limits::range(-std::f64::consts::PI, std::f64::consts::PI).unit("rad"),
+            move |ctx, value| send_port_write(ctx, joint.holder, JOINT_ANGLE_PORT, value),
+        );
+        rows.note(format!("{:.1}°", commanded.to_degrees()));
+    }
+    if joint.wired {
+        rows.note("Driven by a wire — setpoint is transient");
+    }
+}
+
+/// Part, shader and material rows of the selected object.
+fn appearance_sections(
+    cache: &mut EditablePartsCache,
+    rows: &mut Rows,
+    ctx: &mut PanelCtx,
+    entity: Entity,
+) {
+    let parts = cache.parts(ctx, entity).to_vec();
+    if parts.is_empty() {
+        return;
+    }
+    let stored = ctx
+        .resource::<lunco_scene_selection::SelectionTarget>()
+        .and_then(|target| target.part)
+        .filter(|part| parts.contains(part));
+    // The default is only shown. Storing it would drill the selection, and the
+    // parameters above would become the part's.
+    let Some(part) = stored.or_else(|| default_part(ctx, &parts)) else {
+        return;
+    };
+    let target = InspectorAppearanceTarget::for_part(ctx, part);
+    let title = target
+        .as_ref()
+        .map_or("Appearance", InspectorAppearanceTarget::label);
+    if rows.section("shader", title, true) {
+        if parts.len() > 1 {
+            let key = |part: &Entity| part.to_bits().to_string();
+            let options: Vec<_> = parts
+                .iter()
+                .map(|part| (key(part), editable_part_label(ctx, *part)))
+                .collect();
+            let parts = parts.clone();
+            rows.choice("part", "Part", &key(&part), options, move |ctx, chosen| {
+                let chosen = parts.iter().copied().find(|part| key(part) == chosen);
+                ctx.resource_scope::<lunco_scene_selection::SelectionTarget, _>(|_, target| {
+                    target.part = chosen;
+                });
+            });
+        }
+        if let Some(target) = &target {
+            shader_picker(rows, ctx, part, target);
+        }
+    }
+    let Some(target) = target else {
+        return;
+    };
+    shader_tools_section(rows, ctx, part, &target);
+
+    // The chosen part's surfaces, from the selected root's material-bearing
+    // entities.
+    let (pbr_parts, shader_holder) = part_materials(ctx, part, &parts);
+    if let Some(holder) = shader_holder
+        && let Some(target) = InspectorAppearanceTarget::for_part(ctx, holder)
+    {
+        let title = format!("{} shader parameters", target.destination());
+        if rows.section("shader-parameters", &title, true) {
+            shader_parameter_rows(rows, ctx, holder, target);
+        }
+    }
+    if !pbr_parts.is_empty() {
+        let title = format!("{} material (PBR)", target.destination());
+        if rows.section("material", &title, true) {
+            material_pbr_rows(rows, ctx, part, pbr_parts, target);
+        }
+    }
+}
+
+/// The [`ShaderCatalog`](lunco_materials::ShaderCatalog) entries; a pick swaps the
+/// part's `.wesl` shader.
+fn shader_picker(
+    rows: &mut Rows,
+    ctx: &PanelCtx,
+    part: Entity,
+    target: &InspectorAppearanceTarget,
+) {
+    let entries: Vec<(String, String)> = ctx
+        .resource::<lunco_materials::ShaderCatalog>()
+        .into_iter()
+        .flat_map(|catalog| &catalog.entries)
+        .map(|entry| (entry.path.clone(), entry.label.clone()))
+        .collect();
+    if entries.is_empty() {
+        return;
+    }
+    let current = current_shader_path(ctx, part).unwrap_or_default();
+    let target = target.clone();
+    rows.choice(
+        "shader",
+        "Shader",
+        &current.clone(),
+        entries,
+        move |ctx, path| {
+            if path != current {
+                ctx.trigger(ShaderSwapRequested {
+                    target: target.clone(),
+                    path: path.to_owned(),
                 });
             }
+        },
+    );
+}
+
+/// Text typed for a new or imported shader, until it is used.
+#[derive(Resource, Clone)]
+pub(crate) struct ShaderToolDraft {
+    name: String,
+    template: String,
+    import: String,
+}
+
+impl Default for ShaderToolDraft {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            template: "solid".to_owned(),
+            import: String::new(),
         }
+    }
+}
+
+impl lunco_core::SceneResource for ShaderToolDraft {}
+
+fn change_shader_tools(ctx: &mut PanelCtx, change: impl FnOnce(&mut ShaderToolDraft)) {
+    ctx.resource_scope::<ShaderToolDraft, _>(|_, draft| change(draft));
+}
+
+/// Front end of the live shader-authoring commands. Create and Import apply the
+/// result to `part`.
+fn shader_tools_section(
+    rows: &mut Rows,
+    ctx: &PanelCtx,
+    part: Entity,
+    target: &InspectorAppearanceTarget,
+) {
+    let title = format!("{} tools", target.label());
+    if !rows.section("shader-tools", &title, false) {
+        return;
+    }
+    let draft = ctx
+        .resource::<ShaderToolDraft>()
+        .cloned()
+        .unwrap_or_default();
+    rows.heading("New shader from template");
+    rows.text("name", "Name", &draft.name, |ctx, name| {
+        change_shader_tools(ctx, |draft| draft.name = name.trim().to_owned());
+    });
+    rows.choice(
+        "template",
+        "Template",
+        &draft.template,
+        lunco_materials::shader_template_kinds()
+            .iter()
+            .map(|(kind, label)| ((*kind).to_owned(), (*label).to_owned())),
+        |ctx, template| change_shader_tools(ctx, |draft| draft.template = template.to_owned()),
+    );
+    let create_target = target.clone();
+    rows.action("create", "Create & apply", move |ctx| {
+        let draft = ctx
+            .resource::<ShaderToolDraft>()
+            .cloned()
+            .unwrap_or_default();
+        if draft.name.is_empty() {
+            return report_shader_tool(ctx, "Enter a shader name first");
+        }
+        ctx.trigger(ShaderCreateRequested {
+            target: create_target.clone(),
+            name: draft.name,
+            template: draft.template,
+        });
+        change_shader_tools(ctx, |draft| draft.name.clear());
+    });
+    rows.heading("Import .wesl from disk");
+    rows.text("import", "File path", &draft.import, |ctx, path| {
+        change_shader_tools(ctx, |draft| draft.import = path.trim().to_owned());
+    });
+    let import_target = target.clone();
+    rows.action("import-apply", "Import & apply", move |ctx| {
+        let source = ctx
+            .resource::<ShaderToolDraft>()
+            .map(|draft| draft.import.clone())
+            .unwrap_or_default();
+        if source.is_empty() {
+            return report_shader_tool(ctx, "Enter the path of a .wesl file first");
+        }
+        ctx.trigger(ShaderImportRequested {
+            target: import_target.clone(),
+            source,
+        });
+    });
+    rows.action("rescan", "Rescan twin folder", |ctx| {
+        ctx.trigger(lunco_scene_catalog::catalog::RescanShaders {});
+    });
+    if let Some(path) = current_shader_path(ctx, part) {
+        let shown = lunco_assets_core::asset_path::display_source_path(
+            &path,
+            ctx.resource::<lunco_assets_core::TwinRoots>(),
+        );
+        rows.value("current", "Current shader", shown);
+        rows.action("delete", "Delete current shader", move |ctx| {
+            match lunco_assets_core::asset_path::source_uri_for_address(
+                &path,
+                ctx.resource::<lunco_assets_core::TwinRoots>(),
+            ) {
+                Ok(path) => ctx.trigger(lunco_scene_authoring::properties::DeleteShader { path }),
+                Err(error) => {
+                    report_shader_tool(ctx, &format!("Cannot delete the shader: {error}"))
+                }
+            }
+        });
+    }
+}
+
+fn report_shader_tool(ctx: &mut PanelCtx, message: &str) {
+    ctx.trigger(lunco_core::RuntimeError {
+        name: "inspector-shader-tool".into(),
+        message: message.to_owned(),
     });
 }
 
-/// The ⎇ Variants section — one row per variant set the selected prim ships,
-/// from the [`UsdVariantView`](crate::usd_variants::UsdVariantView)
-/// view-model. Picking an option dispatches
-/// [`UsdOp::SetVariantSelection`](lunco_usd_document::document::UsdOp), so it journals,
-/// replicates and undoes like every other authoring edit.
-///
-/// This is how a scenario scene switches which real lunar site it composes
-/// with (`terrain`), and how a rover instance switches drivetrain — the same
-/// control, because they are the same USD mechanism.
-///
-/// Selecting the option already composed is skipped: it would author an
-/// identical opinion, and each dispatch costs a whole-subtree rebuild.
-fn usd_variants_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, entity: Entity) {
-    let (prim_path, sets) = match ctx
-        .resource::<lunco_usd_viewport_core::UsdViewportState>()
-        .and_then(|viewport| {
-            ctx.resource::<crate::usd_variants::UsdVariantView>()
-                .and_then(|views| views.focused(viewport))
-        }) {
-        Some(v) if v.entity == Some(entity) && !v.sets.is_empty() => {
-            (v.prim_path.clone(), v.sets.clone())
+fn appearance_draft<T: Send + Sync + Clone + 'static>(
+    ctx: &PanelCtx,
+    target: &InspectorAppearanceTarget,
+) -> Option<T> {
+    let key = target.draft_key()?;
+    let (stored, value) = ctx.resource::<PreviewAppearanceDraft<T>>()?.0.as_ref()?;
+    (*stored == key).then(|| value.clone())
+}
+
+/// One appearance editor: a live edit is submitted at once, a USD edit joins the
+/// draft until the user applies or discards it.
+struct AppearanceEditor<T: Send + Sync + 'static> {
+    target: InspectorAppearanceTarget,
+    original: T,
+    submit: Box<dyn Fn(&mut PanelCtx, &T, &T) + Send + Sync>,
+}
+
+impl<T: Send + Sync + Clone + PartialEq + 'static> AppearanceEditor<T> {
+    fn change(&self, ctx: &mut PanelCtx, change: impl FnOnce(&mut T)) {
+        let mut value =
+            appearance_draft(ctx, &self.target).unwrap_or_else(|| self.original.clone());
+        change(&mut value);
+        match self.target.draft_key() {
+            Some(key) => ctx.set_resource(PreviewAppearanceDraft(
+                (value != self.original).then_some((key, value)),
+            )),
+            None => (self.submit)(ctx, &self.original, &value),
         }
-        _ => return,
+    }
+
+    fn draft_rows(self: &std::sync::Arc<Self>, rows: &mut Rows, ctx: &PanelCtx) {
+        let Some(draft) = appearance_draft::<T>(ctx, &self.target) else {
+            return;
+        };
+        let editor = self.clone();
+        rows.action("apply", "Apply to USD", move |ctx| {
+            (editor.submit)(ctx, &editor.original, &draft);
+            ctx.set_resource(PreviewAppearanceDraft::<T>(None));
+        });
+        rows.action("discard", "Discard", |ctx| {
+            ctx.set_resource(PreviewAppearanceDraft::<T>(None));
+        });
+    }
+}
+
+fn exact3(values: [f32; 3]) -> [f64; 3] {
+    values.map(exact)
+}
+
+/// The property edits that turn one PBR look into another.
+fn pbr_edits(before: &PbrFields, after: &PbrFields) -> Vec<(&'static str, String)> {
+    let mut edits = Vec::new();
+    for (key, before, after) in [
+        ("base_color", before.base, after.base),
+        ("emissive", before.emissive, after.emissive),
+    ] {
+        if before != after {
+            edits.push((key, format!("{},{},{}", after[0], after[1], after[2])));
+        }
+    }
+    for (key, before, after) in [
+        ("alpha", before.alpha, after.alpha),
+        ("metallic", before.metallic, after.metallic),
+        ("roughness", before.roughness, after.roughness),
+        ("ior", before.ior, after.ior),
+    ] {
+        if before != after {
+            edits.push((key, after.to_string()));
+        }
+    }
+    if before.double_sided != after.double_sided {
+        edits.push(("double_sided", after.double_sided.to_string()));
+    }
+    edits
+}
+
+fn material_pbr_rows(
+    rows: &mut Rows,
+    ctx: &PanelCtx,
+    part: Entity,
+    parts: Vec<Entity>,
+    target: InspectorAppearanceTarget,
+) {
+    // USD edits address the selected prim's binding. Live group edits affect its
+    // surfaces.
+    let source = match target {
+        InspectorAppearanceTarget::Live(_) => parts[0],
+        InspectorAppearanceTarget::Usd { .. } => part,
     };
-    egui::CollapsingHeader::new("⎇ Variants")
-        .default_open(true)
-        .show(ui, |ui| {
-            let mut picked: Vec<(String, String)> = Vec::new();
-            for set in &sets {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(&set.name);
-                    for opt in &set.options {
-                        let active = set.selection.as_deref() == Some(opt.as_str());
-                        if ui.selectable_label(active, opt).clicked() && !active {
-                            picked.push((set.name.clone(), opt.clone()));
-                        }
+    let Some(look) = ctx.get::<PbrLook>(source) else {
+        return rows.note("Select a surface to edit its material.");
+    };
+    let rgb = |c: LinearRgba| [c.red, c.green, c.blue];
+    let original = PbrFields {
+        base: rgb(look.base_color),
+        alpha: look.base_color.alpha,
+        emissive: rgb(look.emissive),
+        metallic: look.metallic,
+        roughness: look.perceptual_roughness,
+        ior: look.ior,
+        double_sided: look.double_sided,
+    };
+    let shown = appearance_draft(ctx, &target).unwrap_or_else(|| original.clone());
+    if parts.len() > 1 && matches!(target, InspectorAppearanceTarget::Live(_)) {
+        rows.note(format!("Applies to {} surfaces", parts.len()));
+    }
+    let editor = std::sync::Arc::new(AppearanceEditor {
+        target: target.clone(),
+        original,
+        submit: Box::new(move |ctx, before, after| {
+            ctx.trigger(PbrMaterialRequested {
+                target: target.clone(),
+                parts: parts.clone(),
+                edits: pbr_edits(before, after),
+            });
+        }),
+    });
+    let colors: [(&str, &str, [f32; 3], fn(&mut PbrFields) -> &mut [f32; 3]); 2] = [
+        ("base", "Base color", shown.base, |look| &mut look.base),
+        ("emissive", "Emissive", shown.emissive, |look| {
+            &mut look.emissive
+        }),
+    ];
+    for (name, label, value, field) in colors {
+        let editor = editor.clone();
+        rows.color(name, label, &exact3(value), move |ctx, value| {
+            let value = std::array::from_fn(|index| value[index] as f32);
+            editor.change(ctx, |look| *field(look) = value);
+        });
+    }
+    let numbers: [(&str, &str, f32, (f64, f64), fn(&mut PbrFields) -> &mut f32); 4] = [
+        ("alpha", "Alpha", shown.alpha, (0.0, 1.0), |look| {
+            &mut look.alpha
+        }),
+        ("metallic", "Metallic", shown.metallic, (0.0, 1.0), |look| {
+            &mut look.metallic
+        }),
+        (
+            "roughness",
+            "Roughness",
+            shown.roughness,
+            (0.0, 1.0),
+            |look| &mut look.roughness,
+        ),
+        ("ior", "IOR", shown.ior, (1.0, 2.33), |look| &mut look.ior),
+    ];
+    for (name, label, value, (min, max), field) in numbers {
+        let editor = editor.clone();
+        rows.number(
+            name,
+            label,
+            exact(value),
+            Limits::range(min, max),
+            move |ctx, value| editor.change(ctx, |look| *field(look) = value as f32),
+        );
+    }
+    let sided = editor.clone();
+    rows.flag(
+        "double-sided",
+        "Double-sided",
+        shown.double_sided,
+        move |ctx, value| sided.change(ctx, |look| look.double_sided = value),
+    );
+    editor.draft_rows(rows, ctx);
+}
+
+/// The shader's WESL schema with its live inputs. Engine-driven values are
+/// read-only.
+fn shader_parameter_rows(
+    rows: &mut Rows,
+    ctx: &mut PanelCtx,
+    entity: Entity,
+    target: InspectorAppearanceTarget,
+) {
+    use lunco_materials::{ParamType, UiKind};
+
+    let Some(look) = ctx.get::<ShaderLook>(entity).cloned() else {
+        return;
+    };
+    let Some(schema) = shader_schema_of(ctx, &look.shader) else {
+        return rows.note("Preparing shader parameters");
+    };
+    if schema.fields.is_empty() {
+        return rows.note("No editable parameters.");
+    }
+    type Draft = std::collections::BTreeMap<String, ParamValue>;
+    let draft: Draft = appearance_draft(ctx, &target).unwrap_or_default();
+    let editor = std::sync::Arc::new(AppearanceEditor {
+        target: target.clone(),
+        original: Draft::new(),
+        submit: Box::new(move |ctx, _, draft: &Draft| {
+            ctx.trigger(ShaderParametersRequested {
+                target: target.clone(),
+                edits: draft
+                    .iter()
+                    .map(|(name, value)| (name.clone(), *value))
+                    .collect(),
+            });
+        }),
+    });
+    for field in &schema.fields {
+        // Unassigned fields in the material uniform block are zero-initialized.
+        let original = look
+            .live_value(&field.name)
+            .or_else(|| look.values().get(&field.name).copied())
+            .or(field.default)
+            .unwrap_or_else(|| match field.ty {
+                ParamType::F32 => ParamValue::F32(0.0),
+                ParamType::I32 => ParamValue::I32(0),
+                ParamType::U32 => ParamValue::U32(0),
+                ParamType::Vec2 => ParamValue::Vec2([0.0; 2]),
+                ParamType::Vec3 => ParamValue::Vec3([0.0; 3]),
+                ParamType::Vec4 => ParamValue::Vec4([0.0; 4]),
+            });
+        if matches!(field.ui, UiKind::Engine) || look.has_live_value(&field.name) {
+            let text = param_numbers(original)
+                .iter()
+                .map(f64::to_string)
+                .collect::<Vec<_>>()
+                .join(" ");
+            rows.value(&field.name, &field.label, format!("{text} (driven)"));
+            continue;
+        }
+        let value = draft.get(&field.name).copied().unwrap_or(original);
+        let numbers = param_numbers(value);
+        let set = {
+            let (editor, name) = (editor.clone(), field.name.clone());
+            move |ctx: &mut PanelCtx, numbers: &[f64]| {
+                let value = param_from_numbers(original, numbers);
+                editor.change(ctx, |draft| {
+                    if value == original {
+                        draft.remove(&name);
+                    } else {
+                        draft.insert(name.clone(), value);
                     }
                 });
             }
-            for (set, variant) in picked {
-                ctx.trigger(UsdVariantEditRequested {
-                    entity,
-                    prim_path: prim_path.clone(),
-                    set,
-                    variant,
-                });
+        };
+        let limits = match field.ui {
+            UiKind::Slider { min, max } => Limits::range(exact(min), exact(max)),
+            UiKind::Int { min, max } => Limits::range(f64::from(min), f64::from(max)).whole(),
+            _ => Limits::free(0.01),
+        };
+        match (&field.ui, value) {
+            (UiKind::Color, ParamValue::Vec3(color)) => {
+                rows.color(&field.name, &field.label, &exact3(color), set);
             }
+            (UiKind::Color, ParamValue::Vec4(_)) => {
+                rows.vector(&field.name, &field.label, &numbers, "R G B A", limits, set);
+            }
+            (_, ParamValue::U32(_)) => {
+                let limits = match field.ui {
+                    UiKind::Int { min, max } => {
+                        Limits::range(f64::from(min.max(0)), f64::from(max.max(0))).whole()
+                    }
+                    _ => Limits::free(1.0)
+                        .within(Some(0.0), Some(f64::from(u32::MAX)))
+                        .whole(),
+                };
+                rows.number(
+                    &field.name,
+                    &field.label,
+                    numbers[0],
+                    limits,
+                    move |ctx, value| set(ctx, &[value]),
+                );
+            }
+            (_, ParamValue::I32(_)) => rows.number(
+                &field.name,
+                &field.label,
+                numbers[0],
+                limits.whole(),
+                move |ctx, value| set(ctx, &[value]),
+            ),
+            (_, ParamValue::F32(_)) => rows.number(
+                &field.name,
+                &field.label,
+                numbers[0],
+                limits,
+                move |ctx, value| set(ctx, &[value]),
+            ),
+            (_, ParamValue::Vec2(_)) => {
+                rows.vector(&field.name, &field.label, &numbers, "X Y", limits, set)
+            }
+            (_, ParamValue::Vec3(_)) => {
+                rows.vector(&field.name, &field.label, &numbers, "X Y Z", limits, set)
+            }
+            (_, ParamValue::Vec4(_)) => {
+                rows.vector(&field.name, &field.label, &numbers, "X Y Z W", limits, set)
+            }
+        }
+    }
+    editor.draft_rows(rows, ctx);
+}
+
+fn param_numbers(value: ParamValue) -> Vec<f64> {
+    let list = |values: &[f32]| values.iter().copied().map(exact).collect();
+    match value {
+        ParamValue::F32(value) => vec![exact(value)],
+        ParamValue::I32(value) => vec![f64::from(value)],
+        ParamValue::U32(value) => vec![f64::from(value)],
+        ParamValue::Vec2(values) => list(&values),
+        ParamValue::Vec3(values) => list(&values),
+        ParamValue::Vec4(values) => list(&values),
+    }
+}
+
+/// `numbers` in the type of `like`. A shader uniform holds `f32`.
+fn param_from_numbers(like: ParamValue, numbers: &[f64]) -> ParamValue {
+    let at = |index: usize| numbers[index] as f32;
+    match like {
+        ParamValue::F32(_) => ParamValue::F32(at(0)),
+        ParamValue::I32(_) => ParamValue::I32(numbers[0] as i32),
+        ParamValue::U32(_) => ParamValue::U32(numbers[0] as u32),
+        ParamValue::Vec2(_) => ParamValue::Vec2(std::array::from_fn(at)),
+        ParamValue::Vec3(_) => ParamValue::Vec3(std::array::from_fn(at)),
+        ParamValue::Vec4(_) => ParamValue::Vec4(std::array::from_fn(at)),
+    }
+}
+
+/// Every tunable `parameter Real` of the entity's Modelica model.
+fn modelica_parameters_section(rows: &mut Rows, ctx: &PanelCtx, entity: Entity) {
+    let Some(model) = ctx.get::<lunco_modelica_runtime::ModelicaModel>(entity) else {
+        return;
+    };
+    if !rows.section("modelica", "Modelica Parameters", true) {
+        return;
+    }
+    let state = if model.last_error.is_some() {
+        "Modelica error"
+    } else if model.is_compiling {
+        "Compiling"
+    } else if model.is_compiled {
+        "Compiled"
+    } else {
+        "Not compiled"
+    };
+    rows.value("state", &model.model_name, state);
+    if !model.source_uri.is_empty() {
+        rows.value("source", "Source", &model.source_uri);
+    }
+    if let Some(error) = &model.last_error {
+        rows.problem(error);
+    }
+    if !model.model_name.is_empty() {
+        let qualified = model.model_name.clone();
+        rows.action("open", "Open model", move |ctx| {
+            ctx.trigger(lunco_modelica_ui_core::OpenClass {
+                qualified: qualified.clone(),
+                action: lunco_modelica_ui_core::ClassAction::View,
+            });
         });
+    }
+    if model.parameters.is_empty() {
+        return rows.note("(no tunable parameters)");
+    }
+    let unavailable = if model.document.is_unassigned() {
+        Some(
+            "Edit this participant's authored USD parameters; it has no editable Modelica document.",
+        )
+    } else if !model.is_compiled || model.last_error.is_some() {
+        Some("Compile the current Modelica source before editing its live parameters.")
+    } else {
+        None
+    };
+    if let Some(reason) = unavailable {
+        rows.note(reason);
+    }
+    let mut parameters: Vec<_> = model.parameters.iter().collect();
+    parameters.sort_by(|a, b| a.0.cmp(b.0));
+    for (key, value) in parameters {
+        let name = format!("parameter-{key}");
+        if unavailable.is_some() {
+            rows.value(&name, key, value.to_string());
+            continue;
+        }
+        let parameter = key.clone();
+        rows.number(&name, key, *value, Limits::free(0.01), move |ctx, value| {
+            ctx.trigger(SetModelicaParameter {
+                entity,
+                key: parameter.clone(),
+                value,
+            });
+        });
+    }
+}
+
+/// Place ground stations (geodetic anchor) and satellites (Kepler elements), see
+/// doc 43. Edits are journaled `SetAttribute` operations.
+fn comms_orbit_section(rows: &mut Rows, ctx: &PanelCtx, entity: Entity) {
+    use lunco_celestial::{GeodeticAnchor, KeplerOrbit};
+
+    let anchor = ctx.get::<GeodeticAnchor>(entity).copied();
+    let orbit = ctx.get::<KeplerOrbit>(entity).copied();
+    if (anchor.is_none() && orbit.is_none()) || !rows.section("orbit", "Anchor & Orbit", true) {
+        return;
+    }
+    if let Some(anchor) = anchor {
+        rows.heading("Ground anchor");
+        let at = anchor.geodetic;
+        let fields: [(&str, &str, f64, Limits, fn(&mut GeodeticAnchor, f64)); 4] = [
+            (
+                "lat",
+                "Latitude",
+                at.lat_deg,
+                Limits::free(0.01).within(Some(-90.0), Some(90.0)).unit("°"),
+                |anchor, value| anchor.geodetic.lat_deg = value,
+            ),
+            (
+                "lon",
+                "Longitude",
+                at.lon_deg,
+                Limits::free(0.01)
+                    .within(Some(-180.0), Some(180.0))
+                    .unit("°"),
+                |anchor, value| anchor.geodetic.lon_deg = value,
+            ),
+            (
+                "height",
+                "Height",
+                at.height_m,
+                Limits::free(1.0).unit("m"),
+                |anchor, value| anchor.geodetic.height_m = value,
+            ),
+            (
+                "body",
+                "Body (NAIF)",
+                f64::from(anchor.body),
+                Limits::free(1.0)
+                    .within(Some(f64::from(i32::MIN)), Some(f64::from(i32::MAX)))
+                    .whole(),
+                |anchor, value| anchor.body = value as i32,
+            ),
+        ];
+        for (name, label, value, limits, set) in fields {
+            rows.number(name, label, value, limits, move |ctx, edited| {
+                let mut value = anchor;
+                set(&mut value, edited);
+                ctx.trigger(InspectorComponentEdit::Anchor { entity, value });
+            });
+        }
+    }
+    if let Some(orbit) = orbit {
+        rows.heading("Kepler orbit");
+        let e = orbit.elements;
+        let angle = || Limits::free(0.1).unit("°");
+        let fields: [(&str, &str, f64, Limits, fn(&mut KeplerOrbit, f64)); 6] = [
+            (
+                "a",
+                "Semi-major axis",
+                e.semi_major_axis_m,
+                Limits::free(10_000.0).unit("m"),
+                |orbit, value| orbit.elements.semi_major_axis_m = value,
+            ),
+            (
+                "e",
+                "Eccentricity",
+                e.eccentricity,
+                Limits::free(0.005).within(Some(0.0), Some(0.95)),
+                |orbit, value| orbit.elements.eccentricity = value,
+            ),
+            (
+                "i",
+                "Inclination",
+                e.inclination_deg,
+                angle().within(Some(-180.0), Some(180.0)),
+                |orbit, value| orbit.elements.inclination_deg = value,
+            ),
+            (
+                "raan",
+                "Ascending node Ω",
+                e.raan_deg,
+                angle(),
+                |orbit, value| orbit.elements.raan_deg = value,
+            ),
+            (
+                "argp",
+                "Periapsis ω",
+                e.arg_periapsis_deg,
+                angle(),
+                |orbit, value| orbit.elements.arg_periapsis_deg = value,
+            ),
+            (
+                "m0",
+                "Mean anomaly M₀",
+                e.mean_anomaly_deg,
+                angle(),
+                |orbit, value| orbit.elements.mean_anomaly_deg = value,
+            ),
+        ];
+        for (name, label, value, limits, set) in fields {
+            rows.number(name, label, value, limits, move |ctx, edited| {
+                let mut value = orbit;
+                set(&mut value, edited);
+                ctx.trigger(InspectorComponentEdit::Orbit { entity, value });
+            });
+        }
+    }
+}
+
+/// The selected object's material-bearing entities, kept until the selection or
+/// the projected stage changes.
+#[derive(Default)]
+pub(crate) struct EditablePartsCache {
+    root: Option<Entity>,
+    stage_revision: Option<u64>,
+    parts: Vec<Entity>,
+}
+
+impl EditablePartsCache {
+    fn parts(&mut self, ctx: &PanelCtx, root: Entity) -> &[Entity] {
+        let stage_revision = ctx.get::<UsdPrimPath>(root).and_then(|_| {
+            ctx.resource::<lunco_usd_bevy_scene::UsdStageRevision>()
+                .map(|revision| revision.0)
+        });
+        if stage_revision.is_none()
+            || self.root != Some(root)
+            || self.stage_revision != stage_revision
+        {
+            *self = Self {
+                root: Some(root),
+                stage_revision,
+                parts: editable_parts(ctx, root),
+            };
+        }
+        &self.parts
+    }
 }
 
 /// Map a socket's `lunco:mount:joint` token (+ optional axis) to the typed
@@ -1894,200 +2430,10 @@ fn attach_joint_from(
     }
 }
 
-/// The 🔩 Mount section — one row per socket the selected host advertises.
-///
-/// A socket **holding a part** offers **⟳ Snap**: re-author that part's transform
-/// and joint anchor from the mount frames (`realign_component_ops`) so both follow
-/// the socket. All frames are on the live stage.
-///
-/// An **empty socket** that names a default asset (`lunco:mount:asset`) offers
-/// **⊕ Attach**: the *new-attach* flow — compose the not-yet-loaded asset, read its
-/// plug frame, `from_mount` it onto the socket, and reference + joint it in via
-/// `AttachComponent`.
-///
-/// Reads the pre-resolved [`UsdMountView`](crate::usd_mount::UsdMountView) (the
-/// socket frame math ran in the producer; it needs the `!Send` stage).
-fn mount_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, entity: Entity) {
-    let (host_path, items, diagnostics) = match ctx
-        .resource::<lunco_usd_viewport_core::UsdViewportState>()
-        .and_then(|viewport| {
-            ctx.resource::<crate::usd_mount::UsdMountView>()
-                .and_then(|views| views.focused(viewport))
-        }) {
-        Some(v)
-            if v.entity == Some(entity) && (!v.items.is_empty() || !v.diagnostics.is_empty()) =>
-        {
-            (v.host_path.clone(), v.items.clone(), v.diagnostics.clone())
-        }
-        _ => return,
-    };
-
-    egui::CollapsingHeader::new("Mount")
-        .default_open(true)
-        .show(ui, |ui| {
-            for diagnostic in &diagnostics {
-                ui.label(format!("⚠ {}: {}", diagnostic.path, diagnostic.message));
-            }
-            let mut snap: Option<(String, String, [f64; 3], [f64; 3])> = None;
-            let mut detach: Option<(String, String, Option<String>)> = None;
-            // (asset, child name, host, socket path, accepted plug kind,
-            //  joint token, axis, socket frame)
-            let mut attach: Option<(
-                String,
-                String,
-                String,
-                String,
-                String,
-                String,
-                Option<String>,
-                Transform,
-            )> = None;
-            for item in &items {
-                ui.horizontal(|ui| {
-                    let joint = match &item.axis {
-                        Some(ax) => format!("{} {}", item.joint, ax),
-                        None => item.joint.clone(),
-                    };
-                    ui.label(format!("{} ({}, {joint})", item.socket, item.accepts));
-                });
-                match (&item.part_path, &item.part_leaf) {
-                    (Some(part), Some(leaf)) => {
-                        ui.horizontal(|ui| {
-                            if let Some(joint_path) = item.joint_path.as_deref() {
-                                if let (Some(placement), Some(rotate)) =
-                                    (item.placement, item.rotate_deg)
-                                {
-                                    let resp = ui
-                                        .add_enabled_ui(!item.aligned, |ui| {
-                                            lunco_workbench_widgets::icon_text_button(
-                                                ui,
-                                                lunco_workbench_widgets::UiIcon::Refresh,
-                                                &format!("Snap {leaf}"),
-                                                "Align this part to its socket",
-                                            )
-                                        })
-                                        .inner
-                                        .on_disabled_hover_text(
-                                            "This part is already aligned to its socket",
-                                        );
-                                    if resp.clicked() {
-                                        snap = Some((
-                                            part.clone(),
-                                            joint_path.to_string(),
-                                            placement,
-                                            rotate,
-                                        ));
-                                    }
-                                    if item.aligned {
-                                        ui.weak("aligned");
-                                    } else {
-                                        ui.weak(format!(
-                                            "→ ({:.2}, {:.2}, {:.2})",
-                                            placement[0], placement[1], placement[2]
-                                        ));
-                                    }
-                                } else {
-                                    ui.weak("invalid mount frame or plug metadata");
-                                }
-                                if ui.button(format!("Remove {leaf}")).clicked() {
-                                    detach = Some((
-                                        part.clone(),
-                                        joint_path.to_string(),
-                                        Some(item.socket_path.clone()),
-                                    ));
-                                }
-                            } else {
-                                ui.weak("invalid attachment metadata");
-                                if item.placement.is_none() || item.rotate_deg.is_none() {
-                                    ui.weak("invalid mount frame or plug metadata");
-                                }
-                            }
-                        });
-                    }
-                    // Empty socket with a suggested asset → offer a new-attach.
-                    _ => match &item.attach_asset {
-                        Some(asset) => {
-                            let leaf = asset.rsplit('/').next().unwrap_or(asset);
-                            ui.horizontal(|ui| {
-                                #[cfg(not(target_arch = "wasm32"))]
-                                if ui.button(format!("⊕ Attach {leaf}")).clicked() {
-                                    attach = Some((
-                                        asset.clone(),
-                                        item.socket.clone(),
-                                        host_path.clone(),
-                                        item.socket_path.clone(),
-                                        item.accepts.clone(),
-                                        item.joint.clone(),
-                                        item.axis.clone(),
-                                        item.socket_frame,
-                                    ));
-                                }
-                                #[cfg(target_arch = "wasm32")]
-                                ui.add_enabled(
-                                    false,
-                                    egui::Button::new(format!("⊕ Attach {leaf} (native only)")),
-                                )
-                                .on_disabled_hover_text(
-                                    "Attaching parts needs the desktop application",
-                                );
-                                ui.weak("empty");
-                            });
-                        }
-                        None => {
-                            ui.weak("  (empty)");
-                        }
-                    },
-                }
-            }
-            if let Some((part, joint, placement, rotate)) = snap {
-                ctx.trigger(MountSnapRequested {
-                    entity,
-                    part,
-                    joint,
-                    placement,
-                    rotate,
-                });
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Some((asset, name, host, socket_path, accepts, joint_tok, axis, socket_frame)) =
-                attach
-            {
-                if let Some(joint) = attach_joint_from(&joint_tok, axis.as_deref()) {
-                    ctx.trigger(AttachAtSocketRequested {
-                        entity,
-                        host_path: host,
-                        socket_path,
-                        name,
-                        // This is only a valid USD leaf identity. The attached
-                        // component relation is authoritative; no later reader
-                        // relies on this generated spelling.
-                        joint_name: format!("constraint_{}", OpId::new().0),
-                        asset,
-                        accepts,
-                        joint,
-                        socket_frame,
-                    });
-                } else {
-                    warn!("mount socket `{name}` has invalid joint metadata; attach skipped");
-                }
-            }
-            if let Some((component_path, joint_path, socket_path)) = detach {
-                ctx.trigger(MountDetachRequested {
-                    entity,
-                    component_path,
-                    joint_path,
-                    socket_path,
-                });
-            }
-            #[cfg(target_arch = "wasm32")]
-            let _ = &attach;
-        });
-}
-
 /// Perform a new-attach: read the asset's plug frame off its (not-yet-loaded) file,
 /// `from_mount` it onto `socket_frame`, and dispatch [`AttachComponent`] to the
 /// host's document. The typed request observer performs the asset composition
-/// work after the egui pass (a one-shot click, never per frame). Native-only.
+/// work outside the publisher (a one-shot click, never per frame). Native-only.
 #[cfg(not(target_arch = "wasm32"))]
 fn attach_component_at_socket(
     world: &mut World,
@@ -2178,540 +2524,6 @@ fn attach_component_at_socket(
     world.trigger(AttachComponent { doc_id: doc, spec });
 }
 
-/// [`SetEnvironmentLight`](lunco_environment::SetEnvironmentLight) command
-/// — the same mutation path the HTTP/MCP API uses.
-/// Animation transport for the USD animation-preview domain (doc 19 — T7).
-/// Reads the singleton [`lunco_time::AnimationPreview`]'s [`lunco_time::Playback`]
-/// and drives it through the [`lunco_time::ControlAnimation`] command (the same
-/// authority the API/MCP use), so play/pause/scrub/rate touch only animation —
-/// never the physics clock.
-fn animation_transport_section(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-    use lunco_time::{AnimationPreview, ControlAnimation, Playback, TransportMode};
-
-    let Some(domain) = ctx.resource::<AnimationPreview>().map(|p| p.domain) else {
-        ui.label("Animation spine not active.");
-        return;
-    };
-    let Some(pb) = ctx.get::<Playback>(domain).copied() else {
-        ui.label("No animation timeline yet.");
-        return;
-    };
-    let playing = matches!(pb.mode, TransportMode::Playing);
-
-    ui.horizontal(|ui| {
-        let (icon, label, tooltip) = if playing {
-            (
-                lunco_workbench_widgets::UiIcon::Pause,
-                "Pause",
-                "Pause the animation preview",
-            )
-        } else {
-            (
-                lunco_workbench_widgets::UiIcon::Play,
-                "Play",
-                "Play the animation preview",
-            )
-        };
-        if lunco_workbench_widgets::icon_text_button(ui, icon, label, tooltip).clicked() {
-            ctx.trigger(ControlAnimation {
-                playing: Some(!playing),
-                ..Default::default()
-            });
-        }
-        if lunco_workbench_widgets::icon_text_button(
-            ui,
-            lunco_workbench_widgets::UiIcon::Back,
-            "Rewind",
-            "Rewind the animation preview",
-        )
-        .clicked()
-        {
-            ctx.trigger(ControlAnimation {
-                seek_secs: Some(0.0),
-                ..Default::default()
-            });
-        }
-    });
-
-    // Scrub the playhead (seconds) over the bound camera tracks' authored span;
-    // fall back to a default window when no track has
-    // bound yet (so the bar is still usable). Pausing first lets the slider hold.
-    let range = if pb.bounded() {
-        pb.start..=pb.end
-    } else {
-        0.0..=120.0
-    };
-    let mut head = pb.head;
-    if ui
-        .add(egui::Slider::new(&mut head, range).text("Time (s)"))
-        .changed()
-    {
-        ctx.trigger(ControlAnimation {
-            seek_secs: Some(head),
-            ..Default::default()
-        });
-    }
-
-    // Playback rate (1× = realtime). 0 freezes without changing the play flag.
-    let mut rate = pb.rate;
-    if ui
-        .add(egui::Slider::new(&mut rate, 0.0..=10.0).text("Rate ×"))
-        .changed()
-    {
-        ctx.trigger(ControlAnimation {
-            rate: Some(rate),
-            ..Default::default()
-        });
-    }
-
-    ui.label("Animation only — the physics clock is the toolbar pause control.");
-}
-
-fn environment_section(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-    use lunco_environment::SetEnvironmentLight;
-
-    let sun = ctx.resource::<InspectorView>().and_then(|v| v.sun.clone());
-    let ambient = ctx
-        .resource::<InspectorView>()
-        .and_then(|v| v.ambient_brightness);
-    let earthshine = ctx
-        .resource::<InspectorView>()
-        .and_then(|v| v.earthshine_lux);
-    if sun.is_none() && ambient.is_none() && earthshine.is_none() {
-        return;
-    }
-
-    let mut cmd = SetEnvironmentLight::default();
-    let mut any_change = false;
-
-    egui::CollapsingHeader::new("Environment")
-        .default_open(true)
-        .show(ui, |ui| {
-            if let Some(s) = &sun {
-                if !s.name.is_empty() {
-                    ui.label(egui::RichText::new(&s.name).strong());
-                }
-
-                let mut yaw_deg = s.yaw_deg;
-                let mut pitch_deg = s.pitch_deg;
-                let yaw_changed = ui
-                    .add(egui::Slider::new(&mut yaw_deg, -180.0..=180.0).text("Yaw (°)"))
-                    .changed();
-                let pitch_changed = ui
-                    .add(egui::Slider::new(&mut pitch_deg, -90.0..=90.0).text("Pitch (°)"))
-                    .changed();
-                if yaw_changed {
-                    cmd.sun_yaw = Some(yaw_deg.to_radians());
-                }
-                if pitch_changed {
-                    cmd.sun_pitch = Some(pitch_deg.to_radians());
-                }
-                any_change |= yaw_changed || pitch_changed;
-
-                let mut lux = s.illuminance;
-                let mut shadows = s.shadow_maps_enabled;
-                let mut rgb = s.rgb;
-                if ui
-                    .add(
-                        egui::Slider::new(&mut lux, 100.0..=200_000.0)
-                            .text("Illuminance (lx)")
-                            .logarithmic(true),
-                    )
-                    .changed()
-                {
-                    cmd.illuminance = Some(lux);
-                    any_change = true;
-                }
-                ui.horizontal(|ui| {
-                    if ui.color_edit_button_rgb(&mut rgb).changed() {
-                        cmd.sun_color = Some(rgb);
-                        any_change = true;
-                    }
-                    ui.label("Color");
-                });
-                if ui.checkbox(&mut shadows, "Cast shadows").changed() {
-                    cmd.shadow_maps_enabled = Some(shadows);
-                    any_change = true;
-                }
-
-                if let (Some(f0), Some(m0)) = (s.shadow_first, s.shadow_max) {
-                    let mut first = f0;
-                    let mut max = m0;
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut first, 5.0..=200.0)
-                                .text("Near shadow bound (m)")
-                                .logarithmic(true),
-                        )
-                        .changed()
-                    {
-                        cmd.shadow_first_cascade_bound = Some(first);
-                        any_change = true;
-                    }
-                    if ui
-                        .add(
-                            egui::Slider::new(&mut max, 50.0..=5000.0)
-                                .text("Shadow max distance (m)")
-                                .logarithmic(true),
-                        )
-                        .changed()
-                    {
-                        cmd.shadow_max_distance = Some(max);
-                        any_change = true;
-                    }
-                }
-                ui.separator();
-            }
-
-            if let Some(b0) = ambient {
-                let mut b = b0;
-                if ui
-                    .add(egui::Slider::new(&mut b, 0.0..=400.0).text("Ambient (cd/m²)"))
-                    .changed()
-                {
-                    cmd.ambient_brightness = Some(b);
-                    any_change = true;
-                }
-            }
-
-            // READOUT, not a knob. Earthshine brightness is derived from
-            // Earth's phase (`lunco_environment::drive_earthshine_from_phase`),
-            // which is its only writer — a slider here would be overwritten in
-            // the same frame it was dragged. What moves it is the sim clock.
-            if let Some(lux) = earthshine {
-                ui.label(format!(
-                    "Earthshine: {lux:.1} lx ({:.0}% of full Earth)",
-                    100.0 * lux / lunco_environment::FULL_EARTH_EARTHSHINE_LUX
-                ));
-            }
-        });
-
-    if any_change {
-        ctx.trigger(cmd);
-    }
-}
-
-/// Camera section — physical exposure and bloom. Reads the
-/// [`InspectorView`] snapshot; mutates via the same
-/// [`SetEnvironmentLight`](lunco_environment::SetEnvironmentLight) command.
-fn camera_section(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-    use lunco_environment::SetEnvironmentLight;
-
-    let exposure = ctx
-        .resource::<InspectorView>()
-        .and_then(|v| v.exposure_ev100);
-    let bloom = ctx
-        .resource::<InspectorView>()
-        .and_then(|v| v.bloom_intensity);
-
-    let mut cmd = SetEnvironmentLight::default();
-    let mut any_change = false;
-
-    if let Some(ev0) = exposure {
-        let mut ev = ev0;
-        if ui
-            .add(egui::Slider::new(&mut ev, 5.0..=18.0).text("Exposure (EV100)"))
-            .changed()
-        {
-            cmd.exposure_ev100 = Some(ev);
-            any_change = true;
-        }
-    } else {
-        ui.label("No camera Exposure component.");
-    }
-
-    if let Some(i0) = bloom {
-        let mut i = i0;
-        if ui
-            .add(egui::Slider::new(&mut i, 0.0..=1.0).text("Bloom intensity"))
-            .changed()
-        {
-            cmd.bloom_intensity = Some(i);
-            any_change = true;
-        }
-    }
-
-    if any_change {
-        ctx.trigger(cmd);
-    }
-}
-
-/// Terrain diagnostic controls — slope hazard or LOD depth, the render VIEW of the
-/// terrain. Edits the global `TerrainOverlayParams`; a separate diagnostic material
-/// colourises live (no re-bake). Read a Copy, edit locally, write back ONLY on a real change so the
-/// live-sync system stays change-driven instead of firing every frame.
-fn terrain_overlay_section(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-    use lunco_terrain_surface::overlay::TerrainOverlayParams;
-    let Some(cur) = ctx.resource::<TerrainOverlayParams>().copied() else {
-        ui.label("No streaming terrain in this scene.");
-        return;
-    };
-    let mut p = cur;
-    ui.checkbox(&mut p.enabled, "Terrain diagnostic")
-        .on_hover_text(
-            "Replace the production terrain material with a separate analysis material.",
-        );
-    ui.add_enabled_ui(p.enabled, |ui| {
-        ui.checkbox(&mut p.lod_depth, "LOD depth view")
-            .on_hover_text(
-                "Colour tiles by quadtree depth (cycling palette) instead of slope — \
-                 the streaming diagnostic material.",
-            );
-        ui.add(egui::Slider::new(&mut p.opacity, 0.0..=1.0).text("Opacity"));
-        if !p.lod_depth {
-            ui.add(egui::Slider::new(&mut p.safe_deg, 0.0..=45.0).text("Safe ≤ (°)"))
-                .on_hover_text("Slopes at/below this stay green.");
-            ui.add(egui::Slider::new(&mut p.cliff_deg, 0.0..=45.0).text("Cliff ≥ (°)"))
-                .on_hover_text(
-                    "The critical angle: slopes at/above this go red. Tunes live, no re-bake.",
-                );
-            // Keep the band ordered so the ramp never inverts.
-            if p.safe_deg > p.cliff_deg {
-                p.safe_deg = p.cliff_deg;
-            }
-            draw_slope_legend(ui, p.safe_deg, p.cliff_deg);
-        }
-    })
-    .response
-    .on_disabled_hover_text("Enable Terrain diagnostic to edit its visualization");
-    if p != cur {
-        ctx.resource_scope(|_c, r: &mut TerrainOverlayParams| *r = p);
-    }
-}
-
-/// A green→amber→red gradient bar over slope angle `[0°, 45°]`, coloured by the SAME
-/// transfer the shader runs (`TransferFn::SlopeHazard` — the one Transfer plane, see
-/// `docs/architecture/terrain-layered-rendering.md`), so the legend swatch and the
-/// terrain pixel agree by construction. Tick marks at the safe/cliff angles.
-fn draw_slope_legend(ui: &mut egui::Ui, safe_deg: f32, cliff_deg: f32) {
-    use lunco_terrain_surface::TransferFn;
-    const MAX_DEG: f32 = 45.0;
-    let hazard = TransferFn::SlopeHazard {
-        safe_rad: safe_deg.to_radians(),
-        cliff_rad: cliff_deg.to_radians(),
-    };
-    let w = ui.available_width().min(240.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 16.0), egui::Sense::hover());
-    let painter = ui.painter_at(rect);
-    let n = 96usize;
-    for i in 0..n {
-        let t = i as f32 / n as f32;
-        let deg = t * MAX_DEG;
-        let c = hazard.sample(deg.to_radians());
-        let col = egui::Color32::from_rgb(
-            (c[0] * 255.0) as u8,
-            (c[1] * 255.0) as u8,
-            (c[2] * 255.0) as u8,
-        );
-        let x0 = rect.left() + rect.width() * t;
-        let x1 = rect.left() + rect.width() * ((i + 1) as f32 / n as f32);
-        painter.rect_filled(
-            egui::Rect::from_min_max(egui::pos2(x0, rect.top()), egui::pos2(x1, rect.bottom())),
-            0.0,
-            col,
-        );
-    }
-    // Tick marks at the two critical angles.
-    for deg in [safe_deg, cliff_deg] {
-        let x = rect.left() + rect.width() * (deg / MAX_DEG).clamp(0.0, 1.0);
-        let sample = hazard.sample(deg.to_radians());
-        let luminance = 0.2126 * sample[0] + 0.7152 * sample[1] + 0.0722 * sample[2];
-        let tick = if luminance > 0.45 {
-            egui::Color32::BLACK
-        } else {
-            egui::Color32::WHITE
-        };
-        painter.line_segment(
-            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(1.0, tick),
-        );
-    }
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("0°").weak().small());
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(egui::RichText::new(format!("{MAX_DEG:.0}°")).weak().small());
-        });
-    });
-    ui.label(
-        egui::RichText::new(format!(
-            "safe ≤ {safe_deg:.0}°   ·   cliff ≥ {cliff_deg:.0}°"
-        ))
-        .weak()
-        .small(),
-    );
-}
-
-fn obstacle_field_section(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-    let mut regen_spec: Option<ObstacleFieldSpec> = None;
-
-    let had = ctx.resource_scope(|_ctx, spec: &mut ObstacleFieldSpec| {
-        let mut regen = false;
-
-        ui.horizontal(|ui| {
-            ui.label(format!("Seed {:#x}", spec.seed));
-            if ui.button("Reseed").clicked() {
-                spec.seed = spec
-                    .seed
-                    .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                    .wrapping_add(0x2545_F491_4F6C_DD1D);
-                regen = true;
-            }
-        });
-
-        if ui
-            .add(egui::Slider::new(&mut spec.region_half_extent, 50.0..=500.0).text("Region ½ (m)"))
-            .drag_stopped()
-        {
-            regen = true;
-        }
-        if ui
-            .add(egui::Slider::new(&mut spec.grid_resolution, 65u32..=513).text("Grid res"))
-            .drag_stopped()
-        {
-            regen = true;
-        }
-
-        // Spatial pattern.
-        let mut kind = match spec.pattern {
-            Pattern::Uniform => 0usize,
-            Pattern::PoissonDisk { .. } => 1,
-            Pattern::Clustered { .. } => 2,
-        };
-        egui::ComboBox::from_label("Pattern")
-            .selected_text(["Uniform", "Poisson disk", "Clustered"][kind])
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut kind, 0, "Uniform");
-                ui.selectable_value(&mut kind, 1, "Poisson disk");
-                ui.selectable_value(&mut kind, 2, "Clustered");
-            });
-        let chosen = match kind {
-            0 => Pattern::Uniform,
-            1 => match spec.pattern {
-                p @ Pattern::PoissonDisk { .. } => p,
-                _ => Pattern::PoissonDisk { min_spacing: 3.0 },
-            },
-            _ => match spec.pattern {
-                p @ Pattern::Clustered { .. } => p,
-                _ => Pattern::Clustered {
-                    clusters: 8,
-                    spread: 25.0,
-                },
-            },
-        };
-        if std::mem::discriminant(&spec.pattern) != std::mem::discriminant(&chosen) {
-            spec.pattern = chosen;
-            regen = true;
-        }
-        match &mut spec.pattern {
-            Pattern::PoissonDisk { min_spacing } => {
-                if ui
-                    .add(egui::Slider::new(min_spacing, 0.5..=10.0).text("Min spacing (m)"))
-                    .drag_stopped()
-                {
-                    regen = true;
-                }
-            }
-            Pattern::Clustered { clusters, spread } => {
-                if ui
-                    .add(egui::Slider::new(clusters, 1u32..=32).text("Clusters"))
-                    .drag_stopped()
-                {
-                    regen = true;
-                }
-                if ui
-                    .add(egui::Slider::new(spread, 2.0..=80.0).text("Spread (m)"))
-                    .drag_stopped()
-                {
-                    regen = true;
-                }
-            }
-            Pattern::Uniform => {}
-        }
-
-        egui::CollapsingHeader::new("Craters")
-            .default_open(true)
-            .show(ui, |ui| {
-                let s = &mut *spec;
-                if ui
-                    .checkbox(&mut s.craters.enabled, "Enabled (including crater detail)")
-                    .changed()
-                {
-                    regen = true;
-                }
-                for (val, range, label) in [
-                    (&mut s.craters.density, 0.0..=60.0, "Density /ha"),
-                    (&mut s.craters.depth_ratio, 0.0..=0.8, "Depth ratio"),
-                    (
-                        &mut s.craters.rim_height_ratio,
-                        0.0..=1.5,
-                        "Wall height ratio",
-                    ),
-                    (&mut s.craters.size.min, 0.5..=20.0, "Radius min"),
-                    (&mut s.craters.size.mode, 0.5..=20.0, "Radius mode"),
-                    (&mut s.craters.size.max, 0.5..=40.0, "Radius max"),
-                ] {
-                    if ui
-                        .add(egui::Slider::new(val, range).text(label))
-                        .drag_stopped()
-                    {
-                        regen = true;
-                    }
-                }
-                // Keep the size distribution valid: min ≤ mode ≤ max. If the sliders
-                // invert (e.g. min > mode) the log-normal sampler clamps EVERY crater to
-                // the high end → a dense field of oversized overlapping basins + rims that
-                // reads as jagged spike noise from altitude (the "craters look worse").
-                s.craters.size.min = s.craters.size.min.min(s.craters.size.mode);
-                s.craters.size.max = s.craters.size.max.max(s.craters.size.mode);
-            });
-
-        egui::CollapsingHeader::new("Rocks")
-            .default_open(true)
-            .show(ui, |ui| {
-                let s = &mut *spec;
-                if ui.checkbox(&mut s.rocks.enabled, "Enabled").changed() {
-                    regen = true;
-                }
-                for (val, range, label) in [
-                    (&mut s.rocks.density, 0.0..=400.0, "Density /ha"),
-                    (&mut s.rocks.size.min, 0.05..=5.0, "Radius min"),
-                    (&mut s.rocks.size.mode, 0.05..=5.0, "Radius mode"),
-                    (&mut s.rocks.size.max, 0.05..=8.0, "Radius max"),
-                    (&mut s.rocks.dynamic_fraction, 0.0..=1.0, "Dynamic frac"),
-                ] {
-                    if ui
-                        .add(egui::Slider::new(val, range).text(label))
-                        .drag_stopped()
-                    {
-                        regen = true;
-                    }
-                }
-                // Same validity clamp as craters: min ≤ mode ≤ max.
-                s.rocks.size.min = s.rocks.size.min.min(s.rocks.size.mode);
-                s.rocks.size.max = s.rocks.size.max.max(s.rocks.size.mode);
-            });
-
-        ui.separator();
-        if ui.button("♻ Regenerate").clicked() {
-            regen = true;
-        }
-        ui.label(egui::RichText::new("Field rebuilds on slider release.").weak());
-
-        if regen {
-            regen_spec = Some(spec.clone());
-        }
-    });
-
-    if had.is_none() {
-        ui.label("Obstacle field plugin not active.");
-        return;
-    }
-
-    if let Some(spec) = regen_spec {
-        ctx.trigger(UpdateObstacleFieldSpec { spec });
-    }
-}
-
 /// The selected entity plus all of its descendants (subtree walk via
 /// [`PanelCtx::get`]).
 fn subtree(ctx: &PanelCtx, root: Entity) -> Vec<Entity> {
@@ -2752,33 +2564,6 @@ fn send_port_write(ctx: &mut PanelCtx, target: Entity, port: &str, value: f64) {
         },
         origin,
     );
-}
-
-fn joint_control_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, j: JointReadout) {
-    let holder = j.holder;
-
-    match j.measured {
-        Some(measured) => ui.label(format!(
-            "measured: {:.3} rad  ({:.1}°)",
-            measured,
-            measured.to_degrees()
-        )),
-        None => ui.weak("measured: waiting for a sample"),
-    };
-
-    if let Some(mut commanded) = j.commanded {
-        let r = ui.add(
-            egui::Slider::new(&mut commanded, -std::f64::consts::PI..=std::f64::consts::PI)
-                .text("setpoint (rad)"),
-        );
-        ui.label(format!("{:.1}°", commanded.to_degrees()));
-        if r.changed() {
-            send_port_write(ctx, holder, JOINT_ANGLE_PORT, commanded);
-        }
-    }
-    if j.wired {
-        ui.label(egui::RichText::new("Driven by a wire — setpoint is transient").weak());
-    }
 }
 
 /// Select the PBR surfaces and first [`ShaderLook`]-bearing entity below
@@ -2861,85 +2646,6 @@ fn default_part(ctx: &PanelCtx, parts: &[Entity]) -> Option<Entity> {
         .or_else(|| parts.first().copied())
 }
 
-/// *Part* dropdown for a multi-part component. Writes the choice into
-/// [`SelectionTarget`](lunco_scene_selection::SelectionTarget) (through a scoped resource) and returns the
-/// new target.
-fn parts_selector(
-    ui: &mut egui::Ui,
-    ctx: &mut PanelCtx,
-    parts: &[Entity],
-    current: Option<Entity>,
-) -> Option<Entity> {
-    let cur_label = current
-        .filter(|entity| parts.contains(entity))
-        .map(|entity| editable_part_label(ctx, entity))
-        .unwrap_or_else(|| "—".to_string());
-
-    let mut chosen: Option<Entity> = None;
-    egui::ComboBox::from_label("Part")
-        .selected_text(cur_label)
-        .show_ui(ui, |ui| {
-            for &entity in parts {
-                let label = editable_part_label(ctx, entity);
-                if ui
-                    .selectable_label(current == Some(entity), label)
-                    .clicked()
-                {
-                    chosen = Some(entity);
-                }
-            }
-        });
-    if let Some(c) = chosen {
-        ctx.resource_scope::<lunco_scene_selection::SelectionTarget, _>(|_, target| {
-            target.part = Some(c);
-        });
-        return Some(c);
-    }
-    current
-}
-
-/// Shader picker for a single part. Lists the [`ShaderCatalog`] entries and,
-/// on pick, emits a typed `.wesl` swap request for `part`.
-fn shader_picker_for_part(
-    ui: &mut egui::Ui,
-    ctx: &mut PanelCtx,
-    part: Entity,
-    target: &InspectorAppearanceTarget,
-) {
-    let entries = ctx
-        .resource::<lunco_materials::ShaderCatalog>()
-        .map(|c| c.entries.clone())
-        .unwrap_or_default();
-    if entries.is_empty() {
-        return;
-    }
-    let cur = current_shader_path(ctx, part).unwrap_or_default();
-    let cur_label = entries
-        .iter()
-        .find(|e| e.path == cur)
-        .map(|e| e.label.clone())
-        .unwrap_or_else(|| "— (none)".to_string());
-
-    let mut chosen: Option<String> = None;
-    egui::ComboBox::from_label(target.label())
-        .selected_text(cur_label)
-        .show_ui(ui, |ui| {
-            for e in &entries {
-                if ui.selectable_label(e.path == cur, &e.label).clicked() {
-                    chosen = Some(e.path.clone());
-                }
-            }
-        });
-    if let Some(path) = chosen {
-        if path != cur {
-            ctx.trigger(ShaderSwapRequested {
-                target: target.clone(),
-                path,
-            });
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 enum InspectorAppearanceTarget {
     Live(Entity),
@@ -2967,15 +2673,15 @@ impl InspectorAppearanceTarget {
         }
     }
 
-    fn draft_key(&self) -> Option<egui::Id> {
+    fn draft_key(&self) -> Option<String> {
         match self {
             Self::Live(_) => None,
-            Self::Usd { part, lease } => Some(egui::Id::new((
-                *part,
-                lease.preview,
+            Self::Usd { part, lease } => Some(format!(
+                "{part}/{}/{}/{}",
+                lease.preview.0,
                 lease.generation,
-                &lease.edit_target,
-            ))),
+                lease.edit_target.as_str()
+            )),
         }
     }
 
@@ -3070,133 +2776,6 @@ fn current_shader_path(ctx: &PanelCtx, part: Entity) -> Option<String> {
         .then(|| lunco_scene_authoring::shader_doc::canonical_shader_path(&look.shader))
 }
 
-/// "Shader Tools" — GUI front-end for the live shader-authoring commands.
-/// Create / Import apply the result to `part` by `Entity`. Commands are emitted
-/// as typed events (their observers run via `world.trigger`).
-fn shader_tools_ui(
-    ui: &mut egui::Ui,
-    ctx: &mut PanelCtx,
-    part: Entity,
-    target: &InspectorAppearanceTarget,
-) {
-    egui::CollapsingHeader::new(format!("{} tools", target.label()))
-        .default_open(false)
-        .show(ui, |ui| {
-            let id = ui.make_persistent_id("shader_tools_state");
-            #[derive(Clone, Default)]
-            struct St {
-                name: String,
-                template: String,
-                import: String,
-            }
-            let mut st: St = ui
-                .memory_mut(|m| m.data.get_temp::<St>(id))
-                .unwrap_or_default();
-            if st.template.is_empty() {
-                st.template = "solid".to_string();
-            }
-
-            // ── New from template ──
-            ui.label("New shader from template:");
-            ui.horizontal(|ui| {
-                ui.add(
-                    lunco_workbench_widgets::text_editor::singleline(&mut st.name)
-                        .hint_text("name")
-                        .desired_width(110.0),
-                );
-                let cur_label = lunco_materials::shader_template_kinds()
-                    .iter()
-                    .find(|(k, _)| *k == st.template)
-                    .map(|(_, l)| *l)
-                    .unwrap_or("Solid");
-                egui::ComboBox::from_id_salt("shader_template")
-                    .selected_text(cur_label)
-                    .show_ui(ui, |ui| {
-                        for (k, l) in lunco_materials::shader_template_kinds() {
-                            if ui.selectable_label(st.template == *k, *l).clicked() {
-                                st.template = k.to_string();
-                            }
-                        }
-                    });
-            });
-            if ui
-                .add_enabled(
-                    !st.name.trim().is_empty(),
-                    egui::Button::new("Create & apply"),
-                )
-                .on_disabled_hover_text("Enter a shader name first")
-                .clicked()
-            {
-                let name = st.name.clone();
-                let template = st.template.clone();
-                ctx.trigger(ShaderCreateRequested {
-                    target: target.clone(),
-                    name,
-                    template,
-                });
-                st.name.clear();
-            }
-
-            ui.separator();
-            // ── Import from disk ──
-            ui.label("Import .wesl from disk:");
-            ui.add(
-                lunco_workbench_widgets::text_editor::singleline(&mut st.import)
-                    .hint_text("/path/to/shader.wesl")
-                    .desired_width(220.0),
-            );
-            if ui
-                .add_enabled(
-                    !st.import.trim().is_empty(),
-                    egui::Button::new("Import & apply"),
-                )
-                .on_disabled_hover_text("Enter the path of a .wesl file first")
-                .clicked()
-            {
-                let src = st.import.trim().to_string();
-                ctx.trigger(ShaderImportRequested {
-                    target: target.clone(),
-                    source: src,
-                });
-            }
-
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui
-                    .button("Rescan twin folder")
-                    .on_hover_text("Register any .wesl dropped into the twin's shaders/ folder")
-                    .clicked()
-                {
-                    ctx.trigger(lunco_scene_catalog::catalog::RescanShaders {});
-                }
-                if let Some(path) = current_shader_path(ctx, part) {
-                    if ui
-                        .button("Delete current")
-                        .on_hover_text(format!(
-                            "Remove {} (file + picker)",
-                            lunco_assets_core::asset_path::display_source_path(
-                                &path,
-                                ctx.resource::<lunco_assets_core::TwinRoots>()
-                            )
-                        ))
-                        .clicked()
-                    {
-                        match lunco_assets_core::asset_path::source_uri_for_address(
-                            &path,
-                            ctx.resource::<lunco_assets_core::TwinRoots>(),
-                        ) {
-                            Ok(path) => ctx
-                                .trigger(lunco_scene_authoring::properties::DeleteShader { path }),
-                            Err(error) => warn!("Cannot delete shader: {error}"),
-                        }
-                    }
-                }
-            });
-
-            ui.memory_mut(|m| m.data.insert_temp(id, st));
-        });
-}
-
 /// Install through the typed command owner and bind only its successful source.
 fn install_and_apply<E>(world: &mut World, target: InspectorAppearanceTarget, command: E)
 where
@@ -3262,10 +2841,10 @@ fn import_and_apply(world: &mut World, target: InspectorAppearanceTarget, source
     );
 }
 
-/// A preview holds local widget values until the user applies or discards them.
+/// A preview holds edited values until the user applies or discards them.
 /// Keying the draft by preview, layer, generation and part fences selection and reload.
 #[derive(Resource)]
-pub(crate) struct PreviewAppearanceDraft<T: Send + Sync + 'static>(Option<(egui::Id, T)>);
+pub(crate) struct PreviewAppearanceDraft<T: Send + Sync + 'static>(Option<(String, T)>);
 
 impl<T: Send + Sync + 'static> Default for PreviewAppearanceDraft<T> {
     fn default() -> Self {
@@ -3273,48 +2852,6 @@ impl<T: Send + Sync + 'static> Default for PreviewAppearanceDraft<T> {
     }
 }
 impl<T: Send + Sync + 'static> lunco_core::SceneResource for PreviewAppearanceDraft<T> {}
-
-fn appearance_draft<T: Send + Sync + Clone + 'static>(
-    ctx: &PanelCtx,
-    target: &InspectorAppearanceTarget,
-) -> Option<T> {
-    let key = target.draft_key()?;
-    let (stored, value) = ctx.resource::<PreviewAppearanceDraft<T>>()?.0.as_ref()?;
-    (*stored == key).then(|| value.clone())
-}
-
-fn submit_appearance<T: Send + Sync + Clone + PartialEq + 'static>(
-    ui: &mut egui::Ui,
-    ctx: &mut PanelCtx,
-    target: &InspectorAppearanceTarget,
-    original: &T,
-    draft: &T,
-) -> bool {
-    let Some(key) = target.draft_key() else {
-        return original != draft;
-    };
-    let old = ctx
-        .resource::<PreviewAppearanceDraft<T>>()
-        .and_then(|s| s.0.as_ref());
-    let pending = draft != original;
-    let (apply, discard) = ui
-        .horizontal(|ui| {
-            (
-                ui.add_enabled(pending, egui::Button::new("Apply to USD"))
-                    .on_disabled_hover_text("Change the appearance first")
-                    .clicked(),
-                ui.add_enabled(pending, egui::Button::new("Discard"))
-                    .on_disabled_hover_text("No appearance changes to discard")
-                    .clicked(),
-            )
-        })
-        .inner;
-    let next = (pending && !apply && !discard).then(|| (key, draft.clone()));
-    if old != next.as_ref() {
-        ctx.set_resource(PreviewAppearanceDraft(next));
-    }
-    apply
-}
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct PbrFields {
@@ -3325,100 +2862,6 @@ pub(crate) struct PbrFields {
     roughness: f32,
     ior: f32,
     double_sided: bool,
-}
-
-fn material_pbr_section(
-    ui: &mut egui::Ui,
-    ctx: &mut PanelCtx,
-    part: Entity,
-    parts: &[Entity],
-    target: &InspectorAppearanceTarget,
-) {
-    // USD edits address the selected prim's binding. Live group edits affect its surfaces.
-    let source = match target {
-        InspectorAppearanceTarget::Live(_) => parts[0],
-        InspectorAppearanceTarget::Usd { .. } => part,
-    };
-    let Some(look) = ctx.get::<PbrLook>(source) else {
-        ui.weak("Select a surface to edit its material.");
-        return;
-    };
-    let rgb = |c: LinearRgba| [c.red, c.green, c.blue];
-    let original = PbrFields {
-        base: rgb(look.base_color),
-        alpha: look.base_color.alpha,
-        emissive: rgb(look.emissive),
-        metallic: look.metallic,
-        roughness: look.perceptual_roughness,
-        ior: look.ior,
-        double_sided: look.double_sided,
-    };
-    let mut draft = appearance_draft(ctx, target).unwrap_or_else(|| original.clone());
-    let color = |ui: &mut egui::Ui, value: &mut [f32; 3], label| {
-        ui.horizontal(|ui| {
-            let mut picked = *value;
-            if ui.color_edit_button_rgb(&mut picked).changed() {
-                *value = picked;
-            }
-            ui.label(label);
-        });
-    };
-    color(ui, &mut draft.base, "Base color");
-    ui.add(
-        egui::Slider::new(&mut draft.alpha, 0.0..=1.0)
-            .clamping(egui::SliderClamping::Edits)
-            .text("Alpha"),
-    );
-    color(ui, &mut draft.emissive, "Emissive");
-    ui.add(
-        egui::Slider::new(&mut draft.metallic, 0.0..=1.0)
-            .clamping(egui::SliderClamping::Edits)
-            .text("Metallic"),
-    );
-    ui.add(
-        egui::Slider::new(&mut draft.roughness, 0.0..=1.0)
-            .clamping(egui::SliderClamping::Edits)
-            .text("Roughness"),
-    );
-    ui.add(
-        egui::Slider::new(&mut draft.ior, 1.0..=2.33)
-            .clamping(egui::SliderClamping::Edits)
-            .text("IOR"),
-    );
-    ui.checkbox(&mut draft.double_sided, "Double-sided");
-    if parts.len() > 1 && matches!(target, InspectorAppearanceTarget::Live(_)) {
-        ui.weak(format!("Applies to {} surfaces", parts.len()));
-    }
-    if !submit_appearance(ui, ctx, target, &original, &draft) {
-        return;
-    }
-    let mut edits = Vec::new();
-    for (key, before, after) in [
-        ("base_color", original.base, draft.base),
-        ("emissive", original.emissive, draft.emissive),
-    ] {
-        if before != after {
-            edits.push((key, format!("{},{},{}", after[0], after[1], after[2])));
-        }
-    }
-    for (key, before, after) in [
-        ("alpha", original.alpha, draft.alpha),
-        ("metallic", original.metallic, draft.metallic),
-        ("roughness", original.roughness, draft.roughness),
-        ("ior", original.ior, draft.ior),
-    ] {
-        if before != after {
-            edits.push((key, after.to_string()));
-        }
-    }
-    if original.double_sided != draft.double_sided {
-        edits.push(("double_sided", draft.double_sided.to_string()));
-    }
-    ctx.trigger(PbrMaterialRequested {
-        target: target.clone(),
-        parts: parts.to_vec(),
-        edits,
-    });
 }
 
 /// Reflected schemas keyed by shader asset, so each loaded WESL source is
@@ -3544,343 +2987,6 @@ fn shader_schema_of(
         schema
     });
     cached.unwrap_or_default()
-}
-
-/// Read the shader's WESL schema and live inputs. Editable rows submit to the
-/// selected appearance owner. Engine-driven values stay read-only.
-fn shader_parameters_section(
-    ui: &mut egui::Ui,
-    ctx: &mut PanelCtx,
-    entity: Entity,
-    target: &InspectorAppearanceTarget,
-) {
-    use lunco_materials::{ParamType, ParamValue, UiKind};
-
-    let Some(look) = ctx.get::<ShaderLook>(entity).cloned() else {
-        return;
-    };
-
-    let empty = std::collections::BTreeMap::<String, ParamValue>::new();
-    let mut draft: std::collections::BTreeMap<String, ParamValue> =
-        appearance_draft(ctx, target).unwrap_or_default();
-    let Some(schema) = shader_schema_of(ctx, &look.shader) else {
-        ui.weak("Preparing shader parameters");
-        return;
-    };
-    if schema.fields.is_empty() {
-        ui.weak("No editable parameters.");
-        return;
-    }
-    draft.retain(|name, _| {
-        schema
-            .field(name)
-            .is_some_and(|f| !matches!(f.ui, UiKind::Engine))
-            && !look.has_live_value(name)
-    });
-
-    for field in &schema.fields {
-        // Unassigned fields in the material uniform block are zero-initialized.
-        let original = look
-            .live_value(&field.name)
-            .or_else(|| look.values().get(&field.name).copied())
-            .or(field.default)
-            .unwrap_or_else(|| match field.ty {
-                ParamType::F32 => ParamValue::F32(0.0),
-                ParamType::I32 => ParamValue::I32(0),
-                ParamType::U32 => ParamValue::U32(0),
-                ParamType::Vec2 => ParamValue::Vec2([0.0; 2]),
-                ParamType::Vec3 => ParamValue::Vec3([0.0; 3]),
-                ParamType::Vec4 => ParamValue::Vec4([0.0; 4]),
-            });
-        let mut value = draft.get(&field.name).copied().unwrap_or(original);
-        let locked = matches!(field.ui, UiKind::Engine) || look.has_live_value(&field.name);
-        let controls = ui.add_enabled_ui(!locked, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(&field.label);
-                match (&field.ui, &mut value) {
-                    (UiKind::Slider { min, max }, ParamValue::F32(v)) => ui
-                        .add(
-                            egui::Slider::new(v, *min..=*max).clamping(egui::SliderClamping::Edits),
-                        )
-                        .changed(),
-                    (UiKind::Int { min, max }, ParamValue::I32(v)) => ui
-                        .add(
-                            egui::Slider::new(v, *min..=*max).clamping(egui::SliderClamping::Edits),
-                        )
-                        .changed(),
-                    (UiKind::Int { min, max }, ParamValue::U32(v)) => ui
-                        .add(
-                            egui::Slider::new(v, (*min).max(0) as u32..=(*max).max(0) as u32)
-                                .clamping(egui::SliderClamping::Edits),
-                        )
-                        .changed(),
-                    (UiKind::Int { min, max }, ParamValue::F32(v)) => ui
-                        .add(
-                            egui::Slider::new(v, *min as f32..=*max as f32)
-                                .integer()
-                                .clamping(egui::SliderClamping::Edits),
-                        )
-                        .changed(),
-                    (UiKind::Color, ParamValue::Vec3(v)) => ui.color_edit_button_rgb(v).changed(),
-                    (UiKind::Color, ParamValue::Vec4(v)) => {
-                        ui.color_edit_button_rgba_unmultiplied(v).changed()
-                    }
-                    (_, ParamValue::F32(v)) => {
-                        ui.add(egui::DragValue::new(v).speed(0.01)).changed()
-                    }
-                    (_, ParamValue::I32(v)) => ui.add(egui::DragValue::new(v)).changed(),
-                    (_, ParamValue::U32(v)) => ui.add(egui::DragValue::new(v)).changed(),
-                    (_, ParamValue::Vec2(v)) => shader_vector_fields(ui, v),
-                    (_, ParamValue::Vec3(v)) => shader_vector_fields(ui, v),
-                    (_, ParamValue::Vec4(v)) => shader_vector_fields(ui, v),
-                }
-            })
-            .inner
-        });
-        if controls.inner && !locked {
-            if value == original {
-                draft.remove(&field.name);
-            } else {
-                draft.insert(field.name.clone(), value);
-            }
-        }
-        controls
-            .response
-            .on_disabled_hover_text("Driven by the simulation or a USD connection.");
-    }
-
-    if submit_appearance(ui, ctx, target, &empty, &draft) {
-        ctx.trigger(ShaderParametersRequested {
-            target: target.clone(),
-            edits: draft.into_iter().collect(),
-        });
-    }
-}
-
-fn shader_vector_fields(ui: &mut egui::Ui, values: &mut [f32]) -> bool {
-    let mut changed = false;
-    for value in values {
-        changed |= ui.add(egui::DragValue::new(value).speed(0.01)).changed();
-    }
-    changed
-}
-
-/// Render editable sliders for every tunable `parameter Real` in the
-/// entity's Modelica model. Reads params via [`PanelCtx::get`]; the op
-/// dispatch + recompile signal run in the typed request observer.
-fn modelica_parameters_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, entity: Entity) {
-    use lunco_modelica_runtime::ModelicaModel;
-
-    // Snapshot the current params so we can render stable sliders.
-    let (model_name, source_uri, model_state, model_error, params, unavailable) =
-        match ctx.get::<ModelicaModel>(entity) {
-            Some(model) => (
-                model.model_name.clone(),
-                model.source_uri.clone(),
-                if model.last_error.is_some() {
-                    "Modelica error"
-                } else if model.is_compiling {
-                    "Compiling"
-                } else if model.is_compiled {
-                    "Compiled"
-                } else {
-                    "Not compiled"
-                },
-                model.last_error.clone(),
-                model.parameters.clone(),
-                if model.document.is_unassigned() {
-                    Some(
-                        "Edit this participant's authored USD parameters; it has no editable Modelica document.",
-                    )
-                } else if !model.is_compiled || model.last_error.is_some() {
-                    Some("Compile the current Modelica source before editing its live parameters.")
-                } else if model.is_compiling || model.is_stepping {
-                    Some("Wait for the current Modelica transaction to complete.")
-                } else {
-                    None
-                },
-            ),
-            None => return,
-        };
-    ui.horizontal_wrapped(|ui| {
-        ui.strong(&model_name);
-        let state = egui::RichText::new(model_state);
-        if model_error.is_some() {
-            ui.colored_label(ui.visuals().error_fg_color, state);
-        } else {
-            ui.label(state.weak());
-        }
-        if ui
-            .add_enabled(!model_name.is_empty(), egui::Button::new("Open model"))
-            .on_hover_text(format!(
-                "Open the Modelica class used by this scene participant. Source: {source_uri}"
-            ))
-            .on_disabled_hover_text("This participant does not name a Modelica model")
-            .clicked()
-        {
-            ctx.trigger(lunco_modelica_ui_core::OpenClass {
-                qualified: model_name.clone(),
-                action: lunco_modelica_ui_core::ClassAction::View,
-            });
-        }
-    });
-    if !source_uri.is_empty() {
-        ui.add(
-            egui::Label::new(egui::RichText::new(&source_uri).small().weak())
-                .truncate()
-                .sense(egui::Sense::hover()),
-        )
-        .on_hover_text(&source_uri);
-    }
-    if let Some(error) = &model_error {
-        ui.collapsing("Modelica error details", |ui| {
-            ui.label(error);
-        });
-    }
-    if params.is_empty() {
-        ui.label(egui::RichText::new("(no tunable parameters)").weak());
-        return;
-    }
-
-    let mut keys: Vec<String> = params.keys().cloned().collect();
-    keys.sort();
-
-    let mut changed_pair: Option<(String, f64)> = None;
-    for key in &keys {
-        let current = params.get(key).copied().unwrap_or(0.0);
-        let mut v = current;
-        ui.horizontal(|ui| {
-            ui.label(format!("{key:14}"));
-            if ui
-                .add_enabled(
-                    unavailable.is_none(),
-                    egui::DragValue::new(&mut v).speed(0.01).fixed_decimals(3),
-                )
-                .on_disabled_hover_text(unavailable.unwrap_or(""))
-                .changed()
-            {
-                changed_pair = Some((key.clone(), v));
-            }
-        });
-    }
-
-    let Some((changed_key, new_value)) = changed_pair else {
-        return;
-    };
-
-    ctx.trigger(SetModelicaParameter {
-        entity,
-        key: changed_key,
-        value: new_value,
-    });
-}
-
-/// Dispatch a `UsdOp::SetAttribute` for a specific prim path from the typed
-/// request observer.
-/// Comms & Orbit (doc 43): position ground stations (geodetic anchor) and
-/// satellites (Kepler elements) realistically, tune antenna range/mask, and
-/// watch live link state. Edits update the live component (the USD bridge
-/// runs once per prim) AND persist as journaled `SetAttribute` ops.
-fn comms_orbit_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, entity: Entity) {
-    use lunco_celestial::{GeodeticAnchor, KeplerOrbit};
-
-    let anchor = ctx.get::<GeodeticAnchor>(entity).copied();
-    let orbit = ctx.get::<KeplerOrbit>(entity).copied();
-    if anchor.is_none() && orbit.is_none() {
-        return;
-    }
-
-    egui::CollapsingHeader::new("Anchor & Orbit")
-        .default_open(true)
-        .show(ui, |ui| {
-            if let Some(a) = anchor {
-                ui.label("Ground anchor (lat/lon °, height m):");
-                let mut lat = a.geodetic.lat_deg;
-                let mut lon = a.geodetic.lon_deg;
-                let mut height = a.geodetic.height_m;
-                let mut body = a.body;
-                let changed = ui
-                    .horizontal(|ui| {
-                        ui.add(
-                            egui::DragValue::new(&mut lat)
-                                .speed(0.01)
-                                .range(-90.0..=90.0)
-                                .prefix("lat "),
-                        )
-                        .changed()
-                            | ui.add(
-                                egui::DragValue::new(&mut lon)
-                                    .speed(0.01)
-                                    .range(-180.0..=180.0)
-                                    .prefix("lon "),
-                            )
-                            .changed()
-                            | ui.add(egui::DragValue::new(&mut height).speed(1.0).prefix("h "))
-                                .changed()
-                    })
-                    .inner
-                    | ui.add(egui::DragValue::new(&mut body).prefix("body NAIF "))
-                        .changed();
-                if changed {
-                    let mut value = a;
-                    value.body = body;
-                    value.geodetic.lat_deg = lat;
-                    value.geodetic.lon_deg = lon;
-                    value.geodetic.height_m = height;
-                    ctx.trigger(InspectorComponentEdit::Anchor { entity, value });
-                }
-            }
-
-            if let Some(o) = orbit {
-                ui.label("Kepler orbit (a m, e, angles °):");
-                let mut a_m = o.elements.semi_major_axis_m;
-                let mut e = o.elements.eccentricity;
-                let mut inc = o.elements.inclination_deg;
-                let mut raan = o.elements.raan_deg;
-                let mut argp = o.elements.arg_periapsis_deg;
-                let mut m0 = o.elements.mean_anomaly_deg;
-                let changed = ui
-                    .horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut a_m).speed(10_000.0).prefix("a "))
-                            .changed()
-                            | ui.add(
-                                egui::DragValue::new(&mut e)
-                                    .speed(0.005)
-                                    .range(0.0..=0.95)
-                                    .prefix("e "),
-                            )
-                            .changed()
-                            | ui.add(
-                                egui::DragValue::new(&mut inc)
-                                    .speed(0.1)
-                                    .range(-180.0..=180.0)
-                                    .prefix("i "),
-                            )
-                            .changed()
-                    })
-                    .inner
-                    | ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut raan).speed(0.1).prefix("Ω "))
-                            .changed()
-                            | ui.add(egui::DragValue::new(&mut argp).speed(0.1).prefix("ω "))
-                                .changed()
-                            | ui.add(egui::DragValue::new(&mut m0).speed(0.1).prefix("M₀ "))
-                                .changed()
-                    })
-                    .inner;
-                if changed {
-                    let mut value = o;
-                    value.elements.semi_major_axis_m = a_m;
-                    value.elements.eccentricity = e;
-                    value.elements.inclination_deg = inc;
-                    value.elements.raan_deg = raan;
-                    value.elements.arg_periapsis_deg = argp;
-                    value.elements.mean_anomaly_deg = m0;
-                    ctx.trigger(InspectorComponentEdit::Orbit { entity, value });
-                }
-            }
-        });
-    ui.separator();
 }
 
 fn apply_usd_path_attribute_change(

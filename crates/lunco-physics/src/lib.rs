@@ -25,6 +25,7 @@ use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use std::time::Duration;
 
+pub mod articulation;
 pub mod assembly;
 pub mod avian_backend;
 pub mod body_mass;
@@ -131,14 +132,24 @@ pub fn continuous_collision_components(
     }
 }
 
-/// Bounds for the live solver-resolution diagnostic control.
+/// Bounds for solver substeps, authored by a scene or set live by a script.
 ///
-/// These are deliberately separate from [`DEFAULT_SUBSTEP_COUNT`]. A scenario
-/// may temporarily vary the Avian resolution while diagnosing a scene, but the
-/// authored/runtime contract remains the default above unless the application
-/// owner changes that default in this crate.
-pub const MIN_DIAGNOSTIC_SUBSTEP_COUNT: u32 = 1;
-pub const MAX_DIAGNOSTIC_SUBSTEP_COUNT: u32 = 64;
+/// A scene selects its count with `lunco:physics:substeps`; one that authors
+/// none runs at [`DEFAULT_SUBSTEP_COUNT`]. A scenario may vary the count
+/// temporarily while diagnosing a scene.
+pub const MIN_SUBSTEP_COUNT: u32 = 1;
+pub const MAX_SUBSTEP_COUNT: u32 = 64;
+
+/// Whether the solver supports `count` substeps per fixed step.
+pub fn validate_substep_count(count: u32) -> Result<(), String> {
+    if (MIN_SUBSTEP_COUNT..=MAX_SUBSTEP_COUNT).contains(&count) {
+        Ok(())
+    } else {
+        Err(format!(
+            "solver substeps must be in {MIN_SUBSTEP_COUNT}..={MAX_SUBSTEP_COUNT}, got {count}"
+        ))
+    }
+}
 
 /// Effective Bevy compute-pool width observed by the physics composition.
 ///
@@ -163,6 +174,15 @@ pub fn solver_substeps(world: &World) -> Option<u32> {
     world
         .get_resource::<avian3d::prelude::SubstepCount>()
         .map(|count| count.0)
+}
+
+/// The substeps this scene runs at when no script changes them: its authored
+/// count, or the engine standard.
+pub fn scene_standard_substeps(world: &World) -> u32 {
+    world
+        .get_resource::<SolverTuning>()
+        .and_then(|tuning| tuning.substeps)
+        .unwrap_or(DEFAULT_SUBSTEP_COUNT)
 }
 
 /// Fingerprint the live physics solver clock profile used by the current
@@ -193,13 +213,10 @@ pub fn solver_configuration_fingerprint(world: &World) -> Option<u64> {
 /// The mutation is immediate and therefore takes effect at the next solver
 /// schedule. Invalid values are rejected at this owner; there is no silent
 /// clamp or fallback. Callers should restore the value explicitly after a
-/// comparison if they want to continue under the production contract.
+/// comparison if they want to continue under the scene's own count. Scene
+/// teardown restores the engine standard.
 pub fn set_solver_substeps(world: &mut World, count: u32) -> Result<(), String> {
-    if !(MIN_DIAGNOSTIC_SUBSTEP_COUNT..=MAX_DIAGNOSTIC_SUBSTEP_COUNT).contains(&count) {
-        return Err(format!(
-            "solver substeps must be in {MIN_DIAGNOSTIC_SUBSTEP_COUNT}..={MAX_DIAGNOSTIC_SUBSTEP_COUNT}, got {count}"
-        ));
-    }
+    validate_substep_count(count)?;
     if world
         .get_resource::<avian3d::prelude::SubstepCount>()
         .is_none()
@@ -1446,7 +1463,7 @@ mod tests {
         assert_eq!(solver_substeps(app.world()), Some(16));
 
         assert!(set_solver_substeps(app.world_mut(), 0).is_err());
-        assert!(set_solver_substeps(app.world_mut(), MAX_DIAGNOSTIC_SUBSTEP_COUNT + 1).is_err());
+        assert!(set_solver_substeps(app.world_mut(), MAX_SUBSTEP_COUNT + 1).is_err());
         assert_eq!(solver_substeps(app.world()), Some(16));
     }
 

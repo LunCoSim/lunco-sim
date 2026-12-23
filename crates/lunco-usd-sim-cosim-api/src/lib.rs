@@ -19,7 +19,7 @@ use lunco_cosim_core::{
 use lunco_embodiment_core::roles::{Embodiment, LocalEmbodiment};
 use lunco_modelica_runtime::{ModelicaModel, ModelicaStepDiagnostics, ModelicaVariables};
 use lunco_render::SceneCamera;
-use lunco_usd_bevy_camera::camera_mount::MountedCamera;
+use lunco_spatial::MountFollower;
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneAwaitingStage};
 use lunco_usd_bevy_stage::UsdInstanceRoot;
 use lunco_usd_sim_core::PendingDifferential;
@@ -1432,7 +1432,7 @@ impl lunco_api::ApiQueryProvider for SceneCameraAuditProvider {
                 Option<&bevy::camera::Camera>,
                 Option<&bevy::camera::RenderTarget>,
                 Has<SceneCamera>,
-                Has<MountedCamera>,
+                Has<MountFollower>,
                 Has<Embodiment>,
                 Has<LocalEmbodiment>,
                 Option<&GlobalTransform>,

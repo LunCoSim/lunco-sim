@@ -1,0 +1,330 @@
+// The engine's own HTML dock panels, as one windowed editor scene test.
+//
+// Joint State, Command Deck, Environment, Console, Diagnostics, Change history,
+// Modelica Workspace and Welcome ship as HTML, CSS and `runtime_ui` actions over data their
+// domain crates publish. The test reads
+// what each panel shows and presses its buttons with the real pointer: the
+// empty state without a selection, a rover's joints, requesting and releasing
+// its control, the findings of a new Modelica model, the jump from a finding
+// to the source, and clearing both logs. In Environment it types a light value,
+// stops and rewinds the animation, arms the terrain diagnostic and changes the
+// obstacle field; each value read back is the engine's, not the typed one. The
+// rover's long Inspector list builds only the rows near the view; the test reveals
+// a row at each end.
+// Negative cases: an unusable obstacle setting is refused, a part without joints
+// or inputs offers no control request, an unknown row is not revealed, and a finding that does not exist is
+// rejected. Screenshots are saved under target/scene-tests/.
+const TEST_KIND = "editor";
+
+const JOINTS = "sandbox_joint_state";
+const DECK = "command_deck";
+const CONSOLE = "modelica_console";
+const DIAGNOSTICS = "modelica_diagnostics";
+const HISTORY = "modelica_journal";
+const WORKSPACE = "modelica_workspace";
+const WELCOME = "modelica_welcome";
+const ENVIRONMENT = "sandbox_environment";
+const INSPECTOR = "sandbox_inspector";
+const ROVER = "/PhysicalRoverControls/SkidPhysical";
+const PART = "/PhysicalRoverControls/Ground";
+// Answers of the window, not ticks.
+const TIMEOUT_ANSWERS = 400;
+
+fn simulation_dependencies(me, ctx) {
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [],
+       query_reads: ["GetReadiness"], required_inputs: [] }
+}
+
+fn act(name, params) {
+    wait_until(|m| {
+        let result = this.window_command("act", name, params);
+        if result == () { return false; }
+        if result.ok != true { throw name + " failed: " + result; }
+        true
+    })
+}
+
+// A command that must be refused.
+fn refused(name, params, reason) {
+    wait_until(|m| {
+        let result = this.window_command("refused", name, params);
+        if result == () { return false; }
+        this.checks.push(t_true(result.ok != true && result.to_string().contains(reason), name + " " + params + " is refused: " + result));
+        true
+    })
+}
+
+// Wait until the panel shows every text and none of the others.
+fn shows(surface, texts, hidden, what) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let view = this.window_command("nodes", "InspectRuntimeUiNodes", #{ surface: surface });
+            if view == () { return false; }
+            this.answers += 1;
+            let seen = if view.ok == true { view.data.nodes.filter(|node| node.visible).map(|node| node.text) } else { [] };
+            let ok = texts.all(|text| seen.contains(text)) && !hidden.some(|text| seen.contains(text));
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(ok, what + if ok { "" } else { ": " + seen }));
+            true
+        }),
+    ])
+}
+
+// Wait until `accept` holds for the panel's table.
+fn table(surface, accept, what) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let view = this.window_command("table", "InspectRuntimeUiTables", #{ surface: surface });
+            if view == () { return false; }
+            this.answers += 1;
+            let shown = if view.ok == true && view.data.tables.len() == 1 { view.data.tables[0] } else { () };
+            let ok = shown != () && accept.call(shown);
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.shown = shown;
+            this.checks.push(t_true(ok, what + ": " + shown));
+            true
+        }),
+    ])
+}
+
+// Reveal the Inspector row whose key ends in `name`, and wait until its input
+// `label` lies within the panel. It must not be built before.
+fn reveals(name, label) {
+    seq([
+        wait_until(|m| {
+            let form = this.window_command("keys", "InspectRuntimeUiForm", #{ form_id: INSPECTOR });
+            if form == () || form.ok != true { return false; }
+            for key in form.data.fields.keys() {
+                if key.ends_with(name) { this.row_key = key; }
+            }
+            "row_key" in this && this.row_key.ends_with(name)
+        }),
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let view = this.window_command("far", "InspectRuntimeUiNodes", #{ surface: INSPECTOR });
+            if view == () || view.ok != true { return false; }
+            this.answers += 1;
+            let built = view.data.nodes.some(|node| node.label == label);
+            if built && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(!built, "the row " + label + " is out of view and not built"));
+            true
+        }),
+        wait_until(|m| {
+            let revealed = this.window_command("reveal", "RevealRuntimeUiRow", #{ surface: INSPECTOR, source: "rows", key: this.row_key });
+            if revealed == () { return false; }
+            this.checks.push(t_true(revealed.ok == true, label + " is revealed: " + revealed));
+            true
+        }),
+        // The rows around it are built and the view settles.
+        answers(60),
+        wait_until(|m| {
+            let view = this.window_command("near", "InspectRuntimeUiNodes", #{ surface: INSPECTOR });
+            if view == () || view.ok != true { return false; }
+            let window = view.data.window;
+            let shown = view.data.nodes.filter(|node| node.role == "input" && node.label == label && node.visible);
+            let ok = shown.len() == 1 && shown[0].rect[1] >= 60.0 && shown[0].rect[1] + shown[0].rect[3] <= window[1];
+            this.checks.push(t_true(ok, "and " + label + " is in view: " + shown));
+            true
+        }),
+    ])
+}
+
+fn press(surface, label) { act("PressRuntimeUiNode", #{ surface: surface, label: label }) }
+fn select(path) { act("SelectEntities", #{ entity_ids: [find_path(path)], gizmo: false }) }
+fn shot(name) { act("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/engine_panels_" + name + ".png" }) }
+
+// Wait until `accept` holds for the Environment form's values.
+fn environment(accept, what) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let form = this.window_command("form", "InspectRuntimeUiForm", #{ form_id: ENVIRONMENT });
+            if form == () { return false; }
+            this.answers += 1;
+            let values = if form.ok == true { form.data.fields } else { () };
+            let ok = values != () && accept.call(values);
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(ok, what + ": " + values));
+            true
+        }),
+    ])
+}
+
+// Let the window answer `count` times. The simulated clock runs too fast to
+// time the window by.
+fn answers(count) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            if this.window_command("pause", "InspectRuntimeUiForm", #{ form_id: ENVIRONMENT }) != () { this.answers += 1; }
+            this.answers >= count
+        }),
+    ])
+}
+
+fn input(event) { act("InjectWindowInput", #{ event: event }) }
+
+// Scroll the panel until the control is near its middle.
+fn bring(id) {
+    seq([
+        wait_until(|m| {
+            let view = this.window_command("rows", "InspectRuntimeUiNodes", #{ surface: ENVIRONMENT });
+            if view == () || view.ok != true { return false; }
+            for node in view.data.nodes {
+                if node.id == "environment" { this.panel = node.rect; }
+                if node.id == id { this.row = node.rect; }
+            }
+            true
+        }),
+        wait_until(|m| {
+            let at = #{ x: this.panel[0] + this.panel[2] / 2.0, y: this.panel[1] + this.panel[3] / 2.0 };
+            this.window_command("point", "InjectWindowInput", #{ event: #{ PointerMove: at } }) != ()
+        }),
+        answers(5),
+        wait_until(|m| {
+            let lines = (this.panel[1] + this.panel[3] / 2.0 - this.row[1]) / 100.0;
+            this.window_command("scroll", "InjectWindowInput", #{ event: #{ Scroll: #{ x: 0.0, y: lines } } }) != ()
+        }),
+        answers(20),
+    ])
+}
+
+fn press_id(id) { seq([bring(id), act("PressRuntimeUiNode", #{ surface: ENVIRONMENT, id: id })]) }
+
+// Replace a number and confirm it with Enter.
+fn type_number(id, text) {
+    seq([
+        bring(id),
+        act("TypeRuntimeUiNode", #{ surface: ENVIRONMENT, id: id + ".value", text: text }),
+        answers(40),
+        input(#{ Key: #{ key: "Enter", state: "Pressed" } }),
+        input(#{ Key: #{ key: "Enter", state: "Released" } }),
+        // Long enough for the form to show the engine's value again.
+        answers(200),
+    ])
+}
+
+fn finding(row) {
+    let cells = row.first_visible_cells;
+    cells.len() == 5 && cells[3].contains(":") && row.headings == ["time", "level", "model", "line", "message"]
+}
+
+fn task(me, ctx) {
+    seq([
+        once(|m| { this.checks = []; }),
+        wait_until(|m| query("GetReadiness").ready),
+
+        act("FocusPanel", #{ id: DECK }),
+        shows(DECK, ["Select an entity in the scene"], ["Request control", "Release control"], "nothing selected: the deck asks for a selection"),
+        act("FocusPanel", #{ id: JOINTS }),
+        shows(JOINTS, ["No vessel selected"], ["joint"], "nothing selected: no joint table"),
+
+        // The window rejects the id until it has projected the prim.
+        wait_until(|m| {
+            let selected = this.window_command("first", "SelectEntities", #{ entity_ids: [find_path(ROVER)], gizmo: false });
+            selected != () && selected.ok == true
+        }),
+        table(JOINTS, |shown| shown.row_count >= 4 && shown.first_visible_cells.contains("revolute"), "the rover's joints are listed"),
+        // Joint State opens in its own perspective, where the deck was not open.
+        act("FocusPanel", #{ id: DECK }),
+        shows(DECK, ["Request control"], ["Release control", "Select an entity in the scene"], "the rover's control can be requested"),
+        shot("rover"),
+        press(DECK, "Request control"),
+        shows(DECK, ["Controlled by you", "Release control"], ["Request control"], "the pressed request takes control"),
+        press(DECK, "Release control"),
+        shows(DECK, ["Request control"], ["Controlled by you", "Release control"], "the pressed release gives it back"),
+
+        act("FocusPanel", #{ id: INSPECTOR }),
+        reveals("/joint/setpoint", "Setpoint"),
+        reveals("/position/xyz", "Position X"),
+        refused("RevealRuntimeUiRow", #{ surface: INSPECTOR, source: "rows", key: "no/such/row" }, "no row"),
+        act("FocusPanel", #{ id: DECK }),
+
+        select(PART),
+        shows(DECK, ["No live writable control endpoint"], ["Release control"], "a part without inputs has no control endpoint"),
+        refused("PressRuntimeUiNode", #{ surface: DECK, id: "command-deck-request" }, "command-deck-request"),
+
+        act("FocusPanel", #{ id: ENVIRONMENT }),
+        environment(|v| v.illuminance != () && v["craters.density"] != (), "the panel has the scene's light and the obstacle field"),
+        type_number("environment-illuminance", "54321"),
+        environment(|v| v.illuminance == "54321", "a typed illuminance reaches the sun"),
+        shows(ENVIRONMENT, ["Pause"], ["Play"], "the animation plays"),
+        press_id("environment-play"),
+        shows(ENVIRONMENT, ["Play"], ["Pause"], "the pressed Pause stops the animation"),
+        press_id("environment-rewind"),
+        environment(|v| v.seek_secs == "0.00", "Rewind returns the stopped animation to its start"),
+        press_id("environment-enabled"),
+        shows(ENVIRONMENT, ["Opacity", "Cliff from"], [], "the terrain diagnostic opens its settings"),
+        shot("environment"),
+        press_id("environment-lod-depth"),
+        shows(ENVIRONMENT, ["Opacity"], ["Cliff from"], "the level of detail view has no slope limits"),
+        press_id("environment-enabled"),
+        shows(ENVIRONMENT, ["Show terrain diagnostic"], ["Opacity"], "a disarmed diagnostic hides its settings"),
+        type_number("environment-craters-density", "0"),
+        environment(|v| v["craters.density"] == "0", "a typed crater density reaches the obstacle field"),
+        refused("EditObstacleField", #{ field: "craters.density", value: "many" }, "must be a number"),
+        environment(|v| v["craters.density"] == "0", "a refused setting changes nothing"),
+        press_id("environment-reseed"),
+        environment(|v| v["craters.density"] == "0", "a new seed keeps the other settings"),
+        shot("obstacles"),
+
+        act("FocusPanel", #{ id: WORKSPACE }),
+        shows(WORKSPACE, ["No Modelica model open", "New Model"], ["Modelica workspace"], "without a model the workspace offers to start one"),
+        refused("ShowActiveModel", #{}, "no Modelica model is active"),
+        shot("workspace"),
+        press(WORKSPACE, "Learning paths and examples"),
+        shows(WELCOME, ["New Model", "Learning paths", "+ Installed library examples (0 available)"], ["Balloon"], "the pressed link opens Welcome with its demos closed"),
+        act("PressWelcomeRow", #{ row: "section/examples" }),
+        shows(WELCOME, ["No Modelica library is indexed yet. The LunCoSim demos remain available."], [], "without a library the examples say so"),
+        act("PressWelcomeRow", #{ row: "section/demos" }),
+        shows(WELCOME, ["Balloon", "BouncyBall Projectile under gravity with floor collisions"], [], "the demos section opens"),
+        shot("welcome"),
+        refused("PressWelcomeRow", #{ row: "demo/Nothing" }, "has no row"),
+        refused("PressWelcomeRow", #{ row: "path/99" }, "has no row"),
+        press(WELCOME, "Balloon"),
+        // The demo is the active model once it has loaded.
+        act("FocusPanel", #{ id: WORKSPACE }),
+        shows(WORKSPACE, ["Modelica workspace"], ["No Modelica model open"], "the pressed demo opens a model"),
+        shot("demo"),
+        // The command has no answer; its document shows in the panel below.
+        once(|m| { cmd("NewDocument", #{ kind: "modelica" }); }),
+        act("FocusPanel", #{ id: DIAGNOSTICS }),
+        table(DIAGNOSTICS, |shown| shown.row_count > 0 && finding(shown), "the findings of a new model are listed"),
+        // No id means the active document.
+        act("SetViewMode", #{ mode: "text" }),
+        refused("GoToModelicaDiagnostic", #{ entry: 999999 }, "no entry 999999"),
+        wait_until(|m| {
+            let key = this.shown.visible_rows[0];
+            let jump = this.window_command("jump", "GoToModelicaDiagnostic", #{ entry: parse_int(key.split(".")[0]) });
+            if jump == () { return false; }
+            this.checks.push(t_true(jump.ok == true, "a finding opens its source: " + jump));
+            true
+        }),
+        wait(1.0),
+        shot("diagnostics"),
+        press(DIAGNOSTICS, "Clear"),
+        shows(DIAGNOSTICS, ["0 messages"], ["time"], "the pressed Clear empties Diagnostics"),
+
+        act("FocusPanel", #{ id: HISTORY }),
+        table(HISTORY, |shown| shown.row_count > 0 && shown.headings == ["time", "order", "kind", "author", "change"]
+            && shown.first_visible_cells.contains("document opened"), "the history of the new model starts with its opening"),
+        shot("history"),
+        act("FocusPanel", #{ id: WORKSPACE }),
+        shows(WORKSPACE, ["Modelica workspace"], ["No Modelica model open"], "the workspace offers the active model"),
+        press(WORKSPACE, "New Model"),
+        act("FocusPanel", #{ id: HISTORY }),
+        table(HISTORY, |shown| shown.row_count == 1, "the pressed New Model opens another model with its own history"),
+        act("ShowActiveModel", #{}),
+
+        act("FocusPanel", #{ id: CONSOLE }),
+        table(CONSOLE, |shown| shown.visible_rows.len() > 0 && shown.headings == ["time", "level", "message"]
+            && shown.first_visible_classes.contains("table-row-") && shown.scroll >= shown.scroll_max - 1.0, "the console lists messages by severity and shows the last one"),
+        shot("console"),
+        press(CONSOLE, "Clear"),
+        shows(CONSOLE, ["0 messages", "No messages yet"], ["time"], "the pressed Clear empties the console"),
+
+        once(|m| report_verdict(this.checks, "ENGINE PANELS", "ENGINE_PANELS")),
+    ])
+}

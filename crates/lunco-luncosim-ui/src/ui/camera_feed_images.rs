@@ -5,7 +5,7 @@ use bevy_hui::prelude::Tags;
 use lunco_capture::camera_feed::CameraFeeds;
 use lunco_core::{DiagnosticSeverity, RuntimeDiagnostic, RuntimeDiagnostics};
 use lunco_render::camera_image::CameraImagePresentation;
-use lunco_workbench_runtime_ui::{RuntimeUiImagePending, RuntimeUiSurface};
+use lunco_ui::{RuntimeUiImagePending, RuntimeUiSurface};
 
 const PRODUCER: &str = "camera-feed-runtime-ui";
 

@@ -519,7 +519,8 @@ projection boundary. Save remains explicit. A changed document generation
 invalidates the draft/proposal rather than silently overwriting a newer edit.
 
 Missing, non-finite, or out-of-range composed values remain visible with the
-owner diagnostic and are not clamped into an apparently valid value. The
+owner diagnostic and are not clamped into an apparently valid value. A typed value outside the range is
+refused beside its field. The
 selected prim path, document, and edit layer come from the focused preview, so
 a same-named prim in another document cannot receive the edit.
 
@@ -793,8 +794,8 @@ prim's local pose. The controls display metres, Euler XYZ degrees and unitless
 scale. The shared pose planner reads the ordered transform stack at the displayed
 sample time and encodes the changed channels in one `ApplyUsdOps` transaction
 using the preview document, edit target and projected generation. The live-scene
-Inspector labels its grid-absolute controls **Live position (m)** and dispatches
-interactive `MoveEntity` as the user moves them. Use **USD transform** in the
+Inspector labels its grid-absolute controls **Live position** and dispatches
+one interactive `MoveEntity` for each finished edit. Use **USD transform** in the
 Editor preview to change the authored pose.
 
 Live scene persistence resolves `UsdPrimPath.stage_handle` through
@@ -1355,7 +1356,7 @@ stale request and the workflow must inspect again.
 `keyframe` and `remove_keyframe` expose the existing reversible
 `SetTimeSample`/`RemoveTimeSample` primitives to agents. The Editor Inspector
 uses those same primitives for a selected prim's current pose, while the
-Environment panel's existing `ControlAnimation` transport plays and scrubs the
+Environment panel's `ControlAnimation` transport plays and scrubs the
 result. The document authoring owner adds a missing xform channel to
 `xformOpOrder` as part of the first keyframe, so a keyed pose is a valid USD
 transform rather than an unattached attribute.

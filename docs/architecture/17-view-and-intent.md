@@ -274,8 +274,11 @@ active contract errors again.
 An onboard camera explicitly applies `LunCoCameraAPI` with
 `lunco:cameraPose = "mounted"`. `resolve_camera_mounts` in
 `lunco-usd-bevy-camera` realises that declared
-contract as a **grid-direct follower** (`MountedCamera { mount, offset }`), and
-`follow_mounted_cameras` writes `mount · offset` in double precision. This lets
+contract as a **grid-direct follower** (`lunco_spatial::MountFollower { mount,
+offset }`), and `follow_mounted_cameras` writes the drawn `mount · offset` once per
+frame in double precision. A simulation reader (`SimulationPoseQuery`, a script's
+`world_pos`) composes the same offset with the mount's current simulation pose, so
+the camera and its rover always belong to one step. This lets
 the persistent origin tracker follow the camera without changing its
 hierarchy. A nested camera with `cameraPose =
 "authored"` remains in ordinary USD composition; hierarchy never infers a mount.

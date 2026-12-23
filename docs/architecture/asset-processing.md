@@ -98,7 +98,7 @@ step overrides before converting to explicit native operation arguments. A DEM a
 different output resolutions. Step inputs name `source`, a declared source/code input, or another step.
 The catalog policy chooses stable topological order and rejects cycles or missing inputs. Scratch outputs must be distinct and cannot overlap.
 Each artifact names its producing step, an optional file inside its directory,
-the final relative path, format (`dem`, `image`, `file`) and optional dimensions.
+the final relative path, format (`dem`, `image`, `timeseries`, `file`) and optional dimensions.
 The artifact table is the final consumer contract; a planner cannot replace it.
 
 `coverage` emits a node-aligned PNG mask: 255 where source resampling has finite
@@ -135,6 +135,106 @@ This mode does not turn reference-geometry reflectance into intrinsic albedo.
 The bake identity includes a detached PDS label as well as its image, so a label
 change invalidates the processed result. Pinned source checksums and bake keys
 hash files incrementally rather than loading a large source into memory.
+
+## Time series
+
+`kind = "timeseries"` turns a CSV or JSON table of measurements into one JSON
+artifact with UTC times, units and explicit gaps:
+
+```toml
+[weather]
+name = "Hourly weather"
+url = "https://example.org/weather.csv"
+dest = "sources/weather.csv"
+sha256 = "<source SHA-256>"
+
+[weather.process]
+kind = "timeseries"
+output = "data/weather.json"
+
+[weather.process.series]
+format = "csv"                  # or "json"
+source = "Example weather service"
+license = "CC BY 4.0"
+skip_lines = 3                  # lines before the CSV header
+missing = ["-999"]              # texts that mean "no value"
+max_gap_s = 3600
+gap_policy = "invalid"          # "reject", "invalid" or "hold"
+time = { column = "time", format = "iso8601", utc_offset = "+00:00" }
+channels = [
+  { name = "rain", column = "rain (mm)", unit = "m", scale = 0.001, interpolation = "hold" },
+  { name = "temperature", column = "temp (°C)", unit = "K", offset = 273.15, interpolation = "linear" },
+]
+```
+
+- **Table.** CSV also takes `delimiter`. JSON is an array of objects or an
+  object of equally long arrays; `records = "hourly"` names it inside the
+  document by a dotted path.
+- **Time.** `format` is `iso8601` (when omitted), `unix_s`, `unix_ms` or a
+  strftime pattern. A time that does not state its UTC offset needs
+  `utc_offset`; without one, preparation fails instead of assuming UTC. A
+  fixed offset cannot describe local time with daylight saving. Times must
+  increase from row to row.
+- **Values.** The stored value is `source * scale + offset`, in `unit`
+  (`"1"` for a dimensionless quantity). An empty cell, JSON `null` or a
+  `missing` text is no value and is stored as `null`, never as zero. Any other
+  text that is not a number fails and names its line.
+- **Gaps.** An interval longer than `max_gap_s` between two samples of a
+  channel is a gap. `reject` fails preparation and names the first one;
+  `invalid` and `hold` record every gap, meaning no value inside it or the last
+  sample carried through it.
+
+### Daily and other period totals
+
+`totals` stores the totals of equal UTC periods instead of the samples, for
+example daily rain from an hourly gauge:
+
+```toml
+max_gap_s = 3600
+gap_policy = "invalid"
+totals = { boundary_s = 0, duplicates = "first", late = "reject" }
+channels = [
+  { name = "rain", column = "rain (mm)", unit = "mm", interpolation = "hold", total = "increment" },
+  { name = "water", column = "meter (L)", unit = "L", interpolation = "hold", total = "counter" },
+]
+```
+
+- **Period.** It starts `boundary_s` seconds after 00:00 UTC and lasts
+  `period_s`, a day when omitted. A sample at the boundary belongs to the period
+  it ends.
+- **`total = "increment"`.** A sample is the amount since the sample before it
+  and counts at its own time.
+- **`total = "counter"`.** A sample is the reading of a counter that only grows.
+  The difference between two readings is spread evenly over the time between
+  them. A reading lower than the one before is a reset: the amount around it is
+  unknown, so it is left out and the period is incomplete.
+- **Repeated and late rows.** `duplicates` is `reject`, `first` or `last`;
+  `late` is `reject`, `drop` or `sort`. Both must be stated.
+- **Coverage.** An interval longer than `max_gap_s`, or one that ends in a
+  missing value, is not accounted for. `<name>_coverage` holds the share of each
+  period that is. Only a fully covered period without a reset has a total; the
+  others have no value, never zero. A gauge that reports only when it rains
+  cannot show that it was working, so give it a `max_gap_s` that says how long
+  its silence means no rain.
+
+A total is stamped with the end of its period, when it becomes known, and stands
+for one period after that. Connected through a dataset prim, yesterday's total
+arrives at the boundary, and `valid` is 0 on the day after an incomplete one.
+
+`period_totals(samples, options)` applies the same rules to samples a script has
+collected, and also returns the partial amount of an incomplete period.
+`assets/scenes/tests/dataset_totals.usda` covers both.
+
+The artifact states `source`, `license`, `source_sha256`, `start_utc`,
+`end_utc`, the gap terms, `time_unix_s`, and for each channel its `unit`,
+`interpolation`, own coverage, `missing` count, `gaps` and `values`. Its
+SHA-256 is in the completion receipt beside it, as for every leaf artifact.
+To drive a scene with it, name it on a `LunCoDatasetAPI` prim, which
+[publishes its channels as ports](22-domain-cosim.md#reference-data-as-a-participant).
+Rust consumers read it with `lunco_assets_datasets::timeseries::TimeSeries`,
+which rejects a file whose coverage does not match its samples. Rhai reads it
+with `twin_read` and `parse_json`. Once the source file is in the cache,
+preparation and loading need no network.
 
 ## Dynamic code
 
@@ -245,8 +345,9 @@ all later resampling or application allocations.
 
 ### WESL image steps
 
-Native desktop composition enables `shader-processing`; standalone CLI builds
-can opt into the same feature. A `shader` step selects `shader = "kernel"`
+The desktop composition (`lunco-luncosim-ui`) enables `shader-processing`;
+standalone CLI builds can opt into the same feature. The headless server links
+no GPU stack, so a `shader` step fails there and names the missing feature. A `shader` step selects `shader = "kernel"`
 from declared WESL/WGSL inputs, `uniforms = [1.0]`, explicit
 `input_color_space` / `output_color_space` (`linear` or `srgb`), target dimensions,
 and `timeout_s`. The dynamic file supplies:

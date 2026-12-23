@@ -134,6 +134,8 @@ fn next_slot(previous_end: Option<Instant>, interval: Duration, now: Instant) ->
 
 /// Wait for the frame's slot, then record its end.
 fn pace_frame(world: &mut World) {
+    // Marks the end of every frame's work, paced or not.
+    let _span = info_span!("frame_pacing").entered();
     let interval = frame_interval(
         world.resource::<FramePacingSettings>().interval(),
         world.get_resource::<SceneViewport>(),

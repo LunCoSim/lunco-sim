@@ -1,0 +1,36 @@
+#usda 1.0
+(
+    defaultPrim = "GuidedHudSignals"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A probe falls in lunar gravity; its scenario shows the height on a guided HUD card."
+)
+
+def Xform "World"
+{
+}
+
+def Xform "GuidedHudSignals"
+{
+    def PhysicsScene "PhysicsScene"
+    {
+        vector3f physics:gravityDirection = (0.0, -1.0, 0.0)
+        float physics:gravityMagnitude = 1.6200000047683716
+    }
+    def Cube "Probe" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        double size = 0.5
+        float physics:mass = 10.0
+        custom double3 xformOp:translate = (0.0, 60.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/guided_hud_signals.rhai@
+    }
+}

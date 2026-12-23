@@ -57,7 +57,8 @@ impl Plugin for LunCoCoreSessionPlugin {
                     .run_if(lunco_time::simulation_is_running)
                     .run_if(lunco_core_runtime::not_rolling_back),
             )
-            .add_systems(FixedFirst, sync_applied_seq_owners);
+            .add_systems(FixedFirst, sync_applied_seq_owners)
+            .add_observer(session::publish_external_event);
         commands::register_all_commands(app);
     }
 }

@@ -263,10 +263,14 @@ fn derive_doc_title(
         if cache.0.get(&doc_id) == Some(&generation) {
             continue;
         }
+        // Not in the workspace yet — retry next frame; don't cache, or we'd
+        // never set the title once it appears. The lookup is read-only: a
+        // mutable one marks the workspace changed on every frame of the wait.
+        if ws.document(doc_id).is_none() {
+            continue;
+        }
         let derived = derive_title_from_doc(document);
         let Some(entry) = ws.document_mut(doc_id) else {
-            // Not in the workspace yet — retry next frame; don't cache,
-            // or we'd never set the title once it appears.
             continue;
         };
         if entry.title != derived {
@@ -437,10 +441,10 @@ impl Plugin for ModelicaUiPlugin {
 
         // ModalQueue + modal host live in lunco-ui. `render_close_dialogs`
         // (added below by ModelicaCommandsPlugin) consumes ModalQueue, so
-        // LuncoUiPlugin must be present whenever Modelica UI is mounted —
+        // ModalPlugin must be present whenever Modelica UI is mounted —
         // not just in the 3D `lunco-luncosim` binary that originally added it.
-        if !app.is_plugin_added::<lunco_ui::LuncoUiPlugin>() {
-            app.add_plugins(lunco_ui::LuncoUiPlugin);
+        if !app.is_plugin_added::<lunco_ui::modal::ModalPlugin>() {
+            app.add_plugins(lunco_ui::modal::ModalPlugin);
         }
 
         // Twin-level change journal subscribes to the generic document
@@ -454,11 +458,7 @@ impl Plugin for ModelicaUiPlugin {
             app.add_plugins(lunco_doc_bevy::TwinJournalPlugin);
         }
 
-        // Per AGENTS.md §3 (Tunability): Journal panel display knobs
-        // go through `lunco-settings`. Registered here so `settings.json`
-        // round-trips them.
         use lunco_settings::AppSettingsExt;
-        app.register_settings_section::<panels::journal::JournalPanelSettings>();
         app.register_settings_section::<panels::code_editor::EditorSettings>();
 
         // Document hot-exit: persist every open Modelica buffer into the
@@ -489,6 +489,13 @@ impl Plugin for ModelicaUiPlugin {
         // supplied by `lunco-modelica-api` and installed by `ModelicaPlugin`.
 
         lunco_core::AppSceneExt::init_scene_resource::<core_observers::PlaybackEntities>(app);
+        lunco_ui::RuntimeUiCapabilities::provide(app, "modelica");
+        lunco_core::AppSceneExt::init_scene_resource::<lunco_exposure_core::EngineExposures>(app);
+        panels::console::install(app);
+        panels::diagnostics::install(app);
+        panels::journal::install(app);
+        panels::workspace::install(app);
+        panels::welcome::install(app);
         app.init_resource::<WorkbenchState>()
             .init_resource::<lunco_modelica_runner::ExperimentDrafts>()
             .init_resource::<ModelicaDocuments>()
@@ -508,9 +515,6 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(crate::ui::commands::sim::on_set_model_input_requested)
             .add_observer(panels::palette::on_clear_component_drag_payload)
             .add_observer(panels::palette::on_place_component_requested)
-            .add_observer(panels::console::on_clear_console_requested)
-            .add_observer(panels::diagnostics::on_clear_diagnostics_requested)
-            .add_observer(panels::diagnostics::on_diagnostic_jump_requested)
             .add_observer(panels::package_browser::on_open_package_class_requested)
             .add_observer(panels::experiments::on_load_experiment_requested)
             .add_observer(panels::experiments::on_export_experiment_requested)
@@ -524,7 +528,6 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(panels::model_view::on_fast_run_setup_requested)
             .add_observer(clear_modelica_selection_on_twin_closed)
             .init_resource::<LogBuffer>()
-            .init_resource::<panels::diagnostics::DiagnosticsLog>()
             // Journal panel reads directly from the canonical
             // `JournalResource` in `lunco-doc-bevy`; no local cache.
             // Registration of `JournalResource` happens in
@@ -624,7 +627,6 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(panels::code_editor::editor_on_doc_changed)
             .init_resource::<DocTitleGenCache>()
             .add_systems(Update, derive_doc_title)
-            .add_systems(Update, panels::diagnostics::refresh_diagnostics)
             .add_systems(Startup, register_settings_submenu)
             .add_systems(Startup, register_edit_menu)
             .init_resource::<panels::code_editor::CodeEditorMenuRequest>()
@@ -646,23 +648,8 @@ impl Plugin for ModelicaUiPlugin {
                     .chain()
                     .before(lunco_workbench_core::WorkbenchRenderSet),
             )
-            .init_resource::<panels::welcome::ExamplePathRegistry>()
-            .init_resource::<panels::welcome::ExamplePathCatalogState>()
-            .add_systems(
-                Update,
-                (
-                    panels::welcome::load_example_path_catalog,
-                    panels::welcome::update_example_path_catalog,
-                )
-                    .chain(),
-            )
-            .register_panel(panels::workspace::ModelicaWorkspacePanel)
-            .register_panel(panels::welcome::WelcomePanel)
             .register_panel(panels::telemetry::TelemetryPanel)
             .register_instance_panel(panels::graphs::ModelicaPlotPanel)
-            .register_panel(panels::console::ConsolePanel)
-            .register_panel(panels::diagnostics::DiagnosticsPanel)
-            .register_panel(panels::journal::JournalPanel)
             .register_panel(panels::experiments::ExperimentsPanel)
             .init_resource::<lunco_experiments_ui::ExperimentVisibility>()
             .init_resource::<lunco_experiments_ui::PlotPanelStates>()
@@ -1207,7 +1194,7 @@ fn install_image_loaders_once(
     mut contexts: bevy_egui::EguiContexts,
     server: Res<bevy::asset::AssetServer>,
     resources: Res<lunco_modelica_source_roots::resources::ResourceContextHandle>,
-    settings: Res<lunco_assets_runtime::ui_loader::AssetUiSettings>,
+    settings: Res<lunco_ui::egui_images::AssetUiSettings>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         // Context not ready yet — the run_if keeps scheduling us so
@@ -1217,7 +1204,7 @@ fn install_image_loaders_once(
     // The language supplies package facts to the common asset byte loader.
     let resources = resources.clone();
     ctx.add_bytes_loader(std::sync::Arc::new(
-        lunco_assets_runtime::ui_loader::AssetBytesLoader::new(
+        lunco_ui::egui_images::AssetBytesLoader::new(
             "modelica",
             server.clone(),
             settings.max_resource_bytes,
@@ -1283,6 +1270,37 @@ fn fan_status_bus_to_console(
 mod tests {
     use super::*;
 
+    /// Everything built from the workspace is rebuilt when it changes, so a
+    /// document that never joins it must not mark it changed on every frame.
+    #[test]
+    fn waiting_for_a_document_leaves_the_workspace_unchanged() {
+        #[derive(Resource, Default)]
+        struct Changes(usize);
+        let mut app = App::new();
+        app.init_resource::<ModelicaDocuments>()
+            .init_resource::<DocTitleGenCache>()
+            .init_resource::<Changes>()
+            .insert_resource(lunco_workspace::WorkspaceResource::new())
+            .add_systems(
+                Update,
+                (
+                    derive_doc_title,
+                    |ws: Res<lunco_workspace::WorkspaceResource>, mut changes: ResMut<Changes>| {
+                        changes.0 += usize::from(ws.is_changed());
+                    },
+                )
+                    .chain(),
+            );
+        app.world_mut()
+            .resource_mut::<ModelicaDocuments>()
+            .allocate_untitled("model M end M;".into());
+        for _ in 0..3 {
+            app.update();
+        }
+        // The first update sees the inserted resource.
+        assert_eq!(app.world().resource::<Changes>().0, 1);
+    }
+
     /// THE DATA-LOSS REGRESSION. A despawn must not destroy the document.
     ///
     /// `clear_scene_entities` despawns every `WorldGrid` child on any scene
@@ -1344,7 +1362,7 @@ fn refresh_resource_image_cache(
     let current = lunco_modelica_ast::source_memo::source_epoch();
     if resources.is_changed() || *epoch != Some(current) {
         if let Ok(ctx) = contexts.ctx_mut() {
-            lunco_assets_runtime::ui_loader::invalidate_resource_images(ctx);
+            lunco_ui::egui_images::invalidate_resource_images(ctx);
             *epoch = Some(current);
         }
     }

@@ -1,4 +1,5 @@
-// Production Rhai acceptance for duplicate runtime port ownership in the loaded-stage lint.
+// Production Rhai acceptance for duplicate runtime port ownership in the loaded-stage lint,
+// and for a rigid body with a shape listing one `mass`.
 
 fn by_code(findings, code) {
     let out = [];
@@ -10,9 +11,10 @@ fn by_code(findings, code) {
 
 fn simulation_dependencies(me, ctx) {
     let collision = find_path("/PortOwnerCollision/CollisionCase");
+    let clean = find_path("/PortOwnerCollision/CleanCase");
     let root = find_path("/PortOwnerCollision");
     #{ modelica_entities: [],
-       entity_reads: [collision, root],
+       entity_reads: [collision, clean, root],
        entity_writes: [],
        query_reads: ["GetDiagnostics", "QueryPhysicsState", "ReadPorts"],
        required_inputs: [] }
@@ -88,6 +90,11 @@ fn on_tick(me, ctx) {
         let failures = [];
         failures.push(t_true(port(find_path("/PortOwnerCollision"), "piloted") == (),
             "a non-input scene root must not expose a fabricated piloted sample"));
+        // The body's 10 kg are authored; its cube alone would weigh something else.
+        let clean = find_path("/PortOwnerCollision/CleanCase");
+        let masses = read_ports(clean, ["mass"]).ports.map(|port| port.value);
+        failures.push(t_true(masses == [10.0],
+            "a rigid body with a shape must list one `mass`, its own 10 kg, got " + masses.to_string()));
         failures.push(t_true(collisions.len() == 1,
             "expected one port-owner-collision finding, got " + collisions.len()));
         failures.push(t_true(report.ok == false && to_int(report.errors) > 0,

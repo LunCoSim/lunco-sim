@@ -13,7 +13,7 @@ pub const MAX_SESSION_INPUT_RECORDS: usize = 65_536;
 pub const MAX_SESSION_INPUT_ARCHIVE_BYTES: usize = 16 * 1024 * 1024;
 
 const ARCHIVE_MAGIC: &[u8; 8] = b"LCSINP\0\0";
-const ARCHIVE_VERSION: u16 = 7;
+const ARCHIVE_VERSION: u16 = 9;
 const HEADER_BYTES: usize = 8 + 2 + 4 + 4;
 const MAX_ARCHIVE_PAYLOAD_BYTES: usize = MAX_SESSION_INPUT_ARCHIVE_BYTES - HEADER_BYTES;
 
@@ -40,6 +40,7 @@ enum ArchiveProducer {
     Network {
         session_id: SessionId,
     },
+    ExternalSource,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -87,6 +88,14 @@ enum ArchivePayload {
         batches: Vec<crate::PortInputTargetWrites>,
         correlation_id: u64,
     },
+    SourceArtifact {
+        artifact: String,
+        sha256: String,
+    },
+    ExternalEvent {
+        name: String,
+        data: lunco_telemetry_core::TelemetryValue,
+    },
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -124,6 +133,7 @@ impl From<&SessionInputRecord> for ArchiveRecord {
                 ArchiveProducer::LocalUser { session_id }
             }
             crate::SessionInputProducer::RuntimeLifecycle => ArchiveProducer::RuntimeLifecycle,
+            crate::SessionInputProducer::ExternalSource => ArchiveProducer::ExternalSource,
             crate::SessionInputProducer::Network { session_id } => {
                 ArchiveProducer::Network { session_id }
             }
@@ -205,6 +215,18 @@ impl From<&SessionInputRecord> for ArchiveRecord {
             crate::SessionInputPayload::ControlInputsReleased => {
                 ArchivePayload::ControlInputsReleased
             }
+            crate::SessionInputPayload::SourceArtifact { artifact, sha256 } => {
+                ArchivePayload::SourceArtifact {
+                    artifact: artifact.clone(),
+                    sha256: sha256.clone(),
+                }
+            }
+            crate::SessionInputPayload::ExternalEvent { name, data } => {
+                ArchivePayload::ExternalEvent {
+                    name: name.clone(),
+                    data: data.clone(),
+                }
+            }
         };
 
         Self {
@@ -243,6 +265,7 @@ impl From<ArchiveRecord> for SessionInputRecord {
                 crate::SessionInputProducer::LocalUser { session_id }
             }
             ArchiveProducer::RuntimeLifecycle => crate::SessionInputProducer::RuntimeLifecycle,
+            ArchiveProducer::ExternalSource => crate::SessionInputProducer::ExternalSource,
             ArchiveProducer::Network { session_id } => {
                 crate::SessionInputProducer::Network { session_id }
             }
@@ -319,6 +342,12 @@ impl From<ArchiveRecord> for SessionInputRecord {
             }
             ArchivePayload::ControlInputsReleased => {
                 crate::SessionInputPayload::ControlInputsReleased
+            }
+            ArchivePayload::SourceArtifact { artifact, sha256 } => {
+                crate::SessionInputPayload::SourceArtifact { artifact, sha256 }
+            }
+            ArchivePayload::ExternalEvent { name, data } => {
+                crate::SessionInputPayload::ExternalEvent { name, data }
             }
         };
 
@@ -550,9 +579,37 @@ fn estimated_encoded_record_bytes(record: &SessionInputRecord) -> usize {
         crate::SessionInputPayload::PortInputRelease { name, .. } => {
             add_text(FIXED_RECORD_BOUND, name)
         }
+        crate::SessionInputPayload::SourceArtifact { artifact, sha256 } => {
+            add_text(add_text(FIXED_RECORD_BOUND, artifact), sha256)
+        }
+        crate::SessionInputPayload::ExternalEvent { name, data } => {
+            add_text(FIXED_RECORD_BOUND, name).saturating_add(estimated_value_bytes(data))
+        }
         crate::SessionInputPayload::ControlInputRelease { .. }
         | crate::SessionInputPayload::ControlInputsReleased => FIXED_RECORD_BOUND,
     }
+}
+
+/// Upper bound on the encoded size of one telemetry value: a tag and either a
+/// number or a length-prefixed content.
+fn estimated_value_bytes(value: &lunco_telemetry_core::TelemetryValue) -> usize {
+    use lunco_telemetry_core::TelemetryValue;
+    const TAG_AND_NUMBER_BOUND: usize = 20;
+    TAG_AND_NUMBER_BOUND.saturating_add(match value {
+        TelemetryValue::String(text) => text.len(),
+        TelemetryValue::Array(values) => values
+            .iter()
+            .map(estimated_value_bytes)
+            .fold(0, usize::saturating_add),
+        TelemetryValue::Map(entries) => entries
+            .iter()
+            .map(|(key, value)| (key.len() + 10).saturating_add(estimated_value_bytes(value)))
+            .fold(0, usize::saturating_add),
+        TelemetryValue::F64(_)
+        | TelemetryValue::I64(_)
+        | TelemetryValue::U64(_)
+        | TelemetryValue::Bool(_) => 0,
+    })
 }
 
 /// Lifecycle of the latest durable session-input archive export.
@@ -876,7 +933,7 @@ mod tests {
             .unwrap()
             .to_bytes()
             .unwrap();
-        for version in [0_u16, 1, 2, 3, 4, 5, 6, 8, u16::MAX] {
+        for version in [0_u16, ARCHIVE_VERSION - 1, ARCHIVE_VERSION + 1, u16::MAX] {
             let mut invalid = bytes.clone();
             invalid[8..10].copy_from_slice(&version.to_le_bytes());
             let error = SessionInputCaptureArchive::from_bytes(&invalid).unwrap_err();
@@ -934,6 +991,49 @@ mod tests {
                 .records(),
             &[record]
         );
+    }
+
+    #[test]
+    fn external_event_archive_keeps_the_reading_exactly_and_only_from_a_source() {
+        use lunco_telemetry_core::TelemetryValue;
+        let reading = |value: f64| {
+            TelemetryValue::Map(std::collections::BTreeMap::from([
+                ("time_s".to_owned(), TelemetryValue::F64(value)),
+                (
+                    "registers".to_owned(),
+                    TelemetryValue::Array(vec![TelemetryValue::I64(25); 125]),
+                ),
+                (
+                    "error".to_owned(),
+                    TelemetryValue::String("no reply".to_owned()),
+                ),
+            ]))
+        };
+        let mut record = physical_record(10, 1);
+        record.producer = SessionInputProducer::ExternalSource;
+        record.payload = SessionInputPayload::ExternalEvent {
+            name: "device.reading".to_owned(),
+            data: reading(1_786_442_400.123_456),
+        };
+        let archive = SessionInputCaptureArchive::new(vec![record.clone()]).expect("valid reading");
+        let bytes = archive.to_bytes().expect("reading encodes");
+        assert_eq!(
+            SessionInputCaptureArchive::from_bytes(&bytes).expect("reading decodes"),
+            archive
+        );
+        assert!(bytes.len() - HEADER_BYTES <= super::estimated_encoded_record_bytes(&record) + 10);
+
+        let mut from_command = record.clone();
+        from_command.producer = SessionInputProducer::ApiTransport { producer_id: 1 };
+        assert!(from_command.validate().is_err());
+        let mut other_payload = record.clone();
+        other_payload.payload = SessionInputPayload::ControlInputsReleased;
+        assert!(other_payload.validate().is_err());
+        record.payload = SessionInputPayload::ExternalEvent {
+            name: "device.reading".to_owned(),
+            data: reading(f64::NAN),
+        };
+        assert!(record.validate().is_err());
     }
 
     #[test]

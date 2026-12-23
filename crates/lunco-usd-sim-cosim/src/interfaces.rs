@@ -370,15 +370,6 @@ fn reject(world: &mut World, entity: Entity, error: String) {
         level: lunco_modelica_runtime::NoticeLevel::Error,
         text: format!("{subject}: {error}"),
     });
-    world.trigger(lunco_telemetry_core::TelemetryEvent {
-        name: MODEL_CONFIGURATION_INVALID.into(),
-        source: 0,
-        severity: lunco_telemetry_core::Severity::Error,
-        data: lunco_telemetry_core::TelemetryValue::String(error),
-        timestamp: 0.0,
-        sim_secs: 0.0,
-        sim_tick: 0,
-    });
 }
 
 fn publish(

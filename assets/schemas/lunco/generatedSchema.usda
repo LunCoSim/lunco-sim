@@ -32,6 +32,7 @@ class "LunCoContactLimitAPI"
 
 class "LunCoPhysicsSceneAPI"
 {
+    uint lunco:physics:substeps
     bool lunco:physics:speculativeByDefault
     double lunco:physics:speculativeMaxDistance
     double lunco:physics:ccdSweepThreshold
@@ -380,6 +381,22 @@ class "LunCoOrbitStateAPI"
     double inputs:orbit_velocity_x = 0.0
     double inputs:orbit_velocity_y = 0.0
     double inputs:orbit_velocity_z = 0.0
+}
+
+class "LunCoDatasetAPI"
+{
+    uniform token lunco:dataset:mode = "replay" (
+        allowedTokens = ["replay", "live"]
+    )
+    asset lunco:dataset:artifact
+    uniform token lunco:dataset:filter = "bilinear" (
+        allowedTokens = ["bilinear", "nearest"]
+    )
+    double lunco:dataset:maxAge = 0.0
+    string[] lunco:dataset:units
+    double outputs:valid
+    double outputs:age_s
+    double outputs:sample_time
 }
 
 class "LunCoOrbitPathAPI"

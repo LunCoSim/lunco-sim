@@ -16,6 +16,7 @@ use bevy::prelude::*;
 // `wgpu-types` and needs no render pipeline. See docs/architecture/render-decoupling.md.
 use bevy_mesh::Indices;
 use bevy_mesh::PrimitiveTopology;
+use lunco_command_contracts::Ack;
 use lunco_core::{Command, on_command, register_commands};
 
 use crate::spec::{ObstacleFieldSpec, Pattern};
@@ -53,7 +54,31 @@ fn on_update_obstacle_field_spec(
     info!("[ObstacleField] Spec updated; DEM terrain observers rebuild from it.");
 }
 
-register_commands!(on_update_obstacle_field_spec);
+/// Change one setting of the obstacle field and regenerate it. An unusable value
+/// is refused and changes nothing. It becomes an `UpdateObstacleFieldSpec` with
+/// the other settings unchanged.
+#[Command(default, simulation)]
+pub struct EditObstacleField {
+    /// Path of the setting, such as `seed`, `pattern` or `craters.size.min`.
+    pub field: String,
+    /// The new value as text: `true`, `12`, `0.5` or a pattern's name.
+    pub value: String,
+}
+
+#[on_command(EditObstacleField)]
+fn on_edit_obstacle_field(
+    trigger: On<EditObstacleField>,
+    spec: Res<ObstacleFieldSpec>,
+    mut commands: Commands,
+) -> Result<Ack, String> {
+    let edit = trigger.event();
+    let mut spec = spec.clone();
+    spec.set_field(&edit.field, &edit.value)?;
+    commands.trigger(UpdateObstacleFieldSpec { spec });
+    Ok(Ack::default())
+}
+
+register_commands!(on_update_obstacle_field_spec, on_edit_obstacle_field);
 
 impl Plugin for ObstacleFieldPlugin {
     fn build(&self, app: &mut App) {

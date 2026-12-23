@@ -9,7 +9,7 @@
 
 use bevy::prelude::*;
 use lunco_render::{PbrLook, PbrTextures, SurfaceAlpha};
-use lunco_usd_bevy_scene::{GlbPlaceholder, PlaceholderAssetUri, UsdPrimPath};
+use lunco_usd_bevy_scene::{GlbPlaceholder, PlaceholderAssetUri, UsdPrimPath, UsdVisualMeshTarget};
 use lunco_usd_bevy_stage::{
     UsdStageAsset,
     canonical::CanonicalStages,
@@ -376,7 +376,15 @@ fn hide_glb_placeholder_meshes(
     // headless tests that add `UsdDiagnosticsPlugin` without the full scene pipeline.
     // Production always registers `WorldAsset`, so behaviour there is unchanged.
     events: Option<MessageReader<AssetEvent<WorldAsset>>>,
-    scene_roots: Query<(Entity, &WorldAssetRoot, Option<&ChildOf>), With<GlbPlaceholder>>,
+    scene_roots: Query<
+        (
+            Entity,
+            &WorldAssetRoot,
+            Option<&ChildOf>,
+            Option<&UsdVisualMeshTarget>,
+        ),
+        With<GlbPlaceholder>,
+    >,
     children: Query<&Children>,
     has_mesh: Query<(), With<Mesh3d>>,
     mut visibility: Query<&mut Visibility>,
@@ -384,7 +392,7 @@ fn hide_glb_placeholder_meshes(
     let Some(mut events) = events else { return };
     for ev in events.read() {
         if let AssetEvent::LoadedWithDependencies { id } = ev {
-            for (e, root, parent) in scene_roots.iter() {
+            for (e, root, parent, target) in scene_roots.iter() {
                 if root.0.id() == *id {
                     if let Ok(mut vis) = visibility.get_mut(e) {
                         *vis = Visibility::Inherited;
@@ -393,9 +401,11 @@ fn hide_glb_placeholder_meshes(
                     // dropping `PbrLook` retires its appearance intent (the binder
                     // owns the `MeshMaterial3d`, which is inert with no mesh).
                     commands
-                        .entity(e)
+                        .entity(target.map_or(e, |target| target.0))
                         .remove::<Mesh3d>()
-                        .remove::<PbrLook>()
+                        .remove::<PbrLook>();
+                    commands
+                        .entity(e)
                         .remove::<GlbPlaceholder>()
                         .remove::<PlaceholderAssetUri>();
 

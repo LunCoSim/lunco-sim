@@ -620,7 +620,10 @@ primary actions. They use the same size and responsive layout as Welcome,
 stacking when a narrow panel cannot fit them side by side.
 
 Optional panel contributions still use `Panel::visible_in_perspective`, for
-example requirement details in Editor. Terrain is a specialist preset available under View → Perspectives, without
+example requirement details in Editor. HTML panels declared in a runtime UI manifest
+([HTML dock panels](runtime-authored-ui.md#html-dock-panels)) enter the same
+registry through `AuthoredPanels`, so policies place them by id and composition
+waits for the active Twin's declarations. Terrain is a specialist preset available under View → Perspectives, without
 a pinned title-bar tab. Compact windows collapse pinned tasks into one picker.
 
 Use the title-bar tabs or **View → Perspectives** to select a task. **View →
@@ -810,8 +813,8 @@ A panel with nothing to show renders the shared
 state, one line of guidance, and up to three actions that dispatch typed
 commands (for example `OpenTwin` with an empty path, which opens the folder
 picker). An empty panel is a state, not an error, and never appears beside a
-loading spinner. Log panels pass a `LogEmptyState` to
-`lunco_ui::log::render_log_view`, which draws it with the same widget. Start
+loading spinner. An HTML panel draws the same state with the `panel-empty`
+classes of `engine_panel.css`. Start
 surfaces use the same `action_row` buttons. Every
 control that can be disabled chains `on_disabled_hover_text` with its reason,
 because egui hides `on_hover_text` on disabled widgets;
@@ -1269,8 +1272,13 @@ After registration the slice is a normal `Resource`. The crate:
 - Loads `settings.json` once on startup; deserialises each
   registered section out of its key (or seeds `Default` if absent).
 - Persists on change via `Res::is_changed()` — per-section system
-  re-serialises into the in-memory mirror, central
+  re-serialises into the in-memory document, central
   `Last`-schedule flush writes the file.
+- Keeps one document per process. In the split GUI the window writes the
+  file and the simulation holds a `Settings::shared` handle. Each World
+  stores only the sections it changed, so neither overwrites the other's.
+  A World that only receives a section's copy calls
+  `follow_settings_section` and never stores it.
 - Treats absent or corrupt `settings.json` as "use defaults"; never
   panics. Atomic writes (write + rename) keep partial files from
   corrupting on kill.
@@ -1313,10 +1321,14 @@ windows use the measured View scene area and exclude offline capture.
 View → HUDs → Built-in HUDs includes **+ Add camera view** with the current view count and
 eight-view limit, so the first view can be opened without an existing camera
 window. The new view then uses its toolbar to select a live camera. Each camera
-view window shows in one perspective only: the one it was added in from the menu
-or a window's `+`. Views created with `CreateCameraFeed` belong to the View
-perspective until `SetCameraHudPerspective` names another. The choice is saved
-with the view's geometry; in other perspectives its menu row is unavailable. The same menu lists current guided cards and authored
+and graph window shows in one perspective only: the one it was added in from the
+menu or a window's `+`. Windows created with `CreateCameraFeed`, `CreateGraphHud`
+or the browser's **Show in HUD** belong to the View perspective until
+`SetCameraHudPerspective` or `SetGraphHud { perspective }` names another. The
+choice is saved with the window's geometry; in other perspectives its menu row is
+unavailable. `WorkbenchSnapshot::shows_scene_window` is the one rule both use, and
+`HelpAnchors::scene_area` keeps both kinds inside the scene, so they cover no
+docked panel. The editor scene test `scene_window_perspectives` checks this. The same menu lists current guided cards and authored
 runtime HUDs.
 Each provider reports user permission and current eligibility through
 `lunco_workbench_core::HudVisibility`. A checked but unavailable row says
@@ -1460,10 +1472,12 @@ application's perspectives in the title bar. The camera status HUD shows only in
 
 #### 9b.4 Twin settings view
 
-The workbench's **Twin settings** panel walks the active Twin's generic
-`[settings]` map as a change-driven view model. It groups keys by namespace
-and renders the stored scalar type directly: booleans, integers, numbers, and
-text. Edits dispatch the generic `SetTwinSetting` command;
+The **Twin settings** panel is `assets/ui/twin_settings.html`, with one row
+template for each kind of setting. `lunco-workbench` publishes the active Twin's
+generic `[settings]` map, grouped by namespace, and an application form with the
+values. An edit reaches `EditTwinSetting`, which reads the text as the setting's
+own type and dispatches the generic `SetTwinSetting`; a refused one is shown in
+the panel and the field gets its value back.
 `ResetTwinSetting` removes a key so the owning authored surface's declared
 default applies.
 
@@ -1480,8 +1494,8 @@ action. These choices use the stable Twin source identity and the same scene
 command as other Twin loads. The live `SceneMountState` decides whether this
 empty state is visible, so an isolated Editor preview does not hide it.
 
-The Twin view is cleared on `TwinClosed`; workspace changes
-rebuild the snapshot, so setting edits, reload, Twin replacement, and reset
+Closing the Twin empties the panel and its form. The form takes the manifest's
+values whenever they change, so setting edits, reload, Twin replacement, and reset
 use the same manifest/storage owner. The panel is intentionally limited to
 the generic scalar map for other Twin settings. Structured manifest sections
 such as `[usd]` and `[journal]` remain owned by their domain/workspace
@@ -1505,6 +1519,10 @@ surfaces, and user-global preferences remain in `settings.json`.
   in the status bar. The UI host remains available in either case.
 
 Settings → Keybindings opens the application-owned `input_settings` perspective.
+The panel is `assets/ui/keybindings.html`. Its text lives in the application form
+`input_keybindings`, and `EditKeybinding`, `SaveKeybinding`, `UnbindKeybinding`
+and `RestoreDefaultKeybinding` act on a binding named `intent:<name>` or
+`command:<name>`. A refused save keeps the typed text and shows the reason.
 `command_bindings` maps an identity to a physical chord, reflected command,
 typed scalar arguments, and an explicit text-focus permission. Menu hints and
 Rhai `input_hint(...)` read the effective map. `SetCommandKeyBinding` validates
@@ -1512,9 +1530,11 @@ command names and arguments before persisting through `lunco-settings`;
 `SetInputIntentBinding` edits semantic alternatives through the same owner.
 The admitted application asset also publishes `ApplicationInputBindings` before
 preferences are composed; `lunco-input-core` composes them in each World, and
-the split window receives the simulation's admitted snapshots. Keybindings uses that current snapshot for explicit
+the split window receives the simulation's admitted snapshots. The window edits
+and stores the user's bindings and reports each change to the simulation, whose
+`input_binding(...)` and collision events follow it. Keybindings uses that current snapshot for explicit
 Restore default actions; it never reconstructs defaults from a compiled keymap.
-Record captures physical keys or a chord while suppressing command dispatch;
+The `<shortcut>` control captures a key or a chord while suppressing command dispatch;
 unbind and conflict previews use the same authoritative settings resolver.
 The standard GUI retains the window owner's saved geometry. Explicit fast and
 portrait launch options select their requested startup sizes.
@@ -1611,9 +1631,11 @@ dependency chain. In particular, `lunco-workbench-state` and
    │     - document/Twin save and rename coordination
    │         │
    │         ▼
-   ├── lunco-workbench-runtime-ui  (runtime-authored surface capability)
-   │     - HUI/Flair manifest loading and retained surface lifecycle
-   │     - authored placement, input regions, readiness, and semantic actions
+   ├── lunco-ui  (the general UI crate)
+   │     - HTML/CSS/Rhai surfaces, dock panels and elements
+   │     - placement, styling, input regions, readiness, and semantic actions
+   │     - modal queue, log renderer and busy widgets for egui panels
+   │     (Node graphs / diagrams render on `lunco-canvas`)
    │         │
    │         ▼
    ├── lunco-input-core + lunco-input-ui  (shared input contract and presentation)
@@ -1648,14 +1670,6 @@ dependency chain. In particular, `lunco-workbench-state` and
    │     - filesystem/library sections and dataset controls
    │         │
    │         ▼
-   ├── lunco-ui  (widget toolkit)
-   │     - WidgetSystem (cached widgets)
-   │     - Entity-viewer trait
-   │     - Shared widgets: TimeSeries, InspectorField
-   │     - Shared LogBuffer and source-aware log renderer
-   │     (Node graphs / diagrams render on `lunco-canvas`)
-   │         │
-   │         ▼
    └── egui (contract surface) + bevy_egui + egui_dock (shell only)
 ```
 
@@ -1684,16 +1698,21 @@ dependency chain. In particular, `lunco-workbench-state` and
   concrete app framework — layout, viewport composition, and panel host.
 - `lunco-workbench-browser` is the optional navigation feature — Twin browser
   selected views, browser state/actions, and the built-in generic sections.
-- `lunco-ui` is the widget library — draws things inside panels.
-  Its plugin initializes shared selection, embodiment roles and the modal
-  host. Registered domain panels own their snapshots: Command Deck presents
-  selected control authority, Avatar presents local embodiment state, and
-  the workbench toolbar consumes the shared time transport.
-- `lunco-ui::log` owns the reusable bounded log model and renderer; domain
-  crates provide panel identity and domain-specific production/navigation.
+- `lunco-ui` is the general UI crate. It draws the HTML surfaces and dock
+  panels and owns their elements, styling and input. `ModalPlugin` installs the
+  shared dialog host. Domain panels own their data: Command Deck
+  publishes selected control authority to its HTML panel, Avatar presents local embodiment state,
+  and the workbench toolbar consumes the shared time transport.
+- `lunco-ui` depends on no domain crate, and a domain crate names neither
+  `lunco-ui` nor a UI toolkit, not even behind a feature. It publishes typed data
+  and accepts typed commands. Run `scripts/check_ui_boundary.sh` after changing
+  dependencies; it also lists the domain crates that still draw with egui.
+- `lunco-ui::log` owns the reusable bounded log model and its table rows; domain
+  crates publish them and own domain-specific production and navigation. The
+  shipped `log_panel.css` draws them.
 - `lunco-viz` owns live and multi-series trajectory rendering; domain crates
   provide the series data and keep experiment policy local.
-- Domain crates contribute **Panel** implementations that use `lunco-ui`
+- The `lunco-*-ui` crates contribute **Panel** implementations that use `lunco-ui`
   widgets, `lunco-workbench-widgets`, and `lunco-workbench-core`'s Panel trait.
   They use `lunco-workbench` only for shell-owned commands or other concrete
   presentation integration. Browser consumers use `lunco-workbench-browser`

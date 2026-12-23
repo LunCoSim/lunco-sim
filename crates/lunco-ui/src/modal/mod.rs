@@ -2,7 +2,7 @@
 //!
 //! Panels never call `egui::Window::show` for dialogs. They push a
 //! [`ModalRequest`] to the [`ModalQueue`] resource; the host system
-//! (added by [`crate::LuncoUiPlugin`]) renders one modal at a time on
+//! (added by [`ModalPlugin`]) renders one modal at a time on
 //! top of every panel using `egui::Modal`, which gives us scrim,
 //! pointer-event blocking, and Esc-dismiss for free.
 //!
@@ -72,6 +72,19 @@ fn on_close_modal(_trigger: On<CloseModal>, mut queue: ResMut<ModalQueue>) {
 
 register_commands!(on_close_modal,);
 
+/// Installs the modal queue, its host and the `CloseModal` command.
+pub struct ModalPlugin;
+
+impl Plugin for ModalPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<ModalQueue>().add_systems(
+            bevy_egui::EguiPrimaryContextPass,
+            host::render_modal_host.in_set(lunco_workbench_core::ApplicationOverlayRenderSet),
+        );
+        register_all_commands(app);
+    }
+}
+
 /// One pending modal.
 pub struct ModalRequest {
     pub title: String,
@@ -81,7 +94,7 @@ pub struct ModalRequest {
     pub dismiss_on_esc: bool,
 }
 
-/// Workbench-wide modal queue. Owned by [`crate::LuncoUiPlugin`].
+/// Workbench-wide modal queue. Owned by [`ModalPlugin`].
 #[derive(Resource, Default)]
 pub struct ModalQueue {
     next_id: u64,
@@ -129,9 +142,14 @@ impl ModalQueue {
         true
     }
 
-    /// `true` if any modal is currently displayed or queued.
+    /// Whether a dialog is on screen or waits for its turn.
+    pub fn is_open(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// `true` if a dialog is open or its outcome has not been read.
     pub fn is_active(&self) -> bool {
-        !self.pending.is_empty() || !self.results.is_empty()
+        self.is_open() || !self.results.is_empty()
     }
 }
 

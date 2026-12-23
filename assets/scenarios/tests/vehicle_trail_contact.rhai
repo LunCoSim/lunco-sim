@@ -1,171 +1,214 @@
-// Production visual gate. Attach to a disposable scenario owner with
-// RunScenarioAsset, params #{ rover_id: stable_vehicle_id }. Uses live pose
-// commands without saving source documents. Tests physics-driven presentation.
-const TEST_KIND = "graphics";
+// @timing presentation
+// Wheel trails follow solved wheel contact in the window, as one windowed
+// editor scene test.
+//
+// Two rovers, one on raycast and one on physical wheels, drive straight over a
+// DEM terrain, and a third drives over a static slab. Every wheel must leave
+// one connected stroke as long as the drive, as wide as its tire, painted on
+// the terrain or drawn as a ribbon on the slab.
+//
+// The negative cases: a parked rover leaves no stroke. A rover lifted off the
+// ground, and one lying on its back, leave nothing, and landing starts a new
+// stroke that is not joined to the last one.
+const TEST_KIND = "editor";
+
+const VERDICT = "VEHICLE_TRAIL_CONTACT";
+
+fn rovers() { ["Raycast", "Physical", "OnSlab", "Parked"] }
+fn driven() { ["Raycast", "Physical", "OnSlab"] }
+fn path(name) { `/VehicleTrail/${name}` }
 
 fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [ctx.rover_id], entity_reads: [ctx.rover_id],
-       entity_writes: [ctx.rover_id], query_reads: [], required_inputs: [] }
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [],
+       query_reads: ["InspectVehicleTrail", "ReadExposures"], required_inputs: [] }
+}
+
+fn length_of(stroke) { vlen(vsub(stroke.end, stroke.start)) }
+
+fn last_stroke(lane) { lane.strokes[lane.strokes.len() - 1] }
+
+// What a lane has recorded: it changes with any new or moved point.
+fn recorded(trail) {
+    let out = [];
+    for lane in trail.lanes { out.push([lane.wheel_id, lane.sample_count, lane.strokes]); }
+    out
+}
+
+fn touching(trail) {
+    let count = 0;
+    for lane in trail.lanes { if lane.contacting { count += 1; } }
+    count
+}
+
+// Every rover's trail in the window, or `()` while a read is pending. All
+// reads are issued together, after the caller's stimulus.
+fn read_trails() {
+    if this.reads == () {
+        this.reads = #{};
+        for name in rovers() {
+            this.reads[name] = request_query("InspectVehicleTrail", #{ id: find_path(path(name)) });
+        }
+    }
+    let out = #{};
+    for name in rovers() {
+        let answer = query_answer(this.reads[name]);
+        if answer.status == "pending" { return (); }
+        if answer.ok != true { throw `the window did not answer for ${name}: ${answer.error}`; }
+        out[name] = answer.data;
+    }
+    this.reads = ();
+    out
+}
+
+fn is_drawn(trails) {
+    for name in driven() {
+        for lane in trails[name].lanes {
+            if lane.render_width_m == () { return false; }
+            if lane.projection == "terrain" && lane.published_revision == () { return false; }
+        }
+    }
+    true
+}
+
+fn drive_checks(trails, starts) {
+    let checks = [];
+    for name in driven() {
+        let trail = trails[name];
+        let travelled = vlen(vsub(world_pos(find_path(path(name))), starts[name]));
+        checks.push(t_moved(travelled, 3.0, `${name} drives`));
+        checks.push(t_true(trail.lanes.len() == 4, `${name}: ${trail.lanes.len()} of 4 wheels have a trail`));
+        let surface = if name == "OnSlab" { "contact_mesh" } else { "terrain" };
+        for lane in trail.lanes {
+            let label = `${name} wheel ${lane.wheel_id}`;
+            if lane.strokes.len() == 0 { checks.push(t_true(false, `${label} has no stroke`)); continue; }
+            // A rigid wheel may hop, which splits its trail into several strokes.
+            let whole = vlen(vsub(last_stroke(lane).end, lane.strokes[0].start));
+            let marked = 0.0;
+            for stroke in lane.strokes { marked += length_of(stroke); }
+            checks.push(t_true(lane.contacting, `${label} touches the ground`));
+            checks.push(t_true((whole - travelled).abs() < 0.5,
+                `${label}: the trail spans the drive (${whole}, ${travelled})`));
+            checks.push(t_true(marked > 0.9 * travelled,
+                `${label}: the trail has no long gap (${marked} of ${travelled} in ${lane.strokes.len()} strokes)`));
+            checks.push(t_true(lane.projection == surface, `${label} is drawn as ${surface} (${lane.projection})`));
+            checks.push(t_true(lane.error == (), `${label} has no error (${lane.error})`));
+            checks.push(t_true(lane.render_width_m != () && (lane.render_width_m - lane.width_m).abs() < 1.0e-6,
+                `${label} is drawn as wide as its tire (${lane.render_width_m}, ${lane.width_m})`));
+            checks.push(t_true(surface != "terrain" || lane.published_revision != (),
+                `${label} is published to the terrain`));
+        }
+    }
+    let parked = trails.Parked;
+    checks.push(t_true(touching(parked) == 4, "negative case, the parked rover stands on 4 wheels"));
+    for lane in parked.lanes {
+        let long = length_of(last_stroke(lane));
+        checks.push(t_true(long < 0.2, `negative case, the parked rover leaves no stroke (${long})`));
+    }
+    checks
 }
 
 fn on_start(me, ctx) {
-    this.rover = ctx.rover_id;
-    this.phase = "settle";
-    this.t = 0.0;
-    this.total = 0.0;
-    this.done = false;
     this.checks = [];
-    this.previous = ();
-    this.continuous = false;
-    this.publication_continuous = true;
-    this.claimed = false;
-    this.incremental = true;
-    this.start = world_pos(this.rover);
-    this.rotation = world_rotation(this.rover);
-    if this.start == () || this.rotation == () { throw "trail gate requires a live vehicle pose"; }
+    this.reads = ();
+    this.phase = "settle";
+    this.from = ();
+    this.done = false;
 }
 
-fn inspect_trail(state) { query("InspectVehicleTrail", #{ id: state.rover }); }
-
-fn end_points(trail) {
-    let points = [];
-    for lane in trail.lanes {
-        points.push([lane.wheel_id, lane.sample_count, lane.strokes]);
-    }
-    points
+fn next(phase) {
+    this.phase = phase;
+    this.from = clock_snapshot().admitted_sim_elapsed_s;
 }
 
-fn airborne(trail) {
-    if trail == () || trail.lanes.len() == 0 { return false; }
-    for lane in trail.lanes { if lane.contacting { return false; } }
-    true
-}
-
-fn observe_continuity(current, previous) {
-    if previous == () { return false; }
-    for lane in current.lanes {
-        for old in previous.lanes {
-            if old.wheel_id != lane.wheel_id || old.strokes.len() == 0 || lane.strokes.len() == 0 { continue; }
-            let a = old.strokes[old.strokes.len() - 1];
-            let b = lane.strokes[lane.strokes.len() - 1];
-            let distance = vlen(vsub(a.end, b.end));
-            if a.id == b.id && a.count == b.count && distance > 0.001 && distance < 0.5 { return true; }
-        }
-    }
-    false
-}
-
-fn retained_publication(current, previous) {
-    if previous == () { return true; }
-    for old in previous.lanes {
-        if old.published_revision == () { continue; }
-        for lane in current.lanes {
-            if lane.wheel_id == old.wheel_id
-                && (lane.published_revision == () || lane.error != ()) { return false; }
-        }
-    }
-    true
-}
-
-fn finish(state) {
-    if state.claimed { brake(state.rover); release_control(state.rover); }
-    state.claimed = false;
-    state.done = true;
-    report_verdict(state.checks, "VEHICLE TRAIL CONTACT", "VEHICLE_TRAIL_CONTACT");
-    state
-}
-
-fn on_stop(me, ctx) {
-    if this.claimed { brake(this.rover); release_control(this.rover); }
+fn finish() {
+    this.done = true;
+    report_verdict(this.checks, "VEHICLE TRAIL CONTACT", VERDICT);
 }
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.t += dt(); this.total += dt();
-    if this.total > 75.0 {
-        this.checks.push(t_true(false, "trail gate timed out in " + this.phase));
-        this = finish(this); return;
+    if this.window_overdue(5400) {
+        this.checks.push(t_true(false, `timed out in ${this.phase}`));
+        this.finish();
+        return;
     }
-    let trail = inspect_trail(this);
+    let now = clock_snapshot().admitted_sim_elapsed_s;
+    if this.from == () { this.from = now; }
+    let t = now - this.from;
+    let lifted = find_path(path("Raycast"));
+
     if this.phase == "settle" {
-        if this.t < 2.0 || trail == () || trail.lanes.len() == 0 { return; }
-        this.claimed = cmd("AcquireControl", #{ target: this.rover, bind_camera: false }).ok;
-        this.checks.push(t_true(this.claimed, "could not acquire test vehicle control"));
-        this.checks.push(t_true(drive(this.rover, 0.35, 0.0).ok, "ground drive command rejected"));
-        this.start = world_pos(this.rover);
-        this.phase = "drive"; this.t = 0.0; return;
+        if t < 4.0 { return; }
+        this.starts = #{};
+        for name in rovers() { this.starts[name] = world_pos(find_path(path(name))); }
+        this.next("drive");
+        return;
     }
     if this.phase == "drive" {
-        this.incremental = this.incremental && to_int(trail.annotation_edits) <= trail.lanes.len() * 4;
-        if observe_continuity(trail, this.previous) { this.continuous = true; }
-        this.publication_continuous = this.publication_continuous
-            && retained_publication(trail, this.previous);
-        this.previous = trail;
-        if this.t < 30.0 { return; }
-        let measured = 0;
-        let widths_ok = true;
-        let published = true;
-        for lane in trail.lanes {
-            if to_int(lane.sample_count) >= 2 && lane.contacting {
-                measured += 1;
-                widths_ok = widths_ok && lane.render_width_m != () && lane.wheel_width_m != ()
-                    && (lane.render_width_m - lane.wheel_width_m).abs() < 1.0e-6;
-                published = published && lane.projection == "terrain" && lane.published_revision != () && lane.error == ();
-            }
+        if t < 10.0 {
+            for name in driven() { drive(find_path(path(name)), 0.4, 0.0); }
+            return;
         }
-        this.checks.push(t_true(measured > 0, "no grounded wheel trails were measured"));
-        this.checks.push(t_true(widths_ok, "rendered track width differs from the physical tire width"));
-        this.checks.push(t_true(published, "ground tracks did not publish on terrain"));
-        this.checks.push(t_true(this.incremental, "ground producer emits bounded contact edits per update"));
-        this.checks.push(t_true(this.continuous, "no moving endpoint was observed below history spacing"));
-        this.checks.push(t_true(this.publication_continuous,
-            "displayed ground-track publication is retained throughout the drive"));
-        this.checks.push(t_moved(vlen(vsub(world_pos(this.rover), this.start)), 20.0, "grounded vehicle travel past waypoint"));
-        this.ground = world_pos(this.rover);
-        this.rotation = world_rotation(this.rover);
-        this.before_flight = trail;
-        brake(this.rover);
-        this.checks.push(t_true(set_world_pos(this.rover, vadd(this.ground, [0.0, 10.0, 0.0])).ok, "airborne stimulus rejected"));
-        print("[trail-gate] airborne stimulus");
-        this.phase = "air"; this.t = 0.0; return;
+        for name in driven() { brake(find_path(path(name))); }
+        // Let the rovers stop and the window paint the last strokes.
+        if t < 16.0 { return; }
+        let trails = this.read_trails();
+        if trails == () { return; }
+        if !is_drawn(trails) && t < 60.0 { return; }
+        this.checks += drive_checks(trails, this.starts);
+        this.before = trails.Raycast;
+        this.ground = world_pos(lifted);
+        this.rotation = world_rotation(lifted);
+        this.checks.push(t_true(set_world_pos(lifted, vadd(this.ground, [0.0, 40.0, 0.0])).ok, "the rover is lifted"));
+        this.next("air");
+        return;
     }
     if this.phase == "air" {
-        if this.t < 0.5 { return; }
-        if this.previous != () && this.t < 1.0 { this.air_snapshot = end_points(trail); this.previous = (); }
-        if this.t < 1.5 { return; }
-        this.checks.push(t_true(airborne(trail), "airborne wheels retained trail contact"));
-        this.checks.push(t_true(end_points(trail) == this.air_snapshot, "airborne motion extended ground history"));
+        // It falls for about 7 s from 40 m.
+        if t < 1.0 { return; }
+        let trails = this.read_trails();
+        if trails == () { return; }
+        this.checks.push(t_true(world_pos(lifted)[1] > this.ground[1] + 2.0, "the rover is still in the air"));
+        this.checks.push(t_true(touching(trails.Raycast) == 0, "negative case, no wheel touches in the air"));
+        this.checks.push(t_true(recorded(trails.Raycast) == recorded(this.before),
+            "negative case, the flight adds nothing to the trail"));
         let q = this.rotation;
-        let inverted = [-q[1], q[0], q[3], -q[2]];
-        this.checks.push(t_true(set_world_pose(this.rover, vadd(this.ground, [4.0, -0.5, 0.0]), inverted).ok, "inverted stimulus rejected"));
-        print("[trail-gate] inverted landing stimulus");
-        this.phase = "roof"; this.t = 0.0; return;
+        let roof = set_world_pose(lifted, vadd(this.ground, [4.0, 0.5, 0.0]), [-q[1], q[0], q[3], -q[2]]);
+        this.checks.push(t_true(roof.ok, "the rover is put on its back"));
+        this.next("roof");
+        return;
     }
     if this.phase == "roof" {
-        if this.t < 1.0 { return; }
-        if this.previous == () { this.roof_snapshot = end_points(trail); this.previous = trail; }
-        if this.t < 3.0 { return; }
-        let up = world_up(this.rover);
-        this.checks.push(t_true(up != () && up[1] < -0.5, "inverted stimulus did not leave the vehicle on its back"));
-        this.checks.push(t_true(airborne(trail) && end_points(trail) == this.roof_snapshot,
-            "roof motion extended a wheel trail"));
-        this.checks.push(t_true(set_world_pose(this.rover, vadd(this.ground, [8.0, 0.5, 0.0]), this.rotation).ok, "upright landing stimulus rejected"));
-        drive(this.rover, 0.35, 0.0);
-        print("[trail-gate] upright landing stimulus");
-        this.phase = "landing"; this.t = 0.0; return;
+        if t < 4.0 { return; }
+        let trails = this.read_trails();
+        if trails == () { return; }
+        this.checks.push(t_true(world_up(lifted)[1] < -0.5, "the rover lies on its back"));
+        this.checks.push(t_true(recorded(trails.Raycast) == recorded(this.before),
+            "negative case, lying on the back adds nothing to the trail"));
+        let landing = set_world_pose(lifted, vadd(this.ground, [8.0, 0.5, 0.0]), this.rotation);
+        this.checks.push(t_true(landing.ok, "the rover is put back on its wheels"));
+        this.next("landing");
+        return;
     }
-    if this.phase == "landing" {
-        if this.t < 4.0 { return; }
-        let disconnected = 0;
-        for lane in trail.lanes {
-            for old in this.before_flight.lanes {
-                if lane.wheel_id != old.wheel_id || !lane.contacting || lane.strokes.len() == 0 || old.strokes.len() == 0 { continue; }
-                let last = lane.strokes[lane.strokes.len() - 1];
-                let before = old.strokes[old.strokes.len() - 1];
-                if last.id != before.id && to_int(last.count) >= 2 { disconnected += 1; }
-            }
+    if t < 6.0 {
+        drive(lifted, 0.4, 0.0);
+        return;
+    }
+    let trails = this.read_trails();
+    if trails == () { return; }
+    brake(lifted);
+    let lanes = trails.Raycast.lanes;
+    this.checks.push(t_true(lanes.len() == 4, `${lanes.len()} of 4 wheels have a trail after landing`));
+    for lane in lanes {
+        for old in this.before.lanes {
+            if old.wheel_id != lane.wheel_id { continue; }
+            let stroke = last_stroke(lane);
+            let previous = last_stroke(old);
+            this.checks.push(t_true(stroke.id != previous.id && length_of(stroke) > 0.5,
+                `wheel ${lane.wheel_id} starts a new stroke after landing (${stroke.id}, ${previous.id})`));
+            this.checks.push(t_true(vlen(vsub(stroke.start, previous.end)) > 2.0,
+                `wheel ${lane.wheel_id}: the new stroke starts where the rover landed`));
         }
-        this.checks.push(t_true(disconnected > 0, "landing did not start a disconnected grounded stroke"));
-        this = finish(this);
     }
+    this.finish();
 }

@@ -822,6 +822,43 @@ pub enum TwinOpenMode {
     Add,
 }
 
+/// Close the active Twin or folder with its documents and scene. Unsaved changes
+/// are discarded: the caller asks first.
+#[Command(default, simulation)]
+pub struct CloseTwin {}
+
+#[on_command(CloseTwin)]
+fn on_close_twin(
+    _trigger: On<CloseTwin>,
+    workspace: Res<WorkspaceResource>,
+    mut commands: Commands,
+) -> Result<lunco_command_contracts::Ack, String> {
+    let id = workspace
+        .active_twin
+        .ok_or_else(|| "CloseTwin: no Twin is open".to_owned())?;
+    commands.queue(move |world: &mut World| close_open_folder(world, id, "CloseTwin"));
+    Ok(lunco_command_contracts::Ack::new(
+        lunco_command_contracts::OpId::new(),
+    ))
+}
+
+/// Remove one folder/Twin and fire [`TwinClosed`] for it.
+fn close_open_folder(world: &mut World, id: crate::TwinId, log_tag: &str) {
+    let workspace = world.resource::<WorkspaceResource>();
+    let Some(root) = workspace.twin(id).map(|twin| twin.root.clone()) else {
+        return;
+    };
+    let was_active = workspace.active_twin == Some(id);
+    world.resource_mut::<WorkspaceResource>().close_twin(id);
+    world.trigger(TwinClosed {
+        twin: id,
+        root,
+        was_active,
+    });
+    world.flush();
+    info!("[{log_tag}] closed Twin {id:?}");
+}
+
 /// Close every open folder/Twin, firing [`TwinClosed`] for each.
 ///
 /// Shared by the replace-semantics openers ([`OpenTwin`], [`OpenFolder`], and
@@ -831,19 +868,7 @@ fn close_all_open_folders(world: &mut World, log_tag: &str) {
     let workspace = world.resource::<WorkspaceResource>();
     let ids: Vec<crate::TwinId> = workspace.twins().map(|(id, _)| id).collect();
     for id in ids {
-        let workspace = world.resource::<WorkspaceResource>();
-        let Some(root) = workspace.twin(id).map(|twin| twin.root.clone()) else {
-            continue;
-        };
-        let was_active = workspace.active_twin == Some(id);
-        world.resource_mut::<WorkspaceResource>().close_twin(id);
-        world.trigger(TwinClosed {
-            twin: id,
-            root,
-            was_active,
-        });
-        world.flush();
-        info!("[{log_tag}] closed pre-existing Twin {:?}", id);
+        close_open_folder(world, id, log_tag);
     }
     // Replacement also retires loose files and shared-library editor sessions.
     // Their source caches are application-owned; their open documents are not.
@@ -1391,6 +1416,7 @@ pub(crate) fn build(app: &mut App) {
 
 register_commands!(
     on_create_twin,
+    on_close_twin,
     on_open_twin,
     on_open_folder,
     on_add_folder_to_workspace,

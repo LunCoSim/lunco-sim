@@ -1,14 +1,11 @@
-//! Joint State panel — live joint positions / velocities / torques for the
-//! selected vessel (deep-review §2.7 gap 2).
+//! Data of the Joint State panel: live joint positions, velocities and torques
+//! of the selected vessel.
 //!
-//! **WP-8 reactive shape:** an explicitly live view-model producer
-//! ([`populate_joint_state_view`]) flattens the selected vessel's joint and
-//! wheel state into [`JointStateView`]; the panel ([`JointStatePanel`]) is a
-//! pure reader via [`PanelCtx::resource`]. The producer returns before any
-//! joint or wheel scan while nothing is selected — while a vessel *is*
-//! selected the values are live physics and change every tick, so it updates
-//! each frame while its panel is visible (same bounded-by-vessel scale as the
-//! `joint_viz` gizmo pass).
+//! [`publish_joint_state`] flattens the selected vessel's joints and wheels into
+//! rows of the `sandbox_joint_state` namespace, which the panel
+//! `assets/ui/joint_state.html` shows. The values are live physics, so the
+//! producer runs at the exposure cadence while the panel is visible and not at
+//! all while it is hidden.
 //!
 //! Row sources, per joint kind:
 //! - **Revolute** (physical wheels, rocker-bogie pins, doors): angle = the native
@@ -26,81 +23,65 @@
 
 use avian3d::prelude::RevoluteJoint;
 use bevy::prelude::*;
-use bevy_egui::egui;
+use lunco_exposure_core::{EngineExposures, ExposureValue};
 use lunco_mobility::WheelRaycast;
 use lunco_physics::joint::JointTorqueActuator;
 use lunco_port_core::Port;
-use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot, WorkbenchSnapshot};
+use lunco_workbench_core::{PanelId, WorkbenchSnapshot};
 
 use lunco_scene_selection::SelectedEntities;
 
-const JOINT_STATE_PANEL_ID: PanelId = PanelId("sandbox_joint_state");
+/// Panel id and exposure namespace.
+const JOINT_STATE: &str = "sandbox_joint_state";
 
-// ─────────────────────────────────────────────────────────────────────
-// View-model
-// ─────────────────────────────────────────────────────────────────────
-
-/// What kind of articulation a [`JointStateRow`] describes.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum JointRowKind {
-    /// An avian [`RevoluteJoint`] (physical wheel axle, suspension pin, door…).
-    Revolute,
-    /// A [`WheelRaycast`] wheel — no avian joint; spin state is its own.
-    RaycastWheel,
+/// A value of a joint in the panel, or a dash where the joint has none.
+fn shown(value: Option<f64>) -> String {
+    value.map_or_else(|| "—".to_owned(), |value| format!("{value:+.3}"))
 }
 
-impl JointRowKind {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Revolute => "revolute",
-            Self::RaycastWheel => "raycast",
-        }
+/// One joint or wheel of the selected vessel.
+struct JointStateRow {
+    entity: Entity,
+    /// Readable display label resolved from the entity's authored identity.
+    name: String,
+    kind: &'static str,
+    /// Joint angle (rad). Revolute: signed twist about the hinge axis in
+    /// (−π, π]. Raycast wheel: accumulated spin angle wrapped to [0, 2π).
+    angle: f64,
+    /// Angular velocity about the joint axis (rad/s).
+    omega: f64,
+    /// Commanded motor target velocity (rad/s), when a motor is driving.
+    target: Option<f64>,
+    /// Torque (N·m) published by the authored mechanical network or an
+    /// ordinary Avian position drive. `None` when no drive is present.
+    torque: Option<f64>,
+    /// Final heading command (rad) exposed by a raycast wheel's authored input.
+    heading: Option<f64>,
+}
+
+impl JointStateRow {
+    fn exposure(self) -> ExposureValue {
+        ExposureValue::Map(
+            [
+                ("key", self.entity.to_bits().to_string()),
+                ("name", self.name),
+                ("kind", self.kind.to_owned()),
+                ("angle", shown(Some(self.angle))),
+                ("omega", shown(Some(self.omega))),
+                ("target", shown(self.target)),
+                ("torque", shown(self.torque)),
+                ("heading", shown(self.heading)),
+            ]
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), ExposureValue::Text(value)))
+            .collect(),
+        )
     }
 }
 
-/// One joint / wheel of the selected vessel, flattened for display.
-#[derive(Clone)]
-pub struct JointStateRow {
-    /// Readable display label resolved from the entity's authored identity.
-    pub name: String,
-    /// Which articulation kind produced this row.
-    pub kind: JointRowKind,
-    /// Joint angle (rad). Revolute: signed twist about the hinge axis in
-    /// (−π, π]. Raycast wheel: accumulated spin angle wrapped to [0, 2π).
-    pub angle: f64,
-    /// Angular velocity about the joint axis (rad/s).
-    pub omega: f64,
-    /// Commanded motor target velocity (rad/s), when a motor is driving.
-    pub target: Option<f64>,
-    /// Torque (N·m) published by the authored mechanical network or an
-    /// ordinary Avian position drive. `None` when no drive is present.
-    pub torque: Option<f64>,
-    /// Final heading command (rad) exposed by a raycast wheel's authored input.
-    pub heading: Option<f64>,
-}
-
-/// Live view-model for the Joint State panel. Producer:
-/// [`populate_joint_state_view`]; reader: [`JointStatePanel`].
-#[derive(Resource, Default)]
-pub struct JointStateView {
-    /// The vessel whose joints are shown (root ancestor of the primary
-    /// selection), or `None` when nothing is selected.
-    pub vessel: Option<Entity>,
-    /// Display name of the vessel.
-    pub vessel_name: String,
-    /// One row per joint / wheel, revolute joints first, then raycast wheels.
-    pub rows: Vec<JointStateRow>,
-}
-
-impl lunco_core::SceneResource for JointStateView {}
-
 pub(super) fn joint_state_visible(workbench: Option<Res<WorkbenchSnapshot>>) -> bool {
-    workbench.is_some_and(|snapshot| snapshot.is_panel_visible(JOINT_STATE_PANEL_ID))
+    workbench.is_some_and(|snapshot| snapshot.is_panel_visible(PanelId(JOINT_STATE)))
 }
-
-// ─────────────────────────────────────────────────────────────────────
-// Producer
-// ─────────────────────────────────────────────────────────────────────
 
 /// Walk `ChildOf` to the top-most ancestor — the vessel root the transform
 /// gizmo / selection machinery operates on.
@@ -152,12 +133,10 @@ fn row_name(
     "Unnamed joint".to_string()
 }
 
-/// Producer for [`JointStateView`]: fills the view for the selected vessel only
-/// while the Joint State panel is visible. Live joint values change every
-/// physics tick, while a hidden panel has no consumer and does no scene scan.
+/// Publish the joints and wheels of the selected vessel, revolute joints first.
 #[allow(clippy::too_many_arguments)]
-pub fn populate_joint_state_view(
-    mut view: ResMut<JointStateView>,
+pub(super) fn publish_joint_state(
+    mut exposures: ResMut<EngineExposures>,
     selection: Res<SelectedEntities>,
     q_child_of: Query<&ChildOf>,
     q_name: Query<&Name>,
@@ -169,20 +148,18 @@ pub fn populate_joint_state_view(
     snapshots: Res<lunco_physics::snapshot::SimSnapshots>,
     q_ports: Query<&Port>,
 ) {
+    exposures.retain_across_scenes(JOINT_STATE);
     let Some(selected) = selection.primary() else {
-        // Deselected: empty the view once; the gate then stands down.
-        if view.vessel.is_some() || !view.rows.is_empty() {
-            view.vessel = None;
-            view.vessel_name.clear();
-            view.rows.clear();
-        }
+        let mut surface = exposures.writer(JOINT_STATE);
+        surface.property("state", "no_vessel");
+        surface.property("vessel", "");
+        surface.property("joints", ExposureValue::Array(Vec::new()));
+        surface.visible(true);
         return;
     };
 
     let root = root_of(selected, &q_child_of);
-    view.vessel = Some(root);
-    view.vessel_name = row_name(root, None, &q_name, &q_callsign, &q_catalog_id);
-    view.rows.clear();
+    let mut rows = Vec::new();
 
     // ── Avian revolute joints (physical wheels, suspension pins, doors) ──
     for (joint_entity, joint, torque_actuator) in q_joints.iter() {
@@ -210,7 +187,8 @@ pub fn populate_joint_state_view(
             .and_then(|actuator| q_ports.get(actuator.torque_endpoint()).ok())
             .map(|port| port.value)
             .filter(|value| value.is_finite());
-        view.rows.push(JointStateRow {
+        rows.push(JointStateRow {
+            entity: joint_entity,
             name: row_name(
                 joint_entity,
                 Some(joint.body2),
@@ -218,7 +196,7 @@ pub fn populate_joint_state_view(
                 &q_callsign,
                 &q_catalog_id,
             ),
-            kind: JointRowKind::Revolute,
+            kind: "revolute",
             angle,
             omega,
             target: motor_on.then_some(f64::from(joint.motor.target_velocity)),
@@ -243,9 +221,10 @@ pub fn populate_joint_state_view(
             .ok()
             .map(|port| port.value)
             .filter(|value| value.is_finite());
-        view.rows.push(JointStateRow {
+        rows.push(JointStateRow {
+            entity: wheel_entity,
             name: row_name(wheel_entity, None, &q_name, &q_callsign, &q_catalog_id),
-            kind: JointRowKind::RaycastWheel,
+            kind: "raycast",
             angle: wheel.spin_angle,
             omega: wheel.spin_velocity,
             target: None,
@@ -257,114 +236,30 @@ pub fn populate_joint_state_view(
                 .filter(|value| value.is_finite()),
         });
     }
-}
 
-// ─────────────────────────────────────────────────────────────────────
-// Panel
-// ─────────────────────────────────────────────────────────────────────
-
-/// Joint State panel — live θ / ω / target / τ table for the selected vessel.
-pub struct JointStatePanel;
-
-impl Panel for JointStatePanel {
-    fn id(&self) -> PanelId {
-        JOINT_STATE_PANEL_ID
-    }
-    fn title(&self) -> String {
-        "Joint State".into()
-    }
-    fn default_slot(&self) -> PanelSlot {
-        // Wide table — reads like Console/Plots, so it docks at the bottom.
-        PanelSlot::Bottom
-    }
-    fn menu_group(&self) -> lunco_workbench_core::PanelMenuGroup {
-        lunco_workbench_core::PanelMenuGroup::Analysis
-    }
-    fn preferred_perspective(&self) -> Option<lunco_workbench_core::PerspectiveId> {
-        Some(lunco_workbench_core::PerspectiveId::new("analysis"))
-    }
-    fn transparent_background(&self) -> bool {
-        true
-    }
-
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        ctx.panel_content_frame().show(ui, |ui| {
-            egui::ScrollArea::both()
-                .auto_shrink([false, true])
-                .show(ui, |ui| joint_state_content(ui, ctx));
-        });
-    }
-}
-
-/// Fixed-width value cell so columns don't jitter as digits change.
-fn value_cell(ui: &mut egui::Ui, v: Option<f64>) {
-    match v {
-        Some(v) => {
-            ui.monospace(format!("{v:+9.3}"));
-        }
-        None => {
-            ui.weak("—");
-        }
-    }
-}
-
-fn joint_state_content(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-    let Some(view) = ctx.resource::<JointStateView>() else {
-        ui.weak("joint state view unavailable");
-        return;
-    };
-
-    use lunco_workbench_widgets::{UiIcon, empty_state};
-    let Some(_vessel) = view.vessel else {
-        empty_state(
-            ui,
-            UiIcon::Info,
-            "No vessel selected",
-            "Select a vessel in the viewport or Entity List to see its joints.",
-            &[],
-        );
-        return;
-    };
-
-    ui.horizontal(|ui| {
-        ui.strong(&view.vessel_name);
-        ui.weak(format!("· {} joint(s)", view.rows.len()));
-    });
-
-    if view.rows.is_empty() {
-        empty_state(
-            ui,
-            UiIcon::Info,
-            "No joints",
-            "This vessel has no jointed parts. Select one with wheels, arms or hinges.",
-            &[],
-        );
-        return;
-    }
-
-    egui::Grid::new("joint_state_grid")
-        .striped(true)
-        .min_col_width(56.0)
-        .show(ui, |ui| {
-            // Header — units spelled out once, per column.
-            ui.strong("joint");
-            ui.strong("type");
-            ui.strong("θ  rad");
-            ui.strong("ω  rad/s");
-            ui.strong("target  rad/s");
-            ui.strong("τ  N·m");
-            ui.strong("heading  rad");
-            ui.end_row();
-
-            for row in &view.rows {
-                ui.label(&row.name);
-                ui.weak(row.kind.label());
-                value_cell(ui, Some(row.angle));
-                value_cell(ui, Some(row.omega));
-                value_cell(ui, row.target);
-                value_cell(ui, row.torque);
-                value_cell(ui, row.heading);
-                ui.end_row();
-            }
-        });
+    let mut surface = exposures.writer(JOINT_STATE);
+    surface.property(
+        "state",
+        if rows.is_empty() {
+            "no_joints"
+        } else {
+            "joints"
+        },
+    );
+    surface.property(
+        "vessel",
+        row_name(root, None, &q_name, &q_callsign, &q_catalog_id),
+    );
+    surface.property(
+        "count",
+        match rows.len() {
+            1 => "1 joint".to_owned(),
+            count => format!("{count} joints"),
+        },
+    );
+    surface.property(
+        "joints",
+        ExposureValue::Array(rows.into_iter().map(JointStateRow::exposure).collect()),
+    );
+    surface.visible(true);
 }

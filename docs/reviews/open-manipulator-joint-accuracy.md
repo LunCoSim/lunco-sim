@@ -30,12 +30,16 @@ not compared like for like.
 - Avian solves bodies in maximal coordinates. `PhysicsArticulationRootAPI` is
   authored and has no effect on the physics solution
   ([USD domain](../architecture/21-domain-usd.md)).
-- The default is 8 solver substeps per 60 Hz fixed tick. Rhai can set 1 to 64
-  live with `set_physics_substeps`; a scene cannot author the count.
+- The default is 8 solver substeps per 60 Hz fixed tick. A scene authors 1 to 64
+  with `lunco:physics:substeps` on its `PhysicsScene`; Rhai can change the count
+  live with `set_physics_substeps`.
 - A USD drive lowers to Avian's force or acceleration motor model.
 - A revolute joint reads `physxJoint:armature` (kg m^2): a rotor geared to the
   hinge, solved in the Avian fork's free-axis velocity row; `joint_armature`
-  gates it. No arm Jacobian or mass-matrix query was found in the code.
+  gates it.
+- `QueryArticulation` gives scripts an arm's Jacobian, mass matrix and gravity
+  effort; the joint ports `gravity_torque` and `gravity_force` give Modelica the
+  gravity effort. `articulation_dynamics` gates both.
 - The shared Rhai limits are 1,000,000 operations and 10,000 array elements.
 - `StepSimulation` holds the simulation and admits an exact number of fixed
   cycles ([time and clock](../architecture/19-unified-time-and-clock.md)). The
@@ -158,8 +162,7 @@ Constant targets need no resampling.
    error under 1 %, placement under 1 mm. The baseline comparison confirms or
    revises them.
 5. **Articulations, only if the gate is missed.** See below.
-6. **Manipulator control.** Typed queries for the Jacobian, mass matrix and
-   gravity torque in Rust; damped least-squares inverse kinematics in Modelica
+6. **Manipulator control.** Damped least-squares inverse kinematics in Modelica
    (`LunCo.Manipulation`), with Rhai sequencing. Rumoca support for the needed
    matrix functions is not checked.
 7. **Lock-step external control.** Let an outside controller set targets, step,

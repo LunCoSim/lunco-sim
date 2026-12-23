@@ -680,9 +680,17 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         .world()
         .resource::<lunco_assets_core::TwinRoots>()
         .clone();
+    // One settings document per process, which the window writes to disk. The
+    // simulation owns the user's profile; the window holds a mirrored copy.
+    {
+        use lunco_settings::AppSettingsExt;
+        app.follow_settings_section::<lunco_settings::ProfileSettings>();
+    }
+    let settings = app.world().resource::<lunco_settings::Settings>().clone();
     let simulation = match lunco_luncosim_runtime::SimulationThread::spawn(
         startup_scene,
         twin_roots,
+        settings.shared(),
         end,
         move |app| {
             app.insert_resource(scene_loading_cli);
@@ -837,6 +845,11 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             >(app);
             // The simulation owns the Twins and documents the window lists.
             lunco_luncosim_runtime::mirror_workspace_to_presentation(app);
+            // The simulation reads the active Twin's globe limits; the window
+            // draws the globe within them.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_celestial_spatial::GlobeLodBudget,
+            >(app);
             // Only the simulation indexes an open Twin's JSON assets. Its
             // scope snapshots give the window's consumers (the runtime UI
             // manifest, input profiles) the Twin's files, and its closing
@@ -938,6 +951,29 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
                     world.resource_mut::<WindowLightUpdates>().0.push(command);
                 },
             );
+            // The window plays authored animation on playheads of its own, so
+            // the transport moves those as it moves the simulation's.
+            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+                lunco_time::ControlAnimation,
+                (
+                    Option<lunco_core::GlobalEntityId>,
+                    lunco_time::ControlAnimation,
+                ),
+            >(
+                app,
+                |command, world| {
+                    let target = match command.target {
+                        Some(target) => Some(*world.get::<lunco_core::GlobalEntityId>(target)?),
+                        None => None,
+                    };
+                    Some((target, command.clone()))
+                },
+                present_animation_control,
+            );
+            // The Environment panel shows the field the simulation generates.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_obstacle_field::ObstacleFieldSpec,
+            >(app);
             // The window loads a Twin's theme and scene catalog entries
             // through the mount's source authority; process-wide TwinRoots
             // resolve it there too.
@@ -981,6 +1017,10 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
                 lunco_usd_sim_shader::ports::MirroredShaderLive::of,
                 lunco_usd_sim_shader::ports::MirroredShaderLive::apply,
             );
+            // ...and the looks that live edits gave its entities.
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_usd_sim_shader::live_look::LiveLook,
+            >(app);
             // The window draws the labels and markers the simulation projected.
             // The window's camera policy seats the view on the authored
             // avatar the simulation's USD projection assigns the local role.
@@ -1004,8 +1044,8 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
                 lunco_usd_sim::MirroredWheelVisual::of,
                 lunco_usd_sim::MirroredWheelVisual::apply,
             );
-            // A raycast wheel has no body: the window mounts its visual as the
-            // simulation does and poses it from the snapshot's axle rows.
+            // A raycast wheel has no body: the window poses the wheel's parts
+            // as the simulation does, from the snapshot's axle rows.
             lunco_luncosim_runtime::mirror_component_to_presentation(
                 app,
                 lunco_usd_sim::MirroredRaycastWheelVisual::of,
@@ -1070,6 +1110,8 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
     // an error (such as an unresolvable startup scene) ends the window too.
     let window = lunco_assets_runtime::run_asset_app(&mut app);
     let simulation = simulation.join();
+    // Settings the simulation changed after the window's last frame.
+    settings.flush();
     if window.is_error() {
         window
     } else {
@@ -1128,6 +1170,33 @@ fn mirror_modelica_engine_to_presentation(app: &mut App) {
     lunco_luncosim_runtime::forward_event_to_presentation::<
         lunco_modelica_api::source_roots::ModelicaSourceRootsRejected,
     >(app);
+}
+
+/// Move the window's playhead as `ControlAnimation` moved the simulation's: the
+/// shared animation preview, or the clock of one object.
+#[cfg(not(target_family = "wasm"))]
+fn present_animation_control(
+    world: &mut World,
+    (target, command): (
+        Option<lunco_core::GlobalEntityId>,
+        lunco_time::ControlAnimation,
+    ),
+) {
+    let domain = match target {
+        Some(id) => world
+            .resource::<lunco_api::ApiEntityRegistry>()
+            .resolve(&id),
+        None => world
+            .get_resource::<lunco_time::AnimationPreview>()
+            .map(|preview| preview.domain),
+    };
+    // The simulation reports an unusable command; it changed nothing there.
+    if let Some(domain) = domain
+        && let Some(mut playback) = world.get_mut::<lunco_time::Playback>(domain)
+        && let Err(error) = lunco_time::apply_control_animation(&mut playback, &command)
+    {
+        debug!("[window] ControlAnimation: {error}");
+    }
 }
 
 /// Light updates the simulation received, in order. One that writes the
@@ -1209,7 +1278,9 @@ fn build_split_window_app(
         Update,
         (
             lunco_usd_sim::mount_presented_wheel_visuals,
-            lunco_usd_sim::pose_presented_raycast_wheels,
+            lunco_usd_sim::steer_presented_raycast_wheels,
+            lunco_usd_sim::wheel_parts::mark_wheel_parts,
+            lunco_usd_sim::wheel_parts::pose_wheel_parts,
         )
             .chain()
             .after(lunco_luncosim_runtime::ProjectedBodyPoses),
@@ -1329,6 +1400,7 @@ fn build_split_window_app(
     app.world_mut()
         .resource_mut::<lunco_api::ApiQueryRegistry>()
         .register(lunco_api::queries::EnginePerformanceProvider);
+    crate::interface_timings::install(&mut app);
     // This World holds every exposure surface: the ones the simulation
     // mirrors and the presentation facts it publishes.
     app.world_mut()
@@ -1558,21 +1630,10 @@ fn default_plugins_with_profile(
         .set(bevy::log::LogPlugin {
             // Quieten third-party noise (rumoca JIT + diffsol per-step).
             filter: lunco_luncosim_core::default_log_filter(),
-            // Bevy's default fmt layer always emits ANSI colour codes to stderr,
-            // even when stderr is redirected to a file or pipe — which peppers
-            // captured logs (agent/CI/`> log 2>&1`) with `\x1b[..m` escapes. Emit
-            // colour only for a real terminal, and honour `NO_COLOR` either way.
             fmt_layer: |_app| {
                 use bevy::log::tracing_subscriber::Layer;
-                use std::io::IsTerminal;
-                let ansi =
-                    std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
-                // Collapse repeated WARN/ERROR lines (§6.4): the filter suppresses
-                // and counts, `LogDedupPlugin` flushes the counts as summaries.
-                let fmt = bevy::log::tracing_subscriber::fmt::Layer::default()
-                    .with_ansi(ansi)
-                    .with_writer(std::io::stderr)
-                    .with_filter(lunco_luncosim_core::log_dedup::DedupFilter);
+                let fmt = lunco_luncosim_core::console::console_layer()
+                    .and_then(crate::interface_timings::TimingLayer::default());
                 // `LUNCO_SLOW_SPANS_MS=<ms>` reports every span busier than that, to find frame stalls.
                 match slow_spans::threshold() {
                     Some(limit) => Some(Box::new(fmt.and_then(slow_spans::SlowSpans { limit }))),

@@ -280,14 +280,25 @@ fn select_theme(
     assets: Option<Res<AssetServer>>,
     hooks: Res<lunco_hooks::HookRegistry>,
     twin_hooks: Option<Res<lunco_hooks::TwinHookRegistry>>,
+    default_interface: Res<lunco_workbench_core::DefaultInterface>,
     mut commands: Commands,
 ) {
+    let set_aside = default_interface.covers(
+        workspace
+            .as_ref()
+            .and_then(|w| w.active_twin)
+            .map(|id| id.raw()),
+    );
     // The Twin's policies decide; a window that presents another World's Twin
     // holds that World's registry. Without one, the application's own policy.
-    let hooks = twin_hooks.as_deref().map_or(&*hooks, |twin| &twin.0);
+    let hooks = twin_hooks
+        .as_deref()
+        .filter(|_| !set_aside)
+        .map_or(&*hooks, |twin| &twin.0);
     let twin = workspace
         .as_ref()
         .and_then(|w| w.active_twin)
+        .filter(|_| !set_aside)
         .and_then(|id| {
             let authority = selection.mounted.get(&id.raw())?;
             Some((id.raw(), authority.clone()))

@@ -55,7 +55,7 @@ the timeline as data.
 | Journaled/undoable apply | `ApplyUsdOp { doc_id, parent_gen, op }` → `wire_usd_journal_recorders` records lossless (fwd,inv) pair | shared undo (UI+CLI+agent) |
 | Attribute literal → typed value | `parse_attribute_value` (`usd-core/src/author.rs:186`) | UI only supplies a string |
 | Camera switch (single target) | explicit selection (`SetActiveCamera` for the director, `SetUserCamera`/`ObserveAvatar` for the operator) → `ActivateCamera` → `lunco_viewport_core::SceneViewport::active_camera`, reconciled each frame (`usd-bevy-camera/src/camera_switch.rs`) | one viewport authority |
-| Mounted follower cameras | `def Camera` under a body → `MountedCamera`, re-aimed each frame via `lunco:cameraLookAt` (`usd-bevy-camera/src/camera_mount.rs`) | |
+| Mounted follower cameras | `def Camera` under a body → `MountFollower`, re-aimed each frame via `lunco:cameraLookAt` (`usd-bevy-camera/src/camera_mount.rs`) | |
 | Event bus (jump-target source) | `TelemetryEvent { name, source, … }`; `SENSOR_ENTER`/`SENSOR_EXIT` carry sensor and body identity; `TriggerZone` adds named geofence pulses; `emit()`/`wait_for()` | |
 | Declarative timeline data | Typed step maps with exactly one operation word (`move_to`, `move_to_entity`, `possess`, `brake`, `cmd`, `emit`, `wait`, or `wait_event`), persisted in `<twin>/timelines/*.json`; `RunTimeline`/`Register`/`List`/`Get` (`lunco-scripting-rhai-runtime/src/commands.rs`) | |
 | 1-D transport widget (the seed) | `animation_transport_section` — play/pause/rewind + scrub slider + rate (`lunco-luncosim-edit-inspector-ui/src/inspector.rs`) | |

@@ -268,8 +268,12 @@ the stage that moves it.
    - Wheel supports. `lunco-luncosim-simulation` observes each wheel's static
      support per tick and appends a `WheelSupportTick` to the bounded
      `WheelSupportContacts` queue (`lunco-mobility`), only when a consumer
-     installed it. Vehicle trails drain that queue instead of reading ray
-     hits, contact pairs and body poses.
+     installed it. With a window on its own thread the presentation feed is
+     that consumer: it sends each update's ticks to the window's own queue
+     (`send_wheel_supports`). Vehicle trails record a tick from it when the
+     window presents that tick, instead of reading ray hits, contact pairs and
+     body poses. The editor scene test `vehicle_trail_contact` drives rovers
+     and checks the window's trails.
    - Render easing. `FixedLast` validates the completed easing endpoints and
      raises `physics-presentation-state-invalid` at the tick; presentation
      only eases validated endpoints and raises no fault.
@@ -384,6 +388,14 @@ the stage that moves it.
      binds each simulation id to its own entity with the same prim path or
      content provenance. It keeps the followed stage's ids, so a prim it
      rebuilds takes the same identity again.
+   - Mirrored rows. The simulation sends a row only when its own state
+     changes, and the presentation World can rebuild a prim without the
+     simulation changing anything. A mirror therefore holds the newest row
+     for as long as the simulation has it, and applies it each time an entity
+     takes an identity the row names (`presentation_world/held_rows.rs` for
+     rows that name several). The bound entity also gets its body, wheel and
+     frame state from the latest snapshot, which a paused simulation does not
+     send again. A new mirror follows the same rule.
    - State. `SimSnapshot::scene_generation` names the scene that owns the
      rows. A snapshot of another generation is ignored; each matching row
      becomes a `MirroredBody` with f64 pose and velocities.
@@ -446,7 +458,14 @@ the stage that moves it.
      move. A routed command crosses with its typed params and origin over an
      unbounded `crossbeam_channel`. The owning World admits it in `First`,
      which in the simulation World is a tick boundary, and validates and runs
-     it. A handler that needs the calling script's Twin, phase or identity reads
+     it. A command never overtakes the state it was sent against: the
+     simulation end marks its messages as admissible in
+     `CommandRouteSet::Publish`, after the feed published that update, and the
+     window drains the feed between `CommandRouteSet::Receive` and
+     `CommandRouteSet::Admit`. The window can still be projecting what the feed
+     brought. `SetSceneViewObject` therefore keeps its reply until the prims
+     it names are built, and refuses only once projection has settled. A
+     handler that needs the calling script's Twin, phase or identity reads
      it from that origin (`ActiveCommandId::origin`); the script bridge's
      `execution_context()` is set only on the thread that runs the script. The
      outcome returns under the caller's id, so `cmd()` callers and
@@ -617,6 +636,10 @@ the stage that moves it.
       markers retire a script's leases), `SceneSourceRepairReady` and
       `DatasetScopeReady` to their window consumers; a removed
       `ScriptedModel` retires its card through the mirrored component.
+      The window edits the user's `InputBindingsSettings` and reports them, so
+      the simulation's `input_binding(...)` and `input-binding-collision`
+      events follow a rebinding. Both Worlds share one settings document
+      (`Settings::shared`), which only the window writes to disk.
       The window also reports what only it knows: the port readouts and chart
       series its runtime UI asks for, the diagnostics of the runtime UI and of
       the camera rigs, the Twin
@@ -834,7 +857,13 @@ the stage that moves it.
       The window resolves the scene's materials with `UsdShaderPlugin`; the
       simulation's `ShaderPortsPlugin` drives live shader values, which reach
       the window as `MirroredShaderLive` and are written onto its resolved
-      looks. The application presentation (`lunco_luncosim_presentation`)
+      looks. The simulation also owns live appearance edits
+      (`SetObjectProperty`): it records the edited look as `LiveLook`, the
+      window puts the recorded look on its entity, and a look authored later
+      retires the record. The simulation holds the source of every shader its
+      looks name (`LookShaders`), because it checks a value against the
+      shader's declared parameters and has no material that keeps the source
+      loaded. The application presentation (`lunco_luncosim_presentation`)
       runs in the window with replicas of the simulation's
       `SceneTransitionCoordinator`, `RuntimeFaults` and `TerrainGenStatus`.
       `mirror_signals_to_presentation` carries the simulation's live scalar
@@ -874,26 +903,27 @@ the stage that moves it.
       The window samples USD `timeSamples` animation itself
       (`UsdAnimationPlugin`): visibility, appearance and the transforms of
       prims without a body. A mirrored body carries `UsdPoseExternal`, so the
-      sampler leaves its pose to the snapshot. A physical wheel body's pose
-      excludes its primitive geometry basis: the simulation mounts the
-      generated mesh on a basis child, and the window makes the same split
-      from the mirrored `MirroredWheelVisual`. The row can arrive before the
+      sampler leaves its pose to the snapshot. A wheel's or body's pose
+      excludes its primitive geometry basis: the projection of either World
+      mounts an axial primitive's mesh on a basis child (see
+      [21-domain-usd](21-domain-usd.md)). A wheel whose own mesh the
+      projection does not mount, such as a `Mesh` wheel, is mounted by the
+      simulation's wheel setup, and the window makes the same mount from the
+      mirrored `MirroredWheelVisual`. The row can arrive before the
       window projects the wheel prim, so the window keeps it as a component
-      and `mount_presented_wheel_visuals` splits the mesh once the prim is
-      projected, as the simulation's wheel setup waits for projection. The
-      simulation's setup took the basis out of the wheel's projected
-      rotation; a wheel that has no simulated pose yet (a held or paused
-      simulation publishes no snapshot) takes the same change when the window
-      mounts it. Projecting a prim writes its authored transform, so
+      and `mount_presented_wheel_visuals` mounts the mesh once the prim is
+      projected. Projecting a prim writes its authored transform, so
       `pose_projected_mirrored_bodies` poses a mirrored body again in the
       frame its prim is projected, before the mount (`ProjectedBodyPoses`);
       it runs every frame because a paused window runs no fixed step. The
       editor scene test `wheel_visual_orientation` checks the drawn wheels of
       the Crater Cup mules against their axles. A raycast wheel has no body:
-      the window mounts its visual from the mirrored
-      `MirroredRaycastWheelVisual` and `pose_presented_raycast_wheels` poses it
-      from the snapshot's `PhysicsWheelAxle` rows through the same
-      `wheel_axle::wheel_visual_pose` the simulation uses.
+      the window takes the wheel's geometry from the mirrored
+      `MirroredRaycastWheelVisual`, `steer_presented_raycast_wheels` turns the
+      wheel mount, and `pose_wheel_parts`, the same system the simulation runs,
+      poses the wheel's children from the snapshot's `PhysicsWheelAxle` rows.
+      The editor scene test `wheel_parts` checks the window's treads, hub
+      covers and struts.
 
       Both Worlds share one Twin mount registry: the window's `TwinRoots`
       passes through `SimulationThread::spawn` into the simulation's asset
@@ -906,7 +936,8 @@ the stage that moves it.
       interaction step's restore and record. Scene clicks resolve through the
       `PossessionRole` that the avatar owner derives in the simulation from
       `InputPorts`, `ControlBinding`, `MobilityRoot` and `Embodiment`; the
-      window mirrors it with `ControlBinding`. Possession commits in the
+      window mirrors it with `ControlBinding`. The Command Deck offers
+      control from the same role. Possession commits in the
       simulation, and its local `BindCameraTarget` and `ClearCameraBinding`
       cross by subject `GlobalEntityId`, so the window binds its own avatar
       camera and `ControlLink` to the same subject. The window

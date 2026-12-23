@@ -1,10 +1,11 @@
 // Gate for LunCo.Sensors.SoilProbe.ProbeFeed: one boundary, two frame sources,
-// one SerialFeed. LiveProbe takes raw bridge frames through port writes and
-// calibrates them with its authored dry/wet counts; SimProbe and SimTwin run the
+// one SerialFeed. LiveProbe takes the text lines of a board, as `serial.lines`
+// events carry them, through the `serial_feed` tool and calibrates them with its
+// authored dry/wet counts; SimProbe and SimTwin run the
 // simulated soil, sensor, A0 signal and sketch layers into the same feed.
 
 const EPOCH = 1786442400.0; // 2026-08-11T10:00:00Z, authored on the simulated probes
-const LIVE_TIMEOUT = 4.0;   // longest wait for one bridge read or a stale verdict
+const LIVE_TIMEOUT = 4.0;   // longest wait for one read of the line or a stale verdict
 
 fn simulation_dependencies(me, ctx) {
     let probes = [find_path("/World/LiveProbe"), find_path("/World/SimProbe"), find_path("/World/SimTwin")];
@@ -28,11 +29,48 @@ fn same(a, b) {
         && a.time == b.time && a.raw == b.raw && a.mode == b.mode
 }
 
-// One bridge frame: the payload, the running line count, whether it parsed,
-// and the receipt UTC. The bridge sends nothing else.
-fn frame(counts, line, readable, at) {
-    [["frame_counts", counts], ["line_frames", line], ["frame_readable", readable],
-     ["frame_time_s", at], ["feed_mode", 2.0]]
+// What the Twin declares for a board on one serial port.
+fn source(target) {
+    #{ prefix: "/dev/ttyACM0", baud: 115200, target: target, mode: 2 }
+}
+
+// The data of a `serial.lines` event: `connection` has printed `count` lines, of
+// which `text`, received at `at`, is the last. Without text it only opened.
+fn printed(connection, count, text, at) {
+    let lines = if text == () { [] } else { [#{ number: count, time_s: at, text: text, error: "" }] };
+    #{ prefix: "/dev/ttyACM0", time_s: at, ports: [
+        #{ port: "/dev/ttyACM0", error: "", connection: connection, count: count, lines: lines }] }
+}
+
+fn deliver(target, data) {
+    serial_feed::apply(source(target), data).ok
+}
+
+// Events that must write nothing, each with a visible reason or none needed.
+fn check_refusals() {
+    let two = printed(9, 1, "570", EPOCH);
+    two.ports += two.ports[0];
+    let busy = printed(9, 1, "570", EPOCH);
+    busy.ports[0].error = "/dev/ttyACM0 is in use by another program or LunCoSim";
+    let other = printed(9, 1, "570", EPOCH);
+    other.prefix = "/dev/ttyACM1";
+    let ambiguous = serial_feed::apply(source("/World/LiveProbe"), two);
+    let refused = serial_feed::apply(source("/World/LiveProbe"), busy);
+    let missing = serial_feed::apply(source("/World/NoProbe"), printed(9, 1, "570", EPOCH));
+    let ignored = serial_feed::apply(source("/World/LiveProbe"), other);
+    let absent = serial_feed::apply(source("/World/LiveProbe"), #{ prefix: "/dev/ttyACM0", time_s: EPOCH, ports: [] });
+    [
+        t_true(!ambiguous.ok && ambiguous.error.contains("matches 2 serial ports"),
+               "a source that matches two ports is refused: " + ambiguous.error),
+        t_true(!refused.ok && refused.error.contains("in use"), "a port error is passed on: " + refused.error),
+        t_true(!missing.ok && missing.error.contains("/World/NoProbe"),
+               "a boundary that is not in the scene is refused: " + missing.error),
+        t_true(ignored.ok && absent.ok, "another source's lines and an absent device are no error"),
+        t_true(serial_feed::number("570") == 570.0 && serial_feed::number("-1.5") == -1.5
+               && serial_feed::number("5x0") == () && serial_feed::number("") == ()
+               && serial_feed::number("nan") == () && serial_feed::number("inf") == (),
+               "only a finite number is a reading"),
+    ]
 }
 
 fn on_start(me, ctx) {
@@ -46,12 +84,8 @@ fn on_start(me, ctx) {
     this.live_done = false;
     this.sim_done = false;
     this.done = false;
-    this.checks = [];
-    // The same frame goes to both boundaries; only the live one may read it.
-    // 570 counts with the live prim's authored 820/320 calibration is wetness 0.5.
-    let first = frame(570.0, 1.0, 1.0, EPOCH + 30.0);
-    this.live_written = write(this.live, first);
-    this.sim_written = write(this.sim, first);
+    this.checks = check_refusals();
+    this.live_opened = deliver("/World/LiveProbe", printed(1, 0, (), EPOCH));
 }
 
 fn live_wait(t, what) {
@@ -61,24 +95,32 @@ fn live_wait(t, what) {
     }
 }
 
-fn live_next(t, writes) {
+fn live_next(t, data) {
     this.live_step += 1;
     this.live_since = t;
-    if writes.len() > 0 && !write(this.live, writes) {
-        this.checks += [t_true(false, `live frame write ${this.live_step} was rejected`)];
+    if data != () && !deliver("/World/LiveProbe", data) {
+        this.checks += [t_true(false, `live line ${this.live_step} was rejected`)];
         this.live_done = true;
     }
 }
 
-// Live frames advance on the bridge's reads, not on fixed times, so the
+// Live frames advance on the feed's reads, not on fixed times, so the
 // verdict does not depend on where a tick falls between two reads.
 fn tick_live(t) {
     let live = read(this.live);
     switch this.live_step {
         0 => {
+            // The feed takes the new line at its next read, before its first frame.
+            if t < 0.5 { return; }
+            // The same frame goes to both boundaries; only the live one may read it.
+            // 570 counts with the live prim's authored 820/320 calibration is wetness 0.5.
+            this.sim_written = deliver("/World/SimProbe", printed(1, 1, "570", EPOCH + 30.0));
+            this.live_next(t, printed(1, 1, "570", EPOCH + 30.0));
+        }
+        1 => {
             if live.seen < 1.0 { return this.live_wait(t, "read the first frame"); }
             this.checks += [
-                t_true(this.live_written && this.sim_written, "bridge frame writes were accepted"),
+                t_true(this.live_opened && this.sim_written, "lines are accepted by both boundaries"),
                 t_true(live.raw == 570.0 && live.mode == 2.0 && live.valid == 1.0 && live.sequence == 1.0,
                        `live frame publishes one valid sample (seq ${live.sequence}, valid ${live.valid})`),
                 t_true(abs(live.wetness - 0.5) < 1.0e-12,
@@ -86,9 +128,9 @@ fn tick_live(t) {
                 t_true(live.time == EPOCH + 30.0, "sample time is the frame's receipt UTC"),
             ];
             this.live_first = live;
-            this.live_next(t, frame(0.0, 2.0, 0.0, EPOCH + 31.0));
+            this.live_next(t, printed(1, 2, "5x0", EPOCH + 31.0));
         }
-        1 => {
+        2 => {
             if live.seen < 2.0 { return this.live_wait(t, "read the unreadable frame"); }
             this.checks += [
                 t_true(live.valid == 0.0 && live.sequence == 2.0,
@@ -96,27 +138,27 @@ fn tick_live(t) {
                 t_true(live.wetness == 0.5 && live.time == EPOCH + 30.0,
                        "an unreadable live frame publishes no wetness or time"),
             ];
-            this.live_next(t, frame(320.0, 3.0, 1.0, EPOCH + 29.0));
+            this.live_next(t, printed(1, 3, "320", EPOCH + 29.0));
         }
-        2 => {
+        3 => {
             if live.seen < 3.0 { return this.live_wait(t, "read the out-of-order frame"); }
             this.checks += [
                 t_true(live.valid == 0.0 && live.sequence == 3.0 && live.wetness == 0.5,
                        "a frame received before the last sample is rejected"),
             ];
             this.live_quiet_seq = live.sequence;
-            this.live_next(t, []);
+            this.live_next(t, ());
         }
-        3 => {
+        4 => {
             if live.sequence == this.live_quiet_seq { return this.live_wait(t, "report a silent line"); }
             this.checks += [
                 t_true(live.valid == 0.0 && live.sequence == this.live_quiet_seq + 1.0,
                        "a silent live line advances the sequence once, invalid"),
             ];
             this.live_watering_written = write(this.live, [["watering_seq", 1.0]]);
-            this.live_next(t, frame(320.0, 4.0, 1.0, EPOCH + 40.0));
+            this.live_next(t, printed(1, 4, "320", EPOCH + 40.0));
         }
-        4 => {
+        5 => {
             if live.seen < 4.0 { return this.live_wait(t, "resume after silence"); }
             this.checks += [
                 t_true(live.valid == 1.0 && live.sequence == this.live_quiet_seq + 2.0
@@ -128,9 +170,10 @@ fn tick_live(t) {
             // Flip to the simulated probe. Its line counts from the board's start and its
             // clock from epoch 0, both behind the live line.
             this.live_flip_seq = live.sequence;
-            this.live_next(t, [["simulated", 1.0]]);
+            this.checks += [t_true(write(this.live, [["simulated", 1.0]]), "the source switch is accepted")];
+            this.live_next(t, ());
         }
-        5 => {
+        6 => {
             if live.mode != 1.0 || live.sequence == this.live_flip_seq {
                 return this.live_wait(t, "publish the simulated line after the flip");
             }
@@ -141,20 +184,21 @@ fn tick_live(t) {
                 t_true(abs(live.wetness - (live.raw - 820.0) / (320.0 - 820.0)) < 1.0e-9,
                        "the flipped line keeps the prim's authored calibration"),
             ];
-            // Flip back as a new bridge connection: a new line identity, counting from zero.
-            this.live_next(t, [["simulated", 0.0], ["line_id", 7.0], ["line_frames", 0.0]]);
-        }
-        6 => {
-            if live.seen != 0.0 { return this.live_wait(t, "open the new bridge line"); }
-            // A replayed trace on the new connection may carry times older than any earlier line.
-            this.live_next(t, frame(570.0, 1.0, 1.0, EPOCH + 10.0));
+            // Flip back while the board is opened again: a new connection, counting from zero.
+            this.checks += [t_true(write(this.live, [["simulated", 0.0]]), "the source switches back")];
+            this.live_next(t, printed(7, 0, (), EPOCH));
         }
         7 => {
+            if live.seen != 0.0 { return this.live_wait(t, "open the new connection"); }
+            // A replayed trace on the new connection may carry times older than any earlier line.
+            this.live_next(t, printed(7, 1, "570", EPOCH + 10.0));
+        }
+        8 => {
             if live.seen < 1.0 { return this.live_wait(t, "read the first frame of the new line"); }
             this.checks += [
                 t_true(live.valid == 1.0 && live.mode == 2.0 && live.time == EPOCH + 10.0
                        && abs(live.wetness - 0.5) < 1.0e-12,
-                       "a new bridge connection replays older timestamps as a valid line"),
+                       "a new connection replays older timestamps as a valid line"),
             ];
             this.live_done = true;
         }
@@ -168,7 +212,7 @@ fn tick_sim(t) {
         this.base = sim;
         this.checks += [
             t_true(sim.raw != 570.0 && sim.mode == 1.0,
-                   "simulated source ignores bridge frames and reports synthetic mode"),
+                   "simulated source ignores the board's frames and reports synthetic mode"),
             t_true(sim.raw >= 670.0 && sim.raw <= 700.0,
                    `sketch frame holds the dry-baseline ADC count (raw ${sim.raw})`),
             t_true(abs(sim.wetness - (sim.raw - 800.0) / (300.0 - 800.0)) < 1.0e-9,

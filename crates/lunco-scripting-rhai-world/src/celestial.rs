@@ -9,8 +9,9 @@
 //! once and convert every point without touching the world again, so a
 //! polygon or a raster grid costs one world access.
 use bevy::math::DVec3;
+use lunco_celestial::SiteFrame;
 use lunco_celestial::{BodyDescriptor, Geodetic};
-use lunco_scripting_bridge_spatial::{self as spatial_bridge, SiteFrame};
+use lunco_scripting_bridge_spatial as spatial_bridge;
 use rhai::{Array, Dynamic, Engine, EvalAltResult, Map};
 
 fn fail(message: String) -> Box<EvalAltResult> {

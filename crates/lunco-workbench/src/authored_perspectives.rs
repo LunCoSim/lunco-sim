@@ -37,6 +37,7 @@ struct Revision {
     policy: u64,
     twin_policy: Option<u64>,
     twin: Option<u64>,
+    default_interface: bool,
     document: Option<u64>,
     scene: Option<u64>,
     scene_mounted: bool,
@@ -102,7 +103,7 @@ pub(crate) fn install(app: &mut App) {
         .add_systems(
             Update,
             compose
-                .after(crate::drain_registered_panels)
+                .after(crate::authored_panels::reconcile)
                 .before(crate::drain_pending_layout_requests),
         )
         .add_observer(retire_twin);
@@ -230,6 +231,9 @@ fn compose(
     mut admission: ResMut<PerspectiveAdmission>,
     hooks: Res<lunco_hooks::HookRegistry>,
     twin_hooks: Option<Res<lunco_hooks::TwinHookRegistry>>,
+    authored: Option<Res<lunco_workbench_core::AuthoredPanels>>,
+    hosts: Res<crate::authored_panels::AuthoredPanelHosts>,
+    default_interface: Res<lunco_workbench_core::DefaultInterface>,
 ) {
     let revision = Revision {
         capabilities: layout.capability_revision,
@@ -239,6 +243,12 @@ fn compose(
             .as_ref()
             .and_then(|w| w.active_twin)
             .map(|id| id.raw()),
+        default_interface: default_interface.covers(
+            workspace
+                .as_ref()
+                .and_then(|w| w.active_twin)
+                .map(|id| id.raw()),
+        ),
         document: workspace
             .as_ref()
             .and_then(|w| w.active_document)
@@ -254,12 +264,23 @@ fn compose(
             preparing: true,
         };
     }
+    // Policies place panels by id, and session restoration drops tabs whose panel
+    // is missing, so both wait for the panels this Twin declares as data.
+    if authored.is_some() && !hosts.ready_for(revision.twin) {
+        *admission = PerspectiveAdmission {
+            twin_id: revision.twin,
+            preparing: true,
+        };
+        state.observed = None;
+        return;
+    }
     // Retain the single worker until its synchronous hook evaluation finishes.
     // Dropping a task cannot interrupt an invocation already running on a pool.
     if state.observed.as_ref() != Some(&revision) && state.job.is_none() {
         let defaults = hooks.get(DEFAULTS);
         let twin = revision
             .twin
+            .filter(|_| !revision.default_interface)
             .and(twin_hooks.as_ref())
             .and_then(|twin| twin.0.get(TWIN));
         let input = facts(&layout, &revision);
@@ -304,7 +325,8 @@ fn compose(
     admission.preparing = false;
     // A product Twin may keep only the scene view of the application's tasks in the title bar.
     // They stay registered, so View → Perspectives and commands still reach them.
-    let hide_app_tabs = twin_flag(workspace.as_deref(), "ui.hide_app_tabs") == Some(true);
+    let hide_app_tabs = !revision.default_interface
+        && twin_flag(workspace.as_deref(), "ui.hide_app_tabs") == Some(true);
     let result = result.and_then(|(application, twin)| {
         let mut application = parse(&application, &layout, false)?;
         if hide_app_tabs {
@@ -497,8 +519,10 @@ fn floating_panels(
                     .find(|id| id.as_str() == name)
                     .copied()
                     .ok_or_else(|| format!("Unavailable floating panel `{name}`"))?;
-                if layout.panels[&id].scene_target().is_some() {
-                    return Err("Scene panels must remain in their scene host".into());
+                if !layout.panels[&id].can_float() {
+                    return Err(format!(
+                        "Panel `{name}` cannot float; scene and HTML panels stay docked"
+                    ));
                 }
                 TabId::Singleton(id)
             } else {
@@ -730,6 +754,9 @@ impl lunco_api::ApiQueryProvider for InspectWorkbench {
                 .get_resource::<lunco_hooks::TwinHookRegistry>()
                 .map(|twin| twin.0.generation()),
             twin: workspace.and_then(|w| w.active_twin).map(|id| id.raw()),
+            default_interface: world
+                .resource::<lunco_workbench_core::DefaultInterface>()
+                .covers(workspace.and_then(|w| w.active_twin).map(|id| id.raw())),
             document: workspace.and_then(|w| w.active_document).map(|id| id.raw()),
             scene: world
                 .get_resource::<lunco_core::SceneTransitionCoordinator>()

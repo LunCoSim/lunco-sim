@@ -74,6 +74,9 @@ library files unchanged. Confirm that all users of that scene want the finish.
 Separate visual subtrees (`Hub`, `Tread`) and visual material inputs from
 physics materials and geometry used for collision. `Chassis`, `PanelFrame`
 and `PanelSurface` are colliders. Compare these facts before and after the edit.
+A child of a wheel prim rolls and travels with the hub on raycast and physical
+wheels. Apply `LunCoSuspensionVisualAPI` with a role to a strut part that must
+not roll. The `wheel_parts` editor scene test covers both.
 
 - Preserve transforms and `xformOpOrder`, mass and inertia, collision shapes,
   enablement and the physical wheels' `physics:filteredPairs` to the chassis.

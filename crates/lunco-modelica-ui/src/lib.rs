@@ -34,7 +34,7 @@ impl Plugin for ModelicaPlugin {
             app.add_plugins(lunco_viz::LuncoVizPlugin);
         }
         app.add_plugins(ui::ModelicaUiPlugin);
-        app.add_plugins(lunco_doc_bevy::ViewSyncPlugin);
+        app.add_plugins(lunco_ui::ViewSyncPlugin);
 
         app.init_resource::<lunco_twin::DocumentKindRegistry>();
         app.world_mut()

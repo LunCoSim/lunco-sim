@@ -21,3 +21,5 @@ pub mod process;
 mod raster;
 #[cfg(all(not(target_arch = "wasm32"), feature = "shader-processing"))]
 mod shader;
+#[cfg(not(target_arch = "wasm32"))]
+mod timeseries;

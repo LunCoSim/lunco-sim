@@ -2100,6 +2100,12 @@ systems. For attribution that matches the product, capture with
 `RUST_LOG="info,bevy_ecs::system::function_system=warn,bevy_ecs::schedule::executor=warn"`
 so schedule and application zones remain; take FPS from a build without `tracy`.
 
+For the cost of the interface, send `ResetInterfaceTimings`, let the window run, and
+query `InterfaceTimings`: window frame work, egui passes, each panel, and the slowest
+passes with their parts. `scenes/tests/interface_cost/runner.usda` is its regression
+gate; run it alone. HTML panels appear only in `frame`, so compare it with the panel
+shown and with a blank panel in the same slot.
+
 For frame distributions, query `EnginePerformance` after a quiet measurement
 window. It reads the core health owner's chronological raw frame history, including
 while simulation is paused; `frame_sample_count` identifies the last observation

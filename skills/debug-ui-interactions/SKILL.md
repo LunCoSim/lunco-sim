@@ -24,13 +24,15 @@ part of the failure.
 For a Twin-specific keymap, declare `input_bindings = "<file>.json"` in the
 `twin.toml` [documents] table; the file has `kind: "lunco.input-bindings.v1"`
 and semantic bindings/chords or `command_bindings`. Settings → Keybindings edits
-the global map through typed setters. A Twin chord displaces conflicting global
+the global map through typed setters, and its controls are pressed and typed in
+with the runtime UI test commands on surface `input_keybindings`. A Twin chord displaces conflicting global
 chords only in the effective map; inspect `InspectInputBindings` and Recent Events
 for the winning and displaced identities. Command shortcuts use reflected command
 dispatch, including terminal rejection reporting.
 Normal Twin loading discovers it. `InputBindingsSettings` retains user
 preferences; all input consumers and `input_binding(...)` read the composed
-`ActiveInputBindings`. Omitted entries inherit; explicit empty lists unbind.
+`ActiveInputBindings`. The window owns rebinding; the simulation's scripts see it
+a few updates after the command succeeds, so wait for the new label. Omitted entries inherit; explicit empty lists unbind.
 Verify a fresh direct `OpenTwin` without launcher configuration, actual actuator
 response and release, then replacement/restoration of user bindings. Scene
 profiles must never be copied into the global settings file.

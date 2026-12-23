@@ -171,7 +171,8 @@ lines scroll horizontally, matching VS Code's default).
 | Code Editor | `modelica_preview` | Center tab | Source code editing, compile & run |
 | Diagram | `modelica_diagram_preview` | Center tab | Component block diagram (`lunco-canvas`) |
 | Telemetry | `modelica_inspector` | Right dock | Parameters, inputs, variable toggles |
-| Graphs | `modelica_console` | Bottom dock | Time-series plots |
+| Console | `modelica_console` | Bottom dock | Messages of compiling, saving and opening models (HTML) |
+| Diagnostics | `modelica_diagnostics` | Bottom dock | Findings of the active model; a press opens the source line (HTML) |
 
 Users can drag, split, tab, and float panels freely. Layout persists via `lunco-workbench` persistence.
 

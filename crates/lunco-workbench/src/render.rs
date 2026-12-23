@@ -105,6 +105,7 @@ pub(crate) fn render_workbench(
         return;
     }
 
+    let _span = bevy::log::info_span!("workbench_shell_render").entered();
     // Panel and menu callbacks need mutable access to both their owner state
     // and the rest of the world. The private dock state is the only resource
     // scoped out for that split; the menu registry stays installed in the
@@ -514,6 +515,9 @@ impl<'a> TabViewer for PanelTabViewer<'a> {
                     return true;
                 };
                 let is_main_scene = panel.scene_target() == Some(PanelRenderTarget::MainViewport);
+                if panel.shows_retained_body(self.world) {
+                    return false;
+                }
                 !panel_body_is_transparent(
                     self.world,
                     panel.transparent_background(),
@@ -651,6 +655,18 @@ impl<'a> TabViewer for PanelTabViewer<'a> {
                 s.outline_color = invisible;
                 s.text_color = invisible;
             }
+            return Some(style);
+        }
+        // A retained body paints the whole tab, so the dock leaves no margin
+        // around it that nobody would paint.
+        if let TabId::Singleton(id) = *tab
+            && self
+                .panels
+                .get(&id)
+                .is_some_and(|panel| panel.shows_retained_body(self.world))
+        {
+            let mut style = global_style.clone();
+            style.tab_body.inner_margin = egui::Margin::ZERO;
             return Some(style);
         }
         None
@@ -1559,25 +1575,8 @@ pub(crate) fn render_status_bar_inner(
     let runtime_fault = world
         .get_resource::<lunco_core::RuntimeFaults>()
         .and_then(|faults| faults.first.clone());
-    let current_fault_key = runtime_fault.as_ref().map(|fault| {
-        (
-            fault.kind.to_owned(),
-            fault.subject.clone(),
-            fault.detail.clone(),
-        )
-    });
-    let fault_key_id = ui.make_persistent_id("lunco_workbench_terminal_fault");
-    let should_auto_open_fault = ui.ctx().data_mut(|data| {
-        let previous_fault_key = data
-            .get_temp::<Option<RuntimeFaultKey>>(fault_key_id)
-            .unwrap_or_default();
-        let should_open =
-            should_auto_open_status_popup(previous_fault_key.as_ref(), current_fault_key.as_ref());
-        data.insert_temp(fault_key_id, current_fault_key);
-        should_open
-    });
     let popup_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
-    let history_surface_open = popup_open || should_auto_open_fault;
+    let history_surface_open = popup_open;
     let scene_transition_active = world
         .get_resource::<lunco_core::SceneTransitionCoordinator>()
         .is_some_and(|coordinator| coordinator.active().is_some() || coordinator.has_admitted());
@@ -1714,7 +1713,6 @@ pub(crate) fn render_status_bar_inner(
     let recent_events_width = status_popup_width(ui.ctx().content_rect().width());
     let mut status_action = None;
     let mut expand_status_history = false;
-    let mut ignore_popup_outside_click = false;
 
     ui.horizontal(|ui| {
         let bar_width = ui.available_width();
@@ -1928,13 +1926,6 @@ pub(crate) fn render_status_bar_inner(
             }
         }
 
-        // A newly reported runtime fault always opens the history after click
-        // handling, so a click in the same frame cannot close the fault notice.
-        if should_auto_open_fault {
-            ignore_popup_outside_click = true;
-            egui::Popup::open_id(ui.ctx(), popup_id);
-        }
-
         if !history_loaded && egui::Popup::is_id_open(ui.ctx(), popup_id) {
             history = status_history_snapshot(world.resource::<StatusBus>());
             for (_, event) in &mut history {
@@ -2012,6 +2003,7 @@ pub(crate) fn render_status_bar_inner(
                                 width: sparkline_width,
                                 height: 18.0,
                                 reference_y: Some(16.67),
+                                reference_color: None,
                                 line_color: None,
                             },
                         );
@@ -2027,11 +2019,7 @@ pub(crate) fn render_status_bar_inner(
             .gap(5.0)
             .layout(egui::Layout::top_down_justified(egui::Align::LEFT))
             .open_memory(None)
-            .close_behavior(if ignore_popup_outside_click {
-                egui::PopupCloseBehavior::IgnoreClicks
-            } else {
-                egui::PopupCloseBehavior::CloseOnClickOutside
-            })
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .frame(
                 egui::Frame::new()
                     .fill(theme.tokens.overlay_backdrop)
@@ -2348,15 +2336,6 @@ const SETTINGS_SUBMENU_MAX_WIDTH: f32 = 640.0;
 pub fn menu_popup_max_width(content_width: f32, requested_max_width: f32) -> f32 {
     let available = (content_width - STATUS_POPUP_VIEWPORT_MARGIN).max(1.0);
     available.min(requested_max_width.max(1.0))
-}
-
-type RuntimeFaultKey = (String, String, String);
-
-fn should_auto_open_status_popup(
-    previous: Option<&RuntimeFaultKey>,
-    current: Option<&RuntimeFaultKey>,
-) -> bool {
-    current.is_some() && current != previous
 }
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]

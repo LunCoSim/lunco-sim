@@ -1,0 +1,20 @@
+@import "form_controls.css";
+
+#keybindings-columns { display: flex; flex-grow: 1; min-height: 0px; column-gap: var(--space-panel); }
+#keybindings-editor { flex-grow: 0; flex-basis: auto; width: 34rem; flex-shrink: 0; }
+#keybindings-editor .form-label { width: 7rem; }
+#keybindings-id, #keybindings-command, #keybindings-keys { width: 13rem; }
+#keybindings-problem { display: var(--ui-problem-display); }
+#keybindings-intents-empty { display: var(--ui-intents-empty-display); }
+#keybindings-commands-empty { display: var(--ui-commands-empty-display); }
+#keybindings-twin-heading { display: var(--ui-twin-display); }
+#keybindings-command-conflict { display: var(--ui-command-conflict-display); }
+
+.keybinding-keys { width: 11rem; flex-shrink: 0; font-size: var(--font-body); color: var(--text-color); }
+.keybinding-override { display: var(--ui-override-display); color: var(--caution-color); font-size: var(--font-caption); }
+.keybinding-restore { display: var(--ui-restore-display); }
+.keybinding-conflict { display: var(--ui-conflict-display); }
+.keybinding-editor { padding: var(--space-item); border-radius: var(--radius-button); background-color: var(--panel-inner); }
+.form-input.keybinding-parameter-name { width: 9rem; }
+.form-input.keybinding-parameter-value { width: 9rem; }
+#keybindings-command-picker { max-width: 13rem; }

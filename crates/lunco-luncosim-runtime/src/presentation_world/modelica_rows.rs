@@ -58,14 +58,14 @@ impl ModelicaRowFacts {
             }
     }
 
-    fn write(self, model: &mut ModelicaModel) {
-        model.model_name = self.model_name;
+    fn write(&self, model: &mut ModelicaModel) {
+        model.model_name.clone_from(&self.model_name);
         model.document = self.document;
         model.session_id = self.session_id;
         model.is_compiled = self.is_compiled;
         model.paused = self.paused;
-        model.parameters = self.parameters;
-        model.variable_metadata = self.variable_metadata;
+        model.parameters.clone_from(&self.parameters);
+        model.variable_metadata.clone_from(&self.variable_metadata);
     }
 }
 
@@ -81,20 +81,20 @@ struct ModelicaRow {
     values: Vec<f64>,
 }
 
-impl ModelicaRow {
-    /// Fold a later row of the same participant into this one.
-    fn merge(&mut self, later: ModelicaRow) {
-        self.standalone = later.standalone;
-        if later.facts.is_some() {
-            self.facts = later.facts;
-        }
-        if later.names.is_some() {
-            self.names = later.names;
-        }
-        self.current_time = later.current_time;
-        self.inputs = later.inputs;
-        self.values = later.values;
-    }
+/// A participant as the simulation last described it.
+struct HeldParticipant {
+    facts: ModelicaRowFacts,
+    names: Vec<String>,
+    current_time: f64,
+    inputs: HashMap<String, f64>,
+    values: Vec<f64>,
+}
+
+/// Which parts of a [`HeldParticipant`] its latest row changed.
+#[derive(Clone, Copy)]
+struct ChangedParts {
+    facts: bool,
+    names: bool,
 }
 
 /// What the simulation last sent for one participant.
@@ -177,9 +177,10 @@ fn send_modelica_rows(
     ))));
 }
 
-/// Rows of participants whose presentation entity is not bound yet.
+/// Every participant the simulation has. Its presentation entity can bind
+/// later than its rows arrive, and the window can build that entity again.
 #[derive(Resource, Default)]
-struct PendingModelicaRows(HashMap<GlobalEntityId, ModelicaRow>);
+struct HeldParticipants(HashMap<GlobalEntityId, HeldParticipant>);
 
 /// A presentation entity the window created for a participant without a
 /// prim; it is removed with the participant.
@@ -187,8 +188,8 @@ struct PendingModelicaRows(HashMap<GlobalEntityId, ModelicaRow>);
 struct StandaloneModelicaReplica;
 
 fn apply_modelica_rows(world: &mut World, rows: Vec<(GlobalEntityId, Option<ModelicaRow>)>) {
-    if !world.contains_resource::<PendingModelicaRows>() {
-        world.init_resource::<PendingModelicaRows>();
+    if !world.contains_resource::<HeldParticipants>() {
+        world.init_resource::<HeldParticipants>();
         world.add_observer(apply_modelica_rows_on_bind);
     }
     for (id, row) in rows {
@@ -197,7 +198,7 @@ fn apply_modelica_rows(world: &mut World, rows: Vec<(GlobalEntityId, Option<Mode
             .resolve(&id)
             .filter(|entity| world.get_entity(*entity).is_ok());
         let Some(row) = row else {
-            world.resource_mut::<PendingModelicaRows>().0.remove(&id);
+            world.resource_mut::<HeldParticipants>().0.remove(&id);
             let Some(entity) = entity else {
                 continue;
             };
@@ -210,81 +211,128 @@ fn apply_modelica_rows(world: &mut World, rows: Vec<(GlobalEntityId, Option<Mode
             }
             continue;
         };
-        match entity {
-            Some(entity) => apply_modelica_row(world, entity, row),
-            None if row.standalone => {
-                let entity = world.spawn((id, StandaloneModelicaReplica)).id();
-                apply_modelica_row(world, entity, row);
+        let standalone = row.standalone;
+        let changed = ChangedParts {
+            facts: row.facts.is_some(),
+            names: row.names.is_some(),
+        };
+        if let Err(error) = hold_participant(world, id, row) {
+            error!("[presentation] Modelica participant {id:?}: {error}");
+            continue;
+        }
+        let entity = match entity {
+            Some(entity) => entity,
+            None if standalone => world.spawn((id, StandaloneModelicaReplica)).id(),
+            None => continue,
+        };
+        present_participant(world, entity, id, changed);
+    }
+}
+
+/// Fold a row into what the window holds for its participant.
+fn hold_participant(
+    world: &mut World,
+    id: GlobalEntityId,
+    row: ModelicaRow,
+) -> Result<(), &'static str> {
+    let mut participants = world.resource_mut::<HeldParticipants>();
+    if let Some(held) = participants.0.get_mut(&id) {
+        if let Some(facts) = row.facts {
+            held.facts = facts;
+        }
+        if let Some(names) = row.names {
+            held.names = names;
+        }
+        held.current_time = row.current_time;
+        held.inputs = row.inputs;
+        held.values = row.values;
+        return Ok(());
+    }
+    let (Some(facts), Some(names)) = (row.facts, row.names) else {
+        return Err("its first row describes no facts and variables");
+    };
+    participants.0.insert(
+        id,
+        HeldParticipant {
+            facts,
+            names,
+            current_time: row.current_time,
+            inputs: row.inputs,
+            values: row.values,
+        },
+    );
+    Ok(())
+}
+
+/// Bring `entity` up to date with the participant held for `id`: what changed,
+/// and everything on an entity that has no replica yet.
+fn present_participant(
+    world: &mut World,
+    entity: Entity,
+    id: GlobalEntityId,
+    changed: ChangedParts,
+) {
+    let mut inserted = None;
+    let mut variables = None;
+    let result = world.resource_scope(|world, participants: Mut<HeldParticipants>| {
+        let Some(held) = participants.0.get(&id) else {
+            return Ok(());
+        };
+        let mut entity = world.entity_mut(entity);
+        match entity.get_mut::<ModelicaModel>() {
+            Some(mut model) => {
+                if changed.facts {
+                    held.facts.write(&mut model);
+                }
+                model.current_time = held.current_time;
+                model.inputs.clone_from(&held.inputs);
             }
             None => {
-                let mut pending = world.resource_mut::<PendingModelicaRows>();
-                match pending.0.get_mut(&id) {
-                    Some(held) => held.merge(row),
-                    None => {
-                        pending.0.insert(id, row);
-                    }
-                }
+                let mut model = ModelicaModel {
+                    current_time: held.current_time,
+                    inputs: held.inputs.clone(),
+                    ..default()
+                };
+                held.facts.write(&mut model);
+                inserted = Some(model);
             }
         }
-    }
-}
-
-fn apply_modelica_row(world: &mut World, entity: Entity, row: ModelicaRow) {
+        match entity.get_mut::<ModelicaVariables>() {
+            Some(mut current) if !changed.names => current.overwrite_in_order(&held.values),
+            _ => ModelicaVariables::from_values(
+                held.names
+                    .iter()
+                    .cloned()
+                    .zip(held.values.iter().copied())
+                    .collect(),
+            )
+            .map(|built| variables = Some(built)),
+        }
+    });
     let mut entity = world.entity_mut(entity);
-    match (entity.get_mut::<ModelicaModel>(), row.facts) {
-        (Some(mut model), facts) => {
-            if let Some(facts) = facts {
-                facts.write(&mut model);
-            }
-            model.current_time = row.current_time;
-            model.inputs = row.inputs;
-        }
-        (None, Some(facts)) => {
-            let mut model = ModelicaModel {
-                current_time: row.current_time,
-                inputs: row.inputs,
-                ..default()
-            };
-            facts.write(&mut model);
-            entity.insert(model);
-        }
-        (None, None) => {
-            error!(
-                "[presentation] Modelica values arrived for {} before its participant facts",
-                entity.id()
-            );
-            return;
-        }
+    if let Some(model) = inserted {
+        entity.insert(model);
     }
-    let result = match row.names {
-        Some(names) => ModelicaVariables::from_values(names.into_iter().zip(row.values).collect())
-            .map(|variables| {
-                entity.insert(variables);
-            }),
-        None => match entity.get_mut::<ModelicaVariables>() {
-            Some(mut variables) => variables.overwrite_in_order(&row.values),
-            None => Err("the replica has no variable inventory".to_owned()),
-        },
-    };
+    if let Some(variables) = variables {
+        entity.insert(variables);
+    }
     if let Err(error) = result {
-        error!(
-            "[presentation] Modelica participant {}: {error}",
-            entity.id()
-        );
+        error!("[presentation] Modelica participant {id:?}: {error}");
     }
 }
 
-/// Apply the row held for an identity when its presentation entity binds.
+/// Present the participant held for an identity on the entity it binds to.
 fn apply_modelica_rows_on_bind(bound: On<Insert<GlobalEntityId>>, mut commands: Commands) {
     let entity = bound.entity;
     commands.queue(move |world: &mut World| {
         let Some(id) = world.get::<GlobalEntityId>(entity).copied() else {
             return;
         };
-        let Some(row) = world.resource_mut::<PendingModelicaRows>().0.remove(&id) else {
-            return;
+        let all = ChangedParts {
+            facts: true,
+            names: true,
         };
-        apply_modelica_row(world, entity, row);
+        present_participant(world, entity, id, all);
     });
 }
 
@@ -433,5 +481,68 @@ mod tests {
                 .values()["soc"],
             0.9
         );
+    }
+
+    #[test]
+    fn a_rebuilt_presentation_entity_has_the_whole_participant_again() {
+        let (mut simulation, mut window, receiver) = mirror();
+        let id = GlobalEntityId::from_raw(9);
+        let participant = simulation
+            .world_mut()
+            .spawn((
+                id,
+                UsdPrimPath {
+                    stage_handle: Handle::default(),
+                    path: "/Rover/Power".into(),
+                },
+                ModelicaModel {
+                    model_name: "Battery".into(),
+                    ..default()
+                },
+                values(&[("soc", 0.9)]),
+            ))
+            .id();
+        let step = |simulation: &mut App, time: f64, soc: f64| {
+            let mut entity = simulation.world_mut().entity_mut(participant);
+            entity.get_mut::<ModelicaModel>().unwrap().current_time = time;
+            entity
+                .get_mut::<ModelicaVariables>()
+                .unwrap()
+                .overwrite_in_order(&[soc])
+                .unwrap();
+        };
+        let shown = |window: &App, entity: Entity| {
+            let model = window.world().get::<ModelicaModel>(entity).unwrap();
+            let variables = window.world().get::<ModelicaVariables>(entity).unwrap();
+            (
+                model.model_name.clone(),
+                model.current_time,
+                variables.values()["soc"],
+            )
+        };
+        let first = window.world_mut().spawn(id).id();
+        window.world_mut().flush();
+        publish(&mut simulation, &mut window, &receiver);
+        step(&mut simulation, 1.0, 0.8);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(shown(&window, first), ("Battery".to_owned(), 1.0, 0.8));
+
+        // The simulation sends nothing for the window's own rebuild.
+        window.world_mut().despawn(first);
+        let rebuilt = window.world_mut().spawn(id).id();
+        window.world_mut().flush();
+        assert_eq!(shown(&window, rebuilt), ("Battery".to_owned(), 1.0, 0.8));
+
+        step(&mut simulation, 2.0, 0.7);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(shown(&window, rebuilt), ("Battery".to_owned(), 2.0, 0.7));
+
+        // A participant the simulation retired does not come back.
+        simulation.world_mut().despawn(participant);
+        publish(&mut simulation, &mut window, &receiver);
+        window.world_mut().despawn(rebuilt);
+        let later = window.world_mut().spawn(id).id();
+        window.world_mut().flush();
+        assert!(window.world().get::<ModelicaModel>(later).is_none());
     }
 }

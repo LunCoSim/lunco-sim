@@ -10,7 +10,6 @@ use std::collections::{BTreeSet, HashMap};
 
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
-use egui;
 use lunco_doc::DocumentId;
 use lunco_usd_authoring::author::normalize_value_literal;
 use lunco_usd_bevy_scene::UsdPrimPath;
@@ -19,7 +18,10 @@ use lunco_usd_document::document::{LayerId, UsdOp};
 use lunco_usd_viewport_core::{
     UsdPreviewId, UsdPreviewSession, UsdViewportState, selected_entity_in_preview,
 };
+use lunco_workbench_core::PanelCtx;
 use openusd::sdf::Path as SdfPath;
+
+use crate::rows::{Limits, Rows};
 
 const JOINT_TYPES: &[&str] = &[
     "PhysicsJoint",
@@ -376,14 +378,6 @@ pub fn produce_usd_joint_view(
     }
 }
 
-fn body_text(targets: &[String]) -> String {
-    match targets {
-        [] => "World / unconnected".into(),
-        [target] => target.clone(),
-        _ => "Invalid: multiple targets".into(),
-    }
-}
-
 fn body_value(targets: &[String]) -> Option<String> {
     targets.first().cloned().filter(|_| targets.len() == 1)
 }
@@ -540,7 +534,7 @@ pub(crate) fn draw_usd_joint_preview_viz(
 }
 
 fn apply_attribute(
-    ctx: &mut lunco_workbench_core::PanelCtx,
+    ctx: &mut PanelCtx,
     view: &UsdJointSessionView,
     name: &str,
     type_name: &str,
@@ -562,12 +556,7 @@ fn apply_attribute(
     });
 }
 
-fn apply_relationship(
-    ctx: &mut lunco_workbench_core::PanelCtx,
-    view: &UsdJointSessionView,
-    name: &str,
-    target: String,
-) {
+fn apply_relationship(ctx: &mut PanelCtx, view: &UsdJointSessionView, name: &str, target: String) {
     let (Some(doc), Some(edit_target)) = (view.doc, view.edit_target.clone()) else {
         return;
     };
@@ -581,58 +570,6 @@ fn apply_relationship(
             targets: (!target.is_empty()).then_some(target).into_iter().collect(),
         },
     });
-}
-
-fn edit_released(response: &egui::Response) -> bool {
-    response.drag_stopped() || (response.changed() && !response.dragged())
-}
-
-fn position_control(ui: &mut egui::Ui, label: &str, current: [f64; 3]) -> Option<[f64; 3]> {
-    let mut value = current;
-    let mut committed = false;
-    ui.horizontal(|ui| {
-        ui.label(label);
-        for (index, component) in value.iter_mut().enumerate() {
-            let response = ui.add(egui::DragValue::new(component).speed(0.01).prefix(
-                match index {
-                    0 => "x ",
-                    1 => "y ",
-                    _ => "z ",
-                },
-            ));
-            committed |= edit_released(&response);
-        }
-    });
-    committed.then_some(value)
-}
-
-fn rotation_control(ui: &mut egui::Ui, label: &str, current: [f64; 4]) -> Option<[f64; 4]> {
-    let mut value = current;
-    let mut committed = false;
-    ui.horizontal(|ui| {
-        ui.label(label);
-        for (index, component) in value.iter_mut().enumerate() {
-            let response = ui.add(egui::DragValue::new(component).speed(0.01).prefix(
-                match index {
-                    0 => "x ",
-                    1 => "y ",
-                    2 => "z ",
-                    _ => "w ",
-                },
-            ));
-            committed |= edit_released(&response);
-        }
-    });
-    if !committed {
-        return None;
-    }
-    let quaternion = DQuat::from_xyzw(value[0], value[1], value[2], value[3]);
-    let length_squared = quaternion.length_squared();
-    if !length_squared.is_finite() || length_squared <= 1.0e-24 {
-        ui.colored_label(egui::Color32::RED, "Rotation must be a non-zero quaternion");
-        return None;
-    }
-    Some(quaternion.normalize().to_array())
 }
 
 fn usd_quat_literal(type_name: &str, value: [f64; 4]) -> Option<String> {
@@ -654,158 +591,163 @@ fn usd_point_literal(type_name: &str, value: [f64; 3]) -> Result<String, String>
     .map_err(|error| error.to_string())
 }
 
-/// Paint the authored standard joint editor for the selected prim.
-pub fn authored_joint_section(
-    ui: &mut egui::Ui,
-    ctx: &mut lunco_workbench_core::PanelCtx,
-    entity: Entity,
-) {
+/// The authored standard joint of the selected prim.
+pub(crate) fn authored_joint_section(rows: &mut Rows, ctx: &PanelCtx, entity: Entity) {
     let Some(view) = ctx
         .resource::<UsdViewportState>()
-        .and_then(|viewport| {
-            ctx.resource::<UsdJointView>()
-                .and_then(|views| views.focused(viewport))
-        })
+        .and_then(|viewport| ctx.resource::<UsdJointView>()?.focused(viewport))
         .filter(|view| view.entity == Some(entity))
         .cloned()
     else {
         return;
     };
-
-    egui::CollapsingHeader::new("USD Joint")
-        .default_open(true)
-        .show(ui, |ui| {
-            ui.label(format!("Type: {}", view.type_name));
-            ui.label(format!("Path: {}", view.path));
-            if view.body0.len() > 1 || view.body1.len() > 1 {
-                ui.colored_label(
-                    egui::Color32::RED,
-                    "The joint has multiple relationship targets; choose a replacement.",
-                );
-            }
-
-            for (name, label, targets) in [
-                ("physics:body0", "Body 0", view.body0.clone()),
-                ("physics:body1", "Body 1", view.body1.clone()),
-            ] {
-                let mut selected = body_value(&targets).unwrap_or_default();
-                egui::ComboBox::from_label(label)
-                    .selected_text(body_text(&targets))
-                    .show_ui(ui, |ui| {
-                        for option in &view.body_options {
-                            ui.selectable_value(
-                                &mut selected,
-                                option.clone(),
-                                if option.is_empty() {
-                                    "World / unconnected"
-                                } else {
-                                    option
-                                },
-                            );
-                        }
-                    });
-                if selected != body_value(&targets).unwrap_or_default() {
-                    apply_relationship(ctx, &view, name, selected);
-                }
-            }
-
-            if let Some(axis) = &view.axis {
-                let mut selected = axis.clone();
-                egui::ComboBox::from_label("Axis")
-                    .selected_text(&selected)
-                    .show_ui(ui, |ui| {
-                        for option in ["X", "Y", "Z"] {
-                            ui.selectable_value(&mut selected, option.to_owned(), option);
-                        }
-                    });
-                if selected != *axis {
-                    if let Ok(value) = normalize_value_literal("token", &format!("\"{selected}\""))
-                    {
-                        apply_attribute(ctx, &view, "physics:axis", "token", value);
-                    }
-                }
-            }
-
-            ui.separator();
-            ui.label(egui::RichText::new("Joint flags").strong());
-            for flag in &view.booleans {
-                let mut value = flag.value;
-                if ui.checkbox(&mut value, flag.label).changed() {
-                    if let Ok(literal) = normalize_value_literal("bool", &value.to_string()) {
-                        apply_attribute(ctx, &view, flag.name, "bool", literal);
-                    }
-                }
-            }
-
-            ui.separator();
-            ui.label(egui::RichText::new("Frames (canonical metres / basis)").strong());
-            ui.weak("Amber anchors and XYZ arrows in the preview show the edited joint frames.");
-            if let Some(current) = view.local_pos0 {
-                if let Some(value) = position_control(ui, "Local position 0", current) {
-                    let type_name = joint_frame_type("physics:localPos0");
-                    match usd_point_literal(&type_name, value) {
-                        Ok(literal) => {
-                            apply_attribute(ctx, &view, "physics:localPos0", &type_name, literal)
-                        }
-                        Err(error) => {
-                            ui.colored_label(egui::Color32::RED, error);
-                        }
-                    }
-                }
-            }
-            if let Some(current) = view.local_pos1 {
-                if let Some(value) = position_control(ui, "Local position 1", current) {
-                    let type_name = joint_frame_type("physics:localPos1");
-                    match usd_point_literal(&type_name, value) {
-                        Ok(literal) => {
-                            apply_attribute(ctx, &view, "physics:localPos1", &type_name, literal)
-                        }
-                        Err(error) => {
-                            ui.colored_label(egui::Color32::RED, error);
-                        }
-                    }
-                }
-            }
-            if let Some(current) = view.local_rot0 {
-                if let Some(value) = rotation_control(ui, "Local rotation 0", current) {
-                    let type_name = joint_frame_type("physics:localRot0");
-                    if let Some(literal) = usd_quat_literal(&type_name, value) {
-                        apply_attribute(ctx, &view, "physics:localRot0", &type_name, literal);
-                    }
-                }
-            }
-            if let Some(current) = view.local_rot1 {
-                if let Some(value) = rotation_control(ui, "Local rotation 1", current) {
-                    let type_name = joint_frame_type("physics:localRot1");
-                    if let Some(literal) = usd_quat_literal(&type_name, value) {
-                        apply_attribute(ctx, &view, "physics:localRot1", &type_name, literal);
-                    }
-                }
-            }
-
-            if !view.scalars.is_empty() {
-                ui.separator();
-                ui.label(egui::RichText::new("Limits and drives").strong());
-                for scalar in &view.scalars {
-                    let mut value = scalar.value;
-                    let response = ui.add(
-                        egui::DragValue::new(&mut value)
-                            .speed(0.1)
-                            .prefix(format!("{}: ", scalar.label)),
-                    );
-                    if edit_released(&response) {
-                        if let Ok(literal) =
-                            normalize_value_literal(&scalar.type_name, &value.to_string())
-                        {
-                            apply_attribute(ctx, &view, &scalar.name, &scalar.type_name, literal);
-                        }
-                    }
-                    if !scalar.unit.is_empty() {
-                        ui.label(&scalar.unit);
-                    }
-                }
-            }
+    if !rows.section("usd-joint", "USD Joint", true) {
+        return;
+    }
+    let view = std::sync::Arc::new(view);
+    rows.value("type", "Type", &view.type_name);
+    rows.value("path", "Path", &view.path);
+    if view.body0.len() > 1 || view.body1.len() > 1 {
+        rows.problem("The joint has multiple relationship targets; choose a replacement.");
+    }
+    for (name, label, targets) in [
+        ("physics:body0", "Body 0", &view.body0),
+        ("physics:body1", "Body 1", &view.body1),
+    ] {
+        let current = body_value(targets).unwrap_or_default();
+        let options = view.body_options.iter().map(|option| {
+            let label = if option.is_empty() {
+                "World / unconnected"
+            } else {
+                option
+            };
+            (option.clone(), label.to_owned())
         });
+        // An unconnected joint has no single target to compare with.
+        let unset = targets.len() > 1;
+        let joint = view.clone();
+        rows.choice(
+            name,
+            label,
+            &current.clone(),
+            options,
+            move |ctx, target| {
+                if unset || target != current {
+                    apply_relationship(ctx, &joint, name, target.to_owned());
+                }
+            },
+        );
+    }
+    if let Some(axis) = &view.axis {
+        let joint = view.clone();
+        rows.choice(
+            "physics:axis",
+            "Axis",
+            axis,
+            ["X", "Y", "Z"].map(|axis| (axis.to_owned(), axis.to_owned())),
+            move |ctx, axis| {
+                let literal = normalize_value_literal("token", &format!("\"{axis}\""))
+                    .map_err(|error| error.to_string());
+                apply_literal(ctx, &joint, "physics:axis", "token", literal);
+            },
+        );
+    }
+
+    rows.heading("Joint flags");
+    for flag in &view.booleans {
+        let (joint, name) = (view.clone(), flag.name);
+        rows.flag(name, flag.label, flag.value, move |ctx, value| {
+            let literal = normalize_value_literal("bool", &value.to_string())
+                .map_err(|error| error.to_string());
+            apply_literal(ctx, &joint, name, "bool", literal);
+        });
+    }
+
+    rows.heading("Frames (canonical metres / basis)");
+    rows.note("Amber anchors and XYZ arrows in the preview show the edited joint frames.");
+    for (name, label, current) in [
+        ("physics:localPos0", "Local position 0", view.local_pos0),
+        ("physics:localPos1", "Local position 1", view.local_pos1),
+    ] {
+        let Some(current) = current else { continue };
+        let joint = view.clone();
+        let limits = Limits::free(0.01).unit("m");
+        rows.vector(name, label, &current, "X Y Z", limits, move |ctx, value| {
+            let type_name = joint_frame_type(name);
+            let literal = usd_point_literal(&type_name, [value[0], value[1], value[2]]);
+            apply_literal(ctx, &joint, name, &type_name, literal);
+        });
+    }
+    for (name, label, current) in [
+        ("physics:localRot0", "Local rotation 0", view.local_rot0),
+        ("physics:localRot1", "Local rotation 1", view.local_rot1),
+    ] {
+        let Some(current) = current else { continue };
+        let joint = view.clone();
+        let limits = Limits::free(0.01);
+        rows.vector(
+            name,
+            label,
+            &current,
+            "X Y Z W",
+            limits,
+            move |ctx, value| {
+                let type_name = joint_frame_type(name);
+                let literal = unit_quaternion([value[0], value[1], value[2], value[3]]).and_then(
+                    |rotation| {
+                        usd_quat_literal(&type_name, rotation)
+                            .ok_or_else(|| "The rotation cannot be written to USD".to_owned())
+                    },
+                );
+                apply_literal(ctx, &joint, name, &type_name, literal);
+            },
+        );
+    }
+
+    if !view.scalars.is_empty() {
+        rows.heading("Limits and drives");
+    }
+    for scalar in &view.scalars {
+        let (joint, name, type_name) =
+            (view.clone(), scalar.name.clone(), scalar.type_name.clone());
+        rows.number(
+            &scalar.name,
+            &scalar.label,
+            scalar.value,
+            Limits::free(0.1).unit(&scalar.unit),
+            move |ctx, value| {
+                let literal = normalize_value_literal(&type_name, &value.to_string())
+                    .map_err(|error| error.to_string());
+                apply_literal(ctx, &joint, &name, &type_name, literal);
+            },
+        );
+    }
+}
+
+/// Author a checked literal, or report why there is none.
+fn apply_literal(
+    ctx: &mut PanelCtx,
+    view: &UsdJointSessionView,
+    name: &str,
+    type_name: &str,
+    literal: Result<String, String>,
+) {
+    match literal {
+        Ok(literal) => apply_attribute(ctx, view, name, type_name, literal),
+        Err(message) => ctx.trigger(lunco_core::RuntimeError {
+            name: "usd-joint-edit-rejected".into(),
+            message,
+        }),
+    }
+}
+
+fn unit_quaternion(value: [f64; 4]) -> Result<[f64; 4], String> {
+    let quaternion = DQuat::from_array(value);
+    let length_squared = quaternion.length_squared();
+    if !length_squared.is_finite() || length_squared <= 1.0e-24 {
+        return Err("Rotation must be a non-zero quaternion".into());
+    }
+    Ok(quaternion.normalize().to_array())
 }
 
 #[cfg(test)]

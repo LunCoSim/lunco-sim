@@ -784,7 +784,7 @@ overlays share their immutable byte Arc without copying it at open.
 
 `lunco-assets-core::registered_read` owns bounded reads through registered
 sources and admitted directories. USD preparation and UI byte loading consume
-that owner. `lunco-assets-runtime::ui_loader::AssetBytesLoader` supplies one
+that owner. `lunco-ui::egui_images::AssetBytesLoader` supplies one
 asynchronous pending/ready/failed state machine; a language adapter returns an
 `AssetReadTarget`, not bytes or another reader. Standard `file:` URIs use
 `lunco-storage` decoding, while internal logical addresses retain literal `#`

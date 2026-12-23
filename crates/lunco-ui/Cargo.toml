@@ -1,21 +1,65 @@
 [package]
 name = "lunco-ui"
-version = "0.1.0"
+version = "0.1.0-dev"
 edition = "2024"
 license.workspace = true
-description = "Reusable UI adapter layer for LunCoSim workbench contracts"
+description = "The general LunCoSim UI: HTML surfaces, styling, input and shared dialogs, with no domain knowledge"
 
 [dependencies]
-bevy = { workspace = true }
+chrono = { workspace = true }
+accesskit = { workspace = true }
+bevy_ui_widgets = { workspace = true }
+lunco-canvas = { path = "../lunco-canvas" }
+lunco-command-contracts = { path = "../lunco-command-contracts" }
+lunco-assets-path = { path = "../lunco-assets-path" }
+lunco-assets-core = { path = "../lunco-assets-core" }
+lunco-assets-runtime = { path = "../lunco-assets-runtime" }
+lunco-core = { path = "../lunco-core" }
+lunco-core-runtime = { path = "../lunco-core-runtime" }
+lunco-control-core = { path = "../lunco-control-core" }
+lunco-controller = { path = "../lunco-controller" }
+bevy = { workspace = true, features = [
+    "bevy_asset",
+    "bevy_render",
+    "bevy_ui",
+    "bevy_ui_render",
+    "bevy_window",
+    "bevy_picking",
+    "bevy_input_focus",
+    "mouse",
+] }
 bevy_egui = { workspace = true, features = ["render"] }
-lunco-workbench-core = { path = "../lunco-workbench-core" }
-lunco-workbench-widgets = { path = "../lunco-workbench-widgets" }
+egui_extras = { version = "0.36", features = ["image"] }
+image = { workspace = true }
+mime_guess2 = "2.3.1"
+bevy_flair = { workspace = true }
+bevy_hui = { workspace = true, features = ["picking"] }
+lunco-doc-bevy = { path = "../lunco-doc-bevy" }
+lunco-settings = { path = "../lunco-settings" }
+lunco-exposure-core = { path = "../lunco-exposure-core" }
+# Use the shared runtime text-asset catalog; this crate does not own a second
+# JSON loader or a path-specific manifest convention.
+lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
+lunco-readiness = { path = "../lunco-readiness" }
+lunco-input-core = { path = "../lunco-input-core" }
+lunco-interaction-core = { path = "../lunco-interaction-core" }
+lunco-render = { path = "../lunco-render" }
 lunco-status-core = { path = "../lunco-status-core" }
 lunco-theme = { path = "../lunco-theme" }
-lunco-core = { path = "../lunco-core" }
-lunco-embodiment-core = { path = "../lunco-embodiment-core" }
-egui_plot = { workspace = true }
+lunco-twin = { path = "../lunco-twin" }
+lunco-workbench-core = { path = "../lunco-workbench-core" }
+lunco-viewport-core = { path = "../lunco-viewport-core" }
+lunco-viz-core = { path = "../lunco-viz-core" }
+lunco-workbench-widgets = { path = "../lunco-workbench-widgets" }
+lunco-workbench-state = { path = "../lunco-workbench-state" }
+lunco-workspace = { path = "../lunco-workspace" }
+serde = { workspace = true }
+serde_json = { workspace = true }
 web-time = { workspace = true }
 
 [lints]
 workspace = true
+
+[package.metadata.cargo-machete]
+# The raster decoder takes its formats from the workspace image contract.
+ignored = ["image"]

@@ -121,14 +121,14 @@ lunco-exposure-core = { path = "../lunco-exposure-core" }
 lunco-input-core = { path = "../lunco-input-core" }
 lunco-input-ui = { path = "../lunco-input-ui" }
 lunco-doc = { path = "../lunco-doc" }
-lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }
+lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 lunco-luncosim-edit-core = { path = "../lunco-luncosim-edit-core" }
 lunco-luncosim-edit-ui = { path = "../lunco-luncosim-edit-ui" }
 lunco-luncosim-edit-inspector-ui = { path = "../lunco-luncosim-edit-inspector-ui" }
 lunco-luncosim-core = { path = "../lunco-luncosim-core", default-features = false }
 lunco-luncosim-simulation = { path = "../lunco-luncosim-simulation", default-features = false }
-lunco-luncosim-runtime = { path = "../lunco-luncosim-runtime", default-features = false, features = ["datasets"] }
+lunco-luncosim-runtime = { path = "../lunco-luncosim-runtime", default-features = false, features = ["shader-processing"] }
 lunco-luncosim-services = { path = "../lunco-luncosim-services", default-features = false }
 lunco-usd-prim-tree-ui = { path = "../lunco-usd-prim-tree-ui" }
 lunco-modelica-api = { path = "../lunco-modelica-api", default-features = false }
@@ -151,6 +151,7 @@ lunco-scene-camera = { path = "../lunco-scene-camera", optional = true }
 lunco-scene-selection = { path = "../lunco-scene-selection" }
 lunco-scene-catalog = { path = "../lunco-scene-catalog" }
 lunco-scripting = { path = "../lunco-scripting", default-features = false, features = ["rhai"] }
+lunco-scripting-ui = { path = "../lunco-scripting-ui" }
 lunco-scripting-rhai-core = { path = "../lunco-scripting-rhai-core" }
 lunco-scripting-rhai-runtime = { path = "../lunco-scripting-rhai-runtime" }
 lunco-scripting-rhai-world = { path = "../lunco-scripting-rhai-world" }
@@ -162,6 +163,7 @@ lunco-status-core = { path = "../lunco-status-core" }
 lunco-terrain-surface = { path = "../lunco-terrain-surface" }
 lunco-theme = { path = "../lunco-theme" }
 lunco-time = { path = "../lunco-time" }
+lunco-obstacle-field = { path = "../lunco-obstacle-field" }
 lunco-twin = { path = "../lunco-twin", features = ["bevy"] }
 lunco-ui = { path = "../lunco-ui" }
 lunco-usd-bevy-camera = { path = "../lunco-usd-bevy-camera" }
@@ -180,7 +182,6 @@ lunco-web = { workspace = true }
 lunco-workbench = { path = "../lunco-workbench", features = ["api"] }
 lunco-workbench-file-ops = { path = "../lunco-workbench-file-ops" }
 lunco-workbench-perf-ui = { path = "../lunco-workbench-perf-ui" }
-lunco-workbench-runtime-ui = { path = "../lunco-workbench-runtime-ui" }
 bevy_hui = { workspace = true }
 bevy_flair = { workspace = true }
 lunco-workbench-state = { path = "../lunco-workbench-state" }

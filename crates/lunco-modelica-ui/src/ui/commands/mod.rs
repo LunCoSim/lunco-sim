@@ -108,6 +108,7 @@ impl Plugin for ModelicaCommandsPlugin {
         register_all_commands(app);
         doc::install_save_adapters(app);
         app.add_observer(lifecycle::open_scratch_model_tab);
+        app.add_observer(lifecycle::on_close_application);
     }
 }
 

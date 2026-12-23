@@ -299,7 +299,8 @@ explicit when historical bench results accompany a different live scene. Read ba
 inspect the image before recording; labels never convert units or samples.
 Use `follow_latest=true` to scroll with new samples while keeping the current
 horizontal window. `time_window_s=5` sets an initial five-second span; subsequent
-user zoom is retained, and zero uses the current span. Turning follow off
+user zoom is retained, and zero uses the current span. While following, the value
+axis holds round limits and moves only when a value leaves them. Turning follow off
 restores fit-all. These are viewing controls, independent of telemetry retention.
 For clean Modelica and connection diagrams, dispatch
 `ConfigureDiagramPresentation {show_controls:false,use_authored_colors:true,show_hover_values:false}`.
@@ -474,7 +475,8 @@ same surface is `assembly_edit::attach_program(...)` with
 result with `ListPorts`, `CosimStatus`, and `GetBrokenConnections`; a source
 without declared ports is reported as source-only and does not step.
 Inspect `GetReadiness` as well: a rejected program has a `program_failed`
-item labelled `<program> failed: <reason>`, even when no solver was created. Removing that program retires its exact
+item labelled `<program> failed: <reason>`, even when no solver was created, and
+Recent Events shows one `PROGRAM_FAILED` error with its prim path. Removing that program retires its exact
 readiness ticket while preserving its physical host. A terminal `CosimStatus`
 error is a failed admission, not an unfinished compile or a performance sample.
 

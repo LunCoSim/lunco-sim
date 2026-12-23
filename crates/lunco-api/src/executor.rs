@@ -366,22 +366,21 @@ impl CommandReply<'_> {
         commands: &mut Commands,
         apply: impl FnOnce(&mut World) -> Result<lunco_command_contracts::Ack, String> + Send + 'static,
     ) -> lunco_core::CommandOutcome {
-        let id = self.active.get();
-        let correlation = (self.pending.correlation_id != 0).then_some(self.pending.correlation_id);
+        let reply = self.defer();
         commands.queue(move |world: &mut World| {
             let result = apply(world);
-            if let Err(error) = &result {
-                warn!("command rejected: {error}");
-            }
-            finish_command_result(
-                world,
-                id,
-                correlation,
-                result,
-                ApiErrorCode::CommandRejected,
-            );
+            reply.finish(world, result);
         });
         lunco_core::CommandOutcome::Pending
+    }
+
+    /// Keep the reply for a command its owner finishes in a later update.
+    pub fn defer(&self) -> DeferredReply {
+        DeferredReply {
+            command_id: self.active.get(),
+            correlation_id: (self.pending.correlation_id != 0)
+                .then_some(self.pending.correlation_id),
+        }
     }
 
     /// Return the terminal outcome to the command macro and its waiting transport.
@@ -399,6 +398,29 @@ impl CommandReply<'_> {
             });
         }
         lunco_core::CommandOutcome::Succeeded(ack)
+    }
+}
+
+/// The reply a deferred command still owes its caller and waiting transport.
+#[must_use = "the caller waits until the reply is finished"]
+pub struct DeferredReply {
+    command_id: Option<u64>,
+    correlation_id: Option<u64>,
+}
+
+impl DeferredReply {
+    /// Deliver the command's terminal result.
+    pub fn finish(self, world: &mut World, result: Result<lunco_command_contracts::Ack, String>) {
+        if let Err(error) = &result {
+            warn!("command rejected: {error}");
+        }
+        finish_command_result(
+            world,
+            self.command_id,
+            self.correlation_id,
+            result,
+            ApiErrorCode::CommandRejected,
+        );
     }
 }
 

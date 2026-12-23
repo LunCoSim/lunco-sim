@@ -23,13 +23,11 @@ ui = [
     "dep:lunco-api", "dep:lunco-api-core",
     # The workbench task layouts are assembled by Rhai policies.
     "scripting",
-    "lunco-assets-runtime/ui",
     "dep:lunco-modelica-assets",
     # Workbench API queries are UI-only, and NOT on `lunco-api` (a server build enables that).
     "lunco-workbench/api",
-    "dep:bevy_egui", "dep:lunco-theme", "dep:lunco-workbench", "dep:lunco-workbench-state", "dep:lunco-workbench-window", "dep:lunco-workbench-browser", "dep:lunco-workbench-datasets-ui", "dep:lunco-workbench-core", "dep:lunco-workbench-guided-ui", "dep:lunco-workbench-file-dialog", "dep:lunco-workbench-file-ops", "dep:lunco-workbench-widgets", "dep:lunco-workbench-help-ui", "dep:lunco-status-core", "dep:lunco-ui",
+    "dep:bevy_egui", "dep:lunco-theme", "dep:lunco-workbench", "dep:lunco-workbench-state", "dep:lunco-workbench-window", "dep:lunco-workbench-browser", "dep:lunco-workbench-datasets-ui", "dep:lunco-workbench-core", "dep:lunco-workbench-guided-ui", "dep:lunco-workbench-file-dialog", "dep:lunco-workbench-file-ops", "dep:lunco-workbench-widgets", "dep:lunco-workbench-help-ui", "dep:lunco-status-core", "dep:lunco-ui", "dep:lunco-exposure-core", "dep:lunco-scripting-ui",
     "dep:lunco-viz", "dep:lunco-canvas",
-    "lunco-doc-bevy/ui",
     "dep:arboard",
     "dep:lunco-modelica-icon-ui",
     "dep:lunco-modelica-docs-ui",
@@ -129,7 +127,7 @@ lunco-api-contracts = { path = "../lunco-api-contracts" }
 lunco-theme = { path = "../lunco-theme", optional = true }
 lunco-doc = { path = "../lunco-doc" }
 # Core document-lifecycle events; its egui systems come back via `ui` below.
-lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }
+lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-twin-journal = { path = "../lunco-twin-journal" }
 lunco-settings = { path = "../lunco-settings" }
 lunco-signal = { path = "../lunco-signal" }
@@ -148,6 +146,8 @@ lunco-workbench-help-ui = { path = "../lunco-workbench-help-ui", optional = true
 lunco-status-core = { path = "../lunco-status-core", optional = true }
 lunco-web = { workspace = true }
 lunco-ui = { path = "../lunco-ui", optional = true }
+lunco-exposure-core = { path = "../lunco-exposure-core", optional = true }
+lunco-scripting-ui = { path = "../lunco-scripting-ui", optional = true }
 lunco-viz = { path = "../lunco-viz", features = ["ui"], optional = true }
 lunco-canvas = { path = "../lunco-canvas", features = ["ui"], optional = true }
 lunco-twin = { path = "../lunco-twin", features = ["bevy"] }

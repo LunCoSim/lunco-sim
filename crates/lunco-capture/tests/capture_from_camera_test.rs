@@ -11,6 +11,7 @@ use lunco_capture::screenshot::CaptureFromCamera;
 /// Wire just the capture observers (no full `WorkbenchPlugin` — keeps the test
 /// focused + fast, and avoids standing up egui/winit).
 fn wire(app: &mut App) {
+    app.init_resource::<lunco_capture::screenshot::OfflineRecordingState>();
     lunco_capture::screenshot::register_all_commands(app);
 }
 

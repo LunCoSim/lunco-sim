@@ -87,14 +87,37 @@ def _readiness_is_clear(response: dict[str, Any]) -> bool:
     return isinstance(data, dict) and data.get("ready") is True and data.get("world_hold") is False
 
 
-def wait_for_ready(port: int, timeout_s: float = READY_TIMEOUT_S) -> dict[str, Any]:
-    """Wait until `/api/ready` reports a fully usable world."""
+def _scene_is_settled(response: dict[str, Any]) -> bool:
+    """Ready, or complete except for programs that failed and stay held."""
+    if _readiness_is_clear(response):
+        return True
+    data = response.get("data")
+    return (
+        isinstance(data, dict)
+        and data.get("readiness_tracked") is True
+        and data.get("world_hold") is False
+        and data.get("faulted") is False
+        and not data.get("preparation_held")
+        and not data.get("presentation")
+        and all(item.get("kind") == "program_failed" for item in data.get("pending", []))
+    )
+
+
+def wait_for_ready(
+    port: int, timeout_s: float = READY_TIMEOUT_S, *, allow_failed_programs: bool = False
+) -> dict[str, Any]:
+    """Wait until `/api/ready` reports a fully usable world.
+
+    `allow_failed_programs` also accepts a scene that finished loading with
+    failed programs in it, for a caller that judges the failure itself.
+    """
+    is_ready = _scene_is_settled if allow_failed_programs else _readiness_is_clear
     deadline = time.monotonic() + timeout_s
     last_response: dict[str, Any] | None = None
     while time.monotonic() < deadline:
         try:
             last_response = get_json(port, "/api/ready")
-            if _readiness_is_clear(last_response):
+            if is_ready(last_response):
                 return last_response
         except RuntimeError:
             pass

@@ -1,0 +1,17 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "attack-cover",
+      "namespace": "attack-cover",
+      "template": "ui/cover.html",
+      "stylesheet": "ui/cover.css",
+      "overlay": true,
+      "interactive": true,
+      "modal": true,
+      "dismiss_action": "attack.dismiss",
+      "bindings": { "title": { "source": "title" } },
+      "placement": { "mode": "viewport" }
+    }
+  ]
+}

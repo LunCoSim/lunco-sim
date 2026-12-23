@@ -165,7 +165,7 @@ Queries return structured data from the simulation. They use the same `POST /api
 | `ReadActuatorStatus` | `{"api_id": u64, "command_port": string, "measured_port": string, "rate_port": string, "tolerance": f64, "rate_tolerance": f64}` | Report target, measured value, error, rate, limits, and whether an actuator is within position and motion tolerances. |
 | `InspectVehicleTrail` | `{"id": u64}` | Read bounded solved-wheel contact history and its transient render publication: physical and rendered full widths, current contact, disconnected stroke endpoints, point counts, terrain/contact-mesh projection and terminal publication errors. Registered by the shared visual trail plugin in viewport and GPU recorder hosts. |
 | `CausalTrace` | `{"target": u64, "correlation_id": u64?}` | Explain one semantic edge through its authored binding, selected port owner, USD connection/admission state, current measured channels, classified producer origin, and optional fixed-tick admission stamp. |
-| `ReadSessionInputStream` | `{}` | Read the bounded in-memory capture of physical frames and admitted held/edge semantic inputs, including producer, admission, and typed payload records. |
+| `ReadSessionInputStream` | `{}` | Read the bounded in-memory capture of physical frames, admitted held/edge semantic inputs and external device readings, including producer, admission, and typed payload records. |
 | `ReadSessionInputArchiveExport` | `{}` | Read the latest durable session-input archive export state, capture/export identities, filename, record and byte counts, and terminal failure. |
 
 `ListOpenDocuments`, `ListRecentFiles`, and `ListTwin` are owned by
@@ -183,8 +183,8 @@ report into `lunco_readiness::presentation::PresentationReadiness`:
 
 | Kind | Label | Owner | Pending while |
 |---|---|---|---|
-| `ui_mount` | `runtime UI` | `lunco-workbench-runtime-ui` | the manifest is being applied, or a surface with a visible exposure is not yet mounted and laid out |
-| `first_frame` | `viewport` | `lunco-luncosim-ui` (the World that draws the window) | mesh assets are loading, a surface waits for its textures, a visual subsystem reports work on the status bus, or the window's render views have not drawn the scene's mesh items with compiled pipelines; reported once per scene. The main view stays covered until it resolves |
+| `ui_mount` | `runtime UI` | `lunco-ui` | the manifest is being applied, or a surface with a visible exposure is not yet mounted and laid out |
+| `first_frame` | `viewport` | `lunco-luncosim-ui` (the World that draws the window) | mesh assets are loading, a surface waits for its textures, a visual subsystem reports work on the status bus, the window's render views have not drawn the scene's mesh items with compiled pipelines, or the active Twin's workbench layout is not restored yet; reported once per scene. The main view stays covered until it resolves |
 | `dataset` | the dataset id | `lunco-usd-bevy-runtime-core` | a dataset the composed scene consumes is not installed |
 
 The `readiness.presentation` Rhai policy (`assets/scripting/policy/readiness.rhai`,
@@ -635,7 +635,8 @@ curl -X POST http://127.0.0.1:4101/api/commands \
   -d '{"type":"ExecuteCommand","command":"ControlAnimation","params":{"playing":true,"rate":0.5}}'
 ```
 
-The same controls are in the Inspector's **Animation** section. See
+The same controls are in the Environment panel's **Animation** section. The window
+plays authored animation on playheads of its own and follows each accepted command. See
 [`19-unified-time-and-clock.md`](19-unified-time-and-clock.md) for the clock model.
 
 ### Example: Acquire control / Follow / Focus

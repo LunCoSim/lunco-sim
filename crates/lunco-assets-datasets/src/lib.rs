@@ -11,6 +11,8 @@ mod manifest;
 pub mod pipeline;
 mod plugin;
 mod registry;
+pub mod timeseries;
+pub mod totals;
 
 pub use manifest::{
     AssetCatalog, AssetEntry, CompositeSource, CompositeSpec, GeoWindow, PROCESS_PIPELINE_VERSION,
@@ -50,34 +52,51 @@ impl lunco_core::SceneResource for SceneDatasetRequirements {}
 
 /// Admit a handle used by a runtime consumer, rather than by catalog discovery.
 /// The same typed asset handle remains owned by the caller while data is missing.
-pub fn required_asset_data_pending(
+/// Returns what the asset still waits for, as text that names it.
+pub fn required_asset_data_wait(
     id: impl Into<bevy::asset::UntypedAssetId>,
     server: &bevy::asset::AssetServer,
     registry: Option<&DatasetRegistry>,
     roots: Option<&lunco_assets_core::TwinRoots>,
     scene: Option<bevy::prelude::Entity>,
     commands: &mut bevy::prelude::Commands,
-) -> bool {
+) -> Option<String> {
     if cfg!(target_arch = "wasm32") {
-        return false;
+        return None;
     }
     let (Some(registry), Some(scene)) = (registry, scene) else {
-        return false;
+        return None;
     };
     let id = id.into();
-    let Some(path) = server.get_path(id) else {
-        return false;
-    };
+    let path = server.get_path(id)?;
     let uri = lunco_assets_core::engine_asset_uri(&lunco_assets_core::asset_path::anchor_of(&path));
-    let mut pending = false;
+    let mut wait = None;
     if let Ok(Some((scope, relative))) = DatasetScope::for_asset_uri(&uri, roots) {
-        pending = !registry.is_scope_scanned(&scope);
+        if !registry.is_scope_scanned(&scope) {
+            wait = Some(format!(
+                "the `{}` dataset manifests, which are still being read",
+                scope.label()
+            ));
+        }
         if let Some(entry) = registry.declared_artifact(&scope, &relative) {
-            commands.trigger(AssetRequired { scene, uri });
-            pending |= !entry.available();
+            if !entry.available() {
+                wait = Some(format!(
+                    "dataset `{}`, which is not installed yet",
+                    entry.id
+                ));
+            }
+            commands.trigger(AssetRequired {
+                scene,
+                uri: uri.clone(),
+            });
         }
     }
     // Publication restarts failed handles synchronously. A parent can still
     // carry an earlier recursive failure while its child loads this revision.
-    pending || server.load_state(id).is_loading()
+    wait.or_else(|| {
+        server
+            .load_state(id)
+            .is_loading()
+            .then(|| format!("`{uri}`, which is still being read"))
+    })
 }

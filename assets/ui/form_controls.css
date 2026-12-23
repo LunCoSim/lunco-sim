@@ -1,0 +1,97 @@
+@import "engine_panel.css";
+
+/* The form controls of the engine's dock panels. */
+
+.form-scroll {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-height: 0px;
+  overflow: scroll;
+  row-gap: var(--space-item);
+}
+
+.form-rows { display: flex; flex-direction: column; flex-shrink: 0; row-gap: var(--space-item); }
+
+.form-row {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-item);
+  row-gap: 2px;
+}
+
+.form-label { width: 13rem; flex-shrink: 0; font-size: var(--font-body); color: var(--text-color); }
+
+.form-input {
+  width: 14rem;
+  min-height: 24px;
+  padding: 3px 6px;
+  border-width: 1px;
+  border-color: var(--button-border);
+  border-radius: var(--radius-button);
+  background-color: var(--panel-inner);
+  color: var(--text-color);
+  font-size: var(--font-body);
+}
+.form-input:focus { border-color: var(--accent-color); }
+
+.form-problem { color: var(--danger-color); font-size: var(--font-caption); }
+.form-warning { color: var(--caution-color); font-size: var(--font-caption); }
+
+.panel-button:focus, .select:focus, .shortcut:focus { border-color: var(--accent-color); }
+
+.select, .shortcut {
+  display: flex;
+  max-width: 100%;
+  flex-shrink: 0;
+  align-items: center;
+  padding: var(--button-padding-y) var(--button-padding-x);
+  border-width: 1px;
+  border-color: var(--button-border);
+  border-radius: var(--radius-button);
+  background-color: var(--button-background);
+}
+.select:hover, .shortcut:hover { border-color: var(--accent-color); }
+.shortcut.recording { border-color: var(--caution-color); }
+.select-label { -bevy-line-break: no-wrap; }
+.select-label, .shortcut-label { font-size: var(--font-button); color: var(--text-color); }
+.shortcut.recording .shortcut-label { color: var(--caution-color); }
+.select-option { background-color: transparent; }
+.select-option.selected { background-color: var(--panel-inner); }
+.select-option.focused, .select-option:hover { background-color: var(--highlight-color); }
+.select-option-label { font-size: var(--font-button); color: var(--text-color); }
+.select-option.disabled .select-option-label { color: var(--muted-color); }
+
+.checkbox { display: flex; align-items: center; }
+.checkbox-box { border-color: var(--button-border); background-color: var(--panel-inner); }
+.checkbox:focus .checkbox-box { border-color: var(--accent-color); }
+.checkbox.checked .checkbox-box { background-color: var(--highlight-color); }
+.checkbox-mark { border-color: var(--text-color); }
+.checkbox-label { font-size: var(--font-body); color: var(--text-color); }
+
+.number-input {
+  padding: 3px 6px;
+  border-width: 1px;
+  border-color: var(--button-border);
+  border-radius: var(--radius-button);
+  background-color: var(--panel-inner);
+  color: var(--text-color);
+  font-size: var(--font-body);
+}
+.number-input:focus { border-color: var(--accent-color); }
+.number-label { font-size: var(--font-body); color: var(--text-color); }
+.number-error { color: var(--danger-color); font-size: var(--font-caption); }
+
+.slider { width: 9rem; }
+.slider-track { height: 4px; border-radius: 2px; background-color: var(--button-border); }
+.slider-fill { background-color: var(--accent-color); }
+.slider-thumb { background-color: var(--text-color); }
+.slider:focus .slider-thumb { background-color: var(--accent-color); }
+
+.color-swatch { border-color: var(--button-border); }
+.color:focus .color-swatch { border-color: var(--accent-color); }
+.color-popup { border-color: var(--button-border); background-color: var(--panel-inner); }
+.color-code { color: var(--text-color); font-size: var(--font-body); }

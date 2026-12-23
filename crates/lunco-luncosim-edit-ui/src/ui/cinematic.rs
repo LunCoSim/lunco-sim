@@ -35,7 +35,6 @@ use lunco_usd_geometry::curve::{eval_curve, eval_curve_tangent};
 use lunco_viewport_core::SceneViewport;
 use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
 
-
 /// How many points to sample along a camera path when drawing it. The authored
 /// keys are the shot; this is just how finely the polyline approximates the
 /// interpolation between them.
@@ -131,7 +130,7 @@ mod guide_visibility_tests {
 pub fn draw_camera_paths(
     viz: Res<CinematicViz>,
     interaction: Option<Res<lunco_interaction_core::SceneInteractionMode>>,
-    recording: Option<Res<lunco_workbench_runtime_ui::RuntimeUiCaptureState>>,
+    recording: Option<Res<lunco_ui::RuntimeUiCaptureState>>,
     viewport: Res<SceneViewport>,
     resolved: Res<lunco_time::ResolvedDomains>,
     q_paths: Query<(&CameraPath, &GlobalTransform)>,
@@ -288,9 +287,10 @@ fn on_add_camera_here(
     // authored frame directly — do NOT read the camera's `GlobalTransform`,
     // which is the render/floating-origin frame and would author a pose that
     // silently drifts with the origin (the camera-path frame contract).
-    let (pos, rot) = lunco_spatial::coords::world_pose(cam_entity, &q_parents, &q_grids, &q_spatial)
-        .map(|(p, r)| (p.0, r.0))
-        .map_err(|_| format!("Camera {cam_entity:?} has no resolvable grid pose"))?;
+    let (pos, rot) =
+        lunco_spatial::coords::world_pose(cam_entity, &q_parents, &q_grids, &q_spatial)
+            .map(|(p, r)| (p.0, r.0))
+            .map_err(|_| format!("Camera {cam_entity:?} has no resolvable grid pose"))?;
     let doc_id = workspace
         .and_then(|w| w.0.active_document)
         .ok_or_else(|| "No active USD document to author into".to_owned())?;

@@ -134,7 +134,8 @@ positions, the wire is wrong.**
 
 **A real instrument and its simulation share one boundary.** An external
 device (an Arduino over serial, a bench rig) writes a Modelica boundary's
-inputs through `SetPorts`; its consumers read the boundary's outputs. Put the
+inputs through `SetPorts` (for a board that prints text lines, use the
+`serial_feed` tool, which needs no external program); its consumers read the boundary's outputs. Put the
 simulated instrument chain behind that same boundary and select it with one
 authored input, so consumers and the bridge stay unchanged when the source
 flips. Keep the bridge transport only: it writes what the device emitted
@@ -568,6 +569,20 @@ static Twin/readiness
 Do not add terrain, several new domains, and a long scenario to an unproven
 vehicle at once. At every stage record whether the result is only parsed,
 compiled, ready, numerically observed, or visually accepted.
+
+## Drive a scene with reference data
+
+Put weather, soil or other measured data on its own prim with `LunCoDatasetAPI`
+and connect its outputs to the models that need them; do not copy values into
+`inputs:` or poll a file from Rhai. Prepare the file with a
+[`timeseries`](../geo-assets/SKILL.md) entry, name it in
+`lunco:dataset:artifact`, and declare one `double outputs:<channel>` per channel
+used. For a map, name the `.tif`, declare one output and connect a body's
+`outputs:position_x`, `_y` and `_z`, or state a latitude and longitude. For a sensor, set `lunco:dataset:mode = "live"` with
+`lunco:dataset:maxAge` and write the values and `sample_time` with `SetPorts`.
+Connect or check `outputs:valid` wherever stale data matters. The contract is in
+[`22-domain-cosim.md`](../../docs/architecture/22-domain-cosim.md#reference-data-as-a-participant);
+the reference scene is `assets/scenes/tests/dataset_participant.usda`.
 
 ## Let a model own an orbit
 

@@ -171,8 +171,9 @@ Live reveal reads those facts immediately. Once a canonical stage is mounted
 the same query reads its current composed namespace, including view-layer edits.
 The runtime resolver uses native
 Imageable schema accessors to substitute the live ordinary visibility opinion;
-no USD layer is mutated. `SetObjectProperty(visible, Interactive)` is the
-same visibility owner, not a direct Bevy component write; persistent visibility
+no USD layer is mutated. `SetObjectProperty(visible, Interactive)`
+is a `SetSceneView` write, so it needs a prim of the mounted scene and shows in
+a window as well; persistent visibility
 edits author the document and leave independent scene-view opinions intact.
 
 `MoveEntity`, `RotateEntity`, `TransformEntity`, and compound poses share one
@@ -223,8 +224,9 @@ lifts the rule for that object's labels with `billboard.occlude`
 (`#{Bool: #{value: false}}`, and `"Clear"` to return to the authored value);
 the value retires with the scenario, as the runtime text does.
 
-Inspector material sliders preview the changed intent fields during a drag
-and submit one USD transaction on release. Render binders consume the intent
+A live Inspector material edit changes the intent fields once, when the drag
+ends. An edit of a USD preview joins a draft that Apply submits as one USD
+transaction. Render binders consume the intent
 through Bevy change detection. Authored value changes can fan out to multiple
 geometry targets through shared material bindings.
 
@@ -235,9 +237,10 @@ queries and Bevy change detection.
 
 Engine systems that own continuously changing values write through their
 typed ECS queries or resolved port slots at the owner's cadence. Use commands
-for requests that cross the scripting or external API boundary. In-process
-Inspector previews use typed Bevy events and update only the fields that
-changed, so pointer motion stays out of the reflected command dispatcher.
+for requests that cross the scripting or external API boundary. The
+Inspector's row edits become typed Bevy events that update only the fields that
+changed. A row reports a drag once, at its end, so pointer motion stays out of
+the reflected command dispatcher.
 
 ## Why not gizmos
 
@@ -408,9 +411,11 @@ after `WheelRaycastResultsSet` and appends one `WheelSupportTick` per
 integrated tick to `lunco_mobility::support_contacts::WheelSupportContacts`,
 a bounded queue keyed by `GlobalEntityId` that exists only when a consumer
 installs it (a full queue drops and counts its oldest tick).
-`lunco_luncosim_edit_ui::ui::trail::VehicleTrailPlugin` installs the queue and
-drains it in `Update`, recording one bounded lane per wheel tick by tick; it
-reads no ray hits, contact pairs or body poses. Wheels without a
+`lunco_luncosim_edit_ui::ui::trail::VehicleTrailPlugin` installs the queue in the
+World that draws. The simulation's presentation feed fills a separate window's
+queue. In `Update` the plugin records the ticks presented so far, one bounded
+lane per wheel; the contact carries the tire width, and the plugin reads no wheel
+component, ray hits, contact pairs or body poses. Wheels without a
 `GlobalEntityId` have no trail. Raycast wheels use the same first nondegenerate
 Avian hit, strut geometry and physics heading as the mobility solver; visual
 wheel roll is not a contact orientation. A hit must compress the suspension,
@@ -498,12 +503,12 @@ before distance scans. Producers precede `SurfaceAnnotationSet::Prepare`;
 publication belongs to `SurfaceAnnotationSet::Publish`.
 
 `InspectVehicleTrail { id }` exposes the same bounded contact history and
-render publication: wheel and render widths, current contact, stroke endpoints,
+render publication: contact and render widths, current contact, stroke endpoints,
 sample counts, projection kind and publication errors. `annotation_edits` counts
 contact deltas consumed during the latest presentation update. The production
-`vehicle_trail_contact.rhai` gate exercises grounded motion, sub-spacing head
-updates, airborne/inverted rejection and a disconnected landing in an owned
-visual session. The plugin is shared by the interactive viewport and GPU
+`vehicle_trail_contact` editor scene test drives raycast and physical wheels on a
+DEM and a static slab, and checks a parked rover, airborne/inverted rejection
+and a disconnected landing in the window. The plugin is shared by the interactive viewport and GPU
 recorder; contact math, history and bounded preparation are generic continuous
 presentation mechanisms rather than script polling or a second motion model.
 

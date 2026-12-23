@@ -10,13 +10,19 @@ use crate::{PerspectiveId, trigger_or_defer};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Stable identifier for a panel or instance-panel kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PanelId(pub &'static str);
 
 impl PanelId {
     /// Return the stable string representation.
     pub const fn as_str(self) -> &'static str {
         self.0
+    }
+
+    /// Identity for a name read from data. Equal names share one allocation for
+    /// the life of the process.
+    pub fn intern(name: &str) -> Self {
+        Self(intern(name))
     }
 }
 
@@ -45,7 +51,7 @@ impl Serialize for PanelId {
 
 impl<'de> Deserialize<'de> for PanelId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(Self(intern(&String::deserialize(deserializer)?)))
+        Ok(Self::intern(&String::deserialize(deserializer)?))
     }
 }
 
@@ -252,7 +258,8 @@ impl<'w> PanelCtx<'w> {
 }
 
 /// Which application workflow owns a panel entry in the View menu.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PanelMenuGroup {
     /// Live Twin building workflow.
     Builder,
@@ -313,6 +320,15 @@ pub trait Panel: Send + Sync + 'static {
     }
     /// Whether the panel body is transparent.
     fn transparent_background(&self) -> bool {
+        false
+    }
+    /// Whether a perspective may host the panel in a borderless floating frame.
+    fn can_float(&self) -> bool {
+        self.scene_target().is_none()
+    }
+    /// Whether a retained surface behind egui draws the body right now. The shell
+    /// then leaves the body unpainted, and the body still blocks scene picks.
+    fn shows_retained_body(&self, _world: &World) -> bool {
         false
     }
     /// Optional scene target owned by this panel.

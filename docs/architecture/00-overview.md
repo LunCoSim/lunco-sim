@@ -80,10 +80,8 @@ Apps (luncosim, luncosim-server, lunica)
    │          │
    │          ▼
    ├── UI adapters
-   │     lunco-ui         ← reusable UI adapter over workbench contracts/widgets
-   │                        widgets, telemetry, diagrams; also depends on Domain
-   │                        crates (lunco-camera-runtime, lunco-avatar,
-   │                               lunco-celestial, lunco-mobility)
+   │     lunco-ui         ← general UI: HTML surfaces, styling, input, dialogs;
+   │                        depends on no Domain crate
    │     lunco-avatar-ui  ← optional egui presentation over avatar contracts
    │                        (status, overlays, settings; no runtime edge)
    │     lunco-input-ui   ← optional egui input-state overlay
@@ -121,10 +119,10 @@ Arrows point at dependencies, and two edges deserve calling out explicitly:
   Applications that need the Twin/Files side browser add
   `lunco-workbench-browser`; the browser does not pull the shell or asset-provisioning
   dependency.
-- **UI crates are deliberate cross-layer adapters.** They are not widget
-  toolkits under the workbench: `lunco-ui` consumes `lunco-workbench-core` and
-  `lunco-workbench-widgets`
-  and initializes embodiment role resources for its hosts, while
+- **`lunco-ui` and the domain crates never depend on each other.** Domain
+  crates publish typed data and accept typed commands;
+  `scripts/check_ui_boundary.sh` checks both directions. The `lunco-*-ui`
+  crates are the adapters between them while their panels still use egui:
   `lunco-avatar-ui` owns Avatar-specific egui presentation over
   `lunco-embodiment-core` and `lunco-avatar-policy`; it does not depend on the
   headless-safe `lunco-avatar` implementation. UI and domain state meet below

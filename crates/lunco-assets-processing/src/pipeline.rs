@@ -440,6 +440,10 @@ fn validate_artifact(path: &Path, artifact: &pipeline::PipelineArtifact) -> std:
             let image = image::open(path).map_err(|e| invalid(e.to_string()))?;
             Some([image.width(), image.height()])
         }
+        "timeseries" => {
+            lunco_assets_datasets::timeseries::TimeSeries::from_json(&std::fs::read(path)?)?;
+            None
+        }
         "file" => None,
         _ => return Err(invalid("unknown artifact format")),
     };

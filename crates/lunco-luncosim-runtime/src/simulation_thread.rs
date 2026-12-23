@@ -27,7 +27,8 @@ struct SimulationStop(Receiver<()>);
 impl SimulationThread {
     /// Build the headless simulation on a new thread with `startup_scene` and
     /// the window's Twin mount registry `twin_roots`, so both Worlds read the
-    /// Twins the simulation mounts; let `configure` add host settings, install
+    /// Twins the simulation mounts. `settings` is the window's shared settings
+    /// handle. Let `configure` add host settings, install
     /// the simulation end of the
     /// presentation boundary and run it with the production headless runner.
     /// Returns once the simulation `App` is built, or with the reason it could
@@ -35,6 +36,7 @@ impl SimulationThread {
     pub fn spawn(
         startup_scene: Option<String>,
         twin_roots: lunco_assets_core::TwinRoots,
+        settings: lunco_settings::Settings,
         end: SimulationEnd,
         configure: impl FnOnce(&mut App) + Send + 'static,
     ) -> std::io::Result<Self> {
@@ -43,13 +45,14 @@ impl SimulationThread {
         let handle = std::thread::Builder::new()
             .name("simulation".into())
             .spawn(move || {
-                let mut app = match build(startup_scene, twin_roots, end, stopped, configure) {
-                    Ok(app) => app,
-                    Err(error) => {
-                        let _ = startup.send(Err(error));
-                        return AppExit::error();
-                    }
-                };
+                let mut app =
+                    match build(startup_scene, twin_roots, settings, end, stopped, configure) {
+                        Ok(app) => app,
+                        Err(error) => {
+                            let _ = startup.send(Err(error));
+                            return AppExit::error();
+                        }
+                    };
                 let _ = startup.send(Ok(()));
                 let exit = lunco_assets_runtime::run_asset_app(&mut app);
                 if exit.is_error() {
@@ -70,11 +73,12 @@ impl SimulationThread {
 fn build(
     startup_scene: Option<String>,
     twin_roots: lunco_assets_core::TwinRoots,
+    settings: lunco_settings::Settings,
     end: SimulationEnd,
     stopped: Receiver<()>,
     configure: impl FnOnce(&mut App),
 ) -> std::io::Result<App> {
-    let mut app = crate::build_secondary_headless_app(startup_scene, twin_roots)?;
+    let mut app = crate::build_secondary_headless_app(startup_scene, twin_roots, settings)?;
     configure(&mut app);
     #[cfg(all(
         feature = "api-transport",

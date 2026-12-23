@@ -1,0 +1,22 @@
+<template>
+  <property name="folder_display">none</property>
+  <property name="file_display">none</property>
+
+  <node id="welcome" tag:class="panel">
+    <node tag:class="form-scroll" tag:ui_scroll_area="vertical">
+      <node id="welcome-page">
+        <text id="welcome-title">Lunica (LunCoSim Modelica Workbench)</text>
+        <text tag:class="panel-note">Build physics models, simulate them, see the numbers.</text>
+        <node id="welcome-start">
+          <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="modelica_workspace.new"
+                  tag:ui_tooltip="Create a new untitled model"><text>New Model</text></button>
+          <button id="welcome-folder" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="welcome.folder"
+                  tag:ui_tooltip="Pick a folder of .mo files to browse"><text>Open Folder</text></button>
+          <button id="welcome-file" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="modelica_workspace.open"
+                  tag:ui_tooltip="Pick a .mo file to open"><text>Open File</text></button>
+        </node>
+        <node id="welcome-rows" tag:class="form-rows"></node>
+      </node>
+    </node>
+  </node>
+</template>

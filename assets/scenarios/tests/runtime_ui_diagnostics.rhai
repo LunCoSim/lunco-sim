@@ -1,9 +1,10 @@
 // Runtime UI surface diagnostics, as one windowed editor scene test.
 //
-// The Twin around this scene ships four surfaces that each fail one way: a
+// The Twin around this scene ships five surfaces. Four each fail one way: a
 // template that does not parse, a stylesheet that does not parse, a bound value
-// with no `map` entry, and a namespace nothing publishes. The test checks that
-// each raises one diagnostic naming its surface and file, then breaks the
+// with no `map` entry, and a namespace this scene must publish and does not.
+// Only other scenes must publish the fifth, so it must stay silent. The test
+// checks that each fault raises one diagnostic naming its surface and file, then breaks the
 // `runtime.ui.surface` projection with a scene policy (`SetRhaiPolicy` authors
 // it under the scene root, `/RuntimeUiDiagnostics/Policies`). It repairs every file
 // through `SaveSourceText` and retires the policy, requires all diagnostics to
@@ -35,6 +36,7 @@ const BROKEN_UNBOUND = `,
       "id": "diag-unbound",
       "title": "diag-unbound",
       "namespace": "diag-nothing-publishes",
+      "expected_in_scenes": ["*.usda"],
       "template": "ui/ok.html",
       "stylesheet": "ui/ok.css",
       "bindings": {
@@ -48,6 +50,29 @@ const BROKEN_UNBOUND = `,
         "offset": [
           20,
           230
+        ],
+        "width": 240,
+        "height": 40
+      }
+    },
+    {
+      "id": "diag-elsewhere",
+      "title": "diag-elsewhere",
+      "namespace": "diag-published-elsewhere",
+      "expected_in_scenes": ["film/**"],
+      "template": "ui/ok.html",
+      "stylesheet": "ui/ok.css",
+      "bindings": {
+        "label": {
+          "source": "command_sequence"
+        }
+      },
+      "placement": {
+        "mode": "window",
+        "anchor": "top_left",
+        "offset": [
+          20,
+          280
         ],
         "width": 240,
         "height": 40
@@ -171,6 +196,8 @@ fn broken_checks(tick, events) {
             "a dropped bound value names its surface and manifest"),
         t_true(names("runtime-ui-surface-unbound", "diag-unbound", "ui/runtime_surfaces.json"),
             "a surface nothing publishes names its surface and manifest"),
+        t_true(ui_finding("runtime-ui-surface-unbound", "diag-elsewhere") == () && raised(events, "diag-elsewhere") == 0,
+            "a surface expected only in other scenes raises nothing"),
         t_true(ui_findings().len() == 4, "each broken surface gives exactly one diagnostic: " + ui_findings().len()),
         t_true(raised(events, "diag-template") == 1 && raised(events, "diag-stylesheet") == 1 && raised(events, "diag-unbound") == 1,
             "each broken file or binding is raised once in Recent Events: "

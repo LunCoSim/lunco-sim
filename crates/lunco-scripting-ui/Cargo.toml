@@ -1,0 +1,20 @@
+[package]
+name = "lunco-scripting-ui"
+version = "0.1.0-dev"
+edition = "2024"
+license.workspace = true
+description = "Runs the Rhai action policy for actions of runtime-authored HTML surfaces"
+
+[dependencies]
+bevy = { workspace = true }
+lunco-core = { path = "../lunco-core" }
+lunco-hooks = { path = "../lunco-hooks" }
+lunco-scripting-bridge-core = { path = "../lunco-scripting-bridge-core" }
+lunco-scripting-rhai-runtime = { path = "../lunco-scripting-rhai-runtime" }
+lunco-telemetry-core = { path = "../lunco-telemetry-core" }
+lunco-tools = { path = "../lunco-tools" }
+lunco-ui = { path = "../lunco-ui" }
+lunco-workspace = { path = "../lunco-workspace" }
+
+[lints]
+workspace = true

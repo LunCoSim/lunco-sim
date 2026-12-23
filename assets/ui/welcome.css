@@ -1,0 +1,51 @@
+@import "form_controls.css";
+
+#welcome-page {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 48rem;
+  align-self: center;
+  align-items: center;
+  row-gap: var(--space-item);
+}
+#welcome-title { font-size: var(--font-title); color: var(--text-color); }
+#welcome-start { display: flex; column-gap: var(--space-item); margin: var(--space-panel) 0px var(--space-panel) 0px; }
+#welcome-folder { display: var(--ui-folder-display); }
+#welcome-file { display: var(--ui-file-display); }
+#welcome-rows { width: 100%; }
+
+.welcome-section, .welcome-card {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  column-gap: var(--space-item);
+  border-width: 1px;
+  border-radius: var(--radius-button);
+}
+.welcome-section { border-color: transparent; background-color: transparent; }
+.welcome-card {
+  padding: var(--button-padding-y) var(--button-padding-x);
+  border-color: var(--button-border);
+  background-color: var(--button-background);
+}
+.welcome-model { margin: 0px 0px 0px 12px; }
+.welcome-section:hover { background-color: var(--highlight-color); }
+.welcome-card:hover, .welcome-section:focus, .welcome-card:focus { border-color: var(--accent-color); }
+
+.welcome-heading { display: flex; align-items: center; column-gap: var(--space-panel); }
+.welcome-sign { width: 12px; flex-shrink: 0; font-size: var(--font-section); color: var(--muted-color); }
+.welcome-mark {
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border-width: 1px;
+  border-radius: 5px;
+  border-color: var(--ui-mark-border);
+  background-color: var(--ui-mark-fill);
+}
+.welcome-copy { display: flex; flex-direction: column; flex-grow: 1; flex-basis: 0px; min-width: 0px; }
+.welcome-name { font-size: var(--font-body); color: var(--accent-color); }
+
+.welcome-row { display: flex; width: 100%; }

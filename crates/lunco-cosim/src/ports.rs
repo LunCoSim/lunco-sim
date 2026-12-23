@@ -289,6 +289,7 @@ pub(crate) const AVIAN: &[AvianGroup] = &[
     crate::avian::FORCE_ACTUATOR_GROUP,
     crate::avian::TORQUE_ACTUATOR_GROUP,
     crate::avian::COLLIDER_CONTACT_GROUP,
+    crate::avian::COLLIDER_MASS_GROUP,
     crate::joint::REVOLUTE_JOINT_GROUP,
     crate::joint::PRISMATIC_JOINT_GROUP,
     crate::avian_queries::RAYCAST_GROUP,

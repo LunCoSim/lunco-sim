@@ -1005,7 +1005,7 @@ pub(super) fn resolve_camera_paths(
         // same local back, and the cell climbs without bound — observed as `cell.y`
         // 56 → 387 with the camera ascending to ~690 km, staring at empty space.
         //
-        // Only `MountedCamera` is dropped: that is the *follower*, which would
+        // Only `MountFollower` is dropped: that is the *follower*, which would
         // fight us for the Transform. The rig itself is exactly what we need, so we
         // keep it and take over the writes. (`Without<CameraPathDriven>` on the
         // mount systems is the steady-state guard; this is the catch-up for the
@@ -1016,7 +1016,7 @@ pub(super) fn resolve_camera_paths(
         // looking up from the camera here would permanently capture WorldGrid.
         commands
             .entity(camera)
-            .remove::<crate::camera_mount::MountedCamera>()
+            .remove::<lunco_spatial::MountFollower>()
             .try_insert((
                 lunco_camera_core::CameraPoseMode::Path,
                 lunco_spatial::GridAnchor,
@@ -1029,7 +1029,7 @@ pub(super) fn resolve_camera_paths(
                     aim_owned: true,
                     primed: false,
                 },
-                // Fence the interactive camera stack out. `MountedCamera` above is
+                // Fence the interactive camera stack out. `MountFollower` above is
                 // the only follower THIS crate knows about; the avatar's camera
                 // modes (free-flight, spring-arm, orbit) live a crate away, run in
                 // the same `PostUpdate`, and write the same `Transform` — measured

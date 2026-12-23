@@ -1,0 +1,125 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "explore",
+      "title": "explore",
+      "namespace": "explore",
+      "template": "ui/explore.html",
+      "stylesheet": "ui/explore.css",
+      "interactive": true,
+      "placement": {
+        "mode": "window",
+        "anchor": "top_left",
+        "offset": [
+          20,
+          60
+        ],
+        "width": 900,
+        "height": 700
+      },
+      "bindings": {
+        "title": {
+          "source": "title"
+        }
+      },
+      "charts": [
+        {
+          "id": "height",
+          "window_s": 20,
+          "interactive": true,
+          "time_axis": "main",
+          "series": [
+            {
+              "prim": "/RuntimeUiChart/Probe",
+              "signal": "position.y",
+              "label": "Height"
+            },
+            {
+              "prim": "/RuntimeUiChart/Twin",
+              "signal": "position.y",
+              "label": "Twin"
+            }
+          ]
+        },
+        {
+          "id": "speed",
+          "window_s": 20,
+          "interactive": true,
+          "time_axis": "main",
+          "series": [
+            {
+              "prim": "/RuntimeUiChart/Probe",
+              "signal": "linear_velocity.y",
+              "label": "Fall speed"
+            }
+          ]
+        },
+        {
+          "id": "many",
+          "window_s": 20,
+          "accepts_signals": true,
+          "series": [
+            {
+              "prim": "/RuntimeUiChart/Probe",
+              "signal": "position.x",
+              "label": "Probe x"
+            },
+            {
+              "prim": "/RuntimeUiChart/Twin",
+              "signal": "position.x",
+              "label": "Twin x"
+            },
+            {
+              "prim": "/RuntimeUiChart/Probe",
+              "signal": "position.y",
+              "label": "Probe y"
+            },
+            {
+              "prim": "/RuntimeUiChart/Twin",
+              "signal": "position.y",
+              "label": "Twin y"
+            },
+            {
+              "prim": "/RuntimeUiChart/Probe",
+              "signal": "position.z",
+              "label": "Probe z"
+            },
+            {
+              "prim": "/RuntimeUiChart/Twin",
+              "signal": "position.z",
+              "label": "Twin z"
+            },
+            {
+              "prim": "/RuntimeUiChart/Probe",
+              "signal": "position.y",
+              "label": "Height"
+            },
+            {
+              "prim": "/RuntimeUiChart/Twin",
+              "signal": "position.y",
+              "label": "Twin height"
+            }
+          ]
+        },
+        {
+          "id": "added",
+          "window_s": 20,
+          "accepts_signals": true,
+          "series": []
+        },
+        {
+          "id": "plain",
+          "window_s": 20,
+          "series": [
+            {
+              "prim": "/RuntimeUiChart/Probe",
+              "signal": "position.y",
+              "label": "Height"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

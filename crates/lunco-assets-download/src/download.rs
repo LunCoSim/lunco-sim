@@ -1398,16 +1398,21 @@ fn retain_install_backups(parent: &Path, max_count: usize) {
 mod tests {
     use super::*;
     use lunco_assets_core::{cache_dir, twin_cache_dir};
+    use sha2::{Digest, Sha256};
 
     fn test_control() -> DownloadControl<'static> {
-        struct Permit;
+        control_with("use_existing", "keep_existing")
+    }
+
+    fn control_with(cache: &'static str, install_mode: &'static str) -> DownloadControl<'static> {
+        struct Permit(&'static str, &'static str);
         impl lunco_hooks::ScriptHook for Permit {
             fn invoke(&self, _: &lunco_hooks::HookInvocation<'_>) -> lunco_hooks::HookResult {
                 use lunco_hooks::HookValue as V;
                 Ok(V::map([
                     ("allow_network", V::Bool(true)),
-                    ("cache", V::str("use_existing")),
-                    ("install_mode", V::str("keep_existing")),
+                    ("cache", V::str(self.0)),
+                    ("install_mode", V::str(self.1)),
                     ("backup", V::str("discard_after_commit")),
                     ("retain_max_count", V::Int(0)),
                     ("retry_delays_secs", V::Array(Vec::new())),
@@ -1419,7 +1424,7 @@ mod tests {
                 id: ASSET_DOWNLOAD_PREPARE_HOOK.into(),
                 backend: "test".into(),
                 deterministic: false,
-                hook: std::sync::Arc::new(Permit),
+                hook: std::sync::Arc::new(Permit(cache, install_mode)),
             })),
             ..Default::default()
         }
@@ -1467,6 +1472,68 @@ mod tests {
         }
         download_source(entry, "input", &settings, test_control(), Some(root.path())).unwrap();
         assert_eq!(std::fs::read(&destination).unwrap(), b"data");
+        server.join().unwrap();
+    }
+
+    /// A server can answer 200 with other bytes: a resized image, or an error
+    /// page. Neither may replace the installed file or be resumed later.
+    #[test]
+    fn unexpected_bytes_never_replace_the_installed_file() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/map.jpg", listener.local_addr().unwrap());
+        let replies = [
+            ("image/jpeg", "a preview"),
+            ("text/html", "<html>Not here</html>"),
+            ("image/jpeg", "the map"),
+        ];
+        let server = std::thread::spawn(move || {
+            for (kind, body) in replies {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = [0; 4096];
+                let count = stream.read(&mut request).unwrap();
+                let request = String::from_utf8_lossy(&request[..count]).to_ascii_lowercase();
+                assert!(!request.contains("range:"), "resumed rejected bytes");
+                let length = body.len();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\nETag: \"map\"\r\nConnection: close\r\n\r\n{body}"
+                )
+                .unwrap();
+            }
+        });
+        let expected = hex_digest(&Sha256::digest(b"the map"));
+        let manifest: lunco_assets_datasets::AssetCatalog = toml::from_str(&format!(
+            "[map]\nname='Map'\nurl='{url}'\ndest='map.jpg'\nsha256='{expected}'\n"
+        ))
+        .unwrap();
+        let entry = &manifest.assets["map"];
+        let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("map.jpg");
+        std::fs::write(&destination, b"the previous map").unwrap();
+        let settings = DownloadSettings {
+            max_attempts: 1,
+            ..Default::default()
+        };
+        let download = || {
+            let control = control_with("refresh", "replace");
+            download_source(entry, "map", &settings, control, Some(root.path()))
+        };
+        for (_, body) in &replies[..2] {
+            let received = hex_digest(&Sha256::digest(body.as_bytes()));
+            match download() {
+                Err(DownloadError::HashMismatch(want, got)) => {
+                    assert_eq!((want, got), (expected.clone(), received));
+                }
+                other => panic!("accepted {body:?}: {other:?}"),
+            }
+            assert_eq!(std::fs::read(&destination).unwrap(), b"the previous map");
+        }
+        download().unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"the map");
         server.join().unwrap();
     }
 

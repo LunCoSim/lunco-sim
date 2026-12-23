@@ -40,9 +40,12 @@ Arduino, one class per layer. The soil water and the sensing element come from
 (`SerialFeed`: calibration to wetness, sequence, unreadable, out-of-order and
 stale frames). `ProbeFeed` is the boundary its consumers read, and its one
 `SerialFeed` owns those rules for both sources. Its `inputs:simulated` selects
-where frames come from: `0` reads the live bridge's raw frames (`SetPorts` on
+where frames come from: `0` reads the live device's raw frames (`SetPorts` on
 `line_id`, `frame_counts`, `line_frames`, `frame_readable`, `frame_time_s` and
-`feed_mode`), `1` reads the simulated sketch with `feed_mode` 1. The bridge is
+`feed_mode`), `1` reads the simulated sketch with `feed_mode` 1. The Rhai tool
+`serial_feed` writes them from the lines a board prints, with no program outside
+LunCoSim: declare `#{ prefix, baud, target, mode }`, call `serial_feed::watch` when
+the scenario starts, and `serial_feed::apply` on each `serial.lines` event. It is
 transport only and never calibrates: each connection writes a new `line_id` and
 counts `line_frames` from zero, and a new line restarts frame order, so a replay
 may reuse older timestamps. Calibration is authored on the prim as

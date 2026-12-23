@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from runtime import POLL_INTERVAL_S, ProductionSession, ROOT, get_json
+from runtime import POLL_INTERVAL_S, ProductionSession, ROOT, get_json, wait_for_ready
 
 
 def tail(path: Path, lines: int = 20) -> str:
@@ -121,9 +121,12 @@ def run(port: int, timeout: float, scene: str, log_path: Path, scenario: str | N
             extra_args=("--no-throttle", "--scene", scene),
             log_path=log_path,
             windowed=True,
+            require_readiness=False,
         ) as session:
             pid = session.process.pid
             print(f"OWNED pid={pid} port={port} cwd={ROOT}", flush=True)
+            # A scene may test how a failed program is handled.
+            wait_for_ready(port, timeout, allow_failed_programs=True)
             wait_for_scene(session, scene, min(timeout, 45.0))
             # Wait for the scene-time selection boundary before issuing this
             # test's transport command while asynchronous scene preparation is

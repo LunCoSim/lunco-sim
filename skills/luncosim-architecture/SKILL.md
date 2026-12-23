@@ -197,6 +197,10 @@ scene teardown. Its fixed-step coordinator validates and captures due records,
 then publishes typed commit events in shared sequence order while simulation
 time is running; a pause leaves inputs queued for the next running tick. The
 controller applies semantic payloads before physical input sampling.
+Readings of external devices and services (`WatchModbus`, `WatchSerialLines`,
+`WatchJson`) take the same route: `lunco-hardware` admits each one as an
+`external_event`, and its commit publishes the event to scripts. A new external
+source must be admitted this way, not triggered as an event from its own system.
 Live runtime spawns also enter this commit boundary; the scene-command
 owner checks the current frame and catalog and inserts the reserved root
 identity before identity admission. Physical frames remain sampled at their

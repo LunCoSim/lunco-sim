@@ -45,6 +45,10 @@ pub struct InputBindingCollision {
 pub struct InputBindingConflicts(pub Vec<InputBindingCollision>);
 impl lunco_core::SceneResource for InputBindingConflicts {}
 
+/// Opens the application's system menu. No profile, recorder or command can use
+/// it, so a Twin cannot take the way out.
+pub const SYSTEM_KEY: KeyCode = KeyCode::F10;
+
 fn normalized_key(key: KeyCode) -> KeyCode {
     match key {
         KeyCode::ControlRight | KeyCode::SuperLeft | KeyCode::SuperRight => KeyCode::ControlLeft,
@@ -99,7 +103,18 @@ pub fn parse_shortcut(text: &str) -> Result<Vec<KeyCode>, String> {
     if normalized_chord(&keys).len() != keys.len() {
         return Err("A shortcut cannot repeat a key or modifier".into());
     }
+    refuse_system_key(&keys)?;
     Ok(keys)
+}
+
+/// Refuse a chord that contains [`SYSTEM_KEY`].
+pub(crate) fn refuse_system_key(keys: &[KeyCode]) -> Result<(), String> {
+    if keys.contains(&SYSTEM_KEY) {
+        return Err(format!(
+            "{SYSTEM_KEY:?} opens the system menu and cannot be bound"
+        ));
+    }
+    Ok(())
 }
 
 pub fn chord_matches(chord: &[KeyCode], keys: &ButtonInput<KeyCode>) -> bool {

@@ -14,14 +14,14 @@ Low-level primitives, document/journal systems, time, and cross-cutting concerns
 | **`lunco-geometry-core`** | Precision-preserving, renderer-independent geometry kernels: finite f64 AABB/OBB relations and convex profile extrusion. Shared by authored geometry tools without depending on ECS or USD mesh evaluators. |
 | **`lunco-core-runtime`** | Bevy runtime owner for core contracts: fixed simulation ticks, shared clock-free `SimulationCompletions` admission, rollback/netcode schedule anchors, pacing/barriers and borrowed revisioned scenario-access inspection, bounded priority admission, scoped queued transport permits and isolated native Bevy execution for immutable async preparation, gate instrumentation, subsystem toggles, recoverable synchronization helpers, and the runtime plugins that install those mechanisms; `EngineHealthPlugin` publishes `EngineHealthSnapshot` from an App's own frame diagnostics, so each rendering App reports its own frames. |
 | **`lunco-readiness`** | Readiness facts and their policy: the simulation registry (`ReadinessRegistry`, the `readiness.action` hook deciding proceed / hold one entity / hold the world) and presentation readiness (`presentation::PresentationReadiness`, where owners report `ui_mount`, `first_frame` and `dataset` items and the `readiness.presentation` hook marks each required or optional). It enforces nothing: `lunco-physics` applies holds, and `GetReadiness` reports both sides. |
-| **`lunco-exposure-core`** | Renderer-independent typed exposure registry (`EngineExposures`, `ExposureValue`, and refresh state) the `PortReadouts` requests that runtime UI port bindings place, `HeldProperties`, which keeps a producer's added properties in namespaces another producer projects, and `ChartFeeds`, the chart series requests and decimated signal history runtime UI charts draw. It has no application projection or UI policy; `lunco-luncosim-exposures` supplies the production projection. |
+| **`lunco-exposure-core`** | Renderer-independent typed exposure registry (`EngineExposures`, `ExposureValue`, and refresh state) the `PortReadouts` requests that runtime UI port bindings place, `HeldProperties`, which keeps a producer's added properties in namespaces another producer projects, and `ChartFeeds`, the chart series requests of each consumer and the decimated signal history that runtime UI charts and guided HUD cards draw. It has no application projection or UI policy; `lunco-luncosim-exposures` supplies the production projection. |
 | **`lunco-command-contracts`** | Pure mutation, session, acknowledgement, rejection, and synchronization-channel contracts shared by document, transport, networking, and runtime adapters without ECS. `Ack.data` uses the shared typed `HookValue` ABI; API JSON is created only at the external adapter. |
 | **`lunco-id`** | Platform-neutral 53-bit operation/entity ID generation shared by document and runtime identity boundaries. |
 | **`lunco-viewport-core`** | Renderer-independent viewport contract: explicit active-camera binding, scene visibility and layout state, monotonic initial-scene preparation start, viewport scheduling boundary, and the shared camera-ray construction used by scene-click owners. |
 | **`lunco-interaction-core`** | Renderer-independent cursor interaction contract: registered USD button policy, semantic pointer and tool-mode facts, editor tool gates, drag state, and the affected-entity marker consumed by scene, avatar, and camera runtimes. |
 | **`lunco-port-core`** | Shared co-simulation port substrate: `Port`, slot-backed `PortMap<T>`/`ScalarPortMap`, incremental topology identity, endpoint/control-surface components, `PortRegistry` with typed owner-supplied initial algebraic expressions, shared immutable backend snapshots and copy-on-write registration, resolution, shared topology invalidation, metadata with borrowed static or owned dynamic source/authority text, collision reporting, and process-local resolved handles fenced by registry/World/entity/contract leases, plus alias-aware atomic input admission. It is independent of the general engine core. |
 | **`lunco-spatial`** | BigSpace spatial substrate: f64 coordinate/frame helpers, the persistent `WorldRoot`/`WorldGrid` shell, atomic grid migration, hierarchy invariants, spatial markers, and the vehicle-neutral navigation law. It depends on `lunco-core` for the shared runtime-diagnostic resource, but core does not depend on spatial. |
-| **`lunco-core-session`** | Always-on session and authority substrate: network role/status, `SessionRegistry`, generic `ClaimControl`/`ReleaseControlClaim` transitions, typed replication scope, exact client connection and admitted remote scene, `ControlAuthorityChanged`, RBAC policy, prediction markers/input watermarks, bounded fixed-tick `PendingSessionInputs` with stable producer classification and reserved runtime-spawn identities, ordered typed commit events, capture, and session-dependent identity admission. |
+| **`lunco-core-session`** | Always-on session and authority substrate: network role/status, `SessionRegistry`, generic `ClaimControl`/`ReleaseControlClaim` transitions, typed replication scope, exact client connection and admitted remote scene, `ControlAuthorityChanged`, RBAC policy, prediction markers/input watermarks, bounded fixed-tick `PendingSessionInputs` with stable producer classification and reserved runtime-spawn identities, ordered typed commit events, publication of admitted external readings, capture, and session-dependent identity admission. |
 | **`lunco-command-macro`** | Procedural macros for the typed command system (`#[Command]` with a required `simulation`/`window` owner, `#[on_command]`, `register_commands!`; re-exported by `lunco-core`). |
 | **`lunco-workspace`** | Headless editor session management and typed document/replication lifetime facts: open Twins, active documents, perspectives, recents and their persistence (`RecentsPersistencePlugin`, added only by the World that owns the workspace), Twin settings and the open-Twin checks of `[settings]` (`settings_check`) and `[requires]` (`requirements_check`, with the published `ComponentVersions`), reported through `twin_findings`, `CreateTwin` with optional starter copies from `assets/starters/` (`TwinStarters` lists them), `ExportTwin` zip packages (`export`), project-local scene-loading and finite-world physics settings, their scope precedence, session scene overrides, and Twin-entry command payloads. |
 | **`lunco-workspace-api`** | API adapter for Workspace-owned queries (`ListOpenDocuments`, `ListRecentFiles`, `ListTwin`, `ReadActiveWorkspace`, `ReadActiveTwinContract`, `GetSceneLoadingSettings`, `GetPhysicsEscapeGuardSettings`, `GetTelemetryChannelLimitSettings`) and deferred project-settings write responses. Installable by windowed, headless, or offscreen hosts without making Workspace depend on the API layer. |
@@ -37,7 +37,7 @@ Low-level primitives, document/journal systems, time, and cross-cutting concerns
 | **`lunco-assets-catalog`** | Application bootstrap adapter for the shipped Rhai catalog policy: discovery, decoding, recipe lowering and typed route admission. Shared by desktop, browser mount preflight, CLI and scene validation. |
 | **`lunco-assets-transport`** | Small native HTTP transport boundary: bounded HTTP methods, idle-read timeouts, caller-scheduled retries, and representation-safe (strong-validator) resumable streaming. It has no catalog, archive, raster, or Bevy dependency. `RangeReader` gives `Read + Seek` over HTTP byte ranges in cached blocks, for reading part of a remote file. |
 | **`lunco-assets-download`** | Single-source native acquisition: cross-process source lock, durable verified prefix, SHA-256 verification, archive extraction, staging, and atomic installation. It does not discover catalogs or traverse recipes and has no Bevy or raster-processing dependency. An entry with a `window` installs only that latitude/longitude box of a remote cloud-optimized GeoTIFF. |
-| **`lunco-assets-processing`** | Native offline image/DEM/map/albedo/normal-map/glTF processors, with shared staging/commit and an open `ProcessorRegistry` selected by `ProcessConfig.kind`. Heavy decode and raster math live here. |
+| **`lunco-assets-processing`** | Native offline image/DEM/map/albedo/normal-map/glTF/time-series processors, with shared staging/commit and an open `ProcessorRegistry` selected by `ProcessConfig.kind`. Heavy decode and raster math live here. |
 | **`lunco-assets`** | Explicit Bevy provisioning and manifest-processing workers plus the asset-manager CLI. It composes the lightweight dataset contract with transport, download, processing, and renderer-independent operation status; ordinary asset readers should not depend on this package. Rhai selects and sequences authored provisioning and bake policy. |
 | **`lunco-modelica-assets`** | Native Modelica asset packaging and indexing: bundles source-library files and pre-parsed Rumoca definitions for the web runtime, provides the shared editor-index tools, and runs the native source-library lifecycle (`NativeLibraryIndexerPlugin`, `RebuildModelicaLibraryIndex`) beside the engine; keeps Modelica build-only dependencies out of the generic asset manager. |
 | The shared dataset read contract includes worker-prepared input availability
@@ -104,7 +104,7 @@ The "Brains and Brawn" — Flight Software (FSW), On-Board Computer (OBC), mobil
 | **`lunco-avatar-camera`** | Avatar-specific camera realization: typed subject-binding and release transactions, explicit inertial BigSpace orbital placement, focus/return transactions, interactive-camera initialization, bounded body resolution, vessel spring-arm follow, collision-aware local locomotion, and the surface/orbit lifecycle handoff. It consumes avatar camera contracts as a focused runtime package. |
 | **`lunco-avatar`** | Headless-safe specialized local-avatar runtime: control authority, scene interaction, and avatar control transactions. A successful camera-bound possession emits a generic camera transaction; subject binding, follow policy, and presentation transitions are realized by `lunco-avatar-camera`. Semantic input projection lives in `lunco-avatar-input`; generic camera realization and easing ownership live in `lunco-camera-runtime`, and optional egui presentation in `lunco-avatar-ui`. Camera selection lives in `lunco-usd-bevy-camera`; the shared viewport contract lives in `lunco-viewport-core`. |
 | **`lunco-avatar-ui`** | Optional egui presentation adapter for `lunco-camera-core`, `lunco-embodiment-core`, and `lunco-avatar-policy`: avatar status panel, camera/name-tag and notification overlays, and the Avatar settings row. It does not depend on the avatar runtime implementation. |
-| **`lunco-hardware`** | Generic physical sensors bridging `Port` values to `avian3d`, plus read-only external watches (`WatchModbus`, `WatchJson`, `UnwatchModbus`, `UnwatchJson`) delivered to scripts as `modbus.snapshot`/`fetch.json` events. |
+| **`lunco-hardware`** | Generic physical sensors bridging `Port` values to `avian3d`, plus read-only external watches (`WatchModbus`, `WatchSerialLines`, `WatchJson` and their `Unwatch…` commands) admitted as session inputs and delivered to scripts as `modbus.snapshot`/`serial.lines`/`fetch.json` events. |
 | **`lunco-controller`** | Specialized vessel-control adapter: translates semantic `UserIntent` actions into authored port writes, handles control authority and input injection, and yields a vessel to its owning session (spec 034). Shared keymap settings live in `lunco-input-core`. |
 
 ---
@@ -158,7 +158,7 @@ crates. Project declarations are generated from the schema source by
 | **`lunco-usd-sim-domain`** | Render-free USD domain projection: its public `network` module reads and validates component-network facts, `synthesis` owns Rhai-backed policies and generated-plan contracts, and the parent module owns Modelica member-class lifecycle, ECS projection, and lifecycle-queued generated-source document synchronization using `lunco-usd-sim-core::PendingEntityWork`. Generic USD actuator lowering lives in `lunco-usd-actuation`; its optional API query providers live in `lunco-usd-sim-domain-api`. |
 | **`lunco-usd-sim-domain-api`** | Optional typed API query providers for generated Modelica source inspection, bounded metadata reads, and linked-document source/generation checks. Kept outside the render-free domain projector so its direct dependency set does not include the `lunco-api` query surface. |
 | **`lunco-usd-sim-celestial`** | Independent render-free projector for USD-authored celestial anchors, orbits, link nodes, occluders, and reflected-light metadata. It owns the celestial projection marker and does not depend on vehicle or cosimulation projection. |
-| **`lunco-usd-sim-shader`** | Independent render-free projector for `UsdShade` WESL material intent. It authors `ShaderLook` and consumes per-surface shader changes and scene projection resets. `ShaderPortsPlugin` is its co-simulation port backend for live shader values; a presentation World installs only `UsdShaderPlugin` and `ShaderLivePresentationPlugin`. |
+| **`lunco-usd-sim-shader`** | Independent render-free projector for `UsdShade` WESL material intent. It authors `ShaderLook` and consumes per-surface shader changes and scene projection resets. `ShaderPortsPlugin` is its co-simulation port backend for live shader values. `live_look::LiveLook` records the look an interactive edit gave an entity, so a presentation World can show it; a presentation World installs only `UsdShaderPlugin` and `ShaderLivePresentationPlugin`. |
 | **`lunco-usd-sim-telemetry`** | Independent render-free Avian rigid-body and wheel telemetry recorder. It publishes through the shared signal/telemetry registries and is isolated from USD vehicle projection changes. Its per-source dense channel slots retain lease-checked recording bindings and metadata-publication revisions; the shared signal registry owns metadata and history. A compact reusable extraction buffer preserves the configured fixed-time cadence. |
 | **`lunco-usd-terrain`** | Terrain bridge: projects authored terrain prims into `lunco-terrain-surface`'s `DemTerrainRequest` + composable `TerrainLayerStack` (craters / rocks / edits), and carries hand edits back as journaled, undoable USD ops on the document's **runtime** layer. Standard `UsdShade` owns terrain material intent. |
 | **`lunco-scene-command-contracts`** | Typed scene-command payloads shared by editor producers and runtime handlers. It owns no observer behavior; UI packages depend on these contracts instead of the scene-handler implementation. |
@@ -199,32 +199,31 @@ The editor shell, visualization framework, generic 2D canvas, in-scene/luncosim 
 
 | Crate | Responsibility |
 | :--- | :--- |
-| **`lunco-workbench-core`** | Renderer-independent workbench contracts: `Panel`/`PanelCtx`, instance-tab identity and restoration contracts, tab/source-view commands, typed registered/native source drag addresses, scene display state, pending close state, application close guards, panel registration, runtime-owned perspective identities, the stable `VIEW_PERSPECTIVE_ID`, layout admission/plans, menu contributions, generic empty-viewport actions, the published `WorkbenchSnapshot`, and shell scheduling labels. It uses the Bevy ECS substrate and egui types but does not pull `bevy_render`, `bevy_egui`, `egui_dock`, storage, or window/render services. |
+| **`lunco-workbench-core`** | Renderer-independent workbench contracts: `Panel`/`PanelCtx`, instance-tab identity and restoration contracts, tab/source-view commands, typed registered/native source drag addresses, scene display state, pending close state, application close guards, panel registration, data-declared dock panels (`AuthoredPanels`), runtime-owned perspective identities, the stable `VIEW_PERSPECTIVE_ID`, layout admission/plans, menu contributions, generic empty-viewport actions, the published `WorkbenchSnapshot`, and shell scheduling labels. It uses the Bevy ECS substrate and egui types but does not pull `bevy_render`, `bevy_egui`, `egui_dock`, storage, or window/render services. |
 | **`lunco-viewport-core`** | Small renderer-independent measured viewport geometry contract. Owns the physical-pixel `PanelRect` value shared by scene, camera, editor, and shell adapters without coupling that value to egui or the Workbench implementation. |
 | **`lunco-workbench-widgets`** | Shell-independent egui presentation primitives: semantic vector icons, standard text editors, the shared panel `empty_state` and start-surface `action_row`, and consistent hierarchy rows styled by `Theme.typography.tree`. Recursive and header-only branches share disclosure state; virtualized trees allocate only a fixed-height header. Lightweight panel crates use it without linking the concrete dock shell. |
 | **`lunco-workbench-layout`** | Renderer-independent `egui_dock` layout state: perspective registration/activation, live and cached tab retirement, view-owned instance restoration, dock snapshots, panel placement, split sanitization, and scene-interaction synchronization. It consumes workbench contracts/state without the concrete Bevy/egui shell. |
 | **`lunco-workbench-perf-ui`** | Reusable performance capability: persisted HUD settings, typed toggle command, Bevy frame and system-information diagnostics, and live `PerfStats`. It reads render, physics, Modelica and memory measurements from the shared engine-health exposure; the concrete shell only renders the values. |
-| **`lunco-workbench`** | The concrete IDE-like shell: `bevy_egui` rendering, panel-host consumption, viewport integration, shell-owned command observers, and revision-fenced Rhai perspective composition with `InspectWorkbench`. Dock layout state and perspective materialization are supplied by `lunco-workbench-layout`; headless adapters use the core/layout contracts without linking this shell. |
+| **`lunco-workbench`** | The concrete IDE-like shell: `bevy_egui` rendering, panel-host consumption, viewport integration, shell-owned command observers, and revision-fenced Rhai perspective composition with `InspectWorkbench`. It publishes the data and typed editing commands of the HTML Keybindings and Twin settings panels. Dock layout state and perspective materialization are supplied by `lunco-workbench-layout`; headless adapters use the core/layout contracts without linking this shell. |
 | **`lunco-workbench-help-ui`** | Optional perspective help popup, control-reference registry, live control sections and the `OpenPerspectiveHelp` command (F1). Task descriptions and titles come from the perspective owner; the shell builds Help navigation from the current registry. It keeps egui rendering outside `lunco-workbench-core`. |
-| **`lunco-workbench-guided-ui`** | Optional application-level adapter for scene-scoped guided presentation: Rhai-driven persistent HUDs, widget spotlights, coach-mark tours, and recoverable guided-target surfaces. Its registered scene resource resets after shutdown and entity-removal callbacks; objectives visibility is an application preference. It consumes the workbench core's generic anchors and render-set contracts but does not make the base shell depend on guided/tutorial behavior. |
+| **`lunco-workbench-guided-ui`** | Optional application-level adapter for scene-scoped guided presentation: Rhai-driven persistent HUDs with charts and gauges of recorded signals, widget spotlights, coach-mark tours, and recoverable guided-target surfaces. Its registered scene resource resets after shutdown and entity-removal callbacks; objectives visibility is an application preference. It consumes the workbench core's generic anchors and render-set contracts but does not make the base shell depend on guided/tutorial behavior. |
 | **`lunco-workbench-file-dialog`** | Reusable native/wasm file-dialog capability: typed open/save/folder requests, backend resolution events, browser-picked text, and browser downloads. It owns dialog dependencies (`rfd`/wasm DOM) outside storage, document, and shell contracts. |
 | **`lunco-workbench-file-ops`** | Reusable windowed file-workflow adapter: typed picker commands, picker-result routing, Twin/document save and rename coordination, and immutable ExportText snapshots with asynchronous destination/write completion. It reuses `lunco-storage`, `lunco-workbench-file-dialog`, `lunco-workspace`, and document contracts without making storage own UI policy. |
-| **`lunco-workbench-runtime-ui`** | Reusable HUI/Flair runtime-authored surface mechanism: manifest loading, retained surface lifecycle, placement, styling, input regions, capture readiness, pointer-location-based collection scrolling, keyboard/assistive control activation and labels, the accessible View → HUD controls menu, generic semantic action transport, Twin-scoped typed screen values (`SetRuntimeUiValues`), GPU-drawn signal charts (`<chart>`), keyboard-navigable data-source tables (`<table>`), and UI test commands that find, press and type into controls by id or label. Hosts supply exposures, gates, Twin state, and recorder mode; application-specific actions stay outside this crate. |
 | **`lunco-workbench-text-editor`** | Reusable generic source editor: source-only text paths, asset/Twin/ephemeral source loading, async storage writes, tab lifecycle, and source-editor panel registration. It reuses the core source/tab contracts and shared text-editor widget without depending on the concrete docking shell. |
 | **`lunco-workbench-state`** | Reusable per-Twin session state: persisted document snapshots, domain codec registry, dock snapshot schema, runtime-surface layout state, storage-backed load/save, and the layout-provider contract used by concrete shells. |
 | **`lunco-workbench-window`** | Reusable OS-window capability: typed minimize/maximize/close commands, merged-titlebar construction, settings-backed geometry persistence, and explicit native placement. It depends on Bevy window APIs and `lunco-settings`, not the concrete Workbench shell. |
 | **`lunco-workbench-browser`** | Reusable Twin and Files browser feature: browser section registry and query state, filesystem and library navigation, rename/open actions, and the `TwinBrowserPanel` Twin browser with selected file/library/domain views. It depends on workbench core/widgets and document/workspace contracts, but not the concrete docking shell or dataset processing stack. |
 | **`lunco-workbench-datasets-ui`** | Optional browser presentation for Twin-declared downloadable resources. It projects `lunco-assets-datasets`' shared registry and emits its typed request/cancel events without making the generic browser depend on provisioning and processing. |
 | **`lunco-capture`** | Render-bound screenshot and deterministic offline-recording capability: typed capture commands, GPU readback, frame pacing, PNG/video sinks, recording status, and bounded independent scene-scoped live camera views. It is an application capability shared by the workbench and windowless/offscreen hosts, not a workbench subsystem. |
-| **`lunco-ui`** | Reusable UI infrastructure: cached widgets, 3D world panels, command builders, shared selection/modal resources, and the bounded log model/renderer. It uses workbench contracts and shell-independent widgets; domain panels own their presentation snapshots. |
-| **`lunco-viz-core`** | Render-free visualization identity substrate: the shared `VizId` used by visualization registries, plot state, and headless consumers. It has no Bevy or rendering dependency. |
+| **`lunco-ui`** | The one general UI crate: HUI/Flair manifest loading, retained surface lifecycle, placement, HTML dock panels, styling, input regions, capture readiness, scrolling, keyboard/assistive control activation and labels, the accessible View → HUD controls menu, semantic action transport, Twin-scoped typed screen values (`SetRuntimeUiValues`), GPU-drawn signal charts (`<chart>`), keyboard-navigable data-source tables (`<table>`), editable node-and-wire diagrams (`<diagram>`, on `lunco-canvas`), a key recorder (`<shortcut>`), the system layer no Twin can cover or change (F10 menu, fault notice, permission prompts), forms owned by the application or a Twin, and UI test commands that find, press and type into controls by id or label. It also owns the shared modal queue, the bounded log model and its table rows, busy indicators, the egui resource-image loader and document-change repaints that egui panels still use. It depends on no domain crate, and no domain crate depends on it; `scripts/check_ui_boundary.sh` checks both. Hosts supply exposures, gates, Twin state, and recorder mode. |
+| **`lunco-viz-core`** | Render-free visualization identity substrate: the shared `VizId` used by visualization registries, plot state, and headless consumers, `SteadyRange`, the value-axis rule of charts that follow their newest samples, and `axis_range` and the value and time-span text that HTML charts and guided HUD cards share. It has no Bevy or rendering dependency. |
 | **`lunco-viz`** | Domain-agnostic visualization: persistent incremental telemetry presentation index with `InspectTelemetryCatalog` diagnostics, `SignalRegistry`, LinePlots, reusable multi-series trajectory plots, scene-scoped widget buffers/tasks/actions, and future 3D/Rerun bridges. |
-| **`lunco-canvas`** | Stateful 2D scene editor substrate for diagrams and annotation overlays. |
+| **`lunco-canvas`** | Stateful 2D scene editor substrate for diagrams and annotation overlays: scene, viewport, tools and orthogonal wire routing. |
 | **`lunco-luncosim-edit-core`** | Headless-safe scene-editing mechanisms: spawn and terrain tools, scene picking, typed command registration, and ECS state. |
 | **`lunco-luncosim-edit-gizmo-ui`** | Focused rendered transform-gizmo capability: render-space proxies, USD preview pose transactions, camera binding, and live-body drags sent to the simulation as body-drag commands; it never mutates physics state. It owns the external `transform-gizmo-bevy` dependency independently of the editor panels. |
 | **`lunco-luncosim-edit-ui`** | Rendered scene-editing presentation: egui/workbench panels, selection and preview adapters (the selection highlight and gizmo are projected from `SelectedEntities`), document-scoped opt-in pointer-move hooks, primary-drag delivery to `scene_interaction::on_drag` with `SetViewportRect` screen rectangles, physics diagnostics, bounded background construction of transient USD curve views, and `InspectUsdCurveView` status for current curve-view results. Its USD Connections workspace shares topology, interface and binding views, Rhai presentation policy, source-owned Modelica icons, journaled authoring and bounded runtime inspection. It composes the focused transform-gizmo package. |
-| **`lunco-luncosim-edit-inspector-core`** | Renderer-independent, scene-scoped Inspector readout snapshot and change gate. It owns the bounded ECS queries for sun, camera, ambient, and joint facts; the rendered Inspector consumes this package without moving those scans into egui paint. |
-| **`lunco-luncosim-edit-inspector-ui`** | Domain-heavy Inspector and authored USD panels: standard USD joint/animation/mount/variant/parameter view models plus environment/entity authoring surfaces. Parameter drafts follow their explicit document and preview lifetimes, independently of panel paint. It is installed explicitly by windowed composition roots. |
+| **`lunco-luncosim-edit-inspector-core`** | Renderer-independent, scene-scoped Inspector readout snapshot and change gate. It owns the bounded ECS queries for sun, camera, ambient, and joint facts; the Inspector and Environment publishers consume it. |
+| **`lunco-luncosim-edit-inspector-ui`** | Domain-heavy Inspector and authored USD panels: standard USD joint/animation/mount/variant/parameter view models plus the rows of the HTML Inspector and the data of the HTML Environment panel. Parameter drafts follow their explicit document and preview lifetimes, independently of panel visibility. It is installed explicitly by windowed composition roots. |
 | **`lunco-usd-prim-tree-ui`** | Reusable composed-USD prim hierarchy panel and reactive view model. It is independent of the domain Inspector and its physics/environment authoring dependencies. |
 | **`lunco-render`** | Render-free appearance intent, including screen-constant marker sizing and visibility, typed scalar/float texture updates, and graphics settings; `RenderQualityPolicyPlugin` resolves Rhai-owned profiles for graphical and headless scene projection. Names `Mesh3d`, never `MeshMaterial3d`. |
 | **`lunco-render-recovery`** | Render-bound GPU health and presentation recovery: wgpu error handling, adapter shadow-capability admission, transient shadow-map resolution reduction after allocation OOM, bounded failure escalation, presentation gating, and scene-teardown rearming. It is independent of the workbench shell. |
@@ -280,6 +279,7 @@ Logic engines for dynamic simulation behavior, the tool registry, and industrial
 | **`lunco-hooks-plugin-api`** | Edition-2024 native-provider ABI v2: stable descriptor/capability structs, callback status protocol, and typed invocation wire helpers carrying arguments and runtime context. |
 | **`lunco-hooks-native`** | Optional native-provider host: loads Twin-approved shared libraries, validates descriptors against reflected installable hooks, adapts callbacks to `ScriptHook`, and removes exact registrations at Twin teardown. |
 | **`lunco-lint`** | Universal lint substrate: shared `Diagnostic` findings, scoped `LintReport` lifecycle, and `run_lint(hooks, domain, facts)`, which asks the App's `lint.<domain>` hook what is wrong with a domain's facts. Rules are authored (`assets/scripting/policy/lint_<domain>.rhai`), never compiled here. This crate declares domain hook contracts without extracting their subject facts. Stage/file checks are explicit through `RunLint` and `ValidateAsset` in `lunco-scene-validation`; its native solver-profile producer also consumes configuration changes. See `docs/architecture/lint-substrate.md`. |
+| **`lunco-scripting-ui`** | Hands the semantic actions of HTML surfaces (`RuntimeUiAction`) to the `on_action` hook of the `runtime_ui` Rhai tool and reports failures. LunCoSim calls it for the actions it does not handle itself; Lunica installs `RuntimeUiPolicyPlugin`. It keeps `lunco-ui` free of scripting. |
 | **`lunco-behavior`** | Dependency-free task-tree kernel (mechanism, no bevy/avian/rhai): `Ctx`-driven composites (`Sequence`/`Selector`/`Parallel`), reactive composites, loops, decorators, and timed/event leaves. `lunco-scripting-rhai-runtime` owns the Rhai-facing task programs. Node catalogue: [docs/behaviour-trees.md](./behaviour-trees.md). |
 
 ---
@@ -431,7 +431,7 @@ archives, raster, SVG, GeoTIFF, or native processing.
 
 **`lunco-assets-runtime`**
 The Bevy asset-source, authored-text, and selected-dataset runtime. It owns
-source registration, discovery/catalogs, typed scene inventory facts from admitted Twin inventories, canonical installed-source admission with language-neutral resident inventories, library/model/script/text loaders,
+source registration, discovery/catalogs, typed scene inventory facts from admitted Twin inventories, canonical installed-source admission with language-neutral resident inventories, library/model/script/text loaders, the checked and hashed `TimeSeriesAsset`,
 policy-requested dataset artifact reads, web fetch integration, the optional
 shared egui byte loader, and the asset-manifest tool while consuming identity and storage contracts from
 `lunco-assets-core` and dataset declarations from `lunco-assets-datasets`.
@@ -443,7 +443,8 @@ retirement after the runner ends.
 **`lunco-assets-datasets`**
 The lightweight dataset contract boundary. It admits typed catalog projections,
 scoped dataset identity, artifact-path and integrity contracts, lifecycle state,
-process-output ownership validation, and the Bevy registry and command events. It deliberately excludes network,
+process-output ownership validation, the time-series artifact and its period totals,
+and the Bevy registry and command events. It deliberately excludes network,
 archive, image, GeoTIFF, and native processing dependencies so readers and
 domain crates can inspect dataset state without linking the provisioning stack.
 
@@ -476,7 +477,7 @@ External stages use declared inputs, explicit process arguments and captured
 logs. One staging/validation/commit boundary publishes leaf and bundle
 artifacts with separate scratch and rollback storage and operation-level
 filesystem diagnostics.
-Lightweight recipe/receipt types remain in `lunco-assets-datasets`; policy stays
+Lightweight recipe/receipt types and the `TimeSeries` artifact remain in `lunco-assets-datasets`; policy stays
 authored. See [artifact processing](architecture/asset-processing.md).
 
 **`lunco-assets`**
@@ -496,7 +497,7 @@ Content-addressed precompute disk cache. Provides the `bake_or_load` mechanism t
 Centralized design tokens read from CSS theme stylesheets; the bundled system stylesheet uses the Catppuccin palette. Provides semantic colors for general UI and schematic editors (which themes exist is the `ui.theme.select` Rhai policy, applied by `lunco-workbench`), plus theme-owned egui typography roles for headings, body copy, buttons, labels, tree rows, captions, and dense data.
 
 **`lunco-settings`**
-Centralised user-settings system. Persists one namespaced JSON file at `<OS config dir>/lunco/settings.json` with auto-save on change, giving subsystems a single place to read and write per-user preferences. It also owns the application-wide `DownloadSettings` policy: total attempts, exponential retry delay, and delay cap.
+Centralised user-settings system. Persists one namespaced JSON file at `<OS config dir>/lunco/settings.json` with auto-save on change, giving subsystems a single place to read and write per-user preferences. The Worlds of a process share one document; the host's World writes the file. It also owns the application-wide `DownloadSettings` policy: total attempts, exponential retry delay, and delay cap.
 
 **`lunco-command-macro`**
 Procedural macros for the typed command system. Provides the `#[Command]`, `#[on_command]`, and `register_commands!` macros used to simplify the creation and registration of simulation actions.
@@ -717,7 +718,7 @@ The application UI shell adds it explicitly when avatar presentation is
 enabled; headless avatar consumers do not compile it.
 
 **`lunco-hardware`**
-Generic physical sensors that bridge `Port` values to the `avian3d` physics engine, and the external watches in `external.rs`. `WatchModbus` polls Modbus RTU holding registers (function 0x03) or input registers (0x04, `registers = "input"`) on every serial port whose name starts with its `prefix`, with the given baud and parity (`none`, `even`, `odd`); an unknown parity or register kind and a period outside 20–60000 ms are rejected. It reads through the `serialport` crate on Linux, macOS and Windows: a `/dev/` path (`/dev/ttyUSB`, or a stable `/dev/serial/by-id/usb-…` link that is found again after a replug) or a `COM` name. A port the user may not open reports the device's owning group and the `usermod -aG` command to join it; `WatchJson` fetches HTTPS JSON and `OpenWebPage` opens a page, each only on a host the Twin declares in `twin.toml` `[network]` (`fetch_hosts`, `page_hosts`): exact host, https only, no redirects. A Twin script is held to its own Twin, any other caller to the active Twin. Recent Events lists a Twin's declared hosts when it opens; malformed entries are `twin-network-host-invalid` findings. Each watch runs on its own thread until `UnwatchModbus`/`UnwatchJson` ends it, it is reconfigured, or the Twin whose script started it closes (`TwinClosed`). A serial port is held exclusively (on Unix an exclusive `flock` plus `TIOCEXCL`, on Windows an exclusive COM open) while a watch reads it; a second reader gets an error naming the port in that port's snapshot entry. Gates: `luncosim test --scene scenes/tests/hardware_watch_lifecycle.usda` and the editor test `twin_network_hosts`.
+Generic physical sensors that bridge `Port` values to the `avian3d` physics engine, and the external watches in `external.rs`. `WatchModbus` polls Modbus RTU holding registers (function 0x03) or input registers (0x04, `registers = "input"`) on every serial port whose name starts with its `prefix`, with the given baud and parity (`none`, `even`, `odd`); an unknown parity or register kind and a period outside 20–60000 ms are rejected. It reads through the `serialport` crate on Linux, macOS and Windows: a `/dev/` path (`/dev/ttyUSB`, or a stable `/dev/serial/by-id/usb-…` link that is found again after a replug) or a `COM` name. `WatchSerialLines` reads the text lines a device prints on such a port, for example an Arduino, and sends each line once in a `serial.lines` event with its receive time, its number, and the connection it came from; without new lines an event still reports the port twice a second. The Rhai tool `serial_feed` (`assets/scripting/tools/serial_feed.rhai`) writes those lines to a feed model's live inputs. A port the user may not open reports the device's owning group and the `usermod -aG` command to join it; `WatchJson` fetches HTTPS JSON and `OpenWebPage` opens a page, each only on a host the Twin declares in `twin.toml` `[network]` (`fetch_hosts`, `page_hosts`): exact host, https only, no redirects. A Twin script is held to its own Twin, any other caller to the active Twin. Recent Events lists a Twin's declared hosts when it opens; malformed entries are `twin-network-host-invalid` findings. Each watch runs on its own thread until its `Unwatch…` command ends it, it is reconfigured, or the Twin whose script started it closes (`TwinClosed`). A serial port is held exclusively (on Unix an exclusive `flock` plus `TIOCEXCL`, on Windows an exclusive COM open) while a watch reads it; a second reader gets an error naming the port in that port's snapshot entry. Gates: `luncosim test --scene scenes/tests/hardware_watch_lifecycle.usda`, `soil_probe_feed.usda` for `serial_feed`, and the editor test `twin_network_hosts`.
 
 **`lunco-input-core`**
 Shared input settings and projection. It owns the persisted `InputBindingsSettings`
@@ -892,8 +893,8 @@ coalesced `UsdSceneChangeBatch` path/generation message,
 visual-split markers, and the
 stage revision/ancestry helpers, authored billboard contracts, and the runtime
 namespace visibility owner (`RuntimeVisibilityOverride`, indexed subtree
-reconciliation and native Imageable opinions). The same owner is consumed by
-both `SetSceneView` and interactive `SetObjectProperty`. It also owns the shared
+reconciliation and native Imageable opinions). `SetSceneView` consumes that
+owner; interactive `SetObjectProperty(visible)` is a `SetSceneView` write. It also owns the shared
 USD primitive and indexed-mesh readers and the composed collision/placement envelope readers in
 `lunco_usd_bevy_scene::collision` (`collision_aabb`, `prim_geometry_aabb`, and
 `ObjectAabb`). Avian, terrain, and other headless projections depend on this
@@ -1126,7 +1127,8 @@ lifetime contract at this owner.
 **`lunco-usd-sim-cosim`**
 USD-to-cosim translator. `UsdSimCosimPlugin` installs source discovery,
 wiring, readiness, telemetry projection, and the Modelica/script participant
-exchange independently from vehicle realization. Wiring facts are cached by
+exchange independently from vehicle realization. It owns the GeoTIFF band asset
+that dataset prims sample, so geodesy stays out of the shared asset runtime. Wiring facts are cached by
 composed generation and instance, with unchanged runtime edges retained across
 unrelated endpoint arrivals. Source edges preserve the authored prim and named
 port; the shared port registry selects the producer, including child-backed
@@ -1147,7 +1149,9 @@ rediscovery, delegating worker and observation retirement to Modelica component
 teardown. Source admission rejects an absent runnable target at this owner.
 Generic scene commands and mount/teardown mechanics live in
 `lunco-usd-bevy-runtime-core`; `sync` owns the
-fixed-step port exchange and authored event projection. Its optional API query
+fixed-step port exchange and authored event projection. `datasets` publishes
+`LunCoDatasetAPI` constants, time series, rasters and live values as participant outputs
+and names replayed files in the session capture. Its optional API query
 providers live in `lunco-usd-sim-cosim-api`.
 
 **`lunco-usd-sim-cosim-api`**
@@ -1317,7 +1321,7 @@ explicitly by a host after `lunco-workbench`. The generic `HelpAnchors` and
 `ViewportPlaceholder` resources remain in `lunco-workbench-core`, so hosts can
 publish empty-state guidance and typed actions without making the shell depend
 on a tutorial implementation. Script-owned and explicitly named scene HUD cards
-apply one perspective scope to hints, objectives, actions, and input. Their
+apply one perspective scope to hints, objectives, signals, actions, and input. Their
 callback leases retire with card replacement, script retirement, scene reset,
 and Twin close; a click dispatches only a live lease, and the shared scripting
 queue revalidates its scope and scene generation before execution. The shell
@@ -1340,8 +1344,8 @@ App-owned resource, return admission errors, and retire blob URLs in the next
 browser task or on teardown. Native dialog retirement suppresses completion;
 `rfd` does not expose forced closure of a displayed OS dialog.
 
-**`lunco-workbench-runtime-ui`**
-Reusable HUI/Flair surface presentation. It owns the generic manifest asset
+**`lunco-ui`**
+The general UI crate. It owns the generic manifest asset
 loader, retained tree lifecycle, authored placement and styling bridge, input
 regions, render-readiness acknowledgement, and open semantic action transport.
 Labelled press controls join keyboard navigation and the accessible View → HUD controls menu;
@@ -1353,8 +1357,10 @@ and exposure namespaces across workspace changes. Their callbacks use an
 application lifetime with no Twin target.
 [Runtime UI surface ownership](architecture/runtime-authored-ui.md#application-and-workspace-surface-ownership)
 The `lunco-luncosim-ui` host supplies capture mode and named gates and handles
-application actions; the runtime UI crate does not name cameras, terrain, or
-models. Runtime surface assets remain under `assets/ui/` and are loaded through
+application actions; `lunco-ui` does not name cameras, terrain, or models.
+Domain crates publish typed data and accept typed commands, and never depend on
+it. `scripts/check_ui_boundary.sh` fails when either direction is broken and
+lists the domain crates that still draw with egui. Runtime surface assets remain under `assets/ui/` and are loaded through
 Bevy's asset system rather than embedded in Rust tests.
 
 **`lunco-workbench-window`**
@@ -1403,9 +1409,6 @@ linking the shell.
 The owner registers `StatusBus` as a scene resource; clear, reload and active
 Twin closure retire visible history and work handles while retaining counters.
 
-**`lunco-ui`**
-Reusable UI infrastructure. Provides the `WidgetSystem` for cached ECS widgets, support for typed commands, and `WorldPanel` for 3D in-scene UI elements attached to entities.
-
 **`lunco-viz`**
 Domain-agnostic visualization framework. Collects simulation data into a `SignalRegistry` and renders it via `Visualization` kinds into view targets. Scene-scoped independent telemetry HUDs reuse native grids, plot controls, scene-area anchors and native window resizing without opening a document.
 
@@ -1453,15 +1456,16 @@ not recompile the gizmo adapter.
 
 **`lunco-luncosim-edit-inspector-ui`**
 Domain-heavy Inspector and authored USD panels. It owns USD parameter, variant,
-mount, joint, and animation view models plus environment and component
-authoring surfaces. It consumes shared selection and viewport contracts without
+mount, joint, and animation view models, the rows of the HTML Inspector
+(`assets/ui/inspector.html`) with the edits they make, and the data of the HTML
+Environment panel (`assets/ui/environment.html`). It consumes shared selection and viewport contracts without
 depending on the broader scene-editing interaction package.
 
 **`lunco-luncosim-edit-inspector-core`**
 Renderer-independent Inspector readout capability. It owns the bounded ECS
 queries for sun, camera, ambient, and joint facts plus the value-based change
-gate that avoids rescanning a quiescent scene. The egui Inspector consumes its
-`InspectorView`; it does not perform these world scans while painting.
+gate that avoids rescanning a quiescent scene. The Inspector and Environment
+publishers consume its `InspectorView`.
 
 **`lunco-usd-prim-tree-ui`**
 Reusable composed-USD prim hierarchy panel and change-driven view model. It

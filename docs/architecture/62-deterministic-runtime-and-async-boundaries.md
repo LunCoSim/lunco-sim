@@ -354,9 +354,17 @@ closure before committing either the source or prepared AST registry. Native
 load completion alone is insufficient; pending publication retains the request
 and hold. Invalid closures commit neither registry. Built-in preludes and Twin
 tool libraries use that same closure owner. Load, identity or import-closure
-failure raises `scenario-source-failed` at the scripting owner and retains the
+failure raises `scenario-source-failed` at the scripting owner, with the source
+as its subject and the file that failed in its detail, and retains the
 authored input and its admission until replacement or removal. Failed sources
 are terminal for that revision rather than retried every frame.
+
+The hold of an authored source says what the source waits for: a file that is
+still being read, the dataset manifests of its scope, or a dataset that is not
+installed. `/api/ready` lists it under `preparation`. A wait of more than 30
+seconds for one thing also raises the `scenario-source-waiting` finding and a
+log warning. Slow storage is not a failure, so the hold stays and the finding
+leaves when the source loads.
 
 Rhai compilation, dependency planning, initialization and `on_start` run in an
 ordered pre-tick lifecycle pass; the preparation hold remains active until
@@ -742,6 +750,14 @@ configured failed-participant action. The item's label is
 `<program> failed: <reason>`. It is a settled failure, not an open wait, so the
 readiness deadline never reports it as an unclosed ticket or overrides the
 policy's action.
+The readiness producer also publishes one `PROGRAM_FAILED` error event with the
+program's prim path and reason, whatever stage it failed in; the status bar and
+Recent Events show it. By default the failure holds only its own subject: the
+scene finishes loading, the window draws it and the other scenarios start, while
+a scenario on or below the held subject stays idle. `GetReadiness.ready` stays
+false. Policy that answers `hold_world` also keeps every scenario stopped, and
+the window still ends its loading state. The `failed_program` editor scene test
+covers the default.
 This includes a USD program rejected before it has a `ModelicaModel`: its
 `SimComponent::Error` is already a terminal preparation fact. The USD readiness
 producer derives one ticket per program from the current solver or pre-solver

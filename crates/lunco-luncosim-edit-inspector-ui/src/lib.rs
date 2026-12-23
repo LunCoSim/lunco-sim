@@ -10,10 +10,12 @@ use bevy::prelude::*;
 use lunco_core::AppSceneExt;
 use lunco_scene_selection::{SelectedEntities, SelectionTarget};
 use lunco_usd_viewport_core::UsdViewportState;
-use lunco_workbench_core::WorkbenchPanelAppExt;
 use lunco_workbench_core::view_model::ViewModelAppExt;
 
+mod environment;
 pub mod inspector;
+mod panel;
+mod rows;
 pub mod usd_animation;
 pub mod usd_joint;
 pub mod usd_mount;
@@ -40,14 +42,14 @@ pub struct SceneEditInspectorUiPlugin;
 impl Plugin for SceneEditInspectorUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_scene_resource::<SelectionTarget>()
-            .init_scene_resource::<inspector::PreviewPoseDraft>()
+            .init_scene_resource::<inspector::ShaderToolDraft>()
             .init_scene_resource::<inspector::PreviewAppearanceDraft<inspector::PbrFields>>()
             .init_scene_resource::<inspector::PreviewAppearanceDraft<
                 std::collections::BTreeMap<String, lunco_materials::ParamValue>,
             >>();
 
-        app.register_panel(inspector::Inspector::default())
-            .register_panel(inspector::EnvironmentPanel);
+        panel::install(app);
+        environment::install(app);
 
         app.init_scene_resource::<lunco_luncosim_edit_inspector_core::InspectorView>()
             .init_resource::<inspector::ShaderSchemaCache>();

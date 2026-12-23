@@ -1,142 +1,81 @@
-//! Compact Modelica workspace start panel.
+//! Data and command of the Modelica Workspace panel, the start page shown in
+//! the center while no Modelica view is open.
+//!
+//! The panel is `assets/ui/modelica_workspace.html`. [`publish_workspace`]
+//! fills its `modelica_workspace` namespace while the panel is visible.
 
 use bevy::prelude::*;
-use bevy_egui::egui;
-use lunco_workbench_core::{
-    Panel, PanelCtx, PanelId, PanelMenuGroup, PanelScrollPolicy, PanelSlot,
-};
+use lunco_core::{Command, on_command, register_commands};
+use lunco_exposure_core::EngineExposures;
+use lunco_workbench_core::{PanelId, WorkbenchSnapshot};
 
-/// Stable id for the Modelica workspace start panel.
-pub const MODELICA_WORKSPACE_PANEL_ID: PanelId = PanelId("modelica_workspace");
+use crate::ui::document_context::ModelicaDocuments;
 
-/// Start actions shown in the center before a Modelica view is open.
-pub struct ModelicaWorkspacePanel;
+/// Panel id and exposure namespace.
+const WORKSPACE: &str = "modelica_workspace";
 
-impl Panel for ModelicaWorkspacePanel {
-    fn id(&self) -> PanelId {
-        MODELICA_WORKSPACE_PANEL_ID
-    }
+/// Show the view of the active Modelica model in the current perspective.
+///
+/// Each perspective has its own dock, so a model opened in another one is still
+/// the active document while no view of it is on screen here.
+#[Command(default, window)]
+pub struct ShowActiveModel {}
 
-    fn title(&self) -> String {
-        "Modelica Workspace".into()
-    }
+#[on_command(ShowActiveModel)]
+fn on_show_active_model(
+    _trigger: On<ShowActiveModel>,
+    workspace: Res<lunco_workspace::WorkspaceResource>,
+    documents: Res<ModelicaDocuments>,
+    mut tabs: ResMut<crate::model_tabs::ModelTabs>,
+    mut commands: Commands,
+) -> Result<lunco_command_contracts::Ack, String> {
+    let document = workspace
+        .active_document
+        .filter(|document| documents.host(*document).is_some())
+        .ok_or_else(|| "no Modelica model is active".to_owned())?;
+    let instance = tabs
+        .any_for_doc(document)
+        .unwrap_or_else(|| tabs.ensure_for(document, None));
+    commands.trigger(lunco_workbench_core::commands::OpenTab {
+        kind: crate::ui::MODEL_VIEW_KIND.as_str().to_owned(),
+        instance,
+    });
+    Ok(lunco_command_contracts::Ack::new(
+        lunco_command_contracts::OpId::new(),
+    ))
+}
 
-    fn menu_group(&self) -> PanelMenuGroup {
-        PanelMenuGroup::Lunica
-    }
+register_commands!(on_show_active_model);
 
-    fn default_slot(&self) -> PanelSlot {
-        PanelSlot::Center
-    }
+fn workspace_visible(workbench: Option<Res<WorkbenchSnapshot>>) -> bool {
+    workbench.is_some_and(|snapshot| snapshot.is_panel_visible(PanelId(WORKSPACE)))
+}
 
-    fn scroll_policy(&self) -> PanelScrollPolicy {
-        PanelScrollPolicy::SelfManaged
-    }
+fn publish_workspace(
+    mut exposures: ResMut<EngineExposures>,
+    workspace: Res<lunco_workspace::WorkspaceResource>,
+    documents: Res<ModelicaDocuments>,
+) {
+    let model = workspace
+        .active_document
+        .and_then(|document| documents.host(document))
+        .map(|host| host.document().origin().display_name());
+    exposures.retain_across_scenes(WORKSPACE);
+    let mut surface = exposures.writer(WORKSPACE);
+    surface.property("has_model", model.is_some());
+    surface.property(
+        "show_label",
+        model.map_or_else(String::new, |name| format!("Show {name}")),
+    );
+    surface.visible(true);
+}
 
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        let theme = ctx
-            .resource::<lunco_theme::Theme>()
-            .cloned()
-            .unwrap_or_else(lunco_theme::Theme::default);
-        // Model views live in each perspective's own dock. A model opened in
-        // another perspective is still the active document; offer to show it
-        // here rather than implying nothing is open.
-        let active_model = ctx
-            .resource::<lunco_workspace::WorkspaceResource>()
-            .and_then(|workspace| workspace.active_document)
-            .and_then(|document| {
-                ctx.resource::<crate::ui::document_context::ModelicaDocuments>()
-                    .and_then(|documents| documents.host(document))
-                    .map(|host| (document, host.document().origin().display_name()))
-            });
-        let has_model_view = active_model.is_some();
-
-        let mut show_active = false;
-        let mut create_model = false;
-        let mut open_file = false;
-        let mut open_welcome = false;
-
-        ui.centered_and_justified(|ui| {
-            ui.vertical_centered(|ui| {
-                ui.set_max_width(560.0);
-                ui.heading(
-                    egui::RichText::new(if has_model_view {
-                        "Modelica workspace"
-                    } else {
-                        "No Modelica model open"
-                    })
-                    .text_style(lunco_theme::TypographyRole::Title.text_style()),
-                );
-                ui.add_space(theme.spacing.item_spacing);
-                ui.label(
-                    egui::RichText::new(if has_model_view {
-                        "Open another source from Twin, or create a model. Model views open in center tabs."
-                    } else {
-                        "Choose a model in the Twin browser, open a Modelica file, or start a new model."
-                    })
-                    .color(theme.tokens.text_subdued),
-                );
-                ui.add_space(theme.spacing.item_spacing * 2.0);
-                if let Some((_, name)) = &active_model {
-                    let label = format!("Show {name}");
-                    if lunco_workbench_widgets::action_row(
-                        ui,
-                        &[lunco_workbench_widgets::EmptyAction::new(
-                            &label,
-                            "Show the active model's view in this perspective",
-                        )],
-                    )
-                    .is_some()
-                    {
-                        show_active = true;
-                    }
-                    ui.add_space(theme.spacing.item_spacing);
-                }
-                match lunco_workbench_widgets::action_row(
-                    ui,
-                    &[
-                        lunco_workbench_widgets::EmptyAction::new("New Model", "Create a new untitled Modelica model"),
-                        lunco_workbench_widgets::EmptyAction::new(
-                            "Open Modelica File…",
-                            "Choose a Modelica source file to open",
-                        ),
-                    ],
-                ) {
-                    Some(0) => create_model = true,
-                    Some(_) => open_file = true,
-                    None => {}
-                }
-                ui.add_space(theme.spacing.item_spacing);
-                if ui.link("Learning paths and examples").clicked() {
-                    open_welcome = true;
-                }
-            });
-        });
-
-        if let Some((document, _)) = active_model.filter(|_| show_active) {
-            let tab = ctx.resource_scope::<crate::model_tabs::ModelTabs, _>(|_, tabs| {
-                tabs.any_for_doc(document)
-                    .unwrap_or_else(|| tabs.ensure_for(document, None))
-            });
-            if let Some(instance) = tab {
-                ctx.trigger(lunco_workbench_core::commands::OpenTab {
-                    kind: crate::ui::MODEL_VIEW_KIND.as_str().to_owned(),
-                    instance,
-                });
-            }
-        }
-        if create_model {
-            ctx.trigger(crate::ui::commands::CreateNewScratchModel::default());
-        }
-        if open_file {
-            ctx.trigger(lunco_workbench_file_ops::ShowOpenFilePicker {});
-        }
-        if open_welcome {
-            ctx.trigger(lunco_workbench_core::commands::FocusPanel {
-                id: crate::ui::panels::welcome::WELCOME_PANEL_ID
-                    .as_str()
-                    .to_owned(),
-            });
-        }
-    }
+pub(crate) fn install(app: &mut App) {
+    register_all_commands(app);
+    app.add_systems(
+        Update,
+        publish_workspace
+            .run_if(workspace_visible)
+            .run_if(super::log_publication_due()),
+    );
 }

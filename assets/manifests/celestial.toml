@@ -18,9 +18,11 @@
 # NASA/Goddard Space Flight Center Scientific Visualization Studio.
 # Deep Star Maps, J2000 catalogue raster, https://svs.gsfc.nasa.gov/3895/
 # NASA SVS public domain usage terms: https://svs.gsfc.nasa.gov/help/
+# `content/dam` serves NASA's original files. The `svs.gsfc.nasa.gov/vis` address of
+# this image redirects to a resizing service that returns a small preview.
 [stars]
 name = "Deep Star Maps (NASA SVS, J2000)"
-url = "https://svs.gsfc.nasa.gov/vis/a000000/a003800/a003895/starmap_8k.jpg"
+url = "https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a003800/a003895/starmap_8k.jpg"
 dest = "textures/starmap_8k.jpg"
 sha256 = "ec28e645863d55d4c0513a07fc846eaf06fc4f4b2246e4a6b10535f990309360"
 
@@ -49,7 +51,7 @@ naif_id = 399
 
 [moon]
 name = "Moon Color Map (NASA CGI Moon Kit)"
-url = "https://svs.gsfc.nasa.gov/vis/a000000/a004700/a004720/lroc_color_16bit_srgb_4k.tif"
+url = "https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720/lroc_color_16bit_srgb_4k.tif"
 dest = "textures/moon_source.tif"
 sha256 = "9731fa8af425b6c2f88f277ecca82bf8c603f3743894f64ed7b25c5bfefa22ff"
 

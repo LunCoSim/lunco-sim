@@ -1,0 +1,20 @@
+<template>
+  <property name="count">0 entries</property>
+  <property name="messages_display">none</property>
+  <property name="empty_display">none</property>
+  <property name="empty_title">—</property>
+  <property name="empty_text">—</property>
+
+  <node id="journal" tag:class="panel">
+    <node tag:class="panel-bar">
+      <text tag:class="panel-note">{count}</text>
+    </node>
+    <node id="log-messages">
+      <table tag:ui_table="entries" tag:class="panel-table" />
+    </node>
+    <node id="log-empty" tag:class="panel-empty">
+      <text tag:class="panel-empty-title">{empty_title}</text>
+      <text tag:class="panel-note">{empty_text}</text>
+    </node>
+  </node>
+</template>

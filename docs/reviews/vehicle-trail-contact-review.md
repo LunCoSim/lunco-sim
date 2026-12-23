@@ -18,7 +18,7 @@ continuous presentation mechanisms. Their typed inputs come from engine owners;
 Rhai owns scenario verdicts and route policy. No changeable Twin decision is
 introduced in Rust. Lifecycle is the active physics frame plus `SceneTeardown`.
 
-Verification uses the production `vehicle_trail_contact.rhai` gate for motion,
-width, bounded producer edits, retained publication, airborne/inverted rejection
-and disconnected landing. Pure index rollback and local-work verification are
+Verification uses the editor scene test `vehicle_trail_contact` for motion,
+width, publication, airborne/inverted rejection and disconnected landing in the
+window. Pure index rollback and local-work verification are
 recorded in [the incremental review](incremental-surface-annotations-review.md).
