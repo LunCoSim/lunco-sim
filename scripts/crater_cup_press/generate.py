@@ -59,7 +59,7 @@ for pa,p in targets:
 def emit(node,ind):
     out=[]
     for k,v in node.items():
-        if k in ('__mat__','__hide__'): continue
+        if k in ('__mat__','__hide__','__extra__'): continue
         pad=' '*ind
         if '__hide__' in v:
             out.append(f'{pad}over "{k}"\n{pad}{{\n{pad}    token visibility = "invisible"\n{pad}}}')
@@ -70,6 +70,7 @@ def emit(node,ind):
         else:
             out.append(f'{pad}over "{k}"\n{pad}{{')
         out+=emit(v,ind+4)
+        if '__extra__' in v: out.append(v['__extra__'])
         out.append(f'{pad}}}')
     return out
 HIDE=['Court','Sample1','Sample2','Sample3','Comet']
@@ -81,6 +82,11 @@ for pa in FOIL:
 for h in HIDE: tree.pop(h,None)
 for n in ['Retort','RetortFlange0','RetortFlange1','RetortFlange2','RetortFlange3','RetortFlange4','RetortDome','FeedScrew','ResidueScrew']:
     tree.setdefault('PolarWorks',{})[n]={'__hide__':True}
+import scenery
+_L=tree.setdefault('HopperLander',{})
+for n in ['Bus','EquipmentBay','InstrumentDeck','Avionics','Nozzle','AntennaBoom','HighGain']+[f'{a}{k}' for a in ('Shock','BraceX','BraceZ','Foot','PressureVessel','TankBand') for k in range(4)]:
+    _L[n]={'__hide__':True}
+_L['__extra__']=scenery.lander()
 overs=emit(tree,4)
 
 matdefs=[]

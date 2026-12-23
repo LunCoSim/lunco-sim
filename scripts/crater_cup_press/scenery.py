@@ -508,6 +508,93 @@ def dish():
     out.append(_mesh("DishStructure",P,I,"/World/Scenery/Looks/Truss"))
     out.append(_lathe_mesh("DishSubreflector",[(0.0,f*0.9),(0.55,f*0.93),(0.6,f*0.98),(0.0,f*1.0)],hub,ax,segs=24,mat="/World/Scenery/Looks/Radiator"))
     return '\n'.join(out)
+def lander():
+    """Visual rebuild of the hopper lander, authored inside the lander so it flies with it.
+    The original collision shapes stay; only what is seen changes."""
+    out=[]; LK="/World/HopperLander/PressLooks"; FOIL="/World/RangeFinishes/Foil"; MET="/World/Scenery/Looks/Truss"
+    def look(n,c,r,m,e=None):
+        em=f"\n                custom color3f inputs:emissiveColor = ({e[0]}, {e[1]}, {e[2]})" if e else ""
+        return f"""            def Material "{n}"
+            {{
+                token outputs:surface.connect = <{LK}/{n}/Surface.outputs:surface>
+                def Shader "Surface"
+                {{
+                    uniform token info:id = "UsdPreviewSurface"
+                    custom color3f inputs:diffuseColor = ({c[0]}, {c[1]}, {c[2]})
+                    custom float inputs:roughness = {r}
+                    custom float inputs:metallic = {m}{em}
+                    custom token outputs:surface = ""
+                }}
+            }}"""
+    out.append('        def Scope "PressLooks"\n        {\n'+'\n'.join([
+        look("White",(0.84,0.84,0.82),0.6,0.0), look("Engine",(0.17,0.14,0.13),0.32,0.9),
+        look("Dark",(0.05,0.05,0.06),0.7,0.2), look("Plume",(0.5,0.6,1.0),0.9,0.0,(2.2,2.8,5.0)).replace('custom float inputs:metallic = 0.0','custom float inputs:metallic = 0.0\n                    custom float inputs:opacity = 0.09'), look("Beacon",(1.0,0.95,0.85),0.4,0.0,(18,17,15))])+'\n        }')
+    S=0.70710678
+    # bus: eight-sided, foil wrapped, with a white equipment ring and a metal deck
+    out.append(_lathe_mesh("PressBus",[(0.0,-0.56),(0.78,-0.56),(0.9,-0.42),(0.9,0.36),(0.0,0.36)],(0,0,0),segs=8,mat=FOIL))
+    out.append(_lathe_mesh("PressBay",[(0.9,0.36),(0.96,0.38),(0.96,0.58),(0.9,0.6),(0.0,0.6)],(0,0,0),segs=16,mat=LK+"/White"))
+    out.append(_lathe_mesh("PressDeck",[(0.0,0.6),(1.02,0.6),(1.02,0.65),(0.0,0.65)],(0,0,0),segs=32,mat=MET))
+    out.append(_lathe_mesh("PressAdapter",[(0.5,0.65),(0.5,0.78),(0.56,0.8),(0.56,0.84),(0.44,0.84),(0.44,0.65)],(0,0,0),segs=32,mat=MET))
+    out.append(_lathe_mesh("PressCargo",[(0.44,0.84),(0.47,0.86),(0.47,1.22),(0.4,1.34),(0.22,1.42),(0.0,1.44)],(0,0,0),segs=32,mat=FOIL))
+    # four propellant tanks: white capsules with straps, outside the bus
+    cap=[(0.0,-0.52)]+[(0.36*math.sin(a),-0.16-0.36*math.cos(a)) for a in [1.5708*k/7 for k in range(1,8)]]
+    cap+=[(0.36*math.cos(a),0.2+0.36*math.sin(a)) for a in [1.5708*k/7 for k in range(0,7)]]+[(0.0,0.56)]
+    P=[];I=[]
+    for k,(tx,tz) in enumerate(((1.18,0),(-1.18,0),(0,1.18),(0,-1.18))):
+        out.append(_lathe_mesh(f"PressTank{k}",cap,(tx,0.02,tz),segs=28,mat=LK+"/White"))
+        for j,y in enumerate((-0.1,0.22)):
+            out.append(_lathe_mesh(f"PressStrap{k}{j}",[(0.362,y-0.03),(0.375,y-0.03),(0.375,y+0.03),(0.362,y+0.03)],(tx,0.0,tz),segs=28,mat=MET))
+        nx,nz=(tx/1.18,tz/1.18)
+        for y in (-0.3,0.3):
+            _strut(P,I,(nx*0.84,y,nz*0.84),(nx*1.0,y+0.02,nz*1.0),0.07)
+        _tube(P,I,[(tx,0.56,tz),(tx,0.7,tz),(nx*0.7,0.72,nz*0.7)],0.03,6)      # pressurant line
+    # engine: bell nozzle on a thrust cone, with four small attitude engines beside it
+    bell=[(0.11,-0.56),(0.1,-0.6),(0.13,-0.66),(0.2,-0.74),(0.28,-0.83),(0.35,-0.92),(0.4,-1.0),(0.43,-1.08),(0.445,-1.08)]
+    out.append(_lathe_mesh("PressNozzle",bell,(0,0,0),segs=36,mat=LK+"/Engine"))
+    out.append(_lathe_mesh("PressPlume",[(0.4,-1.06),(0.6,-1.5),(0.95,-2.2),(1.4,-3.1),(1.9,-4.1)],(0,0,0),segs=28,mat=LK+"/Plume"))
+    out.append(_lathe_mesh("PressThrustCone",[(0.6,-0.56),(0.3,-0.63),(0.2,-0.63),(0.2,-0.56)],(0,0,0),segs=24,mat=MET))
+    for k,(sx,sz) in enumerate(((1,0),(-1,0),(0,1),(0,-1))):
+        out.append(_lathe_mesh(f"PressVernier{k}",[(0.035,-0.56),(0.03,-0.6),(0.07,-0.72),(0.078,-0.72)],(sx*0.62,0,sz*0.62),segs=14,mat=LK+"/Engine"))
+    # legs: telescoping main strut, two braces, dished footpad
+    WP=[];WI=[]
+    for k,(sx,sz) in enumerate(((1,1),(1,-1),(-1,-1),(-1,1))):
+        A=(sx*0.7,0.42,sz*0.7); F=(sx*1.45,-1.13,sz*1.45)
+        K=tuple(A[i]+(F[i]-A[i])*0.58 for i in range(3))
+        _tube(WP,WI,[A,K],0.085,10); _tube(P,I,[K,F],0.05,8)
+        _tube(P,I,[tuple(A[i]+(F[i]-A[i])*0.56 for i in range(3)),K],0.095,10)       # collar
+        for B in ((sx*0.88,-0.44,sz*0.2),(sx*0.2,-0.44,sz*0.88)):
+            _tube(P,I,[B,K],0.034,6)
+        _tube(P,I,[(sx*0.6,-0.5,sz*0.6),tuple(A[i]+(F[i]-A[i])*0.3 for i in range(3))],0.03,6)
+        out.append(_lathe_mesh(f"PressPad{k}",[(0.0,-1.27),(0.27,-1.27),(0.36,-1.2),(0.37,-1.16),(0.3,-1.17),(0.1,-1.14),(0.0,-1.1)],(sx*1.45,0,sz*1.45),segs=24,mat=FOIL))
+        # attitude thruster quad on an outrigger above each leg
+        c=(sx*0.98,0.52,sz*0.98)
+        _strut(P,I,(sx*0.66,0.5,sz*0.66),c,0.07); _box(P,I,c,(0.2,0.2,0.2),0.785)
+        for q,axv in enumerate(((0,1,0),(0,-1,0),(sx*S,0,-sz*S),(-sx*S,0,sz*S))):
+            out.append(_lathe_mesh(f"PressRcs{k}{q}",[(0.02,0.08),(0.055,0.2),(0.06,0.2)],c,axv,segs=10,mat=LK+"/Engine"))
+    out.append(_mesh("PressLegUpper",WP,WI,LK+"/White"))
+    # deck equipment: avionics boxes, star trackers, omni antennas, landing radar
+    BP=[];BI=[]
+    for (x,z,a,b,c_,ry) in ((0.62,0.5,0.42,0.26,0.3,0.6),(-0.72,0.25,0.34,0.2,0.4,-0.3),(-0.3,-0.74,0.5,0.22,0.28,0.2)):
+        _box(BP,BI,(x,0.65+b/2,z),(a,b,c_),ry)
+    out.append(_mesh("PressAvionics",BP,BI,LK+"/White"))
+    DP=[];DI=[]
+    _box(DP,DI,(-0.6,0.74,-0.5),(0.14,0.18,0.14),0.5); _box(DP,DI,(0.2,0.74,0.82),(0.14,0.18,0.14),0.1)   # star trackers
+    _box(DP,DI,(0.0,-0.5,-0.82),(0.34,0.1,0.22),0.0)                                                     # landing radar
+    out.append(_mesh("PressSensors",DP,DI,LK+"/Dark"))
+    _strut(P,I,(-0.86,0.65,-0.3),(-0.86,1.5,-0.3),0.025); _strut(P,I,(-0.2,0.65,0.9),(-0.2,1.3,0.9),0.025)
+    # high-gain dish on a boom
+    hb=(0.84,1.5,-0.5); _tube(P,I,[(0.62,0.65,-0.36),(0.84,1.3,-0.5),hb],0.035,6)
+    hax=(0.35,0.75,-0.56)
+    out.append(_lathe_mesh("PressDish",[(r,r*r/0.9) for r in [0.42*k/8 for k in range(9)]]+[(0.43,0.42*0.42/0.9)],hb,hax,segs=28,mat=LK+"/White"))
+    L=math.sqrt(sum(q*q for q in hax)); ha=[q/L for q in hax]
+    _strut(P,I,hb,tuple(hb[i]+ha[i]*0.36 for i in range(3)),0.03)
+    out.append(_mesh("PressStructure",P,I,MET))
+    # landing lights under the bus rim
+    LP=[];LI=[]
+    for sx,sz in ((1,0),(-1,0),(0,1),(0,-1)):
+        _box(LP,LI,(sx*0.8,-0.57,sz*0.8),(0.1,0.04,0.1),0.0)
+    out.append(_mesh("PressLights",LP,LI,LK+"/Beacon"))
+    return '\n'.join(out)
 def scenery():
     t,nv=terrain(); r,nr=rocks()
     return f'''    def Scope "Scenery" (
