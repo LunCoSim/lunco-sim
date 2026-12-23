@@ -9,7 +9,7 @@ def Xform "Rucheyok" (
     kind = "assembly"
     prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysxVehicleContextAPI", "LunCoCatalogAPI", "CollectionAPI:components"]
     prepend references = @lunco://components/mobility/drive_laws/modelica_skid.usda@</DriveLaw>
-    doc = "Compact four-wheel solar rover assembled from referenced wheels, battery, deck array and flight computer: a 2 m x 0.6 m x 3 m body on 0.4 m wheels, for component and power-system studies."
+    doc = "Compact solar rover with a rigid 2.2 m wheelbase, 0.4 m wheel radius and a 5.04 square metre array feeding a 28 V bus."
 )
 {
     uniform token lunco:steeringGeometry = "differential"
@@ -55,7 +55,7 @@ def Xform "Rucheyok" (
     )
     {
         double3 lunco:cameraLookAt = (0.0, 0.7, -8.0)
-        double3 xformOp:translate = (0.0, 0.9, -1.3)
+        double3 xformOp:translate = (0.0, 0.9, -1.595)
     }
     def "Controls" (
         prepend references = @lunco://vessels/control_profiles.usda@</RoverControls>
@@ -64,11 +64,11 @@ def Xform "Rucheyok" (
     }
     def Cube "Chassis" (
         kind = "subcomponent"
-        prepend apiSchemas = ["PhysicsMassAPI", "PhysicsCollisionAPI"]
+        prepend apiSchemas = ["PhysicsMassAPI"]
         doc = "Structural hull and its collider. The collider carries the structure mass and keeps 0.25 m ground clearance and 0.05 m from the wheels."
+        prepend references = @lunco://components/mobility/chassis/box_chassis.usda@</Chassis>
     )
     {
-        double size = 1.0
         double3 xformOp:translate = (0.0, 0.15, 0.0)
         double3 xformOp:scale = (2.0, 0.6, 3.0)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
@@ -77,14 +77,9 @@ def Xform "Rucheyok" (
             doc = "Structure mass, kg. The rover body takes its mass, centre and inertia from its parts: this structure plus the battery, motors, gearboxes and any mounted array, 800 kg in the default configuration."
         )
         bool physics:collisionEnabled = true
-        def Xform "Trim" (
-            prepend references = @lunco://components/mobility/chassis/box_trim.usda@</ChassisTrim>
-        )
-        {
-        }
     }
     def Xform "SolarPanel" (
-        prepend references = @lunco://components/power/solar_panel.usda@</SolarPanel>
+        prepend references = @lunco://components/power/rover_array.usda@</RoverArray>
     )
     {
         double3 xformOp:translate = (0.0, 0.5, 0.0)
@@ -140,71 +135,87 @@ def Xform "Rucheyok" (
     }
     def Cylinder "Wheel_FL" (
         prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-        prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/rigid.usda@</Suspension>]
+        prepend references = [@lunco://components/mobility/rover_wheel.usda@</Left>, @lunco://components/mobility/suspensions/rigid.usda@</Suspension>]
     )
     {
-        uniform token axis = "Z"
-        double radius = 0.4
-        double height = 0.3
         double3 xformOp:translate = (-1.2, 0.0, -1.1)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         int physxVehicleWheelAttachment:index = 0
-        float physxVehicleWheel:moi = 2.0
-        float physxVehicleWheel:radius = 0.4000000059604645
-        float physxVehicleWheel:mass = 25.0
         double inputs:drive
         double inputs:drive.connect = </Rucheyok/Shaft_FL.outputs:torque>
+        over "SuspensionCasing"
+        {
+            def Cylinder "Spindle" (
+                prepend references = @lunco://components/mobility/running_gear.usda@</Spindle>
+            )
+            {
+                custom double3 xformOp:translate = (0.199, -0.1, 0.0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
     }
     def Cylinder "Wheel_FR" (
         prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-        prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/rigid.usda@</Suspension>]
+        prepend references = [@lunco://components/mobility/rover_wheel.usda@</Right>, @lunco://components/mobility/suspensions/rigid.usda@</Suspension>]
     )
     {
-        uniform token axis = "Z"
-        double radius = 0.4
-        double height = 0.3
         double3 xformOp:translate = (1.2, 0.0, -1.1)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         int physxVehicleWheelAttachment:index = 1
-        float physxVehicleWheel:moi = 2.0
-        float physxVehicleWheel:radius = 0.4000000059604645
-        float physxVehicleWheel:mass = 25.0
         double inputs:drive
         double inputs:drive.connect = </Rucheyok/Shaft_FR.outputs:torque>
+        over "SuspensionCasing"
+        {
+            def Cylinder "Spindle" (
+                prepend references = @lunco://components/mobility/running_gear.usda@</Spindle>
+            )
+            {
+                custom double3 xformOp:translate = (-0.199, -0.1, 0.0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
     }
     def Cylinder "Wheel_RL" (
         prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-        prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/rigid.usda@</Suspension>]
+        prepend references = [@lunco://components/mobility/rover_wheel.usda@</Left>, @lunco://components/mobility/suspensions/rigid.usda@</Suspension>]
     )
     {
-        uniform token axis = "Z"
-        double radius = 0.4
-        double height = 0.3
         double3 xformOp:translate = (-1.2, 0.0, 1.1)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         int physxVehicleWheelAttachment:index = 2
-        float physxVehicleWheel:moi = 2.0
-        float physxVehicleWheel:radius = 0.4000000059604645
-        float physxVehicleWheel:mass = 25.0
         double inputs:drive
         double inputs:drive.connect = </Rucheyok/Shaft_RL.outputs:torque>
+        over "SuspensionCasing"
+        {
+            def Cylinder "Spindle" (
+                prepend references = @lunco://components/mobility/running_gear.usda@</Spindle>
+            )
+            {
+                custom double3 xformOp:translate = (0.199, -0.1, 0.0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
     }
     def Cylinder "Wheel_RR" (
         prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-        prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/rigid.usda@</Suspension>]
+        prepend references = [@lunco://components/mobility/rover_wheel.usda@</Right>, @lunco://components/mobility/suspensions/rigid.usda@</Suspension>]
     )
     {
-        uniform token axis = "Z"
-        double radius = 0.4
-        double height = 0.3
         double3 xformOp:translate = (1.2, 0.0, 1.1)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         int physxVehicleWheelAttachment:index = 3
-        float physxVehicleWheel:moi = 2.0
-        float physxVehicleWheel:radius = 0.4000000059604645
-        float physxVehicleWheel:mass = 25.0
         double inputs:drive
         double inputs:drive.connect = </Rucheyok/Shaft_RR.outputs:torque>
+        over "SuspensionCasing"
+        {
+            def Cylinder "Spindle" (
+                prepend references = @lunco://components/mobility/running_gear.usda@</Spindle>
+            )
+            {
+                custom double3 xformOp:translate = (-0.199, -0.1, 0.0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
     }
     def Xform "Motor_FL" (
         prepend references = @lunco://components/mobility/motor.usda@</Motor>
@@ -383,6 +394,13 @@ def Xform "Rucheyok" (
     )
     {
         custom double3 xformOp:translate = (0.0, 0.15, 1.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Xform "NavigationMast" (
+        prepend references = @lunco://components/cameras/inspection_head.usda@</DeckMast>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.45, -1.475)
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
 }

@@ -1,0 +1,130 @@
+#usda 1.0
+(
+    defaultPrim = "SprintWheel"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "SprintWheel" (
+    doc = "Five-spoke wheel for a 0.4 m racing tire. Local positive X faces outboard. Mount at the axle centre and turn 180 degrees around Y on the left."
+    prepend apiSchemas = ["VisibilityAPI"]
+)
+{
+    uniform token purpose = "render"
+    uniform token renderVisibility = "visible"
+    def Scope "Looks"
+    {
+        def Material "Stainless" (
+            prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/Stainless>
+        )
+        {
+        }
+        def Material "CarbonComposite" (
+            prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/CarbonComposite>
+        )
+        {
+        }
+        def Material "MachinedAlloy" (
+            prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/MachinedAlloy>
+        )
+        {
+        }
+    }
+    def Cylinder "Tread" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        custom bool physics:collisionEnabled = false
+        uniform token axis = "X"
+        double height = 0.3
+        color3f[] primvars:displayColor = [(0.03700000047683716, 0.0430000014603138, 0.054999999701976776)]
+        double radius = 0.4
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom double3 xformOp:translate = (0.0, 0.0, 0.0)
+        custom rel material:binding = </SprintWheel/Looks/CarbonComposite>
+    }
+    def Cylinder "Rim" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        custom bool physics:collisionEnabled = false
+        uniform token axis = "X"
+        double height = 0.031
+        color3f[] primvars:displayColor = [(0.20999999344348907, 0.27000001072883606, 0.3400000035762787)]
+        double radius = 0.295
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom double3 xformOp:translate = (0.14, 0.0, 0.0)
+        custom rel material:binding = </SprintWheel/Looks/MachinedAlloy>
+    }
+    def Cylinder "Brake" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        custom bool physics:collisionEnabled = false
+        uniform token axis = "X"
+        double height = 0.014
+        color3f[] primvars:displayColor = [(0.06499999761581421, 0.0949999988079071, 0.15000000596046448)]
+        double radius = 0.25
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom double3 xformOp:translate = (0.161, 0.0, 0.0)
+        custom rel material:binding = </SprintWheel/Looks/Stainless>
+    }
+    def Cylinder "Cap" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        custom bool physics:collisionEnabled = false
+        uniform token axis = "X"
+        double height = 0.028
+        color3f[] primvars:displayColor = [(1.0, 0.3100000023841858, 0.02500000037252903)]
+        double radius = 0.079
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom double3 xformOp:translate = (0.185, 0.0, 0.0)
+        custom rel material:binding = </SprintWheel/Looks/MachinedAlloy>
+    }
+    def Cube "Spoke0" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        custom bool physics:collisionEnabled = false
+        color3f[] primvars:displayColor = [(0.8700000047683716, 0.9300000071525574, 0.9300000071525574)]
+        double size = 1.0
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        custom double3 xformOp:rotateXYZ = (12.0, 0.0, 0.0)
+        custom double3 xformOp:scale = (0.034, 0.24, 0.052)
+        custom double3 xformOp:translate = (0.173, 0.15, 0.0)
+        custom rel material:binding = </SprintWheel/Looks/MachinedAlloy>
+    }
+    def Cube "Spoke1" (
+        prepend references = </SprintWheel/Spoke0>
+    )
+    {
+        custom double3 xformOp:rotateXYZ = (84.0, 0.0, 0.0)
+        custom double3 xformOp:translate = (0.173, 0.046352549156242116, 0.142658477444273)
+        custom rel material:binding = </SprintWheel/Looks/MachinedAlloy>
+    }
+    def Cube "Spoke2" (
+        prepend references = </SprintWheel/Spoke0>
+    )
+    {
+        custom double3 xformOp:rotateXYZ = (156.0, 0.0, 0.0)
+        custom double3 xformOp:translate = (0.173, -0.12135254915624209, 0.08816778784387098)
+        custom rel material:binding = </SprintWheel/Looks/MachinedAlloy>
+    }
+    def Cube "Spoke3" (
+        prepend references = </SprintWheel/Spoke0>
+    )
+    {
+        custom double3 xformOp:rotateXYZ = (228.0, 0.0, 0.0)
+        custom double3 xformOp:translate = (0.173, -0.1213525491562421, -0.08816778784387096)
+        custom rel material:binding = </SprintWheel/Looks/MachinedAlloy>
+    }
+    def Cube "Spoke4" (
+        prepend references = </SprintWheel/Spoke0>
+    )
+    {
+        custom double3 xformOp:rotateXYZ = (300.0, 0.0, 0.0)
+        custom double3 xformOp:translate = (0.173, 0.04635254915624208, -0.14265847744427304)
+        custom rel material:binding = </SprintWheel/Looks/MachinedAlloy>
+    }
+}

@@ -1,0 +1,302 @@
+#usda 1.0
+(
+    defaultPrim = "FourWheel"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "FourWheel" (
+    doc = "Four sliding carriers on a 2.45 m wheelbase. Compose on the vehicle root and connect drive and steering at the wheel inputs."
+)
+{
+    def Xform "Suspension_FL" (
+        prepend references = @lunco://components/mobility/suspensions/physical_carrier.usda@</SuspensionCarrier>
+    )
+    {
+        custom double3 xformOp:translate = (-1.0, -0.65, -1.225)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Xform "Guide" (
+            prepend references = @lunco://components/mobility/suspensions/slide_guide.usda@</SlideGuide>
+        )
+        {
+            custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+        def Cylinder "Wheel_FL" (
+            prepend references = [@lunco://components/mobility/rover_wheel.usda@</Left>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
+            prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
+        )
+        {
+            int physxVehicleWheelAttachment:index = 0
+            float physxVehicleWheel:moi = 6.800000190734863
+            over "SuspensionPiston"
+            {
+                def Cylinder "Spindle" (
+                    prepend references = </Spindle>
+                )
+                {
+                    custom double3 xformOp:translate = (0.199, -0.1, 0.0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+    }
+    def Xform "Cradle_FL" (
+        prepend references = @lunco://components/mobility/drive_cradle.usda@</DriveCradle>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, -1.225)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
+    }
+    def Xform "Suspension_FR" (
+        prepend references = @lunco://components/mobility/suspensions/physical_carrier.usda@</SuspensionCarrier>
+    )
+    {
+        custom double3 xformOp:translate = (1.0, -0.65, -1.225)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Xform "Guide" (
+            prepend references = @lunco://components/mobility/suspensions/slide_guide.usda@</SlideGuide>
+        )
+        {
+        }
+        def Cylinder "Wheel_FR" (
+            prepend references = [@lunco://components/mobility/rover_wheel.usda@</Right>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
+            prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
+        )
+        {
+            int physxVehicleWheelAttachment:index = 1
+            float physxVehicleWheel:moi = 6.800000190734863
+            over "SuspensionPiston"
+            {
+                def Cylinder "Spindle" (
+                    prepend references = </Spindle>
+                )
+                {
+                    custom double3 xformOp:translate = (-0.199, -0.1, 0.0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+    }
+    def Xform "Cradle_FR" (
+        prepend references = @lunco://components/mobility/drive_cradle.usda@</DriveCradle>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, -1.225)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Xform "Suspension_RL" (
+        prepend references = @lunco://components/mobility/suspensions/physical_carrier.usda@</SuspensionCarrier>
+    )
+    {
+        custom double3 xformOp:translate = (-1.0, -0.65, 1.225)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Xform "Guide" (
+            prepend references = @lunco://components/mobility/suspensions/slide_guide.usda@</SlideGuide>
+        )
+        {
+            custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+        def Cylinder "Wheel_RL" (
+            prepend references = [@lunco://components/mobility/rover_wheel.usda@</Left>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
+            prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
+        )
+        {
+            int physxVehicleWheelAttachment:index = 2
+            float physxVehicleWheel:moi = 6.800000190734863
+            over "SuspensionPiston"
+            {
+                def Cylinder "Spindle" (
+                    prepend references = </Spindle>
+                )
+                {
+                    custom double3 xformOp:translate = (0.199, -0.1, 0.0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+    }
+    def Xform "Cradle_RL" (
+        prepend references = @lunco://components/mobility/drive_cradle.usda@</DriveCradle>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, 1.225)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
+    }
+    def Xform "Suspension_RR" (
+        prepend references = @lunco://components/mobility/suspensions/physical_carrier.usda@</SuspensionCarrier>
+    )
+    {
+        custom double3 xformOp:translate = (1.0, -0.65, 1.225)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Xform "Guide" (
+            prepend references = @lunco://components/mobility/suspensions/slide_guide.usda@</SlideGuide>
+        )
+        {
+        }
+        def Cylinder "Wheel_RR" (
+            prepend references = [@lunco://components/mobility/rover_wheel.usda@</Right>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
+            prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
+        )
+        {
+            int physxVehicleWheelAttachment:index = 3
+            float physxVehicleWheel:moi = 6.800000190734863
+            over "SuspensionPiston"
+            {
+                def Cylinder "Spindle" (
+                    prepend references = </Spindle>
+                )
+                {
+                    custom double3 xformOp:translate = (-0.199, -0.1, 0.0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+        }
+    }
+    def Xform "Cradle_RR" (
+        prepend references = @lunco://components/mobility/drive_cradle.usda@</DriveCradle>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, 1.225)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Xform "AftServicePack" (
+        prepend references = @lunco://components/mobility/chassis/aft_service_pack.usda@</AftServicePack>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, 1.75)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+
+def Xform "SixWheel" (
+    doc = "Long-deck six-wheel running gear with 2 m station spacing. Each wheel input is wired by the vehicle."
+)
+{
+    def Cylinder "Wheel_L0" (
+        prepend references = [@lunco://components/mobility/rover_wheel.usda@</Left>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
+        prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
+    )
+    {
+        int physxVehicleWheelAttachment:index = 0
+        float physxVehicleWheel:moi = 6.800000190734863
+        double3 xformOp:translate = (-1.0, -0.65, -2.0)
+    }
+    def Xform "Drop_L0" (
+        prepend references = @lunco://components/mobility/drive_drop.usda@</DriveDrop>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, -2.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
+    }
+    def Cylinder "Wheel_L1" (
+        prepend references = [@lunco://components/mobility/rover_wheel.usda@</Left>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
+        prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
+    )
+    {
+        int physxVehicleWheelAttachment:index = 2
+        float physxVehicleWheel:moi = 6.800000190734863
+        double3 xformOp:translate = (-1.0, -0.65, 0.0)
+    }
+    def Xform "Drop_L1" (
+        prepend references = @lunco://components/mobility/drive_drop.usda@</DriveDrop>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
+    }
+    def Cylinder "Wheel_L2" (
+        prepend references = [@lunco://components/mobility/rover_wheel.usda@</Left>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
+        prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
+    )
+    {
+        int physxVehicleWheelAttachment:index = 4
+        float physxVehicleWheel:moi = 6.800000190734863
+        double3 xformOp:translate = (-1.0, -0.65, 2.0)
+    }
+    def Xform "Drop_L2" (
+        prepend references = @lunco://components/mobility/drive_drop.usda@</DriveDrop>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, 2.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
+    }
+    def Cylinder "Wheel_R0" (
+        prepend references = [@lunco://components/mobility/rover_wheel.usda@</Right>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
+        prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
+    )
+    {
+        int physxVehicleWheelAttachment:index = 1
+        float physxVehicleWheel:moi = 6.800000190734863
+        double3 xformOp:translate = (1.0, -0.65, -2.0)
+    }
+    def Xform "Drop_R0" (
+        prepend references = @lunco://components/mobility/drive_drop.usda@</DriveDrop>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, -2.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cylinder "Wheel_R1" (
+        prepend references = [@lunco://components/mobility/rover_wheel.usda@</Right>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
+        prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
+    )
+    {
+        int physxVehicleWheelAttachment:index = 3
+        float physxVehicleWheel:moi = 6.800000190734863
+        double3 xformOp:translate = (1.0, -0.65, 0.0)
+    }
+    def Xform "Drop_R1" (
+        prepend references = @lunco://components/mobility/drive_drop.usda@</DriveDrop>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cylinder "Wheel_R2" (
+        prepend references = [@lunco://components/mobility/rover_wheel.usda@</Right>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
+        prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
+    )
+    {
+        int physxVehicleWheelAttachment:index = 5
+        float physxVehicleWheel:moi = 6.800000190734863
+        double3 xformOp:translate = (1.0, -0.65, 2.0)
+    }
+    def Xform "Drop_R2" (
+        prepend references = @lunco://components/mobility/drive_drop.usda@</DriveDrop>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, 2.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Xform "AftServicePack" (
+        prepend references = @lunco://components/mobility/chassis/aft_service_pack.usda@</AftServicePack>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, 2.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+
+def Cylinder "Spindle" (
+    doc = "Non-colliding axle sleeve between the reduction gear and wheel. Centre on the X axle."
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    uniform token axis = "X"
+    double height = 0.17
+    double radius = 0.065
+    custom bool physics:collisionEnabled = false
+    custom rel material:binding = </Spindle/Finish>
+    def Material "Finish" (
+        prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/MachinedAlloy>
+    )
+    {
+    }
+}

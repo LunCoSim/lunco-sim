@@ -9,7 +9,7 @@ def Xform "AckermannRover" (
     doc = "Four-wheel Ackermann-steer lunar rover with selectable raycast or physical drivetrain."
     kind = "assembly"
     prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysxRigidBodyAPI", "PhysicsMassAPI", "PhysxVehicleContextAPI", "LunCoCatalogAPI", "CollectionAPI:components", "PhysxVehicleAPI"]
-    prepend references = @lunco://components/mobility/drive_laws/modelica_ackermann.usda@</DriveLaw>
+    prepend references = [@lunco://components/mobility/drive_laws/modelica_ackermann.usda@</DriveLaw>, @lunco://components/mobility/running_gear.usda@</FourWheel>]
     prepend variantSets = ["drivetrain", "power"]
     variants = { string "drivetrain" = "raycast"; string "power" = "infinite" }
 )
@@ -214,11 +214,6 @@ def Xform "AckermannRover" (
         float physics:mass = 952.0 (
             doc = "Structure mass, kg. The rover body takes its mass, centre and inertia from its parts: this structure plus the motors and gearboxes, 1000 kg."
         )
-        def Xform "Trim" (
-            prepend references = @lunco://components/mobility/chassis/box_trim.usda@</ChassisTrim>
-        )
-        {
-        }
     }
     def Xform "Headlight_L" (
         prepend references = @lunco://components/lights/headlight.usda@</Headlight>
@@ -235,228 +230,6 @@ def Xform "AckermannRover" (
         double3 xformOp:translate = (0.8, 0.2, -1.75)
         double3 xformOp:rotateXYZ = (-15.0, 0.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-    }
-    def Xform "Suspension_FL" (
-        prepend references = @lunco://components/mobility/suspensions/physical_carrier.usda@</SuspensionCarrier>
-    )
-    {
-        double3 xformOp:translate = (-1.0, -0.65, -1.225)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-        def Cylinder "Wheel_FL" (
-            prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-            prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
-        )
-        {
-            double3 xformOp:translate = (0.0, 0.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
-            int physxVehicleWheelAttachment:index = 0
-            float physxVehicleWheel:moi = 6.800000190734863
-            double inputs:drive
-            double inputs:drive.connect = </AckermannRover/Shaft_FL.outputs:torque>
-            double inputs:heading
-            double inputs:heading.connect = </AckermannRover.outputs:heading_fl>
-            def Xform "Hub" (
-                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-            )
-            {
-                custom double3 xformOp:translate = (-0.15, 0.0, 0.0)
-                custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-            }
-            def Xform "Tread" (
-                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-            )
-            {
-                custom double3 xformOp:scale = (0.3, 0.4, 0.4)
-                uniform token[] xformOpOrder = ["xformOp:scale"]
-            }
-            over "SuspensionPiston"
-            {
-                def Cylinder "Spindle" (
-                    prepend apiSchemas = ["MaterialBindingAPI"]
-                )
-                {
-                    uniform token axis = "X"
-                    double height = 0.17
-                    double radius = 0.065
-                    custom bool physics:collisionEnabled = false
-                    custom double3 xformOp:translate = (0.199, -0.1, 0.0)
-                    uniform token[] xformOpOrder = ["xformOp:translate"]
-                    custom rel material:binding = </AckermannRover/Looks/MachinedAlloy>
-                }
-            }
-        }
-        def Xform "Guide" (
-            prepend references = @lunco://components/mobility/suspensions/slide_guide.usda@</SlideGuide>
-        )
-        {
-            custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
-        }
-    }
-    def Xform "Suspension_FR" (
-        prepend references = @lunco://components/mobility/suspensions/physical_carrier.usda@</SuspensionCarrier>
-    )
-    {
-        double3 xformOp:translate = (1.0, -0.65, -1.225)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-        def Cylinder "Wheel_FR" (
-            prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-            prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
-        )
-        {
-            double3 xformOp:translate = (0.0, 0.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
-            int physxVehicleWheelAttachment:index = 1
-            float physxVehicleWheel:moi = 6.800000190734863
-            double inputs:drive
-            double inputs:drive.connect = </AckermannRover/Shaft_FR.outputs:torque>
-            double inputs:heading
-            double inputs:heading.connect = </AckermannRover.outputs:heading_fr>
-            def Xform "Hub" (
-                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-            )
-            {
-                custom double3 xformOp:translate = (0.15, 0.0, 0.0)
-                uniform token[] xformOpOrder = ["xformOp:translate"]
-            }
-            def Xform "Tread" (
-                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-            )
-            {
-                custom double3 xformOp:scale = (0.3, 0.4, 0.4)
-                uniform token[] xformOpOrder = ["xformOp:scale"]
-            }
-            over "SuspensionPiston"
-            {
-                def Cylinder "Spindle" (
-                    prepend apiSchemas = ["MaterialBindingAPI"]
-                )
-                {
-                    uniform token axis = "X"
-                    double height = 0.17
-                    double radius = 0.065
-                    custom bool physics:collisionEnabled = false
-                    custom double3 xformOp:translate = (-0.199, -0.1, 0.0)
-                    uniform token[] xformOpOrder = ["xformOp:translate"]
-                    custom rel material:binding = </AckermannRover/Looks/MachinedAlloy>
-                }
-            }
-        }
-        def Xform "Guide" (
-            prepend references = @lunco://components/mobility/suspensions/slide_guide.usda@</SlideGuide>
-        )
-        {
-        }
-    }
-    def Xform "Suspension_RL" (
-        prepend references = @lunco://components/mobility/suspensions/physical_carrier.usda@</SuspensionCarrier>
-    )
-    {
-        double3 xformOp:translate = (-1.0, -0.65, 1.225)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-        def Cylinder "Wheel_RL" (
-            prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-            prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
-        )
-        {
-            double3 xformOp:translate = (0.0, 0.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
-            int physxVehicleWheelAttachment:index = 2
-            float physxVehicleWheel:moi = 6.800000190734863
-            double inputs:drive
-            double inputs:drive.connect = </AckermannRover/Shaft_RL.outputs:torque>
-            def Xform "Hub" (
-                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-            )
-            {
-                custom double3 xformOp:translate = (-0.15, 0.0, 0.0)
-                custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-            }
-            def Xform "Tread" (
-                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-            )
-            {
-                custom double3 xformOp:scale = (0.3, 0.4, 0.4)
-                uniform token[] xformOpOrder = ["xformOp:scale"]
-            }
-            over "SuspensionPiston"
-            {
-                def Cylinder "Spindle" (
-                    prepend apiSchemas = ["MaterialBindingAPI"]
-                )
-                {
-                    uniform token axis = "X"
-                    double height = 0.17
-                    double radius = 0.065
-                    custom bool physics:collisionEnabled = false
-                    custom double3 xformOp:translate = (0.199, -0.1, 0.0)
-                    uniform token[] xformOpOrder = ["xformOp:translate"]
-                    custom rel material:binding = </AckermannRover/Looks/MachinedAlloy>
-                }
-            }
-        }
-        def Xform "Guide" (
-            prepend references = @lunco://components/mobility/suspensions/slide_guide.usda@</SlideGuide>
-        )
-        {
-            custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
-        }
-    }
-    def Xform "Suspension_RR" (
-        prepend references = @lunco://components/mobility/suspensions/physical_carrier.usda@</SuspensionCarrier>
-    )
-    {
-        double3 xformOp:translate = (1.0, -0.65, 1.225)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-        def Cylinder "Wheel_RR" (
-            prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-            prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
-        )
-        {
-            double3 xformOp:translate = (0.0, 0.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
-            int physxVehicleWheelAttachment:index = 3
-            float physxVehicleWheel:moi = 6.800000190734863
-            double inputs:drive
-            double inputs:drive.connect = </AckermannRover/Shaft_RR.outputs:torque>
-            def Xform "Hub" (
-                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-            )
-            {
-                custom double3 xformOp:translate = (0.15, 0.0, 0.0)
-                uniform token[] xformOpOrder = ["xformOp:translate"]
-            }
-            def Xform "Tread" (
-                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-            )
-            {
-                custom double3 xformOp:scale = (0.3, 0.4, 0.4)
-                uniform token[] xformOpOrder = ["xformOp:scale"]
-            }
-            over "SuspensionPiston"
-            {
-                def Cylinder "Spindle" (
-                    prepend apiSchemas = ["MaterialBindingAPI"]
-                )
-                {
-                    uniform token axis = "X"
-                    double height = 0.17
-                    double radius = 0.065
-                    custom bool physics:collisionEnabled = false
-                    custom double3 xformOp:translate = (-0.199, -0.1, 0.0)
-                    uniform token[] xformOpOrder = ["xformOp:translate"]
-                    custom rel material:binding = </AckermannRover/Looks/MachinedAlloy>
-                }
-            }
-        }
-        def Xform "Guide" (
-            prepend references = @lunco://components/mobility/suspensions/slide_guide.usda@</SlideGuide>
-        )
-        {
-        }
     }
     def Xform "Motor_FL" (
         prepend references = @lunco://components/mobility/motor.usda@</Motor>
@@ -664,49 +437,40 @@ def Xform "AckermannRover" (
         {
         }
     }
-    def Xform "AftServicePack" (
-        prepend references = @lunco://components/mobility/chassis/aft_service_pack.usda@</AftServicePack>
-    )
+    over "Suspension_FL"
     {
-        custom double3 xformOp:translate = (0.0, 0.0, 1.75)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-    }
-    def Xform "Cradle_FL" (
-        prepend references = @lunco://components/mobility/drive_cradle.usda@</DriveCradle>
-    )
-    {
-        custom double3 xformOp:translate = (0.0, 0.0, -1.225)
-        custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-    }
-    def Xform "Cradle_RL" (
-        prepend references = @lunco://components/mobility/drive_cradle.usda@</DriveCradle>
-    )
-    {
-        custom double3 xformOp:translate = (0.0, 0.0, 1.225)
-        custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-    }
-    def Xform "Cradle_FR" (
-        prepend references = @lunco://components/mobility/drive_cradle.usda@</DriveCradle>
-    )
-    {
-        custom double3 xformOp:translate = (0.0, 0.0, -1.225)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-    }
-    def Xform "Cradle_RR" (
-        prepend references = @lunco://components/mobility/drive_cradle.usda@</DriveCradle>
-    )
-    {
-        custom double3 xformOp:translate = (0.0, 0.0, 1.225)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-    }
-    def Scope "Looks"
-    {
-        def Material "MachinedAlloy" (
-            prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/MachinedAlloy>
-        )
+        over "Wheel_FL"
         {
+            double inputs:drive
+            double inputs:drive.connect = </AckermannRover/Shaft_FL.outputs:torque>
+            double inputs:heading
+            double inputs:heading.connect = </AckermannRover.outputs:heading_fl>
+        }
+    }
+    over "Suspension_FR"
+    {
+        over "Wheel_FR"
+        {
+            double inputs:drive
+            double inputs:drive.connect = </AckermannRover/Shaft_FR.outputs:torque>
+            double inputs:heading
+            double inputs:heading.connect = </AckermannRover.outputs:heading_fr>
+        }
+    }
+    over "Suspension_RL"
+    {
+        over "Wheel_RL"
+        {
+            double inputs:drive
+            double inputs:drive.connect = </AckermannRover/Shaft_RL.outputs:torque>
+        }
+    }
+    over "Suspension_RR"
+    {
+        over "Wheel_RR"
+        {
+            double inputs:drive
+            double inputs:drive.connect = </AckermannRover/Shaft_RR.outputs:torque>
         }
     }
 }
