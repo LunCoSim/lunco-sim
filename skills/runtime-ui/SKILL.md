@@ -850,7 +850,8 @@ For a markup/style-only change:
    "runtime-ui" }`. Each finding names the surface, the authored file and the
    reason: `runtime-ui-template-invalid`, `runtime-ui-stylesheet-invalid`,
    `runtime-ui-policy-failed`, `runtime-ui-surface-unbound` (a Twin surface
-   whose namespace nothing publishes once the scene has settled) and
+   whose namespace nothing publishes once the scene has settled; list the
+   scenes that do publish it in `expected_in_scenes` when others need not) and
    `runtime-ui-value-dropped` (a binding whose value is not a scalar, or has
    no `map` entry) and `runtime-ui-binding-source-missing` (a `port` binding
    whose prim or port the scene does not have) and

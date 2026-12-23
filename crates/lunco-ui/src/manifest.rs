@@ -59,6 +59,22 @@ impl RuntimeUiPerspectiveFilter {
     }
 }
 
+impl RuntimeUiSurfaceDefinition {
+    /// Whether the scene at `scene_uri` must publish this surface.
+    pub(crate) fn expected_in(&self, scene_uri: Option<&str>) -> bool {
+        let Some(patterns) = &self.expected_in_scenes else {
+            return true;
+        };
+        scene_uri
+            .and_then(lunco_assets_core::parse_twin_uri)
+            .is_some_and(|(_, path)| {
+                patterns
+                    .iter()
+                    .any(|pattern| lunco_twin::glob_matches(pattern, path))
+            })
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeUiSurfaceDefinition {
@@ -110,6 +126,10 @@ pub struct RuntimeUiSurfaceDefinition {
     pub workspace: Option<RuntimeUiWorkspaceDefinition>,
     #[serde(default)]
     pub visible_in_perspective: Option<RuntimeUiPerspectiveFilter>,
+    /// Twin-relative path patterns of the scenes that must publish this
+    /// surface's namespace. Omission means every scene of the Twin.
+    #[serde(default)]
+    pub expected_in_scenes: Option<Vec<String>>,
     #[serde(default)]
     pub gate: Option<String>,
     /// Optional boolean Twin setting that controls whether this surface mounts.
@@ -827,6 +847,17 @@ impl RuntimeUiManifest {
             }
             if let Some(perspective) = &surface.visible_in_perspective {
                 perspective.validates()?;
+            }
+            if let Some(scenes) = &surface.expected_in_scenes {
+                if scenes.is_empty() || scenes.len() > 32 {
+                    return Err(format!(
+                        "surface `{}` expected_in_scenes must contain 1–32 scene patterns",
+                        surface.id
+                    ));
+                }
+                for scene in scenes {
+                    require_non_empty("expected_in_scenes", scene)?;
+                }
             }
             if let Some(gate) = &surface.gate {
                 require_non_empty("surface gate", gate)?;

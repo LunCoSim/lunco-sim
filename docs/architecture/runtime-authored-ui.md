@@ -331,6 +331,7 @@ The fields are:
 | `title` | Optional nonblank human-readable HUD menu label. Required for `panel` placement, where it is the tab title. The stable identity is still `id`. |
 | `built_in_hud` | Application manifest only: lists a dismissible surface in Built-in HUDs even when scene composition has not admitted it. Twin layers cannot assign this classification. Other dismissible runtime surfaces list under Twin HUDs for the active Twin. |
 | `visible_in_perspective` | Optional workbench perspective id or array of 1–32 distinct nonempty ids. The same filter gates interactive rendering and capture readiness; omission means unrestricted. |
+| `expected_in_scenes` | Optional 1–32 Twin-relative scene path patterns (`*` within a folder, `**` across folders, as in `[usd] scenes`), for a surface only some scenes publish: `["media/film/*.usda"]`. Any other scene may leave the namespace unpublished without a `surface-unbound` finding; omission means every scene must publish it. It decides only the finding: a surface shows wherever its namespace is published. |
 | `gate` | Optional named host gate. Unknown gates are closed. In LunCoSim, `interactive_scene_view` follows the main scene viewport’s visibility in the interactive workbench, including Twin-authored perspectives. It stays closed while the viewport shows the loading backdrop or the empty-scene card, so scene HUDs appear with the rendered scene. |
 | `setting` | Optional namespaced boolean in the active Twin's `[settings]` table. The surface is hidden when the value is false. |
 | `owner` | `workspace` by default. See [surface ownership](#application-and-workspace-surface-ownership) for application lifetime, callback scope, and reserved identities. |
@@ -1417,7 +1418,8 @@ assuming a host-installed font.
 surface, kind and subject, naming the surface, the authored file and the
 reason. The kinds are a template or stylesheet that fails to load (a CSS error
 fails the stylesheet load, so the surface never half-applies a style), a failed
-projection policy, a Twin surface whose namespace nothing publishes once the
+projection policy, a Twin surface whose namespace nothing publishes (in a scene
+its `expected_in_scenes` covers) once the
 scene has mounted and settled, a binding or chart series whose source is
 missing, a data source publication rejected for breaking its limits, a select
 or choice that stores into a form the Twin has not published, and a

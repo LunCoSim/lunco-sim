@@ -269,13 +269,14 @@ impl SceneSettlement<'_, '_> {
     }
 }
 
-/// Report failed projection policies and Twin surfaces whose namespace has no
-/// producer once the scene has settled. Runs only when its inputs change.
+/// Report failed projection policies and Twin surfaces that the open scene
+/// must publish and whose namespace has no producer once the scene has settled. Runs only when its inputs change.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reconcile_runtime_ui_surface_diagnostics(
     manifest_state: Res<RuntimeUiManifestState>,
     exposures: Res<EngineExposures>,
     workspace: Option<Res<WorkspaceResource>>,
+    scene: Option<Res<lunco_workbench_core::scene::CurrentScenePath>>,
     mut settlement: SceneSettlement,
     mut diagnostics: ResMut<RuntimeUiDiagnostics>,
     mut seen: Local<Option<(u64, Option<u64>, bool)>>,
@@ -283,7 +284,8 @@ pub(crate) fn reconcile_runtime_ui_surface_diagnostics(
     let settled = settlement.settled();
     let workspace_changed = workspace.as_ref().is_some_and(|w| w.is_changed());
     let stamp = (exposures.revision, manifest_state.applied, settled);
-    if *seen == Some(stamp) && !workspace_changed {
+    let scene_changed = scene.as_ref().is_some_and(|scene| scene.is_changed());
+    if *seen == Some(stamp) && !workspace_changed && !scene_changed {
         return;
     }
     *seen = Some(stamp);
@@ -314,6 +316,7 @@ pub(crate) fn reconcile_runtime_ui_surface_diagnostics(
             // binding whose port is missing.
             None if settled
                 && definition.twin_authored
+                && definition.expected_in(scene.as_ref().map(|scene| scene.0.as_str()))
                 && !binds_ports(definition, workspace.as_deref())
                 && manifest_state.hud_enabled(
                     &definition.id,
