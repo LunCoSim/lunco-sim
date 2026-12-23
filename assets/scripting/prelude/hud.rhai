@@ -144,27 +144,27 @@ fn mission_site_camera_animation_duration_s() {
 fn handle_camera_ui_action(action) {
     if action == "camera.image.settings" {
         let result=cmd("ShowCameraImageSettings", #{});
-        if result.ok != true {notify_kind("Camera image controls are unavailable", "error");}
+        if cmd_refused(result) {notify_kind("Camera image controls are unavailable", "error");}
         return true;
     }
     let prefix = "camera.select.path.";
     if action.starts_with(prefix) {
         let result = cmd("SetUserCamera", #{ name: action.sub_string(prefix.len()) });
-        if result == () || result.ok != true {
+        if cmd_refused(result) {
             notify_kind("Camera selection failed", "error");
         }
         return true;
     }
     if action == "camera.observe.avatar" {
         let result = cmd("ObserveAvatar", #{});
-        if result == () || result.ok != true {
+        if cmd_refused(result) {
             notify_kind("Avatar camera is unavailable", "error");
         }
         return true;
     }
     if action == "camera.resume.director" {
         let result = cmd("ResumeCameraDirector", #{});
-        if result == () || result.ok != true {
+        if cmd_refused(result) {
             notify_kind("Authored camera director is unavailable", "error");
         }
         return true;
@@ -192,7 +192,7 @@ fn handle_camera_ui_action(action) {
             pitch_rad: angles.pitch_rad,
             duration_s: duration_s
         });
-        if result == () || result.ok != true {
+        if cmd_refused(result) {
             notify_kind("Could not frame the lunar mission location", "error");
         }
         return true;

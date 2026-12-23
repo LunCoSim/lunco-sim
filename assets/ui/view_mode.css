@@ -77,7 +77,7 @@
 #runtime-lunar-map-coordinates,
 #runtime-lunar-map-altitude {
   color: var(--muted-color);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
 }
 

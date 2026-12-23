@@ -6,7 +6,7 @@ use lunco_core::{
     ActiveCommandId, Command, CommandOutcome, CommandResults, on_command, register_commands,
 };
 use lunco_doc::diagram_view::{DiagramPosition, DiagramViewOp};
-use lunco_doc::{Document, Mutation, OpId};
+use lunco_doc::{Document, DocumentId, Mutation, OpId};
 use lunco_hooks::{
     HookValue, RuntimeClock, RuntimeCycle, RuntimeExecutionContext, RuntimePhase, RuntimeRoute,
 };
@@ -203,37 +203,72 @@ fn drop_asset(
         if let Some(previous) = previous {
             world.insert_resource(previous);
         }
-        world.commands().queue(move |world: &mut World| {
-            if !matches!(
-                world.resource::<CommandResults>().get(id),
-                Some(CommandOutcome::Succeeded(_))
-            ) {
-                return;
-            }
-            let mut views = world.resource_mut::<UsdCanvasState>();
-            let Ok(state) = state_for(&mut views, view_id) else {
-                return;
-            };
-            if state.doc != Some(doc) {
-                return;
-            }
-            let Some(host) = state.view_document.as_mut() else {
-                return;
-            };
-            if let Err(error) = host.apply(Mutation::local(DiagramViewOp::SetPosition {
+        world
+            .resource_mut::<UsdCanvasState>()
+            .placements
+            .push(PendingPlacement {
+                command: id,
+                view_id,
+                doc,
                 view,
                 path,
-                position: Some(position),
-            })) {
-                warn!("[connection-drop] layout placement rejected: {error}");
-                state.last_error = Some(error.to_string());
-            }
-        });
+                position,
+            });
     });
 }
+
+/// A dropped prim's place in its named view, held until the USD edit settles.
+/// The document's owner may answer on a later update.
+pub(super) struct PendingPlacement {
+    command: u64,
+    view_id: u64,
+    doc: DocumentId,
+    view: String,
+    path: String,
+    position: DiagramPosition,
+}
+
+fn place_settled_drops(results: Res<CommandResults>, mut views: ResMut<UsdCanvasState>) {
+    let mut waiting = Vec::new();
+    for placement in std::mem::take(&mut views.placements) {
+        match results.get(placement.command) {
+            Some(CommandOutcome::Pending) => waiting.push(placement),
+            Some(CommandOutcome::Succeeded(_)) => place(&mut views, placement),
+            // A refused edit added no prim; its owner reported why.
+            _ => {}
+        }
+    }
+    views.placements = waiting;
+}
+
+fn place(views: &mut UsdCanvasState, placement: PendingPlacement) {
+    let Ok(state) = state_for(views, placement.view_id) else {
+        return;
+    };
+    if state.doc != Some(placement.doc) {
+        return;
+    }
+    let Some(host) = state.view_document.as_mut() else {
+        return;
+    };
+    if let Err(error) = host.apply(Mutation::local(DiagramViewOp::SetPosition {
+        view: placement.view,
+        path: placement.path,
+        position: Some(placement.position),
+    })) {
+        warn!("[connection-drop] layout placement rejected: {error}");
+        state.last_error = Some(error.to_string());
+    }
+}
+
+fn drops_pending(views: Res<UsdCanvasState>) -> bool {
+    !views.placements.is_empty()
+}
+
 register_commands!(drop_asset);
 pub(super) fn init(app: &mut App) {
     register_all_commands(app);
+    app.add_systems(Update, place_settled_drops.run_if(drops_pending));
 }
 
 pub(super) fn drop_ui(

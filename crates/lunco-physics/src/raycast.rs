@@ -19,7 +19,7 @@ use bevy::prelude::*;
 /// direction in the rigid body's local frame. Those vectors are composed from
 /// the authored transform hierarchy and are the same geometry used by the ray
 /// query. A miss is invalid and has no invented distance or terrain altitude.
-#[derive(Component, Debug, Clone, Copy, Reflect)]
+#[derive(Component, Debug, Clone, Copy, PartialEq, Reflect)]
 #[reflect(Component)]
 pub struct RaycastObservation {
     /// Additional offset in the ray prim's local frame, in metres.

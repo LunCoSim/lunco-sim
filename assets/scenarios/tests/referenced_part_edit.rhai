@@ -6,19 +6,19 @@ const COMPONENT_PREVIEW = 15402;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["QueryUsdPrim", "InspectUsdDocument", "InspectUsdEditSession", "InspectUsdViewport", "ListOpenDocuments", "GetReadiness"], required_inputs: [] }
+       query_reads: ["QueryUsdPrim", "InspectUsdDocument", "InspectUsdEditSession", "InspectUsdViewport", "ReadExposures", "ListOpenDocuments", "GetReadiness"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
-    this.phase = -2; this.elapsed = 0.0; this.done = false;
+    this.phase = -2; this.done = false;
     this.doc = (); this.checks = [];
     let opened = cmd("OpenUsdSourceDocument", #{source: "twin://referenced_part_edit/panel.usda"});
     print("[referenced-part-edit] source open " + opened.to_string());
     this.command = opened.id;
 }
 
-fn ready(preview_id, doc, generation) {
-    for p in assembly_edit::viewport().previews {
+fn ready(viewport, preview_id, doc, generation) {
+    for p in viewport.previews {
         if p.preview.to_string() == preview_id.to_string()
             && p.doc_id == doc && p.projection_ready
             && p.projected_generation == generation { return true; }
@@ -28,13 +28,15 @@ fn ready(preview_id, doc, generation) {
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.elapsed > 40.0 {
+    if this.window_overdue(1800) {
         this.checks.push(t_true(false, "referenced edit timeout phase " + this.phase));
         this.done = true;
         report_verdict(this.checks, "REFERENCED PART EDIT", "REFERENCED_PART_EDIT");
         return;
     }
+    let viewport = this.window_query("viewport", "InspectUsdViewport", #{});
+    if viewport == () { return; }
+    if viewport.ok == false { throw "InspectUsdViewport failed: " + viewport.error; }
     if this.phase == -2 {
         let result = command_result(this.command);
         if result.status == "pending" { return; }
@@ -54,7 +56,7 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == -4 {
-        if !ready(COMPONENT_PREVIEW, this.component, this.component_generation) { return; }
+        if !ready(viewport, COMPONENT_PREVIEW, this.component, this.component_generation) { return; }
         let original = query("QueryUsdPrim", #{doc_id: this.component, path: "/SolarPanel/PanelFrame"});
         if original == () || original.attrs == () { return; }
         this.component_original = original.attrs["xformOp:translate"];
@@ -91,7 +93,7 @@ fn on_tick(me, ctx) {
     if this.phase == -3 {
         let generation = assembly_edit::describe(this.component).generation;
         if generation <= this.component_changed_generation
-            || !ready(COMPONENT_PREVIEW, this.component, generation) { return; }
+            || !ready(viewport, COMPONENT_PREVIEW, this.component, generation) { return; }
         let frame = query("QueryUsdPrim", #{path: PANEL + "/PanelFrame"});
         if frame == () || frame.attrs == ()
             || abs(frame.attrs["xformOp:translate"][1] - this.component_original[1]) > 1.0e-9 { return; }
@@ -119,7 +121,7 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == 1 {
-        if !ready(PREVIEW, this.doc, this.initial_generation) { return; }
+        if !ready(viewport, PREVIEW, this.doc, this.initial_generation) { return; }
         let missing = assembly_edit::propose(this.doc, "Assembly", "Reject nonexistent referenced child",
             [#{ SetTranslate: #{ edit_target: "@root@", path: PANEL + "/Missing", value: [0.0, 1.0, 0.0] } }], this.initial_generation);
         if missing == () || missing.id == () {
@@ -202,7 +204,7 @@ fn on_tick(me, ctx) {
     }
     if this.phase == 2 {
         let generation = assembly_edit::describe(this.doc).generation;
-        if generation <= this.initial_generation || !ready(PREVIEW, this.doc, generation) { return; }
+        if generation <= this.initial_generation || !ready(viewport, PREVIEW, this.doc, generation) { return; }
         let frame = query("QueryUsdPrim", #{ doc_id: this.doc, path: PANEL + "/PanelFrame" });
         let cells = query("QueryUsdPrim", #{ doc_id: this.doc, path: PANEL + "/PanelSurface" });
         this.checks.push(t_true(frame.attrs["xformOp:translate"][1] == 0.5,
@@ -219,7 +221,7 @@ fn on_tick(me, ctx) {
     }
     if this.phase == 3 {
         let generation = assembly_edit::describe(this.doc).generation;
-        if generation <= this.changed_generation || !ready(PREVIEW, this.doc, generation) { return; }
+        if generation <= this.changed_generation || !ready(viewport, PREVIEW, this.doc, generation) { return; }
         let frame = query("QueryUsdPrim", #{ doc_id: this.doc, path: PANEL + "/PanelFrame" });
         this.checks.push(t_true(abs(frame.attrs["xformOp:translate"][1] + 0.005) < 0.000001,
             "group undo restores the referenced frame pose"));

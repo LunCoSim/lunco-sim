@@ -1,0 +1,18 @@
+#usda 1.0
+(
+    defaultPrim = "Vehicle"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "Vehicle"
+{
+    def Xform "Part" (
+        prepend references = @part.usda@</Part>
+    )
+    {
+        over "Pack"
+        {
+        }
+    }
+}

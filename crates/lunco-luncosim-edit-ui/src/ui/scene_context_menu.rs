@@ -8,8 +8,8 @@ use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 use lunco_scripting_bridge_core::{ToolHookBinding, ToolHookBindingRetention};
 use lunco_scripting_rhai_core::ui_bridge::{ScriptMenuItem, ScriptUiRequest};
+use lunco_ui::RuntimeUiActionScope;
 use lunco_workbench_core::scene_pick::ScenePickGate;
-use lunco_workbench_runtime_ui::RuntimeUiActionScope;
 
 #[derive(Clone, Debug)]
 struct PendingMenu {
@@ -284,6 +284,7 @@ mod tests {
             .init_scene_resource::<DragModeActive>()
             .init_scene_resource::<SpawnToolActive>()
             .init_scene_resource::<TerrainToolActive>()
+            .init_resource::<lunco_tools::ToolRegistry>()
             .add_observer(on_script_ui_request);
         for _ in 0..3 {
             app.world_mut().trigger(ScriptUiRequest::ContextMenu {

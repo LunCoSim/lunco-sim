@@ -468,7 +468,8 @@ The High render gate invokes that driver after the initial-frame pixel check.
 Physical illumination is independent of the camera and GPU shadow cache.
 `LunCoEnvironmentProbeAPI.outputs:sun_visibility`, and a `LunCoSightLine`'s
 `outputs:visibility`, are the visible fraction of the target's disc averaged over
-the probe's explicitly authored sampling points. The disc size is the target's
+the probe's explicitly authored sampling points, capped by what natural bodies
+leave clear ([`23-domain-environment.md`](23-domain-environment.md)). The disc size is the target's
 resolved apparent angular radius: `asin(R/d)` from its real radius and live
 distance, or the angle a directional light authored. For each point the sampler
 tests the lower and upper limbs, then bisects ray elevation across the disc in

@@ -10,11 +10,16 @@ python = ["lunco-scripting/python", "dep:lunco-doc"]
 
 [dependencies]
 lunco-assets-core = { path = "../lunco-assets-core" }
+lunco-assets-datasets = { path = "../lunco-assets-datasets" }
+lunco-assets-runtime = { path = "../lunco-assets-runtime" }
+lunco-control-core = { path = "../lunco-control-core" }
 lunco-usd-bevy-stage = { path = "../lunco-usd-bevy-stage" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
 lunco-telemetry-core = { path = "../lunco-telemetry-core" }
 avian3d = { workspace = true }
 bevy = { workspace = true, features = ["bevy_asset", "bevy_mesh", "bevy_light"] }
+lunco-celestial = { path = "../lunco-celestial", default-features = false }
+lunco-geotiff = { path = "../lunco-geotiff" }
 lunco-celestial-spatial-core = { path = "../lunco-celestial-spatial-core" }
 lunco-core = { path = "../lunco-core" }
 lunco-port-core = { path = "../lunco-port-core" }
@@ -26,7 +31,7 @@ lunco-doc = { path = "../lunco-doc", optional = true }
 lunco-environment = { path = "../lunco-environment" }
 lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 lunco-modelica-ast = { path = "../lunco-modelica-ast" }
-lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }
+lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-modelica-document = { path = "../lunco-modelica-document" }
 lunco-modelica-runtime = { path = "../lunco-modelica-runtime" }
 lunco-modelica-source-roots = { path = "../lunco-modelica-source-roots" }

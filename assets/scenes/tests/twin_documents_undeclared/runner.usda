@@ -1,0 +1,17 @@
+#usda 1.0
+(
+    defaultPrim = "TwinDocumentsUndeclared"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "TwinDocumentsUndeclared"
+{
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/twin_documents_undeclared.rhai@
+    }
+}

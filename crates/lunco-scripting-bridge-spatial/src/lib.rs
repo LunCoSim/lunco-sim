@@ -90,62 +90,13 @@ pub fn geolocation(gid: u64) -> Option<lunco_celestial::Geodetic> {
     .flatten()
 }
 
-/// The site frame of a surface scene: the `SiteAnchor` geodetic, its body and
-/// that body's radius. Script conversions between site positions and
-/// latitude/longitude read it once and convert any number of points in pure
-/// math, through the same tangent frame as `geolocation`, so a point and an
-/// entity standing on it agree. `None` unless the scene has exactly one
-/// `SiteAnchor` on a body in the registry.
-#[derive(Clone, Debug)]
-pub struct SiteFrame {
-    /// NAIF id of the body.
-    pub body_id: i32,
-    /// The body's name in the registry.
-    pub body_name: String,
-    /// The body's mean radius, metres.
-    pub radius_m: f64,
-    /// Where the site origin lies on the body.
-    pub anchor: lunco_celestial::Geodetic,
-}
-
-impl SiteFrame {
-    fn tangent(&self) -> lunco_celestial::LocalTangentFrame {
-        lunco_celestial::LocalTangentFrame::body_fixed(&self.anchor, self.radius_m)
-    }
-
-    /// Latitude, longitude and height of a site-frame position.
-    pub fn geodetic_of(&self, position: DVec3) -> lunco_celestial::Geodetic {
-        lunco_celestial::body_fixed_to_geodetic(self.tangent().to_frame(position), self.radius_m)
-    }
-
-    /// Site-frame position of a point on the body; the exact inverse of
-    /// [`Self::geodetic_of`].
-    pub fn position_of(&self, geodetic: &lunco_celestial::Geodetic) -> DVec3 {
-        self.tangent()
-            .from_frame(lunco_celestial::geodetic_to_body_fixed(
-                geodetic,
-                self.radius_m,
-            ))
-    }
-}
-
-/// The scene's [`SiteFrame`], read once.
-pub fn site_frame() -> Option<SiteFrame> {
+/// The scene's [`lunco_celestial::SiteFrame`], read once.
+pub fn site_frame() -> Option<lunco_celestial::SiteFrame> {
     with_world(|world| world.run_system_cached(read_site_frame).ok().flatten()).flatten()
 }
 
-fn read_site_frame(
-    q_site: Query<&lunco_celestial::GeodeticAnchor, With<lunco_celestial::SiteAnchor>>,
-    bodies: Res<lunco_celestial::CelestialBodyRegistry>,
-) -> Option<SiteFrame> {
-    let anchor = q_site.single().ok()?;
-    let body = bodies.get(anchor.body)?;
-    Some(SiteFrame {
-        body_id: body.ephemeris_id,
-        body_name: body.name.clone(),
-        radius_m: body.radius_m,
-        anchor: anchor.geodetic,
-    })
+fn read_site_frame(site: lunco_celestial::SceneSite) -> Option<lunco_celestial::SiteFrame> {
+    site.frame()
 }
 
 /// The bodies of the celestial registry, in registry order.
@@ -235,15 +186,23 @@ pub fn world_rotation_quat(gid: u64) -> Option<DQuat> {
 /// scene viewport's logical pixel coordinates, or `None` when the entity,
 /// its render visibility, viewport, camera, or projection is unavailable.
 ///
-/// This is a presentation query, not a simulation-frame conversion. It uses
-/// the entity's propagated `GlobalTransform` and the explicitly active
-/// `SceneCamera`, so a script that drives typed pointer events can address the
+/// This is a presentation query, not a simulation-frame conversion. A World
+/// that shows the scene uses the entity's propagated `GlobalTransform`, its
+/// render visibility and the active `SceneCamera`. A World that shows none
+/// projects the entity's physics-frame position through the camera its window
+/// presents. So a script that drives typed pointer events can address the
 /// same visual object the operator sees after camera motion or floating-origin
 /// rebasing. The caller owns the interaction policy; this function only
 /// exposes Bevy's canonical world-to-viewport projection.
 pub fn viewport_position(gid: u64) -> Option<Vec2> {
     with_world(|world| {
         let entity = resolve_entity(world, gid)?;
+        if world.contains_resource::<lunco_camera_core::PresentedSceneCamera>() {
+            return world
+                .run_system_cached_with(read_presented_position, entity)
+                .ok()
+                .flatten();
+        }
         world
             .run_system_cached_with(read_viewport_position, entity)
             .ok()
@@ -273,6 +232,15 @@ fn read_viewport_position(
     camera
         .world_to_viewport(camera_transform, transform.translation())
         .ok()
+}
+
+fn read_presented_position(
+    In(entity): In<Entity>,
+    presented: Res<lunco_camera_core::PresentedSceneCamera>,
+    poses: lunco_physics::SimulationPoseQuery,
+) -> Option<Vec2> {
+    let (position, _) = poses.pose(entity)?;
+    presented.view?.project(position.0)
 }
 
 /// A ray through a point of the visible scene viewport, in the active
@@ -318,11 +286,17 @@ fn read_viewport_ray(
 
 /// The local pivot camera's shown and goal views, or `None` when the local
 /// avatar is not in the pivot mode. Angles are radians.
-pub fn pivot_camera() -> Option<(lunco_camera_core::PivotView, lunco_camera_core::PivotView, bool)> {
+pub fn pivot_camera() -> Option<(
+    lunco_camera_core::PivotView,
+    lunco_camera_core::PivotView,
+    bool,
+)> {
     with_world(|world| {
         // A World that shows no scene reads the rig its window presents.
         if let Some(presented) = world.get_resource::<lunco_camera_core::PresentedSceneCamera>() {
-            return presented.pivot.map(|rig| (rig.current, rig.goal, rig.flying));
+            return presented
+                .pivot
+                .map(|rig| (rig.current, rig.goal, rig.flying));
         }
         let avatar = world
             .get_resource::<lunco_embodiment_core::roles::TheLocalEmbodiment>()?

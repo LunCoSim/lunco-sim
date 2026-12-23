@@ -168,6 +168,11 @@ impl ProcessorRegistry {
         registry.register(ProcessorSpec::new("albedo", process_albedo, &["mean"]));
         registry.register(ProcessorSpec::new("normalmap", process_normalmap, &[]));
         registry.register(ProcessorSpec::new("coverage", process_coverage, &[]));
+        registry.register(ProcessorSpec::new(
+            "timeseries",
+            crate::timeseries::process,
+            &[],
+        ));
         registry
     }
 
@@ -213,6 +218,8 @@ impl Default for ProcessorRegistry {
 ///   are treated as illumination-bearing measurements: their low-frequency
 ///   field is removed and only bounded local detail is retained around an
 ///   authored neutral regolith albedo.
+/// - `"timeseries"`: a CSV or JSON table into a UTC series with units,
+///   interpolation and explicit gaps, described by the `series` table.
 /// - `"normalmap"`: co-registered ROI crop — see the [`ProcessConfig`] kind
 ///   documentation. Registered extensions use the same shared staging and
 ///   commit contract and may consume `ProcessConfig::parameters`.

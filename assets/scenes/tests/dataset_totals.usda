@@ -1,0 +1,55 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461223.5007775924
+    def DistantLight "Sun"
+    {
+    }
+    def Scope "Rain" (
+        prepend apiSchemas = ["LunCoDatasetAPI"]
+    )
+    {
+        asset lunco:dataset:artifact = @fixtures/dataset_totals/daily.json@
+        custom double outputs:rain = 0.0
+    }
+    def Scope "Water" (
+        prepend apiSchemas = ["LunCoDatasetAPI"]
+    )
+    {
+        asset lunco:dataset:artifact = @fixtures/dataset_totals/daily.json@
+        custom double outputs:water = 0.0
+    }
+    def Scope "Coverage" (
+        prepend apiSchemas = ["LunCoDatasetAPI"]
+    )
+    {
+        asset lunco:dataset:artifact = @fixtures/dataset_totals/daily.json@
+        custom double outputs:rain_coverage = 0.0
+        custom double outputs:water_coverage = 0.0
+    }
+    def Scope "Latest" (
+        prepend apiSchemas = ["LunCoDatasetAPI"]
+    )
+    {
+        uniform token lunco:dataset:mode = "live"
+        double lunco:dataset:maxAge = 172800.0
+        custom double outputs:total = 0.0
+        custom double outputs:coverage = 0.0
+        string[] lunco:dataset:units = ["total=mm", "coverage=1"]
+    }
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/dataset_totals.rhai@
+    }
+}

@@ -93,7 +93,7 @@ fn limits() {
     let c=this.cfg;
     let r=cmd("SetPivotCameraLimits",#{min_distance_m:c.min,max_distance_m:c.max,min_pitch_deg:-89.0,max_pitch_deg:-5.0,
         bounds_min:c.boundsMin,bounds_max:c.boundsMax,response_hz:12.0,zoom_step:0.12,zoom_to_cursor:true});
-    if r.ok!=true {throw "The plan view limits were rejected: "+r.to_string();}
+    if cmd_refused(r) {throw "The plan view limits were rejected: "+r.to_string();}
 }
 // pivot: the point to turn around, or () for the point the camera now looks at.
 fn enter_plan(pivot) {
@@ -101,13 +101,13 @@ fn enter_plan(pivot) {
     let view=#{distance_m:this.cfg.start,pitch_deg:-35.0};
     if pivot!=() {view.pivot=pivot;}
     let r=cmd("SetPivotCamera",view);
-    if r.ok!=true {throw "The plan view could not start: "+r.to_string();}
+    if cmd_refused(r) {throw "The plan view could not start: "+r.to_string();}
     this.limits();
     this.plan=true;
 }
 fn leave_plan() {
     let r=cmd("ReleasePivotCamera",#{});
-    if r.ok!=true {throw "The view could not leave the plan: "+r.to_string();}
+    if cmd_refused(r) {throw "The view could not leave the plan: "+r.to_string();}
     this.plan=false;
 }
 // The level is kept here, from the commands this program sent: the window reports the camera a frame or more later.
@@ -209,7 +209,7 @@ fn name_of(id) {
 fn select(vehicle) {
     this.unit=vehicle;
     let r=cmd("SelectEntities",#{entity_ids:[vehicle]});
-    if r.ok!=true {this.say("The vehicle could not be selected: "+r.to_string()); return;}
+    if cmd_refused(r) {this.say("The vehicle could not be selected: "+r.to_string()); return;}
     this.say(this.name_of(vehicle)+" selected. Send (T) and click the ground, or double click it to drive.");
 }
 
@@ -251,7 +251,7 @@ fn send(vehicle,at) {
         // The guidance brakes to a halt on the edge of the circle it is given, so it is given half the accepted one:
         // the vehicle comes to rest inside the circle the order is judged by (as crater_relay.rhai does).
         let r=modelica_waypoint(vehicle,at,this.cfg.throttle,this.cfg.radius*0.5,0.0);
-        if r.ok!=true {this.say(this.name_of(vehicle)+" refused the order: "+r.to_string()); return;}
+        if cmd_refused(r) {this.say(this.name_of(vehicle)+" refused the order: "+r.to_string()); return;}
     }
     this.orders[key]=#{vehicle:vehicle,target:at,kind:kind};
     this.mark();

@@ -1,0 +1,6 @@
+name = "Workbench HTML panel"
+version = "0.1.0"
+default_perspective = "twin/field"
+
+[documents]
+runtime_ui = "ui/runtime_surfaces.json"

@@ -1342,6 +1342,8 @@ pub fn runtime_port_provider(view: &dyn UsdReadObject, prim: &SdfPath) -> Option
     const DIRECT_PROVIDERS: &[&str] = &[
         "PhysicsRigidBodyAPI",
         "LunCoEnvironmentProbeAPI",
+        "LunCoOrbitStateAPI",
+        "LunCoDatasetAPI",
         "LunCoRaycastAPI",
         "LunCoProgramAPI",
     ];

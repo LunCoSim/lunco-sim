@@ -1,0 +1,83 @@
+#usda 1.0
+(
+    defaultPrim = "OrbitStateUnbound"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "OrbitStateUnbound" (
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoEpochAPI"]
+    doc = "A spacecraft whose model supplies an escape trajectory, which must stop the simulation."
+)
+{
+    int lunco:anchor:body = 399
+    double lunco:anchor:lat = 0.0
+    double lunco:anchor:lon = 0.0
+    double lunco:anchor:height = 550000.0
+    double lunco:time:epochJd = 2461396.0
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def "SolarSystem" (
+        prepend references = @lunco://celestial/solar_system.usda@</SolarSystem>
+    )
+    {
+    }
+    def Xform "Sat" (
+        prepend apiSchemas = ["LunCoOrbitAPI", "LunCoOrbitStateAPI"]
+    )
+    {
+        int lunco:orbit:body = 399
+        double outputs:celestial_time_s = 0.0
+        double outputs:celestial_rate = 0.0
+        double inputs:orbit_time_s
+        double inputs:orbit_time_s.connect = </OrbitStateUnbound/Model.outputs:orbit_time_s>
+        double inputs:orbit_position_x
+        double inputs:orbit_position_x.connect = </OrbitStateUnbound/Model.outputs:position_x>
+        double inputs:orbit_position_y
+        double inputs:orbit_position_y.connect = </OrbitStateUnbound/Model.outputs:position_y>
+        double inputs:orbit_position_z
+        double inputs:orbit_position_z.connect = </OrbitStateUnbound/Model.outputs:position_z>
+        double inputs:orbit_velocity_x = 0.0
+        double inputs:orbit_velocity_y = 0.0
+        double inputs:orbit_velocity_z = 16000.0
+        def Sphere "Body"
+        {
+            double radius = 0.15
+        }
+    }
+    def Scope "Model" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Orbits/OrbitDynamics.mo@
+        custom double parameters:semi_major_axis = 6928137.0
+        custom double parameters:eccentricity = 0.001
+        custom double parameters:inclination_deg = 97.6
+        custom double parameters:raan_deg = 67.5
+        custom double inputs:celestial_time_s
+        double inputs:celestial_time_s.connect = </OrbitStateUnbound/Sat.outputs:celestial_time_s>
+        custom double inputs:celestial_rate
+        double inputs:celestial_rate.connect = </OrbitStateUnbound/Sat.outputs:celestial_rate>
+        custom double inputs:acceleration_x = 0.0
+        custom double inputs:acceleration_y = 0.0
+        custom double inputs:acceleration_z = 0.0
+        custom double outputs:orbit_time_s = 0.0
+        custom double outputs:position_x = 0.0
+        custom double outputs:position_y = 0.0
+        custom double outputs:position_z = 0.0
+        custom double outputs:velocity_x = 0.0
+        custom double outputs:velocity_y = 0.0
+        custom double outputs:velocity_z = 0.0
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/orbit_state_unbound.rhai@
+    }
+}

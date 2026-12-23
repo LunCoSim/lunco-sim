@@ -5,8 +5,9 @@ package SoilProbe "An analog soil-moisture probe read by an Arduino, layer by la
 <code>ProbeFeed</code> composes them behind the typed boundary that a live
 serial bridge writes raw frames into.</p>
 <ol>
-<li><code>SoilWaterStore</code>: soil wetness, watering, infiltration and drainage.</li>
-<li><code>MoistureSensor</code>: what the sensing element reports, with its dry/wet
+<li><code>LunCo.Soil.LayeredColumn</code> with <code>LunCo.Soil.WateringDose</code>: the soil
+water at the probe, watering, drainage.</li>
+<li><code>LunCo.Soil.MoistureSensor</code>: what the sensing element reports, with its dry/wet
 response curve and calibration drift.</li>
 <li><code>AnalogProbeOutput</code>: the voltage on the Arduino A0 pin.</li>
 <li><code>AnalogReadSketch</code>: the sketch's <code>analogRead(A0)</code> every

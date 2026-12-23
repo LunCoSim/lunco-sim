@@ -10,6 +10,9 @@ use std::io::Cursor;
 
 use crate::{SampleFilter, SourceRaster, crop::reconstruct};
 
+/// Largest band held in memory for sampling, samples.
+pub const MAX_HELD_SAMPLES: u64 = 8192 * 8192;
+
 /// Why a band could not be held as a [`GeoRaster`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RasterError {

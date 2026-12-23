@@ -52,6 +52,18 @@ pub struct NamespaceCollision {
     pub entries: Vec<NamespaceEntry>,
 }
 
+/// JSON documents of one role that `twin.toml` does not declare, so no owner
+/// reads them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UndeclaredDocument {
+    /// The missing `[documents]` key.
+    pub role: String,
+    /// The `kind` the files carry.
+    pub kind: String,
+    /// Twin-relative paths of every file of that kind.
+    pub files: Vec<String>,
+}
+
 /// Read-only snapshot used by both live `RunLint { scope: "twin" }` and
 /// `ValidateTwin`. The snapshot is also the serializable preflight payload.
 #[derive(Debug, Clone, Serialize)]
@@ -67,6 +79,9 @@ pub struct TwinNamespaceSnapshot {
     /// Source reads that could not be completed. These stay visible to policy;
     /// the inspector never treats an unreadable source as an empty namespace.
     pub read_errors: Vec<String>,
+    /// Documents whose role the Twin does not declare. A second file of a
+    /// declared role is a draft or copy and is not listed.
+    pub undeclared_documents: Vec<UndeclaredDocument>,
     /// `lint.runtime_ui` facts for each runtime UI manifest of the Twin.
     #[serde(skip)]
     pub runtime_ui: Vec<H>,
@@ -94,6 +109,8 @@ pub(crate) struct TwinInspectionInput {
     pub scenes: Vec<PathBuf>,
     /// The document `twin.toml` declares for the `runtime_ui` role.
     runtime_ui: Option<PathBuf>,
+    /// The Twin-scoped roles `twin.toml` does not mention.
+    undeclared_roles: Vec<lunco_twin::DocumentRole>,
     modelica_roots: Vec<PathBuf>,
     engine_tools: Vec<NamespaceEntry>,
     pub registry_errors: Vec<String>,
@@ -161,6 +178,7 @@ impl TwinInspectionInput {
                 .map(|file| file.relative_path.clone())
                 .collect(),
             runtime_ui,
+            undeclared_roles: twin.undeclared_document_roles(),
             modelica_roots: modelica_roots(twin),
             engine_tools,
             registry_errors,
@@ -283,6 +301,8 @@ pub(crate) fn inspect_input(
         }
     }
 
+    let undeclared_documents = undeclared_documents(input, &read_text, &mut read_errors);
+
     entries.sort_by(|a, b| {
         (&a.namespace, &a.scope, &a.name, &a.source).cmp(&(
             &b.namespace,
@@ -299,8 +319,50 @@ pub(crate) fn inspect_input(
         entries,
         collisions,
         read_errors,
+        undeclared_documents,
         runtime_ui,
     }
+}
+
+/// Find the JSON documents of each role the Twin leaves undeclared.
+fn undeclared_documents(
+    input: &TwinInspectionInput,
+    read_text: impl Fn(&Path) -> Result<String, String>,
+    read_errors: &mut Vec<String>,
+) -> Vec<UndeclaredDocument> {
+    if input.undeclared_roles.is_empty() {
+        return Vec::new();
+    }
+    let mut files = BTreeMap::<lunco_twin::DocumentRole, Vec<String>>::new();
+    for rel in input.files.iter().filter(|rel| has_extension(rel, "json")) {
+        let text = match read_text(rel) {
+            Ok(text) => text,
+            Err(error) => {
+                read_errors.push(format!("{}: {error}", slashed(rel)));
+                continue;
+            }
+        };
+        let path = slashed(rel);
+        // Most JSON files of a Twin are data; parse only a possible document.
+        let role = input
+            .undeclared_roles
+            .iter()
+            .find(|role| text.contains(role.kind()) && role.check_kind(&path, &text).is_ok());
+        if let Some(role) = role {
+            files.entry(*role).or_default().push(path);
+        }
+    }
+    files
+        .into_iter()
+        .map(|(role, mut files)| {
+            files.sort();
+            UndeclaredDocument {
+                role: role.key().to_owned(),
+                kind: role.kind().to_owned(),
+                files,
+            }
+        })
+        .collect()
 }
 
 /// Convert the typed snapshot to the language-neutral facts consumed by the
@@ -332,6 +394,25 @@ pub fn facts(snapshot: &TwinNamespaceSnapshot, policy: &str) -> H {
         (
             "read_errors",
             H::Array(snapshot.read_errors.iter().cloned().map(H::str).collect()),
+        ),
+        (
+            "undeclared_documents",
+            H::Array(
+                snapshot
+                    .undeclared_documents
+                    .iter()
+                    .map(|document| {
+                        H::map([
+                            ("role", H::str(document.role.clone())),
+                            ("kind", H::str(document.kind.clone())),
+                            (
+                                "files",
+                                H::Array(document.files.iter().cloned().map(H::str).collect()),
+                            ),
+                        ])
+                    })
+                    .collect(),
+            ),
         ),
     ])
 }

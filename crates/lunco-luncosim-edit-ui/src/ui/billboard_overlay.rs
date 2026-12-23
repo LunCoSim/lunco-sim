@@ -20,7 +20,8 @@
 //!
 //! **Depth.** egui paints over everything, so a label whose subject is behind a
 //! ridge would otherwise still be readable. Labels are drawn nearest-last, and
-//! each is dropped once its subject passes `fade_end`. A label that authors
+//! each recedes over the second half of its range and is dropped once its subject
+//! passes `fade_end`. A label that authors
 //! `lunco:billboard:occlude = true` is also dropped while drawn scene geometry
 //! lies between the camera and its anchor: [`compute_billboard_occlusion`]
 //! casts one ray per such label against the physics colliders (a BVH query, so
@@ -28,7 +29,8 @@
 //! [`collider_is_drawn`]). A hidden wall, an invisible collision proxy, a
 //! sensor or the camera's own body never hides a label, and a label whose prim
 //! or an ancestor is selected is always painted. The overlay has no depth read,
-//! so geometry without a collider does not hide labels. The layout pass gives
+//! so geometry without a collider does not hide labels. A planet or a moon
+//! hides them as a sphere, not through its picking collider. The layout pass gives
 //! nearer labels first choice of a bounded screen-space slot;
 //! labels that cannot be placed without colliding are omitted rather than
 //! painted on top of one another.
@@ -46,6 +48,7 @@ use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use big_space::prelude::{CellCoord, Grid};
+use lunco_celestial::{CelestialBody, segment_hits_sphere};
 use lunco_physics::ColliderSourceEntity;
 use lunco_render::SceneCamera;
 use lunco_scene_selection::SelectedEntities;
@@ -192,11 +195,30 @@ fn camera_body_colliders(
     excluded
 }
 
+/// Whether a planet or a moon lies between the eye and the anchor: a sphere of
+/// its own radius, tested in f64. Its ball collider is for picking and too
+/// coarse here: a label stands metres above the surface and is seen from
+/// thousands of kilometres. On the near side, at or above the surface, it stays.
+fn behind_a_celestial_body(
+    eye: Vec3,
+    anchor: Vec3,
+    mut bodies: impl Iterator<Item = (Vec3, f64)>,
+) -> bool {
+    bodies.any(|(center, radius_m)| {
+        segment_hits_sphere(
+            eye.as_dvec3(),
+            anchor.as_dvec3(),
+            center.as_dvec3(),
+            radius_m,
+        )
+    })
+}
+
 /// Find the occluding labels that drawn scene geometry hides from the exposed
 /// camera. One ray per label that asks for occlusion, is visible and is within
 /// its fade range; labels that do not ask cost nothing. A World without a
 /// collider index (a presentation World before the simulation's colliders
-/// arrive) has no geometry to cast against, so no label is hidden.
+/// arrive) has only the celestial bodies to test against.
 #[allow(clippy::too_many_arguments)]
 pub fn compute_billboard_occlusion(
     q_billboards: Query<(
@@ -214,15 +236,13 @@ pub fn compute_billboard_occlusion(
     q_bodies: Query<&RigidBodyColliders>,
     selected: Option<Res<SelectedEntities>>,
     rays: Option<lunco_physics::GridSpatialQuery>,
+    q_celestial: Query<(&CelestialBody, &GlobalTransform)>,
     sensors: Query<(), With<Sensor>>,
     visibility: Query<&InheritedVisibility>,
     sources: Query<&ColliderSourceEntity>,
     mut occlusion: ResMut<BillboardOcclusion>,
 ) {
     occlusion.hidden.clear();
-    let Some(rays) = rays else {
-        return;
-    };
     let Some(camera_entity) = scene_viewport.exposed_camera() else {
         return;
     };
@@ -252,7 +272,14 @@ pub fn compute_billboard_occlusion(
         if !distance.is_finite() || distance > bb.fade_end {
             continue;
         }
-        let Ok(direction) = Dir3::new(to_anchor) else {
+        let celestial = q_celestial
+            .iter()
+            .map(|(body, center)| (center.translation(), body.radius_m));
+        if behind_a_celestial_body(eye, eye + to_anchor, celestial) {
+            occlusion.hidden.insert(entity);
+            continue;
+        }
+        let (Some(rays), Ok(direction)) = (rays.as_ref(), Dir3::new(to_anchor)) else {
             continue;
         };
         let filter = filter.get_or_insert_with(|| {
@@ -268,7 +295,10 @@ pub fn compute_billboard_occlusion(
             f64::from(distance),
             true,
             filter,
-            &|collider| collider_is_drawn(collider, &sensors, &visibility, &sources),
+            &|collider| {
+                !q_celestial.contains(collider)
+                    && collider_is_drawn(collider, &sensors, &visibility, &sources)
+            },
         );
         if hit.is_some() {
             occlusion.hidden.insert(entity);
@@ -304,7 +334,7 @@ pub fn draw_billboard_overlay(
     scene_viewport: Res<lunco_viewport_core::SceneViewport>,
     panel_rects: Option<Res<PanelRects>>,
     retained_surfaces: Query<(
-        &lunco_workbench_runtime_ui::RuntimeUiSurface,
+        &lunco_ui::RuntimeUiSurface,
         &ComputedNode,
         &UiGlobalTransform,
         &InheritedVisibility,
@@ -442,9 +472,7 @@ pub fn draw_billboard_overlay(
     let mut occupied = Vec::with_capacity(drawn.len());
 
     for d in drawn {
-        // Fade with distance so far labels recede instead of all shouting
-        // equally; never fully transparent before `fade_end` drops it outright.
-        let fade = (1.0 - (d.distance as f32 / d.fade_end)).clamp(0.25, 1.0);
+        let fade = label_fade(d.distance, d.fade_end);
         let alpha = (255.0 * fade) as u8;
         let c = theme.tokens.text;
         let color = egui::Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha);
@@ -487,10 +515,8 @@ pub fn draw_billboard_overlay(
     let occluders: Vec<_> = retained_surfaces
         .iter()
         .filter(|(surface, _, _, visibility)| visibility.get() && surface.occludes_scene_labels())
-        .filter_map(|(_, node, transform, _)| {
-            lunco_workbench_runtime_ui::runtime_ui_input_rect(node, transform)
-        })
-        .map(|rect| lunco_workbench_runtime_ui::runtime_ui_rect_in_window_points(rect, &ui_scale))
+        .filter_map(|(_, node, transform, _)| lunco_ui::runtime_ui_input_rect(node, transform))
+        .map(|rect| lunco_ui::runtime_ui_rect_in_window_points(rect, &ui_scale))
         .collect();
     for label in placed {
         let mut visible = vec![label.bg.intersect(clip_rect)];
@@ -526,6 +552,14 @@ struct Placed {
     distance: f64,
     fade: f32,
     bg: egui::Rect,
+}
+
+/// Opacity of a label at `distance`, so far labels recede instead of all
+/// shouting equally. The first half of the range keeps full strength: a label
+/// that dims from the start cannot be read long before `fade_end`, where it is
+/// dropped outright.
+fn label_fade(distance: f64, fade_end: f32) -> f32 {
+    (2.0 * (1.0 - distance as f32 / fade_end)).clamp(0.25, 1.0)
 }
 
 /// Pick a bounded, non-overlapping screen-space slot for one label.
@@ -620,6 +654,20 @@ mod tests {
                 .resource::<super::BillboardOcclusion>()
                 .hides(Entity::PLACEHOLDER)
         );
+    }
+
+    #[test]
+    fn a_planet_hides_labels_on_its_far_side_only() {
+        const EARTH_M: f64 = 6_371_000.0;
+        let eye = Vec3::new(0.0, 2.6e7, 0.0);
+        let hidden = |anchor: Vec3| {
+            super::behind_a_celestial_body(eye, anchor, [(Vec3::ZERO, EARTH_M)].into_iter())
+        };
+        let above = (EARTH_M + 60.0) as f32;
+        assert!(!hidden(Vec3::Y * above));
+        assert!(!hidden(Vec3::new(0.6, 0.8, 0.0) * above));
+        assert!(hidden(Vec3::NEG_Y * above));
+        assert!(hidden(Vec3::new(1.0, 0.0, 0.0) * above), "past the horizon");
     }
 
     #[test]
@@ -753,6 +801,15 @@ mod tests {
             assert!((displacement.dot(up) - 0.8).abs() < 1e-6);
             assert!(displacement.y < 0.0);
         }
+    }
+
+    #[test]
+    fn a_label_keeps_full_strength_over_half_its_range() {
+        // A ground station seen by a camera that shows the whole Earth.
+        assert_eq!(super::label_fade(42.4e6, 150.0e6), 1.0);
+        assert_eq!(super::label_fade(75.0e6, 150.0e6), 1.0);
+        assert!((super::label_fade(112.5e6, 150.0e6) - 0.5).abs() < 1.0e-6);
+        assert_eq!(super::label_fade(150.0e6, 150.0e6), 0.25);
     }
 
     #[test]

@@ -1,0 +1,141 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+    def DistantLight "Sun"
+    {
+    }
+    def PhysicsScene "Physics"
+    {
+        float physics:gravityMagnitude = 1.6200000047683716
+        vector3f physics:gravityDirection = (0.0, -1.0, 0.0)
+    }
+    def Xform "Upper" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (1.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float physics:mass = 3.0
+        point3f physics:centerOfMass = (0.0, 0.0, 0.0)
+        float3 physics:diagonalInertia = (0.30000001192092896, 0.30000001192092896, 0.30000001192092896)
+    }
+    def Xform "Lower" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (2.5, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float physics:mass = 2.0
+        point3f physics:centerOfMass = (0.0, 0.0, 0.0)
+        float3 physics:diagonalInertia = (0.30000001192092896, 0.30000001192092896, 0.30000001192092896)
+    }
+    def Xform "Carriage" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, 5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float physics:mass = 2.0
+        point3f physics:centerOfMass = (0.0, 0.0, 0.0)
+        float3 physics:diagonalInertia = (0.30000001192092896, 0.30000001192092896, 0.30000001192092896)
+    }
+    def Xform "Free" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, -5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float physics:mass = 1.0
+        point3f physics:centerOfMass = (0.0, 0.0, 0.0)
+        float3 physics:diagonalInertia = (0.30000001192092896, 0.30000001192092896, 0.30000001192092896)
+    }
+    def Xform "LoopA" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (1.0, 0.0, 10.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float physics:mass = 1.0
+        point3f physics:centerOfMass = (0.0, 0.0, 0.0)
+        float3 physics:diagonalInertia = (0.30000001192092896, 0.30000001192092896, 0.30000001192092896)
+    }
+    def Xform "LoopB" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (2.0, 1.0, 10.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float physics:mass = 1.0
+        point3f physics:centerOfMass = (0.0, 0.0, 0.0)
+        float3 physics:diagonalInertia = (0.30000001192092896, 0.30000001192092896, 0.30000001192092896)
+    }
+    def PhysicsRevoluteJoint "Shoulder"
+    {
+        uniform token physics:axis = "Z"
+        rel physics:body1 = </World/Upper>
+        point3f physics:localPos0 = (0.0, 0.0, 0.0)
+        point3f physics:localPos1 = (-1.0, 0.0, 0.0)
+        custom double outputs:gravity_torque = 0.0
+    }
+    def PhysicsRevoluteJoint "Elbow"
+    {
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </World/Upper>
+        rel physics:body1 = </World/Lower>
+        point3f physics:localPos0 = (1.0, 0.0, 0.0)
+        point3f physics:localPos1 = (-0.5, 0.0, 0.0)
+        custom float physxJoint:armature = 0.25
+    }
+    def PhysicsPrismaticJoint "Rail"
+    {
+        uniform token physics:axis = "Y"
+        rel physics:body1 = </World/Carriage>
+        point3f physics:localPos0 = (0.0, 0.0, 5.0)
+        point3f physics:localPos1 = (0.0, 0.0, 0.0)
+    }
+    def PhysicsRevoluteJoint "LoopHinge"
+    {
+        uniform token physics:axis = "Z"
+        rel physics:body1 = </World/LoopA>
+        point3f physics:localPos0 = (0.0, 0.0, 10.0)
+        point3f physics:localPos1 = (-1.0, 0.0, 0.0)
+    }
+    def PhysicsRevoluteJoint "LoopMiddle"
+    {
+        uniform token physics:axis = "Z"
+        rel physics:body0 = </World/LoopA>
+        rel physics:body1 = </World/LoopB>
+        point3f physics:localPos0 = (1.0, 0.0, 0.0)
+        point3f physics:localPos1 = (0.0, -1.0, 0.0)
+    }
+    def PhysicsRevoluteJoint "LoopEnd"
+    {
+        uniform token physics:axis = "Z"
+        rel physics:body1 = </World/LoopB>
+        point3f physics:localPos0 = (2.0, 2.0, 10.0)
+        point3f physics:localPos1 = (0.0, 1.0, 0.0)
+    }
+    def Scope "Hold" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/tests/LayeredModelInput.mo@
+        custom double inputs:u
+        double inputs:u.connect = </World/Shoulder.outputs:gravity_torque>
+        custom double outputs:y = 0.0
+    }
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/articulation_dynamics.rhai@
+    }
+}

@@ -15,6 +15,11 @@ impl lunco_api::queries::ApiQueryProvider for InspectSelectionProvider {
         lunco_api::WorldOwner::Window
     }
 
+    // A World that only scripts the scene holds the drawing World's selection.
+    fn scripts_read_own_world(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &'static str {
         "InspectSelection"
     }

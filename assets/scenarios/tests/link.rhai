@@ -79,6 +79,7 @@ fn on_start(me, ctx) {
     this.earth_pose_before = ();
     this.celestial_earth_up_delta = ();
     this.celestial_rate_command_ok = false;
+    this.celestial_rate_started = false;
     print("[link] ── placement kinds resolve to real geometry ──────────");
 }
 
@@ -88,6 +89,14 @@ fn on_tick(me, ctx) {
     if this.phase == "celestial_motion" {
         let clock_after = clock_snapshot();
         if clock_after.sim_tick <= this.celestial_clock_before.sim_tick { return; }
+        // A step reads the clock at its start, and a new rate holds from the
+        // tick it was set on. So the first step after the command still shows
+        // the old rate behind it: measure from there, over one step at the new.
+        if !this.celestial_rate_started {
+            this.celestial_rate_started = true;
+            this.sample_celestial();
+            return;
+        }
         let earth_after = query("BodyPosition", #{ body: 399 });
         let earth_pose_after = query("SolarPose", #{ entity: this.earth_station });
         let checks = this.link_checks;
@@ -227,14 +236,19 @@ fn on_tick(me, ctx) {
         short_to_earth: any_edge(g, short, earths),
         moon_r: if moon == () { () } else { moon.radius },
     });
-    this.celestial_clock_before = clock_snapshot();
-    this.celestial_earth_before = query("BodyPosition", #{ body: 399 });
     this.earth_station = find("/LinkTest/DSS_Goldstone");
-    this.earth_pose_before = query("SolarPose", #{ entity: this.earth_station });
+    this.sample_celestial();
     let result = cmd("SetCelestialClock", #{ scale: 100000.0 });
     this.celestial_rate_command_ok = result != () && result.ok == true;
     this.phase = "celestial_motion";
     print("[link] checking Earth ephemeris and body rotation on accelerated CelestialTime");
+}
+
+/// The clock, Earth's position and its station's vertical, to compare a step with.
+fn sample_celestial() {
+    this.celestial_clock_before = clock_snapshot();
+    this.celestial_earth_before = query("BodyPosition", #{ body: 399 });
+    this.earth_pose_before = query("SolarPose", #{ entity: this.earth_station });
 }
 
 /// Distance in metres from `body`'s centre to `gid`'s solar-frame position, or `()`

@@ -1120,12 +1120,16 @@ pub fn command_available(name: &str) -> Result<bool, String> {
             .get_resource::<AppTypeRegistry>()
             .ok_or("Command discovery requires the host type registry")?
             .read();
+        // A window-owned command this World forwards is available here.
+        let routed = world
+            .get_resource::<lunco_api::route::CommandRoute>()
+            .is_some_and(|route| route.routes_window_command(name));
         match find_api_command(&registry, name, world.get_resource::<ApiVisibility>()) {
             Ok(_) => Ok(true),
             Err(error @ lunco_api::discovery::ApiCommandLookupError::Ambiguous) => {
                 Err(error.message(name))
             }
-            Err(_) => Ok(false),
+            Err(_) => Ok(routed),
         }
     })
     .ok_or("Command discovery requires a script world")?
@@ -1358,7 +1362,11 @@ pub struct ScriptQueryError {
 /// A query the other World serves is rejected here: its answer arrives on a
 /// later update, so it is requested with [`request_query_id`] instead.
 pub fn query_value(name: &str, params: ApiValue) -> Result<Option<ApiValue>, ScriptQueryError> {
-    match with_world(|world| lunco_api::query_routed(world, name)) {
+    let routed = with_world(|world| {
+        lunco_api::query_routed(world, name)
+            .map(|routed| routed && !lunco_api::scripts_read_own_world(world, name))
+    });
+    match routed {
         Some(Ok(true)) => {
             return Err(ScriptQueryError {
                 code: ApiErrorCode::CommandRejected,
@@ -2518,6 +2526,7 @@ mod tests {
             None
         );
         assert_eq!(value.get("label"), Some(&HookValue::Str("visible".into())));
+        #[cfg(feature = "workspace")]
         assert!(get_twin_setting(&ApiValueBuilder, "workspace_twin.id").is_none());
 
         let _app =
@@ -2717,6 +2726,7 @@ mod tests {
         type_registry.write().register::<ScriptOwnedCommand>();
         world.insert_resource(type_registry);
         world.init_resource::<ApiEntityRegistry>();
+        world.init_resource::<lunco_hooks::HookRegistry>();
         world.init_resource::<SessionRegistry>();
         world.init_resource::<SessionRbac>();
         world.init_resource::<CommandPolicyRegistry>();
@@ -2835,6 +2845,7 @@ mod tests {
     #[test]
     fn structural_verbs_share_the_authority_gate() {
         let mut world = World::new();
+        world.init_resource::<lunco_hooks::HookRegistry>();
         world.init_resource::<SessionRegistry>();
         world.init_resource::<SessionRbac>();
         // OWNED_CONTROL for the structural capability, as the plugin registers it.

@@ -24,16 +24,28 @@ sampled sensor, with `Examples/RegolithOxygenPlant.mo` and the daily balance
 logistics models build on it; see
 [`author-modelica-system`](../../skills/author-modelica-system/SKILL.md).
 
+`LunCo/Soil/` holds water in the ground. `WaterBucket` (the whole depth as one
+store, FAO-56 style) and `LayeredColumn` (layers that drain into each other)
+share the inputs and outputs of `PartialSoil`, so one replaces the other
+without changing a connection. Rates are in mm/d, stored water in mm, water
+content in m3/m3. `DripEmitter` gives the wetted radius and depth under one
+dripper, `WateringDose` turns marked watering events into a rate, and
+`MoistureSensor` is a probe's sensing element. The layers store and drain
+water; they do not predict when a wetting front arrives.
+`assets/scenes/tests/soil_water.usda` is the gate.
+
 `LunCo/Sensors/SoilProbe/` simulates an analog soil-moisture probe read by an
-Arduino, one class per layer: soil water (watering, infiltration, drainage),
-the sensing element (dry/wet response curve, calibration drift), the A0
-voltage, the `analogRead`/`Serial.println` sketch, and the host serial bridge
+Arduino, one class per layer. The soil water and the sensing element come from
+`LunCo.Soil`; the package adds the A0 voltage, the `analogRead`/`Serial.println` sketch, and the host serial bridge
 (`SerialFeed`: calibration to wetness, sequence, unreadable, out-of-order and
 stale frames). `ProbeFeed` is the boundary its consumers read, and its one
 `SerialFeed` owns those rules for both sources. Its `inputs:simulated` selects
-where frames come from: `0` reads the live bridge's raw frames (`SetPorts` on
+where frames come from: `0` reads the live device's raw frames (`SetPorts` on
 `line_id`, `frame_counts`, `line_frames`, `frame_readable`, `frame_time_s` and
-`feed_mode`), `1` reads the simulated sketch with `feed_mode` 1. The bridge is
+`feed_mode`), `1` reads the simulated sketch with `feed_mode` 1. The Rhai tool
+`serial_feed` writes them from the lines a board prints, with no program outside
+LunCoSim: declare `#{ prefix, baud, target, mode }`, call `serial_feed::watch` when
+the scenario starts, and `serial_feed::apply` on each `serial.lines` event. It is
 transport only and never calibrates: each connection writes a new `line_id` and
 counts `line_frames` from zero, and a new line restarts frame order, so a replay
 may reuse older timestamps. Calibration is authored on the prim as
@@ -44,6 +56,14 @@ simulation clock, so a paused simulation does not report a stale feed.
 frames or stop the simulated board from printing. The outputs keep the same
 names either way, so a scene flips sources by changing that one authored input.
 `assets/scenes/tests/soil_probe_feed.usda` is the gate.
+
+`LunCo/Orbits/` owns spacecraft motion around one central body. `SecularOrbit`
+is the closed-form orbit with secular J2 drift, exact at any celestial rate;
+`OrbitDynamics` integrates gravity, J2 and an applied acceleration, for thrust
+and drag. Both publish a state that names its own celestial time; wire it to a
+prim with `LunCoOrbitStateAPI` (see
+[`43-orbital-view.md`](../../docs/architecture/43-orbital-view.md)).
+`assets/scenes/tests/orbit_state.usda` is the gate.
 
 ## Library version and interface changes
 
@@ -63,6 +83,30 @@ commit.
 The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
+
+### 2.0.0 (2026-12-22)
+
+- Added `LunCo.Soil`: the connectors `WaterInlet` and `WaterOutlet`, the models
+  `SoilLayer`, `PartialSoil`, `WaterBucket`, `LayeredColumn`, `DripEmitter`,
+  `WateringDose` and `MoistureSensor`, and the runnable `Examples.ReferenceDays`
+  and `Examples.Season`.
+- Removed `LunCo.Sensors.SoilProbe.SoilWaterStore`. Use `LunCo.Soil.LayeredColumn`
+  or `LunCo.Soil.WaterBucket`, with `LunCo.Soil.WateringDose` for watering events.
+- Moved `LunCo.Sensors.SoilProbe.MoistureSensor` to `LunCo.Soil.MoistureSensor`. Its
+  input is now `water_content` in m3/m3 instead of `wetness`, with the parameters
+  `dry_content` and `wet_content`.
+- `ProbeFeed` keeps its ports and parameters. Its simulated soil now drains to field
+  capacity instead of returning to a fixed dry level.
+
+### 1.2.0 (2026-12-20)
+
+- Added `LunCo.Orbits` with the models `SecularOrbit` and `OrbitDynamics` and
+  the functions `stateFromElements` and `eccentricAnomaly`, and the runnable
+  `Examples.LowEarthOrbit`. `FixedStepOrbit` carries its own integration method
+  and step and reports its error against the exact orbit;
+  `Examples.IntegratorComparison` runs Euler, symplectic Euler, velocity Verlet
+  and Runge-Kutta 4 side by side. To compare solver backends instead, run one
+  model through `RunExperiment` with a different `solver` each time.
 
 ### 1.1.0 (2026-12-14)
 

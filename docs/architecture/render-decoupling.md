@@ -1004,6 +1004,28 @@ the published projection.
 The light crate's reference-grid test exercises render translation, rotation,
 patch handoff, frustum coverage and a Sun crossing the orientation pole.
 
+## Directional shadow range fit
+
+The Graphics profile, authored USD and `SetEnvironmentLight` select the shadow
+range, usually for terrain: the first Balanced cascade spans 40 m, so one texel
+is about 4 cm. A satellite 10 cm across, seen from a metre away in empty space,
+would get a shadow a few texels wide, displaced by biases as large as itself.
+
+`lunco-render-bevy::shadow_range_fit` covers that case. When every receiver
+inside the selected range lies within the selected first cascade, all cascades
+are fitted to the farthest of them, with the same cascade count. The metric
+depth bias scales with the range; the normal bias is in texels and follows by
+itself. Range steps are a factor of √2 with hysteresis, so a turning or
+drifting object does not change its texel size. One receiver beyond the first
+cascade, such as terrain, keeps the selected range exactly.
+
+The selection remains the only stored setting. The fit is written just before
+Bevy builds the cascades and taken back in the next `First`, so commands, the
+inspector and saved settings never read a fitted value. A mesh that is drawn
+far away but receives no shadow, and is not meant to, should carry
+`NotShadowReceiver`. The `object_shadow` editor scene checks the size of a
+small object's shadow and that it holds while the object moves.
+
 ## Directional shadow receiver raster bounds
 
 `lunco-render-bevy::shadow_receiver_crop` owns conservative raster culling for

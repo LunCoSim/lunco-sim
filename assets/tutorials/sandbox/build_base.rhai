@@ -149,8 +149,11 @@ fn spawn_part(id, x, y, z) {
 }
 
 fn structures_available(me) {
-    let catalog = query("ListSpawnCatalog");
-    if catalog == () || catalog.entries == () { return false; }
+    // The window owns the spawn catalog, so it answers on a later frame.
+    let catalog = this.window_query("catalog", "ListSpawnCatalog", #{});
+    if catalog == () { return false; }
+    if catalog.ok == false { throw "ListSpawnCatalog failed: " + catalog.to_string(); }
+    if catalog.entries == () { return false; }
     let required = ["solar_tower", "habitat_fsh", "comms_mast", "isru_plant", "fsps", "landing_pad"];
     for id in required {
         let available = false;

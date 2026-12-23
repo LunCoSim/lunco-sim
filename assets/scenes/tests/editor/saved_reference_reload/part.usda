@@ -1,0 +1,22 @@
+#usda 1.0
+(
+    defaultPrim = "Part"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "Part"
+{
+    def Cube "Body"
+    {
+        double size = 0.5
+        custom double3 xformOp:translate = (0.0, 0.5, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cube "Pack"
+    {
+        double size = 0.5
+        custom double3 xformOp:translate = (0.0, 1.25, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}

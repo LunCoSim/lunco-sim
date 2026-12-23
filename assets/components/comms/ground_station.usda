@@ -62,8 +62,9 @@ def Xform "GroundStation" (
     # `fadeEnd` is the interesting number. A 70 m dish on a true-scale Earth
     # (6371 km radius) is ~1/91,000 of the body — sub-pixel from any camera that
     # can see the whole globe, so the LABEL is the only thing that marks the site
-    # at that range. 50,000 km covers every sane globe-view camera distance
-    # (Earth auto-focus sits near 3× radius ≈ 19,000 km) while staying well under
+    # at that range. A label keeps full strength over half its range, and a camera
+    # with a 50 mm lens that shows the whole globe stands some 45,000 km from the
+    # site, so 150,000 km keeps the name readable there. It stays well under
     # the 384,400 km lunar distance, so six Earth stations do NOT stack their
     # labels onto the Earth disc in the lunar sky, where they would be unreadable
     # clutter rather than information. Raise it per instance if a scene wants
@@ -71,7 +72,9 @@ def Xform "GroundStation" (
     custom bool lunco:billboard = true
     custom string lunco:billboard:text = "{label}\n{lat:.4}, {lon:.4}"
     custom float lunco:billboard:offsetY = 45.0
-    custom float lunco:billboard:fadeEnd = 50000000.0
+    custom float lunco:billboard:fadeEnd = 150000000.0
+    # A name on the far side of the Earth would read as one on the near side.
+    custom bool lunco:billboard:occlude = true
 
     # ── The marker pin: what makes the station VISIBLE at globe range ────────
     #
@@ -115,8 +118,48 @@ def Xform "GroundStation" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
 
+    # Larger and green, over the pin: this station has contact. The engine shows
+    # it while any peer of the station's link node is connected, so it follows
+    # the same verdict as the beams and needs no script.
+    def Sphere "Contact" (
+        prepend apiSchemas = ["LunCoMarkerAPI", "MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        float lunco:marker:angularSizeDeg = 0.2
+        float lunco:marker:showBeyondM = 200000
+        rel material:binding = </GroundStation/Looks/ContactLook>
+        bool primvars:doNotCastShadows = true
+        bool physics:collisionEnabled = false
+        double3 xformOp:translate = (0, 60.0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Scope "Driver" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "id"
+            uniform token info:id = "link_marker"
+        }
+    }
+
     def Scope "Looks"
     {
+        # The green of a connected beam (`link_beam.usda`).
+        def Material "ContactLook"
+        {
+            token outputs:surface.connect = </GroundStation/Looks/ContactLook/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.0, 0.0, 0.0)
+                color3f inputs:emissiveColor = (0.2, 0.95, 0.45)
+                float inputs:opacity = 0.9
+                token outputs:surface
+            }
+        }
+
         def Material "MarkerLook"
         {
             token outputs:surface.connect = </GroundStation/Looks/MarkerLook/Surface.outputs:surface>

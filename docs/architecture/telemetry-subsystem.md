@@ -309,20 +309,32 @@ settings, retention, and query/history integration. The dependency direction is
 deliberate: `lunco-core` emits generic facts and does not depend on telemetry;
 the telemetry crates consume those facts.
 
-The black-box logger is a console presentation, not a recorder. Scenarios and
-API telemetry subscriptions receive every event with its full typed payload.
-The console gets one line per event under the `blackbox` log target:
+The black-box console logger is a bounded presentation, not the recorder.
+Scenarios and API telemetry subscriptions receive every event with its full
+typed payload. Recording is opt-in and separate: `blackbox.jsonl` in settings
+(default off) makes `lunco-telemetry` write every event's full typed payload as
+one compact JSON object per line to `logs/blackbox-<session>.jsonl` under the
+user config directory, through `lunco-storage`. It shares no path with the
+console: silencing the console does not change the file, and the file never
+applies repeat suppression or truncation. Continuous samples are not recorded
+(they stay on the bus and the subscription), and the file stops at its
+`jsonl_max_bytes` cap rather than filling the disk.
+
+The console gets one line per event under the log target `blackbox::<event name>`:
 `[BLACKBOX] EVENT: name=…, severity=…, data=…, sim_secs=…, sim_tick=…`. The
 `data` field is a bounded summary: a uniform array prints as `[24× 0]`, a large
 map of strings as a value histogram (`{250 keys: running=118 waiting=62 …}`),
-and anything longer than 120 characters ends in an explicit `…(+N chars)`
-marker. An event whose emitter repeats the last printed payload is not printed
+and a payload that would make the event line longer than 200 characters ends in
+an explicit `…(+N chars)` marker. An event whose emitter repeats the last printed payload is not printed
 again; the next change carries `hidden_repeats=N`, and scene teardown reports
 repeats still pending. Mechanical events (`cmd:*`, `key:*`, `link.*` and the raw
 `scene.pointer` observation) log at debug. Use `RUST_LOG=info,blackbox=warn` to
-silence the console stream or `RUST_LOG=info,blackbox=debug` to include
-mechanical events; read full payloads through an API telemetry subscription.
-The console layer omits INFO-level span context, which is kept for Tracy.
+silence the console stream, `RUST_LOG=info,blackbox=debug` to include
+mechanical events, or name one event: `blackbox::site.status=warn` hides it and
+`blackbox::scene.pointer=debug` shows it. Read full payloads through an API telemetry subscription.
+The console layer omits INFO-level span context, which is kept for Tracy, and
+prints a message with line breaks, such as a CSS parser warning, on one line
+with `⏎` at each break.
 
 Discrete producers emit `TelemetryEvent`. The telemetry owner stamps a copy
 and dispatches `StampedTelemetryEvent`, whose payload cannot be constructed by

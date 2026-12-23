@@ -35,7 +35,7 @@ fn on_start(me, params) {
             tracks += 1;
             tracks_valid = tracks_valid && lane.projection == "terrain"
                 && lane.published_revision != () && lane.error == ()
-                && abs(lane.render_width_m-lane.wheel_width_m) < 0.000001;
+                && abs(lane.render_width_m-lane.width_m) < 0.000001;
         }
     }
     report_verdict([

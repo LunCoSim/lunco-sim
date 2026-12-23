@@ -1,0 +1,63 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "cooling",
+      "title": "Cooling loop",
+      "namespace": "cooling",
+      "template": "ui/diagram.html",
+      "stylesheet": "ui/diagram.css",
+      "interactive": true,
+      "bindings": {},
+      "placement": { "mode": "panel", "slot": "center", "group": "analysis" },
+      "data_sources": [
+        { "source": "parts", "key": "key" },
+        { "source": "pipes", "key": "key" },
+        { "source": "part_commands", "key": "key" },
+        { "source": "canvas_commands", "key": "key" }
+      ],
+      "charts": [
+        {
+          "id": "speed",
+          "window_s": 20,
+          "series": [ { "prim": "/RuntimeUiChart/Probe", "signal": "linear_speed", "label": "Speed", "color": "ok" } ]
+        }
+      ],
+      "diagrams": [
+        {
+          "id": "cooling",
+          "nodes": "parts",
+          "wires": "pipes",
+          "edit_action": "cooling.edit",
+          "select_action": "cooling.select",
+          "menu": { "action": "cooling.menu", "node": "part_commands", "canvas": "canvas_commands" },
+          "kinds": {
+            "tank": {
+              "template": "ui/part.html",
+              "width": 150, "height": 90,
+              "ports": [ { "id": "in", "x": 0, "y": 45 }, { "id": "out", "x": 150, "y": 45 } ],
+              "icon": [
+                { "outline": { "box": [106, 14, 28, 62] }, "stroke": "text", "stroke_width": 2 },
+                { "outline": { "box": [108, 44, 24, 30] }, "fill": "accent" }
+              ]
+            },
+            "pump": {
+              "template": "ui/part.html",
+              "width": 150, "height": 90,
+              "ports": [ { "id": "in", "x": 0, "y": 45 }, { "id": "out", "x": 150, "y": 45 } ],
+              "icon": [
+                { "outline": { "ellipse": [98, 27, 36, 36] }, "stroke": "text", "stroke_width": 2 },
+                { "outline": { "polygon": [ [108, 34], [132, 45], [108, 56] ] }, "fill": "ok" }
+              ]
+            },
+            "plot": {
+              "template": "ui/plot.html",
+              "width": 260, "height": 160,
+              "ports": [ { "id": "in", "x": 0, "y": 80 } ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

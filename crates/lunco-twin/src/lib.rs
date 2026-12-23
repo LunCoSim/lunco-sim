@@ -501,6 +501,19 @@ impl Twin {
         admitted
     }
 
+    /// The Twin-scoped document roles that `twin.toml` does not mention.
+    ///
+    /// A folder without a manifest has nowhere to declare a role, so it has none.
+    pub fn undeclared_document_roles(&self) -> Vec<DocumentRole> {
+        let Some(manifest) = &self.manifest else {
+            return Vec::new();
+        };
+        DocumentRole::ALL
+            .into_iter()
+            .filter(|role| role.twin_scoped() && !manifest.documents.contains_key(role.key()))
+            .collect()
+    }
+
     /// Walk the folder and classify every file by extension.
     ///
     /// Does *not* touch the manifest; callers pre-load that if present.

@@ -1,10 +1,14 @@
-//! Render-free visualization identifiers.
+//! Render-free visualization identifiers and chart axis math.
 //!
 //! Rendering, panel hosting, and visualization implementations live in
 //! `lunco-viz`. This package keeps the stable identifier usable by headless
 //! registries and UI state without pulling the renderer stack.
 
 use serde::{Deserialize, Serialize};
+
+mod value_axis;
+
+pub use value_axis::SteadyRange;
 
 /// Unique identifier for one live visualization instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]

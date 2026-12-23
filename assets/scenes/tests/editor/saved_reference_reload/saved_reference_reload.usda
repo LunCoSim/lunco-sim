@@ -1,0 +1,22 @@
+#usda 1.0
+(
+    defaultPrim = "SavedReferenceReload"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "SavedReferenceReload"
+{
+    def Xform "Vehicle" (
+        prepend references = @vehicle.usda@</Vehicle>
+    )
+    {
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/saved_reference_reload.rhai@
+    }
+}

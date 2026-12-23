@@ -27,6 +27,10 @@ log = "0.4"
 draco-gltf = { workspace = true }
 resvg = { workspace = true }
 tiff = { workspace = true }
+chrono = { workspace = true }
+csv = "1.4"
+serde = { workspace = true }
+serde_json = { workspace = true }
 tempfile = { workspace = true }
 usvg = { workspace = true }
 

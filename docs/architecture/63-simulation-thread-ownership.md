@@ -268,8 +268,12 @@ the stage that moves it.
    - Wheel supports. `lunco-luncosim-simulation` observes each wheel's static
      support per tick and appends a `WheelSupportTick` to the bounded
      `WheelSupportContacts` queue (`lunco-mobility`), only when a consumer
-     installed it. Vehicle trails drain that queue instead of reading ray
-     hits, contact pairs and body poses.
+     installed it. With a window on its own thread the presentation feed is
+     that consumer: it sends each update's ticks to the window's own queue
+     (`send_wheel_supports`). Vehicle trails record a tick from it when the
+     window presents that tick, instead of reading ray hits, contact pairs and
+     body poses. The editor scene test `vehicle_trail_contact` drives rovers
+     and checks the window's trails.
    - Render easing. `FixedLast` validates the completed easing endpoints and
      raises `physics-presentation-state-invalid` at the tick; presentation
      only eases validated endpoints and raises no fault.
@@ -287,8 +291,10 @@ the stage that moves it.
      first-fault-wins report for render, camera-path, terrain-visual and
      runtime-UI contracts. It fails recordings, appears as `/api/ready`
      `presentation_fault` and as `Presentation stopped` in Recent Events, and
-     never holds readiness or simulation ticks. Simulation-owned faults stay in
-     `RuntimeFaults`.
+     never holds readiness or simulation ticks. The window reports its first
+     fault to the simulation World with the scene generation that raised it;
+     a report for a replaced scene is dropped, and scene teardown clears the
+     fault in both Worlds. Simulation-owned faults stay in `RuntimeFaults`.
    - Inspector writes. Mass, damping and the joint setpoint are local-user
      `SetPorts` writes to the body's `mass`, `linear_damping`,
      `angular_damping` and the joint's `angle` ports;
@@ -367,7 +373,10 @@ the stage that moves it.
      `crossbeam_queue::ArrayQueue` rings: the writer `force_push`es, so a
      full ring drops its oldest entry, and the reader drains to the newest.
      A snapshot crosses as an `Arc`, so body rows are never copied. The
-     snapshot ring is drained after the channel.
+     snapshot ring is drained after the channel. A snapshot overtakes the live
+     poses and clocks of its tick, which the channel carries when the update
+     ends; `TicksComplete` follows them, and the window presents no tick
+     before it. Otherwise the sky would move a tick ahead of a turned body.
    - Scene following. The forwarded `SceneTransitionStarted` retires the
      mount through `run_scene_teardown_with_entities`, as does a new
      generation that arrives with a mount still in place; the generation
@@ -377,7 +386,16 @@ the stage that moves it.
      descendants. A cleared scene mounts nothing.
    - Identity. The presentation World never mints a `GlobalEntityId`. It
      binds each simulation id to its own entity with the same prim path or
-     content provenance.
+     content provenance. It keeps the followed stage's ids, so a prim it
+     rebuilds takes the same identity again.
+   - Mirrored rows. The simulation sends a row only when its own state
+     changes, and the presentation World can rebuild a prim without the
+     simulation changing anything. A mirror therefore holds the newest row
+     for as long as the simulation has it, and applies it each time an entity
+     takes an identity the row names (`presentation_world/held_rows.rs` for
+     rows that name several). The bound entity also gets its body, wheel and
+     frame state from the latest snapshot, which a paused simulation does not
+     send again. A new mirror follows the same rule.
    - State. `SimSnapshot::scene_generation` names the scene that owns the
      rows. A snapshot of another generation is ignored; each matching row
      becomes a `MirroredBody` with f64 pose and velocities.
@@ -417,6 +435,12 @@ the stage that moves it.
      order and poses it, the plugin captures the easing endpoints around that
      step, and its overstep fraction places presented poses between them. The status reports that fraction (`ease_alpha`) and
      the bodies with both endpoints (`eased_bodies`).
+   - Live poses. A command or script may pose an entity the snapshot does not
+     carry. `forward_live_pose_to_presentation` sends that pose with its tick;
+     the window shows it when it presents the tick and eases it at the phase of
+     `SimulationPresentationTime`. The window's clock tree resolves from the
+     same sample (`ResolveDrawnTime`) and places the orbits with it. Shown on
+     arrival it would run ahead of the presented tick and swing against them.
    - Command routing. `lunco_api::command_route` creates one
      `CommandRoute` end per World; `install_command_route` installs it. The
      window end publishes what its World serves once its App is built
@@ -424,7 +448,9 @@ the stage that moves it.
      handlers record in `HandledCommands` and its window-owned query
      providers. Until then the simulation end rejects window-owned calls.
      The simulation end routes the published names, and the window end
-     routes every simulation-owned command. A window-owned command whose
+     routes every simulation-owned command. A window-owned command therefore
+     needs its handler installed in the window App: `SceneSelectionPlugin`
+     installs `SelectEntities` in both. A window-owned command whose
      type only the window World registers is routed by name, and the window
      validates its parameters.
      Every other command runs where it is dispatched, so window
@@ -432,9 +458,22 @@ the stage that moves it.
      move. A routed command crosses with its typed params and origin over an
      unbounded `crossbeam_channel`. The owning World admits it in `First`,
      which in the simulation World is a tick boundary, and validates and runs
-     it. The outcome returns under the caller's id, so `cmd()` callers and
+     it. A command never overtakes the state it was sent against: the
+     simulation end marks its messages as admissible in
+     `CommandRouteSet::Publish`, after the feed published that update, and the
+     window drains the feed between `CommandRouteSet::Receive` and
+     `CommandRouteSet::Admit`. The window can still be projecting what the feed
+     brought. `SetSceneViewObject` therefore keeps its reply until the prims
+     it names are built, and refuses only once projection has settled. A
+     handler that needs the calling script's Twin, phase or identity reads
+     it from that origin (`ActiveCommandId::origin`); the script bridge's
+     `execution_context()` is set only on the thread that runs the script. The
+     outcome returns under the caller's id, so `cmd()` callers and
      transports see `pending` and then the owner's terminal result in their
-     own `CommandResults`. A closed route fails waiting commands and rejects
+     own `CommandResults`. A command forwarded while another command is
+     active keeps that identity, and its terminal outcome also settles that
+     command if it is still `pending`, so a window handler can delegate to a
+     simulation owner and wait for it. A closed route fails waiting commands and rejects
      new ones. The presentation World installs the window end and serves
      `StallPresentationWorld`; `install_presentation_feed` installs the
      simulation end.
@@ -466,7 +505,10 @@ the stage that moves it.
    - Stage edits. USD documents stay in the simulation World, which applies
      every committed edit to its own canonical stage. Each op the Twin
      projection applies incrementally is appended to `StageEditLog` when that
-     resource exists; `install_presentation_feed` installs it. Each update
+     resource exists; `install_presentation_feed` installs it. The reference
+     layers the stage admitted for those ops are logged with them, and the
+     presentation stage admits the same layers before it replays an op. Each
+     update
      the feed takes the followed stage's ops. When every op satisfies
      `replays_without_document`, they cross in order as `StageOps`, and the
      presentation World applies them with `replay_stage_op`, the op-to-stage
@@ -552,7 +594,33 @@ the stage that moves it.
       both there. `ReadExposures` is window-owned: the GUI window serves it
       with the whole registry, and a simulation script reads the window's
       surfaces with `request_query`; its synchronous `query` reads the
-      simulation's own registry.
+      simulation's own registry
+      (`ApiQueryProvider::scripts_read_own_world`). Any other window-owned
+      query is answered only through `request_query`.
+      The window picks the scene, so the simulation mirrors each prim's
+      authored `ScenePointerPolicy`, forwards its `RuntimeError`s into the
+      window's Recent events, and names the document behind the followed
+      scene (`DocBackedTwinScenes::set_followed_scene`), which scene clicks
+      need for document edits.
+      Runtime markers and runtime objects are native simulation entities that
+      the window draws under the same identities. Scene view objects go the
+      other way: the window draws them, derives their identity from owner and
+      key, and reports `SceneViewRecords` so a script's
+      `query("InspectSceneViewObject")` answers in the simulation. A window
+      that rebuilds an owner drops its view objects; the simulation raises
+      `scene_view.removed` for each, and the script that declared one declares
+      it again.
+      `command_available` counts the window commands a script can forward.
+      `cmd()` of a window command answers `pending`, which `cmd_refused` tells
+      apart from a refusal; `this.window_command` waits for the outcome.
+      The window holds `FocusPanel` and `ActivatePerspective` until its first
+      views are composed.
+      `SelectableRoot` and `MobilityRoot` are copied to the window, which
+      picks against them. The selection is the window's: it reports `SelectedEntities` by stable
+      identity (`receive_window_reports`), so the simulation's exposures,
+      `selection.changed` and `query("InspectSelection")` follow it. A tool
+      hook gets the focused USD preview in its click context
+      (`editor_preview`, `editor_preview_doc`).
       `SceneLoading` is derived in the simulation from transition, progress,
       readiness and fault state. The window's loading cover follows it, then
       stays up while the window draws the view's first complete frame, which
@@ -568,6 +636,28 @@ the stage that moves it.
       markers retire a script's leases), `SceneSourceRepairReady` and
       `DatasetScopeReady` to their window consumers; a removed
       `ScriptedModel` retires its card through the mirrored component.
+      The window edits the user's `InputBindingsSettings` and reports them, so
+      the simulation's `input_binding(...)` and `input-binding-collision`
+      events follow a rebinding. Both Worlds share one settings document
+      (`Settings::shared`), which only the window writes to disk.
+      The window also reports what only it knows: the port readouts and chart
+      series its runtime UI asks for, the diagnostics of the runtime UI and of
+      the camera rigs, the Twin
+      setting keys it declares, and the `scene.pointer` and
+      `viewport.image.measured`/`failed` events scripts wait on, and the
+      documents its editor previews hold. The simulation holds a matching
+      preview lease, so edits to a previewed component document reach the
+      scenes that compose it. The
+      simulation sends back the readouts' missing ports and the chart data.
+      The window's status history, which Recent Events reads, appends what the
+      simulation records and retires it when the simulation does for a scene
+      change. `ReadinessRegistry` is mirrored, and the first mirrored exposures
+      mark the window's exposures published, so the runtime UI can judge a
+      scene settled. A script's window command stays `pending` until the
+      window answers; a command with no result of its own answers success.
+      The window also installs the mounted scene's `LunCoPolicy` prims
+      (`install_presentation_policy_projection`) from its document replica, so
+      a simulation script's `SetRhaiPolicy` reaches presentation seams.
       The window follows the simulation's clocks: `TimeTransport`,
       `MissionClock`, `SimulationTimeline`, `SceneTimeState` and the
       celestial clock's map are mirrored, and its time spine derives
@@ -595,11 +685,24 @@ the stage that moves it.
       replica is inert: the window installs no Modelica stepping, and a class
       rename reaches the simulation's participants and experiments through
       `follow_class_renames` in the simulation.
+      `mirror_ports_to_presentation` gives the window the ports the
+      Inspector, Ports panel and connection canvas read. The window's
+      `PortRegistry` holds one replica backend, so those consumers use the
+      registry API unchanged. Declarations of identified entities cross when
+      port topology changes; values and holds cross only for entities the
+      window demands by reading them, released after
+      `SignalDemandSettings::release_after`. A value not yet sampled is
+      absent. `SimConnection`s cross as inert copies with their binding,
+      authored endpoints and terminal failure. Writes stay `SetPorts` and
+      `ReleasePort` commands.
       `mirror_query_joints_to_presentation` gives the window the joint
       topology its camera follow walks: each simulation Avian joint whose
       bodies carry a `GlobalEntityId` is copied between the window's
-      bodies, as a child of the first. Without Avian's joint plugin the copy
-      is never solved; a removed joint is removed in the window.
+      bodies, on the joint's prim entity (a child of the first body when the
+      joint has no identity). Without Avian's joint plugin the copy
+      is never solved; a removed joint is removed in the window. A joint
+      crosses again only when its value changes, because each resend makes
+      the camera rebuild its vessel filter.
       `mirror_query_colliders_to_presentation` serves the window's camera
       and placement casts. The window runs no physics: the simulation sends
       each queryable collider's shape (a shared `Collider`), layers, tree and
@@ -614,7 +717,10 @@ the stage that moves it.
       globe contact tile) stays unregistered, so scripts, sensors and
       contacts still address its body; the mirror names it with an opaque
       part key of its own, and the window gives it an entity under its
-      body, so vessel filters that walk the hierarchy exclude it.
+      body, so vessel filters that walk the hierarchy exclude it. Avian can
+      link a part to its body after the part is first sent; the part is then
+      sent again and moves under that body. The `follow_attached_parts` scene
+      test covers both mirrors through the follow camera.
    3. Workspace and documents: one `WorkspaceResource` owner with a replica;
       the USD editors and prim tree read the window's read-only stage and
       edit through routed commands; Modelica, Rhai and SysML documents are
@@ -675,7 +781,9 @@ the stage that moves it.
       Dataset provisioning runs in the simulation; the window's provisioning
       surface reads the mirrored `DatasetRegistry` and the forwarded scope
       edges. `NotificationsPlugin` owns toasts in the World that draws them,
-      and the simulation's `notify()` reaches it through the route.
+      and the simulation's `notify()` reaches it through the route. The user's
+      `ProfileSettings` belong to the simulation: File → Network shows the
+      mirrored copy and edits it with `SetUserProfile`.
       `ApplicationPolicyPlugin` composes the Scenarios menu in the World whose
       workbench publishes the scene-catalog facts; the GUI host forwards the
       simulation's `ScriptUiRequest`s (asset-lifecycle menus, script context
@@ -726,7 +834,10 @@ the stage that moves it.
       `SceneTimeSelectionPlugin` runs only in the simulation. From that
       `CelestialTime` the window places the scene with
       `CelestialScenePlugin`, lights it with `EnvironmentLightingPlugin` and
-      `AuthoredSunPlugin`, and keeps its camera tracks. Site physics binding,
+      `AuthoredSunPlugin`, and keeps its camera tracks. A `SetEnvironmentLight`
+      forwarded from the simulation is applied in order; one that writes the
+      scene's lights waits in `WindowLightUpdates` until the window has
+      projected them, and scene teardown retires it. Site physics binding,
       gravity and sampling stay in `CelestialPlugin` and `EnvironmentPlugin`.
       `mirror_component_to_presentation` sends a World-portable projection of
       a component to the presentation entity with the same `GlobalEntityId`,
@@ -736,7 +847,10 @@ the stage that moves it.
       component mirror the window
       receives each terrain's `TerrainVisualSource` (the surface oracle and
       its visual settings) and streams its own tiles without a second DEM
-      build, the projected `UsdBillboard` and `ScreenConstantMarker`, and
+      build, each draped entity's runtime imagery, the projected `UsdBillboard` and `ScreenConstantMarker`,
+      each program's `ProgramDriverId` and `ScriptParams` with the
+      `RaycastObservation` it may read, so the drivers that draw (link beams,
+      contact markers, the altimeter's beam) run in the window, and
       each scripted entity's document binding. `mirror_scripts_to_presentation`
       sends the script documents and their diagnostics, so the Behaviour
       Editor presents them and runs or saves a draft with routed commands.
@@ -762,7 +876,9 @@ the stage that moves it.
       interface refresh). It publishes the set, latest wins, only when it
       changes. A newly demanded slot is described again with its whole
       history; afterwards it contributes its new `(slot, sample)` pairs. A
-      released slot's replica drops its samples. The simulation scans the
+      released slot's replica keeps the samples it has, so a plot shown again
+      draws its last curve until the whole history replaces it in one step.
+      The simulation scans the
       whole registry only when its `catalog_revision` moves or signal
       owners' identities change; otherwise it visits only the demanded slots,
       so a publication costs the shown signals, not the catalog. In a Twin
@@ -781,38 +897,41 @@ the stage that moves it.
       The window samples USD `timeSamples` animation itself
       (`UsdAnimationPlugin`): visibility, appearance and the transforms of
       prims without a body. A mirrored body carries `UsdPoseExternal`, so the
-      sampler leaves its pose to the snapshot. A physical wheel body's pose
-      excludes its primitive geometry basis: the simulation mounts the
-      generated mesh on a basis child, and the window makes the same split
-      from the mirrored `MirroredWheelVisual`. The row can arrive before the
+      sampler leaves its pose to the snapshot. A wheel's or body's pose
+      excludes its primitive geometry basis: the projection of either World
+      mounts an axial primitive's mesh on a basis child (see
+      [21-domain-usd](21-domain-usd.md)). A wheel whose own mesh the
+      projection does not mount, such as a `Mesh` wheel, is mounted by the
+      simulation's wheel setup, and the window makes the same mount from the
+      mirrored `MirroredWheelVisual`. The row can arrive before the
       window projects the wheel prim, so the window keeps it as a component
-      and `mount_presented_wheel_visuals` splits the mesh once the prim is
-      projected, as the simulation's wheel setup waits for projection. The
-      simulation's setup took the basis out of the wheel's projected
-      rotation; a wheel that has no simulated pose yet (a held or paused
-      simulation publishes no snapshot) takes the same change when the window
-      mounts it. Projecting a prim writes its authored transform, so
+      and `mount_presented_wheel_visuals` mounts the mesh once the prim is
+      projected. Projecting a prim writes its authored transform, so
       `pose_projected_mirrored_bodies` poses a mirrored body again in the
       frame its prim is projected, before the mount (`ProjectedBodyPoses`);
       it runs every frame because a paused window runs no fixed step. The
       editor scene test `wheel_visual_orientation` checks the drawn wheels of
       the Crater Cup mules against their axles. A raycast wheel has no body:
-      the window mounts its visual from the mirrored
-      `MirroredRaycastWheelVisual` and `pose_presented_raycast_wheels` poses it
-      from the snapshot's `PhysicsWheelAxle` rows through the same
-      `wheel_axle::wheel_visual_pose` the simulation uses.
+      the window takes the wheel's geometry from the mirrored
+      `MirroredRaycastWheelVisual`, `steer_presented_raycast_wheels` turns the
+      wheel mount, and `pose_wheel_parts`, the same system the simulation runs,
+      poses the wheel's children from the snapshot's `PhysicsWheelAxle` rows.
+      The editor scene test `wheel_parts` checks the window's treads, hub
+      covers and struts.
 
       Both Worlds share one Twin mount registry: the window's `TwinRoots`
       passes through `SimulationThread::spawn` into the simulation's asset
       sources, so `twin://` assets the simulation mounts resolve in the
-      window. The simulation's USD projection assigns the avatar role
+      window. Each watching World's `twin://` source adds its own listener to
+      the registry, so both reload an edited Twin file. The simulation's USD projection assigns the avatar role
       (`Embodiment`, `LocalEmbodiment`); the window mirrors it, so its camera
       policy seats the view on the authored avatar camera.
       `lunco-camera-runtime` orders `CameraUpdateSet` between the
       interaction step's restore and record. Scene clicks resolve through the
       `PossessionRole` that the avatar owner derives in the simulation from
       `InputPorts`, `ControlBinding`, `MobilityRoot` and `Embodiment`; the
-      window mirrors it with `ControlBinding`. Possession commits in the
+      window mirrors it with `ControlBinding`. The Command Deck offers
+      control from the same role. Possession commits in the
       simulation, and its local `BindCameraTarget` and `ClearCameraBinding`
       cross by subject `GlobalEntityId`, so the window binds its own avatar
       camera and `ControlLink` to the same subject. The window

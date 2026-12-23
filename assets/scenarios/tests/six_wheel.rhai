@@ -386,7 +386,7 @@ fn verdict(s) {
     f.push(t_true(s.camera_samples > 100,
         "the mounted camera produced only " + s.camera_samples + " live pose samples"));
 
-    f.push(t_true(s.camera_gap_error < 0.05,
+    f.push(t_true(s.camera_gap_error < 0.001,
         "mounted camera separation changed by " + r4(s.camera_gap_error) +
         " m during steering instead of following rigidly"));
 

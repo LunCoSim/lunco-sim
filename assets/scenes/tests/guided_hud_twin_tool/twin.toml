@@ -1,0 +1,5 @@
+name = "guided_hud_twin_tool"
+version = "0.1.0"
+
+[usd]
+default_scene = "runner.usda"

@@ -162,6 +162,14 @@ fn scene_still_loading(stage_loading: bool) -> bool {
 #[derive(Component, Debug)]
 pub(crate) struct OptionalRuntimeUnavailable;
 
+/// Telemetry event for a USD program that failed, from its authored
+/// configuration to its solver, with the program's prim path and reason.
+///
+/// Every failure passes through [`track_program_readiness`], the one place that
+/// publishes it. The status bar and Recent Events show it, being
+/// [`Severity::Error`](lunco_telemetry_core::Severity::Error).
+pub const PROGRAM_FAILED_EVENT: &str = "PROGRAM_FAILED";
+
 fn track_program_readiness(
     initializing: Query<(), With<lunco_cosim_core::initialization::CoupledInitializationPending>>,
     programs: Query<
@@ -171,6 +179,7 @@ fn track_program_readiness(
             Option<&ModelicaVariables>,
             Option<&SimComponent>,
             Has<OptionalRuntimeUnavailable>,
+            Option<&UsdPrimPath>,
         ),
         (
             With<UsdSourcedCosim>,
@@ -183,7 +192,7 @@ fn track_program_readiness(
     mut registry: ResMut<ReadinessRegistry>,
     mut commands: Commands,
 ) {
-    for (entity, model, variables, component, runtime_unavailable) in &programs {
+    for (entity, model, variables, component, runtime_unavailable, prim) in &programs {
         let (label, kind) = match (model, component) {
             (None, Some(component)) if runtime_unavailable => (component.model_name.as_str(), None),
             (Some(model), component) => {
@@ -243,6 +252,22 @@ fn track_program_readiness(
         }
         if let Some(wait) = wait {
             registry.finish(wait.ticket);
+        }
+        if kind == kinds::PROGRAM_FAILED
+            && wait.is_none_or(|wait| wait.kind != kind || wait.label != label)
+        {
+            commands.trigger(lunco_telemetry_core::TelemetryEvent {
+                name: PROGRAM_FAILED_EVENT.into(),
+                source: 0,
+                severity: lunco_telemetry_core::Severity::Error,
+                data: lunco_telemetry_core::TelemetryValue::String(match prim {
+                    Some(prim) => format!("{}: {label}", prim.path),
+                    None => label.clone(),
+                }),
+                timestamp: 0.0,
+                sim_secs: 0.0,
+                sim_tick: 0,
+            });
         }
         let ticket = registry.begin(Subject::Entity(owner), kind, label.clone());
         commands.entity(entity).try_insert(ProgramReadinessWait {

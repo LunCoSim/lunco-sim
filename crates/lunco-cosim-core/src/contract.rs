@@ -124,6 +124,43 @@ pub const SIGHT_LINE_OUTPUTS: &[&str] = &[
     SIGHT_VISIBILITY_OUTPUT,
 ];
 
+/// Outputs of a `LunCoOrbitStateAPI` prim: the celestial time, in seconds since
+/// J2000 (TDB), at the end of the interval a model is stepped over, and the
+/// celestial seconds that pass per simulation second.
+pub const ORBIT_CELESTIAL_TIME_OUTPUT: &str = "celestial_time_s";
+pub const ORBIT_CELESTIAL_RATE_OUTPUT: &str = "celestial_rate";
+pub const ORBIT_STATE_OUTPUTS: &[&str] =
+    &[ORBIT_CELESTIAL_TIME_OUTPUT, ORBIT_CELESTIAL_RATE_OUTPUT];
+/// Inputs of a `LunCoOrbitStateAPI` prim: the celestial time a state belongs to,
+/// and its position and velocity in the central body's inertial equatorial frame.
+pub const ORBIT_STATE_TIME_INPUT: &str = "orbit_time_s";
+pub const ORBIT_POSITION_INPUTS: [&str; 3] =
+    ["orbit_position_x", "orbit_position_y", "orbit_position_z"];
+pub const ORBIT_VELOCITY_INPUTS: [&str; 3] =
+    ["orbit_velocity_x", "orbit_velocity_y", "orbit_velocity_z"];
+pub const ORBIT_STATE_INPUTS: &[&str] = &[
+    ORBIT_STATE_TIME_INPUT,
+    ORBIT_POSITION_INPUTS[0],
+    ORBIT_POSITION_INPUTS[1],
+    ORBIT_POSITION_INPUTS[2],
+    ORBIT_VELOCITY_INPUTS[0],
+    ORBIT_VELOCITY_INPUTS[1],
+    ORBIT_VELOCITY_INPUTS[2],
+];
+
+/// Outputs every `LunCoDatasetAPI` prim adds to the ones it declares: 1 while
+/// all its values are measured or stated for the current instant and 0
+/// otherwise, the age of the oldest sample, and that sample's UTC POSIX time.
+pub const DATASET_VALID_OUTPUT: &str = "valid";
+pub const DATASET_AGE_OUTPUT: &str = "age_s";
+/// Also the input a live `LunCoDatasetAPI` prim takes its samples' time from.
+pub const DATASET_SAMPLE_TIME: &str = "sample_time";
+pub const DATASET_OUTPUTS: &[&str] = &[
+    DATASET_VALID_OUTPUT,
+    DATASET_AGE_OUTPUT,
+    DATASET_SAMPLE_TIME,
+];
+
 /// Prefix of the SimComponent **output** connectors `lunco-celestial`'s link bridge
 /// writes on every link node, one set per authored peer `class`:
 ///

@@ -12,6 +12,7 @@
 //!
 //! See `docs/architecture/render-decoupling.md`.
 
+mod annotations;
 mod backend;
 mod camera_image;
 mod data_texture;
@@ -20,8 +21,10 @@ mod gpu_memory;
 pub mod horizon_shade;
 mod light_transform_safety;
 pub mod link_beams;
+mod link_markers;
 mod local_light_shadow_relevance;
 pub mod look_cache;
+mod planet_shadow;
 mod procedural_sky;
 mod regolith_detail;
 mod scene_camera;
@@ -30,6 +33,7 @@ mod scene_view_shadows;
 mod sensor_beams;
 mod shader_look;
 pub mod shader_material;
+mod shadow_range_fit;
 mod shadow_receiver_crop;
 mod shadow_view_schedule;
 
@@ -222,6 +226,7 @@ impl Plugin for LuncoRenderPlugin {
         light_transform_safety::build(app);
         local_light_shadow_relevance::build(app);
         shadow_view_schedule::build(app);
+        shadow_range_fit::build(app);
         shadow_receiver_crop::build(app);
         // Shadow filtering is a render policy, not a workbench concern. Attach it
         // when a camera enters the render graph so windowed and offscreen captures
@@ -253,6 +258,9 @@ impl Plugin for LuncoRenderPlugin {
         // Connectivity beams: runtime-spawned mesh, authored look, local Transform (no
         // gizmo, no GlobalTransform, no jitter). This is the only connectivity visual.
         link_beams::build(app);
+        link_markers::build(app);
+        annotations::build(app);
+        planet_shadow::build(app);
     }
 
     fn finish(&self, app: &mut App) {

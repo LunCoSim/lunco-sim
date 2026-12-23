@@ -65,17 +65,29 @@ pub struct ActivePhysicsFrame(pub Entity);
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct WorldShellSet;
 
-/// The persistent high-precision holder of the single `FloatingOrigin`.
+/// The persistent frame of the single `FloatingOrigin`.
 ///
 /// This is itself a grid-direct origin-tracking frame. The viewport reconciler
-/// moves its `(CellCoord, Transform)` split to the selected camera's `WorldGrid`
-/// pose; the camera never
-/// receives or removes `FloatingOrigin`. Keeping the marker on this valid
+/// keeps its `(CellCoord, Transform)` split at the selected camera's `WorldGrid`
+/// pose, within [`RENDER_ORIGIN_REACH_M`]. The marker sits on a child at this
+/// frame's centre: BigSpace renders relative to the *cell centre* of the marked
+/// entity, so a marker directly in `WorldGrid` would leave the camera up to a
+/// cell away from the render origin, at a new offset whenever it changes cell.
+/// The camera never receives or removes `FloatingOrigin`. Keeping the marker on this valid
 /// `Grid` avoids mixing render presentation ownership with BigSpace hierarchy
 /// ownership and also works without a camera.
 #[derive(Component, Debug, Default, Clone, Copy, Reflect)]
 #[reflect(Component)]
 pub struct OriginAnchor;
+
+/// Farthest the camera goes from the render origin before the origin moves to
+/// it, metres.
+///
+/// Render-space positions are f32. At this reach one step is 8 µm, far below a
+/// pixel on a spacecraft two metres away. A camera that stays inside it leaves
+/// every static pose and the shadow map's texel grid untouched; one that flies
+/// kilometres per frame sits exactly on the origin in every frame.
+pub const RENDER_ORIGIN_REACH_M: f64 = 64.0;
 
 /// The camera whose authoritative pose currently drives [`OriginAnchor`].
 ///
@@ -247,18 +259,27 @@ pub fn ensure_world_root(world: &mut World) -> Entity {
 
     // The persistent origin-tracking grid. Its `(CellCoord, Transform)` split
     // is updated from the active viewport camera by lunco-usd-bevy-camera; on a
-    // headless server it stays at the world origin. It is a Grid itself because
-    // BigSpace validation requires a FloatingOrigin holder to remain a valid
-    // grid-frame archetype.
+    // headless server it stays at the world origin. It is a Grid so that the
+    // FloatingOrigin at its centre stays a valid grid-direct entity and the
+    // anchor's full offset, not only its cell, places the render origin.
+    let anchor = world
+        .spawn((
+            OriginAnchor,
+            cfg.grid(),
+            CellCoord::default(),
+            Transform::default(),
+            GlobalTransform::default(),
+            Name::new("OriginAnchor"),
+            ChildOf(grid),
+        ))
+        .id();
     world.spawn((
-        OriginAnchor,
-        cfg.grid(),
         FloatingOrigin,
         CellCoord::default(),
         Transform::default(),
         GlobalTransform::default(),
-        Name::new("OriginAnchor"),
-        ChildOf(grid),
+        Name::new("RenderOrigin"),
+        ChildOf(anchor),
     ));
 
     grid
@@ -323,7 +344,7 @@ fn setup_world(world: &mut World) {
 }
 
 /// Validate the invariant the [`OriginAnchor`] doc promises: it is the sole
-/// holder of the single `FloatingOrigin` and is a valid grid-direct frame.
+/// parent of the single `FloatingOrigin` and is a valid grid-direct frame.
 ///
 /// This deliberately reports invalid state instead of repairing it. Camera,
 /// avatar, and scene systems do not participate in origin ownership; any extra
@@ -463,11 +484,16 @@ fn validate_origin_anchor_contract(
             ));
         }
 
-        if origins.first().copied() != Some(anchor) {
+        if origins
+            .first()
+            .and_then(|origin| q_parents.get(*origin).ok())
+            .map(ChildOf::parent)
+            != Some(anchor)
+        {
             errors.push((
                 "world-origin",
                 format!(
-                    "[world-origin] OriginAnchor {anchor:?} is not the sole FloatingOrigin owner"
+                    "[world-origin] OriginAnchor {anchor:?} does not hold the sole FloatingOrigin"
                 ),
             ));
         }

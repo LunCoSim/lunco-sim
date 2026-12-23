@@ -5241,7 +5241,7 @@ mod macro_step_tests {
                 ..Default::default()
             };
             let error = model
-                .communication_period_ticks(&rate)
+                .validated_communication_period_secs()
                 .expect_err("invalid authored schedule must be terminal");
             assert!(error.contains("invalid Modelica communication period"));
             assert!(model.reset_communication_schedule(&timeline).is_err());
@@ -5281,6 +5281,43 @@ mod macro_step_tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn an_open_communication_interval_stays_within_its_period_across_rate_changes() {
+        use lunco_core_runtime::SimTick;
+        // Three 30 Hz ticks make the period; the rate changes after `taken`.
+        for (taken, hz, expected_end, expected_secs) in [
+            (1, 240.0, 17, 0.1),
+            (2, 240.0, 10, 0.1),
+            (1, 20.0, 2, 1.0 / 30.0 + 0.05),
+            (2, 20.0, 2, 2.0 / 30.0),
+        ] {
+            let mut timeline = lunco_core_runtime::SimulationTimeline::default();
+            timeline.change_rate(SimTick(0), 30.0).unwrap();
+            let mut model = ModelicaModel {
+                communication_period_secs: Some(0.1),
+                ..Default::default()
+            };
+            for tick in 1..=taken {
+                model
+                    .observe_master_tick(SimTick(tick), true, &timeline)
+                    .unwrap();
+                assert_eq!(model.next_communication_tick(&timeline), Ok(3));
+            }
+            timeline.change_rate(SimTick(taken), hz).unwrap();
+            let mut tick = taken;
+            while model.master_clock.elapsed_ticks()
+                < model.next_communication_tick(&timeline).unwrap()
+            {
+                tick += 1;
+                model
+                    .observe_master_tick(SimTick(tick), true, &timeline)
+                    .unwrap();
+            }
+            assert_eq!(tick, expected_end);
+            assert!((model.master_clock.elapsed_secs() - expected_secs).abs() < 1e-12);
+        }
     }
 
     #[test]

@@ -9,10 +9,11 @@
 // board's title is a script-owned screen value, its only producer. Two bars
 // size themselves with lengths that mix units (`calc()`, `min()`, `clamp()`)
 // and must follow the board and window at every size. A
-// screenshot of each size is saved under target/scene-tests/.
+// screenshot of each size is saved under target/scene-tests/. The window World
+// serves the surface, so every wait counts its answers, not simulation ticks.
 const TEST_KIND = "editor";
 
-const TIMEOUT_TICKS = 3600;
+const TIMEOUT_ANSWERS = 1800;
 const SURFACE = "sizes-board";
 const SIZES = [[1280.0, 720.0], [1920.0, 1080.0], [2560.0, 1440.0]];
 const BODY = 16.0;
@@ -23,8 +24,18 @@ fn simulation_dependencies(me, ctx) {
        query_reads: [], required_inputs: [] }
 }
 
+// A window command's result, or () while it is pending.
+fn ask(key, name, params) {
+    let result = this.window_command(key, name, params);
+    if result != () { this.waited += 1; }
+    result
+}
+
+// The surface listing (empty while the command is refused), or () while the
+// window has not answered.
 fn inspect() {
-    let result = cmd("InspectRuntimeUiNodes", #{ surface: SURFACE });
+    let result = this.ask("nodes", "InspectRuntimeUiNodes", #{ surface: SURFACE });
+    if result == () { return (); }
     if result.ok == true { result.data } else { #{ nodes: [], issues: [], window: () } }
 }
 
@@ -42,6 +53,8 @@ fn on_start(me, ctx) {
     this.since = ();
     this.done = false;
     this.titled = false;
+    this.shooting = false;
+    this.window_size = ();
 }
 
 fn finish(failure) {
@@ -52,27 +65,38 @@ fn finish(failure) {
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.waited += 1;
-    if this.waited > TIMEOUT_TICKS {
-        this.finish("timed out at size " + this.size + "; window " + inspect().window);
+    if this.waited > TIMEOUT_ANSWERS {
+        this.finish("timed out at size " + this.size + "; window " + this.window_size);
         return;
     }
     if this.size >= SIZES.len() { this.finish(""); return; }
     // The board's only producer is this script's screen value.
     if !this.titled {
-        let titled = cmd("SetRuntimeUiValues", #{ namespace: SURFACE, values: #{ title: #{ Text: "Field overview" } } });
-        this.titled = titled.ok == true;
+        let titled = this.ask("title", "SetRuntimeUiValues", #{ namespace: SURFACE, values: #{ title: #{ Text: "Field overview" } } });
+        this.titled = titled != () && titled.ok == true;
         return;
     }
     let wanted = SIZES[this.size];
     let label = wanted[0].to_int() + "x" + wanted[1].to_int();
     if this.since == () {
-        let set = cmd("SetWindowSize", #{ width: wanted[0], height: wanted[1] });
+        let set = this.ask("size", "SetWindowSize", #{ width: wanted[0], height: wanted[1] });
+        if set == () { return; }
         if set.ok != true { this.finish("SetWindowSize was rejected: " + set); return; }
         this.since = this.waited;
         return;
     }
-    let view = inspect();
+    if this.shooting {
+        let shot = this.ask("shot", "CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/theme_sizes_" + label + ".png" });
+        if shot == () { return; }
+        this.checks.push(t_true(shot.ok == true, label + ": screenshot saved: " + shot));
+        this.shooting = false;
+        this.size += 1;
+        this.since = ();
+        return;
+    }
+    let view = this.inspect();
+    if view == () { return; }
+    this.window_size = view.window;
     let root = node(view, "sizes-root");
     let fits = view.window != () && near(view.window[0], wanted[0]) && near(view.window[1], wanted[1]);
     // Give the layout a few frames at the new size.
@@ -120,8 +144,5 @@ fn on_tick(me, ctx) {
     let body = node(view, "card-1-text");
     this.checks.push(t_true(title != () && body != () && title.rect[3] > body.rect[3],
         label + ": the title token is larger than the body token: " + title + " / " + body));
-    let shot = cmd("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/theme_sizes_" + label + ".png" });
-    this.checks.push(t_true(shot.ok == true, label + ": screenshot saved: " + shot));
-    this.size += 1;
-    this.since = ();
+    this.shooting = true;
 }

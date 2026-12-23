@@ -7,12 +7,16 @@ pub use exposure::{
     ExposureValue, ExposureWriter,
 };
 
+/// The `RuntimeDiagnostics` producer of the runtime UI, which finds its faults
+/// in the World that draws it.
+pub const RUNTIME_UI_DIAGNOSTIC_PRODUCER: &str = "runtime-ui";
+
 pub mod port_readout;
 pub use port_readout::{PortReadoutRequest, PortReadouts};
 pub mod held;
 pub use held::{HeldProperties, HeldValues};
 pub mod chart_feed;
 pub use chart_feed::{
-    CHART_MAX_MARKERS, CHART_MAX_POINTS, ChartFeeds, ChartSeries, ChartSeriesRequest,
+    CHART_MAX_MARKERS, CHART_MAX_POINTS, ChartFeeds, ChartSeries, ChartSeriesRequest, ChartSpan,
     decimate_chart_samples,
 };

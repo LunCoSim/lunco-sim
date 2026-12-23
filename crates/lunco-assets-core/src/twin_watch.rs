@@ -15,35 +15,41 @@ use std::time::Duration;
 use bevy::asset::io::file::FileWatcher;
 use bevy::asset::io::{AssetSourceEvent, AssetWatcher};
 use bevy::log::warn;
+use std::sync::{Arc, Mutex};
 
 /// Debounce window shared with the `lunco://` authored-tree watcher.
 const TWIN_WATCH_DEBOUNCE: Duration = Duration::from_millis(300);
 
-/// Event sender of the `twin://` source plus the watchers of live mounts.
+/// Event senders of the `twin://` sources that share this registry, one per
+/// watching `App`, plus the watchers of live mounts.
 #[derive(Default)]
 pub(crate) struct TwinWatchHub {
-    sender: Option<async_channel::Sender<AssetSourceEvent>>,
+    listeners: Arc<Mutex<Vec<async_channel::Sender<AssetSourceEvent>>>>,
     mounts: HashMap<String, FileWatcher>,
 }
 
 impl TwinWatchHub {
-    /// Install the source sender and watch every already-mounted root.
+    /// Add one source's sender and watch every mounted root not yet watched.
     pub(crate) fn install<'a>(
         &mut self,
         sender: async_channel::Sender<AssetSourceEvent>,
         mounts: impl IntoIterator<Item = (&'a String, &'a Path)>,
     ) {
-        self.sender = Some(sender);
-        self.mounts.clear();
+        lock(&self.listeners).push(sender);
         for (authority, root) in mounts {
-            self.watch(authority, root);
+            if !self.mounts.contains_key(authority) {
+                self.watch(authority, root);
+            }
         }
     }
 
-    /// Drop the source sender and every mount watcher.
-    pub(crate) fn uninstall(&mut self) {
-        self.sender = None;
-        self.mounts.clear();
+    /// Remove one source's sender; the mount watchers stop with the last one.
+    pub(crate) fn uninstall(&mut self, sender: &async_channel::Sender<AssetSourceEvent>) {
+        let mut listeners = lock(&self.listeners);
+        listeners.retain(|listener| !listener.same_channel(sender));
+        if listeners.is_empty() {
+            self.mounts.clear();
+        }
     }
 
     /// Start watching a newly admitted mount. Without an installed sender
@@ -51,9 +57,10 @@ impl TwinWatchHub {
     /// that cannot start leaves the mount readable and reports why its edits
     /// will not reload.
     pub(crate) fn watch(&mut self, authority: &str, root: &Path) {
-        let Some(hub) = self.sender.clone() else {
+        if lock(&self.listeners).is_empty() {
             return;
-        };
+        }
+        let listeners = self.listeners.clone();
         let (sender, receiver) = async_channel::unbounded();
         let watcher = match FileWatcher::new(root.to_path_buf(), sender, TWIN_WATCH_DEBOUNCE) {
             Ok(watcher) => watcher,
@@ -70,8 +77,11 @@ impl TwinWatchHub {
             .name(format!("twin-watch-{authority}"))
             .spawn(move || {
                 while let Ok(event) = receiver.recv_blocking() {
-                    if hub.send_blocking(prefixed(&prefix, event)).is_err() {
-                        break;
+                    let event = prefixed(&prefix, event);
+                    for listener in lock(&listeners).iter() {
+                        // A closed channel is a source being dropped, which
+                        // uninstalls itself.
+                        let _ = listener.send_blocking(copy_event(&event));
                     }
                 }
             });
@@ -99,13 +109,51 @@ impl TwinWatchHub {
 /// Keeps the hub installed for the lifetime of Bevy's `twin://` source.
 pub(crate) struct TwinSourceWatcher {
     pub(crate) roots: crate::twin_source::TwinRoots,
+    pub(crate) sender: async_channel::Sender<AssetSourceEvent>,
 }
 
 impl AssetWatcher for TwinSourceWatcher {}
 
 impl Drop for TwinSourceWatcher {
     fn drop(&mut self) {
-        self.roots.uninstall_watch();
+        self.roots.uninstall_watch(&self.sender);
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// `AssetSourceEvent` is not `Clone`.
+fn copy_event(event: &AssetSourceEvent) -> AssetSourceEvent {
+    use AssetSourceEvent::*;
+    match event {
+        AddedAsset(path) => AddedAsset(path.clone()),
+        ModifiedAsset(path) => ModifiedAsset(path.clone()),
+        RemovedAsset(path) => RemovedAsset(path.clone()),
+        RenamedAsset { old, new } => RenamedAsset {
+            old: old.clone(),
+            new: new.clone(),
+        },
+        AddedMeta(path) => AddedMeta(path.clone()),
+        ModifiedMeta(path) => ModifiedMeta(path.clone()),
+        RemovedMeta(path) => RemovedMeta(path.clone()),
+        RenamedMeta { old, new } => RenamedMeta {
+            old: old.clone(),
+            new: new.clone(),
+        },
+        AddedFolder(path) => AddedFolder(path.clone()),
+        RemovedFolder(path) => RemovedFolder(path.clone()),
+        RenamedFolder { old, new } => RenamedFolder {
+            old: old.clone(),
+            new: new.clone(),
+        },
+        RemovedUnknown { path, is_meta } => RemovedUnknown {
+            path: path.clone(),
+            is_meta: *is_meta,
+        },
     }
 }
 

@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rumoca_compile::{Session, compile::WorkspaceSymbolKind};
+use rumoca_compile::Session;
 use rumoca_ir_ast::{ClassDef, Component, StoredDefinition};
 
 use crate::{Causality, ClassType, ModelicaDefinitionExt, PredefinedComponentType};
@@ -115,47 +115,21 @@ fn class_definition_ref<'a>(session: &'a mut Session, class_name: &str) -> Optio
     declared_class(session.get_document(&uri)?.parsed()?, &target)
 }
 
-/// Resolve a class name to its declared identity. An exact top-level class owns
-/// its name; otherwise an unqualified name must be a unique suffix in Rumoca's
-/// session index.
+/// Resolve a class name to its declared identity. A class declared under the
+/// exact name owns it; otherwise an unqualified name must be a unique suffix in
+/// Rumoca's session index.
 pub fn resolve_class_name(session: &mut Session, class_name: &str) -> Option<String> {
-    session.class_lookup_query(class_name).or_else(|| {
-        (crate::modelica_split_last(class_name).is_none()
-            && declaring_uri(session, class_name).is_some())
-        .then(|| class_name.to_owned())
-    })
+    if session.class_declaration_uri_query(class_name).is_some() {
+        return Some(class_name.to_owned());
+    }
+    session.class_lookup_query(class_name)
 }
 
 /// Document that declares exactly `target`, including its `within` prefix.
 pub fn declaring_uri(session: &mut Session, target: &str) -> Option<String> {
-    let uris = class_uris_by_leaf(session, target)?;
-    declaring_uri_among(session, &uris, target)
-}
-
-/// Documents that declare any class sharing `target`'s leaf name.
-fn class_uris_by_leaf(session: &mut Session, target: &str) -> Option<Vec<String>> {
-    let leaf = crate::modelica_path_parts(target).pop()?;
-    Some(
-        session
-            .workspace_symbol_query(&leaf)
-            .into_iter()
-            .filter(|symbol| {
-                symbol.name == leaf && matches!(symbol.kind, WorkspaceSymbolKind::Class(_))
-            })
-            .map(|symbol| symbol.uri)
-            .collect(),
-    )
-}
-
-fn declaring_uri_among(session: &Session, uris: &[String], target: &str) -> Option<String> {
-    uris.iter()
-        .find(|uri| {
-            session
-                .get_document(uri)
-                .and_then(|document| document.parsed())
-                .is_some_and(|definition| declared_class(definition, target).is_some())
-        })
-        .cloned()
+    session
+        .class_declaration_uri_query(target)
+        .map(str::to_owned)
 }
 
 fn declared_class<'a>(definition: &'a StoredDefinition, target: &str) -> Option<&'a ClassDef> {
@@ -448,16 +422,14 @@ pub fn resolve_class_in_scope(
 /// each enclosing class or package contributes its declarations, then its
 /// imports, and the global name comes last. Rumoca's candidate query reads the
 /// imports of one class only, while a package's imports also apply to members
-/// stored in separate `within` files. One symbol query on the leaf answers every
-/// scope.
+/// stored in separate `within` files.
 pub(crate) fn lexical_class(
     session: &mut Session,
     scope: &str,
     raw_name: &str,
 ) -> Option<(String, String)> {
-    let uris = class_uris_by_leaf(session, raw_name)?;
     if let Some(global) = raw_name.strip_prefix('.') {
-        return declaring_uri_among(session, &uris, global).map(|uri| (uri, global.to_owned()));
+        return declaring_uri(session, global).map(|uri| (uri, global.to_owned()));
     }
     let scopes: Vec<&str> =
         std::iter::successors((!scope.is_empty()).then_some(scope), |enclosing| {
@@ -469,7 +441,7 @@ pub(crate) fn lexical_class(
         .map(|enclosing| format!("{enclosing}.{raw_name}"))
         .collect();
     for (enclosing, candidate) in scopes.iter().zip(&declared) {
-        if let Some(uri) = declaring_uri_among(session, &uris, candidate) {
+        if let Some(uri) = declaring_uri(session, candidate) {
             return Some((uri, candidate.clone()));
         }
         let candidates = if crate::modelica_split_last(enclosing).is_some()
@@ -485,15 +457,12 @@ pub(crate) fn lexical_class(
             if imported == raw_name || declared.contains(&imported) {
                 continue;
             }
-            // A renamed import changes the leaf the symbols were selected by.
-            if let Some(uri) = declaring_uri_among(session, &uris, &imported)
-                .or_else(|| declaring_uri(session, &imported))
-            {
+            if let Some(uri) = declaring_uri(session, &imported) {
                 return Some((uri, imported));
             }
         }
     }
-    declaring_uri_among(session, &uris, raw_name).map(|uri| (uri, raw_name.to_owned()))
+    declaring_uri(session, raw_name).map(|uri| (uri, raw_name.to_owned()))
 }
 
 #[cfg(test)]

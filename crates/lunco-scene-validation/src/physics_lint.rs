@@ -121,7 +121,7 @@ pub(crate) fn run_with_context(world: &mut World, context: lunco_core::RuntimeEx
                 ("substeps", HookValue::Int(i64::from(substeps))),
                 (
                     "standard_substeps",
-                    HookValue::Int(i64::from(lunco_physics::DEFAULT_SUBSTEP_COUNT)),
+                    HookValue::Int(i64::from(lunco_physics::scene_standard_substeps(world))),
                 ),
                 ("contacts", contacts),
             ]),

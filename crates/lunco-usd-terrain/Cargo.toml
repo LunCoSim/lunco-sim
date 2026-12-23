@@ -34,9 +34,8 @@ lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-assets-path = { path = "../lunco-assets-path" }
 lunco-doc = { path = "../lunco-doc" }
 # The canonical change-journal (`JournalResource`): an authored edit is ONE undo
-# step / one journal change set. `default-features = false` keeps `lunco-doc-bevy/ui`
-# (→ bevy_egui) out of the headless closure.
-lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }
+# step / one journal change set.
+lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 
 [dev-dependencies]
 lunco-usd-compose = { path = "../lunco-usd-compose" }

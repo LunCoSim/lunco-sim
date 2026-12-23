@@ -28,11 +28,11 @@ use std::collections::{HashMap, HashSet};
 
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
-use big_space::prelude::{CellCoord, Grid};
+use big_space::prelude::{BigSpaceSystems, CellCoord, Grid};
 use lunco_celestial_spatial_core::{LinkNode, LinkState};
 use lunco_core::programs::{ProgramDriverAppExt, ProgramDriverId};
 use lunco_core::{GlobalEntityId, ScriptParams};
-use lunco_render::{CommunicationLineSettings, SceneCamera};
+use lunco_render::{CommunicationLineSettings, SceneCamera, SceneCameraPoseSet};
 use lunco_spatial::coords::{GridPos, world_pose};
 use lunco_viewport_core::SceneViewport;
 
@@ -112,6 +112,8 @@ pub struct LinkBeamInstance {
     /// The authored fraction. Zero disables the camera term entirely.
     pub stub_cam_frac: f32,
     pub width: f32,
+    /// Least half-width as a fraction of the camera's distance. Zero disables it.
+    pub width_cam_frac: f32,
 }
 
 type Look = (Mesh3d, MeshMaterial3d<StandardMaterial>);
@@ -126,12 +128,15 @@ struct NodeBeams {
     up: Option<Look>,
     down: Option<Look>,
     width: f32,
+    width_cam_frac: f32,
     near_m: f64,
     stub: f32,
     stub_cam_frac: f32,
     mode: f64,
     show_down: bool,
     earth_only: bool,
+    /// Drawn for a viewer who leaves communication lines to the scene.
+    show_by_default: bool,
 }
 
 /// How long a beam to this peer should be.
@@ -155,6 +160,24 @@ fn beam_len(
             (source.min(peer) * cam_frac as f64).max(1.0) as f32
         }
         _ => stub,
+    }
+}
+
+/// The longest a beam may be for its half-width. A beam is one mesh placed at
+/// its middle in f32, so its near end is only as exact as its length allows: at
+/// this ratio the error stays under a tenth of the half-width. Longer ones lose
+/// their thickness and vanish. With `widthCamFrac` 0.001 the cut is a thousand
+/// camera distances away, where the line has long met its vanishing point.
+const BEAM_LEN_PER_WIDTH: f32 = 1.0e6;
+
+/// Half-width of a beam: the authored metres, or the authored fraction of the
+/// distance from the camera to the nearer endpoint when that is wider. A line
+/// sized for a camera beside a satellite is far below a pixel from a camera
+/// that sees the whole planet.
+fn beam_width(width: f32, cam_frac: f32, camera_distances: Option<(f64, f64)>) -> f32 {
+    match camera_distances {
+        Some((source, peer)) => width.max((source.min(peer) * cam_frac as f64) as f32),
+        None => width,
     }
 }
 
@@ -190,15 +213,18 @@ pub(crate) fn build(app: &mut App) {
     // per-node template gather with a `Look` clone each, every frame — to almost
     // always conclude nothing had changed. Splitting lets each run at its own rate.
     //
-    // `register_program_driver` takes `IntoScheduleConfigs`, so a driver may carry
-    // run conditions and register as a tuple; the id is the registry key, not a
-    // one-system limit.
     app.register_program_driver(
         DRIVER_ID,
-        (
-            reconcile_link_beams.run_if(link_topology_changed),
-            aim_link_beams,
-        ),
+        reconcile_link_beams.run_if(link_topology_changed),
+    );
+    // A beam's width and length follow the camera's distance, so aiming waits
+    // for the pose the camera takes this frame.
+    app.add_systems(
+        PostUpdate,
+        aim_link_beams
+            .in_set(TransformSystems::Propagate)
+            .after(SceneCameraPoseSet)
+            .before(BigSpaceSystems::RecenterLargeTransforms),
     );
 }
 
@@ -214,7 +240,19 @@ fn link_topology_changed(
     mut first: Local<bool>,
     settings: Res<CommunicationLineSettings>,
     q_state: Query<(), Changed<LinkState>>,
-    q_templates: Query<(), Or<(Changed<ProgramDriverId>, Changed<ScriptParams>)>>,
+    // A template's mesh and material can arrive after its program.
+    q_templates: Query<
+        (),
+        (
+            With<ProgramDriverId>,
+            Or<(
+                Changed<ProgramDriverId>,
+                Changed<ScriptParams>,
+                Changed<Mesh3d>,
+                Changed<MeshMaterial3d<StandardMaterial>>,
+            )>,
+        ),
+    >,
     mut rm_state: RemovedComponents<LinkState>,
 ) -> bool {
     // Drain unconditionally — `fold`, not `any`, which would short-circuit and
@@ -277,7 +315,8 @@ fn aim_link_beams(
         if !len.is_finite() || len <= 0.0 {
             continue;
         }
-        let want = beam_transform(dir_local, len, inst.width);
+        let width = beam_width(inst.width, inst.width_cam_frac, camera_dists);
+        let want = beam_transform(dir_local, len.min(width * BEAM_LEN_PER_WIDTH), width);
         // Compare-gated: an unconditional write marks the `Transform` `Changed`
         // and re-propagates the beam every frame even when both endpoints are
         // parked. When they move, the recomputed transform differs and writes.
@@ -343,13 +382,6 @@ fn reconcile_link_beams(
     q_cam: Query<&Camera, (With<Camera3d>, With<SceneCamera>)>,
     viewport: Option<Res<SceneViewport>>,
 ) {
-    if !settings.show {
-        for (beam, _, _) in &q_beams {
-            commands.entity(beam).try_despawn();
-        }
-        return;
-    }
-
     // GID → entity, so a peer (named by identity in `LinkState`) resolves to something
     // `world_pose` can place.
     let ent_of: HashMap<u64, Entity> = q_ids.iter().map(|(e, g)| (g.get(), e)).collect();
@@ -406,6 +438,10 @@ fn reconcile_link_beams(
                 invalid_sources.insert(origin);
                 continue;
             };
+            let Some(width_cam_frac) = authored_fraction_param(Some(params), "widthCamFrac") else {
+                invalid_sources.insert(origin);
+                continue;
+            };
             let Some(near_m) = authored_nonnegative_param(Some(params), "nearM") else {
                 invalid_sources.insert(origin);
                 continue;
@@ -432,14 +468,20 @@ fn reconcile_link_beams(
                 invalid_sources.insert(origin);
                 continue;
             };
+            let Some(show_by_default) = authored_binary_param(Some(params), "showByDefault") else {
+                invalid_sources.insert(origin);
+                continue;
+            };
             nb.up = Some((mesh.clone(), mat.clone()));
             nb.width = width;
+            nb.width_cam_frac = width_cam_frac;
             nb.near_m = near_m;
             nb.stub = stub;
             nb.stub_cam_frac = stub_cam_frac;
             nb.mode = mode;
             nb.show_down = show_down;
             nb.earth_only = earth_only;
+            nb.show_by_default = show_by_default;
         }
     }
 
@@ -506,7 +548,7 @@ fn reconcile_link_beams(
         };
 
         let mut wanted: Vec<(u64, bool)> = Vec::new();
-        if nb.mode < 1.5 {
+        if nb.mode < 1.5 && settings.lines.draws(nb.show_by_default) {
             if nb.mode >= 0.5 {
                 if let Some(p) = state
                     .peers
@@ -568,7 +610,8 @@ fn reconcile_link_beams(
             if !len.is_finite() || len <= 0.0 {
                 continue;
             }
-            let tf = beam_transform(dir_local, len, nb.width);
+            let width = beam_width(nb.width, nb.width_cam_frac, camera_dists);
+            let tf = beam_transform(dir_local, len.min(width * BEAM_LEN_PER_WIDTH), width);
             let (mesh, mat) = if is_up { up } else { nb.down.as_ref().unwrap() };
 
             match existing.get(&peer_gid) {
@@ -586,6 +629,7 @@ fn reconcile_link_beams(
                             stub: nb.stub,
                             stub_cam_frac: nb.stub_cam_frac,
                             width: nb.width,
+                            width_cam_frac: nb.width_cam_frac,
                         },
                     ));
                     if was_up != is_up {
@@ -601,6 +645,7 @@ fn reconcile_link_beams(
                                 stub: nb.stub,
                                 stub_cam_frac: nb.stub_cam_frac,
                                 width: nb.width,
+                                width_cam_frac: nb.width_cam_frac,
                             },
                         ));
                     }
@@ -620,8 +665,11 @@ fn reconcile_link_beams(
                         // A beam is emitted light, not matter — it must not cast a
                         // shadow. The authored `primvars:doNotCastShadows` sits on the
                         // template prim, but cloning copies only mesh+material, so stamp
-                        // the marker explicitly on each instance.
+                        // the marker explicitly on each instance. Nor does it receive
+                        // one: a beam kilometres long would widen the fitted shadow
+                        // range of the small object it starts at.
                         bevy::light::NotShadowCaster,
+                        bevy::light::NotShadowReceiver,
                         big_space::grid::propagation::LowPrecisionRoot,
                         LinkBeamInstance {
                             peer: peer_gid,
@@ -631,6 +679,7 @@ fn reconcile_link_beams(
                             stub: nb.stub,
                             stub_cam_frac: nb.stub_cam_frac,
                             width: nb.width,
+                            width_cam_frac: nb.width_cam_frac,
                         },
                         lunco_core::NoSelectionBounds,
                         // A beam is owned and churned by THIS reconciler — spawned when a
@@ -661,8 +710,8 @@ fn reconcile_link_beams(
 #[cfg(test)]
 mod tests {
     use super::{
-        authored_binary_param, authored_fraction_param, authored_positive_param, beam_len,
-        beam_transform,
+        BEAM_LEN_PER_WIDTH, authored_binary_param, authored_fraction_param,
+        authored_positive_param, beam_len, beam_transform, beam_width,
     };
     use bevy::prelude::Vec3;
     use lunco_core::ScriptParams;
@@ -675,6 +724,26 @@ mod tests {
                 .map(|(key, value)| (key.to_string(), value))
                 .collect::<HashMap<_, _>>(),
         )
+    }
+
+    #[test]
+    fn a_beam_keeps_its_metres_up_close_and_its_screen_size_from_afar() {
+        assert_eq!(beam_width(0.04, 0.001, None), 0.04);
+        assert_eq!(beam_width(0.04, 0.001, Some((2.0, 9.0e5))), 0.04);
+        assert_eq!(beam_width(0.04, 0.001, Some((2.0e7, 2.1e7))), 2.0e4);
+        assert_eq!(beam_width(0.04, 0.0, Some((2.0e7, 2.1e7))), 0.04);
+    }
+
+    /// The near end of the longest beam keeps its thickness in f32.
+    #[test]
+    fn the_longest_beam_still_has_a_width_at_its_near_end() {
+        let width = 0.006_f32;
+        let dir = Vec3::new(0.3, -0.5, 0.8).normalize();
+        let tf = beam_transform(dir, width * BEAM_LEN_PER_WIDTH, width);
+        for side in [Vec3::X, Vec3::Z] {
+            let rim = tf.transform_point(side - Vec3::Y * 0.5);
+            assert!((rim.length() / width - 1.0).abs() < 0.2, "{rim}");
+        }
     }
 
     #[test]

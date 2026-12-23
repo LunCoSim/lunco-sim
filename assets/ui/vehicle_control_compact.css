@@ -85,7 +85,7 @@
 #compact-height-label,
 #compact-coordinate-frame {
   color: var(--muted-color);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.5px;
 }

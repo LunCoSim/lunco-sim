@@ -2,25 +2,32 @@
 // Assertions use production cache/upload and fixed-physics clock facts.
 const TEST_KIND = "editor";
 const SUN = "/World/Sun";
+// The cache and its uploads live in the window World. Waits are counted in
+// answered status reads, one per window frame: simulated time runs far ahead.
+const SETTLE_FRAMES = 15;
+const HOLD_FRAMES = 30;
+const MAX_FRAMES = 1800;
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [find_path(SUN)], entity_writes: [],
        query_reads: ["TerrainLodStatus"], required_inputs: [] }
 }
 fn on_start(me, ctx) {
-    this.phase = 0; this.elapsed = 0.0; this.done = false; this.failures = [];
+    this.phase = 0; this.frames = 0; this.done = false; this.failures = [];
     this.before = clock_snapshot();
     cmd("SetEnvironmentLight", #{sun_pitch: -0.25, sun_yaw: 0.5});
 }
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.elapsed > 30.0 {
+    let status = this.window_query("terrain", "TerrainLodStatus", #{});
+    if status == () { return; }
+    this.frames += 1;
+    if this.frames > MAX_FRAMES {
         this.done = true;
-        report_verdict(["Sunrise cache phase timed out: " + this.phase], "SUNRISE SHADOW CACHE", "SUNRISE_SHADOW_CACHE");
+        report_verdict([t_true(false, "Sunrise cache phase timed out: " + this.phase + " " + status)],
+            "SUNRISE SHADOW CACHE", "SUNRISE_SHADOW_CACHE");
         return;
     }
-    let status = query("TerrainLodStatus", #{});
-    if status == () || status.shadow_caches == () || status.shadow_caches.len() != 1 { return; }
+    if status.shadow_caches == () || status.shadow_caches.len() != 1 { return; }
     let cache = status.shadow_caches[0];
     let batches = if cache.uploads == () { 0 } else { cache.uploads.batches.to_int() };
     let now = clock_snapshot();
@@ -32,19 +39,19 @@ fn on_tick(me, ctx) {
         // installed; hold the baseline until the current cache has settled.
         if !current { this.settled_at = (); return; }
         if this.settled_at == () || batches != this.settled_batches {
-            this.settled_at = now.world_sim_s;
+            this.settled_at = this.frames;
             this.settled_batches = batches;
             return;
         }
-        if now.world_sim_s - this.settled_at < 0.25 { return; }
+        if this.frames - this.settled_at < SETTLE_FRAMES { return; }
         this.before = now;
         this.image = cache.image;
         this.batches = batches;
-        this.started = now.world_sim_s;
+        this.started = this.frames;
         cmd("SetEnvironmentLight", #{sun_pitch: 0.1});
         this.phase = 1;
     } else if this.phase == 1 {
-        if now.world_sim_s - this.started < 0.5 { return; }
+        if this.frames - this.started < HOLD_FRAMES { return; }
         this.failures.push(t_true(direction.y < 0.0 && cache.bound == 1.0 && cache.image == this.image,
             "night detached the committed cache binding"));
         this.failures.push(t_true(batches == this.batches,
@@ -67,12 +74,12 @@ fn on_tick(me, ctx) {
             "a second Sun direction changed the resident GPU texture"));
         this.failures.push(t_true(cache.uploads.bytes.to_int() > 0,
             "cache updates never reached the production upload boundary"));
-        this.started = now.world_sim_s;
+        this.started = this.frames;
         this.batches = batches;
         cmd("SetEnvironmentLight", #{sun_pitch: 0.00001});
         this.phase = 4;
     } else if this.phase == 4 {
-        if now.world_sim_s - this.started < 0.5 { return; }
+        if this.frames - this.started < HOLD_FRAMES { return; }
         this.failures.push(t_true(direction.y < 0.0 && cache.bound == 1.0 && cache.image == this.image,
             "reverse horizon crossing detached the cache"));
         cmd("SetEnvironmentLight", #{sun_pitch: -0.00001});

@@ -19,7 +19,7 @@ fn simulation_dependencies(me, ctx) {
 }
 
 fn required(result) {
-    if result == () || result.ok != true { throw "Crater Cup: " + result.to_string(); }
+    if cmd_refused(result) { throw "Crater Cup: " + result.to_string(); }
 }
 
 fn button(id, label) { #{id: "cup." + id, label: label, enabled: true} }
@@ -290,7 +290,6 @@ fn on_start(me, ctx) {
     this.goal = find_path("/World/Court/Goal/Trigger");
     this.start = find_path("/World/Court/TimingBeam");
     this.finish = find_path("/World/Court/Finish/Trigger");
-    hud_perspectives([]);
     if !is_unattended() {
         select_camera("overview",false);
         show_instruments(this);

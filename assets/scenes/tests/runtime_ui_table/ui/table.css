@@ -3,7 +3,9 @@
 .plot-table { flex-grow: 1; min-height: 0px; flex-direction: column; background-color: var(--panel-inner); }
 .table-header { padding: var(--space-item); column-gap: var(--space-panel); background-color: var(--panel-background); }
 .table-heading { font-size: var(--font-label); color: var(--muted-color); }
-.table-row { padding: var(--space-item); column-gap: var(--space-panel); }
+.table-row { background-color: var(--panel-inner); padding: var(--space-item); column-gap: var(--space-panel); }
 .table-row-odd { background-color: var(--button-background); }
+.table-row-selected { background-color: var(--accent-color); }
+.table-row-selected .table-cell { color: var(--panel-background); }
 .table-cell { font-size: var(--font-body); color: var(--text-color); }
 .table-empty { padding: var(--space-panel); font-size: var(--font-body); color: var(--muted-color); }

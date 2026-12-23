@@ -21,9 +21,14 @@ lunco-usd-bevy-runtime-core = { path = "../lunco-usd-bevy-runtime-core" }
 lunco-render = { path = "../lunco-render" }
 lunco-usd-bevy-stage = { path = "../lunco-usd-bevy-stage" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
+lunco-camera-core = { path = "../lunco-camera-core" }
 bevy = { workspace = true, features = ["bevy_asset", "bevy_image", "bevy_shader"] }
 lunco-api-transport = { path = "../lunco-api-transport", default-features = false, optional = true }
 lunco-core = { path = "../lunco-core" }
+lunco-scene-selection = { path = "../lunco-scene-selection" }
+lunco-telemetry-core = { path = "../lunco-telemetry-core" }
+lunco-status-core = { path = "../lunco-status-core" }
+lunco-interaction-core = { path = "../lunco-interaction-core" }
 lunco-time = { path = "../lunco-time" }
 lunco-spatial = { path = "../lunco-spatial" }
 avian3d = { workspace = true }
@@ -36,15 +41,20 @@ lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-api-core = { path = "../lunco-api-core" }
 lunco-core-session = { path = "../lunco-core-session" }
 lunco-doc = { path = "../lunco-doc" }
-lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }
+lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-exposure-core = { path = "../lunco-exposure-core" }
 lunco-luncosim-core = { path = "../lunco-luncosim-core", default-features = false }
 lunco-luncosim-simulation = { path = "../lunco-luncosim-simulation", default-features = false }
+lunco-mobility = { path = "../lunco-mobility" }
 lunco-modelica-runtime = { path = "../lunco-modelica-runtime" }
 lunco-luncosim-services = { path = "../lunco-luncosim-services", default-features = false, features = ["session-input-archive-export"] }
 lunco-celestial-spatial = { path = "../lunco-celestial-spatial", default-features = false }
 lunco-physics = { workspace = true }
+lunco-port-core = { path = "../lunco-port-core" }
+lunco-cosim-core = { path = "../lunco-cosim-core" }
+lunco-usd-sim-core = { path = "../lunco-usd-sim-core" }
 lunco-settings = { path = "../lunco-settings" }
+lunco-input-core = { path = "../lunco-input-core" }
 lunco-telemetry = { path = "../lunco-telemetry" }
 lunco-scripting = { path = "../lunco-scripting", default-features = false, features = ["rhai"] }
 lunco-scripting-bridge-core = { path = "../lunco-scripting-bridge-core" }

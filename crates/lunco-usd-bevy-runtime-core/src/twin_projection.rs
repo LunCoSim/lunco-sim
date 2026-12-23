@@ -1397,16 +1397,17 @@ fn write_twin_overlay(
 }
 
 /// Which tracked documents this World's projection owner commits to their
-/// stages. A document is projected by the World that shows it: the simulation
-/// owns its mounted scene, and the World that hosts the editor previews owns
-/// the documents those previews lease. One World running both keeps the
-/// default.
+/// stages. Each World keeps the stages it holds current: the simulation its
+/// mounted scene, and the World that hosts the editor previews the documents
+/// those previews lease. A document this World leases is always projected. One
+/// World running both keeps the default.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DocumentProjectionScope {
     /// The mounted scene's document and every preview-leased document.
     #[default]
     ScenesAndPreviews,
-    /// Only the mounted scene's document: previews live in another World.
+    /// The mounted scene's document, plus the documents leased for another
+    /// World's previews.
     Scenes,
     /// Only preview-leased documents: this World presents another World's
     /// scene, whose stage that World keeps current.
@@ -1416,10 +1417,6 @@ pub enum DocumentProjectionScope {
 impl DocumentProjectionScope {
     fn admits_scene(self) -> bool {
         !matches!(self, Self::Previews)
-    }
-
-    fn admits_previews(self) -> bool {
-        !matches!(self, Self::Scenes)
     }
 }
 
@@ -1485,10 +1482,11 @@ pub(crate) fn sync_twin_overlays(world: &mut World) {
         if preparing_docs.contains(&doc) {
             continue;
         }
-        let preview_owned = scope.admits_previews()
-            && world
-                .resource::<DocBackedTwinScenes>()
-                .has_preview_lease(doc);
+        // A previewed component's edits also patch the scenes that compose it,
+        // so the World that owns the scene keeps its copy of that layer current.
+        let preview_owned = world
+            .resource::<DocBackedTwinScenes>()
+            .has_preview_lease(doc);
         let active_twin_document = scope.admits_scene() && active_doc == Some(doc);
         if !active_twin_document && !preview_owned {
             continue;
@@ -1580,14 +1578,16 @@ pub(crate) fn sync_twin_overlays(world: &mut World) {
                     continue;
                 }
             };
-        let scene_id = world
-            .resource::<AssetServer>()
-            .load::<UsdStageAsset>(source_path)
-            .id();
         // A preview of the presented scene's own document shows the stage the
         // World that owns the scene keeps current; this World does not edit it
         // a second time.
-        if !active_twin_document && mounted == Some(scene_id) && !scope.admits_scene() {
+        let presented = mounted.is_some()
+            && mounted
+                == world
+                    .resource::<AssetServer>()
+                    .get_handle::<UsdStageAsset>(source_path.clone())
+                    .map(|handle| handle.id());
+        if !active_twin_document && presented && !scope.admits_scene() {
             continue;
         }
 
@@ -1628,6 +1628,12 @@ pub(crate) fn sync_twin_overlays(world: &mut World) {
             // below; replaying a view op into the persistent Twin overlay would
             // incorrectly make presentation durable.
         }
+        // The loader captures the document input when it starts, so the stage is
+        // requested only after the input above has an owner.
+        let scene_id = world
+            .resource::<AssetServer>()
+            .load::<UsdStageAsset>(source_path)
+            .id();
 
         // A pending transient presentation edit may be the first post-mount
         // change. Open the canonical stage only when there is an actual delta
@@ -4611,7 +4617,10 @@ fn ensure_reference_layers_for_projection(
                     world.get_non_send_mut::<lunco_usd_bevy_stage::canonical::CanonicalStages>()
                     && let Some(stage) = stages.get_mut(scene_id)
                 {
-                    stage.record_missing_dependency(missing);
+                    stage.record_missing_dependency(missing.clone());
+                }
+                if let Some(mut log) = world.get_resource_mut::<crate::StageEditLog>() {
+                    log.record_missing(scene_id, missing);
                 }
                 continue;
             }
@@ -4641,6 +4650,9 @@ fn ensure_reference_layers_for_projection(
     }
     if extra.is_empty() {
         return true;
+    }
+    if let Some(mut log) = world.get_resource_mut::<crate::StageEditLog>() {
+        log.record_layers(scene_id, &extra);
     }
     let Some(mut stages) =
         world.get_non_send_mut::<lunco_usd_bevy_stage::canonical::CanonicalStages>()

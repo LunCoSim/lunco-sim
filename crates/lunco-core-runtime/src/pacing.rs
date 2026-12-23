@@ -554,6 +554,8 @@ pub enum SimulationProgressOwner {
     PhysicsIntegration,
     /// A scene interaction owns an uncommitted physical edit.
     SceneInteraction,
+    /// The window has not drawn the new scene's first complete frame.
+    ScenePresentation,
 }
 
 /// Stable owner and operation identity for one simulation-progress hold.
@@ -592,6 +594,15 @@ impl SimulationProgressKey {
     pub const fn scene_transition(id: lunco_core::SceneTransitionId) -> Self {
         Self {
             owner: SimulationProgressOwner::SceneLifecycle,
+            operation_id: id.get(),
+        }
+    }
+
+    /// Key the wait for the window's first complete frame to the transaction
+    /// that loaded the scene.
+    pub const fn scene_presentation(id: lunco_core::SceneTransitionId) -> Self {
+        Self {
+            owner: SimulationProgressOwner::ScenePresentation,
             operation_id: id.get(),
         }
     }
@@ -738,6 +749,22 @@ impl SimulationProgress {
     /// Whether an admitted operation currently prevents authoritative ticks.
     pub fn is_held(&self) -> bool {
         !self.blockers.is_empty()
+    }
+
+    /// Whether the simulation itself is still preparing: any hold but the one
+    /// for the window's first frame. The window draws that frame only once this
+    /// is false, so what it waits for must not include its own wait.
+    pub fn is_preparing(&self) -> bool {
+        self.blockers
+            .keys()
+            .any(|key| key.owner != SimulationProgressOwner::ScenePresentation)
+    }
+
+    /// Release the first-frame hold of every scene up to `generation`.
+    pub fn release_scene_presentation(&mut self, generation: u64) {
+        self.blockers.retain(|key, _| {
+            key.owner != SimulationProgressOwner::ScenePresentation || key.operation_id > generation
+        });
     }
 
     /// Ordered explanations for UI, status, and diagnostics.

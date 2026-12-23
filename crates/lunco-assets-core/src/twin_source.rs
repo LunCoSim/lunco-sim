@@ -1299,9 +1299,12 @@ impl TwinRoots {
 
     /// Stop every Twin watcher when Bevy drops the `twin://` source watcher.
     #[cfg(all(feature = "file_watcher", not(target_arch = "wasm32")))]
-    pub(crate) fn uninstall_watch(&self) {
+    pub(crate) fn uninstall_watch(
+        &self,
+        sender: &async_channel::Sender<bevy::asset::io::AssetSourceEvent>,
+    ) {
         if let Ok(mut registry) = self.registry.write() {
-            registry.watch.uninstall();
+            registry.watch.uninstall(sender);
         }
     }
 
@@ -1475,9 +1478,10 @@ pub fn twin_asset_source(roots: &TwinRoots) -> AssetSourceBuilder {
     #[cfg(all(feature = "file_watcher", not(target_arch = "wasm32")))]
     let builder = {
         let roots = roots.clone();
-        builder.with_watcher(move |sender| match roots.install_watch(sender) {
+        builder.with_watcher(move |sender| match roots.install_watch(sender.clone()) {
             Ok(()) => Some(Box::new(crate::twin_watch::TwinSourceWatcher {
                 roots: roots.clone(),
+                sender,
             }) as Box<dyn bevy::asset::io::AssetWatcher>),
             Err(error) => {
                 warn!("Twin roots are not watched; edits need a reload: {error}");

@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**374 commands** across **64** crates. All documented.
+**392 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -34,7 +34,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Modelica modeling & simulation**
 
 - [`lunco-modelica-core`](#lunco-modelica-core) (1 command)
-- [`lunco-modelica-ui`](#lunco-modelica-ui) (20 commands)
+- [`lunco-modelica-ui`](#lunco-modelica-ui) (25 commands)
 
 **Co-simulation**
 
@@ -43,7 +43,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Vessels, mobility & control**
 
 - [`lunco-controller`](#lunco-controller) (5 commands)
-- [`lunco-hardware`](#lunco-hardware) (5 commands)
+- [`lunco-hardware`](#lunco-hardware) (7 commands)
 
 **Embodiment & possession**
 
@@ -51,8 +51,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Workbench UI & panels**
 
-- [`lunco-ui`](#lunco-ui) (1 command)
-- [`lunco-workbench`](#lunco-workbench) (6 commands)
+- [`lunco-ui`](#lunco-ui) (16 commands)
+- [`lunco-workbench`](#lunco-workbench) (14 commands)
 
 **Scripting & scenarios**
 
@@ -98,13 +98,13 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-celestial-spatial`](#lunco-celestial-spatial) (4 commands)
 - [`lunco-control-core`](#lunco-control-core) (2 commands)
 - [`lunco-core-runtime`](#lunco-core-runtime) (1 command)
-- [`lunco-core-session`](#lunco-core-session) (6 commands)
+- [`lunco-core-session`](#lunco-core-session) (7 commands)
 - [`lunco-cosim-core`](#lunco-cosim-core) (4 commands)
 - [`lunco-fmi`](#lunco-fmi) (2 commands)
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
 - [`lunco-luncosim-runtime`](#lunco-luncosim-runtime) (3 commands)
 - [`lunco-luncosim-services`](#lunco-luncosim-services) (2 commands)
-- [`lunco-luncosim-ui`](#lunco-luncosim-ui) (8 commands)
+- [`lunco-luncosim-ui`](#lunco-luncosim-ui) (9 commands)
 - [`lunco-modelica-api`](#lunco-modelica-api) (11 commands)
 - [`lunco-modelica-runtime`](#lunco-modelica-runtime) (1 command)
 - [`lunco-modelica-source-roots`](#lunco-modelica-source-roots) (1 command)
@@ -132,7 +132,6 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-workbench-guided-ui`](#lunco-workbench-guided-ui) (14 commands)
 - [`lunco-workbench-help-ui`](#lunco-workbench-help-ui) (1 command)
 - [`lunco-workbench-perf-ui`](#lunco-workbench-perf-ui) (1 command)
-- [`lunco-workbench-runtime-ui`](#lunco-workbench-runtime-ui) (14 commands)
 - [`lunco-workbench-window`](#lunco-workbench-window) (4 commands)
 - [`lunco-workspace`](#lunco-workspace) (15 commands)
 
@@ -480,7 +479,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `SetSceneViewObject`
 
- Set or clear a keyed presentation child of a mounted USD owner.
+ Set or clear a keyed presentation child of a mounted USD owner. The result stays pending until the window has built the prims it names.
 
 - *defined in:* `crates/lunco-luncosim-edit-ui/src/script_tools/view_objects.rs`
 
@@ -769,6 +768,20 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `doc_id` | `DocumentId` |  Document to arrange; unassigned (`0` over the API) = active. |
 
+#### `ClearConsole`
+
+ Remove all messages from the console.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/console.rs`
+- *fields:* none — call with `ClearConsole` (no params)
+
+#### `ClearModelicaDiagnostics`
+
+ Remove all entries from the Diagnostics panel.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/diagnostics.rs`
+- *fields:* none — call with `ClearModelicaDiagnostics` (no params)
+
 #### `CompileFromView`
 
  A view's Compile or Run gesture. The window resolves which class the view
@@ -805,6 +818,20 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `qualified` | `Option < String >` |  Class to pick. `None` = the dialog's pre-selected candidate. |
 | `cancel` | `bool` |  Dismiss the picker without running (same as the Cancel button). |
+
+#### `CopyConsole`
+
+ Copy all console messages to the clipboard as text.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/console.rs`
+- *fields:* none — call with `CopyConsole` (no params)
+
+#### `CopyModelicaDiagnostics`
+
+ Copy all Diagnostics entries to the clipboard as text.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/diagnostics.rs`
+- *fields:* none — call with `CopyModelicaDiagnostics` (no params)
 
 #### `DuplicateModelFromReadOnly`
 
@@ -876,6 +903,17 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `path` | `String` |  Path to read, resolved the same way document sources are. |
+
+#### `GoToModelicaDiagnostic`
+
+ Move the code editor's caret to the place a Diagnostics entry names. An
+ entry without a place leaves the caret where it is.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/diagnostics.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `entry` | `u64` | Number of the entry, the part of its row key before the dot. |
 
 #### `InspectActiveDoc`
 
@@ -1154,6 +1192,16 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `prefix` | `String` |   |
 
+#### `UnwatchSerialLines`
+
+ End the line watch started for `prefix`; its threads close their ports.
+
+- *defined in:* `crates/lunco-hardware/src/external.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `prefix` | `String` |   |
+
 #### `WatchJson`
 
  Fetch a JSON document now and then every `every_s` seconds. The URL must
@@ -1185,6 +1233,28 @@ actually call, with the fields the deserializer actually accepts. See the
 | `count` | `u16` |   |
 | `period_ms` | `u64` |  Time between reads, 20 to 60000 ms. |
 
+#### `WatchSerialLines`
+
+ Read the text lines that devices print on every serial port whose name
+ starts with `prefix`, and send them as `serial.lines` events. Nothing is
+ written to the port.
+
+ An event holds `prefix`, `time_s` and `ports`. Each port has its name
+ `port`, an `error`, the `connection` its lines come from (a new number each
+ time the port is opened), the `count` of lines received on that connection,
+ and the `lines` received since the last event. Each line has its `number` in
+ that count, the UTC `time_s` it was received, its `text`, and an `error` if
+ its text could not be read. Without new lines an event is sent twice a
+ second.
+
+- *defined in:* `crates/lunco-hardware/src/external.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `prefix` | `String` |  Start of the port names to read, as in [`WatchModbus`]. |
+| `baud` | `u32` |   |
+| `parity` | `String` |  `none`, `even` or `odd`; omitted means `none` (8N1). |
+
 ## Embodiment & possession
 
 ### `lunco-avatar` <a id="lunco-avatar"></a>
@@ -1205,6 +1275,17 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ### `lunco-ui` <a id="lunco-ui"></a>
 
+#### `ClearRuntimeUiValues`
+
+ Remove screen values from a namespace; empty `names` removes all of them.
+
+- *defined in:* `crates/lunco-ui/src/values.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `namespace` | `String` |   |
+| `names` | `Vec < String >` |   |
+
 #### `CloseModal`
 
  Dismiss the currently displayed modal without closing the application.
@@ -1216,7 +1297,190 @@ actually call, with the fields the deserializer actually accepts. See the
 - *defined in:* `crates/lunco-ui/src/modal/mod.rs`
 - *fields:* none — call with `CloseModal` (no params)
 
+#### `InspectRuntimeHuds`
+
+ Inspect user permission, current eligibility and actual retained HUD visibility.
+
+- *defined in:* `crates/lunco-ui/src/huds.rs`
+- *fields:* none — call with `InspectRuntimeHuds` (no params)
+
+#### `InspectRuntimeUiCharts`
+
+ List the charts of mounted surfaces with what each one shows. `surface`
+ limits the list to one surface id; empty lists every chart.
+
+- *defined in:* `crates/lunco-ui/src/chart.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+
+#### `InspectRuntimeUiDiagrams`
+
+ List the diagrams of mounted surfaces with what each one shows: node and
+ wire positions in window pixels, the zoom, the selection and the text sizes.
+ `surface` limits the list to one surface id; empty lists every diagram.
+
+- *defined in:* `crates/lunco-ui/src/diagram.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+
+#### `InspectRuntimeUiForm`
+
+ Read Twin-scoped form values for runtime integration tests and diagnostics.
+
+- *defined in:* `crates/lunco-ui/src/forms.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `form_id` | `String` |   |
+
+#### `InspectRuntimeUiNodes`
+
+ List runtime UI nodes and layout faults. `surface` limits the list to one
+ surface id; empty lists every mounted surface.
+
+- *defined in:* `crates/lunco-ui/src/ui_probe.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+
+#### `InspectRuntimeUiTables`
+
+ List the tables of mounted surfaces with what each one shows. `surface`
+ limits the list to one surface id; empty lists every table.
+
+- *defined in:* `crates/lunco-ui/src/table.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+
+#### `InspectRuntimeUiValues`
+
+ Read the active Twin's screen values on a namespace, typed.
+
+- *defined in:* `crates/lunco-ui/src/values.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `namespace` | `String` |   |
+
+#### `PressRuntimeUiNode`
+
+ Press a button, select, checkbox, slider, menu or colour by element `id` or exact
+ `label`, with the real pointer at its centre. `surface` narrows the search to
+ one surface id.
+
+- *defined in:* `crates/lunco-ui/src/ui_probe.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+| `id` | `String` |   |
+| `label` | `String` |   |
+
+#### `SetRuntimeHudVisibility`
+
+ Set whether a dismissible HUD in the current scene may be displayed.
+
+- *defined in:* `crates/lunco-ui/src/huds.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | `String` |  Surface id from InspectRuntimeHuds. |
+| `visible` | `Option < bool >` |  True or false overrides the authored visibility setting; omission resets to automatic. |
+
+#### `SetRuntimeUiChartSignals`
+
+ Replace the series that were added to a chart with `accepts_signals`. Each
+ row has a `prim`, a `signal` and optionally a `label`.
+
+- *defined in:* `crates/lunco-ui/src/chart_control.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+| `chart` | `String` |   |
+| `signals` | `Vec < BTreeMap < String, String > >` |   |
+
+#### `SetRuntimeUiDataSource`
+
+ Publish keyed rows from the active Twin's presentation policy. A declared
+ data source can feed a native dropdown without creating a hidden HUI list;
+ collection sources use the same rows for their authored HUI host. The rows
+ replace the published ones, or with `merge` join them: a row whose key is
+ already published takes that row's place and the others follow the last row.
+
+- *defined in:* `crates/lunco-ui/src/forms.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `namespace` | `String` |   |
+| `source` | `String` |   |
+| `items` | `Vec < BTreeMap < String, String > >` |   |
+| `merge` | `bool` |   |
+
+#### `SetRuntimeUiFormStatus`
+
+ Set the inline status text for a Twin-authored HTML form.
+
+- *defined in:* `crates/lunco-ui/src/forms.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `form_id` | `String` |   |
+| `status` | `String` |   |
+
+#### `SetRuntimeUiFormValues`
+
+ Set or patch a Twin-authored HTML form's current values. Values are strings
+ at the form boundary; Twin policy owns domain parsing and validation.
+
+- *defined in:* `crates/lunco-ui/src/forms.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `form_id` | `String` |   |
+| `values` | `BTreeMap < String, String >` |   |
+
+#### `SetRuntimeUiValues`
+
+ Set typed screen values on one runtime surface namespace of the active
+ Twin. Values are patched: names not given keep their value.
+
+- *defined in:* `crates/lunco-ui/src/values.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `namespace` | `String` |   |
+| `values` | `BTreeMap < String, RuntimeUiValue >` |   |
+
+#### `TypeRuntimeUiNode`
+
+ Click a text input by element `id` or exact `label` and type `text` into
+ it, one native key press per character. The text is appended.
+
+- *defined in:* `crates/lunco-ui/src/ui_probe.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+| `id` | `String` |   |
+| `label` | `String` |   |
+| `text` | `String` |   |
+
 ### `lunco-workbench` <a id="lunco-workbench"></a>
+
+#### `AddKeybindingParameter`
+
+ Add an empty parameter to the command shortcut being edited.
+
+- *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
+- *fields:* none — call with `AddKeybindingParameter` (no params)
 
 #### `ConfigureDiagramPresentation`
 
@@ -1232,6 +1496,30 @@ actually call, with the fields the deserializer actually accepts. See the
 | `use_authored_colors` | `Option < bool >` |   |
 | `show_hover_values` | `Option < bool >` |   |
 
+#### `EditKeybinding`
+
+ Open a binding in the editor of the Keybindings panel.
+
+- *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `target` | `String` |  `intent:<name>` or `command:<name>`. |
+| `keys` | `String` |  Keys to start with instead of the current ones. Empty keeps the current. |
+
+#### `EditTwinSetting`
+
+ Change one setting of the active Twin from the text of a form field. The
+ text is read as the type the setting has; an unusable one is refused and
+ changes nothing.
+
+- *defined in:* `crates/lunco-workbench/src/twin_settings.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `key` | `String` |  The key in `[settings]` of `twin.toml`. |
+| `value` | `String` |  The new value as text: `true`, `12`, `0.5` or any text. |
+
 #### `PostRecentEvent`
 
  Add an entry to Recent Events under the `script` source, without an
@@ -1243,6 +1531,36 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `text` | `String` |  The message text. |
 | `level` | `String` |  `info`, `warn` or `error`; empty means `info`. |
+
+#### `RemoveKeybindingParameter`
+
+ Remove a parameter of the command shortcut being edited.
+
+- *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `parameter` | `String` |  The parameter's row key. |
+
+#### `RestoreDefaultKeybinding`
+
+ Give a global binding its shipped keys back.
+
+- *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `target` | `String` |  `intent:<name>` or `command:<name>`. |
+
+#### `SaveKeybinding`
+
+ Save what the editor of the Keybindings panel holds.
+
+- *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `editor` | `String` |  `intent` for the movement or action being edited, `command` for the command shortcut. |
 
 #### `SetCommandKeyBinding`
 
@@ -1283,6 +1601,17 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `scale` | `f32` |   |
 
+#### `SetKeybindingParameterType`
+
+ Change the type of a parameter being edited, which resets its value.
+
+- *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `parameter` | `String` |  The parameter's row key. |
+| `kind` | `String` |  `text`, `flag`, `integer`, `unsigned` or `number`. |
+
 #### `SetTheme`
 
  Select a theme by one of the names the theme policy offers.
@@ -1295,6 +1624,16 @@ actually call, with the fields the deserializer actually accepts. See the
 | `persist` | `Option < bool >` |  `false` = apply for this session only, leave `settings.json` alone.  Default `true`. |
 
 ## Scripting & scenarios
+
+#### `UnbindKeybinding`
+
+ Remove the keys of a global binding.
+
+- *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `target` | `String` |  `intent:<name>` or `command:<name>`. |
 
 ### `lunco-scripting` <a id="lunco-scripting"></a>
 
@@ -2289,6 +2628,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `key_rotate_deg_s` | `Option < f64 >` |  Keyboard rotation speed, degrees per second. |
 | `zoom_step` | `Option < f64 >` |  Fraction of the distance one wheel line zooms, in (0, 1). |
 | `zoom_to_cursor` | `Option < bool >` |  Whether wheel zoom moves toward the point under the cursor. |
+| `ground_clearance_m` | `Option < f64 >` |  Least height of the camera above the terrain under it, metres. |
 
 
 
@@ -2604,6 +2944,16 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `target` | `Entity` |  Endpoint whose global identity is released. |
 
+#### `SetUserProfile`
+
+ Change the local user's saved profile. The session name follows it.
+
+- *defined in:* `crates/lunco-core-session/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `username` | `String` |  Display name other participants see. |
+
 #### `StartSessionInputCapture`
 
  Begin a bounded in-memory capture of admitted simulation inputs.
@@ -2839,6 +3189,13 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-luncosim-ui/src/ui/scripted_menus.rs`
 - *fields:* none — call with `InspectScriptedMenus` (no params)
+
+#### `ResetInterfaceTimings`
+
+ Start a new measurement for the query `InterfaceTimings`.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/interface_timings.rs`
+- *fields:* none — call with `ResetInterfaceTimings` (no params)
 
 #### `SaveScenario`
 #### `SetDebugConsoleStartup`
@@ -4761,6 +5118,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `visible` | `Option < bool >` |   |
 | `signals` | `Option < Vec < SignalGridEntry > >` |   |
 | `choices` | `Option < Vec < SignalGridEntry > >` |  Limit the Parameters picker to these channels, such as one selected  object's. An empty list restores the full catalog. |
+| `perspective` | `Option < String >` |  The one perspective that shows this HUD's window. A HUD with no choice  belongs to the View perspective. |
 | `columns` | `Option < u32 >` |  One or two columns, at most the selected parameter count. |
 | `width` | `Option < f32 >` |  Card dimensions in logical pixels, including its frame. |
 | `height` | `Option < f32 >` |   |
@@ -5258,166 +5616,6 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `enabled` | `bool` |  `true` enables the HUD; `false` hides it. |
 
-### `lunco-workbench-runtime-ui` <a id="lunco-workbench-runtime-ui"></a>
-
-#### `ClearRuntimeUiValues`
-
- Remove screen values from a namespace; empty `names` removes all of them.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/values.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `namespace` | `String` |   |
-| `names` | `Vec < String >` |   |
-
-#### `InspectRuntimeHuds`
-
- Inspect user permission, current eligibility and actual retained HUD visibility.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/lib.rs`
-- *fields:* none — call with `InspectRuntimeHuds` (no params)
-
-#### `InspectRuntimeUiCharts`
-
- List the charts of mounted surfaces with what each one shows. `surface`
- limits the list to one surface id; empty lists every chart.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/chart.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `surface` | `String` |   |
-
-#### `InspectRuntimeUiForm`
-
- Read Twin-scoped form values for runtime integration tests and diagnostics.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/lib.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `form_id` | `String` |   |
-
-#### `InspectRuntimeUiNodes`
-
- List runtime UI nodes and layout faults. `surface` limits the list to one
- surface id; empty lists every mounted surface.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/ui_probe.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `surface` | `String` |   |
-
-#### `InspectRuntimeUiTables`
-
- List the tables of mounted surfaces with what each one shows. `surface`
- limits the list to one surface id; empty lists every table.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/table.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `surface` | `String` |   |
-
-#### `InspectRuntimeUiValues`
-
- Read the active Twin's screen values on a namespace, typed.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/values.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `namespace` | `String` |   |
-
-#### `PressRuntimeUiNode`
-
- Press a button or select by element `id` or exact `label`, with the real
- pointer. `surface` narrows the search to one surface id.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/ui_probe.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `surface` | `String` |   |
-| `id` | `String` |   |
-| `label` | `String` |   |
-
-#### `SetRuntimeHudVisibility`
-
- Set whether a dismissible HUD in the current scene may be displayed.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/lib.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `id` | `String` |  Surface id from InspectRuntimeHuds. |
-| `visible` | `Option < bool >` |  True or false overrides the authored visibility setting; omission resets to automatic. |
-
-#### `SetRuntimeUiDataSource`
-
- Publish keyed rows from the active Twin's presentation policy. A declared
- data source can feed a native dropdown without creating a hidden HUI list;
- collection sources use the same rows for their authored HUI host.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/lib.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `namespace` | `String` |   |
-| `source` | `String` |   |
-| `items` | `Vec < BTreeMap < String, String > >` |   |
-
-#### `SetRuntimeUiFormStatus`
-
- Set the inline status text for a Twin-authored HTML form.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/lib.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `form_id` | `String` |   |
-| `status` | `String` |   |
-
-#### `SetRuntimeUiFormValues`
-
- Set or patch a Twin-authored HTML form's current values. Values are strings
- at the form boundary; Twin policy owns domain parsing and validation.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/lib.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `form_id` | `String` |   |
-| `values` | `BTreeMap < String, String >` |   |
-
-#### `SetRuntimeUiValues`
-
- Set typed screen values on one runtime surface namespace of the active
- Twin. Values are patched: names not given keep their value.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/values.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `namespace` | `String` |   |
-| `values` | `BTreeMap < String, RuntimeUiValue >` |   |
-
-#### `TypeRuntimeUiNode`
-
- Click a text input by element `id` or exact `label` and type `text` into
- it, one native key press per character. The text is appended.
-
-- *defined in:* `crates/lunco-workbench-runtime-ui/src/ui_probe.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `surface` | `String` |   |
-| `id` | `String` |   |
-| `label` | `String` |   |
-| `text` | `String` |   |
-
 ### `lunco-workbench-window` <a id="lunco-workbench-window"></a>
 
 #### `CloseWindow`
@@ -5650,7 +5848,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ---
 
-<!-- 374 commands from the runtime schema; scanned 1195 .rs files for docs (0 parse failure(s) skipped).
+<!-- 375 commands from the runtime schema; scanned 1195 .rs files for docs (0 parse failure(s) skipped).
      `#[Command]` in source but NOT in the runtime schema — test fixtures, hidden
      (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, DeferredProbe, HiddenCommand, InternalEvent, LocalProbe, PluginCommand, ReflectedEvent, RoutedProbe, RunPython, ScriptOpenCommand, ScriptOwnedCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestNestedCommand, TestNumericCommand, TickProbe, WindowOnlyProbe
 -->

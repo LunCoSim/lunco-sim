@@ -369,6 +369,7 @@ pub struct UsdCanvasState {
     scene: UsdCanvasSessionState,
     show_scene: bool,
     sessions: HashMap<UsdPreviewId, UsdCanvasSessionState>,
+    placements: Vec<drop_assets::PendingPlacement>,
 }
 
 impl Default for UsdCanvasState {
@@ -377,6 +378,7 @@ impl Default for UsdCanvasState {
             scene: Default::default(),
             show_scene: true,
             sessions: Default::default(),
+            placements: Default::default(),
         }
     }
 }

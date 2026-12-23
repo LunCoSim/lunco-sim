@@ -458,8 +458,8 @@ session and discarded when the document generation or preview lease changes;
 they do not create a second parser, document registry, or source writer.
 
 When an agent needs to answer “what is visible?” or edit the item a user has
-open, call the UI-owned `InspectUsdViewport` query (or
-`assembly_edit::viewport()`) and correlate its explicit preview/view handles
+open, read the window-owned `InspectUsdViewport` query
+with `this.window_query` and correlate its explicit preview/view handles
 with `CaptureScreenshot`. The query is presentation context, not a second
 document registry: use the returned `doc_id`, `edit_target`, and projection
 generation with document inspection and typed edit commands. Never infer

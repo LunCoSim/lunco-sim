@@ -129,6 +129,7 @@ impl Plugin for LuncoVizPlugin {
             DEFAULT_SIGNAL_HISTORY,
         ))
         .register_settings_section::<telemetry_browser::TelemetryDisplaySettings>()
+        .init_resource::<lunco_workbench_core::WorkbenchSnapshot>()
         .init_resource::<VisualizationRegistry>()
         .init_resource::<ui::signal_grid::SignalGrids>()
         .init_scene_resource::<ui::graph_hud::GraphHuds>()
@@ -142,6 +143,7 @@ impl Plugin for LuncoVizPlugin {
         .register_instance_panel(ui::signal_grid::SignalGridPanel)
         .register_panel(TelemetryBrowserPanel)
         .add_systems(lunco_core::SceneTeardown, ui::graph_hud::retire_graph_hud)
+        .add_observer(ui::graph_hud::add_graph_hud)
         .add_observer(ui::graph_hud::on_graph_hud_measured)
         .add_observer(ui::graph_hud::set_all_graph_hud_visibility)
         .add_observer(ui::graph_hud::set_graph_hud_menu_visibility)

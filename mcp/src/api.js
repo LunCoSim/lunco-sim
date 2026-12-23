@@ -10,12 +10,15 @@ const API_BASE_URL = `http://${process.env.LUNCO_API_HOST || 'localhost'}:${proc
 /**
  * Make a request to the LunCoSim API.
  * @param {Object} request - API request object
+ * @param {Pick<RequestInit, 'signal'|'redirect'>} [transport] - Optional fetch constraints
  * @returns {Promise<Object>} API response
  */
-export async function apiRequest(request) {
+export async function apiRequest(request, { signal, redirect } = {}) {
   const url = `${API_BASE_URL}/api/commands`;
   const options = {
     method: 'POST',
+    redirect,
+    signal,
     headers: {
       'Content-Type': 'application/json',
     },
@@ -35,14 +38,15 @@ export async function apiRequest(request) {
  * Execute a typed command by name with parameters.
  * @param {string} command - Command name (e.g. "DriveRover")
  * @param {Object} params - Command parameters
+ * @param {Pick<RequestInit, 'signal'|'redirect'>} [transport] - Optional fetch constraints
  * @returns {Promise<Object>} Execution result
  */
-export async function executeCommand(command, params = {}) {
+export async function executeCommand(command, params = {}, transport) {
   return apiRequest({
     type: 'ExecuteCommand',
     command,
     params,
-  });
+  }, transport);
 }
 
 /**

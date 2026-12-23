@@ -3,7 +3,7 @@ name = "lunco-viz-core"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Render-free visualization identifiers shared by visualization adapters"
+description = "Render-free visualization identifiers and chart axis math shared by visualization adapters"
 
 [dependencies]
 serde = { workspace = true }

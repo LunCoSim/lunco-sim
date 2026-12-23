@@ -95,6 +95,13 @@ pub trait ApiQueryProvider: Send + Sync + 'static {
     /// state at a tick boundary; window queries read presentation state.
     fn owner(&self) -> WorldOwner;
 
+    /// Whether each World holds its own copy of what this query reads, so a
+    /// script's synchronous read is answered by its own World. Transports and
+    /// requested reads still reach [`Self::owner`].
+    fn scripts_read_own_world(&self) -> bool {
+        false
+    }
+
     /// Machine-readable input and response contract for API schema discovery.
     /// Providers that have not declared one remain discoverable by name, with
     /// `parameters` and `response` unset.
@@ -848,11 +855,16 @@ impl ApiQueryProvider for ReadSessionInputArchiveExportProvider {
 /// narrow consumer while retaining one generic API contract.
 ///
 /// The registry is presentation state: a window World that registers this
-/// provider serves it with the surfaces it mirrors and those it publishes.
+/// provider serves it with the surfaces it mirrors and those it publishes. A
+/// simulation script's synchronous read sees the simulation's own registry.
 pub struct ReadExposuresProvider;
 impl ApiQueryProvider for ReadExposuresProvider {
     fn owner(&self) -> crate::WorldOwner {
         crate::WorldOwner::Window
+    }
+
+    fn scripts_read_own_world(&self) -> bool {
+        true
     }
 
     fn name(&self) -> &'static str {

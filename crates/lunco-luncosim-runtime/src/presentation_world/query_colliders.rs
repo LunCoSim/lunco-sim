@@ -16,7 +16,9 @@
 //! contacts address its body. The mirror names such a part with an opaque
 //! key of its own that only this boundary reads.
 
-use super::{FeedApply, FeedMessage, PresentationFeed, publish_presentation_feed};
+use super::{
+    FeedApply, FeedMessage, PresentationFeed, held_rows::HeldRows, publish_presentation_feed,
+};
 use avian3d::collider_tree::{
     ColliderTree, ColliderTreeProxy, ColliderTreeProxyFlags, ColliderTreeProxyKey,
     ColliderTreeType, ColliderTrees,
@@ -34,7 +36,8 @@ use lunco_usd_bevy_scene::UsdPrimPath;
 struct ColliderShapeRow {
     /// The body the collider is attached to, when the window builds no
     /// entity for the collider and the body is another entity: the window
-    /// parents it there.
+    /// parents it there. Avian links a new collider to its body after the
+    /// collider can already be queried, so this can appear later.
     parent: Option<GlobalEntityId>,
     /// The window builds the collider's entity itself (a prim, or a content
     /// entity) and binds its identity: the window waits for that entity.
@@ -66,6 +69,7 @@ enum ColliderKey {
 struct SentCollider {
     key: ColliderKey,
     tree: ColliderTreeType,
+    parent: Option<GlobalEntityId>,
 }
 
 /// Present the simulation's colliders to the window's spatial queries.
@@ -122,10 +126,15 @@ fn send_query_colliders(
         };
         let keyed =
             id.is_some() && (prim || matches!(provenance, Some(Provenance::Content { .. })));
+        let parent = body
+            .map(|body| body.body)
+            .filter(|body| *body != entity && !keyed)
+            .and_then(|body| ids.get(body).ok().copied());
         let reshaped = match previous {
             Some(previous) => {
                 previous.key != key
                     || previous.tree != tree
+                    || previous.parent != parent
                     || collider.is_changed()
                     || layers.is_changed()
             }
@@ -137,11 +146,7 @@ fn send_query_colliders(
             {
                 rows.push((previous.key, ColliderRow::Removed));
             }
-            let parent = body
-                .map(|body| body.body)
-                .filter(|body| *body != entity && !keyed)
-                .and_then(|body| ids.get(body).ok().copied());
-            sent.insert(entity, SentCollider { key, tree });
+            sent.insert(entity, SentCollider { key, tree, parent });
             rows.push((
                 key,
                 ColliderRow::Shape(ColliderShapeRow {
@@ -174,11 +179,12 @@ struct Replica {
     standalone: bool,
 }
 
-/// The window's collider replicas and the rows that wait for an entity.
+/// The simulation's colliders, each with its newest pose, and the window's
+/// replica of each one whose entity is bound.
 #[derive(Resource, Default)]
 struct QueryColliderReplicas {
+    shapes: HeldRows<ColliderKey, ColliderShapeRow>,
     presented: HashMap<ColliderKey, Replica>,
-    pending: HashMap<ColliderKey, ColliderShapeRow>,
 }
 
 /// An entity the window created for a collider it builds no entity for.
@@ -201,15 +207,22 @@ fn apply_query_colliders(world: &mut World, rows: Vec<(ColliderKey, ColliderRow)
     let mut edits = TreeEdits::default();
     for (id, row) in rows {
         match row {
-            ColliderRow::Shape(shape) => present_collider(world, id, shape, &mut edits),
+            ColliderRow::Shape(shape) => {
+                let ids = registered(id).into_iter().chain(shape.parent);
+                world
+                    .resource_mut::<QueryColliderReplicas>()
+                    .shapes
+                    .hold(id, shape, ids);
+                present_collider(world, id, &mut edits);
+            }
             ColliderRow::Pose(position, rotation) => {
                 pose_collider(world, id, position, rotation, &mut edits)
             }
             ColliderRow::Removed => {
                 world
                     .resource_mut::<QueryColliderReplicas>()
-                    .pending
-                    .remove(&id);
+                    .shapes
+                    .release(&id);
                 retire_collider(world, id, &mut edits);
             }
         }
@@ -231,14 +244,25 @@ fn resolve(world: &World, id: &GlobalEntityId) -> Option<Entity> {
         .filter(|entity| world.get_entity(*entity).is_ok())
 }
 
-/// Place a collider's shape on its entity and in its tree, or hold it until
-/// that entity exists.
-fn present_collider(
-    world: &mut World,
-    id: ColliderKey,
-    shape: ColliderShapeRow,
-    edits: &mut TreeEdits,
-) {
+/// Place the shape held under `id` on its entity and in its tree, once the
+/// entities it names are bound.
+fn present_collider(world: &mut World, id: ColliderKey, edits: &mut TreeEdits) {
+    let Some(shape) = world
+        .resource::<QueryColliderReplicas>()
+        .shapes
+        .get(&id)
+        .cloned()
+    else {
+        return;
+    };
+    let parent = match shape.parent.map(|parent| resolve(world, &parent)) {
+        Some(None) => {
+            retire_collider(world, id, edits);
+            return;
+        }
+        Some(parent) => parent,
+        None => None,
+    };
     let existing = world
         .resource_mut::<QueryColliderReplicas>()
         .presented
@@ -251,31 +275,17 @@ fn present_collider(
         }
         None if shape.keyed => match registered(id).and_then(|id| resolve(world, &id)) {
             Some(entity) => (entity, false),
-            None => {
-                world
-                    .resource_mut::<QueryColliderReplicas>()
-                    .pending
-                    .insert(id, shape);
-                return;
-            }
+            None => return,
         },
-        None => match shape.parent {
-            Some(parent) => match resolve(world, &parent) {
-                Some(parent) => (
-                    world.spawn((StandaloneQueryCollider, ChildOf(parent))).id(),
-                    true,
-                ),
-                None => {
-                    world
-                        .resource_mut::<QueryColliderReplicas>()
-                        .pending
-                        .insert(id, shape);
-                    return;
-                }
-            },
-            None => (world.spawn(StandaloneQueryCollider).id(), true),
-        },
+        None => (world.spawn(StandaloneQueryCollider).id(), true),
     };
+    if standalone {
+        let mut entity = world.entity_mut(entity);
+        match parent {
+            Some(parent) => entity.insert(ChildOf(parent)),
+            None => entity.remove::<ChildOf>(),
+        };
+    }
     let aabb = shape.collider.aabb(shape.position.0, shape.rotation, 0.0);
     let proxy = ColliderTreeProxy {
         collider: entity,
@@ -313,10 +323,9 @@ fn pose_collider(
     edits: &mut TreeEdits,
 ) {
     let mut replicas = world.resource_mut::<QueryColliderReplicas>();
-    if let Some(pending) = replicas.pending.get_mut(&id) {
-        pending.position = position;
-        pending.rotation = rotation;
-        return;
+    if let Some(shape) = replicas.shapes.get_mut(&id) {
+        shape.position = position;
+        shape.rotation = rotation;
     }
     let Some(replica) = replicas.presented.get(&id) else {
         return;
@@ -394,36 +403,31 @@ fn finish_tree_edits(world: &mut World, edits: TreeEdits) {
     }
 }
 
-/// Present the colliders that waited for an entity bound to this identity:
-/// their own entity, or the body a collider without one hangs under.
+/// Present the colliders that name this identity on the entity it binds to:
+/// the collider's own entity, or the body a collider without one hangs under.
 fn apply_query_colliders_on_bind(bound: On<Insert<GlobalEntityId>>, mut commands: Commands) {
     let entity = bound.entity;
     commands.queue(move |world: &mut World| {
         let Some(id) = world.get::<GlobalEntityId>(entity).copied() else {
             return;
         };
-        let ready: Vec<ColliderKey> = world
-            .resource::<QueryColliderReplicas>()
-            .pending
-            .iter()
-            .filter(|(pending, shape)| {
-                **pending == ColliderKey::Registered(id) || shape.parent == Some(id)
-            })
-            .map(|(pending, _)| *pending)
-            .collect();
-        if ready.is_empty() {
-            return;
-        }
         let mut edits = TreeEdits::default();
-        for pending in ready {
-            let Some(shape) = world
-                .resource_mut::<QueryColliderReplicas>()
-                .pending
-                .remove(&pending)
-            else {
-                continue;
-            };
-            present_collider(world, pending, shape, &mut edits);
+        for key in world.resource::<QueryColliderReplicas>().shapes.naming(id) {
+            let presented = world
+                .resource::<QueryColliderReplicas>()
+                .presented
+                .get(&key)
+                .map(|replica| replica.entity);
+            let current = presented.is_some_and(|presented| {
+                presented == entity
+                    || world
+                        .get::<ChildOf>(presented)
+                        .is_some_and(|parent| parent.parent() == entity)
+            });
+            if !current {
+                retire_collider(world, key, &mut edits);
+                present_collider(world, key, &mut edits);
+            }
         }
         finish_tree_edits(world, edits);
     });
@@ -609,6 +613,37 @@ mod tests {
     }
 
     #[test]
+    fn a_part_moves_under_its_body_when_the_simulation_links_it_late() {
+        let (mut simulation, mut window, receiver) = mirror();
+        let body = simulation
+            .world_mut()
+            .spawn(GlobalEntityId::from_raw(7))
+            .id();
+        let presented_body = window.world_mut().spawn(GlobalEntityId::from_raw(7)).id();
+        window.world_mut().flush();
+        let part = simulation.world_mut().spawn(cube(0, 5.0)).id();
+        simulation
+            .world_mut()
+            .entity_mut(part)
+            .remove::<GlobalEntityId>();
+        publish(&mut simulation, &mut window, &receiver);
+        let hit_part = hit(&mut window).expect("the part is presented");
+        assert!(window.world().get::<ChildOf>(hit_part).is_none());
+
+        simulation
+            .world_mut()
+            .entity_mut(part)
+            .insert(ColliderOf { body });
+        publish(&mut simulation, &mut window, &receiver);
+        let hit_part = hit(&mut window).expect("the part stays presented");
+        assert_eq!(
+            window.world().get::<ChildOf>(hit_part).map(ChildOf::parent),
+            Some(presented_body),
+            "a camera following the body excludes its parts by hierarchy"
+        );
+    }
+
+    #[test]
     fn a_content_collider_waits_for_the_window_entity_built_from_that_content() {
         let (mut simulation, mut window, receiver) = mirror();
         let moon = lunco_core::identity::content("celestial", "ephemeris", "/301");
@@ -640,5 +675,46 @@ mod tests {
         let rock = window.world_mut().spawn(GlobalEntityId::from_raw(3)).id();
         window.world_mut().flush();
         assert_eq!(hit(&mut window), Some(rock));
+    }
+
+    #[test]
+    fn a_collider_returns_at_its_newest_pose_on_a_prim_built_again() {
+        let (mut simulation, mut window, receiver) = mirror();
+        let prim = UsdPrimPath {
+            stage_handle: Handle::default(),
+            path: "/Rock".into(),
+        };
+        let collider = simulation.world_mut().spawn((cube(3, 5.0), prim)).id();
+        let rock = window.world_mut().spawn(GlobalEntityId::from_raw(3)).id();
+        window.world_mut().flush();
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(hit(&mut window), Some(rock));
+
+        // It leaves the ray while the window has no entity for it.
+        window.world_mut().despawn(rock);
+        *simulation
+            .world_mut()
+            .get_mut::<Position>(collider)
+            .unwrap() = Position(DVec3::new(5.0, 9.0, 0.0));
+        publish(&mut simulation, &mut window, &receiver);
+        let rebuilt = window.world_mut().spawn(GlobalEntityId::from_raw(3)).id();
+        window.world_mut().flush();
+        assert_eq!(hit(&mut window), None, "not at the pose it had before");
+
+        *simulation
+            .world_mut()
+            .get_mut::<Position>(collider)
+            .unwrap() = Position(DVec3::new(5.0, 0.0, 0.0));
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(hit(&mut window), Some(rebuilt));
+        let proxies = |window: &App| {
+            window
+                .world()
+                .resource::<ColliderTrees>()
+                .tree_for_type(ColliderTreeType::Dynamic)
+                .proxies
+                .len()
+        };
+        assert_eq!(proxies(&window), 1, "the old entity left no proxy");
     }
 }

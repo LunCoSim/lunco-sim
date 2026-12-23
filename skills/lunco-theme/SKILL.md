@@ -83,7 +83,7 @@ declaring colors or pixel sizes for these roles. Use `--ui-<property>` bindings 
 | `1rem` | `TypographyScale::body` (Bevy `RemSize`) |
 
 To add a token, add it to `apply_runtime_theme` in
-`lunco-workbench-runtime-ui`; do not add a
+`lunco-ui`; do not add a
 second Rust system that copies `Theme` fields into the HTML tree.
 
 ## Tier guide

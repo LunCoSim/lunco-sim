@@ -22,6 +22,64 @@ The experiments framework supports:
 2. Treating each run as a first-class artifact with its own parameters, bounds, and trajectory.
 3. Comparing trajectories from multiple runs on a shared plot.
 
+## Headless scenario batches from Python
+
+For a complete scene with a Rhai scenario, use
+[`scripts.api.batch`](../../scripts/api/batch.py). Each trial starts a fresh
+headless simulator through `ProductionSession` with its own configuration and
+log. This follows the [separate-world process model](63-simulation-thread-ownership.md#7-several-worlds-networking-sil-and-hil).
+For a Modelica parameter sweep on a shared compilation, use the experiment
+runner described below.
+
+From the checkout root, set `LUNCOSIM_BIN` to an absolute production binary
+path and save this example as a Python file at the root. Use two free API
+ports and a new output directory. Parallel runs use Python's spawn start
+method, so keep the main guard. CSV uses the standard library. Install
+`pyarrow` in your Python environment for Parquet and the integration check.
+
+```python
+from pathlib import Path
+from scripts.api.batch import run_batch, write_results
+
+if __name__ == "__main__":
+    output = Path("target/force-sweep")
+    rows = run_batch(
+        Path("assets/scenes/tests/simulation_core_contracts.usda"),
+        "lunco://scenarios/tests/batch_force.rhai", "/World/ForceBody",
+        count=8, seed=41, ports=[45642, 45643], directory=output,
+        parameters=lambda i, rng: {"steps": 12 + i, "force_n": rng.uniform(1, 4)},
+    )
+    write_results(rows, output / "runs.csv")
+    write_results(rows, output / "runs.parquet")
+```
+
+The example varies both the duration and force on an existing 1 kg body.
+The [observer](../../assets/scenarios/tests/batch_force.rhai) checks the
+velocity change against the applied impulse over a fixed number of ticks.
+
+- Pass a local USD scene file, a root-qualified `lunco://` or `twin://`
+  scenario URI and a host prim path with no script already attached.
+  `RunScenarioAsset` delivers the sampled parameters and the reserved
+  integer `ctx.seed` to the scenario.
+- The caller computes all inputs in index order. Each trial has its own
+  `random.Random` initialized with that trial's seed. Use it for every
+  dispersion. Changing the worker count preserves the input sequence.
+  Replay assumes the same Python version, binary, assets and deterministic
+  starting state. The seed controls sampling, without resetting engine RNGs.
+- Capture the outcome at a scenario-owned completion point and set
+  `this.batch_result` once to a nonempty map. The client reads it via
+  `ScriptInspect`. Use flat, named scalars with the same keys and types in
+  every row. Supported values are finite floats, signed 64-bit integers,
+  booleans and strings. Rows retain `trial`, `seed`, `param.*` and `result.*`
+  in trial order. Writers require a new destination file.
+- One free port permits one concurrent trial. A failed group closes its
+  sessions and prevents later launches. Inspect `<directory>/<trial>/runtime.log`.
+  The default result timeout is 120 seconds after admission. Startup and
+  HTTP requests use the shared [runtime limits](../../scripts/api/runtime.py).
+
+Run the multi-process check with
+`python3 -m scripts.api.test_batch --ports 45642 45643 --output target/batch-check`.
+
 ## Rationale
 
 ### Why two run modes

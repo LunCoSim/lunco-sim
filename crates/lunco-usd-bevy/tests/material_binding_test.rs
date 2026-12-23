@@ -16,11 +16,21 @@ use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneProjected};
 use lunco_usd_bevy_stage::UsdStageAsset;
 use lunco_usd_compose::recipe::StageRecipe;
 
-#[test]
-fn test_usd_material_binding_parsing() {
-    let mut app = App::new();
+#[path = "../../lunco-usd-viewport-runtime/tests/support/quality.rs"]
+mod quality;
 
-    // Core Bevy plugins
+/// Which kind of host projects the stage.
+#[derive(Clone, Copy, PartialEq)]
+enum Host {
+    /// A window host: it installs `UsdVisualPlugin` and decodes images.
+    Window,
+    /// A simulation host: it projects appearance intent but presents nothing.
+    Simulation,
+}
+
+/// A host with the graphics profile that projection waits for.
+fn projection_app(host: Host) -> App {
+    let mut app = App::new();
     app.add_plugins(MinimalPlugins);
     app.add_plugins(AssetPlugin::default());
 
@@ -29,7 +39,19 @@ fn test_usd_material_binding_parsing() {
     app.init_asset::<Mesh>();
     app.init_asset::<Image>();
 
-    app.add_plugins((UsdProjectionPlugin, UsdVisualPlugin));
+    app.add_plugins(UsdProjectionPlugin);
+    if host == Host::Window {
+        app.add_plugins(UsdVisualPlugin);
+    }
+    app.world_mut()
+        .resource_mut::<lunco_render::RenderingQualitySettings>()
+        .apply_profile(quality::preview_quality());
+    app
+}
+
+#[test]
+fn test_usd_material_binding_parsing() {
+    let mut app = projection_app(Host::Window);
 
     // Setup a mock USD stage with a Material, Shader and a bound Cube Mesh
     let usda_content = r#"#usda 1.0
@@ -125,13 +147,12 @@ fn material_for(usda: &str, prim_path: &str) -> PbrLook {
 /// the important assertion for malformed USD: a type error must not produce a
 /// plausible appearance intent at the consumer boundary.
 fn material_for_optional(usda: &str, prim_path: &str) -> Option<PbrLook> {
-    let mut app = App::new();
-    app.add_plugins(MinimalPlugins);
-    app.add_plugins(AssetPlugin::default());
-    app.init_asset::<UsdStageAsset>();
-    app.init_asset::<Mesh>();
-    app.init_asset::<Image>();
-    app.add_plugins((UsdProjectionPlugin, UsdVisualPlugin));
+    material_in(Host::Window, usda, prim_path)
+}
+
+/// Project one prim in the given host and return its appearance intent.
+fn material_in(host: Host, usda: &str, prim_path: &str) -> Option<PbrLook> {
+    let mut app = projection_app(host);
 
     let stage_handle = {
         let mut stages = app.world_mut().resource_mut::<Assets<UsdStageAsset>>();
@@ -387,4 +408,72 @@ fn specular_workflow_and_clearcoat_bind() {
         (look.clearcoat_perceptual_roughness - 0.2).abs() < 1e-4,
         "clearcoatRoughness bound"
     );
+}
+
+const TEXTURED_STAGE: &str = r#"#usda 1.0
+( defaultPrim = "World" )
+def Xform "World"
+{
+    def Material "Look"
+    {
+        token outputs:surface.connect = </World/Look/Surface.outputs:surface>
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </World/Look/Albedo.outputs:rgb>
+            float inputs:roughness = 0.8
+            token outputs:surface
+        }
+        def Shader "Albedo"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @lunco://textures/albedo.png@
+            float3 outputs:rgb
+        }
+    }
+    def Cube "Body" ( apiSchemas = ["MaterialBindingAPI"] )
+    {
+        rel material:binding = </World/Look>
+        double size = 2.0
+    }
+}
+"#;
+
+/// Only a host that presents images asks for them. A simulation host has no
+/// image loader, so a request there can only end in a missing-loader error.
+#[test]
+fn only_a_presenting_host_requests_textures() {
+    let window = material_in(Host::Window, TEXTURED_STAGE, "/World/Body")
+        .expect("the window host projects the textured look");
+    assert!(
+        window.textures.base_color.is_some(),
+        "the window host requests the texture"
+    );
+
+    let simulation = material_in(Host::Simulation, TEXTURED_STAGE, "/World/Body")
+        .expect("the simulation host projects the textured look");
+    assert!(
+        simulation.textures.base_color.is_none(),
+        "the simulation host holds no texture"
+    );
+    assert!(
+        (simulation.perceptual_roughness - 0.8).abs() < 1e-4,
+        "untextured channels keep their authored value"
+    );
+}
+
+/// A host that skips the image still rejects a texture that names no file.
+#[test]
+fn a_texture_without_a_file_is_rejected_in_every_host() {
+    let malformed = TEXTURED_STAGE.replace(
+        "asset inputs:file = @lunco://textures/albedo.png@",
+        "asset inputs:file",
+    );
+    assert_ne!(malformed, TEXTURED_STAGE);
+    for host in [Host::Window, Host::Simulation] {
+        assert!(
+            material_in(host, &malformed, "/World/Body").is_none(),
+            "a texture without a file must reject the look"
+        );
+    }
 }

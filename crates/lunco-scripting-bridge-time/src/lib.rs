@@ -61,6 +61,33 @@ pub fn elapsed_seconds() -> Result<f64, String> {
     .ok_or_else(|| "elapsed_seconds() requires an active script WorldScope".to_owned())?
 }
 
+/// `utc()` - the admitted fixed tick as checked ISO 8601 UTC.
+///
+/// Derived only from the mission clock, the simulation timeline and the integer
+/// tick, so a replay with the same start time produces the same UTC sequence.
+/// Leap seconds and scale conversion stay owned by `lunco-time`.
+pub fn utc() -> Result<String, String> {
+    require_simulation_context("utc()")?;
+    with_world(|world| {
+        let Some(tick) = world
+            .get_resource::<lunco_core_runtime::SimTick>()
+            .map(|tick| tick.0)
+        else {
+            report_runtime_contract_fault(world, "sim-tick-missing", "SimTick is absent");
+            return Err("deterministic simulation clock is missing SimTick".to_owned());
+        };
+        let Some(clock) = world.get_resource::<MissionClock>() else {
+            return Err("utc() requires the mission clock".to_owned());
+        };
+        let Some(timeline) = world.get_resource::<lunco_core_runtime::SimulationTimeline>() else {
+            return Err("utc() requires the simulation timeline".to_owned());
+        };
+        lunco_time::tdb_jd_to_utc_string(clock.epoch_jd(tick, timeline))
+            .map_err(|error| format!("utc(): {error}"))
+    })
+    .ok_or_else(|| "utc() requires an active script WorldScope".to_owned())?
+}
+
 /// Time sample supplied by the owner of a native behavior task invocation.
 /// The task interpreter consumes this sample for waits; it never selects a clock.
 pub fn execution_time_seconds() -> Result<f64, String> {
@@ -529,6 +556,11 @@ pub fn clock_snapshot<B: ValueBuilder>(b: &B) -> B::Value {
             ("world_met_s".to_owned(), b.float(world_time.met_secs)),
             ("epoch_jd".to_owned(), b.float(world_time.epoch_jd)),
             (
+                "utc".to_owned(),
+                lunco_time::tdb_jd_to_utc_string(world_time.epoch_jd)
+                    .map_or_else(|_| b.unit(), |utc| b.string(&utc)),
+            ),
+            (
                 "celestial_time_available".to_owned(),
                 b.bool(celestial_time.is_some()),
             ),
@@ -714,6 +746,7 @@ mod tests {
                 .unwrap_err()
                 .contains("only in the simulation cycle")
         );
+        assert!(utc().unwrap_err().contains("only in the simulation cycle"));
         assert!(!world.resource::<lunco_core::RuntimeFaults>().active());
     }
 
@@ -746,6 +779,36 @@ mod tests {
             elapsed_seconds().unwrap(),
             timeline.seconds_at(lunco_core_runtime::SimTick(12))
         );
+    }
+
+    #[test]
+    fn utc_is_deterministic_from_the_mission_start_time() {
+        let timeline = lunco_core_runtime::SimulationTimeline::default();
+        let clock = MissionClock::anchored(2_451_545.25, 0);
+        let expected = lunco_time::tdb_jd_to_utc_string(clock.epoch_jd(3, &timeline)).unwrap();
+        assert!(expected.ends_with('Z'), "{expected}");
+
+        // Two fresh worlds with the same start time read the same UTC for the
+        // same tick: a replay is reproducible, not wall-clock dependent.
+        for _ in 0..2 {
+            let mut world = World::new();
+            world.insert_resource(lunco_core_runtime::SimTick(3));
+            world.insert_resource(timeline.clone());
+            world.insert_resource(MissionClock::anchored(2_451_545.25, 0));
+            world.init_resource::<lunco_core::RuntimeFaults>();
+            let context = RuntimeExecutionContext {
+                target_twin_id: None,
+                route: Some(RuntimeRoute::twin(RuntimeCycle::Simulation, 3)),
+                phase: RuntimePhase::Behavior,
+                clock: RuntimeClock::Simulation,
+                time_seconds: Some(timeline.seconds_at(lunco_core_runtime::SimTick(3))),
+                delta_seconds: Some(timeline.secs_per_tick()),
+                sequence: Some(3),
+                producer: None,
+            };
+            let _scope = WorldScope::enter(&mut world, context);
+            assert_eq!(utc().unwrap(), expected);
+        }
     }
 
     #[test]

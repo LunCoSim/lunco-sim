@@ -1,0 +1,34 @@
+#usda 1.0
+(
+    defaultPrim = "SvalSat"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "SvalSat" (
+    prepend references = @lunco://components/comms/ground_station.usda@</GroundStation>
+    kind = "component"
+    displayName = "SvalSat, Svalbard"
+    doc = "SvalSat (KSAT), Platåberget near Longyearbyen, Norway. At 78 N it sees every orbit of a polar satellite.\n\nSee `structures/ground_stations/README.md` for the source and accuracy."
+)
+{
+    double lunco:anchor:lat = 78.229
+    double lunco:anchor:lon = 15.407
+    double lunco:anchor:height = 500.0
+    int lunco:anchor:body = 399
+    over "Antenna"
+    {
+        over "YawHead"
+        {
+            over "DishGimbal"
+            {
+                over "DishHead"
+                {
+                    double3 xformOp:scale = (3.19, 3.19, 3.19) (
+                        doc = "3.7 m aperture = 1.16 · 3.19."
+                    )
+                }
+            }
+        }
+    }
+}

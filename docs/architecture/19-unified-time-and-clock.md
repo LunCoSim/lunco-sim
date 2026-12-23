@@ -135,6 +135,8 @@ after presentation producers. The fixed-loop diagnostic reads the final debt
 and includes both service phases, with pure waiting outside its timer.
 Fixed debt remains queued through pauses and is drained on resume;
 catch-up must not be mistaken for a change to the requested transport rate.
+A new transport rate retires the whole steps still owed: a computer that
+reached 6x of a requested 10x runs at 1x as soon as 1x is asked for.
 Scene retirement is a different boundary: the time owner resets the requested
 rate to 1×, clears the outgoing fixed overstep and clears the already sampled
 virtual delta. A replacement scene never catches up time owed to its predecessor.
@@ -251,17 +253,31 @@ Recording saves the source before arming and restores it on completion or
 cancellation, including a cancellation before visual readiness. The headless
 realtime-mode transition uses the same time-owner function.
 
+Each step first publishes its own start as `WorldTime` and `CelestialTime`
+(`StepTimeSet`, after `SimTickSet` and before the simulation set). One update
+runs no step while a model is late and several to catch up, so a value published
+once per update would make results depend on the speed of the computer. Whatever
+models or scripts read in a step is solved in that step: solar poses and links
+follow `StepTimeSet` under their own cadence. Between steps they are solved only
+while the simulation is parked (`simulation_is_parked`): paused, held for single
+steps, or before the scene's first step.
+
+The window World presents the simulation's ticks but takes no steps of its own.
+It does not run `StepTimeSet`: its planets, spacecraft and camera all use the
+moment it draws (`ResolveDrawnTime`), also in a frame that presents a tick.
+
 After the runner, `WorldTime` is published from the latest completed
 `SimTick`. Its mission seconds, elapsed seconds, and epoch are derived from
 `MissionClock`; no consumer accumulates its own calendar time.
 `SetMissionEpoch` re-anchors the calendar at the current tick without creating
 another running clock.
 
-`CelestialTime` resolves from the published `WorldTime` in `PreUpdate`. Its
+Between updates `CelestialTime` resolves from the published `WorldTime` in
+`PreUpdate`. Its
 angular-error gate commits the epoch consumed by rendered body placement,
 rotation, light/shadow projection and presentation geometry queries. Physical
 providers use `CelestialClock::epoch_at_tick` to evaluate the same affine domain
-at their exact communication boundary; they do not read this per-frame snapshot.
+at their exact communication boundary, which need not be the start of the step.
 
 Fixed-step producers use the shared `SimTickSet` ordering anchor. The scripting
 set runs after that anchor, so lifecycle hooks and event delivery read the tick
@@ -382,8 +398,12 @@ This presentation cursor does not change the master timestep, Avian substeps,
 Modelica communication periods, or the wall-rooted interaction clock.
 `CelestialClock::epoch_at_tick` continues to evaluate physical celestial inputs
 at their exact master-tick boundary. Celestial rendering uses `CelestialTime`,
-the separately rate-scaled child of `WorldTime`, under its angular-error budget;
-it does not consume the physical interpolation fraction. Explicit `TimeBinding`
+the separately rate-scaled child of `WorldTime`, under its angular-error budget.
+A World that only draws the simulation carries `ResolveDrawnTime`: its clock
+tree resolves from the `SimulationPresentationTime` sample of the frame before,
+so an orbit moves with the bodies eased between two ticks. At 1000x one tick is
+a degree of a low orbit, and a spacecraft eased against an orbit that steps
+would visibly swing. Explicit `TimeBinding`
 playback retains its own seek/rate semantics. The production
 `scripts/api/test_physical_presentation_time.py` gate covers fractional samples,
 pause/resume, single steps, transport rates, epoch reset and a 100,000x celestial
@@ -395,8 +415,8 @@ advance from `WorldTime` at integer fixed ticks; celestial body state reads
 `CelestialTime`. Ordinary render-only consumers may interpolate between
 completed physical states, but they do not advance on wall time.
 
-Celestial frames, body positions, and body rotation use `CelestialTime`. By
-default it has identity rate and zero offset over `WorldTime`; `SetCelestialClock`
+Celestial frames, body positions, and body rotation use `CelestialTime`; the
+window's sample lies between two ticks. By default it has identity rate and zero offset over `WorldTime`; `SetCelestialClock`
 may change its rate or seek its epoch, but it cannot change the parent. At
 100,000×, physical ephemerides and irradiance use that mapping at each
 communication boundary while rendering retains its geometric error budget.
@@ -424,6 +444,10 @@ optional sky-clock HUD expose the same rate and seek controls;
 Both UI surfaces share one seek draft scoped to the installed
 `SceneTimeState.transition_id`. A replacement seeds the draft from its own
 celestial epoch; neither surface accepts a seek while scene time is pending.
+A presentation World receives the simulation's state ahead of the events of the
+same update. A load that settles within one update can therefore be heard to
+start after its time was installed; `SceneTimeState` ignores a start for the
+transition it already holds, so the clock stays ready instead of closing again.
 
 Every direction input selects a source by wiring a target id to an
 EnvironmentProbe output triplet. Finite targets use their simulation pose;
@@ -657,6 +681,10 @@ contract. Coordinate projection and time authority are separate boundaries.
 the tick step at the current boundary. `SetMissionEpoch` changes
 the calendar anchor at the current tick. `SetCelestialClock` rate-scales or
 seeks the `WorldTime` child without changing its parent or the physical cadence.
+A new rate starts from the celestial time of the current tick, not from the
+per-frame `ResolvedDomains` sample, which can be several ticks old. Times before
+that tick keep the earlier rate (`TimeDomain::earlier`): a window draws between
+the last two ticks, and would otherwise move the sky for one frame.
 `ControlAnimation` controls explicitly bound preview or driven domains.
 An unavailable target, non-finite seek/rate, or invalid mission epoch returns a
 terminal command rejection with a concise owner warning before changing state.

@@ -554,11 +554,13 @@ struct PlotSeriesCache {
 
 const PLOT_SERIES_REFRESH_INTERVAL_SEC: f64 = 1.0 / 20.0;
 
+/// Whether two builds draw the same quantities on the same scales. Points
+/// built for another plot width differ only in detail, so they stay on screen
+/// until the build for the new width is ready.
 fn same_series_presentation(left: &SeriesKey, right: &SeriesKey) -> bool {
     left.x_signal == right.x_signal
         && left.log_y == right.log_y
         && left.y_transform == right.y_transform
-        && left.px_w == right.px_w
 }
 
 /// Reuse the last plot buffer while a worker builds a newer history snapshot.
@@ -1053,6 +1055,18 @@ impl LinePlot {
                 }))
             });
         let egui_ctx = ctx.ui.ctx().clone();
+        if style.follow_latest && style.x_signal.is_none() {
+            plot = crate::multi_series_plot::steady_value_axis(
+                plot,
+                &egui_ctx,
+                egui::Id::new(("line_plot", config.id.raw())),
+                crate::multi_series_plot::joined_bounds(
+                    series_to_plot.iter().map(|(series, _, _)| series.2),
+                ),
+                shared_time.map(|axis| axis.span_s).or(endpoints),
+                style.time_window_s,
+            );
+        }
         let response = crate::multi_series_plot::with_plot_text(ctx.ui, style.text_size, |ui| {
             plot.show(ui, |plot_ui| {
                 for (series, label, color) in &mut series_to_plot {
@@ -1815,6 +1829,43 @@ mod tests {
 
     fn s(time: f64, value: f64) -> ScalarSample {
         ScalarSample { time, value }
+    }
+
+    #[test]
+    fn a_resized_plot_keeps_its_curve_while_the_new_width_builds() {
+        AsyncComputeTaskPool::get_or_init(Default::default);
+        let ctx = egui::Context::default();
+        let mut history = ScalarHistory::new(16);
+        for step in 0..8 {
+            history.push(s(f64::from(step), f64::from(step)));
+        }
+        let points = |px_w: u32, log_y: bool| {
+            let key = SeriesKey {
+                y: hist_fingerprint(&history),
+                x: None,
+                x_signal: None,
+                log_y,
+                y_transform: None,
+                px_w,
+                x_range: None,
+            };
+            let id = egui::Id::new("resized_plot");
+            cached_plot_series_points(&ctx, id, key, &history, None, px_w as f32)
+        };
+        assert!(points(400, false).is_none(), "nothing is built yet");
+        while points(400, false).is_none() {
+            std::thread::yield_now();
+        }
+        for width in [401, 640, 200] {
+            assert!(
+                points(width, false).is_some(),
+                "width {width} keeps the curve"
+            );
+        }
+        assert!(
+            points(200, true).is_none(),
+            "a curve built for a linear axis is not drawn on a log axis"
+        );
     }
 
     #[test]

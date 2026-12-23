@@ -110,7 +110,9 @@ presentation readiness: meshes loaded, no surface waiting for its textures, no
 visual subsystem busy on the status bus, and the view's mesh items drawn with
 compiled pipelines). Camera-local terrain selection and GPU pipeline
 preparation therefore run behind the backdrop, which lifts once per scene. A
-view with no bound camera has no frame to wait for. Hidden workbench
+camera is bound to the view some frames after the scene is prepared, and the
+backdrop waits for it; a scene whose camera contract failed has no frame to wait
+for. Hidden workbench
 perspectives still deactivate the window camera. The main-view interaction contract and
 pointer owner reject picking, placement and gizmo input while the backdrop
 is visible.
@@ -160,7 +162,14 @@ Twin close retires the scene hold.
 The readiness query also reports admitted scene transitions while they await
 execution at the lifecycle boundary. `SimulationProgress` holds the causal
 clock from the start edge through the asset and structural-projection terminal
-edge. CPU mesh builds and other presentation streaming continue independently.
+edge. In an application with a window it then holds until the window has drawn
+the scene's first complete frame (`SimulationProgressOwner::ScenePresentation`),
+so physics and models start on a scene the user sees whole. The window reports
+that frame for the scene generation it follows; with no view on screen, or after
+a failed load, there is no frame to wait for. A run without a window starts at
+the structural edge. `SimulationProgress::is_preparing` leaves this hold out:
+the window draws the frame only once the simulation has prepared the scene.
+CPU mesh builds and other presentation streaming continue independently.
 `SCENE_VISUAL_SOURCE` reports geometry still pending after structural
 projection.
 Visual-readiness consumers keep reading that source after scene admission, while
@@ -489,7 +498,8 @@ filesystem paths and file URIs enter through [the USD file-open route](55-scene-
 
 Loading closes from the authoritative asset/structural-projection outcome in
 `Last`, after normal projection schedules have finished. Async CPU mesh builds
-are presentation work and do not extend this transaction. `Last`'s deferred-command flush
+are presentation work and do not extend this transaction; only the clock waits
+for them. `Last`'s deferred-command flush
 publishes `SceneTransitionCompleted` or `SceneTransitionFailed` and admits any
 pending request; only the following frame's `First` lifecycle phase can execute
 it. A second request therefore cannot replace an in-flight stage, and consumers

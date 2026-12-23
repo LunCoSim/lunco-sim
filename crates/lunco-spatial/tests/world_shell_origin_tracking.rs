@@ -143,3 +143,43 @@ fn ensure_world_root_root_owns_grid_and_bigspace() {
          size — measured 2026-07-11)."
     );
 }
+
+/// The render origin is the anchor itself, not the centre of its cell. A camera
+/// flying through cells then keeps the same render-space pose in every frame;
+/// off by a cell offset, f32 rounding would shake everything close to it.
+#[test]
+fn render_origin_sits_on_the_anchor_inside_its_cell() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .add_plugins(BigSpaceMinimalPlugins)
+        .add_plugins(WorldShellPlugin);
+    app.update();
+    let mut grids = app.world_mut().query_filtered::<Entity, With<WorldGrid>>();
+    let world_grid = grids.single(app.world()).unwrap();
+    let mut anchors = app
+        .world_mut()
+        .query_filtered::<Entity, With<OriginAnchor>>();
+    let anchor = anchors.single(app.world()).unwrap();
+    let craft = app
+        .world_mut()
+        .spawn((
+            Transform::default(),
+            GlobalTransform::default(),
+            CellCoord::default(),
+            ChildOf(world_grid),
+        ))
+        .id();
+    for (cell, at) in [(3_000_i64, 713.25_f32), (3_001, -902.5), (3_005, 88.0)] {
+        app.world_mut().entity_mut(anchor).insert((
+            CellCoord::new(cell, 0, 0),
+            Transform::from_xyz(at, 40.0, -310.0),
+        ));
+        app.world_mut().entity_mut(craft).insert((
+            CellCoord::new(cell, 0, 0),
+            Transform::from_xyz(at + 2.0, 40.0, -310.0),
+        ));
+        app.update();
+        let shown = app.world().get::<GlobalTransform>(craft).unwrap();
+        assert_eq!(shown.translation(), Vec3::new(2.0, 0.0, 0.0));
+    }
+}

@@ -1,0 +1,12 @@
+<template>
+  <property name="label">—</property>
+  <property name="setting">—</property>
+  <property name="field">—</property>
+
+  <node tag:class="form-row">
+    <text tag:class="form-label" tag:ui_tooltip="{setting}">{label}</text>
+    <number tag:ui_form="lunco.workbench.twin_settings" tag:ui_field="{field}" tag:setting="{setting}" tag:field="{field}" tag:aria_label="{label}" tag:ui_action="twin_settings.edit" />
+    <button tag:class="panel-button" tag:aria_description="{label}" tag:ui_tooltip="Remove this value and use the setting's authored default"
+            on_press="runtime_ui_authored_action" tag:action="twin_settings.reset" tag:setting="{setting}"><text>Reset</text></button>
+  </node>
+</template>

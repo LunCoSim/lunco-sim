@@ -1,0 +1,16 @@
+<template>
+  <property name="title">waiting</property>
+  <node id="explore-root">
+    <text id="explore-title">{title}</text>
+    <node id="explore-signals">
+      <text id="signal-height" tag:class="signal" tag:ui_signal_prim="/RuntimeUiChart/Probe" tag:ui_signal="position.y" tag:ui_signal_label="Dropped height">Probe height</text>
+    </node>
+    <node id="explore-charts">
+      <chart id="chart-height" tag:class="explore-chart" tag:ui_chart="height" />
+      <chart id="chart-speed" tag:class="explore-chart" tag:ui_chart="speed" />
+      <chart id="chart-many" tag:class="explore-chart" tag:ui_chart="many" />
+      <chart id="chart-added" tag:class="explore-chart" tag:ui_chart="added" />
+      <chart id="chart-plain" tag:class="explore-chart" tag:ui_chart="plain" />
+    </node>
+  </node>
+</template>

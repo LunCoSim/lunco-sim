@@ -718,7 +718,7 @@ tutorial_catalog = "tutorials/catalog.json"
 | Role | Owner | `kind` (format version) | Scope |
 |---|---|---|---|
 | `input_bindings` | `lunco-luncosim-simulation` input profiles | `lunco.input-bindings.v1` | engine, Twin |
-| `runtime_ui` | `lunco-workbench-runtime-ui` | `lunco.runtime-ui-manifest.v1` | engine, Twin |
+| `runtime_ui` | `lunco-ui` | `lunco.runtime-ui-manifest.v1` | engine, Twin |
 | `tutorial_catalog` | `application_asset_lifecycle.rhai` | `lunco.tutorial-catalog.v1` | engine, Twin |
 | `program_contracts` | `lunco-luncosim-ui` models palette | `lunco.program-contracts.v1` | engine |
 | `modelica_example_paths` | `lunco-modelica-ui` welcome panel | `lunco.modelica-example-paths.v1` | engine |
@@ -739,6 +739,12 @@ A rejected declaration is reported where it is authored: opening the Twin emits
 one `TWIN_MANIFEST_DOCUMENTS_INVALID` warning listing every problem, and
 `ValidateTwin` reports each one as an error. The production gate is
 `scenes/tests/twin_document_declarations/runner.usda`.
+
+A Twin that holds a document but does not declare its role gets no HUD or key
+bindings from it. `ValidateTwin` and `RunLint { scope: "twin" }` report that as
+the `twin-document-undeclared` warning, naming the files and the line to add.
+Opening a Twin does not, because it never reads undeclared JSON. The production
+gate is `scenes/tests/twin_documents_undeclared/runner.usda`.
 
 ### Twin input and runtime UI
 
@@ -1250,7 +1256,7 @@ cross-reference rewrite flow (§ 8) updates every reference that pointed
 at the draft.
 
 ```rust
-// Sketch — in lunco-ui
+// Sketch
 pub enum DocumentLocation {
     Disk(PathBuf),
     Draft(DraftId),   // synthetic ID; resolves via in-memory buffer

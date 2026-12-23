@@ -62,6 +62,10 @@ pub struct DocBackedTwinScenes {
     user_owned: HashSet<DocumentId>,
     private_mounts: HashMap<DocumentId, String>,
     inputs: lunco_usd_bevy_stage::asset::DocumentStageInputs,
+    /// The document behind the scene stage this World copies from another
+    /// World. That World projects the document, so this stage is never in
+    /// `map`, which holds what this World projects.
+    followed: Option<(DocumentId, AssetId<UsdStageAsset>)>,
 }
 
 impl FromWorld for DocBackedTwinScenes {
@@ -81,7 +85,14 @@ impl DocBackedTwinScenes {
             user_owned: HashSet::new(),
             private_mounts: HashMap::new(),
             inputs,
+            followed: None,
         }
+    }
+
+    /// Name the document behind the scene stage copied from the World that
+    /// projects it, or clear it when that stage is retired.
+    pub fn set_followed_scene(&mut self, scene: Option<(DocumentId, AssetId<UsdStageAsset>)>) {
+        self.followed = scene;
     }
     /// Publish one native source snapshot under its admitted document lease.
     /// Layer decoding and composition remain owned by the stage asset loader.
@@ -317,6 +328,14 @@ impl DocBackedTwinScenes {
             .is_some_and(|scene| scene.preview_leases != 0)
     }
 
+    /// Documents an editor preview holds, with their composed source coordinates.
+    pub fn previewed(&self) -> impl Iterator<Item = (DocumentId, &str, &str)> + '_ {
+        self.map
+            .iter()
+            .filter(|(_, scene)| scene.preview_leases != 0)
+            .map(|(doc, scene)| (*doc, scene.name.as_str(), scene.rel.as_str()))
+    }
+
     /// Track a document under its admitted local workspace Twin lifetime.
     pub fn track(&mut self, doc: DocumentId, twin: TwinId, name: String, rel: String) {
         if let Some(scene) = self.map.get_mut(&doc) {
@@ -460,7 +479,13 @@ pub fn scene_document_for(
     let mut owners = backed
         .map
         .iter()
-        .filter_map(|(doc, source)| (source.stage_id == Some(scene)).then_some(*doc));
+        .filter_map(|(doc, source)| (source.stage_id == Some(scene)).then_some(*doc))
+        .chain(
+            backed
+                .followed
+                .iter()
+                .filter_map(|(doc, stage)| (*stage == scene).then_some(*doc)),
+        );
     let owner = owners.next()?;
     if owners.next().is_some() {
         error!(?scene, "projected USD stage has multiple document owners");
@@ -518,11 +543,13 @@ impl TwinProjectionWake {
 /// it is a host wiring error, returned for the caller to report rather than a
 /// panic that closes both Worlds.
 pub fn wake_twin_projection(world: &mut World) -> Result<(), String> {
-    let mut wake = world.get_resource_mut::<TwinProjectionWake>().ok_or_else(|| {
-        "this World mounts USD previews but has no TwinProjectionWake; \
+    let wake = world
+        .get_resource_mut::<TwinProjectionWake>()
+        .ok_or_else(|| {
+            "this World mounts USD previews but has no TwinProjectionWake; \
          add the plugin that owns it"
-            .to_string()
-    })?;
+                .to_string()
+        })?;
     wake.wake();
     Ok(())
 }

@@ -114,11 +114,11 @@ fn on_drag(context) {
         if intent == () { return #{ ok: true, handled: false }; }
         let rect = [context.min[0], context.min[1], context.max[0], context.max[1]];
         let drawn = cmd("SetViewportRect", #{ key: SELECTION_BOX, rect: rect });
-        if drawn.ok != true { throw "Selection box could not be drawn: " + drawn.error; }
+        if cmd_refused(drawn) { throw "Selection box could not be drawn: " + drawn.error; }
         return #{ ok: true, handled: true, action: "selection_box" };
     }
     let cleared = cmd("SetViewportRect", #{ key: SELECTION_BOX, rect: [] });
-    if cleared.ok != true { throw "Selection box could not be cleared: " + cleared.error; }
+    if cmd_refused(cleared) { throw "Selection box could not be cleared: " + cleared.error; }
     if context.phase != "end" || intent == () {
         return #{ ok: true, handled: true, action: "selection_box_cancelled" };
     }
@@ -132,6 +132,6 @@ fn on_drag(context) {
         return #{ ok: true, handled: true, action: "selection_box_empty" };
     }
     let result = cmd("SelectEntities", #{ entity_ids: ids, intent: intent, gizmo: true });
-    if result.ok != true { throw "Box selection rejected: " + result.error; }
+    if cmd_refused(result) { throw "Box selection rejected: " + result.error; }
     #{ ok: true, handled: true, action: "selection_box", count: ids.len() }
 }

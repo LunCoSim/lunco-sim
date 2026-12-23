@@ -1141,6 +1141,11 @@ fn high_precision_propagation_due(changed: Query<(), HighPrecisionPropagationCha
 
 type LocalOriginPropagationChanges = Or<(
     (With<FloatingOrigin>, Changed<CellCoord>),
+    // The frame the origin sits in, whose whole pose places it.
+    (
+        With<lunco_spatial::OriginAnchor>,
+        Or<(Changed<CellCoord>, Changed<Transform>)>,
+    ),
     Or<(Changed<ChildOf>, Changed<Children>)>,
     Added<FloatingOrigin>,
     Added<Grid>,

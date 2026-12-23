@@ -5,19 +5,24 @@
 //! subsystem reports in-flight work (the
 //! recorder's own definition, [`lunco_capture::screenshot::scene_visual_work_pending`]),
 //! and the render world has rendered its views with every pipeline compiled,
-//! including mesh phase items whenever a mesh is visible to a view. Until then the `first_frame` item is
+//! including mesh phase items whenever an active camera sees a mesh. Until then the `first_frame` item is
 //! pending. It is reported once per scene: later streaming does not make a
 //! frame that was already complete incomplete. While no 3D camera is active
 //! (a diagram or document perspective), no viewport is on screen and nothing
 //! is pending.
 
+use bevy::camera::visibility::VisibleEntities;
 use bevy::prelude::*;
 use bevy::render::render_phase::{
     BinnedPhaseItem, BinnedRenderPhase, CachedRenderPipelinePhaseItem, SortedPhaseItem,
     SortedRenderPhase, ViewBinnedRenderPhases, ViewSortedRenderPhases,
 };
 use bevy::render::render_resource::{CachedRenderPipelineId, PipelineCache};
+use lunco_luncosim_runtime::SceneFrameWait;
 use lunco_readiness::presentation::{PresentationReadiness, kinds::FIRST_FRAME};
+use lunco_usd_bevy_camera::camera_switch::CameraContractStatus;
+use lunco_viewport_core::SceneViewport;
+use std::any::TypeId;
 
 /// Label of the viewport item in presentation readiness.
 const VIEWPORT_LABEL: &str = "viewport";
@@ -164,29 +169,61 @@ fn copy_window_render_receipt(
 pub(crate) struct FirstFramePresented(pub(crate) bool);
 impl lunco_core::SceneResource for FirstFramePresented {}
 
+/// Whether the main view will draw a frame of the scene. A camera is bound to
+/// the view some frames after the scene is prepared; the camera contract
+/// reports an error when none is coming.
+pub(crate) fn expects_frame(viewport: &SceneViewport, contract: &CameraContractStatus) -> bool {
+    let camera_is_coming = contract.required
+        && !contract
+            .findings
+            .iter()
+            .any(|finding| finding.severity == lunco_core::DiagnosticSeverity::Error);
+    viewport.visible && (viewport.active_camera.is_some() || camera_is_coming)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn report_first_frame(
     mount: Res<lunco_core::SceneMountState>,
-    cameras: Query<&Camera, With<Camera3d>>,
+    cameras: Query<(&Camera, &VisibleEntities), With<Camera3d>>,
     meshes: Query<&bevy::mesh::Mesh3d>,
     pending_looks: Query<(), With<lunco_render::PendingPbrLook>>,
-    in_view: Query<&ViewVisibility, With<bevy::mesh::Mesh3d>>,
     asset_server: Res<AssetServer>,
     bus: Option<Res<lunco_status_core::status_bus::StatusBus>>,
     receipt: Res<WindowRenderReceipt>,
     mut presented: ResMut<FirstFramePresented>,
+    mut frame_wait: ResMut<SceneFrameWait>,
+    loading: Res<lunco_readiness::SceneLoading>,
+    viewport: Res<SceneViewport>,
+    contract: Res<CameraContractStatus>,
     readiness: Option<ResMut<PresentationReadiness>>,
     hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     let Some(mut readiness) = readiness else {
         return;
     };
-    let viewport_shown = cameras.iter().any(|camera| camera.is_active);
+    let viewport_shown = cameras.iter().any(|(camera, _)| camera.is_active);
     if presented.0 || mount.active_root().is_none() || !viewport_shown {
         if readiness.is_pending(FIRST_FRAME, VIEWPORT_LABEL) {
             readiness.resolve(FIRST_FRAME, VIEWPORT_LABEL);
         }
+        // The simulation starts the scene's clock on this.
+        let wait = if loading.loading {
+            Some("waiting for its preparation")
+        } else if presented.0
+            || mount.active_root().is_none()
+            || !expects_frame(&viewport, &contract)
+        {
+            None
+        } else {
+            Some("waiting for its camera")
+        };
+        frame_wait.set_if_neq(SceneFrameWait(wait.map(str::to_owned)));
         return;
     }
+    // `ViewVisibility` also counts a mesh that only a light's shadow view sees.
+    let mesh_in_view = cameras.iter().any(|(camera, visible)| {
+        camera.is_active && !visible.get(TypeId::of::<bevy::mesh::Mesh3d>()).is_empty()
+    });
     let blocker = lunco_capture::screenshot::scene_visual_work_pending(
         &meshes,
         &pending_looks,
@@ -196,7 +233,7 @@ fn report_first_frame(
     .or_else(|| {
         if receipt.views == 0 {
             Some("the viewport has not rendered a view yet".to_owned())
-        } else if in_view.iter().any(|visibility| visibility.get()) && receipt.items == 0 {
+        } else if mesh_in_view && receipt.items == 0 {
             // A camera that sees no mesh draws none; only a visible mesh
             // must reach the frame.
             Some("the viewport has not drawn the scene's meshes yet".to_owned())
@@ -206,6 +243,7 @@ fn report_first_frame(
             None
         }
     });
+    frame_wait.set_if_neq(SceneFrameWait(blocker.clone()));
     match blocker {
         Some(detail) => readiness.report(&hooks, FIRST_FRAME, VIEWPORT_LABEL, &detail),
         None => {
@@ -230,5 +268,33 @@ pub(crate) fn install(app: &mut App) {
                 bevy::render::Render,
                 record_window_render_views.in_set(bevy::render::RenderSystems::Prepare),
             );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lunco_usd_bevy_camera::camera_switch::CameraContractFinding;
+
+    #[test]
+    fn a_scene_waits_for_its_camera_and_a_view_without_one_does_not() {
+        let mut viewport = SceneViewport::default();
+        let mut contract = CameraContractStatus::default();
+        assert!(!expects_frame(&viewport, &contract), "no view is required");
+        contract.required = true;
+        assert!(
+            expects_frame(&viewport, &contract),
+            "the camera is not bound yet, but will be"
+        );
+        contract.findings.push(CameraContractFinding {
+            severity: lunco_core::DiagnosticSeverity::Error,
+            subject: "window-presentation".to_owned(),
+            message: "no camera".to_owned(),
+        });
+        assert!(!expects_frame(&viewport, &contract));
+        viewport.active_camera = Some(Entity::PLACEHOLDER);
+        assert!(expects_frame(&viewport, &contract));
+        viewport.visible = false;
+        assert!(!expects_frame(&viewport, &contract), "a hidden view");
     }
 }

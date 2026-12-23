@@ -437,10 +437,10 @@ impl Plugin for ModelicaUiPlugin {
 
         // ModalQueue + modal host live in lunco-ui. `render_close_dialogs`
         // (added below by ModelicaCommandsPlugin) consumes ModalQueue, so
-        // LuncoUiPlugin must be present whenever Modelica UI is mounted —
+        // ModalPlugin must be present whenever Modelica UI is mounted —
         // not just in the 3D `lunco-luncosim` binary that originally added it.
-        if !app.is_plugin_added::<lunco_ui::LuncoUiPlugin>() {
-            app.add_plugins(lunco_ui::LuncoUiPlugin);
+        if !app.is_plugin_added::<lunco_ui::modal::ModalPlugin>() {
+            app.add_plugins(lunco_ui::modal::ModalPlugin);
         }
 
         // Twin-level change journal subscribes to the generic document
@@ -489,6 +489,10 @@ impl Plugin for ModelicaUiPlugin {
         // supplied by `lunco-modelica-api` and installed by `ModelicaPlugin`.
 
         lunco_core::AppSceneExt::init_scene_resource::<core_observers::PlaybackEntities>(app);
+        lunco_ui::RuntimeUiCapabilities::provide(app, "modelica");
+        lunco_core::AppSceneExt::init_scene_resource::<lunco_exposure_core::EngineExposures>(app);
+        panels::console::install(app);
+        panels::diagnostics::install(app);
         app.init_resource::<WorkbenchState>()
             .init_resource::<lunco_modelica_runner::ExperimentDrafts>()
             .init_resource::<ModelicaDocuments>()
@@ -508,9 +512,6 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(crate::ui::commands::sim::on_set_model_input_requested)
             .add_observer(panels::palette::on_clear_component_drag_payload)
             .add_observer(panels::palette::on_place_component_requested)
-            .add_observer(panels::console::on_clear_console_requested)
-            .add_observer(panels::diagnostics::on_clear_diagnostics_requested)
-            .add_observer(panels::diagnostics::on_diagnostic_jump_requested)
             .add_observer(panels::package_browser::on_open_package_class_requested)
             .add_observer(panels::experiments::on_load_experiment_requested)
             .add_observer(panels::experiments::on_export_experiment_requested)
@@ -524,7 +525,6 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(panels::model_view::on_fast_run_setup_requested)
             .add_observer(clear_modelica_selection_on_twin_closed)
             .init_resource::<LogBuffer>()
-            .init_resource::<panels::diagnostics::DiagnosticsLog>()
             // Journal panel reads directly from the canonical
             // `JournalResource` in `lunco-doc-bevy`; no local cache.
             // Registration of `JournalResource` happens in
@@ -605,6 +605,7 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(panels::package_browser::on_source_bundle_became_ready)
             .add_observer(panels::package_browser::on_library_editor_index_became_ready)
             .add_observer(panels::package_browser::on_source_root_changed)
+            .add_observer(panels::package_browser::on_source_roots_rejected)
             .add_systems(Update, cleanup_removed_simulators)
             .add_systems(Update, link_added_simulators)
             // Coarse cache invalidation: any doc edit can shift
@@ -623,7 +624,6 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(panels::code_editor::editor_on_doc_changed)
             .init_resource::<DocTitleGenCache>()
             .add_systems(Update, derive_doc_title)
-            .add_systems(Update, panels::diagnostics::refresh_diagnostics)
             .add_systems(Startup, register_settings_submenu)
             .add_systems(Startup, register_edit_menu)
             .init_resource::<panels::code_editor::CodeEditorMenuRequest>()
@@ -659,8 +659,6 @@ impl Plugin for ModelicaUiPlugin {
             .register_panel(panels::welcome::WelcomePanel)
             .register_panel(panels::telemetry::TelemetryPanel)
             .register_instance_panel(panels::graphs::ModelicaPlotPanel)
-            .register_panel(panels::console::ConsolePanel)
-            .register_panel(panels::diagnostics::DiagnosticsPanel)
             .register_panel(panels::journal::JournalPanel)
             .register_panel(panels::experiments::ExperimentsPanel)
             .init_resource::<lunco_experiments_ui::ExperimentVisibility>()
@@ -1206,7 +1204,7 @@ fn install_image_loaders_once(
     mut contexts: bevy_egui::EguiContexts,
     server: Res<bevy::asset::AssetServer>,
     resources: Res<lunco_modelica_source_roots::resources::ResourceContextHandle>,
-    settings: Res<lunco_assets_runtime::ui_loader::AssetUiSettings>,
+    settings: Res<lunco_ui::egui_images::AssetUiSettings>,
 ) {
     let Ok(ctx) = contexts.ctx_mut() else {
         // Context not ready yet — the run_if keeps scheduling us so
@@ -1216,7 +1214,7 @@ fn install_image_loaders_once(
     // The language supplies package facts to the common asset byte loader.
     let resources = resources.clone();
     ctx.add_bytes_loader(std::sync::Arc::new(
-        lunco_assets_runtime::ui_loader::AssetBytesLoader::new(
+        lunco_ui::egui_images::AssetBytesLoader::new(
             "modelica",
             server.clone(),
             settings.max_resource_bytes,
@@ -1343,7 +1341,7 @@ fn refresh_resource_image_cache(
     let current = lunco_modelica_ast::source_memo::source_epoch();
     if resources.is_changed() || *epoch != Some(current) {
         if let Ok(ctx) = contexts.ctx_mut() {
-            lunco_assets_runtime::ui_loader::invalidate_resource_images(ctx);
+            lunco_ui::egui_images::invalidate_resource_images(ctx);
             *epoch = Some(current);
         }
     }

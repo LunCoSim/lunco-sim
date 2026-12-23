@@ -95,7 +95,7 @@ output = "textures/earth.png"
 
 [moon]
 name = "Moon Color Map (NASA CGI Moon Kit)"
-url = "https://svs.gsfc.nasa.gov/vis/a000000/a004700/a004720/lroc_color_16bit_srgb_4k.tif"
+url = "https://assets.science.nasa.gov/content/dam/science/cds/svs/a000000/a004700/a004720/lroc_color_16bit_srgb_4k.tif"
 dest = "textures/moon_source.tif"
 
 [moon.process]

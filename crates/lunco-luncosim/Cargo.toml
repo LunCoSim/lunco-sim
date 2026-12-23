@@ -51,7 +51,7 @@ lunco-networking-sync = { path = "../lunco-networking-sync", optional = true }
 avian3d = { workspace = true, optional = true }
 big_space = { workspace = true, optional = true }
 lunco-doc = { path = "../lunco-doc", optional = true }
-lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false, optional = true }
+lunco-doc-bevy = { path = "../lunco-doc-bevy", optional = true }
 lunco-luncosim-core = { path = "../lunco-luncosim-core", default-features = false }
 lunco-luncosim-runtime = { path = "../lunco-luncosim-runtime", default-features = false }
 lunco-luncosim-ui = { path = "../lunco-luncosim-ui", default-features = false, optional = true }

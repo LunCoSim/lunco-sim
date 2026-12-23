@@ -1,6 +1,6 @@
 # Ground stations
 
-Real deep-space facilities, one file per dish. Each is a **thin instance** of
+Real facilities, deep-space and near-Earth, one file per dish. Each is a **thin instance** of
 `components/comms/ground_station.usda`: it names a place, pins it to a geodetic
 point, and sets its aperture. Nothing else.
 
@@ -23,10 +23,20 @@ every traverse scene in the Space School twin.
 | `bear_lakes.usda` | Медвежьи Озёра, Moscow obl. | TNA-1500, 64 m | 55.87, 38.23 | RU deep space |
 | `ussuriysk.usda` | Галёнки, Primorsky Krai | P-2500 / RT-70, 70 m | 44.02, 131.76 | RU deep space |
 | `kalyazin.usda` | Калязин, Tver obl. | RT-64, 64 m | 57.22, 37.90 | RU, VLBI / backup |
+| `svalsat.usda` | Platåberget, Svalbard | 3.7 m class | 78.229, 15.407 | KSAT, near Earth |
+| `trollsat.usda` | Troll station, Antarctica | 3.7 m class | −72.012, 2.535 | KSAT, near Earth |
+| `inuvik.usda` | Inuvik, NWT, Canada | 3.7 m class | 68.318, −133.549 | shared, near Earth |
 
 Bear Lakes + Ussuriysk are the pair that flew **Luna-25** (2023), the most recent
 Russian lunar mission. They sit ~93° of longitude apart, which is what buys most
 of a day's lunar coverage from two sites instead of the DSN's three.
+
+The three near-Earth stations serve satellites in polar orbits, which pass over
+the high latitudes every revolution. Each site has many antennas; the 3.7 m dish
+is the class a small satellite would book, not a particular one. Positions:
+the operators' [FCC filing](https://apps.fcc.gov/els/GetAtt.html?id=205261) for
+the KSAT sites and [SSC](https://sscspace.com/services/satellite-ground-stations/our-stations/inuvik-station/)
+for Inuvik. The pedestal is still the 70 m class one.
 
 **Being in this folder is not a recommendation to use it.** The catalogue holds
 every station worth having authored; a scene picks the subset that is true for
@@ -95,10 +105,7 @@ sits near 3× radius ≈ 19,000 km) while staying under the 384,400 km lunar
 distance, so the six stations do not stack their labels onto the Earth disc in
 the lunar sky.
 
-A screen-constant-size **marker pin** — geometry that subtends a fixed angle
-regardless of range, so a station reads as a shape and not only as text — does
-not exist in the engine today. The shape it would take is the same one
-`link_beam.usda` already uses: a `lunco:placeholder` prim plus a
-`LunCoProgramAPI` driver that rewrites its scale each frame from camera
-distance. That is a general capability (waypoints, POIs, orbiting vessels all
-want it), not a ground-station feature, so it does not belong in this folder.
+A screen-constant **marker pin** (`LunCoMarkerAPI`) marks the site as a shape.
+While the station's link node has a connected peer, a larger green one covers it:
+the `link_marker` program shows its marker from the link kernel's verdict, so a
+station lights up without a script. Any assembly with a link node can use it.

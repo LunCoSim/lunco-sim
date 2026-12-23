@@ -1,6 +1,6 @@
-//! Runtime UI chart plot (`lunco-workbench-runtime-ui` `chart.rs`).
+//! Runtime UI chart plot (`lunco-ui` `chart.rs`).
 //!
-//! Draws up to four series as anti-aliased polylines, a light grid, dashed
+//! Draws up to eight series as anti-aliased polylines, a light grid, dashed
 //! reference line and vertical event markers from normalized points. A point is
 //! `(x, y, valid, 0)` with `x` across the window and `y` up the axis in 0..1;
 //! a segment touching an invalid point is a gap and is not drawn. Each fragment
@@ -8,19 +8,19 @@
 //! grow with the number of points.
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 
-const MAX_SERIES: u32 = 4u;
+const MAX_SERIES: u32 = 8u;
 const POINTS: u32 = 256u;
 const LINE_HALF_WIDTH: f32 = 0.9;
 
 struct Chart {
     header: vec4<f32>,
-    counts: vec4<f32>,
-    colors: array<vec4<f32>, 4>,
+    counts: array<vec4<f32>, 2>,
+    colors: array<vec4<f32>, 8>,
     grid: vec4<f32>,
     reference_color: vec4<f32>,
     marker_color: vec4<f32>,
     markers: array<vec4<f32>, 4>,
-    points: array<vec4<f32>, 1024>,
+    points: array<vec4<f32>, 2048>,
 };
 
 @group(1) @binding(0)
@@ -76,7 +76,7 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
 
     let series_count = min(u32(chart.header.x), MAX_SERIES);
     for (var s = 0u; s < series_count; s++) {
-        let n = u32(chart.counts[s]);
+        let n = u32(chart.counts[s / 4u][s % 4u]);
         if (n < 2u) {
             continue;
         }

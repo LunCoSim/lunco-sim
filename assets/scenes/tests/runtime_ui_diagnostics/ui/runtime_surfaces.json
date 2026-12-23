@@ -69,6 +69,7 @@
       "id": "diag-unbound",
       "title": "diag-unbound",
       "namespace": "diag-nothing-publishes",
+      "expected_in_scenes": ["*.usda"],
       "template": "ui/ok.html",
       "stylesheet": "ui/ok.css",
       "bindings": {
@@ -82,6 +83,29 @@
         "offset": [
           20,
           230
+        ],
+        "width": 240,
+        "height": 40
+      }
+    },
+    {
+      "id": "diag-elsewhere",
+      "title": "diag-elsewhere",
+      "namespace": "diag-published-elsewhere",
+      "expected_in_scenes": ["film/**"],
+      "template": "ui/ok.html",
+      "stylesheet": "ui/ok.css",
+      "bindings": {
+        "label": {
+          "source": "command_sequence"
+        }
+      },
+      "placement": {
+        "mode": "window",
+        "anchor": "top_left",
+        "offset": [
+          20,
+          280
         ],
         "width": 240,
         "height": 40

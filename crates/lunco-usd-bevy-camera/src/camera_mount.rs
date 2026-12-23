@@ -10,10 +10,11 @@
 //! Two systems:
 //! - [`resolve_camera_mounts`] — once per camera explicitly authored with
 //!   `LunCoCameraAPI:cameraPose = "mounted"`: realise it as a grid-direct
-//!   [`MountedCamera`] follower. Other camera poses remain in USD composition.
+//!   [`MountFollower`] follower. Other camera poses remain in USD composition.
 //! - [`follow_mounted_cameras`] — each frame: compose the mount's double-precision
 //!   local-grid pose with the authored offset and write the camera's
-//!   `CellCoord`+`Transform` in that same Grid.
+//!   `CellCoord`+`Transform` in that same Grid. This is the drawn pose; a
+//!   simulation reader gets `mount · offset` from `SimulationPoseQuery`.
 //!
 //! Result: a rover cam at planet-scale distance from the origin renders with
 //! the same precision as the free camera; the persistent world origin tracker
@@ -22,18 +23,9 @@
 use bevy::prelude::*;
 use big_space::prelude::{CellCoord, Grid};
 use lunco_render::SceneCamera;
+use lunco_spatial::MountFollower;
 
 use lunco_camera_core::CameraPoseMode;
-
-/// A camera that rigidly rides `mount` at a fixed local `offset` (grid-direct;
-/// see module docs). Realised from a `def Camera` authored nested under `mount`.
-#[derive(Component)]
-pub struct MountedCamera {
-    /// The prim this camera rides (its original USD parent entity).
-    pub mount: Entity,
-    /// Fixed pose relative to the mount (authored translate + lookAt rotation).
-    pub offset: Transform,
-}
 
 /// One-shot marker: this camera's mount has been resolved, so the resolver
 /// skips it thereafter (grid-direct cameras get it too — nothing more to do).
@@ -80,7 +72,7 @@ pub fn resolve_camera_mounts(
         // same frame (Update commands flush before PostUpdate), and the camera
         // is inactive during load, so there is no visible pop.
         commands.entity(cam).try_insert((
-            MountedCamera {
+            MountFollower {
                 mount: parent,
                 offset: *tf,
             },
@@ -102,14 +94,14 @@ pub fn follow_mounted_cameras(
     mut q_cam: Query<
         (
             Entity,
-            &MountedCamera,
+            &MountFollower,
             &mut CellCoord,
             &mut Transform,
             &ChildOf,
         ),
         (With<SceneCamera>,),
     >,
-    q_spatial: Query<(Option<&CellCoord>, &Transform), Without<MountedCamera>>,
+    q_spatial: Query<(Option<&CellCoord>, &Transform), Without<MountFollower>>,
     q_parents: Query<&ChildOf>,
     q_grids: Query<&Grid>,
     mut commands: Commands,
@@ -182,7 +174,7 @@ mod tests {
 
         app.update();
 
-        assert!(app.world().get::<MountedCamera>(avatar).is_none());
+        assert!(app.world().get::<MountFollower>(avatar).is_none());
         assert!(app.world().get::<CameraMountResolved>(avatar).is_none());
     }
 
@@ -204,7 +196,7 @@ mod tests {
 
         app.update();
 
-        assert!(app.world().get::<MountedCamera>(camera).is_none());
+        assert!(app.world().get::<MountFollower>(camera).is_none());
         assert!(app.world().get::<CameraMountResolved>(camera).is_none());
     }
 
@@ -227,7 +219,7 @@ mod tests {
         app.update();
 
         assert_eq!(
-            app.world().get::<MountedCamera>(camera).unwrap().mount,
+            app.world().get::<MountFollower>(camera).unwrap().mount,
             rover
         );
         assert_eq!(
@@ -266,7 +258,7 @@ mod tests {
             .world_mut()
             .spawn((
                 SceneCamera::default(),
-                MountedCamera {
+                MountFollower {
                     mount: rover,
                     offset,
                 },
@@ -356,7 +348,7 @@ mod tests {
             .world_mut()
             .spawn((
                 SceneCamera::default(),
-                MountedCamera {
+                MountFollower {
                     mount: rover,
                     offset: Transform::from_xyz(0.0, 2.0, 5.0),
                 },
@@ -398,7 +390,7 @@ mod tests {
             .world_mut()
             .spawn((
                 SceneCamera::default(),
-                MountedCamera {
+                MountFollower {
                     mount,
                     offset: Transform::from_xyz(0.0, 2.0, 5.0),
                 },
@@ -413,7 +405,7 @@ mod tests {
         app.add_systems(
             Update,
             (|mut changes: ResMut<Changes>,
-              q: Query<(), (With<MountedCamera>, Changed<Transform>)>| {
+              q: Query<(), (With<MountFollower>, Changed<Transform>)>| {
                 changes.0 += q.iter().count() as u32;
             })
             .after(follow_mounted_cameras),

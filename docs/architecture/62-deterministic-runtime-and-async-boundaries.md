@@ -742,6 +742,14 @@ configured failed-participant action. The item's label is
 `<program> failed: <reason>`. It is a settled failure, not an open wait, so the
 readiness deadline never reports it as an unclosed ticket or overrides the
 policy's action.
+The readiness producer also publishes one `PROGRAM_FAILED` error event with the
+program's prim path and reason, whatever stage it failed in; the status bar and
+Recent Events show it. By default the failure holds only its own subject: the
+scene finishes loading, the window draws it and the other scenarios start, while
+a scenario on or below the held subject stays idle. `GetReadiness.ready` stays
+false. Policy that answers `hold_world` also keeps every scenario stopped, and
+the window still ends its loading state. The `failed_program` editor scene test
+covers the default.
 This includes a USD program rejected before it has a `ModelicaModel`: its
 `SimComponent::Error` is already a terminal preparation fact. The USD readiness
 producer derives one ticket per program from the current solver or pre-solver

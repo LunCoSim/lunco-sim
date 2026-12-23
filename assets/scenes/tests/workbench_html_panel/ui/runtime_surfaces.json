@@ -1,0 +1,24 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "field-notes",
+      "title": "Field notes",
+      "namespace": "field-notes",
+      "template": "ui/notes.html",
+      "stylesheet": "ui/notes.css",
+      "interactive": true,
+      "bindings": { "headline": { "source": "headline" } },
+      "placement": { "mode": "panel", "slot": "right", "group": "analysis" }
+    },
+    {
+      "id": "field-log",
+      "title": "Field log",
+      "namespace": "field-log",
+      "template": "ui/log.html",
+      "stylesheet": "ui/notes.css",
+      "bindings": { "entry": { "source": "entry" } },
+      "placement": { "mode": "panel", "slot": "bottom", "group": "analysis" }
+    }
+  ]
+}

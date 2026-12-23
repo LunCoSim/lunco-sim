@@ -29,8 +29,9 @@ pub struct SunReadout {
 #[derive(Clone, Copy)]
 pub struct JointReadout {
     pub holder: Entity,
-    pub measured: f64,
-    pub commanded: f64,
+    /// `None` until the port owner has a sample to give.
+    pub measured: Option<f64>,
+    pub commanded: Option<f64>,
     pub wired: bool,
 }
 
@@ -177,15 +178,14 @@ pub fn populate_inspector_view(world: &mut World) {
             .find(|((entity, _), _)| *entity == selected)
             .map(|((_, _), label)| label)
     });
-    let joint = if let Some(entity) = selected {
+    // Ports live in the World that owns the simulation. Without a registry
+    // here the Inspector shows no joint readout; a port without a sample
+    // reads as `None` rather than an invented angle.
+    let registry = world.get_resource::<PortRegistry>().cloned();
+    let joint = if let (Some(entity), Some(registry)) = (selected, registry) {
         if let Some(holder) = joint_angle_holder(world, entity) {
-            let registry = world.resource::<PortRegistry>().clone();
-            let measured = registry
-                .read_output_port(world, holder, JOINT_ANGLE_PORT)
-                .unwrap_or(0.0);
-            let commanded = registry
-                .read_input_port(world, holder, JOINT_ANGLE_PORT)
-                .unwrap_or(0.0);
+            let measured = registry.read_output_port(world, holder, JOINT_ANGLE_PORT);
+            let commanded = registry.read_input_port(world, holder, JOINT_ANGLE_PORT);
             let mut cq = world.query::<&lunco_cosim_core::SimConnection>();
             let wired = cq
                 .iter(world)

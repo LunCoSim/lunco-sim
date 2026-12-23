@@ -67,6 +67,63 @@ pub struct GeodeticAnchor {
 #[reflect(Component)]
 pub struct SiteAnchor;
 
+/// The site frame of a surface scene: the `SiteAnchor` geodetic, its body and
+/// that body's radius. Conversions between site positions and
+/// latitude/longitude read it once and convert any number of points in pure
+/// math, through the tangent frame that places entities, so a point and an
+/// entity standing on it agree.
+#[derive(Clone, Debug)]
+pub struct SiteFrame {
+    /// NAIF id of the body.
+    pub body_id: i32,
+    /// The body's name in the registry.
+    pub body_name: String,
+    /// The body's mean radius, metres.
+    pub radius_m: f64,
+    /// Where the site origin lies on the body.
+    pub anchor: Geodetic,
+}
+
+impl SiteFrame {
+    fn tangent(&self) -> LocalTangentFrame {
+        LocalTangentFrame::body_fixed(&self.anchor, self.radius_m)
+    }
+
+    /// Latitude, longitude and height of a site-frame position.
+    pub fn geodetic_of(&self, position: DVec3) -> Geodetic {
+        body_fixed_to_geodetic(self.tangent().to_frame(position), self.radius_m)
+    }
+
+    /// Site-frame position of a point on the body; the exact inverse of
+    /// [`Self::geodetic_of`].
+    pub fn position_of(&self, geodetic: &Geodetic) -> DVec3 {
+        self.tangent()
+            .from_frame(geodetic_to_body_fixed(geodetic, self.radius_m))
+    }
+}
+
+/// Reads the scene's [`SiteFrame`].
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct SceneSite<'w, 's> {
+    anchors: Query<'w, 's, &'static GeodeticAnchor, With<SiteAnchor>>,
+    bodies: Res<'w, crate::registry::CelestialBodyRegistry>,
+}
+
+impl SceneSite<'_, '_> {
+    /// The site frame, unless the scene does not have exactly one `SiteAnchor`
+    /// on a body in the registry.
+    pub fn frame(&self) -> Option<SiteFrame> {
+        let anchor = self.anchors.single().ok()?;
+        let body = self.bodies.get(anchor.body)?;
+        Some(SiteFrame {
+            body_id: body.ephemeris_id,
+            body_name: body.name.clone(),
+            radius_m: body.radius_m,
+            anchor: anchor.geodetic,
+        })
+    }
+}
+
 /// Rotation of `desc`'s body-fixed frame at `epoch_jd` — the exact rotation
 /// `body_rotation_system` applies to the render grids.
 ///
@@ -102,6 +159,27 @@ pub fn body_rotation(desc: &BodyDescriptor, epoch_jd: f64) -> DQuat {
 /// ISS-like i = 51.6° orbit had a ground-track latitude wrong by up to ±23.4°.)
 pub fn equatorial_frame(desc: &BodyDescriptor, epoch_jd: f64) -> DQuat {
     DQuat::from_rotation_arc(DVec3::Y, desc.polar_axis(epoch_jd))
+}
+
+/// Local orbital axes of an orbiting body at `epoch_jd`, in the inertial frame
+/// of [`equatorial_frame`]: cross-track (right of the motion), along-track and
+/// radial up. They play the part that east, north and up play on the ground.
+pub fn orbital_axes(
+    orbit: &crate::kepler::KeplerOrbit,
+    desc: &BodyDescriptor,
+    epoch_jd: f64,
+) -> Option<[DVec3; 3]> {
+    const STEP_DAYS: f64 = 1.0 / 86_400.0;
+    let central = desc.central_gravity();
+    let here = orbit.elements.position_bevy_m(&central, epoch_jd);
+    let next = orbit
+        .elements
+        .position_bevy_m(&central, epoch_jd + STEP_DAYS);
+    let up = here.try_normalize()?;
+    let normal = here.cross(next).try_normalize()?;
+    let frame = equatorial_frame(desc, epoch_jd);
+    // `normal` points left of the motion, so the right-hand axis is its opposite.
+    Some([frame * -normal, frame * normal.cross(up), frame * up])
 }
 
 /// Body-fixed cartesian position of a geodetic point (meters).

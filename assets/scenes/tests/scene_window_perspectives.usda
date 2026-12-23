@@ -1,0 +1,44 @@
+#usda 1.0
+(
+    defaultPrim = "SceneWindows"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "SceneWindows"
+{
+    def Plane "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        uniform token axis = "Y"
+        double width = 200.0
+        double length = 200.0
+    }
+    def DistantLight "Sun"
+    {
+        custom double3 xformOp:rotateXYZ = (-40.0, 30.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def "Rover" (
+        references = @lunco://vessels/rovers/skid_rover.usda@
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 1.3, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Camera "Eye" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 2.0, 9.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/scene_window_perspectives.rhai@
+    }
+}

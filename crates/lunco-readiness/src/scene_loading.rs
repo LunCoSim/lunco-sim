@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use lunco_core::{RuntimeFaults, SceneTransitionCoordinator};
 use lunco_core_runtime::SimulationProgress;
 
-use crate::{ReadinessRegistry, kinds};
+use crate::{Action, ReadinessRegistry, kinds};
 
 /// Initial preparation of the mounted scene, derived from the simulation's
 /// transition, progress, readiness and fault state. A viewer covers its main
@@ -18,7 +18,9 @@ pub struct SceneLoading {
 /// Twin open) or with a scene transition, and lasts through the preparation
 /// of the new scene: while the simulation holds its progress or a readiness
 /// wait other than a failed program is pending. Later edits and waits on a
-/// prepared scene do not start it again; a runtime fault ends it.
+/// prepared scene do not start it again; a runtime fault ends it, and so does
+/// policy that stops the scene for a failed program. The hold for
+/// the window's first frame does not count: the window draws once loading ends.
 pub(crate) fn publish_scene_loading(
     replacement: Option<Res<lunco_core::SceneReplacementPending>>,
     transition: Res<SceneTransitionCoordinator>,
@@ -33,11 +35,16 @@ pub(crate) fn publish_scene_loading(
     // A Twin scene document prepares between its workspace replacement and
     // its scene transition, before any root is mounted: a hold keeps an
     // ongoing load covered whether or not a root is mounted yet.
-    let preparing = scene.loading
-        && (progress.is_held()
-            || readiness
-                .pending()
-                .any(|item| item.kind != kinds::PROGRAM_FAILED));
+    let waiting = readiness
+        .pending()
+        .any(|item| item.kind != kinds::PROGRAM_FAILED);
+    // Policy may stop the whole scene for a failed program. Its scenarios then
+    // never start, so the hold for their sources is not preparation either.
+    let stopped = !waiting
+        && readiness
+            .pending()
+            .any(|item| item.action == Action::HoldWorld);
+    let preparing = scene.loading && !stopped && (progress.is_preparing() || waiting);
     let loading = !faults.active() && (transitioning || preparing);
     if scene.loading != loading {
         scene.loading = loading;
@@ -112,6 +119,37 @@ mod tests {
         app.world_mut()
             .resource_mut::<RuntimeFaults>()
             .raise("test-fault", None, "test", "failed");
+        app.update();
+        assert!(!loading(&app));
+    }
+
+    #[test]
+    fn a_scene_stopped_for_a_failed_program_is_not_loading() {
+        let mut app = App::new();
+        app.init_resource::<SceneTransitionCoordinator>()
+            .init_resource::<SimulationProgress>()
+            .init_resource::<ReadinessRegistry>()
+            .init_resource::<RuntimeFaults>()
+            .insert_resource(SceneLoading { loading: true })
+            .add_systems(Update, publish_scene_loading);
+        app.world_mut()
+            .resource_mut::<SimulationProgress>()
+            .acquire(
+                SimulationProgressKey::scene_datasets(),
+                "Loading authored scenario source",
+            );
+        let mut registry = app.world_mut().resource_mut::<ReadinessRegistry>();
+        registry.begin(crate::Subject::World, kinds::PROGRAM_FAILED, "Model failed");
+        let compiling = registry.begin(crate::Subject::World, kinds::PROGRAM_COMPILE, "Other");
+        for item in registry.items.values_mut() {
+            item.action = Action::HoldWorld;
+        }
+        app.update();
+        assert!(loading(&app), "another program may still become ready");
+
+        app.world_mut()
+            .resource_mut::<ReadinessRegistry>()
+            .finish(compiling);
         app.update();
         assert!(!loading(&app));
     }

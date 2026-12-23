@@ -12,7 +12,9 @@ use bevy::{
 use big_space::prelude::{CellCoord, Grid};
 use lunco_celestial::frames::Center;
 use lunco_celestial::transform::FrameTree;
-use lunco_celestial::{CelestialBody, CelestialBodyRegistry, EphemerisResource, ReferenceFrame};
+use lunco_celestial::{
+    CelestialBody, CelestialBodyRegistry, EphemerisResource, KeplerOrbit, ReferenceFrame,
+};
 use lunco_celestial_spatial_core::ReferenceFrameIndex;
 use lunco_core_runtime::SimTick;
 use lunco_physics::PrescribedSimulationPose;
@@ -25,6 +27,33 @@ pub(crate) fn claim_body(trigger: On<Add<CelestialBody>>, mut commands: Commands
 }
 
 pub(crate) fn release_body(trigger: On<Remove<CelestialBody>>, mut commands: Commands) {
+    commands
+        .entity(trigger.entity)
+        .try_remove::<PrescribedSimulationPose>();
+}
+
+/// An orbiting body is prescribed by its orbit exactly as a natural body is by
+/// the ephemeris, so a probe on it reads one instant together with the Sun and
+/// planets. A body that physics or a surface anchor places has that owner.
+pub(crate) fn claim_orbiter(
+    trigger: On<Add<KeplerOrbit>>,
+    placed_elsewhere: Query<
+        (),
+        Or<(
+            With<avian3d::prelude::RigidBody>,
+            With<lunco_celestial::geo::GeodeticAnchor>,
+        )>,
+    >,
+    mut commands: Commands,
+) {
+    if !placed_elsewhere.contains(trigger.entity) {
+        commands
+            .entity(trigger.entity)
+            .try_insert(PrescribedSimulationPose::Pending);
+    }
+}
+
+pub(crate) fn release_orbiter(trigger: On<Remove<KeplerOrbit>>, mut commands: Commands) {
     commands
         .entity(trigger.entity)
         .try_remove::<PrescribedSimulationPose>();
@@ -50,6 +79,16 @@ pub(crate) struct CelestialSampling<'w, 's> {
             &'static CelestialBody,
             &'static mut PrescribedSimulationPose,
         ),
+    >,
+    orbiters: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static KeplerOrbit,
+            &'static mut PrescribedSimulationPose,
+        ),
+        Without<CelestialBody>,
     >,
     sites: Query<
         'w,
@@ -85,6 +124,9 @@ impl CelestialSampling<'_, '_> {
 
     fn withdraw_poses(&mut self) {
         for (_, _, mut pose) in &mut self.bodies {
+            pose.set_if_neq(PrescribedSimulationPose::Pending);
+        }
+        for (_, _, mut pose) in &mut self.orbiters {
             pose.set_if_neq(PrescribedSimulationPose::Pending);
         }
     }
@@ -170,9 +212,32 @@ impl CelestialSampling<'_, '_> {
             return;
         };
         let inverse_local_axes = local_axes.normalize().inverse();
-        for (entity, body, mut pose) in &mut self.bodies {
+        let registry = &self.registry;
+        // Where each owner puts its body: the solar position of a centre, and the
+        // body's offset from it. The offset stays separate from the astronomical
+        // translation so that a centre shared with the frame cancels exactly.
+        let natural = self.bodies.iter_mut().map(|(entity, body, pose)| {
+            let position = tree
+                .center_in_solar(Center::Body(body.ephemeris_id))
+                .map(|center| (center.raw(), DVec3::ZERO));
+            (entity, position, pose)
+        });
+        let orbiting = self.orbiters.iter_mut().map(|(entity, orbit, pose)| {
+            let position = (|| {
+                let central = registry.get(orbit.body)?;
+                let position = orbit
+                    .elements
+                    .position_bevy_m(&central.central_gravity(), epoch);
+                Some((
+                    tree.center_in_solar(Center::Body(orbit.body))?.raw(),
+                    lunco_celestial::geo::equatorial_frame(central, epoch) * position,
+                ))
+            })();
+            (entity, position, pose)
+        });
+        for (entity, position, mut pose) in natural.chain(orbiting) {
             let sample = (|| {
-                let position = tree.center_in_solar(Center::Body(body.ephemeris_id))?.raw();
+                let (source_center, from_center) = position?;
                 let source_semantic = lunco_celestial::inherited_reference_frame(
                     entity,
                     &self.parents,
@@ -202,7 +267,8 @@ impl CelestialSampling<'_, '_> {
                     frame,
                     tick: *self.tick,
                     position: GridPos(
-                        inverse_local_axes * (axes.inverse() * (position - center) - offset),
+                        inverse_local_axes
+                            * (axes.inverse() * ((source_center - center) + from_center) - offset),
                     ),
                     rotation: GridRot((inverse_local_axes * relative_rotation).normalize()),
                 })

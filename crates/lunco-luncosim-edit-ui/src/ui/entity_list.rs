@@ -1992,7 +1992,7 @@ mod tests {
             Query<(), With<lunco_usd_bevy_scene::UsdSceneRoot>>,
             Query<(), With<lunco_usd_bevy_scene::UsdPreviewOnly>>,
             Query<&ChildOf>,
-            Query<Entity>,
+            lunco_usd_bevy_scene::SceneMembers,
         )>::new(&mut world);
         let (scene_roots, preview_roots, parents, entities) = queries.get(&world).unwrap();
 

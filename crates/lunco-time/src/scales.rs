@@ -45,9 +45,26 @@ pub fn tdb_jd_to_utc_string(epoch_jd: f64) -> TimeResult<String> {
     Ok(format!("{}Z", utc.to_iso8601()?))
 }
 
+/// TDB as UTC in POSIX seconds, the time axis of recorded data. Good to the
+/// 40 µs a Julian date resolves; a leap second has no POSIX value of its own.
+pub fn tdb_jd_to_utc_unix_s(epoch_jd: f64) -> TimeResult<f64> {
+    let tdb = TDB::from_julian_date(JulianDate::from_f64(epoch_jd));
+    let utc = tdb.to_tt_greenwich()?.to_tai()?.to_utc()?.to_julian_date();
+    Ok(((utc.jd1() - UNIX_EPOCH_JD) + utc.jd2()) * crate::SECS_PER_DAY)
+}
+
+/// 1970-01-01T00:00:00 as a Julian date.
+const UNIX_EPOCH_JD: f64 = 2_440_587.5;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn posix_time_matches_the_civil_time_it_names() {
+        let tdb = utc_string_to_tdb_jd("2026-07-01T06:30:00Z").unwrap();
+        assert!((tdb_jd_to_utc_unix_s(tdb).unwrap() - 1_782_887_400.0).abs() < 1e-3);
+    }
 
     #[test]
     fn civil_time_applies_the_atomic_offset_and_round_trips() {

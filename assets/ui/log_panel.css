@@ -1,0 +1,16 @@
+@import "engine_panel.css";
+
+/* Console and Diagnostics: a log under a bar with its actions. */
+
+#log-messages {
+  display: var(--ui-messages-display);
+  flex-direction: column;
+  flex-grow: 1;
+  min-height: 0px;
+}
+#log-empty { display: var(--ui-empty-display); }
+#log-status { display: var(--ui-status-display); }
+
+.table-row-info .table-cell { color: var(--text-color); }
+.table-row-warn .table-cell { color: var(--caution-color); }
+.table-row-error .table-cell { color: var(--danger-color); }

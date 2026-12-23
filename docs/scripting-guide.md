@@ -212,7 +212,11 @@ behavior uses `// @timing simulation` by default. Explicit
 `// @timing presentation` programs run the same task interpreter on application
 frames with presentation-clock waits, including during a simulation pause or
 manual hold. They submit typed domain commands and cannot perform direct
-reflection/structural world writes. Timing metadata does not install schedules. Neither directive
+reflection/structural world writes. A pose that follows a model belongs in a
+simulation-timed program: the window draws between two steps and needs the pose
+of each one. A program that runs once per frame skips steps when time runs
+fast, and the object swings against its orbit. When one script both drives such
+a pose and opens panels, split it in two. Timing metadata does not install schedules. Neither directive
 chooses the script's `Core`, `Application`, or `Twin` owner; Rust assigns that
 owner and the schedules that invoke it. A standalone Twin presentation program
 can start and handle navigation without a scene. Its exact Twin lease and its
@@ -502,7 +506,7 @@ You'll use these constantly (the complete table is in
 |---|---|
 | `cmd(name, #{params})` | **WRITE** — fire any command by name (spawn, possess, set input…). Returns `#{ id, ok, data, error }`. |
 | `query(name, #{params})` | **READ** — call a read-only query provider (Raycast, Nearest, GroundHeight, `CausalTrace`…). Successful data is returned directly; no-data is `()`; failures return `#{ok:false,error}`. |
-| `query("ListSpawnCatalog", #{})` | **READ** — discover the authoritative `entry_id`, name, category, default transform, source, and `origin` (`builtin` or named `twin`) for assets accepted by `cmd("SpawnEntity", ...)`. |
+| `query("ListSpawnCatalog", #{})` | **READ** — discover the authoritative `entry_id`, name, category, `is_test` (under a `tests/` folder; hidden from the Spawn palette unless test assets are shown), default transform, source, and `origin` (`builtin` or named `twin`) for assets accepted by `cmd("SpawnEntity", ...)`. |
 | `query("ValidateTwin", #{path: "/work/rover-twin", policy: "warn"})` | **READ** — admit Twin-wide namespace and loadable-scene preparation; poll with only the returned `operation_id`, consume `ready.report` or terminal `failed.diagnostic`. Collisions default to warnings; `policy: "error"` fails them. |
 | `asset_source_relative_uri(document, relative)` | **READ** — resolve a safe document-relative asset while preserving its stable source identity (`twin://…`, `lunco://…`); URI algebra only, with no filesystem read. |
 | `get(id, "Comp.field")` / `set(id, "Comp.field", v)` | reflected component read/write (vectors → `[x,y,z]`); scalar co-simulation names use the canonical `PortRegistry` surface. |
@@ -598,7 +602,7 @@ Superseded or retired preparations cannot replace a newer report.
 | `despawn(id)` | bool | **structural** — despawn an entity (+children); replicates on a host. *Spawn:* use `cmd("SpawnEntity", #{entry_id, position})` (no generic spawn — clients reconstruct from the catalog); actorless Rhai callers of raw-file scenes also pass a stable nonzero `producer_id` |
 | `emit(name, value?)` | bool | fire a `TelemetryEvent` (delivered to `on_event` on the next scenario pass) |
 | `intent_edge(target, intent, edge)` / `intent_pulse(target, intent)` | command result | emit one target-scoped semantic edge; the runtime publishes it as `intent.edge` with a correlation id usable by `CausalTrace` |
-| `sim_tick()` / `dt()` / `elapsed_seconds()` | i64 / f64 / f64 | fixed simulation clock; Rhai error outside the simulation cycle |
+| `sim_tick()` / `dt()` / `elapsed_seconds()` / `utc()` | i64 / f64 / f64 / string | fixed simulation clock; `utc()` is the admitted tick as ISO 8601 UTC from the mission clock (same start time, same sequence on replay); Rhai error outside the simulation cycle |
 | `execution_context()` | map | read-only owner scope, cycle, phase, selected clock sample, sequence, and event producer stamp; Twin-scoped maps omit workspace Twin identity fields, while an unclassified route has unit scope, cycle, and generation |
 | `rand()` / `rand_range(lo,hi)` / `rand_int(lo,hi)` | f64 / f64 / i64 | **deterministic** RNG — seeded by entity, event producer or cycle sequence, and hook; discrete lifecycle hooks use a stable sequence-free seed |
 | `param(id, key, default)` | any | read a `lunco:param:<key>` attribute from a prim (`custom float lunco:param:wmax = 1.05`); returns `default` if it is absent |
@@ -878,10 +882,17 @@ apply thresholds supplied by the fixture. `system_evidence()` and
 evidence in the same verdict. These helpers read the production surfaces and
 do not change solver policy, add per-tick control, or encode a vehicle name.
 
-Before editing what is visible, call `assembly_edit::viewport()` and use
+Before editing what is visible, read `InspectUsdViewport` with
+`this.window_query` and use
 `CaptureScreenshot` with the image viewer. Correlate the returned preview/view
 handles with `ListOpenDocuments`; tab titles and filesystem names are not
 document identity.
+
+A script runs in the simulation, so `cmd()` of a window command answers
+`pending`: test refusal with `cmd_refused(result)`, or use
+`this.window_command` to wait for the outcome. A test that waits for the window
+bounds the wait with `this.window_overdue(limit)`, which counts the window's
+answers; simulation seconds pass faster than real time in the editor gate.
 
 ```rhai
 let doc = 3;
@@ -1118,14 +1129,16 @@ do not bypass the document journal with a raw USDA rewrite.
 
 For a whole reusable component, use the generic `component_editor` facade. It
 is a Rhai tool library, so its dependencies are loaded through ordinary Rhai
-imports rather than a Rust registry. `selected_update_context(preview, ())`
+imports rather than a Rust registry. `selected_update_context(selection, ())`
 reads the exact selected component, generation, topology, and schema-owned
 property catalog. A Twin or model package supplies the explicit component
 bundle recipe; USD has no standard parametric-recipe schema and the editor
 must not infer one from child names or materials:
 
 ```rhai
-let context = component_editor::selected_update_context(preview, ());
+let selection = this.window_query("selection", "InspectUsdSelection", #{});
+if selection == () { return; }
+let context = component_editor::selected_update_context(selection, ());
 let plan = component_editor::update_plan(
     context.doc_id, context.edit_target, context.path, bundle, bindings,
 );
@@ -1275,9 +1288,9 @@ component. This keeps generated authoring and human editing on the same USD
 paths and validation boundary without adding a Rust policy layer.
 
 When authoring from the open Editor, use
-`assembly_builder::selected_authoring_context(preview)` to turn the current
-single selection into that same exact authoring record. Pass `()` for the
-focused preview or an explicit preview id for a hidden session. It rejects
+`assembly_builder::selected_authoring_context(selection)` to turn the current
+single selection into that same exact authoring record. `selection` is the
+`InspectUsdSelection` answer read with `this.window_query`. It rejects
 no-selection, multiple selection, stale entries, and ambiguous projected paths;
 it never guesses a document or prim from a tab/name. Treat its selection
 identity and generation as a checkpoint before proposing an edit.
@@ -1653,7 +1666,7 @@ fn task(me, ctx) {
 
 For another asynchronous operation use `await_task(submit, poll, complete)`. The submission callback receives `me` and returns a handle. Poll receives `(me, handle)`; return unit while pending and a value on completion. The continuation receives `(me, value)` once. A thrown submission or polling error reaches the continuation as a map with `ok=false` and `error`. Each entry into the task starts a fresh operation. Leaving a task discards its continuation. An HTTP request already sent to the server can still finish and its abandoned handle expires. All three callbacks share scenario state through `this`.
 
-A Twin's own data files are read the same way: `twin_read("data/probe.csv")` (or `twin_read(path, max_bytes)`, at most 16 MiB) returns a handle, and `twin_read_result(id)` is unit while pending, then `#{ ok, text, error }`; `await_task(|me| twin_read(path), |me, id| twin_read_result(id), Fn("loaded"))` wraps it. The path is relative to the Twin and cannot leave it or read `.lunco/`. Parse the text with `parse_csv(text)` (an array of maps by header; `#{ delimiter, header }` options), `parse_jsonl(text)`, `parse_json` or `parse_toml`, and write rows with `to_csv(rows, columns)` or `to_jsonl(values)`; a malformed row throws an error naming its line. `lunco://scripting/lib/geojson.rhai` reads GeoJSON: `geojson::features(text)` validates it, `geojson::to_site(geometry)` places it in the site frame, `geojson::area_m2` and `geojson::length_m` measure it. Celestial data and geodesy are Rust functions: `celestial_bodies()`, `celestial_body(id | name)`, `site_frame()`, `site_position(point)` with batch `site_positions(points)` and `site_geolocations(positions)`, `great_circle_distance(a, b, radius_m)`, `geodetic_to_body_fixed`, `body_fixed_to_geodetic` and `wrap_lon`. See [architecture 63](architecture/63-data-formats-for-scripts.md).
+A Twin's own data files are read the same way: `twin_read("data/probe.csv")` (or `twin_read(path, max_bytes)`, at most 16 MiB) returns a handle, and `twin_read_result(id)` is unit while pending, then `#{ ok, text, error }`; `await_task(|me| twin_read(path), |me, id| twin_read_result(id), Fn("loaded"))` wraps it. The path is relative to the Twin and cannot leave it or read `.lunco/`. Parse the text with `parse_csv(text)` (an array of maps by header; `#{ delimiter, header }` options), `parse_jsonl(text)`, `parse_json` or `parse_toml`, and write rows with `to_csv(rows, columns)` or `to_jsonl(values)`; a malformed row throws an error naming its line. `period_totals(samples, options)` sums timestamped samples or differences counter readings into UTC days, with the coverage of each ([rules](architecture/asset-processing.md#daily-and-other-period-totals)). `lunco://scripting/lib/geojson.rhai` reads GeoJSON: `geojson::features(text)` validates it, `geojson::to_site(geometry)` places it in the site frame, `geojson::area_m2` and `geojson::length_m` measure it. Celestial data and geodesy are Rust functions: `celestial_bodies()`, `celestial_body(id | name)`, `site_frame()`, `site_position(point)` with batch `site_positions(points)` and `site_geolocations(positions)`, `great_circle_distance(a, b, radius_m)`, `geodetic_to_body_fixed`, `body_fixed_to_geodetic` and `wrap_lon`. See [architecture 63](architecture/63-data-formats-for-scripts.md).
 
 The script chooses any `http` or `https` URL, query included. `http_request(url)` sends a GET, `http_request(url, body)` a POST (a unit body sends a GET), and `http_request(method, url, body)` any upper-case method, such as `PUT`, `PATCH` or `DELETE`. A string body is sent as `text/plain`, any other Rhai value as JSON, and unit sends no body. A malformed URL, another scheme or a method that is not an upper-case token throws an error naming it. Redirects are disabled. A Twin never carries an account key: the user's `http_credentials` settings section maps a host to the environment variable that holds its bearer token (`{"http_credentials": {"bearer_env": {"api.example.com": "EXAMPLE_TOKEN"}}}` in `settings.json`); a mapped variable that is not set rejects the request with its name.
 

@@ -1179,6 +1179,7 @@ fn read_physics_scene_tuning(
         collision.sweep_threshold = threshold;
     }
     let solver = lunco_physics::SolverTuning {
+        substeps: lunco_usd_avian_reader::scene_physics_substeps(reader)?,
         restitution_threshold: real(PHYSX_SCENE_BOUNCE_THRESHOLD, true, true)?,
         contact_frequency_factor: real(LUNCO_CONTACT_FREQUENCY_FACTOR, false, false)?,
         contact_damping_ratio: real(LUNCO_CONTACT_DAMPING_RATIO, false, true)?,

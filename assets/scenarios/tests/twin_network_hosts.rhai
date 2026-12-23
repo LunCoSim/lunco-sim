@@ -14,7 +14,10 @@
 // transport error (`.invalid` names never resolve). Another scheme and a
 // lower-case method are rejected with their names.
 const TEST_KIND = "editor";
-const TIMEOUT_TICKS = 1800;
+// Waits are counted in window frames, one per Recent Events answer: simulated
+// time runs far ahead of the window and of the transport.
+const NOTICE_ANSWERS = 200;
+const MAX_ANSWERS = 600;
 const DECLARED_GET = "https://fixture.invalid/search?bbox=1.0,2.0,3.0,4.0&datetime=2026-04-02";
 
 fn simulation_dependencies(me, ctx) {
@@ -22,8 +25,8 @@ fn simulation_dependencies(me, ctx) {
        query_reads: ["GetDiagnostics", "ReadRecentEvents"], required_inputs: [] }
 }
 
-fn notice() {
-    for event in query("ReadRecentEvents", #{ source: "Twin network" }).events {
+fn notice(events) {
+    for event in events {
         if event.message.contains("Twin `Twin network hosts` may reach these hosts") { return event.message; }
     }
     ()
@@ -57,7 +60,7 @@ fn request(method, url, body) {
 fn on_start(me, ctx) {
     this.phase = "hosts";
     this.checks = [];
-    this.waited = 0;
+    this.answers = 0;
 }
 
 fn finish(failure) {
@@ -68,13 +71,17 @@ fn finish(failure) {
 
 fn on_tick(me, ctx) {
     if this.phase == "done" { return; }
-    this.waited += 1;
-    if this.waited > TIMEOUT_TICKS {
+    let recent = this.window_query("recent", "ReadRecentEvents", #{ source: "Twin network" });
+    if recent == () { return; }
+    if recent.ok == false { this.finish("ReadRecentEvents failed: " + recent.to_string()); return; }
+    this.answers += 1;
+    if this.answers > MAX_ANSWERS {
         this.finish("timed out in phase " + this.phase);
         return;
     }
     if this.phase == "hosts" {
-        if (notice() == () || invalid_host() == ()) && this.waited < TIMEOUT_TICKS { return; }
+        let listed = notice(recent.events);
+        if (listed == () || invalid_host() == ()) && this.answers < NOTICE_ANSWERS { return; }
         let declared = cmd("WatchJson", #{ id: "declared", url: "https://fixture.invalid/data.json", every_s: 600 });
         let stopped = cmd("UnwatchJson", #{ id: "declared" });
         let undeclared = cmd("WatchJson", #{ id: "undeclared", url: "https://api.open-meteo.com/v1/forecast", every_s: 600 });
@@ -89,8 +96,8 @@ fn on_tick(me, ctx) {
                 "a plain-http URL is rejected: " + plain),
             t_true(page.ok == false && page.error.contains("host `www.openstreetmap.org` is not declared in [network] page_hosts"),
                 "an undeclared page host is rejected with its name: " + page),
-            t_true(notice() != () && notice().contains("Fetch: fixture.invalid.") && notice().contains("Open pages: Bad Host."),
-                "Recent Events lists the declared hosts: " + notice()),
+            t_true(listed != () && listed.contains("Fetch: fixture.invalid.") && listed.contains("Open pages: Bad Host."),
+                "Recent Events lists the declared hosts: " + listed),
             t_true(invalid_host() != (), "a malformed host entry is reported"),
         ];
         let get = request((), DECLARED_GET, ());

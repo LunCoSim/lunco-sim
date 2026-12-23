@@ -999,7 +999,7 @@ def Xform "World" (
             custom rel material:binding = </World/RangeFinishes/Ceramic>
         }
         def Cube "SidePodL" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMassAPI"]
         )
         {
             double size = 1.0
@@ -1008,9 +1008,12 @@ def Xform "World" (
             custom double3 xformOp:scale = (0.17, 0.22, 2.25)
             color3f[] primvars:displayColor = [(0.02500000037252903, 0.7699999809265137, 0.8700000047683716)]
             bool physics:collisionEnabled = true
+            float physics:mass = 6.0 (
+                doc = "Hollow composite side pod shell, kg."
+            )
         }
         def Cube "SidePodR" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMassAPI"]
         )
         {
             double size = 1.0
@@ -1019,9 +1022,12 @@ def Xform "World" (
             custom double3 xformOp:scale = (0.17, 0.22, 2.25)
             color3f[] primvars:displayColor = [(0.02500000037252903, 0.7699999809265137, 0.8700000047683716)]
             bool physics:collisionEnabled = true
+            float physics:mass = 6.0 (
+                doc = "Hollow composite side pod shell, kg."
+            )
         }
         def Cube "RoofPanel" (
-            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMassAPI"]
         )
         {
             double size = 1.0
@@ -1030,6 +1036,9 @@ def Xform "World" (
             custom double3 xformOp:scale = (1.21, 0.055, 0.73)
             color3f[] primvars:displayColor = [(0.03700000047683716, 0.0949999988079071, 0.20000000298023224)]
             bool physics:collisionEnabled = true
+            float physics:mass = 4.0 (
+                doc = "Roof solar panel, kg."
+            )
         }
         def Cube "CellBus0" (
             prepend apiSchemas = ["MaterialBindingAPI"]

@@ -539,7 +539,52 @@ Follow the [`performance-profiling` skill](../../skills/performance-profiling/SK
 for the current Tracy workflow and evidence requirements. Use the workflow:
 **profile → confirm the owner → fix → re-measure**.
 
-Three regressions/assumptions keep recurring; prefer the by-design fix:
+### What the interface costs
+
+The `InterfaceTimings` query reports, since the last `ResetInterfaceTimings`,
+the count, mean, median, 95th percentile and maximum of:
+
+- `frame`: all work of one window frame, without the frame limiter's wait. It
+  is the only number that includes HTML panels, whose cost is spread over
+  Bevy's style, layout, text and render systems;
+- `pass`: one egui pass, with `shell`, `custom menus` and `panel <id>` inside it.
+
+It also lists the five slowest passes with their reason and parts. It reads the
+spans `frame_pacing` and `workbench_*`, so it works in every build.
+
+`scenes/tests/interface_cost/runner.usda` is the regression gate. It measures
+every compiled perspective beside three rovers, then the Joint State panel, an
+HTML table of live joints, against a blank panel in the same dock slot. Run it
+alone: other work on the machine raises every number.
+
+Measured on a desktop PC in the dev profile, in milliseconds:
+
+| Perspective | Median pass | 95th percentile | Slowest pass while opening |
+|---|---|---|---|
+| View | 0.3 | 0.3 | 0.4 |
+| Analyze | 1.1 | 1.2 | 6 to 8 |
+| Build | 1.8 | 1.9 | 6 |
+| Editor | 1.4 | 1.5 | 2 |
+| Systems | 0.7 | 0.8 | 4 to 6 |
+| Lunica | 0.7 | 0.7 | 2 |
+
+Slow passes come from opening, not from steady work: the first pass that shows a
+panel costs several times its later ones, and opening the same panel again costs
+about a quarter of that. Refresh and pointer passes stay near the median.
+
+An egui panel costs time only in a pass, about 30 times a second while live. An
+HTML panel costs time in every frame: Joint State with live joints adds 0.3 ms
+to a frame. As an egui panel it cost 0.28 ms per pass, 0.06 ms averaged over
+every frame. Two rules keep an idle HTML panel cheap:
+
+- **Write a component only when its value differs.** A write to `Node` or
+  `ClassList` starts a style or layout pass even when the value is the same.
+- **Do not borrow a resource mutably to find out that there is nothing to do.**
+  Iterating `&mut` over it marks it changed, and its readers rebuild.
+
+### Recurring regressions
+
+Prefer the by-design fix for these:
 
 - **Never `(*arc).clone()` a heavy, shared, read-only container** to read it —
   that's a deep copy. Borrow the shared value; clone only the `Arc` when

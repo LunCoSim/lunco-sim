@@ -51,6 +51,14 @@ def Xform "LinkBeam" (
             # 0 = this template draws CONNECTED peers.
             custom float lunco:param:state = 0
             custom float lunco:param:width = 0.04
+            # 1 shows this node's beams to a viewer who leaves "Communication lines"
+            # to the scene, for a scene about its links. The viewer can still show
+            # or hide all of them.
+            custom float lunco:param:showByDefault = 0
+            # Least half-width as a fraction of the camera's distance to the nearer
+            # endpoint, so a link stays visible from a camera that sees the whole
+            # planet. 0 keeps `width` at every distance.
+            custom float lunco:param:widthCamFrac = 0
             custom float lunco:param:nearM = 50000
             # Far-peer beam length fallback for headless rendering, metres. A relay/Earth
             # link is hundreds of thousands of km — a real cylinder that long jitters and

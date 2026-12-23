@@ -6,7 +6,9 @@
 // Recent Events, naming both versions where there are two. The scene itself
 // runs: a requirement is reported, not enforced.
 const TEST_KIND = "editor";
-const TIMEOUT_TICKS = 1800;
+// Waits are counted in Recent Events answers, one per window frame: simulated
+// time runs far ahead of the window that answers.
+const MAX_ANSWERS = 300;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
@@ -25,9 +27,9 @@ fn finding(code, component) {
 }
 
 // Recent Events entries of the requirements check that contain `text`.
-fn raised(text) {
+fn raised(events, text) {
     let count = 0;
-    for event in query("ReadRecentEvents", #{}).events {
+    for event in events {
         if event.message.contains("TWIN_REQUIREMENT_UNMET") && event.message.contains(text) {
             count += 1;
         }
@@ -37,13 +39,19 @@ fn raised(text) {
 
 fn on_start(me, ctx) {
     this.done = false;
-    this.waited = 0;
+    this.answers = 0;
 }
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.waited += 1;
-    if findings().len() < 4 && this.waited < TIMEOUT_TICKS { return; }
+    let recent = this.window_query("recent", "ReadRecentEvents", #{});
+    if recent == () { return; }
+    if recent.ok == false { throw "ReadRecentEvents failed: " + recent.to_string(); }
+    this.answers += 1;
+    let engine_raised = raised(recent.events, "engine 99.0.0");
+    let library_raised = raised(recent.events, "modelica.LunCo 0.9.0");
+    if (findings().len() < 4 || engine_raised == 0 || library_raised == 0)
+        && this.answers < MAX_ANSWERS { return; }
     let engine = finding("twin-requirement-unmet", "engine");
     let library = finding("twin-requirement-unmet", "modelica.LunCo");
     let unknown = finding("twin-requirement-unknown", "modelica.NoSuchLibrary");
@@ -51,13 +59,13 @@ fn on_tick(me, ctx) {
     report_verdict([
         t_true(engine != () && engine.message.contains("needs engine 99.0.0 or newer; this build has "),
             "an older engine names the required and actual versions: " + engine),
-        t_true(library != () && library.message.contains("made for modelica.LunCo 0.9.0; this build has 1."),
+        t_true(library != () && library.message.contains("made for modelica.LunCo 0.9.0; this build has 2."),
             "a library major-version mismatch names both versions: " + library),
         t_true(unknown != () && invalid != (),
             "an unknown component and a malformed version are reported"),
         t_true(findings().len() == 4, "nothing else is reported: " + findings().map(|f| f.subject)),
-        t_true(raised("engine 99.0.0") == 1 && raised("modelica.LunCo 0.9.0") == 1,
-            "each finding is raised once in Recent Events"),
+        t_true(engine_raised == 1 && library_raised == 1,
+            "each finding is raised once in Recent Events: engine " + engine_raised + ", library " + library_raised),
     ], "TWIN REQUIREMENTS CHECK", "TWIN_REQUIREMENTS_CHECK");
     this.done = true;
 }

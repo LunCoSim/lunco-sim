@@ -1,0 +1,44 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461222.500800741
+    def DistantLight "Sun"
+    {
+    }
+    def Scope "Weather" (
+        prepend apiSchemas = ["LunCoDatasetAPI"]
+    )
+    {
+        asset lunco:dataset:artifact = @fixtures/dataset_participant/level.json@
+        custom double outputs:depth = 0.0
+        def Scope "Held" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/failed_program_held.rhai@
+        }
+    }
+    def Scope "Sound" (
+        prepend apiSchemas = ["LunCoDatasetAPI"]
+    )
+    {
+        asset lunco:dataset:artifact = @fixtures/dataset_participant/level.json@
+        custom double outputs:level = 0.0
+    }
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/failed_program.rhai@
+    }
+}

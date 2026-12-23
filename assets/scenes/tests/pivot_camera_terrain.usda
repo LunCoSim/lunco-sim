@@ -1,0 +1,32 @@
+#usda 1.0
+(
+    defaultPrim = "PivotCameraTerrain"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "PivotCameraTerrain" (
+    prepend references = @lunco://scenes/tests/camera_flat_terrain.usda@</CameraFlatTerrain>
+)
+{
+    over "Terrain"
+    {
+        def Xform "Crater" (
+            prepend apiSchemas = ["LunCoTerrainLayerAPI", "LunCoTerrainEditAPI"]
+        )
+        {
+            uniform token lunco:layer = "edit"
+            uniform token lunco:edit:kind = "crater"
+            double2 lunco:edit:center = (0.0, 0.0)
+            double lunco:edit:radius = 30.0
+            double lunco:edit:amount = 25.0
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/pivot_camera_terrain.rhai@
+    }
+}

@@ -50,7 +50,8 @@ use lunco_scripting_bridge_core::{ScenarioAudience, ValueBuilder};
 ///
 /// Scene transitions close this gate until the composed scene and its readiness
 /// participants are admitted. Scenario policy can reference entities other
-/// than its attached owner, so startup waits for the complete readiness set.
+/// than its attached owner, so startup waits until no participant can still
+/// become ready; a failed one does not delay it.
 /// Ready programs run `on_start` before the first fixed tick; the driver then
 /// idles programs whose own subtree is held.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,8 +188,9 @@ fn scenario_self_id(world: &World, entity: Entity) -> i64 {
         .unwrap_or(0)
 }
 
-/// Open scenario lifecycle after all readiness holds for the completed scene
-/// clear. Once opened it stays open: a later dynamically attached participant
+/// Open scenario lifecycle once nothing in the completed scene can still become
+/// ready. A failed program keeps its own subject held and its scripts idle.
+/// Once opened it stays open: a later dynamically attached participant
 /// must not rewind already-running lifecycle state.
 pub fn open_scenarios_when_scene_ready(
     readiness: Option<Res<lunco_readiness::ReadinessState>>,
@@ -200,7 +202,7 @@ pub fn open_scenarios_when_scene_ready(
     }
     let held = readiness
         .as_deref()
-        .is_some_and(|state| state.world_hold || !state.held_entities.is_empty());
+        .is_some_and(|state| state.holds_scene());
     if held {
         return;
     }
@@ -280,15 +282,16 @@ mod readiness_gate_tests {
             let mut readiness = app.world_mut().resource_mut::<ReadinessState>();
             readiness.world_hold = false;
             readiness.held_entities = vec![Entity::from_raw_u32(12).unwrap()];
+            readiness.entity_waits = true;
         }
         app.update();
         assert!(!app.world().resource::<ScenarioExecutionGate>().enabled);
         assert!(app.world().resource::<ScenarioReadinessArm>().0);
 
+        // The wait ended in a failure: the entity stays held, the scene starts.
         app.world_mut()
             .resource_mut::<ReadinessState>()
-            .held_entities
-            .clear();
+            .entity_waits = false;
         app.update();
         assert!(app.world().resource::<ScenarioExecutionGate>().enabled);
         assert!(!app.world().resource::<ScenarioReadinessArm>().0);
@@ -1234,12 +1237,15 @@ pub struct ScenarioDriver<R: ScenarioRuntime> {
     ready_compiles: Mutex<Vec<CompileCompletion<R::PreparedCompile>>>,
 }
 
+/// The window's first frame waits for the prepared scene, and starting its
+/// scripts is part of preparing it.
 fn external_progress_is_held(progress: &lunco_core_runtime::SimulationProgress) -> bool {
     progress.blockers().any(|blocker| {
         !matches!(
             blocker.key.owner,
             lunco_core_runtime::SimulationProgressOwner::ScriptPreparation
                 | lunco_core_runtime::SimulationProgressOwner::PhysicsIntegration
+                | lunco_core_runtime::SimulationProgressOwner::ScenePresentation
         )
     })
 }
@@ -1253,7 +1259,7 @@ fn scenario_startup_is_blocked(world: &World) -> bool {
             .is_some_and(|state| !state.is_ready())
         || world
             .get_resource::<lunco_readiness::ReadinessState>()
-            .is_some_and(|state| state.world_hold || !state.held_entities.is_empty())
+            .is_some_and(|state| state.holds_scene())
         || world
             .get_resource::<lunco_core_runtime::SimulationProgress>()
             .is_some_and(external_progress_is_held)
@@ -1448,6 +1454,17 @@ impl<R: ScenarioRuntime> ScenarioDriver<R> {
                     && !scenario_owner_is_held(world, *entity, &held_roots);
                 if !eligible {
                     cancel_scenario_preparation_admission(world, *entity);
+                    // Other scenarios wait for every open source hold, and this
+                    // one compiles only once it is eligible again.
+                    world.resource_scope(
+                        |world, mut admissions: Mut<ScenarioPreparationAdmissions>| {
+                            if let Some(mut progress) =
+                                world.get_resource_mut::<lunco_core_runtime::SimulationProgress>()
+                            {
+                                admissions.cancel_source(*entity, &mut progress);
+                            }
+                        },
+                    );
                     let remove_dependencies = prior
                         .filter(|state| {
                             state.pending_compile.is_some()
@@ -2960,7 +2977,22 @@ impl<R: ScenarioRuntime> ScenarioDriver<R> {
                     // Severity-derived: an error-carrying set marks Error, a
                     // warning-only set (e.g. a dropped client-peer command)
                     // stays Ready while still surfacing the notice.
-                    Some(diags) => store.set_diagnostics(DocumentId::new(raw), diags),
+                    Some(diags) => {
+                        // A failed lifecycle step stops the scenario, so it
+                        // reaches the log once per distinct report.
+                        if store.diagnostics(DocumentId::new(raw)) != diags.as_slice() {
+                            for diagnostic in diags
+                                .iter()
+                                .filter(|d| d.severity == lunco_doc::DiagnosticSeverity::Error)
+                            {
+                                bevy::log::error!(
+                                    "[scenario] document {raw}: {}",
+                                    diagnostic.message
+                                );
+                            }
+                        }
+                        store.set_diagnostics(DocumentId::new(raw), diags);
+                    }
                     None => store.set_ok(DocumentId::new(raw)),
                 }
             }
@@ -5409,6 +5441,7 @@ mod lifecycle_readiness_tests {
         world.insert_resource(lunco_readiness::ReadinessState {
             world_hold: false,
             held_entities: vec![owner],
+            entity_waits: true,
         });
         world
             .resource_mut::<ScriptEventInbox>()
@@ -5417,10 +5450,7 @@ mod lifecycle_readiness_tests {
         run_scenarios(&mut world);
         assert!(calls.lock().unwrap().is_empty());
 
-        world
-            .resource_mut::<lunco_readiness::ReadinessState>()
-            .held_entities
-            .clear();
+        world.insert_resource(lunco_readiness::ReadinessState::default());
         run_scenarios(&mut world);
         assert_eq!(
             *calls.lock().unwrap(),

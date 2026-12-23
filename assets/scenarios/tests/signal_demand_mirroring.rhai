@@ -4,7 +4,8 @@
 // its own, so every demand comes from this test.
 // The window mirrors only the signal histories it shows: a graph HUD plot
 // demands its signal, the simulation backfills the whole history and then
-// follows it, and a closed plot releases the demand.
+// follows it, and a closed plot releases the demand. A hidden plot releases it
+// too, but keeps the curve it had, so showing it again never starts empty.
 fn on_start(me, ctx) {
     this.failures = [];
     this.receipt_id = ();
@@ -46,6 +47,23 @@ fn check_shown(me) {
             "the window plot holds the simulation history sent on demand"),
     ];
     this.hud = if huds.len() == 1 { huds[0].hud } else { () };
+    this.held = samples;
+}
+fn held_samples() {
+    let huds = if this.receipt.huds == () { [] } else { this.receipt.huds };
+    if huds.len() == 1 && huds[0].signals.len() == 1 { huds[0].signals[0].samples } else { () }
+}
+fn conceal(me) { cmd("SetGraphHud", #{hud: this.hud, visible: false}); }
+fn check_concealed(me) {
+    let samples = this.held_samples();
+    this.failures += [t_true(samples != () && this.held != () && samples.to_float() >= this.held.to_float(),
+        "a hidden plot keeps its curve after its demand is released: " + samples + " of " + this.held)];
+}
+fn reveal(me) { cmd("SetGraphHud", #{hud: this.hud, visible: true}); }
+fn check_revealed(me) {
+    let samples = this.held_samples();
+    this.failures += [t_true(samples != () && this.held != () && samples.to_float() >= this.held.to_float(),
+        "a plot shown again has its whole history: " + samples + " of " + this.held)];
 }
 fn hide(me) {
     this.failures += [t_true(this.hud != () && cmd("RemoveGraphHud", #{hud: this.hud}).ok,
@@ -62,6 +80,10 @@ fn task(me, ctx) {
         wait_until(|m| !clock_snapshot().barrier_held), wait(1.0),
         once(Fn("show")), wait_until(Fn("shown")), wait(0.5),
         once(Fn("request_hud")), wait_until(Fn("hud_ready")), once(Fn("check_shown")),
+        once(Fn("conceal")), wait_until(Fn("released")),
+        once(Fn("request_hud")), wait_until(Fn("hud_ready")), once(Fn("check_concealed")),
+        once(Fn("reveal")), wait_until(Fn("shown")), wait(0.5),
+        once(Fn("request_hud")), wait_until(Fn("hud_ready")), once(Fn("check_revealed")),
         once(Fn("hide")), wait_until(Fn("released")), once(Fn("finished"))
     ])
 }

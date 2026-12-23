@@ -142,7 +142,7 @@ impl Default for CelestialMotionBound {
     }
 }
 
-fn kepler_max_rate_rad_per_day(
+pub(crate) fn kepler_max_rate_rad_per_day(
     orbit: &KeplerOrbit,
     central: &lunco_celestial::kepler::CentralGravity,
 ) -> f64 {
@@ -243,7 +243,18 @@ pub fn bump_celestial_inputs_revision(
     site_moved: Query<(), Changed<lunco_celestial::geo::GeodeticAnchor>>,
     decl_added: Query<(), Added<CelestialBodyDecl>>,
     grid_added: Query<(), Added<SolarSystemRoot>>,
-    orbit_changed: Query<(), Or<(Added<KeplerOrbit>, Changed<KeplerOrbit>)>>,
+    // A modelled orbit is rewritten every tick. Its motion is epoch motion, which
+    // the gate already bounds, so only its arrival is structural.
+    orbit_changed: Query<
+        (),
+        Or<(
+            Added<KeplerOrbit>,
+            (
+                Changed<KeplerOrbit>,
+                Without<lunco_celestial_spatial_core::OrbitState>,
+            ),
+        )>,
+    >,
     directional_light_added: Query<(), Added<bevy::light::DirectionalLight>>,
     mut decl_removed: RemovedComponents<CelestialBodyDecl>,
     mut orbit_removed: RemovedComponents<KeplerOrbit>,
@@ -358,13 +369,39 @@ pub(crate) fn celestial_needs_solve(
     revision: Res<CelestialInputsRevision>,
     activity: Option<Res<lunco_core_runtime::gate::GateActivity>>,
 ) -> bool {
-    let step = settings.map_or_else(
-        || CelestialCadenceSettings::default().max_epoch_step_jd(motion.maximum_rate_rad_per_day),
-        |s| s.max_epoch_step_jd(motion.maximum_rate_rad_per_day),
-    );
     if let Some(activity) = activity {
+        let step = epoch_step_jd(settings.as_deref(), &motion);
         activity.expect_open("celestial_needs_solve", step <= 0.0);
     }
+    needs_solve(
+        celestial.as_deref(),
+        scene_time.as_deref(),
+        &solved,
+        settings.as_deref(),
+        &motion,
+        &revision,
+    )
+}
+
+fn epoch_step_jd(
+    settings: Option<&CelestialCadenceSettings>,
+    motion: &CelestialMotionBound,
+) -> f64 {
+    settings.map_or_else(
+        || CelestialCadenceSettings::default().max_epoch_step_jd(motion.maximum_rate_rad_per_day),
+        |s| s.max_epoch_step_jd(motion.maximum_rate_rad_per_day),
+    )
+}
+
+/// Whether a solve made at `solved` is outside the error budget now.
+pub(crate) fn needs_solve(
+    celestial: Option<&CelestialTime>,
+    scene_time: Option<&lunco_time::SceneTimeState>,
+    solved: &CelestialSolvedEpoch,
+    settings: Option<&CelestialCadenceSettings>,
+    motion: &CelestialMotionBound,
+    revision: &CelestialInputsRevision,
+) -> bool {
     // The bootstrap epoch is deliberately unsolved until the scene-time policy
     // commits its authoritative epoch. Do not interpret that sentinel as work
     // on every render frame while scene admission is still pending.
@@ -382,7 +419,7 @@ pub(crate) fn celestial_needs_solve(
         solved.jd,
         revision.0,
         solved.revision,
-        step,
+        epoch_step_jd(settings, motion),
     )
 }
 

@@ -387,9 +387,14 @@ that consumer and its negative cases.
 
 ## Ownership review
 
-All Rumoca dependencies pin
+All Rumoca dependencies pin upstream
 [CogniPilot/rumoca](https://github.com/CogniPilot/rumoca) `main` at
-`e3ddf25c0ba4fe9e4d8909c3a18628404ec3449c`. That revision includes
+`11a579f9554a5c85f9324f9c9c8c72c75e2c1801`. The session validates its
+class map once per revision, and `class_declaration_uri_query` returns the
+document that declares an exact class name. `lunco-modelica-ast` resolves every
+lexical and imported type through that query, so a lookup does not depend on the
+size of the loaded libraries.
+The upstream revision includes
 `rumoca_sim::native_execution_backend`, which the wheel soil law uses so the
 axle solver's many contact queries run natively, and the native compilation of a
 torn block's tangent schedule (CogniPilot/rumoca#1045 and #1046). It also

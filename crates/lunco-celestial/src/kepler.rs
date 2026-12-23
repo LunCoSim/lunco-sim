@@ -143,7 +143,98 @@ pub fn solve_kepler(mean_anomaly_rad: f64, e: f64) -> f64 {
     ecc_anom
 }
 
+/// Why a state vector describes no orbit this propagator can continue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrbitStateError {
+    NonFinite,
+    /// The body has no gravitational parameter.
+    NoGravity,
+    /// Zero position, or motion straight toward or away from the centre.
+    Radial,
+    /// Parabolic or hyperbolic: the orbit is not closed.
+    Unbound,
+}
+
+impl std::fmt::Display for OrbitStateError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NonFinite => "the state is not finite",
+            Self::NoGravity => "the central body has no gravitational parameter",
+            Self::Radial => "the state has no orbital plane (zero or purely radial motion)",
+            Self::Unbound => {
+                "the state is on an escape trajectory; only closed orbits are supported"
+            }
+        })
+    }
+}
+
 impl KeplerianElements {
+    /// Elements of the orbit through one state vector.
+    ///
+    /// `position_m` and `velocity_m_s` are body-centred in the body's inertial
+    /// equatorial frame, the frame the elements are measured in: +Z is the pole
+    /// and +X the direction RAAN is counted from. `j2000_s` is the state's time
+    /// in seconds since J2000. [`Self::position_bevy_m`] at that time returns the
+    /// same position.
+    pub fn from_state(
+        position_m: DVec3,
+        velocity_m_s: DVec3,
+        j2000_s: f64,
+        central: &CentralGravity,
+    ) -> Result<Self, OrbitStateError> {
+        if !position_m.is_finite() || !velocity_m_s.is_finite() || !j2000_s.is_finite() {
+            return Err(OrbitStateError::NonFinite);
+        }
+        if !central.gm.is_finite() || central.gm <= 0.0 {
+            return Err(OrbitStateError::NoGravity);
+        }
+        let radius = position_m.length();
+        let momentum = position_m.cross(velocity_m_s);
+        let momentum_scale = radius * velocity_m_s.length();
+        if momentum.length() <= 1.0e-9 * momentum_scale || momentum_scale == 0.0 {
+            return Err(OrbitStateError::Radial);
+        }
+        let a = 1.0 / (2.0 / radius - velocity_m_s.length_squared() / central.gm);
+        let ecc_vector = velocity_m_s.cross(momentum) / central.gm - position_m / radius;
+        let e = ecc_vector.length();
+        // `position_bevy_m` limits eccentricity to the same bound.
+        if !a.is_finite() || a <= 0.0 || e >= 0.999_999 {
+            return Err(OrbitStateError::Unbound);
+        }
+        let normal = momentum.normalize();
+        // An equatorial orbit has no node and a circular one no periapsis. Their
+        // angles are then counted from +X and from the node.
+        let node = DVec3::Z.cross(normal).try_normalize().unwrap_or(DVec3::X);
+        let across = normal.cross(node);
+        let in_plane = |v: DVec3| v.dot(across).atan2(v.dot(node));
+        let arg_periapsis = if e > 0.0 { in_plane(ecc_vector) } else { 0.0 };
+        // The angle from the node fixes the position. Taking the anomaly as its
+        // difference from the periapsis cancels the periapsis' own uncertainty,
+        // which is large on a nearly circular orbit.
+        let true_anomaly = in_plane(position_m) - arg_periapsis;
+        let ecc_anomaly = 2.0
+            * ((1.0 - e).sqrt() * (0.5 * true_anomaly).sin())
+                .atan2((1.0 + e).sqrt() * (0.5 * true_anomaly).cos());
+        let epoch_jd = lunco_time::J2000_JD + j2000_s / lunco_time::SECS_PER_DAY;
+        let mut elements = Self {
+            semi_major_axis_m: a,
+            eccentricity: e,
+            inclination_deg: normal.z.clamp(-1.0, 1.0).acos().to_degrees(),
+            raan_deg: node.y.atan2(node.x).to_degrees(),
+            arg_periapsis_deg: arg_periapsis.to_degrees(),
+            mean_anomaly_deg: 0.0,
+            epoch_jd,
+        };
+        // A Julian date is too coarse to hold the time itself, so the anomaly is
+        // moved to the date that was stored.
+        let rounding_s = j2000_s - (epoch_jd - lunco_time::J2000_JD) * lunco_time::SECS_PER_DAY;
+        let mean_anomaly = ecc_anomaly
+            - e * ecc_anomaly.sin()
+            - elements.secular_rates(central).mean_anomaly_rad_s * rounding_s;
+        elements.mean_anomaly_deg = mean_anomaly.to_degrees();
+        Ok(elements)
+    }
+
     /// Orbital period in seconds for central-body `gm` (m³/s²).
     pub fn period_s(&self, gm: f64) -> f64 {
         let a = self.semi_major_axis_m;
@@ -176,6 +267,34 @@ impl KeplerianElements {
             arg_periapsis_rad_s: k * (2.0 - 2.5 * sin2_i),
             mean_anomaly_rad_s: n + k * (1.0 - e * e).sqrt() * (1.0 - 1.5 * sin2_i),
         }
+    }
+
+    /// One closed revolution of the orbit as it is at `epoch_jd`, in the axes of
+    /// [`Self::position_bevy_m`]. The first and last of the `segments + 1`
+    /// points are the body itself. Points are evenly spaced in eccentric
+    /// anomaly, so an eccentric orbit stays smooth at periapsis.
+    pub fn revolution_bevy_m(
+        &self,
+        central: &CentralGravity,
+        epoch_jd: f64,
+        segments: u32,
+    ) -> impl Iterator<Item = DVec3> + use<> {
+        let e = self.eccentricity.clamp(0.0, 0.999_999);
+        let dt_s = (epoch_jd - self.epoch_jd) * 86_400.0;
+        let mean_now = self.mean_anomaly_deg.to_radians()
+            + self.secular_rates(central).mean_anomaly_rad_s * dt_s;
+        let eccentric_now = solve_kepler(mean_now, e);
+        let mean_at = move |eccentric: f64| eccentric - e * eccentric.sin();
+        let (orbit, central) = (*self, *central);
+        (0..=segments).map(move |index| {
+            let ahead = TAU * f64::from(index % segments.max(1)) / f64::from(segments.max(1));
+            let mean_ahead = mean_at(eccentric_now + ahead) - mean_at(eccentric_now);
+            Self {
+                mean_anomaly_deg: orbit.mean_anomaly_deg + mean_ahead.to_degrees(),
+                ..orbit
+            }
+            .position_bevy_m(&central, epoch_jd)
+        })
     }
 
     /// Body-centered position at `epoch_jd` in **Bevy axes, meters** (pole = +Y).
@@ -234,6 +353,108 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_revolution_starts_and_ends_at_the_body_and_stays_on_the_orbit() {
+        let orbit = KeplerianElements {
+            semi_major_axis_m: 24_000.0e3,
+            eccentricity: 0.7,
+            inclination_deg: 63.4,
+            mean_anomaly_deg: 200.0,
+            ..default()
+        };
+        let jd = orbit.epoch_jd + 0.37;
+        let points: Vec<_> = orbit.revolution_bevy_m(&EARTH_J2, jd, 90).collect();
+        let body = orbit.position_bevy_m(&EARTH_J2, jd);
+        assert_eq!(points.len(), 91);
+        assert!(points[0].distance(body) < 1e-3);
+        assert!(points[90].distance(body) < 1e-3);
+        let (low, high) = points.iter().fold((f64::MAX, 0.0_f64), |(low, high), p| {
+            (low.min(p.length()), high.max(p.length()))
+        });
+        assert!(low >= 7_200.0e3 - 1.0 && low < 7_300.0e3, "periapsis {low}");
+        assert!(
+            high <= 40_800.0e3 + 1.0 && high > 40_700.0e3,
+            "apoapsis {high}"
+        );
+    }
+
+    const EARTH_J2: CentralGravity = CentralGravity {
+        gm: 3.986_004_418e14,
+        j2: Some(ZonalJ2 {
+            j2: 1.082_626_68e-3,
+            reference_radius_m: 6_378_137.0,
+        }),
+    };
+
+    /// Body-equatorial axes (+Z pole) of a Bevy-axes vector.
+    fn equatorial(v: DVec3) -> DVec3 {
+        DVec3::new(v.x, -v.z, v.y)
+    }
+
+    #[test]
+    fn a_state_vector_continues_the_orbit_it_came_from() {
+        // Late in 2026, where a Julian date rounds the time by up to 20 µs.
+        let time_s = 850_996_812.345_678;
+        for (e, i, raan, argp, m) in [
+            (0.001, 97.6, 67.5, 30.0, 10.0),
+            (0.0, 51.6, 200.0, 0.0, 123.0),
+            (1.0e-9, 51.6, 200.0, 40.0, 123.0),
+            (0.0, 0.0, 0.0, 0.0, 300.0),
+            (0.7, 63.4, 310.0, 270.0, 181.0),
+            (0.2, 179.0, 10.0, 80.0, 350.0),
+        ] {
+            let source = KeplerianElements {
+                semi_major_axis_m: 6_928_137.0,
+                eccentricity: e,
+                inclination_deg: i,
+                raan_deg: raan,
+                arg_periapsis_deg: argp,
+                mean_anomaly_deg: m,
+                epoch_jd: lunco_time::J2000_JD,
+            };
+            // Two-body velocity of the source at its epoch, from its geometry.
+            let two_body = CentralGravity {
+                j2: None,
+                ..EARTH_J2
+            };
+            let at = |seconds: f64| {
+                equatorial(source.position_bevy_m(
+                    &two_body,
+                    lunco_time::J2000_JD + seconds / lunco_time::SECS_PER_DAY,
+                ))
+            };
+            let step = 20.0;
+            let position = at(0.0);
+            let velocity =
+                (8.0 * (at(step) - at(-step)) - (at(2.0 * step) - at(-2.0 * step))) / (12.0 * step);
+            let derived =
+                KeplerianElements::from_state(position, velocity, time_s, &EARTH_J2).unwrap();
+            let epoch = lunco_time::J2000_JD + time_s / lunco_time::SECS_PER_DAY;
+            let error = equatorial(derived.position_bevy_m(&EARTH_J2, epoch)) - position;
+            // The date holds the time to 20 µs, 0.2 m of motion, which the anomaly
+            // absorbs: evaluated at that date the body is where it was at that date.
+            assert!(error.length() < 0.4, "e={e} i={i}: {error}");
+            assert!(
+                (derived.semi_major_axis_m - source.semi_major_axis_m).abs() < 2.0e3,
+                "e={e} i={i}: a={}",
+                derived.semi_major_axis_m
+            );
+        }
+    }
+
+    #[test]
+    fn states_without_a_closed_orbit_are_refused() {
+        let state = |position, velocity| {
+            KeplerianElements::from_state(position, velocity, 0.0, &EARTH_J2).unwrap_err()
+        };
+        let r = DVec3::X * 7.0e6;
+        assert_eq!(state(DVec3::ZERO, DVec3::Y), OrbitStateError::Radial);
+        assert_eq!(state(r, DVec3::ZERO), OrbitStateError::Radial);
+        assert_eq!(state(r, DVec3::X * 100.0), OrbitStateError::Radial);
+        assert_eq!(state(r, DVec3::Y * 12_000.0), OrbitStateError::Unbound);
+        assert_eq!(state(r, DVec3::Y * f64::NAN), OrbitStateError::NonFinite);
     }
 
     #[test]

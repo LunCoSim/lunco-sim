@@ -60,7 +60,7 @@ lunco-scene-selection = { path = "../lunco-scene-selection" }
 lunco-scene-validation = { path = "../lunco-scene-validation" }
 lunco-assets-datasets = { workspace = true }
 lunco-assets-catalog.workspace = true
-lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }
+lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 
 [dev-dependencies]
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }

@@ -186,6 +186,18 @@ pub struct PendingFocus {
     pub distance: f32,
 }
 
+/// Every producer name under which a camera rig reports its findings. The rigs
+/// run in the window; the simulation World answers diagnostics queries.
+pub const CAMERA_RIG_DIAGNOSTIC_PRODUCERS: &[&str] = &[
+    "avatar-camera",
+    "camera-clip-source",
+    "camera-clipping",
+    "camera-envelope",
+    "camera-follow",
+    "camera-locomotion",
+    "camera-scroll",
+];
+
 /// Replace a diagnostic emitted by a camera transaction.
 ///
 /// Camera adapters use their stable owner name as both the diagnostic code and

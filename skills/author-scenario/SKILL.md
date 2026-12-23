@@ -52,6 +52,9 @@ USD source actors retain one `ScenarioPreparationAdmissions` key through
 loading, document admission and startup. Independent asset requests own separate
 keys. A rejected source keeps its authored path and terminal loader state until
 replacement or removal; it must not reopen admission by deleting the bad input.
+A `RunScenarioAsset` whose program cannot load is a rejected request: it warns,
+fails the command, reaches Recent events, and leaves the simulation running. A
+missing program that the scene authors stops the simulation.
 
 For mission operations, read the generic
 [mission and engineering quality gates](../interactive-component-authoring/references/mission-engineering-quality.md)
@@ -408,7 +411,7 @@ Twin's scene generation changed.
 | `find(name)` / `name(id)` / `usd_path(id)` / `parent`/`children` | entity lookup + hierarchy; `name` is presentation, and `usd_path` reads stable USD identity metadata and is available during dependency planning |
 | `owner_of(id)` / `controller(id)` / `is_controlled(id)` | who's driving (human vs AI vs unowned) |
 | `emit(name, value?)` | fire a `TelemetryEvent` stamped with the simulator `sim_secs` and `sim_tick` (fixed-step delivery waits for a later `SimTick`; a paused simulation uses the next `Update` pass); scalar, array, and map payloads keep their typed structure. During a world-level readiness hold, the shared scenario gate is closed and events are not queued. |
-| `sim_tick()` / `dt()` / `elapsed_seconds()` | available only in simulation-cycle calls, including startup before the first tick; `dt()` is the current simulation step: transport rate never changes it, `SetSimulationRate` does, from the next tick. Each returns a Rhai error in paused lifecycle and one-shot REPL/tool calls |
+| `sim_tick()` / `dt()` / `elapsed_seconds()` / `utc()` | available only in simulation-cycle calls, including startup before the first tick; `dt()` is the current simulation step: transport rate never changes it, `SetSimulationRate` does, from the next tick. `utc()` is the admitted tick as ISO 8601 UTC from the mission clock, so a replay with the same start time gives the same sequence. Each returns a Rhai error in paused lifecycle and one-shot REPL/tool calls |
 | `execution_context()` | read-only owner scope, cycle, phase, clock sample, logical sequence, and event producer stamp |
 | `rand()` / `rand_range(lo,hi)` | **deterministic** RNG (seeded by entity, event producer or cycle sequence, and hook; discrete lifecycle hooks use a sequence-free seed) |
 | `despawn(id)` / `add`/`remove`(id,"Comp",…) | structural. **Spawn:** `cmd("SpawnEntity", #{entry_id, position, producer_id?})` — no generic spawn. Twin Rhai uses its actor identity; actorless Rhai supplies a stable producer id. |
@@ -804,6 +807,12 @@ libraries → `<twin>/tools/*.rhai`.
 3. Drive with prelude verbs (`nav_to`/`drive`/`cmd`) — never a control loop (that's Modelica).
 4. Wire reactions through `emit`/`on_event` (the next scenario pass delivers the event; paused simulations use `Update` while fixed simulation time is stopped).
 5. `RunScenario` on the target gid through the live API; verify with `ScriptInspect`; iterate by re-running (in-place hot-reload, no app restart).
+   A scenario run from a file (`RunScenarioAsset`) also follows edits to the modules it imports, from
+   `lunco://` and `twin://` alike. Save the module, wait for `Reloaded <module>` in the log, then
+   `StopScenario` and run it again; a running scenario restarts by itself. If the module has a syntax
+   error, the run is refused with the file and line and the older module does not run. If an
+   error stays after an edit, check that the file is in the asset root this binary reads, and that the
+   run is windowed: offscreen and headless runs do not watch files. `rhai_import_reload.rhai` is the editor gate.
 6. Persist it as a `LunCoProgramAPI` child prim on the target once it works.
 
 ## Anti-patterns (each has cost real time)

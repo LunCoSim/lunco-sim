@@ -1,5 +1,6 @@
 //! Independently owned HUD cards, perspective scope, and explicit callback lifetimes.
 
+use crate::GuidedCaller;
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 use lunco_command_contracts::{Ack, OpId, Reject};
@@ -33,16 +34,17 @@ struct HudOwner {
     id: HudId,
 }
 
-fn card_owner(hud: &str, twin: Option<lunco_workspace::TwinId>) -> HudOwner {
+fn card_owner(
+    hud: &str,
+    twin: Option<lunco_workspace::TwinId>,
+    script: Option<lunco_core::GlobalEntityId>,
+) -> HudOwner {
     HudOwner {
         twin,
         id: if !hud.is_empty() {
             HudId::Named(hud.to_owned())
         } else {
-            match lunco_scripting_bridge_core::current_self() {
-                0 => HudId::Command,
-                script => HudId::Script(script),
-            }
+            script.map_or(HudId::Command, |script| HudId::Script(script.get()))
         },
     }
 }
@@ -124,23 +126,17 @@ pub(crate) struct GuidedHuds {
 impl SceneResource for GuidedHuds {}
 
 impl GuidedHuds {
-    fn card_mut(&mut self, hud: &str, twin: Option<lunco_workspace::TwinId>) -> &mut HudCard {
-        self.cards.entry(card_owner(hud, twin)).or_default()
+    fn card_mut(&mut self, owner: HudOwner) -> &mut HudCard {
+        self.cards.entry(owner).or_default()
     }
 
-    fn update_card(
-        &mut self,
-        hud: &str,
-        twin: Option<lunco_workspace::TwinId>,
-        clearing: bool,
-        update: impl FnOnce(&mut HudCard),
-    ) {
+    fn update_card(&mut self, owner: HudOwner, clearing: bool, update: impl FnOnce(&mut HudCard)) {
         if clearing {
-            if let Some(card) = self.cards.get_mut(&card_owner(hud, twin)) {
+            if let Some(card) = self.cards.get_mut(&owner) {
                 update(card);
             }
         } else {
-            update(self.card_mut(hud, twin));
+            update(self.card_mut(owner));
         }
     }
 
@@ -200,12 +196,11 @@ fn clear_removed_script_card(
 
 fn clear_current_script_card(
     _: On<super::ClearGuidedOverlay>,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+    caller: GuidedCaller,
     mut hud: ResMut<GuidedHuds>,
     mut commands: Commands,
 ) {
-    if let Ok(twin) = publication_owner(workspace.as_deref(), true) {
-        let current = card_owner("", twin);
+    if let Ok(current) = publication_owner("", &caller, true) {
         hud.remove_where(|owner| *owner == current, &mut commands);
     }
 }
@@ -537,18 +532,16 @@ pub(crate) fn install(app: &mut App) {
         .mark_client_local::<InspectGuidedHud>();
 }
 
-fn publication_owner(
-    workspace: Option<&lunco_workspace::WorkspaceResource>,
-    clearing: bool,
-) -> Result<Option<lunco_workspace::TwinId>, String> {
-    let stopping =
-        lunco_scripting_bridge_core::execution_context().phase == lunco_core::RuntimePhase::Stop;
-    let result = if stopping && !clearing {
+/// The card the calling script may publish to, or clear.
+fn publication_owner(hud: &str, caller: &GuidedCaller, clearing: bool) -> Result<HudOwner, String> {
+    let stopping = caller.stopping();
+    let twin = if stopping && !clearing {
         Err("HUD publication is unavailable during scenario teardown".to_owned())
     } else {
-        super::command_owner_twin(workspace, stopping && clearing)
+        caller.owner_twin(stopping && clearing)
     };
-    result.inspect_err(|error| warn!("[guided-hud] {error}"))
+    twin.map(|twin| card_owner(hud, twin, caller.script()))
+        .inspect_err(|error| warn!("[guided-hud] {error}"))
 }
 
 /// Set the persistent one-line hint. Empty `text` clears it. Rhai: `hint(msg)`
@@ -638,7 +631,7 @@ pub struct SetGuidedHudLayout {
 fn on_set_guided_hud_layout(
     request: On<SetGuidedHudLayout>,
     mut huds: ResMut<GuidedHuds>,
-    owner: Option<Res<lunco_workspace::WorkspaceResource>>,
+    caller: GuidedCaller,
 ) -> Result<Ack, Reject> {
     if cmd.hud.trim().is_empty() {
         return Err(Reject::InvalidOp("HUD layout requires a named card".into()));
@@ -661,8 +654,8 @@ fn on_set_guided_hud_layout(
     {
         return Err(Reject::InvalidOp("HUD title must not be blank".into()));
     }
-    let twin = publication_owner(owner.as_deref(), false).map_err(Reject::InvalidOp)?;
-    huds.update_card(&cmd.hud, twin, false, |card| {
+    let owner = publication_owner(&cmd.hud, &caller, false).map_err(Reject::InvalidOp)?;
+    huds.update_card(owner, false, |card| {
         if let Some(title) = &cmd.title {
             card.title = Some(title.trim().to_owned());
         }
@@ -693,13 +686,11 @@ pub struct GuidedHudActionRequested {
 fn on_set_hint(
     trigger: On<SetHint>,
     mut hud: ResMut<GuidedHuds>,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+    caller: GuidedCaller,
 ) -> Result<Ack, String> {
     let clearing = cmd.text.is_empty();
-    let twin = publication_owner(workspace.as_deref(), clearing)?;
-    hud.update_card(&cmd.hud, twin, clearing, |card| {
-        card.hint = cmd.text.clone()
-    });
+    let owner = publication_owner(&cmd.hud, &caller, clearing)?;
+    hud.update_card(owner, clearing, |card| card.hint = cmd.text.clone());
     Ok(Ack::new(OpId::new()))
 }
 
@@ -707,13 +698,11 @@ fn on_set_hint(
 fn on_set_objectives(
     trigger: On<SetObjectives>,
     mut hud: ResMut<GuidedHuds>,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+    caller: GuidedCaller,
 ) -> Result<Ack, String> {
     let clearing = cmd.text.is_empty();
-    let twin = publication_owner(workspace.as_deref(), clearing)?;
-    hud.update_card(&cmd.hud, twin, clearing, |card| {
-        card.objectives = cmd.text.clone()
-    });
+    let owner = publication_owner(&cmd.hud, &caller, clearing)?;
+    hud.update_card(owner, clearing, |card| card.objectives = cmd.text.clone());
     Ok(Ack::new(OpId::new()))
 }
 
@@ -721,13 +710,13 @@ fn on_set_objectives(
 fn on_set_guided_hud_actions(
     trigger: On<SetGuidedHudActions>,
     mut hud: ResMut<GuidedHuds>,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+    caller: GuidedCaller,
     scene: Option<Res<lunco_core::SceneTransitionCoordinator>>,
     tools: Res<lunco_tools::ToolRegistry>,
     mut commands: Commands,
 ) -> Result<Ack, String> {
     let clearing = cmd.actions.is_empty();
-    let twin = publication_owner(workspace.as_deref(), clearing)?;
+    let owner = publication_owner(&cmd.hud, &caller, clearing)?;
     let binding = if cmd.actions.is_empty() {
         None
     } else {
@@ -746,14 +735,14 @@ fn on_set_guided_hud_actions(
                 &tools,
                 cmd.tool.clone(),
                 cmd.hook.clone(),
-                twin.map(|id| id.raw()),
+                owner.twin.map(|id| id.raw()),
                 lunco_scripting_bridge_core::ToolHookBindingRetention::Surface,
                 scene.as_deref(),
             )
             .inspect_err(|error| warn!("[guided-hud] {error}"))?,
         )
     };
-    hud.update_card(&cmd.hud, twin, clearing, |card| {
+    hud.update_card(owner, clearing, |card| {
         if let Some(previous) = card.actions.take() {
             commands.entity(previous.binding).try_despawn();
         }
@@ -775,10 +764,10 @@ fn on_set_guided_hud_actions(
 fn on_set_guided_hud_perspectives(
     trigger: On<SetGuidedHudPerspectives>,
     mut hud: ResMut<GuidedHuds>,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+    caller: GuidedCaller,
     snapshot: Option<Res<WorkbenchSnapshot>>,
 ) -> Result<Ack, String> {
-    let twin = publication_owner(workspace.as_deref(), false)?;
+    let owner = publication_owner(&cmd.hud, &caller, false)?;
     for id in &cmd.perspectives {
         if !snapshot
             .as_ref()
@@ -789,7 +778,7 @@ fn on_set_guided_hud_perspectives(
             return Err(error);
         }
     }
-    hud.card_mut(&cmd.hud, twin).perspectives = Some(cmd.perspectives.clone());
+    hud.card_mut(owner).perspectives = Some(cmd.perspectives.clone());
     Ok(Ack::new(OpId::new()))
 }
 
@@ -841,6 +830,9 @@ fn on_inspect_guided_hud(
             .map(|r| [r.min.x, r.min.y, r.width(), r.height()])
     };
     let menus: BTreeMap<_, _> = [
+        "menu.file",
+        "menu.network",
+        "menu.network.name",
         "menu.view",
         "menu.huds",
         "menu.huds.show_all",
@@ -1143,7 +1135,7 @@ mod tests {
 
     #[test]
     fn user_visibility_and_collapse_preserve_guidance_and_authored_scope() {
-        let owner = card_owner("lesson", None);
+        let owner = card_owner("lesson", None, None);
         let mut app = App::new();
         app.init_resource::<GuidedHuds>()
             .add_observer(set_card_visibility)
@@ -1185,7 +1177,7 @@ mod tests {
             lunco_core::SceneTeardown,
             |mut hud: ResMut<GuidedHuds>, mut commands: Commands| {
                 let binding = commands.spawn(lunco_core::SceneOwned).id();
-                let card = hud.card_mut("shutdown", None);
+                let card = hud.card_mut(card_owner("shutdown", None, None));
                 card.hint = "outgoing hint".into();
                 card.actions = Some(BoundActions {
                     binding,
@@ -1197,7 +1189,7 @@ mod tests {
             commands.queue(|world: &mut World| {
                 world
                     .resource_mut::<GuidedHuds>()
-                    .card_mut("removal", None)
+                    .card_mut(card_owner("removal", None, None))
                     .objectives = "outgoing objective".into();
             });
         });

@@ -16,15 +16,20 @@
 // lit pixels. A near plane sized for the planet below (550 m at this
 // altitude) clipped the satellite and left the two frames identical.
 const TEST_KIND = "editor";
-const TIMEOUT_TICKS = 2400;
+// Each phase is bounded in window frames, one per answered window read:
+// simulated time runs far ahead of the window that captures.
+const MAX_PHASE_FRAMES = 600;
 
 fn simulation_dependencies(me, ctx) {
-    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: [], required_inputs: [] }
+    #{ modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["ReadExposures"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
     this.phase = "settle";
     this.waited = 0;
+    this.frames = 0;
+    this.frames_phase = "settle";
+    this.answers = #{};
     this.checks = [];
     this.samples = [];
     this.ticks = 0;
@@ -40,8 +45,25 @@ fn on_event(me, evt, ctx) {
     if evt.name == "viewport.image.failed" { this.failed[evt.value.request] = evt.value.error; }
 }
 
+// The window's answer to the one `name` command issued under `key`, or ()
+// while it is pending.
+fn answer(key, name, params) {
+    if !(key in this.answers) {
+        let r = this.window_command(key, name, params);
+        if r == () { return (); }
+        this.answers[key] = r;
+    }
+    this.answers[key]
+}
+
+// Seconds of the tick the scene's positions belong to. The satellite is placed
+// at each tick; the snapshot's celestial epoch is the per-frame sample taken
+// before the frame's ticks ran.
+fn tick_seconds() { clock_snapshot().admitted_sim_elapsed_s }
+
 fn measure(token) {
-    let r = cmd("MeasureScreenshot", #{ threshold: 0.05, request: token });
+    let r = this.answer("measure_" + token, "MeasureScreenshot", #{ threshold: 0.05, request: token });
+    if r == () { return false; }
     if !r.ok { this.finish("MeasureScreenshot " + token + " refused: " + r.error); }
     r.ok
 }
@@ -69,8 +91,18 @@ fn distance(a, b) {
 
 fn on_tick(me, ctx) {
     if this.phase == "done" { return; }
+    // The camera arm settles and the window draws in real time, so this test
+    // runs at 1x. The editor runner asks for 64x at some point after the scene
+    // starts playing.
+    if clock_snapshot().transport_rate != 1.0 { cmd("SetTimeTransport", #{ playing: true, rate: 1.0 }); return; }
     this.waited += 1;
-    if this.waited > TIMEOUT_TICKS { this.finish("timed out in phase " + this.phase); return; }
+    if this.frames_phase != this.phase { this.frames_phase = this.phase; this.frames = 0; }
+    let frame = this.window_query("frame", "ReadExposures", #{ surface: "engine-health" });
+    if frame != () {
+        if frame.ok == false { this.finish("ReadExposures failed: " + frame.to_string()); return; }
+        this.frames += 1;
+    }
+    if this.frames > MAX_PHASE_FRAMES { this.finish("timed out in phase " + this.phase); return; }
     if this.phase == "settle" {
         if this.waited == 1 {
             // The scene runner solves the celestial tree every frame; use the
@@ -90,12 +122,12 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == "sample" {
-        this.samples.push(#{ p: world_pos(this.sat), t: clock_snapshot().celestial_epoch_jd * 86400.0 });
+        this.samples.push(#{ p: world_pos(this.sat), t: tick_seconds() });
         let n = this.samples.len();
         if n >= 2 && this.samples[n - 1].t > this.samples[n - 2].t { this.ticks += 1; }
         // Sample 60 simulation ticks, however fast the window renders.
         if this.ticks < 60 && n < 2000 { return; }
-        // Celestial time advances on the simulation tick; a window rendering
+        // Time advances on the simulation tick; a window rendering
         // faster shows some frames at the same instant.
         let advanced = 0;
         let moved = 0;
@@ -117,22 +149,31 @@ fn on_tick(me, ctx) {
             "the satellite moves whenever time advances: " + moved + " of " + advanced + " frames"));
         this.checks.push(t_true(largest <= largest_expected,
             "no frame jumps beyond its orbital motion: worst step " + largest + " m against " + largest_expected + " m"));
-        let follow = cmd("FollowTarget", #{ target: this.sat });
+        this.phase = "follow";
+        return;
+    }
+    if this.phase == "follow" {
+        let follow = this.answer("follow", "FollowTarget", #{ target: this.sat });
+        if follow == () { return; }
+        // The scene's avatar arrives after its root is placed in the world;
+        // until then the follow is refused, so ask again.
+        if !follow.ok && follow.error.contains("embodiment") { this.answers.remove("follow"); return; }
         this.checks.push(t_true(follow.ok, "the Avatar follows the satellite: " + follow));
         this.phase = "frame";
-        this.waited = 0;
-        this.follow_s = clock_snapshot().celestial_epoch_jd * 86400.0;
+        this.follow_s = tick_seconds();
         return;
     }
     if this.phase == "frame" {
         // Let the arm settle for 3 s, however fast the window renders.
-        if clock_snapshot().celestial_epoch_jd * 86400.0 - this.follow_s < 3.0 { return; }
-        let zero = cmd("MeasureScreenshot", #{ threshold: 0.0, request: "zero" });
-        let empty = cmd("MeasureScreenshot", #{ threshold: 0.5, region: [0, 0, 0, 4], request: "empty" });
+        if tick_seconds() - this.follow_s < 3.0 { return; }
+        // The four requests are issued together, in this order.
+        let zero = this.answer("zero", "MeasureScreenshot", #{ threshold: 0.0, request: "zero" });
+        let empty = this.answer("empty", "MeasureScreenshot", #{ threshold: 0.5, region: [0, 0, 0, 4], request: "empty" });
+        let outside = this.answer("outside", "MeasureScreenshot", #{ threshold: 0.5, region: [100000, 100000, 4, 4], request: "outside" });
+        let busy = this.answer("busy", "MeasureScreenshot", #{ threshold: 0.5, request: "busy" });
+        if zero == () || empty == () || outside == () || busy == () { return; }
         this.checks.push(t_true(!zero.ok && zero.error.contains("between 0 and 1"), "a zero luma threshold is refused: " + zero));
         this.checks.push(t_true(!empty.ok && empty.error.contains("positive"), "an empty region is refused: " + empty));
-        let outside = cmd("MeasureScreenshot", #{ threshold: 0.5, region: [100000, 100000, 4, 4], request: "outside" });
-        let busy = cmd("MeasureScreenshot", #{ threshold: 0.5, request: "busy" });
         this.checks.push(t_true(outside.ok, "a region is admitted before the frame size is known: " + outside));
         this.checks.push(t_true(!busy.ok && busy.error.contains("pending"),
             "a second capture while one is pending is refused: " + busy));
@@ -153,11 +194,10 @@ fn on_tick(me, ctx) {
         if !this.measures.contains("shown") { return; }
         if !this.set_body_visible(false) { return; }
         this.phase = "hide";
-        this.waited = 0;
         return;
     }
     if this.phase == "hide" {
-        if this.waited < 10 { return; }
+        if this.frames < 10 { return; }
         if !this.measure("hidden") { return; }
         this.phase = "hidden";
         return;

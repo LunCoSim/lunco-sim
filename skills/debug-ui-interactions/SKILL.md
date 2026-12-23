@@ -24,13 +24,15 @@ part of the failure.
 For a Twin-specific keymap, declare `input_bindings = "<file>.json"` in the
 `twin.toml` [documents] table; the file has `kind: "lunco.input-bindings.v1"`
 and semantic bindings/chords or `command_bindings`. Settings → Keybindings edits
-the global map through typed setters. A Twin chord displaces conflicting global
+the global map through typed setters, and its controls are pressed and typed in
+with the runtime UI test commands on surface `input_keybindings`. A Twin chord displaces conflicting global
 chords only in the effective map; inspect `InspectInputBindings` and Recent Events
 for the winning and displaced identities. Command shortcuts use reflected command
 dispatch, including terminal rejection reporting.
 Normal Twin loading discovers it. `InputBindingsSettings` retains user
 preferences; all input consumers and `input_binding(...)` read the composed
-`ActiveInputBindings`. Omitted entries inherit; explicit empty lists unbind.
+`ActiveInputBindings`. The window owns rebinding; the simulation's scripts see it
+a few updates after the command succeeds, so wait for the new label. Omitted entries inherit; explicit empty lists unbind.
 Verify a fresh direct `OpenTwin` without launcher configuration, actual actuator
 response and release, then replacement/restoration of user bindings. Scene
 profiles must never be copied into the global settings file.
@@ -287,7 +289,10 @@ It does not verify OS, compositor, or winit input
 delivery; actual headful input remains a separate check. Do not use
 simulation-time sleeps or encode progression as numeric phase state.
 The repeatable production gate is `assets/scenes/tests/editor/route_interaction/route_interaction.usda`,
-run by `scripts/run_editor_scene_tests.sh`; it uses `InjectWindowInput` to send
+run by `scripts/run_editor_scene_tests.sh`, which runs `EDITOR_JOBS` scenes at
+once (default 3) and input-injecting or real-time scenes one at a time. Leave
+the desktop focus on the test window while those run: losing focus cancels a
+drag. The gate uses `InjectWindowInput` to send
 typed Bevy window events through picking and verifies the mounted fixture,
 waypoint hit, semantic context intent, unchanged pre-menu selection, live scene
 selection in the focused editor owner, explicit Move menu action, ghost

@@ -1,0 +1,5 @@
+name = "globe_memory_limit"
+version = "0.1.0"
+
+[settings]
+"celestial.globe_lod.max_resident_mesh_bytes" = 1048576

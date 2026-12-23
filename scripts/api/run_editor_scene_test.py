@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
-from runtime import POLL_INTERVAL_S, ProductionSession, ROOT, get_json
+from runtime import POLL_INTERVAL_S, ProductionSession, ROOT, get_json, wait_for_ready
 
 
 def tail(path: Path, lines: int = 20) -> str:
@@ -110,6 +111,8 @@ def wait_for_scene_time_selection(
 
 
 def run(port: int, timeout: float, scene: str, log_path: Path, scenario: str | None = None) -> int:
+    # A scene test neither reads nor writes the user's settings.
+    os.environ["LUNCOSIM_EPHEMERAL_SETTINGS"] = "1"
     verdict = ""
     error = ""
     try:
@@ -118,9 +121,12 @@ def run(port: int, timeout: float, scene: str, log_path: Path, scenario: str | N
             extra_args=("--no-throttle", "--scene", scene),
             log_path=log_path,
             windowed=True,
+            require_readiness=False,
         ) as session:
             pid = session.process.pid
             print(f"OWNED pid={pid} port={port} cwd={ROOT}", flush=True)
+            # A scene may test how a failed program is handled.
+            wait_for_ready(port, timeout, allow_failed_programs=True)
             wait_for_scene(session, scene, min(timeout, 45.0))
             # Wait for the scene-time selection boundary before issuing this
             # test's transport command while asynchronous scene preparation is
@@ -132,7 +138,9 @@ def run(port: int, timeout: float, scene: str, log_path: Path, scenario: str | N
             transport = session.post({
                 "type": "ExecuteCommand",
                 "command": "SetTimeTransport",
-                "params": {"playing": True},
+                # Simulated-time waits finish as fast as the machine steps; a
+                # test that measures real time sets its own rate.
+                "params": {"playing": True, "rate": 64.0},
             })
             if transport.get("error") or transport.get("data", {}).get("accepted") is not True:
                 raise RuntimeError(f"could not start the editor test simulation: {transport!r}")

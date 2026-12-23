@@ -1,0 +1,5 @@
+name = "Rhai import reload"
+version = "0.1.0"
+
+[usd]
+default_scene = "runner.usda"

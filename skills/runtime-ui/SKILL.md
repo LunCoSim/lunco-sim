@@ -2,10 +2,10 @@
 name: runtime-ui
 description: >
   Author or review a reloadable application or Twin HTML/CSS-like runtime
-  surface in LunCoSim. Use this for HUDs, telemetry cards, progress overlays, view
+  surface in LunCoSim. Use this for HUDs, new dock panels, telemetry cards, progress overlays, view
   switchers, runtime UI bindings, HTML/CSS hot reload, HUI, Flair,
   EngineExposures, or questions about the limits of the native HTML UI. Use
-  lunco-ui instead for workbench/egui panels and docking internals.
+  lunco-ui instead for existing egui panels and docking internals.
 ---
 
 # Runtime-authored UI
@@ -20,7 +20,7 @@ Before changing a runtime surface, read:
    egui, the workbench, or docking
 4. [`skills/test-via-api/SKILL.md`](../test-via-api/SKILL.md) for live verification
 
-The generic implementation is `lunco-workbench-runtime-ui`; the `luncosim`
+The generic implementation is `lunco-ui`; the `luncosim`
 windowed host in `crates/lunco-luncosim-ui/src/ui/` supplies app-specific gates,
 capture mode, and action handling. Do not assume that `lunica` or a headless
 server has this surface manifest.
@@ -39,7 +39,12 @@ semantics.
 
 Use runtime HTML/CSS for a small authored presentation surface that should be
 changed without recompiling Rust: HUDs, status cards, progress overlays,
-telemetry summaries, and simple buttons.
+telemetry summaries, simple buttons, and new dock panels. A surface with
+`"placement": { "mode": "panel", "slot": "right" }` is a dock tab that
+perspective policies place by id; see
+[HTML dock panels](../../docs/architecture/runtime-authored-ui.md#html-dock-panels)
+for its fields, for the steps that move an egui panel to HTML, and for the
+reasons that still justify an egui panel.
 
 Use `lunco-workbench`/egui for the application shell, docking, code editors,
 large inspectors, rich text input, complex forms, modal dialogs, and controls
@@ -133,8 +138,10 @@ simulation. Choose the owner by what the value is:
 | State | Owner | API |
 |---|---|---|
 | Selected tab, open form, chosen date, caption, a shown number | Twin screen value, held until the Twin closes | `SetRuntimeUiValues`, `InspectRuntimeUiValues`, `ClearRuntimeUiValues` |
-| What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm`; pick with `<select>` (a list) or `<choice>` (inline options: segmented control, or a toggle over two rows) over a data source |
+| What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm`; pick with `<select>` (a list) or `<choice>` (inline options: segmented control, or a toggle over two rows) over a data source; `<checkbox>` for on/off and `<slider>` for a number in a range; `<number>` for an exact number with a unit, `<vector>` for two to four of them, `<color>` for a colour, `<shortcut>` to record a key |
+| A list of commands behind one button | Twin data source | `<menu tag:ui_source="id" tag:ui_action="id">`; the action carries the row's `key` |
 | Option lists and rows | Twin data source | `SetRuntimeUiDataSource`; show rows with a manifest table and `<table tag:ui_table="id">` |
+| Nodes and wires the user arranges and connects | Twin data sources; the Twin answers every edit by publishing again | `diagrams` + `<diagram tag:ui_diagram="id">`, `InspectRuntimeUiDiagrams` |
 | A preference that should persist, a workspace page | Twin setting | `set_twin_setting`, `selection_setting` |
 | A simulated quantity | Its port or exposure | a `port` binding, or a projection policy |
 | Recent history of a recorded signal | A manifest chart | `charts` + `<chart tag:ui_chart="id">`, `InspectRuntimeUiCharts` |
@@ -159,16 +166,22 @@ window, optional reference line, event markers and axis limits) and place
 size, plus `chart-legend`, `chart-series` and `chart-axis`. The plot is drawn on
 the GPU and resizes with its node. See "Charts" in
 `docs/architecture/runtime-authored-ui.md`;
-`assets/scenarios/tests/runtime_ui_chart.rhai` is the reference test.
+`assets/scenarios/tests/runtime_ui_chart.rhai` is the reference test. For zoom,
+pan and a cursor set `"interactive": true`; to compare signals in several charts
+give them the same `"time_axis"`; to let the user add signals set
+`"accepts_signals": true` and give the draggable elements `tag:ui_signal_prim`
+and `tag:ui_signal`. `runtime_ui_chart_explore.rhai` tests these.
 
 Tables replace flat per-cell fields (`s0..s10`): declare the table over a data
 source in the manifest (columns with field, header, width, alignment; the empty
 text; an optional `row_action`), place `<table tag:ui_table="id" tag:class="...">`
 and publish rows with `SetRuntimeUiDataSource`. Rows are keyboard controls and
-the body scrolls. A publication over the limits is rejected with a
-`data-rejected` diagnostic. See "Tables" in
+the body scrolls. A table takes up to 10,000 rows and mounts only those in view:
+publish long lists in parts and change single rows with `merge: true`. A
+publication over the limits is rejected with a `data-rejected` diagnostic. See "Tables" in
 `docs/architecture/runtime-authored-ui.md`;
-`assets/scenarios/tests/runtime_ui_table.rhai` is the reference test.
+`assets/scenarios/tests/runtime_ui_table.rhai` is the reference test. For a log,
+set `follow_end`, `row_class` and the width `fit` on the last column.
 
 ## User visibility
 
@@ -405,6 +418,7 @@ port names with `ListPorts`; a wrong name raises
 `runtime-ui-binding-source-missing`.
 
 Only bindings with `"css": true` also project `--ui-<property-name>` into CSS.
+For a list of unlike rows, declare `template_field` and `row_templates`.
 For collection rows, explicitly list presentation fields in the collection's
 `css` array. Each row publishes its own `--ui-<field-name>` custom properties.
 Use these in Flair for dynamic layout, including collapsed details and hidden
@@ -434,6 +448,7 @@ Size a surface from theme tokens and `rem`, never from a private pixel scale:
 
 | Tokens | Theme source |
 |---|---|
+| `--dock-background` | Fill the dock paints behind its tabs; the background of a dock panel's root |
 | `--panel-background`, `--panel-border`, `--panel-inner`, `--button-background`, `--button-border`, `--text-color`, `--muted-color`, `--accent-color`, `--active-text-color`, `--ok-color`, `--caution-color`, `--warm-color`, `--danger-color`, `--highlight-color` | `DesignTokens` colours |
 | `--space-item`, `--space-panel`, `--button-padding-x`, `--button-padding-y` | `SpacingScale` |
 | `--radius-window`, `--radius-button`, `--radius-panel` | `RoundingScale` |
@@ -463,7 +478,8 @@ Add a surface entry to the application manifest or a Twin-owned JSON document
 with `kind: "lunco.runtime-ui-manifest.v1"`, declared as
 `runtime_ui = "ui/runtime_surfaces.json"` in the `twin.toml` [documents]
 table. Normal Twin loading reads the declared document through the shared JSON
-asset lifecycle; an undeclared manifest is not read. Use the default `workspace` owner
+asset lifecycle; an undeclared manifest is not read, and `ValidateTwin` warns
+about it with `twin-document-undeclared`. Use the default `workspace` owner
 for scene and Twin controls. A Twin can add or replace shared workspace
 surfaces by ID. Set `"owner": "application"` in the application manifest for
 a surface that stays available across Twin changes. Its ID and namespace are
@@ -735,6 +751,13 @@ HUI/Flair style work with change detection, and the startup resolver ignores a
 zero-sized target in favor of the live primary window
 dimensions.
 
+Checkboxes, sliders, menus and `tag:ui_tooltip` are described in
+[Checkboxes, sliders, menus and tooltips](../../docs/architecture/runtime-authored-ui.md#checkboxes-sliders-menus-and-tooltips).
+Their actions carry a typed `value` (boolean or float) or `key`; form fields are
+text. Exact numbers, vectors and colours are in
+[Numbers, vectors and colours](../../docs/architecture/runtime-authored-ui.md#numbers-vectors-and-colours):
+one gesture emits one action, so answer it with one document command.
+
 ### 4. Map actions through the existing command path
 
 The HTML callback name is only an authored binding. The manifest maps it to a
@@ -833,10 +856,13 @@ For a markup/style-only change:
    "runtime-ui" }`. Each finding names the surface, the authored file and the
    reason: `runtime-ui-template-invalid`, `runtime-ui-stylesheet-invalid`,
    `runtime-ui-policy-failed`, `runtime-ui-surface-unbound` (a Twin surface
-   whose namespace nothing publishes once the scene has settled) and
+   whose namespace nothing publishes once the scene has settled; list the
+   scenes that do publish it in `expected_in_scenes` when others need not) and
    `runtime-ui-value-dropped` (a binding whose value is not a scalar, or has
    no `map` entry) and `runtime-ui-binding-source-missing` (a `port` binding
-   whose prim or port the scene does not have). A finding is raised once in Recent Events, with no
+   whose prim or port the scene does not have) and
+   `runtime-ui-control-invalid` (a checkbox, slider or menu with unusable
+   settings or form value, which takes no input). A finding is raised once in Recent Events, with no
    on-screen notice, and is withdrawn when the file or binding is repaired.
    A stylesheet with any CSS error fails to load rather than half-applying.
 
@@ -889,7 +915,7 @@ dataset lifecycle transitions and verify Twin replacement retires the scope.
 ## Current non-goals
 
 Do not assume support for browser DOM APIs, JavaScript, form submission or
-validation beyond the [form contract](#forms), rich text editing, sliders, calendar
+validation beyond the [form contract](#forms), rich text editing, calendar
 date pickers (offer dates as `<select>`/`<choice>` rows), virtualised lists, screen-reader conformance, arbitrary web
 CSS, `!important`, global stylesheets, font fallback chains, `var()`
 fallbacks, or mixed-unit `font-size`. Add a deliberate engine/runtime contract and

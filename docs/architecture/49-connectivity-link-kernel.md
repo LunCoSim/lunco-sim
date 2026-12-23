@@ -68,7 +68,9 @@ the moment the core branches on `class == "relay"`, the domain is back in Rust.)
 range → local elevation at each end → analytic body occlusion (`segment_hits_sphere`
 over the body registry) → terrain occlusion → authored occluders. It then publishes
 `LinkState` and emits `link.aos` / `link.los` telemetry events on the rising/falling
-edges. The system is scheduled only when its sim-time cadence expires; the
+edges. It runs at the start of a simulation step, from the poses and the epoch of
+that moment, so a late model or a slow computer cannot change what a step reads.
+The system is scheduled only when its sim-time cadence expires; the
 cadence cursor and edge history are scene-scoped and reset at teardown. The
 Wi-Fi projection likewise wakes only when a `WifiNode` or its source
 `LinkGeometryState` changes. These scheduler gates do not alter the authored
@@ -284,6 +286,22 @@ the standard does not, and namespace it.
 
 Scenes: `link.usda` (orbital smoke), `comms_wall.usda` (occlusion — a rover, a
 mast, and a wall between them), `comms_demo.usda` (the full DSN demo).
+
+### What a viewer sees
+
+Two programs draw the graph, both from the kernel's verdict and with no script:
+
+- `link_beams` (`components/comms/link_beam.usda`) draws a beam per peer.
+  `lunco:param:showByDefault` says whether a node's beams show; the viewer's
+  "Communication lines" setting follows that, or shows or hides every beam.
+  `lunco:param:widthCamFrac` keeps a beam visible from a camera that sees the
+  whole planet.
+- `link_marker` shows the `LunCoMarkerAPI` marker it sits under while the link
+  node of the same assembly has a connected peer. A ground station's green pin
+  is one.
+
+The window draws from its own World, so the simulation sends it `LinkNode` and
+`LinkState` like any other component it presents.
 
 ## 7. Scene reload and avian
 

@@ -20,30 +20,60 @@ fn pointer_intent(context, name) {
 // express a gesture or workflow (for example: press Alt, click terrain,
 // release Alt). The event maps use the reflected enum's externally tagged
 // shape, so Rhai and API callers share exactly the same typed contract.
-// Injected input reaches egui and picking only when a frame is rendered, and
-// rendered frames are not simulation ticks. `next_input_frame()` is a task
-// node that completes after two engine-health revisions, so consecutive
-// injected events land in distinct rendered frames on any display or GPU.
-// Callers declare `ReadExposures` in their query reads.
-fn input_frame_revision() {
-    let result = query("ReadExposures", #{ surface: "engine-health" });
-    if result == () || result.surfaces == () { return (); }
-    let surface = result.surfaces["engine-health"];
-    if surface == () || surface.properties == () { return (); }
-    surface.properties.engine_revision
+// A window-owned query answers on a later update. Returns () while it is
+// pending, then what `query` would have returned: the data, or the rejection
+// with `ok == false`. The call after an answer asks again. `key` names one
+// outstanding read.
+fn window_query(key, name, params) {
+    if !("window_reads" in this) { this.window_reads = #{}; }
+    if !(key in this.window_reads) { this.window_reads[key] = request_query(name, params); }
+    let answer = query_answer(this.window_reads[key]);
+    if answer.status == "pending" { return (); }
+    this.window_reads.remove(key);
+    if answer.ok != true { return answer; }
+    answer.data
 }
 
+// A window-owned command also answers on a later update. Returns () while it
+// is pending, then `command_result`: `ok`, `status`, `error` and `data`. The
+// call after an answer issues the command again. `key` names one outstanding
+// command.
+fn window_command(key, name, params) {
+    if !("window_commands" in this) { this.window_commands = #{}; }
+    if !(key in this.window_commands) {
+        let issued = cmd(name, params);
+        if issued.status != "pending" { return issued; }
+        this.window_commands[key] = issued.id;
+    }
+    let result = command_result(this.window_commands[key]);
+    if result.status == "pending" { return (); }
+    this.window_commands.remove(key);
+    result
+}
+
+// Injected input reaches egui and picking only when a frame is rendered, and
+// rendered frames are not simulation ticks. `next_input_frame()` is a task
+// node that completes after two engine-health revisions of the World that
+// draws, so consecutive injected events land in distinct rendered frames on
+// any display or GPU. Callers declare `ReadExposures` in their query reads.
 fn begin_input_frame_boundary(me) {
     this.input_frame_samples = 0;
-    this.input_frame_revision = input_frame_revision();
+    this.input_frame_revision = ();
+    if "window_reads" in this { this.window_reads.remove("input_frame"); }
 }
 
 fn advance_input_frame_boundary(me) {
-    let revision = input_frame_revision();
-    if revision != () && revision != this.input_frame_revision {
-        this.input_frame_revision = revision;
-        this.input_frame_samples += 1;
-    }
+    let data = this.window_query("input_frame", "ReadExposures", #{ surface: "engine-health" });
+    if data == () { return; }
+    if data.ok == false { throw "ReadExposures failed: " + data.to_string(); }
+    if data.surfaces == () { return; }
+    let surface = data.surfaces["engine-health"];
+    if surface == () || surface.properties == () { return; }
+    let revision = surface.properties.engine_revision;
+    if revision == () || revision == this.input_frame_revision { return; }
+    // The first revision read after the gesture is the baseline.
+    if this.input_frame_revision != () { this.input_frame_samples += 1; }
+    this.input_frame_revision = revision;
 }
 fn input_frame_boundary_reached(me) { this.input_frame_samples > 1 }
 
@@ -130,4 +160,23 @@ fn input_scroll(x, y) {
     cmd("InjectWindowInput", #{ event: #{
         Scroll: #{ x: x, y: y }
     }})
+}
+
+// Whether `cmd` refused a command. A window-owned command answers `pending`
+// until the window runs it, so `ok` alone does not tell a refusal apart. The
+// window logs a refusal; `window_command` waits for it.
+fn cmd_refused(result) {
+    result == () || (result.ok != true && result.status != "pending")
+}
+
+// A timeout for work the window does. It counts the window's answers, so the
+// bound does not shrink when simulation time runs faster than real time.
+// Call `this.window_overdue(limit)` every tick and declare `ReadExposures` in
+// the query reads. 1800 answers is about 30 seconds at 60 frames a second.
+fn window_overdue(limit) {
+    if !("window_beats" in this) { this.window_beats = 0; }
+    if this.window_query("window_beat", "ReadExposures", #{ surface: "engine-health" }) != () {
+        this.window_beats += 1;
+    }
+    this.window_beats > limit
 }

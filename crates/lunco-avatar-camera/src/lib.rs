@@ -44,6 +44,7 @@ mod move_to_camera;
 mod pivot;
 mod presented;
 pub use presented::present_scene_camera_to_simulation;
+mod ride;
 mod scroll_transit;
 mod spring_arm;
 mod subject;
@@ -85,12 +86,14 @@ impl Plugin for AvatarCelestialCameraPlugin {
                 PostUpdate,
                 (
                     locomotion::sync_camera_collision_envelopes,
+                    ride::ride_with_spacecraft,
                     spring_arm::spring_arm_system,
                     orbit_system,
                     pivot::pivot_camera_system,
                     transactions::orbit_return_transition_system,
                 )
                     .chain()
+                    .in_set(lunco_render::SceneCameraPoseSet)
                     .after(lunco_time::InteractionRenderSet)
                     .before(TransformSystems::Propagate),
             )
@@ -767,23 +770,30 @@ fn orbit_angles_from_arm(direction: bevy::math::DVec3) -> (f32, f32) {
     )
 }
 
+/// Turn the arriving orbit to the side of the body the camera is on. The focus
+/// command has already chosen the distance.
 fn apply_current_region_arrival(
     orbit: &mut OrbitCamera,
     target_orbit: bevy::math::DVec3,
     camera_orbit: bevy::math::DVec3,
-    body_radius: f64,
 ) -> bool {
     let arm = camera_orbit - target_orbit;
-    if !arm.is_finite() || arm.length_squared() <= 1.0 || !body_radius.is_finite() {
-        return false;
-    }
-    let distance = body_radius * 3.0;
-    if distance <= 0.0 || !distance.is_finite() {
+    if !arm.is_finite() || arm.length_squared() <= 1.0 {
         return false;
     }
     (orbit.yaw, orbit.pitch) = orbit_angles_from_arm(arm);
-    orbit.distance = distance;
     true
+}
+
+/// The arm [`orbit_system`] left its rig on, for the next frame to ease from.
+///
+/// The camera rides with its target, so the arm is a state of the rig. Measuring
+/// it as the distance from last frame's camera to this frame's target would add
+/// the target's own motion: kilometres per frame for a body in low orbit.
+struct HeldOrbitArm {
+    camera: Entity,
+    target: Entity,
+    length: f64,
 }
 
 fn orbit_system(
@@ -820,7 +830,11 @@ fn orbit_system(
     mut commands: Commands,
     mut log_countdown: Local<u32>,
     mut orbital_pin: Option<ResMut<lunco_celestial_spatial_core::OrbitalViewPin>>,
+    mut held_arm: Local<Option<HeldOrbitArm>>,
 ) {
+    // Dropped on every path that does not write the pose, so a rig that comes
+    // back measures its arm again.
+    let previous_arm = held_arm.take();
     if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
         return;
     }
@@ -910,9 +924,8 @@ fn orbit_system(
             }
             commands.entity(avatar_ent).remove::<RadialArrival>();
         } else if wants_current_region {
-            if let Some(body) = body {
-                if apply_current_region_arrival(&mut orbit, target_orbit, cam_orbit, body.radius_m)
-                {
+            if body.is_some() {
+                if apply_current_region_arrival(&mut orbit, target_orbit, cam_orbit) {
                     info!(
                         "ORBIT ARRIVAL: current region yaw={:.2} pitch={:.2} dist={:.3e}",
                         orbit.yaw, orbit.pitch, orbit.distance
@@ -965,7 +978,10 @@ fn orbit_system(
         } else {
             10.0
         };
-        let current_len = cam_orbit.distance(target_orbit);
+        let current_len = previous_arm
+            .as_ref()
+            .filter(|arm| arm.camera == avatar_ent && arm.target == orbit.target)
+            .map_or_else(|| cam_orbit.distance(target_orbit), |arm| arm.length);
         let surface_exit = body.is_some()
             && orbital_pin.as_ref().is_some_and(|pin| {
                 pin.active
@@ -1085,6 +1101,11 @@ fn orbit_system(
             }
         };
         let next_orbit = target_orbit + direction_orbit * final_len;
+        *held_arm = Some(HeldOrbitArm {
+            camera: avatar_ent,
+            target: orbit.target,
+            length: final_len,
+        });
         let (new_cell, next_transform) =
             local_pose_to_grid_storage(orbit_grid_ref, next_orbit, rotation.as_dquat());
         if child_of.parent() != orbit_grid {
@@ -1228,11 +1249,10 @@ mod tests {
             &mut orbit,
             bevy::math::DVec3::ZERO,
             bevy::math::DVec3::new(0.0, 10.0, 0.0),
-            100.0,
         ));
         assert!((orbit.yaw - 0.0).abs() < 1.0e-6);
         assert!((orbit.pitch + std::f32::consts::FRAC_PI_2).abs() < 1.0e-6);
-        assert_eq!(orbit.distance, 300.0);
+        assert_eq!(orbit.distance, 1.0);
     }
 
     #[test]
@@ -1412,6 +1432,27 @@ mod tests {
         let pose = app.world().get::<Transform>(avatar).unwrap();
         assert!(pose.translation.abs_diff_eq(expected, 1e-5));
         assert!(pose.rotation.abs_diff_eq(rotation, 1e-6));
+
+        // A target in orbit moves kilometres between frames. The rig rides
+        // along on its arm instead of easing over the distance travelled.
+        for _ in 0..3 {
+            app.world_mut()
+                .get_mut::<Transform>(target)
+                .unwrap()
+                .translation
+                .x += 900.0;
+            app.update();
+            // The rig may change cell on the way; compare positions in the grid.
+            let world = app.world();
+            let grid = world.get::<Grid>(site).unwrap();
+            let at = |entity| {
+                grid.grid_position_double(
+                    world.get::<CellCoord>(entity).unwrap(),
+                    world.get::<Transform>(entity).unwrap(),
+                )
+            };
+            assert!((at(avatar).distance(at(target)) - 20.0).abs() < 1e-3);
+        }
     }
 
     #[test]

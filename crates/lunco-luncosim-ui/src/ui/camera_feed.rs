@@ -15,7 +15,7 @@ use lunco_core::{
 };
 use lunco_render::camera_image::{CameraImageEffects, CameraImageMode};
 use lunco_workbench_core::scene::CurrentScenePath;
-use lunco_workbench_core::{PerspectiveId, VIEW_PERSPECTIVE_ID, WorkbenchSnapshot};
+use lunco_workbench_core::{PerspectiveId, WorkbenchSnapshot, scene_window_perspective};
 use lunco_workbench_state::{
     WorkspaceCameraViewState, WorkspaceGraphSignalState, WorkspaceGraphViewState,
     WorkspaceRuntimeViewSnapshot, WorkspaceStateViewProvider,
@@ -49,13 +49,9 @@ fn set_camera_hud_perspective(
     if !feeds.instances.contains_key(&cmd.feed) {
         return Err(Reject::InvalidOp("unknown camera view".into()));
     }
-    let perspective = PerspectiveId::new(cmd.perspective.as_str());
-    if !layout.has_perspective(perspective.clone()) {
-        return Err(Reject::InvalidOp(format!(
-            "no registered perspective `{}`",
-            cmd.perspective
-        )));
-    }
+    let perspective = layout
+        .registered_perspective(&cmd.perspective)
+        .map_err(Reject::InvalidOp)?;
     state.perspectives.insert(cmd.feed, perspective);
     state.bump_revision();
     Ok(Ack::new(OpId::new()))
@@ -299,6 +295,16 @@ fn restore_pending_runtime_views(world: &mut World) {
     world.resource_mut::<PendingRuntimeViewRestore>().0 = Some(pending);
 }
 
+/// The perspective a saved window belongs to. A window whose perspective is no
+/// longer registered would never be shown, so it returns to View.
+fn saved_perspective(world: &World, saved: Option<&str>) -> Option<PerspectiveId> {
+    world
+        .resource::<WorkbenchSnapshot>()
+        .registered_perspective(saved?)
+        .map_err(|error| warn!("[workspace-view-state] {error}; showing that window in View"))
+        .ok()
+}
+
 fn restore_camera_views(world: &mut World, views: &[WorkspaceCameraViewState]) {
     for (index, view) in views.iter().enumerate() {
         let source = view.source.map(GlobalEntityId::from_raw);
@@ -321,11 +327,11 @@ fn restore_camera_views(world: &mut World, views: &[WorkspaceCameraViewState]) {
             );
             continue;
         };
-        if let Some(perspective) = &view.perspective {
+        if let Some(perspective) = saved_perspective(world, view.perspective.as_deref()) {
             world
                 .resource_mut::<CameraFeedUiState>()
                 .perspectives
-                .insert(id, PerspectiveId::new(perspective.as_str()));
+                .insert(id, perspective);
         }
         world.trigger(SetCameraFeed {
             feed: Some(id),
@@ -535,6 +541,8 @@ fn restore_graph_view(world: &mut World, view: &WorkspaceGraphViewState) {
                 .collect(),
         ),
         choices: None,
+        perspective: saved_perspective(world, view.perspective.as_deref())
+            .map(|perspective| perspective.as_str().to_owned()),
         columns: (!view.signals.is_empty()).then_some(view.columns),
         width: Some(view.width),
         height: Some(view.height),
@@ -685,9 +693,7 @@ pub(super) fn camera_hud_menu_ui(
     let Some(state) = ctx.resource::<CameraFeedUiState>() else {
         return;
     };
-    let active = ctx
-        .resource::<WorkbenchSnapshot>()
-        .and_then(WorkbenchSnapshot::active_perspective);
+    let layout = ctx.resource::<WorkbenchSnapshot>();
     let rows: Vec<_> = feeds
         .instances
         .iter()
@@ -701,7 +707,7 @@ pub(super) fn camera_hud_menu_ui(
                 *id,
                 title,
                 state.visibility_overrides.get(id).copied(),
-                state.shown_in(*id, active.as_ref()),
+                state.shown_in(*id, layout),
             )
         })
         .collect();
@@ -730,13 +736,11 @@ struct CameraFeedWindowLayout {
 
 impl CameraFeedUiState {
     fn perspective_of(&self, id: u64) -> &str {
-        self.perspectives
-            .get(&id)
-            .map_or(VIEW_PERSPECTIVE_ID, PerspectiveId::as_str)
+        scene_window_perspective(self.perspectives.get(&id))
     }
 
-    fn shown_in(&self, id: u64, active: Option<&PerspectiveId>) -> bool {
-        active.is_some_and(|active| active.as_str() == self.perspective_of(id))
+    fn shown_in(&self, id: u64, layout: Option<&WorkbenchSnapshot>) -> bool {
+        layout.is_some_and(|layout| layout.shows_scene_window(self.perspectives.get(&id)))
     }
 
     fn bump_revision(&mut self) {
@@ -866,6 +870,7 @@ impl WorkspaceStateViewProvider for RuntimeViewStateProvider {
                     .collect(),
                 width: hud.width,
                 height: hud.height,
+                perspective: hud.perspective,
                 position: hud.position,
             })
             .collect();
@@ -956,7 +961,7 @@ pub(super) fn draw_camera_feed(
     authored_images: Query<(&bevy_hui::prelude::Tags, &InheritedVisibility)>,
     mut anchors: ResMut<lunco_workbench_core::presentation::HelpAnchors>,
     mut pick_gate: ResMut<lunco_workbench_core::scene_pick::ScenePickGate>,
-    layout: Res<WorkbenchSnapshot>,
+    workbench: Res<WorkbenchSnapshot>,
 ) {
     state
         .visibility_overrides
@@ -1037,15 +1042,23 @@ pub(super) fn draw_camera_feed(
         .filter(|(_, visibility)| visibility.get())
         .filter_map(|(tags, _)| tags.tags().get("camera_feed")?.parse().ok())
         .collect();
-    let active = layout.active_perspective();
     // Retire per-feed drafts before the visibility check, but do not prepare
     // a dropdown for a hidden or author-embedded camera view. The main
     // camera image controls have already been drawn independently.
     if feeds.instances.keys().all(|id| {
         embedded.contains(id)
             || state.visibility_overrides.get(id) == Some(&false)
-            || !state.shown_in(*id, active.as_ref())
+            || !state.shown_in(*id, Some(&workbench))
     }) {
+        return;
+    }
+    // The windows stay inside the scene area, so they never cover a panel.
+    let Some(scene) = anchors.scene_area() else {
+        return;
+    };
+    let bounds = scene.shrink(theme.spacing.window_padding);
+    let min_size = egui::vec2(360.0, 180.0);
+    if bounds.width() < min_size.x || bounds.height() < min_size.y {
         return;
     }
     let catalog_current = state.catalog.as_ref().is_some_and(|catalog| {
@@ -1073,7 +1086,7 @@ pub(super) fn draw_camera_feed(
         // An authored HUD owns presentation of this same native image.
         if embedded.contains(id)
             || state.visibility_overrides.get(id) == Some(&false)
-            || !state.shown_in(*id, active.as_ref())
+            || !state.shown_in(*id, Some(&workbench))
         {
             continue;
         }
@@ -1102,8 +1115,8 @@ pub(super) fn draw_camera_feed(
         let column = (index % 3) as f32;
         let row = (index / 3) as f32;
         let response = egui::Window::new(&title).id(egui::Id::new(("live-camera-feed", scene_path.0.as_str(), id)))
-            .default_size(layout.map_or(egui::vec2(420.0,300.0), |layout| egui::vec2(layout.size[0], layout.size[1]))).min_size(egui::vec2(360.0,180.0)).default_pos(layout.map_or(egui::pos2(16.0+column*445.0,640.0+row*310.0), |layout| egui::pos2(layout.position[0], layout.position[1])))
-            .constrain_to(ctx.content_rect())
+            .default_size(layout.map_or(egui::vec2(420.0,300.0), |layout| egui::vec2(layout.size[0], layout.size[1]))).min_size(min_size).max_size(bounds.size()).default_pos(layout.map_or(bounds.min+egui::vec2(column*445.0,624.0+row*310.0), |layout| egui::pos2(layout.position[0], layout.position[1])))
+            .constrain_to(bounds)
             .title_bar(false).collapsible(false).order(lunco_theme::HudTier::ORDER)
             .frame(lunco_theme::hud_window_frame(&theme)).resizable(true).show(ctx,|ui| {
                 ui.horizontal(|ui| {ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui| {
@@ -1324,6 +1337,7 @@ mod tests {
         WorkspaceGraphViewState {
             id: 9,
             visible: true,
+            perspective: None,
             columns: 1,
             signals: vec![WorkspaceGraphSignalState {
                 target,

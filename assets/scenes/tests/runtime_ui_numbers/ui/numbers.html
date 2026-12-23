@@ -1,0 +1,12 @@
+<template>
+  <property name="title">waiting</property>
+  <node id="numbers-root">
+    <text id="numbers-title">{title}</text>
+    <number id="numbers-depth" tag:ui_form="part" tag:ui_field="depth" tag:ui_label="Depth" tag:ui_unit="m" tag:ui_min="0" tag:ui_max="40" tag:ui_step="0.5" tag:ui_action="numbers.depth" />
+    <text id="numbers-depth-text" tag:ui_form="part" tag:ui_value="depth"></text>
+    <vector id="numbers-position" tag:ui_form="part" tag:ui_field="position" tag:aria_label="Position" tag:ui_unit="m" tag:ui_step="0.1" tag:ui_action="numbers.position" />
+    <color id="numbers-paint" tag:ui_form="part" tag:ui_field="paint" tag:ui_label="Paint" tag:ui_action="numbers.paint" />
+    <number id="numbers-broken" tag:ui_form="part" tag:ui_field="broken" tag:ui_label="Broken" tag:ui_min="5" tag:ui_max="1" />
+    <number id="numbers-lost" tag:ui_form="unpublished" tag:ui_field="lost" tag:ui_label="Lost" />
+  </node>
+</template>

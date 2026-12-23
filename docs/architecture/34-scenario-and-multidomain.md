@@ -296,9 +296,9 @@ ownership through the actual engine relationship.
 
 USD reset-stack detachment runs after child admission within the visual
 projection set, before specialized simulation projection can consume a pose.
-The physical-wheel split removes only the analytic cylinder's mesh-axis basis
-from the body transform, retaining the authored rigid-body orientation. The
-visual child carries that geometry basis once. This preserves rotated initial
+A wheel or rigid-body prim keeps its authored orientation as the body
+transform. The visual child that draws an axial primitive carries its geometry
+basis once. This preserves rotated initial
 states and keeps the hinge and collider in the same body frame.
 
 The solved joint torque boundary stores its explicit vehicle command-surface

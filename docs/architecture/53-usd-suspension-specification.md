@@ -389,7 +389,7 @@ the authoritative hub rotation. The suspension force lever and wheel
 compression presentation use that same line. A tilted chassis must not cast
 vertically in world space while displaying travel along its mounted strut:
 those two lines can strike different sides of a narrow ramp track.
-* **`update_suspension_visuals`:** Queries `(&WheelRaycast, &Suspension, ...)` to scale the spring mesh and translate the piston along the suspension travel axis.
+* **`wheel_axle::pose_wheel_parts`:** Poses the children of a raycast wheel from its published `PhysicsWheelAxle`, in the simulation and in the window. A child is part of the hub: it rolls about the axle and rises with the travel, as it would on a physical wheel's body. `LunCoSuspensionVisualAPI` excepts strut parts: a `piston` rises and does not roll, a `spring` spans the hub and the strut top, and a `casing` stays on the mount. `lunco_usd_sim::wheel_parts` reads the role. The editor scene test `wheel_parts` checks the built-in rovers.
 
 The authored `physxVehicleSuspension:travelDistance` bounds compression from the
 uncompressed hub. It must be finite, nonnegative and no greater than `restLength`.
@@ -467,7 +467,7 @@ It **cannot function** without suspension compliance parameters ($k, c, \text{re
 A wheel with no travel is still authored explicitly — "no suspension" is never
 spelled as "omit the schema", which §4.1 rejects. Two authored realizations are
 valid:
-* **Raycast, zero travel** — reference `components/mobility/suspensions/rigid.usda`, which applies `PhysxVehicleSuspensionAPI` + `LunCoSuspensionAPI` with `restLength = 0` and a stiff, damped spring. The wheel remains on the raycast path.
+* **Raycast, zero travel** — reference `components/mobility/suspensions/rigid.usda`, which applies `PhysxVehicleSuspensionAPI` + `LunCoSuspensionAPI` with `restLength = 0` and a stiff, damped spring. The wheel remains on the raycast path. Its strut top is the tire's contact patch, so the support ray starts at the hub, which keeps the ground in view while the tire is loaded. Contact distances are still measured from the strut top: a loaded rigid wheel reports a small negative distance, and the travel stop carries most of its load.
 * **Physical wheel** — author a rigid suspension carrier with `PhysicsRigidBodyAPI`, connect the chassis to that carrier with a `PhysicsPrismaticJoint`, and connect the wheel body to the carrier with a `PhysicsRevoluteJoint`. The carrier may carry `PhysicsDriveAPI:linear`; zero travel is expressed by the prismatic limits, not by bypassing the carrier or attaching the wheel directly to the chassis.
 
 The reusable `physical_drivetrain.usda` is this second form. The rover owns the
@@ -525,20 +525,20 @@ pub struct SuspensionCompliance {
 
 > **PhysX caveat — visual-only for now.** In PhysX, camber/toe compliance feeds the
 > **tire-force computation** (camber thrust, slip projection), not just the visual
-> wheel orientation. This LunCo mapping applies it to `update_suspension_visuals`
+> wheel orientation. This LunCo mapping applies it to `pose_wheel_parts`
 > only. Wiring compliance into the tire-force model is future work; until then a
 > LunCo vehicle with compliance authored will *look* right but its tire forces
 > will not reflect the camber/toe change.
 
 ### 5.3. Dynamic Alignment Application
-In the `update_suspension_visuals` system, when we calculate the suspension compression ratio:
+In the `pose_wheel_parts` system, when we calculate the suspension compression ratio:
 
 $$\text{ratio} = \frac{\text{rest\_length} - \text{current\_distance}}{\text{rest\_length}}$$
 
 If a `SuspensionCompliance` component is present on the wheel, we interpolate the toe and camber and apply the corresponding rotations to the visual wheel entity:
 
 ```rust
-// In update_suspension_visuals
+// In pose_wheel_parts
 if let Some(compliance) = compliance_opt {
     let camber = compliance.camber_at_max_droop
         + (compliance.camber_at_max_compression - compliance.camber_at_max_droop) * ratio;

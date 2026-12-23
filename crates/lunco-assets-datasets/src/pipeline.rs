@@ -204,7 +204,10 @@ impl PipelineConfig {
                     .source
                     .as_deref()
                     .is_some_and(|source| !relative(source))
-                || !matches!(artifact.kind.as_str(), "dem" | "image" | "file")
+                || !matches!(
+                    artifact.kind.as_str(),
+                    "dem" | "image" | "timeseries" | "file"
+                )
                 || artifact.dimensions.is_some_and(|[w, h]| w == 0 || h == 0)
                 || artifacts
                     .iter()

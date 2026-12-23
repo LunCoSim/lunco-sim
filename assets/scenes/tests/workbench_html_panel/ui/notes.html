@@ -1,0 +1,9 @@
+<template>
+  <property name="headline">none</property>
+  <node tag:class="field-panel">
+    <text id="field-headline" tag:class="field-headline">{headline}</text>
+    <button id="field-mark" tag:class="field-button" on_press="runtime_ui_authored_action" tag:action="field.mark">
+      <text>Mark as read</text>
+    </button>
+  </node>
+</template>

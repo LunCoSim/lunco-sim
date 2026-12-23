@@ -11,6 +11,9 @@ use lunco_camera_core::{
         surface_camera_rotation,
     },
 };
+use lunco_celestial::CelestialBodyRegistry;
+use lunco_celestial::geo::orbital_axes;
+use lunco_celestial::kepler::KeplerOrbit;
 use lunco_celestial_spatial_core::{
     LocalGravityField, gravity_up_in_grid, surface_axes_for_grid_position,
 };
@@ -24,6 +27,7 @@ use lunco_camera_core::follow_policy::{FollowFacts as F, FollowPlan, resolve_fol
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct FollowPolicyContext<'w, 's> {
+    commands: Commands<'w, 's>,
     terrain: lunco_terrain_surface::GridSurfaceQuery<'w, 's>,
     drawn: lunco_terrain_surface::DrawTerrainQuery<'w, 's>,
     targets: ResMut<'w, lunco_terrain_surface::TerrainCameraTargets>,
@@ -43,6 +47,48 @@ pub(crate) struct FollowPolicyContext<'w, 's> {
     /// Subject motion comes from the completed-tick snapshot.
     snapshots: Option<Res<'w, lunco_physics::snapshot::SimSnapshots>>,
     diagnostics: Option<ResMut<'w, lunco_core::RuntimeDiagnostics>>,
+    orbits: OrbitalAxes<'w, 's>,
+    rides: Query<'w, 's, (), With<crate::ride::CameraRide>>,
+}
+
+/// The local orbital frame of a followed spacecraft.
+#[derive(bevy::ecs::system::SystemParam)]
+struct OrbitalAxes<'w, 's> {
+    orbits: Query<'w, 's, (&'static KeplerOrbit, &'static ChildOf)>,
+    registry: Option<Res<'w, CelestialBodyRegistry>>,
+    time: Option<Res<'w, lunco_time::CelestialTime>>,
+}
+
+impl OrbitalAxes<'_, '_> {
+    /// Cross-track, along-track and radial-up axes at `subject` in the axes of
+    /// `grid`; `None` when neither it nor a prim above it is on an orbit.
+    fn in_grid<F: bevy::ecs::query::QueryFilter>(
+        &self,
+        subject: Entity,
+        grid: Entity,
+        q_parents: &Query<&ChildOf>,
+        q_grids: &Query<&Grid>,
+        q_spatial: &Query<(Option<&CellCoord>, &Transform), F>,
+    ) -> Option<(Vec3, Vec3, Vec3)> {
+        let (registry, time) = (self.registry.as_deref()?, self.time.as_deref()?);
+        let (orbit, parent) = std::iter::once(subject)
+            .chain(q_parents.iter_ancestors(subject))
+            .find_map(|entity| self.orbits.get(entity).ok())?;
+        let body_grid = parent.parent();
+        // The rotation the spacecraft was placed on its body grid with.
+        let spin = q_spatial.get(body_grid).ok()?.1.rotation.as_dquat();
+        let axes = orbital_axes(orbit, registry.get(orbit.body)?, time.epoch_jd)?;
+        let to_grid = lunco_spatial::coords::grid_transform_between_grids(
+            body_grid, grid, q_parents, q_grids, q_spatial,
+        )?;
+        let [cross, along, up] = axes.map(|axis| {
+            to_grid
+                .transform_vector(spin.inverse() * axis)
+                .normalize()
+                .as_vec3()
+        });
+        Some((cross, along, up))
+    }
 }
 
 impl FollowPolicyContext<'_, '_> {
@@ -65,6 +111,68 @@ impl FollowPolicyContext<'_, '_> {
 }
 
 use crate::collision::{VesselCollisionFilterCache, VesselCollisionTopology, VesselJoints};
+
+/// The turning frame each following camera last rode, with the subject it
+/// followed there. Easing happens inside this frame, so the camera keeps up
+/// with a frame that turns at any time rate.
+#[derive(Default)]
+pub(crate) struct RiddenFrames(bevy::ecs::entity::EntityHashMap<(Entity, Quat)>);
+
+/// Ease `current` towards `desired` after carrying it from the `ridden` frame
+/// into `frame`. Easing against fixed axes instead leaves the view behind a
+/// turning frame by an angle that changes with every uneven frame time.
+fn ease_in_frame(
+    current: Quat,
+    ridden: Option<Quat>,
+    frame: Option<Quat>,
+    desired: Quat,
+    alpha: f32,
+) -> Quat {
+    let carried = match (ridden, frame) {
+        (Some(ridden), Some(frame)) => (frame * ridden.inverse() * current).normalize(),
+        _ => current,
+    };
+    carried.slerp(desired, alpha)
+}
+
+/// Take the camera into the grid its subject has moved to, at the arm's length
+/// from it and with the view it had. A spacecraft joins its planet's grid when
+/// its orbit places it, which can be after the camera began to follow.
+fn join_subject_grid<F: bevy::ecs::query::QueryFilter>(
+    commands: &mut Commands,
+    (camera, camera_grid, rotation): (Entity, Entity, Quat),
+    arm: &SpringArmCamera,
+    q_parents: &Query<&ChildOf>,
+    q_grids: &Query<&Grid>,
+    q_spatial: &Query<(Option<&CellCoord>, &Transform), F>,
+) -> Result<(), String> {
+    let grid = crate::subject::get_grid_for_entity(arm.target, q_parents, q_grids)
+        .filter(|grid| *grid != camera_grid)
+        .ok_or("the followed subject has no live grid")?;
+    let (position, _) =
+        lunco_spatial::coords::grid_relative_pose(arm.target, grid, q_parents, q_grids, q_spatial)
+            .ok_or("the followed subject is not reachable from its grid")?;
+    let turn = lunco_spatial::coords::grid_transform_between_grids(
+        camera_grid,
+        grid,
+        q_parents,
+        q_grids,
+        q_spatial,
+    )
+    .map_or(bevy::math::DQuat::IDENTITY, |transform| transform.rotation);
+    let rotation = (turn * rotation.as_dquat()).normalize();
+    lunco_spatial::attach::migrate_to_grid_local_pose(
+        commands,
+        camera,
+        grid,
+        q_grids
+            .get(grid)
+            .map_err(|_| "the followed subject's grid is not live")?,
+        position + rotation * DVec3::Z * arm.distance,
+        rotation,
+    );
+    Ok(())
+}
 
 pub(crate) fn spring_arm_system(
     time: Res<Time<Real>>,
@@ -102,7 +210,9 @@ pub(crate) fn spring_arm_system(
     mut collision_filters: Local<VesselCollisionFilterCache>,
     mut topology: VesselCollisionTopology,
     mut policy: FollowPolicyContext,
+    mut ridden: Local<RiddenFrames>,
 ) {
+    ridden.0.retain(|camera, _| q_avatar.contains(*camera));
     if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
         return;
     }
@@ -119,9 +229,26 @@ pub(crate) fn spring_arm_system(
         let Ok(grid) = q_grids.get(child_of.0) else {
             continue;
         };
-        let Some((target_pos, target_rotation)) = lunco_spatial::coords::grid_relative_pose(
-            arm.target, child_of.0, &q_parents, &q_grids, &q_spatial,
-        ) else {
+        // A ride sits beside its subject; any other grid has to hold it.
+        let subject_pose = if policy.rides.contains(child_of.0) {
+            lunco_spatial::coords::pose_in_grid(
+                arm.target, child_of.0, &q_parents, &q_grids, &q_spatial,
+            )
+        } else {
+            lunco_spatial::coords::grid_relative_pose(
+                arm.target, child_of.0, &q_parents, &q_grids, &q_spatial,
+            )
+        };
+        let Some((target_pos, target_rotation)) = subject_pose else {
+            let joined = join_subject_grid(
+                &mut policy.commands,
+                (avatar_ent, child_of.0, tf.rotation),
+                &arm,
+                &q_parents,
+                &q_grids,
+                &q_spatial,
+            );
+            policy.report(joined.err());
             continue;
         };
         let surface_axes = surface_mode.and_then(|_| {
@@ -135,6 +262,13 @@ pub(crate) fn spring_arm_system(
                     &q_spatial,
                 )
             })
+        });
+        // A spacecraft has no ground under it: its external frame is the local
+        // orbital one, which keeps the planet below all the way round.
+        let reference_axes = surface_axes.or_else(|| {
+            policy
+                .orbits
+                .in_grid(arm.target, child_of.0, &q_parents, &q_grids, &q_spatial)
         });
 
         let [zoom_min, zoom_max] = arm.zoom_range_m;
@@ -304,7 +438,7 @@ pub(crate) fn spring_arm_system(
             FollowAttitude::WorldLocked => Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0),
             FollowAttitude::Heading => {
                 let target_heading_d = if plan.track_heading {
-                    if let Some((east, north, up)) = surface_axes {
+                    if let Some((east, north, up)) = reference_axes {
                         surface_camera_angles(east, north, up, target_rotation.as_quat()).0 as f64
                     } else {
                         let target_fwd_d = target_rotation.mul_vec3(Vec3::NEG_Z.as_dvec3());
@@ -318,7 +452,7 @@ pub(crate) fn spring_arm_system(
                     0.0
                 };
                 let final_yaw = (target_heading_d + plan.yaw) as f32;
-                if let Some((east, north, up)) = surface_axes {
+                if let Some((east, north, up)) = reference_axes {
                     surface_camera_rotation(east, north, up, final_yaw, pitch)
                 } else {
                     Quat::from_euler(EulerRot::YXZ, final_yaw, pitch, 0.0)
@@ -326,10 +460,23 @@ pub(crate) fn spring_arm_system(
             }
         };
 
-        let next_rotation = tf.rotation.slerp(desired_rot, plan.rotation_alpha as f32);
+        let frame_rotation = reference_axes
+            .filter(|_| matches!(plan.attitude, FollowAttitude::Heading))
+            .map(|(east, north, up)| surface_camera_rotation(east, north, up, 0.0, 0.0));
+        let next_rotation = ease_in_frame(
+            tf.rotation,
+            ridden
+                .0
+                .get(&avatar_ent)
+                .filter(|(target, _)| *target == arm.target)
+                .map(|(_, rotation)| *rotation),
+            frame_rotation,
+            desired_rot,
+            plan.rotation_alpha as f32,
+        );
         let offset = next_rotation.mul_vec3(Vec3::Z).as_dvec3() * plan.distance;
-        let vertical_offset: DVec3 = if surface_mode.is_some() {
-            let Some(up) = surface_axes.map(|(_, _, up)| up).or_else(|| {
+        let vertical_offset: DVec3 = if reference_axes.is_some() || surface_mode.is_some() {
+            let Some(up) = reference_axes.map(|(_, _, up)| up).or_else(|| {
                 gravity_up_in_grid(child_of.0, &gravity, &q_parents, &q_grids, &q_spatial)
             }) else {
                 policy.report(Some("camera follow has no surface-relative up axis".into()));
@@ -339,7 +486,7 @@ pub(crate) fn spring_arm_system(
         } else {
             DVec3::Y * plan.height
         };
-        let lateral_focus = surface_axes
+        let lateral_focus = reference_axes
             .map(|(east, north, _)| {
                 east.as_dvec3() * plan.focus_x - north.as_dvec3() * plan.focus_z
             })
@@ -469,6 +616,10 @@ pub(crate) fn spring_arm_system(
             tf.translation = new_tf.translation;
             tf.rotation = new_tf.rotation;
         }
+        match frame_rotation {
+            Some(rotation) => ridden.0.insert(avatar_ent, (arm.target, rotation)),
+            None => ridden.0.remove(&avatar_ent),
+        };
     }
 }
 
@@ -544,4 +695,107 @@ pub(crate) fn on_set_camera_follow(
         rig.track_heading = track;
     }
     Ok(lunco_core::CommandOutcome::Succeeded(Default::default()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A spacecraft joins its planet's grid after the camera began to follow it:
+    /// the camera goes along, an arm's length away.
+    #[test]
+    fn a_following_camera_joins_the_grid_its_subject_moved_to() {
+        let mut app = App::new();
+        let grid = |app: &mut App| {
+            app.world_mut()
+                .spawn((
+                    Grid::new(2_000.0, 0.0),
+                    CellCoord::ZERO,
+                    Transform::default(),
+                ))
+                .id()
+        };
+        let scene = grid(&mut app);
+        let planet = grid(&mut app);
+        let subject = app
+            .world_mut()
+            .spawn((
+                CellCoord::new(3_000, 0, 0),
+                Transform::from_xyz(5.0, 0.0, 0.0),
+                ChildOf(planet),
+            ))
+            .id();
+        let arm = SpringArmCamera {
+            target: subject,
+            distance: 2.0,
+            yaw: 0.0,
+            pitch: 0.0,
+            damping: None,
+            vertical_offset: 0.0,
+            track_heading: false,
+            attitude: FollowAttitude::Heading,
+            zoom_range_m: [1.0, 10.0],
+        };
+        let camera = app
+            .world_mut()
+            .spawn((CellCoord::ZERO, Transform::default(), ChildOf(scene), arm))
+            .id();
+        app.add_systems(
+            Update,
+            |mut commands: Commands,
+             cameras: Query<(Entity, &ChildOf, &Transform, &SpringArmCamera)>,
+             parents: Query<&ChildOf>,
+             grids: Query<&Grid>,
+             spatial: Query<(Option<&CellCoord>, &Transform)>| {
+                for (camera, parent, transform, arm) in &cameras {
+                    if parent.0 != parents.get(arm.target).unwrap().0 {
+                        join_subject_grid(
+                            &mut commands,
+                            (camera, parent.0, transform.rotation),
+                            arm,
+                            &parents,
+                            &grids,
+                            &spatial,
+                        )
+                        .unwrap();
+                    }
+                }
+            },
+        );
+        app.update();
+        let world = app.world();
+        assert_eq!(world.get::<ChildOf>(camera).unwrap().0, planet);
+        assert_eq!(
+            *world.get::<CellCoord>(camera).unwrap(),
+            CellCoord::new(3_000, 0, 0)
+        );
+        let eye = world.get::<Transform>(camera).unwrap().translation;
+        assert!((eye - Vec3::new(5.0, 0.0, 2.0)).length() < 1.0e-3, "{eye}");
+    }
+
+    /// A settled view stays still inside a frame that turns by uneven steps,
+    /// and a changed setting still eases in.
+    #[test]
+    fn a_settled_view_rides_a_turning_frame_without_lag() {
+        let view = Quat::from_euler(EulerRot::YXZ, 0.6, -0.3, 0.0);
+        let mut angle = 0.0_f32;
+        let mut frame = Quat::IDENTITY;
+        let mut camera = view;
+        // 1000x a low orbit is 1.1 rad/s; frame times between 4 and 30 ms.
+        for step in 0..200 {
+            let dt = [0.004, 0.017, 0.008, 0.030, 0.011][step % 5];
+            angle += 1.1 * dt;
+            let next = Quat::from_rotation_x(angle);
+            let alpha = 1.0 - (-8.0 * dt).exp();
+            camera = ease_in_frame(camera, Some(frame), Some(next), next * view, alpha);
+            frame = next;
+            let error = (frame.inverse() * camera).angle_between(view);
+            assert!(error < 1.0e-3, "step {step}: {error} rad behind the frame");
+        }
+
+        let turned = Quat::from_euler(EulerRot::YXZ, 1.6, -0.3, 0.0);
+        let eased = ease_in_frame(camera, Some(frame), Some(frame), frame * turned, 0.5);
+        let moved = (frame.inverse() * eased).angle_between(view);
+        assert!(moved > 0.3 && moved < 0.7, "a new yaw eases: {moved} rad");
+    }
 }

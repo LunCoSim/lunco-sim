@@ -2,7 +2,7 @@
 //!
 //! [`lunco_camera_core::pivot`] owns the view math. This adapter turns the
 //! operator's pan drag, wheel and movement keys into goal changes, eases the
-//! shown view, and writes the avatar pose in the active physics frame, the
+//! shown view, holds it above the terrain, and writes the avatar pose in the active physics frame, the
 //! frame its commands are expressed in. Look input reaches the goal through
 //! `lunco-avatar-input`, like every other camera mode.
 
@@ -23,6 +23,7 @@ use lunco_interaction_core::DragModeActive;
 use lunco_port_core::InputPorts;
 use lunco_spatial::ActivePhysicsFrame;
 use lunco_spatial::attach::{local_pose_to_grid_storage, migrate_to_grid};
+use lunco_spatial::coords::GridPos;
 
 /// Wheel lines are scaled to match the other camera modes' zoom feel.
 const WHEEL_LINES_PER_UNIT: f64 = 1.0;
@@ -55,6 +56,7 @@ pub(crate) fn pivot_camera_system(
         ),
     >,
     q_grids: Query<&Grid>,
+    terrain: lunco_terrain_surface::GridSurfaceQuery,
     windows: Query<&Window, With<PrimaryWindow>>,
     drag_mode: Option<Res<DragModeActive>>,
     mut commands: Commands,
@@ -126,7 +128,7 @@ pub(crate) fn pivot_camera_system(
             wheel.delta = 0.0;
             let toward = if limits.zoom_to_cursor {
                 cursor.zip(perspective).and_then(|(cursor, (camera, _))| {
-                    cursor_on_pivot_plane(camera, &rig.current, cursor, goal.pivot.y)
+                    cursor_on_pivot_plane(camera, &rig.shown, cursor, goal.pivot.y)
                 })
             } else {
                 None
@@ -143,10 +145,17 @@ pub(crate) fn pivot_camera_system(
         }
         rig.advance(dt, limits.response_hz);
 
-        let view = rig.current;
-        if !view.is_valid() {
+        if !rig.current.is_valid() {
+            let view = rig.current;
             warn!("PIVOT CAMERA: non-finite view {view:?}; holding the last pose");
             continue;
+        }
+        let view = match ground_under(&terrain, rig.current.eye(), limits.ground_clearance) {
+            Some(ground) => rig.current.raised_to(ground + limits.ground_clearance),
+            None => rig.current,
+        };
+        if rig.shown != view {
+            rig.shown = view;
         }
         let (next_cell, next_transform) =
             local_pose_to_grid_storage(grid, view.eye(), view.rotation());
@@ -162,6 +171,26 @@ pub(crate) fn pivot_camera_system(
             transform.rotation = next_transform.rotation;
         }
     }
+}
+
+/// Highest terrain within `reach` of `eye`, so that a slope beside the camera
+/// keeps its distance too. `None` where no terrain lies under the camera.
+fn ground_under(
+    terrain: &lunco_terrain_surface::GridSurfaceQuery,
+    eye: DVec3,
+    reach: f64,
+) -> Option<f64> {
+    [
+        DVec3::ZERO,
+        DVec3::X * reach,
+        DVec3::NEG_X * reach,
+        DVec3::Z * reach,
+        DVec3::NEG_Z * reach,
+    ]
+    .into_iter()
+    .filter_map(|offset| terrain.height_at(GridPos(eye + offset)))
+    .filter(|height| height.is_finite())
+    .reduce(f64::max)
 }
 
 /// The point under the cursor on the horizontal plane through the pivot.
@@ -488,6 +517,9 @@ pub(crate) fn on_set_pivot_camera_limits(
     if let Some(value) = command.zoom_to_cursor {
         limits.zoom_to_cursor = value;
     }
+    if let Some(value) = command.ground_clearance_m {
+        limits.ground_clearance = value;
+    }
     limits.validate()?;
     if let Some(mut rig) = rig {
         let goal = limits.clamp(rig.goal);
@@ -531,7 +563,7 @@ pub(crate) fn on_release_pivot_camera(
         .get(avatar)
         .map_err(|_| "the avatar camera is not in the pivot mode".to_string())?;
     // Free flight continues from the view on screen.
-    let view = rig.current;
+    let view = rig.shown;
     commands.entity(avatar).try_insert(FreeFlightCamera {
         yaw: view.yaw as f32,
         pitch: view.pitch as f32,

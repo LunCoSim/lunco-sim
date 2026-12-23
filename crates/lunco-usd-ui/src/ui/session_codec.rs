@@ -2,7 +2,8 @@
 //!
 //! Open USD documents and their primary preview tabs are stored in the
 //! Twin-local `.lunco/workspace.json`. Dirty buffers restore from that snapshot;
-//! clean file-backed buffers refresh from disk during background preparation.
+//! clean file-backed buffers refresh from disk during background preparation,
+//! and a clean document whose file is gone leaves the session.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -268,8 +269,16 @@ impl DocumentSessionCodec for UsdSessionCodec {
             let Some(path) = file_path else {
                 return PreparedDocumentSnapshot::new(snapshot);
             };
-            match lunco_storage::read_file_sync(&path)
-                .map_err(|error| error.to_string())
+            let bytes = match lunco_storage::read_file_sync(&path) {
+                Err(lunco_storage::StorageError::NotFound) => {
+                    return PreparedDocumentSnapshot::skipped(format!(
+                        "{} no longer exists and had no unsaved edits; not reopening it",
+                        path.display()
+                    ));
+                }
+                read => read.map_err(|error| error.to_string()),
+            };
+            match bytes
                 .and_then(|bytes| {
                     lunco_usd_document::document::PreparedUsdSource::from_bytes(bytes)
                 })
@@ -529,6 +538,36 @@ mod tests {
 
         assert_eq!(host.document().source().unwrap(), snapshot.source);
         assert!(host.document().is_dirty());
+    }
+
+    #[test]
+    fn a_missing_file_drops_only_a_document_without_unsaved_edits() {
+        let temp = tempfile::tempdir().expect("temporary session directory");
+        let prepare = |name: &str, dirty: bool| {
+            let mut saved = snapshot(dirty);
+            saved.origin = DocumentOrigin::writable_file(temp.path().join(name));
+            bevy::tasks::block_on(UsdSessionCodec.prepare_restore(&World::new(), saved))
+        };
+
+        let clean = prepare("gone.usda", false);
+        assert!(clean.snapshot.is_none());
+        assert!(clean.warning.is_some());
+
+        let edited = prepare("gone.usda", true)
+            .snapshot
+            .expect("unsaved edits survive the loss of their file");
+        assert!(edited.dirty);
+        assert_eq!(edited.source, snapshot(true).source);
+
+        std::fs::write(temp.path().join("broken.usda"), "not usd").unwrap();
+        let broken = prepare("broken.usda", false);
+        assert!(broken.warning.is_some());
+        assert!(
+            broken
+                .snapshot
+                .expect("the saved text outlives an unreadable file")
+                .dirty
+        );
     }
 
     #[test]

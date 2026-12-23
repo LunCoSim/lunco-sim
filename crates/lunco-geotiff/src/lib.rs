@@ -59,7 +59,7 @@ pub use projection::{
     Datum, RasterProjection, SourceRaster, equirectangular_geographic_offset,
     orthographic_geographic_offset, read_source_raster,
 };
-pub use raster::{GeoRaster, RasterError};
+pub use raster::{GeoRaster, MAX_HELD_SAMPLES, RasterError};
 pub use window::{GeographicBox, WindowError, copy_geographic_window};
 
 // GeoKey ids (OGC 01-004, Annex F). `geotiff-core` names the ones it models; the

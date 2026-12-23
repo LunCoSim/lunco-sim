@@ -1286,21 +1286,30 @@ fn stage_draw_handoffs(
         return;
     }
     merges.extend(draw.iter().copied().filter(|coord| {
-        let children = coord.children();
-        children.iter().all(|child| previous.contains(child))
-            && children
-                .iter()
-                .any(|child| old_step(*child) < HANDOFF_STEPS)
+        coord
+            .children()
+            .iter()
+            .all(|child| previous.contains(child))
     }));
+    // Every outgoing child keeps its progress, including a group that has
+    // already reached the parent shape while the cover waits for another one.
     for &parent in merges.iter() {
-        draw.remove(&parent);
         for child in parent.children() {
-            draw.insert(child);
             steps.insert(
                 child,
                 (old_step(child) + u8::from(advance)).min(HANDOFF_STEPS),
             );
         }
+    }
+    merges.retain(|parent| {
+        parent
+            .children()
+            .iter()
+            .any(|child| old_step(*child) < HANDOFF_STEPS)
+    });
+    for &parent in merges.iter() {
+        draw.remove(&parent);
+        draw.extend(parent.children());
     }
     if !merges.is_empty() && !valid_draw_partition(draw) {
         // A neighboring split may depend on the delayed merge. Keep the
@@ -1321,6 +1330,7 @@ fn stage_draw_handoffs(
             }
         });
     }
+    steps.retain(|coord, _| draw.contains(coord));
 }
 
 /// A publication is a complete, disjoint, edge-restricted root partition.
@@ -9617,6 +9627,43 @@ mod draw_partition_tests {
         );
         assert_eq!(draw, HashSet::from([root]));
         assert_eq!(steps[&root], 0);
+    }
+
+    #[test]
+    fn draw_handoffs_converge_when_one_merge_waits_for_another() {
+        let coord = |depth, x, z| QuadCoord { depth, x, z };
+        // The finer merge at (2,1,0) cannot be held while its coarser
+        // neighbour (1,1,0) has merged, so the neighbour waits for it.
+        let neighbour = coord(1, 1, 0);
+        let fine = coord(2, 1, 0);
+        let mut selected = HashSet::from([neighbour, coord(1, 0, 1), coord(1, 1, 1)]);
+        selected.extend(coord(1, 0, 0).children());
+        let mut previous = selected.clone();
+        for parent in [neighbour, fine] {
+            previous.remove(&parent);
+            previous.extend(parent.children());
+        }
+        let mut old: HashMap<_, _> = neighbour
+            .children()
+            .into_iter()
+            .map(|child| (child, HANDOFF_STEPS))
+            .collect();
+        let mut steps = HashMap::new();
+        let mut merges = Vec::new();
+        for _ in 0..=HANDOFF_STEPS {
+            let mut draw = selected.clone();
+            stage_draw_handoffs(
+                &mut draw,
+                &previous,
+                |c| old.get(&c).copied().unwrap_or(0),
+                true,
+                &mut steps,
+                &mut merges,
+            );
+            previous = draw;
+            old.clone_from(&steps);
+        }
+        assert_eq!(previous, selected);
     }
 
     #[test]

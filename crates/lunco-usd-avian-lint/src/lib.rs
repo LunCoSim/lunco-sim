@@ -226,7 +226,8 @@ fn mass_part_facts(
 /// A gprim's own bounds in its LOCAL frame, before any transform.
 ///
 /// The authored `extent` wins when present — it is what USD itself treats as a
-/// boundable's bounds. Otherwise the size is derived from the gprim's defining
+/// boundable's bounds. The schema's fallback `extent` does not: it is the box of
+/// a default-sized gprim, whatever this one authors. Otherwise the size is derived from the gprim's defining
 /// attributes, using USD's schema defaults for anything unauthored, so a
 /// hand-written `def Cube "X" {}` measures the same here as it renders.
 ///
@@ -234,10 +235,11 @@ fn mass_part_facts(
 /// `extent`, or a type this does not know. A rule must treat that as "unknown",
 /// never as "zero-sized", which is why it is an Option rather than a default.
 fn local_bounds(reader: &StageView<'_>, p: &SdfPath) -> Option<(Vec3, Vec3)> {
-    if let Some(e) = reader.value::<Vec<[f32; 3]>>(p, "extent") {
-        if e.len() == 2 {
-            return Some((Vec3::from(e[0]), Vec3::from(e[1])));
-        }
+    if reader.has_authored_attribute(p, "extent")
+        && let Some(e) = reader.value::<Vec<[f32; 3]>>(p, "extent")
+        && e.len() == 2
+    {
+        return Some((Vec3::from(e[0]), Vec3::from(e[1])));
     }
     let f = |name: &str, default: f64| reader.value::<f64>(p, name).unwrap_or(default) as f32;
     // `uniform token axis` names the axis a Cylinder/Cone/Capsule is built along.
@@ -1428,6 +1430,14 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
             .as_ref()
             .unwrap_or(&(lunco_core_runtime::DEFAULT_SIMULATION_HZ as u32)),
     );
+    // An invalid count is not applied, so the solver keeps the standard one.
+    let authored_substeps = lunco_usd_avian_reader::scene_physics_substeps(reader);
+    let substeps = authored_substeps
+        .as_ref()
+        .ok()
+        .copied()
+        .flatten()
+        .unwrap_or(lunco_physics::DEFAULT_SUBSTEP_COUNT);
     Ok(H::map([
         (
             "stage",
@@ -1460,13 +1470,17 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
                         .err()
                         .map_or(H::Unit, |error| H::str(error)),
                 ),
+                ("physics_substeps", H::Int(i64::from(substeps))),
                 (
-                    "physics_substeps",
-                    H::Int(lunco_physics::DEFAULT_SUBSTEP_COUNT as i64),
+                    "physics_substeps_error",
+                    authored_substeps
+                        .as_ref()
+                        .err()
+                        .map_or(H::Unit, |error| H::str(error)),
                 ),
                 (
                     "substep_dt",
-                    H::Float(1.0 / (fixed_hz * lunco_physics::DEFAULT_SUBSTEP_COUNT as f64)),
+                    H::Float(1.0 / (fixed_hz * f64::from(substeps))),
                 ),
             ]),
         ),
@@ -1733,10 +1747,11 @@ def Xform "Vehicle" (
         let programs = entries(&f, "connector_programs");
         assert_eq!(programs.len(), 1);
         assert_eq!(field(&programs[0], "path"), &H::str("/Battery"));
-        assert_eq!(
-            field(&programs[0], "source_asset"),
-            &H::str("models/Battery.mo")
-        );
+        // The composed stage anchors the authored path to the layer it is in.
+        let H::Str(source) = field(&programs[0], "source_asset") else {
+            panic!("source_asset is not a string")
+        };
+        assert!(source.ends_with("/models/Battery.mo"), "{source}");
         assert_eq!(
             field(&programs[0], "connectors"),
             &H::Array(vec![H::str("p")])

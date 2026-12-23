@@ -225,6 +225,11 @@ acquisitions, chooses one by date and cloud cover, and builds the
    A newer request retires an in-flight one by generation, so completion order
    never selects the layer.
 
+The simulation World owns the request, the product and the query. The window
+receives each entity's imagery state with the drape's texels
+(`MirroredTerrainImagery`), builds its own texture and binds it to the looks it
+draws.
+
 The drape replaces the terrain shader's unlit overlay layer on streamed tiles
 only; the USD-projected terrain look is never modified, and
 `ClearTerrainImagery` restores the authored overlay. The `TerrainImagery` query
@@ -240,8 +245,9 @@ The production gate is `assets/scenes/tests/terrain_imagery/terrain_imagery_runt
 
 The same request with a `target` drapes the product on that prim instead of the
 terrains: a flat field plane or authored ground, in a scene with one site
-anchor. The target is a mesh, or a prim with one generated mesh child. It
-carries a shader material that declares the overlay layer, as
+anchor. The target is a `Plane` or `Mesh` prim, or a prim with one child that
+has geometry. Its geometry is read from the composed stage, so a headless
+simulation, which holds no render meshes, places it the same way. It carries a shader material that declares the overlay layer, as
 `terrain_layered.wesl` does. Its texture coordinates must be a planar map of
 its footprint. The owner fits an affine map from the mesh's UVs to site
 positions and refuses the target unless that map reproduces every vertex. It

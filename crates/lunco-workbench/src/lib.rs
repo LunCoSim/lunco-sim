@@ -49,7 +49,6 @@ use egui_dock::{DockArea, Style, TabViewer, widgets::tab_viewer::OnCloseResponse
 use lunco_command_contracts::{Ack, OpId, Reject};
 use lunco_core::{ActiveCommandId, CommandOutcome, CommandResults, on_command, register_commands};
 use lunco_settings::{AppSettingsExt, SettingsSection};
-use lunco_workbench_core::WorkbenchPanelAppExt;
 use lunco_workbench_core::commands::{CloseTab, FocusPanel, OpenTab, OpenTabPreserveFocus};
 use lunco_workbench_core::presentation::{HelpAnchors, ViewportPlaceholder};
 use lunco_workbench_core::scene::{CurrentSceneName, CurrentScenePath};
@@ -68,10 +67,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod accessibility;
+mod authored_panels;
 mod authored_perspectives;
 mod frame_pacing;
 mod interface_scale;
 mod keybindings;
+mod keybindings_panel;
 mod layout_render;
 mod navigation;
 mod recent_events;
@@ -304,10 +305,14 @@ fn drain_pending_layout_requests(
     mut commands: Commands,
     workspace: Option<Res<WorkspaceResource>>,
     mut choice: Option<ResMut<lunco_workbench_core::ExplicitPerspectiveChoice>>,
+    admission: Option<Res<lunco_workbench_core::PerspectiveAdmission>>,
 ) {
     let Some(mut layout) = layout else {
         return;
     };
+    if views_composing(&layout, admission.as_deref()) {
+        return;
+    }
 
     for request in std::mem::take(&mut pending.0) {
         match request {
@@ -461,6 +466,15 @@ fn sync_workbench_snapshot(layout: Res<WorkbenchLayout>, mut snapshot: ResMut<Wo
 #[derive(Resource, Default)]
 struct PendingPanelFocus(Vec<String>);
 
+/// No view is composed yet. The first composition replaces the dock, so
+/// navigation requested before it waits in the pending queues.
+pub(crate) fn views_composing(
+    layout: &WorkbenchLayout,
+    admission: Option<&lunco_workbench_core::PerspectiveAdmission>,
+) -> bool {
+    layout.active_perspective().is_none() && admission.is_some_and(|a| a.preparing)
+}
+
 #[on_command(FocusPanel)]
 fn on_focus_panel(
     trigger: On<FocusPanel>,
@@ -468,12 +482,14 @@ fn on_focus_panel(
     pending: Option<ResMut<PendingPanelFocus>>,
     workspace: Option<Res<WorkspaceResource>>,
     mut choice: Option<ResMut<lunco_workbench_core::ExplicitPerspectiveChoice>>,
+    admission: Option<Res<lunco_workbench_core::PerspectiveAdmission>>,
 ) {
     // `FocusPanel` is safe to fire at any time (e.g. an asset-browser click
     // before the workbench has finished setting up, or in a host config that
     // doesn't add the full workbench). `WorkbenchLayout` is only present once
     // `WorkbenchPlugin` has run; treat its absence as a no-op rather than
     // panicking — there is no dock to focus into.
+    let layout = layout.filter(|layout| !views_composing(layout, admission.as_deref()));
     let Some(mut layout) = layout else {
         if let Some(mut pending) = pending {
             let id = trigger.event().id.clone();
@@ -482,7 +498,7 @@ fn on_focus_panel(
             }
         }
         bevy::log::debug!(
-            "[FocusPanel] id={:?} queued — WorkbenchLayout temporarily unavailable",
+            "[FocusPanel] id={:?} queued until the workbench views are ready",
             trigger.event().id
         );
         return;
@@ -585,9 +601,16 @@ fn focus_panel_now(layout: &mut WorkbenchLayout, want: &str) {
 fn drain_pending_panel_focus(
     mut pending: ResMut<PendingPanelFocus>,
     mut layout: ResMut<WorkbenchLayout>,
+    admission: Option<Res<lunco_workbench_core::PerspectiveAdmission>>,
+    workspace: Option<Res<WorkspaceResource>>,
+    mut choice: Option<ResMut<lunco_workbench_core::ExplicitPerspectiveChoice>>,
 ) {
+    if pending.0.is_empty() || views_composing(&layout, admission.as_deref()) {
+        return;
+    }
     for id in std::mem::take(&mut pending.0) {
         focus_registered_panel(&mut layout, &id);
+        record_explicit_perspective(&layout, workspace.as_deref(), choice.as_deref_mut());
     }
 }
 
@@ -944,10 +967,10 @@ impl Plugin for WorkbenchPlugin {
             .init_resource::<PendingTabRequests>()
             .init_resource::<PendingLayoutRequests>()
             .init_resource::<PendingPanelFocus>()
+            .init_resource::<authored_panels::AuthoredPanelHosts>()
             .init_resource::<HelpAnchors>()
             .init_resource::<DockSizes>()
             .init_resource::<PendingTabCloses>()
-            .init_resource::<twin_settings::TwinSettingsView>()
             // Cross-domain URI registry. Starts empty; each domain
             // plugin (lunco-modelica-core, a future USD command domain, …) pushes
             // its own handler on build. See `uri.rs` for the trait.
@@ -956,11 +979,6 @@ impl Plugin for WorkbenchPlugin {
             .init_resource::<CurrentScenePath>()
             .add_observer(on_open_tab_preserve_focus)
             .add_observer(request_close_panel)
-            .add_observer(twin_settings::clear_on_twin_closed)
-            .add_systems(
-                Update,
-                twin_settings::refresh_view.run_if(resource_changed::<WorkspaceResource>),
-            )
             .add_systems(
                 Update,
                 // A navigation gesture may request both a perspective and a
@@ -969,6 +987,8 @@ impl Plugin for WorkbenchPlugin {
                 // perspective, not the outgoing one.
                 (
                     drain_registered_panels,
+                    authored_panels::publish_body_fill,
+                    authored_panels::reconcile,
                     drain_pending_layout_requests,
                     drain_pending_tab_requests,
                     sync_workbench_snapshot.in_set(WorkbenchSnapshotPublishSet),
@@ -981,7 +1001,7 @@ impl Plugin for WorkbenchPlugin {
         keybindings::install(app);
         recent_events::install(app);
         register_all_commands(app);
-        app.register_panel(twin_settings::TwinSettingsPanel::default());
+        twin_settings::install(app);
         drain_registered_panels(app.world_mut());
         app.add_systems(
             EguiPrimaryContextPass,
@@ -1000,10 +1020,16 @@ impl Plugin for WorkbenchPlugin {
             (
                 register_graphics_settings_menu,
                 register_workbench_appearance_settings_menu,
-                twin_settings::register_workspace_settings_menu,
             ),
         );
     }
+}
+
+/// Runs a panel's publisher at the exposure rate.
+fn panel_publication_due() -> impl FnMut(Res<Time<Real>>) -> bool + Clone {
+    bevy::time::common_conditions::on_real_timer(std::time::Duration::from_secs_f32(
+        1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ,
+    ))
 }
 
 /// Transfer renderer-neutral registrations into the concrete shell once its

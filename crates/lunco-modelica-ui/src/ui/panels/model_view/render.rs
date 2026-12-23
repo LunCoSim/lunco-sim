@@ -299,7 +299,7 @@ impl InstancePanel for ModelViewPanel {
                             egui::RichText::new(if generated_document {
                                 "Generated from the composed USD network — changes come from the Rhai synthesis policy."
                             } else {
-                                "Read-only library model — edits won't stick. Duplicate it to your workspace to make changes."
+                                "Library model — edits won't stick. Duplicate it to your workspace to make changes."
                             })
                             .color(theme.tokens.warning)
                         );

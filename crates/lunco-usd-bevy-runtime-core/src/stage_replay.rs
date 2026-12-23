@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use bevy::asset::AssetId;
 use bevy::prelude::*;
 use lunco_usd_bevy_stage::UsdStageAsset;
+use lunco_usd_compose::recipe::{StageDependencyDiagnostic, StageLayerBytes};
 use lunco_usd_document::document::UsdOp;
 
 /// The `PreUpdate` drain of committed canonical stage changes.
@@ -116,27 +117,87 @@ pub fn replace_stage(
     Ok(())
 }
 
-/// Edit ops each canonical stage received incrementally, in order. A consumer
+/// The incremental edits of one canonical stage: the ops in order, and the
+/// reference layers the stage admitted for them. Apply the layers first.
+#[derive(Clone, Debug, Default)]
+pub struct StageEdits {
+    pub ops: Vec<UsdOp>,
+    layers: HashMap<String, StageLayerBytes>,
+    missing: Vec<StageDependencyDiagnostic>,
+}
+
+impl StageEdits {
+    pub fn is_empty(&self) -> bool {
+        self.ops.is_empty() && self.layers.is_empty() && self.missing.is_empty()
+    }
+}
+
+/// Admit the reference layers of `edits` to a World's canonical stage, so its
+/// ops compose the same closure as the stage they came from.
+pub fn admit_stage_edit_layers(
+    world: &mut World,
+    stage: AssetId<UsdStageAsset>,
+    edits: &StageEdits,
+) -> Result<(), String> {
+    if edits.layers.is_empty() && edits.missing.is_empty() {
+        return Ok(());
+    }
+    let mut stages = world
+        .get_non_send_mut::<lunco_usd_bevy_stage::canonical::CanonicalStages>()
+        .ok_or("the World holds no canonical stages")?;
+    let canonical = stages
+        .get_mut(stage)
+        .ok_or("the edited stage has no canonical stage")?;
+    if !edits.layers.is_empty() && !canonical.add_layer_bytes(edits.layers.clone()) {
+        return Err("the stage cannot admit reference layers".to_owned());
+    }
+    for missing in &edits.missing {
+        canonical.record_missing_dependency(missing.clone());
+    }
+    Ok(())
+}
+
+/// Edits each canonical stage received incrementally. A consumer
 /// that mirrors stages installs this resource; the Twin projection appends to
 /// it only while it exists. A stage replacement is not an op: consumers detect
 /// it with `CanonicalStages::replacement_count` and read the replaced stage.
 #[derive(Resource, Default)]
 pub struct StageEditLog {
-    ops: HashMap<AssetId<UsdStageAsset>, Vec<UsdOp>>,
+    edits: HashMap<AssetId<UsdStageAsset>, StageEdits>,
 }
 
 impl StageEditLog {
     pub(crate) fn record(&mut self, stage: AssetId<UsdStageAsset>, op: UsdOp) {
-        self.ops.entry(stage).or_default().push(op);
+        self.edits.entry(stage).or_default().ops.push(op);
     }
 
-    /// Take the ops `stage` received since the last call, and drop the ops of
+    pub(crate) fn record_layers(
+        &mut self,
+        stage: AssetId<UsdStageAsset>,
+        layers: &HashMap<String, StageLayerBytes>,
+    ) {
+        self.edits
+            .entry(stage)
+            .or_default()
+            .layers
+            .extend(layers.iter().map(|(id, bytes)| (id.clone(), bytes.clone())));
+    }
+
+    pub(crate) fn record_missing(
+        &mut self,
+        stage: AssetId<UsdStageAsset>,
+        missing: StageDependencyDiagnostic,
+    ) {
+        self.edits.entry(stage).or_default().missing.push(missing);
+    }
+
+    /// Take the edits `stage` received since the last call, and drop those of
     /// every other stage: they have no reader.
-    pub fn take(&mut self, stage: Option<AssetId<UsdStageAsset>>) -> Vec<UsdOp> {
-        let ops = stage
-            .and_then(|stage| self.ops.remove(&stage))
+    pub fn take(&mut self, stage: Option<AssetId<UsdStageAsset>>) -> StageEdits {
+        let edits = stage
+            .and_then(|stage| self.edits.remove(&stage))
             .unwrap_or_default();
-        self.ops.clear();
-        ops
+        self.edits.clear();
+        edits
     }
 }

@@ -39,7 +39,7 @@ use bevy::prelude::*;
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{Command, on_command, register_commands};
 
-use crate::{CelestialTime, TransportMode, WorldTime};
+use crate::{CelestialTime, SimulationPresentationTime, TransportMode, WorldTime};
 
 /// Coupling class of a domain (doc §5). Informational in v1 (the sampler is a pure
 /// Tier-1 consumer); a future co-sim layer keys causal domains on communication
@@ -65,8 +65,22 @@ pub struct TimeDomain {
     pub offset: f64,
     /// Affine scale over the parent (rate multiplier; `100` means 100×).
     pub scale: f64,
+    /// The map this one replaced, for parent times before the rate change.
+    pub earlier: Option<EarlierMap>,
     /// Coupling class.
     pub regime: DomainRegime,
+}
+
+/// The affine map a rate change replaced. A window draws between the last two
+/// ticks, so just after a change it still samples times from before it.
+#[derive(Reflect, Debug, Clone, Copy, PartialEq)]
+pub struct EarlierMap {
+    /// Parent time of the rate change; this map holds before it.
+    pub until: f64,
+    /// Affine offset over the parent (seconds).
+    pub offset: f64,
+    /// Affine scale over the parent.
+    pub scale: f64,
 }
 
 impl Default for TimeDomain {
@@ -75,6 +89,7 @@ impl Default for TimeDomain {
             parent: None,
             offset: 0.0,
             scale: 1.0,
+            earlier: None,
             regime: DomainRegime::Kinematic,
         }
     }
@@ -87,8 +102,33 @@ impl TimeDomain {
             parent,
             offset,
             scale,
+            earlier: None,
             regime: DomainRegime::Kinematic,
         }
+    }
+
+    /// Local time at `parent_t`, on the map that holds there.
+    #[inline]
+    pub fn local_t(&self, parent_t: f64) -> f64 {
+        match self.earlier {
+            Some(map) if parent_t < map.until => derived_local_t(map.offset, map.scale, parent_t),
+            _ => derived_local_t(self.offset, self.scale, parent_t),
+        }
+    }
+
+    /// Change the rate at `parent_t` without a jump in local time.
+    fn change_rate(&mut self, scale: f64, parent_t: f64) {
+        let local_t = self.local_t(parent_t);
+        // A second change at the same moment replaces a map that never held.
+        if self.earlier.is_none_or(|map| map.until < parent_t) {
+            self.earlier = Some(EarlierMap {
+                until: parent_t,
+                offset: self.offset,
+                scale: self.scale,
+            });
+        }
+        self.scale = scale;
+        self.offset = local_t - scale * parent_t;
     }
 }
 
@@ -236,6 +276,55 @@ pub struct CelestialClock<'w, 's> {
 
 impl CelestialClock<'_, '_> {
     pub fn epoch_at_tick(&self, tick: lunco_core_runtime::SimTick) -> Result<f64, &'static str> {
+        let local_s = self.mission_seconds_at_tick(tick)?;
+        let epoch = self.mission.mission_epoch0_jd + local_s / crate::SECS_PER_DAY;
+        if !epoch.is_finite() || epoch == 0.0 {
+            return Err("celestial epoch is outside the finite range");
+        }
+        Ok(epoch)
+    }
+
+    /// Celestial time at `tick` in seconds since J2000 (TDB). A Julian date
+    /// resolves about 40 µs, or 0.3 m of low orbit; this resolves below 1 µs.
+    pub fn j2000_seconds_at_tick(
+        &self,
+        tick: lunco_core_runtime::SimTick,
+    ) -> Result<f64, &'static str> {
+        let local_s = self.mission_seconds_at_tick(tick)?;
+        let seconds =
+            (self.mission.mission_epoch0_jd - crate::J2000_JD) * crate::SECS_PER_DAY + local_s;
+        seconds
+            .is_finite()
+            .then_some(seconds)
+            .ok_or("celestial epoch is outside the finite range")
+    }
+
+    /// Celestial seconds that pass per simulation second.
+    pub fn rate(&self) -> Result<f64, &'static str> {
+        let (root, domain) = self.mapping()?;
+        Ok(root.scale * domain.scale)
+    }
+
+    /// Celestial seconds since the mission epoch at `tick`.
+    fn mission_seconds_at_tick(
+        &self,
+        tick: lunco_core_runtime::SimTick,
+    ) -> Result<f64, &'static str> {
+        let (root, domain) = self.mapping()?;
+        let parent_s = derived_local_t(
+            root.offset,
+            root.scale,
+            self.mission.sim_secs(tick.0, &self.timeline),
+        );
+        let local_s = domain.local_t(parent_s);
+        if !parent_s.is_finite() || !local_s.is_finite() {
+            return Err("celestial epoch is outside the finite range");
+        }
+        Ok(local_s)
+    }
+
+    /// The validated simulation root and its celestial child.
+    fn mapping(&self) -> Result<(&TimeDomain, &TimeDomain), &'static str> {
         let clocks = self
             .clocks
             .as_deref()
@@ -264,17 +353,7 @@ impl CelestialClock<'_, '_> {
         {
             return Err("celestial clock mapping is invalid");
         }
-        let parent_s = derived_local_t(
-            root.offset,
-            root.scale,
-            self.mission.sim_secs(tick.0, &self.timeline),
-        );
-        let local_s = derived_local_t(domain.offset, domain.scale, parent_s);
-        let epoch = self.mission.mission_epoch0_jd + local_s / crate::SECS_PER_DAY;
-        if !parent_s.is_finite() || !local_s.is_finite() || !epoch.is_finite() || epoch == 0.0 {
-            return Err("celestial epoch is outside the finite range");
-        }
-        Ok(epoch)
+        Ok((root, domain))
     }
 }
 
@@ -353,10 +432,26 @@ pub struct LastClockT {
     roots: RootTimes,
 }
 
+/// Marks a World that only draws the simulation. Its clock tree, and the
+/// [`CelestialTime`] in it, resolves from the moment the World draws between
+/// two ticks ([`SimulationPresentationTime`]) instead of the last whole tick,
+/// so orbits and planets move with the bodies eased between those ticks. At a
+/// high celestial rate one tick is a visible part of an orbit. A tick the World
+/// presents does not publish its own moment ([`StepTimeSet`]): the planets are
+/// placed by then, and a camera would take its level from another one.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct ResolveDrawnTime;
+
 /// System set wrapping [`advance_and_resolve_domains`] so cross-crate consumers
 /// (the USD sampler in `lunco-usd-bevy-animation`) order their reads `.after` it.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DomainResolveSet;
+
+/// System set in `FixedUpdate` that publishes the start of the running step as
+/// [`WorldTime`] and [`CelestialTime`], before anything in the step reads them.
+/// A World that only draws ([`ResolveDrawnTime`]) keeps the moment it draws.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct StepTimeSet;
 
 /// System set that publishes [`CelestialTime`] after the domain tree resolves.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -392,12 +487,8 @@ pub fn step_playhead(pb: &Playback, world_delta: f64) -> f64 {
 /// One clock's component data, snapshotted for pure resolution.
 #[derive(Debug, Clone, Copy)]
 pub struct DomainSnapshot {
-    /// Parent clock entity (`None` = the `sim` root).
-    pub parent: Option<Entity>,
-    /// Affine offset over the parent.
-    pub offset: f64,
-    /// Affine scale over the parent.
-    pub scale: f64,
+    /// Parent (`None` = the `sim` root) and the affine maps over it.
+    pub domain: TimeDomain,
     /// Playback, if this is a *driven* clock (own seekable head).
     pub playback: Option<Playback>,
     /// Root source, if this is a *root* clock. Roots ignore `parent`.
@@ -470,10 +561,10 @@ fn resolve_one(
             ClockRoot::Tick => roots.sim_secs,
             ClockRoot::Wall => roots.wall_secs,
         };
-        derived_local_t(s.offset, s.scale, src)
+        s.domain.local_t(src)
     } else {
         // Parent defaults to the sim root.
-        let parent = s.parent.or(sim_root);
+        let parent = s.domain.parent.or(sim_root);
         let parent_t = match parent {
             Some(p) => resolve_one(snap, last, roots, last_roots, sim_root, p, depth + 1, out),
             None => roots.sim_secs,
@@ -493,7 +584,7 @@ fn resolve_one(
                 };
                 step_playhead(&pb, parent_t - parent_last)
             }
-            None => derived_local_t(s.offset, s.scale, parent_t),
+            None => s.domain.local_t(parent_t),
         }
     };
 
@@ -530,6 +621,8 @@ pub fn domain_time(
 /// sample.
 pub fn advance_and_resolve_domains(
     world: Res<WorldTime>,
+    drawn: Option<Res<SimulationPresentationTime>>,
+    draws: Option<Res<ResolveDrawnTime>>,
     real: Res<Time<bevy::time::Real>>,
     clocks: Option<Res<Clocks>>,
     mut last: ResMut<LastClockT>,
@@ -542,7 +635,9 @@ pub fn advance_and_resolve_domains(
     mut resolved: ResMut<ResolvedDomains>,
 ) {
     let roots = RootTimes {
-        sim_secs: world.sim_secs,
+        sim_secs: drawn
+            .filter(|_| draws.is_some())
+            .map_or(world.sim_secs, |drawn| drawn.sim_secs),
         wall_secs: real.elapsed_secs_f64(),
     };
     let sim_root = clocks.map(|c| c.sim);
@@ -552,9 +647,7 @@ pub fn advance_and_resolve_domains(
         snap.insert(
             e,
             DomainSnapshot {
-                parent: d.parent,
-                offset: d.offset,
-                scale: d.scale,
+                domain: *d,
                 playback: pb.copied(),
                 root: root.copied(),
             },
@@ -597,6 +690,34 @@ pub fn write_celestial_time(
     };
     celestial_time.delta_secs = sample.dt;
     celestial_time.epoch_jd = mission.mission_epoch0_jd + sample.t / crate::SECS_PER_DAY;
+}
+
+/// Publish [`WorldTime`] and [`CelestialTime`] at the start of the step being
+/// run, the boundary the last step ended on. One update runs several steps when
+/// the computer or a model falls behind; each of them must read its own moment,
+/// or the results would depend on how the steps were spread over updates.
+pub(crate) fn publish_step_time(
+    tick: Res<lunco_core_runtime::SimTick>,
+    timeline: Res<lunco_core_runtime::SimulationTimeline>,
+    mission: Res<crate::MissionClock>,
+    clock: CelestialClock,
+    mut world_time: ResMut<WorldTime>,
+    mut celestial_time: ResMut<CelestialTime>,
+) {
+    let start = lunco_core_runtime::SimTick(tick.0.saturating_sub(1));
+    *world_time = WorldTime::at_tick(start, &mission, &timeline);
+    // An invalid clock mapping is reported by the providers that sample it.
+    let before = lunco_core_runtime::SimTick(start.0.saturating_sub(1));
+    if let (Ok(epoch_jd), Ok(now_s), Ok(before_s)) = (
+        clock.epoch_at_tick(start),
+        clock.mission_seconds_at_tick(start),
+        clock.mission_seconds_at_tick(before),
+    ) {
+        *celestial_time = CelestialTime {
+            epoch_jd,
+            delta_secs: now_s - before_s,
+        };
+    }
 }
 
 /// Startup: spawn the well-known roots, celestial child, and publish [`Clocks`].
@@ -923,6 +1044,12 @@ pub(crate) fn on_scene_transition_started(
     let Some(state) = scene_time.as_deref_mut() else {
         return;
     };
+    // A presentation World receives the simulation's state ahead of the events
+    // of the same update. A load that settles within one update is then heard
+    // to start after its time was installed, and must not close the gate again.
+    if state.transition_id == Some(trigger.event().id) {
+        return;
+    }
     state.begin_scene_load(trigger.event().id);
 }
 
@@ -1057,7 +1184,8 @@ fn on_set_celestial_clock(
     trigger: On<SetCelestialClock>,
     clocks: Option<Res<Clocks>>,
     mission: Res<crate::MissionClock>,
-    resolved: Res<ResolvedDomains>,
+    tick: Res<lunco_core_runtime::SimTick>,
+    timeline: Res<lunco_core_runtime::SimulationTimeline>,
     mut q: Query<&mut TimeDomain>,
 ) -> Result<Ack, String> {
     let Some(clocks) = clocks else {
@@ -1091,29 +1219,24 @@ fn on_set_celestial_clock(
         );
     }
 
-    let Ok(mut current) = q.get_mut(clocks.celestial) else {
+    let Ok(mut next) = q.get(clocks.celestial).copied() else {
         bevy::log::warn!("[time] rejected SetCelestialClock: celestial domain is missing");
         return Err("celestial domain is missing".to_string());
     };
-    let mut next = *current;
     if next.parent != Some(clocks.sim) {
         bevy::log::error!(
             "[time] celestial domain is not a child of WorldTime; refusing clock update"
         );
         return Err("celestial domain is not a child of WorldTime".to_string());
     }
-    let Some(source_t) = resolved.get(clocks.sim) else {
-        bevy::log::warn!(
-            "[time] rejected SetCelestialClock because WorldTime has no resolved sample"
-        );
-        return Err("WorldTime has no resolved sample".to_string());
+    let Ok(root) = q.get(clocks.sim).copied() else {
+        bevy::log::warn!("[time] rejected SetCelestialClock: WorldTime domain is missing");
+        return Err("WorldTime domain is missing".to_string());
     };
-    let Some(current_time) = resolved.get(clocks.celestial) else {
-        bevy::log::warn!(
-            "[time] rejected SetCelestialClock because CelestialTime has no resolved sample"
-        );
-        return Err("CelestialTime has no resolved sample".to_string());
-    };
+    // Anchored at the tick reached. `ResolvedDomains` is refreshed once a frame,
+    // so after several ticks in one frame it would turn the sky back.
+    let source_t = derived_local_t(root.offset, root.scale, mission.sim_secs(tick.0, &timeline));
+    let current_time = next.local_t(source_t);
     if !source_t.is_finite()
         || !current_time.is_finite()
         || !mission.mission_epoch0_jd.is_finite()
@@ -1126,11 +1249,11 @@ fn on_set_celestial_clock(
         return Err("WorldTime parent sample is invalid".to_string());
     }
     if let Some(scale) = cmd.scale {
-        next.scale = scale;
-        next.offset = current_time - scale * source_t;
+        next.change_rate(scale, source_t);
     }
     if let Some(offset) = cmd.offset {
         next.offset = offset;
+        next.earlier = None;
     }
     if let Some(epoch_jd) = cmd.epoch_jd {
         let desired_t = (epoch_jd - mission.mission_epoch0_jd) * crate::SECS_PER_DAY;
@@ -1141,6 +1264,7 @@ fn on_set_celestial_clock(
             return Err("requested epoch is outside the representable range".to_string());
         }
         next.offset = desired_t - next.scale * source_t;
+        next.earlier = None;
     }
     let sample_t = next.offset + next.scale * source_t;
     let sample_epoch_jd = mission.mission_epoch0_jd + sample_t / crate::SECS_PER_DAY;
@@ -1156,7 +1280,8 @@ fn on_set_celestial_clock(
         );
         return Err("resulting celestial epoch is outside the finite range".to_string());
     }
-    *current = next;
+    *q.get_mut(clocks.celestial)
+        .map_err(|_| "celestial domain is missing".to_string())? = next;
     Ok(Ack::new(OpId::new()))
 }
 
@@ -1192,6 +1317,7 @@ fn on_set_mission_epoch(
         if let Ok(mut domain) = domains.get_mut(clocks.celestial) {
             if domain.parent == Some(clocks.sim) {
                 domain.offset = 0.0;
+                domain.earlier = None;
             }
         }
     }
@@ -1371,6 +1497,18 @@ pub(crate) fn build_domain_tree(app: &mut App) {
                 .in_set(CelestialTimeSet)
                 .after(DomainResolveSet),
         )
+        .configure_sets(
+            FixedUpdate,
+            StepTimeSet
+                .after(lunco_core_runtime::SimTickSet)
+                .before(lunco_core::RuntimeCycleSet::Simulation),
+        )
+        .add_systems(
+            FixedUpdate,
+            publish_step_time
+                .in_set(StepTimeSet)
+                .run_if(not(resource_exists::<ResolveDrawnTime>)),
+        )
         .add_systems(
             Startup,
             (spawn_well_known_clocks, spawn_animation_preview).chain(),
@@ -1391,9 +1529,7 @@ mod tests {
 
     fn snap(parent: Option<Entity>, offset: f64, scale: f64, head: Option<f64>) -> DomainSnapshot {
         DomainSnapshot {
-            parent,
-            offset,
-            scale,
+            domain: TimeDomain::derived(parent, offset, scale),
             playback: head.map(|h| Playback {
                 head: h,
                 ..default()
@@ -1404,9 +1540,7 @@ mod tests {
 
     fn root(kind: ClockRoot) -> DomainSnapshot {
         DomainSnapshot {
-            parent: None,
-            offset: 0.0,
-            scale: 1.0,
+            domain: TimeDomain::default(),
             playback: None,
             root: Some(kind),
         }
@@ -1738,6 +1872,34 @@ mod tests {
             app.world().resource::<crate::TimeTransport>().mode,
             crate::TransportMode::Playing
         );
+    }
+
+    #[test]
+    fn a_load_heard_to_start_after_it_settled_leaves_the_clock_ready() {
+        let mut coordinator = lunco_core::SceneTransitionCoordinator::default();
+        let load = || lunco_core::SceneTransition::Load {
+            path: "scene.usda".to_owned(),
+            root_prim: "/World".to_owned(),
+        };
+        let id = coordinator.start(load());
+        assert!(coordinator.complete(id));
+        let next = coordinator.start(load());
+        let mut state = crate::SceneTimeState::default();
+        state.begin_scene_load(id);
+        state.finish_selection_application();
+        let mut app = App::new();
+        app.insert_resource(state)
+            .add_observer(on_scene_transition_started);
+        for (id, phase) in [
+            (id, crate::SceneTimePhase::Ready),
+            (next, crate::SceneTimePhase::Loading),
+        ] {
+            app.world_mut().trigger(lunco_core::SceneTransitionStarted {
+                id,
+                transition: load(),
+            });
+            assert_eq!(app.world().resource::<crate::SceneTimeState>().phase, phase);
+        }
     }
 
     #[test]
@@ -2117,6 +2279,88 @@ mod tests {
         );
     }
 
+    /// Several ticks can run before the per-frame snapshot is refreshed. A rate
+    /// change between them starts from the tick reached, not from the snapshot:
+    /// at 1000x each tick the snapshot is behind would turn the sky back 17 s.
+    #[test]
+    fn a_rate_change_keeps_the_celestial_epoch_of_the_current_tick() {
+        use bevy::ecs::system::SystemState;
+        let mut app = App::new();
+        app.add_observer(on_set_celestial_clock);
+        let world = app.world_mut();
+        let real = world.spawn((TimeDomain::default(), ClockRoot::Wall)).id();
+        let sim = world.spawn((TimeDomain::default(), ClockRoot::Tick)).id();
+        let celestial = world
+            .spawn(TimeDomain::derived(Some(sim), 12.0, 1_000.0))
+            .id();
+        world.insert_resource(Clocks {
+            real,
+            sim,
+            interaction: real,
+            celestial,
+        });
+        let mission = crate::MissionClock::anchored(2_451_545.0, 100);
+        let timeline = lunco_core_runtime::SimulationTimeline::default();
+        let snapshot_s = mission.sim_secs(160, &timeline);
+        let sample = |t| ClockSample { t, dt: 0.0 };
+        world.insert_resource(ResolvedDomains(HashMap::from([
+            (sim, sample(snapshot_s)),
+            (celestial, sample(12.0 + 1_000.0 * snapshot_s)),
+        ])));
+        world.insert_resource(mission);
+        world.insert_resource(timeline.clone());
+        world.insert_resource(lunco_core_runtime::SimTick(163));
+        world.init_resource::<lunco_core::CommandResults>();
+        world.init_resource::<lunco_core::ActiveCommandId>();
+
+        let mut state: SystemState<CelestialClock> = SystemState::new(world);
+        let mut seconds = |world: &World, tick| {
+            state
+                .get(world)
+                .unwrap()
+                .j2000_seconds_at_tick(lunco_core_runtime::SimTick(tick))
+                .unwrap()
+        };
+        let before = seconds(world, 163);
+        world.trigger(SetCelestialClock {
+            scale: Some(1.0),
+            ..default()
+        });
+        assert!((seconds(world, 163) - before).abs() < 1e-6);
+        let step = mission.sim_secs(164, &timeline) - mission.sim_secs(163, &timeline);
+        assert!((seconds(world, 164) - before - step).abs() < 1e-6);
+    }
+
+    /// A window draws between the last two ticks. After a rate change it still
+    /// samples times from before it, and those keep the rate they passed at.
+    #[test]
+    fn a_rate_change_leaves_the_times_before_it() {
+        let (sim, celestial) = (e(1), e(2));
+        let mut domain = TimeDomain::derived(Some(sim), 12.0, 1_000.0);
+        let drawn = |domain: TimeDomain, sim_secs| {
+            let mut clocks = HashMap::from([(sim, root(ClockRoot::Tick))]);
+            clocks.insert(
+                celestial,
+                DomainSnapshot {
+                    domain,
+                    playback: None,
+                    root: None,
+                },
+            );
+            t_of(&clocks, celestial, sim_secs)
+        };
+        let (before, at) = (drawn(domain, 4.99), drawn(domain, 5.0));
+        domain.change_rate(1.0, 5.0);
+        assert!((drawn(domain, 4.99) - before).abs() < EPS);
+        assert!((drawn(domain, 5.0) - at).abs() < EPS);
+        assert!((drawn(domain, 5.5) - at - 0.5).abs() < EPS);
+
+        // Two changes at one moment: the first never held.
+        domain.change_rate(60.0, 5.0);
+        assert!((drawn(domain, 4.99) - before).abs() < EPS);
+        assert!((drawn(domain, 5.5) - at - 30.0).abs() < EPS);
+    }
+
     /// A driven playhead advances by its PARENT's delta — so a pause reaches driven
     /// clocks too, without anyone propagating a flag into them.
     #[test]
@@ -2128,9 +2372,7 @@ mod tests {
         m.insert(
             d,
             DomainSnapshot {
-                parent: Some(sim),
-                offset: 0.0,
-                scale: 1.0,
+                domain: TimeDomain::derived(Some(sim), 0.0, 1.0),
                 playback: Some(Playback::replay(0.0, 0.0, 2.0, false)), // 2×
                 root: None,
             },
@@ -2263,6 +2505,67 @@ mod tests {
         let resolved = app.world().resource::<ResolvedDomains>();
         assert_eq!(resolved.get(driven), Some(15.0));
         assert_eq!(resolved.delta(driven), 0.0);
+    }
+
+    /// The simulation resolves its clocks on whole ticks; a World that only
+    /// draws it resolves them at the moment it draws between two.
+    #[test]
+    fn a_drawing_world_resolves_its_clocks_between_ticks() {
+        let mut app = App::new();
+        app.insert_resource(WorldTime {
+            sim_secs: 10.0,
+            ..default()
+        })
+        .insert_resource(SimulationPresentationTime {
+            sim_secs: 9.25,
+            ..default()
+        })
+        .init_resource::<Time<bevy::time::Real>>()
+        .init_resource::<LastClockT>()
+        .init_resource::<ResolvedDomains>()
+        .add_systems(Startup, spawn_well_known_clocks)
+        .add_systems(Update, advance_and_resolve_domains);
+        app.update();
+        let celestial = app.world().resource::<Clocks>().celestial;
+        let at = |app: &App| app.world().resource::<ResolvedDomains>().get(celestial);
+        assert_eq!(at(&app), Some(10.0));
+
+        app.init_resource::<ResolveDrawnTime>();
+        app.update();
+        assert_eq!(at(&app), Some(9.25));
+    }
+
+    /// The simulation reads the start of each step. A World that only draws has
+    /// placed its planets before it presents a tick, so the tick must leave the
+    /// drawn moment alone, or the camera's level jumps against them.
+    #[test]
+    fn presenting_a_tick_keeps_the_drawn_sky() {
+        let sky_after_a_step = |draws: bool| {
+            let mut app = App::new();
+            app.insert_resource(lunco_core_runtime::SimTick(600))
+                .init_resource::<lunco_core_runtime::SimulationTimeline>()
+                .init_resource::<crate::MissionClock>()
+                .init_resource::<WorldTime>();
+            build_domain_tree(&mut app);
+            if draws {
+                app.init_resource::<ResolveDrawnTime>();
+            }
+            app.world_mut().run_schedule(Startup);
+            let drawn = CelestialTime {
+                epoch_jd: 2_461_000.25,
+                delta_secs: 0.004,
+            };
+            app.insert_resource(drawn);
+            app.world_mut().run_schedule(FixedUpdate);
+            (
+                app.world().resource::<CelestialTime>().epoch_jd,
+                drawn.epoch_jd,
+            )
+        };
+        let (sky, drawn) = sky_after_a_step(true);
+        assert_eq!(sky, drawn);
+        let (sky, drawn) = sky_after_a_step(false);
+        assert_ne!(sky, drawn, "a step of the simulation reads its own start");
     }
 
     /// CelestialTime is a scaled child of the deterministic WorldTime root.

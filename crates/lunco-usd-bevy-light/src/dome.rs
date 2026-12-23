@@ -797,12 +797,12 @@ pub fn equirect_to_cubemap(src: &Equirect, face_size: u32, tint: LinearRgba) -> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     // Valid input fixture for dome projection; shipped profile data stays in
     // the application Rhai policy.
-    fn test_quality_settings() -> RenderingQualitySettings {
+    pub(crate) fn test_quality_settings() -> RenderingQualitySettings {
         let profile = RenderQualityProfile {
             directional_shadow_map_size: 1024,
             point_shadow_map_size: 512,

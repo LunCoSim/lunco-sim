@@ -1,0 +1,20 @@
+#usda 1.0
+(
+    defaultPrim = "RhaiImportReload"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "RhaiImportReload"
+{
+    def Xform "Host"
+    {
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/rhai_import_reload.rhai@
+    }
+}

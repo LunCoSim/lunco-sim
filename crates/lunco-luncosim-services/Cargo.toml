@@ -21,7 +21,7 @@ lunco-core = { path = "../lunco-core" }
 lunco-core-session = { path = "../lunco-core-session", optional = true }
 lunco-core-runtime = { path = "../lunco-core-runtime", optional = true }
 lunco-hooks = { path = "../lunco-hooks", optional = true }
-lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false, optional = true }
+lunco-doc-bevy = { path = "../lunco-doc-bevy", optional = true }
 lunco-experiments = { path = "../lunco-experiments", optional = true }
 lunco-modelica-api = { path = "../lunco-modelica-api", default-features = false, optional = true }
 lunco-modelica-core = { path = "../lunco-modelica-core", default-features = false, optional = true }

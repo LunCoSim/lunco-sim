@@ -85,6 +85,10 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == "settle" {
+        // Every measurement is made at a rate this test selects. A runner may
+        // select a faster one after the scene loads, and simulated time owed
+        // at that rate is run in full, so hold 1x from the start.
+        set_rate(1.0);
         if !query("GetReadiness").ready || clock_snapshot().barrier_held { return; }
         if this.mark == () { this.mark = now; return; }
         if now.wall - this.mark.wall < SETTLE_S { return; }
@@ -130,7 +134,13 @@ fn on_tick(me, ctx) {
     }
     if this.phase == "turn" || this.phase == "turn_throttled" || this.phase == "turn_slow" {
         if this.mark == () {
-            if now.wall - this.turn_from.wall < RAMP_S { return; }
+            // Simulated time still owed at the previous rate is run in full,
+            // so the window opens once the clock runs at the selected one.
+            let opened = this.turn_from;
+            if now.wall - opened.wall < RAMP_S { return; }
+            let target = if this.phase == "turn_slow" { SLOW_CLOCK } else { 1.0 };
+            let clock = (now.sim - opened.sim) / (now.wall - opened.wall);
+            if clock > target * 1.1 { this.turn_from = now; return; }
             this.mark = now;
             this.yaw_from = mast_yaw();
             return;

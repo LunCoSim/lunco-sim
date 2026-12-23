@@ -1,6 +1,6 @@
 # Open: manipulator joint accuracy
 
-Status: open, 2026-12-14. Nothing below is fixed. Work is tracked in the
+Status: open, 2026-12-19. The external reference is measured. Work is tracked in the
 Hyperdrive task
 [Act on the arm comparison report](https://hyperdrive.lunco.space/r/ad820251-e563-47f8-a5f5-b6db0a6bc16a)
 and its subtasks (team access).
@@ -30,12 +30,16 @@ not compared like for like.
 - Avian solves bodies in maximal coordinates. `PhysicsArticulationRootAPI` is
   authored and has no effect on the physics solution
   ([USD domain](../architecture/21-domain-usd.md)).
-- The default is 8 solver substeps per 60 Hz fixed tick. Rhai can set 1 to 64
-  live with `set_physics_substeps`; a scene cannot author the count.
+- The default is 8 solver substeps per 60 Hz fixed tick. A scene authors 1 to 64
+  with `lunco:physics:substeps` on its `PhysicsScene`; Rhai can change the count
+  live with `set_physics_substeps`.
 - A USD drive lowers to Avian's force or acceleration motor model.
 - A revolute joint reads `physxJoint:armature` (kg m^2): a rotor geared to the
   hinge, solved in the Avian fork's free-axis velocity row; `joint_armature`
-  gates it. No arm Jacobian or mass-matrix query was found in the code.
+  gates it.
+- `QueryArticulation` gives scripts an arm's Jacobian, mass matrix and gravity
+  effort; the joint ports `gravity_torque` and `gravity_force` give Modelica the
+  gravity effort. `articulation_dynamics` gates both.
 - The shared Rhai limits are 1,000,000 operations and 10,000 array elements.
 - `StepSimulation` holds the simulation and admits an exact number of fixed
   cycles ([time and clock](../architecture/19-unified-time-and-clock.md)). The
@@ -55,17 +59,90 @@ joints before changing the solver.
 Exact equations judge the solver where they exist: pendulum, double pendulum,
 a seven-link chain, gravity torque.
 
-For the arm, compare with MuJoCo on the public
-[MuJoCo Menagerie Franka Panda cube scene](https://github.com/google-deepmind/mujoco_menagerie/tree/main/franka_emika_panda)
-(`mjx_single_cube.xml`, Apache-2.0). Both engines get the same joint targets at
-the same times, so inverse kinematics does not enter the comparison. Tests:
-hold, small step on two joints, move between the `home` and `pickup` poses,
-grasp and lift, place. Run at 9.81 and 1.62 m/s², with and without armature.
-Compare at 60 Hz control until faster external control is decided.
+### Panda cube reference
 
-The standard `panda.xml` in that folder has armature 0.1, joint damping 1,
-stiffness 4500/3500/2000, velocity gain 450/350/200 and torque limits of
-87 and 12 N·m. Confirm that the MJX variant used by the cube scene matches.
+The [eight MuJoCo runs](panda-mujoco-reference.csv) all lifted the box and
+released it onto the floor. All eight open-finger controls failed to lift it.
+The table gives ranges across the two armature settings and two control rates.
+
+| Gravity (m/s²) | J2 sag (mrad) | Gripper drop (mm) | Slip (mm) | Placement error (mm) |
+|---|---:|---:|---:|---:|
+| 9.81 | 40.66 | 43.31 | 2.89–2.92 | 16.38–16.42 |
+| 1.62 | 6.58 | 7.16 | 0.22–0.23 | 1.89–1.91 |
+
+Even the lunar runs exceed the proposed 2 mrad sag and 1 mm placement
+targets below. Keep the 60 Hz rows for the first matched LunCoSim comparison.
+The 500 Hz rows measure sensitivity to target updates in MuJoCo only.
+These results describe this uncompensated controller and scene. They do
+not isolate solver error or reproduce the external lander experiment.
+
+#### Reproduce
+
+Use the [pinned Menagerie Panda directory](https://github.com/google-deepmind/mujoco_menagerie/tree/fb36886b3023db08c198264e1e9956ab202c3e3b/franka_emika_panda)
+(Apache-2.0), including `assets/`. Set `PANDA` to that directory. Run the
+[external reference](../../scripts/panda_mujoco_reference.py) from the
+repository root in a disposable Python environment. Set `scratch` to a new
+output directory. Python reads MuJoCo's native states and contact
+constraints, which Rhai cannot observe. No LunCoSim process is used.
+
+```sh
+python -m pip install mujoco==3.10.0 numpy==2.5.5
+python scripts/panda_mujoco_reference.py "$PANDA" > "$scratch/panda.csv"
+```
+
+Recorded on macOS x86_64 with Python 3.12.13. The script checks the three
+MJCF files before compiling `mjx_single_cube.xml`. The scene's 96 g box
+measures 40 × 40 × 60 mm. Use the compiled MJX values for the arm below.
+The standard `panda.xml` uses different gains, damping and limits.
+
+| Joints | Position gain (N·m/rad) | Velocity gain (N·m·s/rad) | Joint damping (N·m·s/rad) | Torque limit (N·m) |
+|---|---:|---:|---:|---:|
+| 1–2 | 1000 | 20 | 40 | ±100 |
+| 3–4 | 750 | 4 | 40 | ±100 |
+| 5–7 | 300 | 2 | 2 | ±12 |
+
+Vary armature on J1–J7 together (0.1 or 0 kg·m²). Leave the coupled
+finger slides unchanged. Gravity points along −Z. Keep implicitfast,
+Newton, 5 iterations and 8 line-search iterations. Replace the scene's
+5 ms timestep with 1/1500 s for both rates. Each 60 or 500 Hz command
+then spans exactly 25 or 3 integration steps. Drives act every step.
+
+#### Replay contract
+
+Use identical open-loop targets, without IK. For a move of duration T,
+interpolate each arm target with `3u² − 2u³` at `u = k / (rate × T)`,
+starting at k = 0. Hold until the next sample and set the endpoint at T.
+Constant targets need no resampling.
+
+1. **Hold.** Reset to `home`, including its controls. After 2 s measure
+   J2 angle minus target and the drop of the gripper site. Compare actuator
+   torque to the negative moment of each distal subtree's weight about its
+   hinge at that pose. The CSV gives J2 and the maximum absolute difference
+   over all seven joints (at most 0.000011 N·m).
+2. **Step.** From separate copies of that hold, add 0.05 rad to J4 or J6
+   for 2 s. Overshoot is the peak above the final angle as a percentage of
+   0.05 rad. Settling starts at the first sample staying within 0.001 rad
+   of that final angle through the end, with at least 200 ms in band.
+   Record final angle minus target separately so static bias stays visible.
+3. **Track.** From the same hold, move to `pickup.ctrl` over 2 s with open
+   fingers. Compare each post-step joint angle to the target held over
+   that step. Report RMS across all seven joints and steps, plus peak
+   absolute joint speed.
+4. **Grasp and lift.** Start a separate trial at `pickup`, including the
+   box pose. Command the seven recorded `pickup.qpos` angles and zero finger
+   opening for 0.5 s. Require both pad contacts. Move J2 by −0.22 rad over
+   1 s and hold 0.5 s. Throughout the final 0.25 s require only the two
+   pads in active contact with the box and its center at least 50 mm above its
+   initial height. Record world position, quaternion (wxyz) and slip
+   (box center displacement in the gripper frame since closure).
+5. **Place and release.** From the lift move J1 by +0.30 rad, then restore
+   J2, taking 1 s each. Check the lift condition after the turn. Hold 0.5 s
+   and confirm both pad contacts before opening to 0.04 m for 0.5 s.
+   Retract to the turned lift pose in 1 s and wait 1 s. Require floor-only
+   contact. Measure 3D center error against the initial box center rotated
+   +0.30 rad about world Z at a resting height of 30 mm. Tilt is the angle
+   between box +Z and world +Z. Repeat the manipulation with fingers open
+   as a negative control.
 
 ## Plan
 
@@ -85,8 +162,7 @@ stiffness 4500/3500/2000, velocity gain 450/350/200 and torque limits of
    error under 1 %, placement under 1 mm. The baseline comparison confirms or
    revises them.
 5. **Articulations, only if the gate is missed.** See below.
-6. **Manipulator control.** Typed queries for the Jacobian, mass matrix and
-   gravity torque in Rust; damped least-squares inverse kinematics in Modelica
+6. **Manipulator control.** Damped least-squares inverse kinematics in Modelica
    (`LunCo.Manipulation`), with Rhai sequencing. Rumoca support for the needed
    matrix functions is not checked.
 7. **Lock-step external control.** Let an outside controller set targets, step,

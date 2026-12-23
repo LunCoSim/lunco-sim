@@ -20,6 +20,12 @@
 //! latter to know its load — a landing-leg strut's load is that number, and a
 //! shader takes its glow straight off it.
 //!
+//! `gravity_torque` (N m) on a revolute joint and `gravity_force` (N) on a
+//! prismatic joint are the effort of gravity along the coordinate from every
+//! body the joint carries, at the current pose. A controller that applies the
+//! opposite effort compensates gravity. A joint in a closed loop has no such
+//! value, so its port has no sample.
+//!
 //! ## USD / Omniverse mapping
 //!
 //! These ports are the runtime face of the standard UsdPhysics joint-drive and
@@ -59,7 +65,8 @@ use std::hash::{Hash, Hasher};
 use crate::ports::{AvianGroup, AvianPort, AvianPortContract};
 use lunco_physics::joint::{
     JOINT_ANGLE_PORT, JOINT_ANGULAR_VELOCITY_PORT, JOINT_DISPLACEMENT_PORT, JOINT_FORCE_PORT,
-    JOINT_TORQUE_PORT, JOINT_VELOCITY_PORT, wake_sleeping_joint_bodies,
+    JOINT_GRAVITY_FORCE_PORT, JOINT_GRAVITY_TORQUE_PORT, JOINT_TORQUE_PORT, JOINT_VELOCITY_PORT,
+    wake_sleeping_joint_bodies,
 };
 use lunco_port_core::ports::PortDirection;
 
@@ -109,6 +116,13 @@ pub const REVOLUTE_JOINT_GROUP: AvianGroup = AvianGroup {
             contract: AvianPortContract::JOINT_TORQUE,
             dir: PortDirection::Out,
             read: Some(joint_reaction_torque),
+            write: None,
+        },
+        AvianPort {
+            name: JOINT_GRAVITY_TORQUE_PORT,
+            contract: AvianPortContract::JOINT_TORQUE,
+            dir: PortDirection::Out,
+            read: Some(joint_gravity_effort),
             write: None,
         },
     ],
@@ -244,6 +258,11 @@ fn joint_reaction_torque(world: &World, entity: Entity) -> Option<f64> {
     torque.is_finite().then_some(torque)
 }
 
+/// Effort of gravity along the joint's positive coordinate at the current pose.
+fn joint_gravity_effort(world: &World, entity: Entity) -> Option<f64> {
+    lunco_physics::articulation::joint_gravity_effort(world, entity).ok()
+}
+
 /// Commit a metadata-validated angle without changing the configured drive law or limit.
 fn write_motor_angle(world: &mut World, entity: Entity, value: f64) {
     let mut j = world
@@ -282,6 +301,13 @@ const PRISMATIC_STATE_PORTS: &[AvianPort] = &[
         read: Some(joint_reaction_force),
         write: None,
     },
+    AvianPort {
+        name: JOINT_GRAVITY_FORCE_PORT,
+        contract: AvianPortContract::JOINT_FORCE,
+        dir: PortDirection::Out,
+        read: Some(joint_gravity_effort),
+        write: None,
+    },
 ];
 
 /// The standard prismatic-joint port group. The native joint and its authored
@@ -317,6 +343,7 @@ pub const PRISMATIC_JOINT_GROUP: AvianGroup = AvianGroup {
         },
         PRISMATIC_STATE_PORTS[1],
         PRISMATIC_STATE_PORTS[2],
+        PRISMATIC_STATE_PORTS[3],
     ],
     install_topology: register_prismatic_joint_topology,
 };

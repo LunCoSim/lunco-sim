@@ -30,8 +30,8 @@ evidence = "skills/capability-discovery/SKILL.md"
 [[skills]]
 name = "use-asset-library"
 category = "authoring"
-primary_for = ["find or add an asset"]
-defer_to = ["validate-assets"]
+primary_for = ["find or add an asset", "map USD dependencies and affected Twins"]
+defer_to = ["author-usd-component", "validate-assets"]
 evidence = "skills/use-asset-library/SKILL.md"
 
 [[skills]]
@@ -306,3 +306,10 @@ category = "visuals"
 primary_for = ["terrain albedo", "shadows", "visual flicker"]
 defer_to = ["geo-assets", "performance-profiling"]
 evidence = "docs/architecture/50-usd-driven-visuals.md"
+
+[[skills]]
+name = "write-github-issue"
+category = "contribution"
+primary_for = ["draft a GitHub issue", "review a GitHub issue"]
+defer_to = ["capability-discovery"]
+evidence = "CONTRIBUTING.md"

@@ -1170,6 +1170,11 @@ fn on_event(me, evt, ctx) {
         }
         return;
     }
+    // The window dropped the ribbon with the prim that held it; draw it again.
+    if evt.name == "scene_view.removed" && evt.value == "route.ribbon" {
+        this.ribbon_sync_pending = true;
+        return;
+    }
     if evt.name == "program.selected" {
         this.selected = evt.value != () && evt.value["path"] == this.program_path;
         if !this.selected && this.enabled {

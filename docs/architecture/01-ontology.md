@@ -392,14 +392,16 @@ Every entity has BOTH a high-precision truth position and a render-ready Bevy Tr
 
 ## 6. Propagation (Entity-Level)
 
-Two propagators exist:
+Three propagators exist:
 
 | Mode | Description | Physics Engine | Used When |
 | :--- | :--- | :--- | :--- |
 | **Full physics** | Avian `RigidBody` active. Thrust, collision, contacts. | avian (f64) | Entity is near player or on a surface |
 | **On rails** | No `RigidBody`. `KeplerOrbit` (`lunco-celestial`): analytical Keplerian propagation around a registry body, with the body's secular J2 drift when its catalog entry has one. | Analytical only | Entity is distant, orbiting, or time-warping |
 
-There is no per-entity mode component: an entity is one or the other by
+| **Model-owned orbit** | No `RigidBody`. `OrbitState`: a connected model supplies a timed state vector, and the entity follows the `KeplerOrbit` through it ([`43-orbital-view.md`](43-orbital-view.md)). | The model | Orbital motion itself is simulated: perturbations, thrust, drag |
+
+There is no per-entity mode component: an entity has one of them by
 construction. A runtime switch with a blended hand-off between propagators —
 the fix for KSP-style "jitter pop" — is a forward-looking design direction, as
 are its transition triggers (altitude boundary, proximity to active USER,

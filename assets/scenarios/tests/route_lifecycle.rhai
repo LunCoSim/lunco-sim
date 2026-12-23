@@ -12,6 +12,7 @@ const ADMISSION_LANDING_PATH = "/RouteLifecycle/AdmissionLanding";
 const ADMISSION_POINT_PATH = "/RouteLifecycle/AdmissionPoint";
 const NESTED_ADMISSION_PATH = "/RouteLifecycle/NestedAdmissionMarker";
 const NESTED_ADMISSION_EVENT = "ROUTE_LIFECYCLE_NESTED_EDIT";
+const PAUSED_REBUILD_EVENT = "PAUSED_WINDOW_REBUILD";
 
 fn simulation_dependencies(me, ctx) {
     let subject = find_path(SUBJECT_PATH);
@@ -45,37 +46,32 @@ fn route_revision(doc) {
 
 fn ribbon_present(doc) { waypoint_editor::ribbon_entity(doc, ROUTE) >= 0 }
 
-fn ribbon_is_open(doc) { ribbon_view_ready(doc, point_count(doc)) }
-
-fn ribbon_width_matches(doc, expected) {
-    let id = waypoint_editor::ribbon_entity(doc, ROUTE);
-    if id < 0 { return false; }
-    let view = query("InspectUsdCurveView", #{doc_id:doc, entity_id:id});
-    view != () && view.width_m != () && (view.width_m - expected).abs() < 0.001
-}
-
+// The window draws the ribbon, so its view answers on a later update. A method:
+// `this.ribbon_view_ready(...)` keeps the answer in `this.curve_view`.
 fn ribbon_view_ready(doc, point_count) {
     let entity = waypoint_editor::ribbon_entity(doc, ROUTE);
     if entity < 0 { return false; }
-    let result = query("InspectUsdCurveView", #{ doc_id: doc, entity_id: entity });
-    result != () && result.ok != false && result.state == "ready"
-        && result.applied_revision == result.requested_revision
-        && to_int(result.result_segment_count) == point_count - 1
+    let view = this.window_query("curve", "InspectUsdCurveView", #{ doc_id: doc, entity_id: entity });
+    if view == () { return false; }
+    this.curve_view = view;
+    curve_ready(view, point_count)
 }
 
+fn curve_ready(view, point_count) {
+    view != () && view.state == "ready"
+        && view.applied_revision == view.requested_revision
+        && to_int(view.result_segment_count) == point_count - 1
+}
+
+// The ribbon hangs off the route scope, anchored at its first point.
 fn ribbon_anchor_matches_point(doc, point_path) {
-    let point = query("QueryUsdPrim", #{
-        doc_id: doc,
-        path: point_path,
-    });
-    let id = waypoint_editor::ribbon_entity(doc, ROUTE);
-    if point == () || point.world_position == () || id < 0 || !track_entity_read(id) { return false; }
-    let a = point.world_position;
-    let b = world_pos(id);
-    if b == () { return false; }
-    (a[0] - b[0]).abs() < 0.001
-        && (a[1] - b[1]).abs() < 0.001
-        && (a[2] - b[2]).abs() < 0.001
+    let view = waypoint_editor::route_view(doc, ROUTE, "route.ribbon");
+    let point = point_position(doc, point_path);
+    if view.ok != true || view.translation == () || point == () { return false; }
+    let anchor = view.translation;
+    (anchor[0] - point[0]).abs() < 0.001
+        && (anchor[1] - point[1]).abs() < 0.001
+        && (anchor[2] - point[2]).abs() < 0.001
 }
 
 fn has_path(doc, path) {
@@ -227,6 +223,7 @@ fn on_start(me, ctx) {
     this.program_path = ();
     this.alternate_program_path = ();
     this.reference_admission_started = false;
+    this.paused_rebuild = "idle";
     this.reference_admission_checked = false;
     this.nested_admission_received = false;
     this.nested_admission_accepted = false;
@@ -301,6 +298,10 @@ fn on_event(me, evt, ctx) {
         // before this broadcast is delivered, so the event's path is the
         // lifecycle identity and the generation is diagnostic context only.
         this.route_ready = true;
+    }
+    if evt.name == PAUSED_REBUILD_EVENT && this.paused_rebuild == "running" {
+        this.checks += evt.value;
+        this.paused_rebuild = "done";
     }
     if evt.name == NESTED_ADMISSION_EVENT && this.nested_admission_pending {
         let execution = evt.value;
@@ -394,8 +395,7 @@ fn route_lifecycle_timeout(me) {
             + ", ribbon=" + ribbon_present(this.doc).to_string()
             + ", composed_route=" + composed_route.to_string()
             + ", active_route=" + active_route.to_string()
-            + ", selection=" + query("InspectSelection", #{}).to_string()
-            + ", viewport_selection=" + query("InspectUsdSelection", #{}).to_string();
+            + ", selection=" + query("InspectSelection", #{}).to_string();
         if this.waiting_for == "the live route edit and sensor transition" {
             detail += ", route_events=#{started:" + this.started.to_string()
                 + ", stopped:" + this.stopped.to_string()
@@ -427,7 +427,7 @@ fn route_step_route_fixture_action(me) {
     this.doc = route.doc_id;
     this.subject = find_path_in_document(this.doc, SUBJECT_PATH);
     if this.subject < 0 || point_count(this.doc) != 3 || !ribbon_present(this.doc)
-        || !ribbon_view_ready(this.doc, 3)
+        || !this.ribbon_view_ready(this.doc, 3)
         || !ribbon_anchor_matches_point(this.doc, ROUTE + "/P0") {
         return;
     }
@@ -449,9 +449,9 @@ fn route_step_route_fixture_action(me) {
         "route program uses the sourceAsset-only USD contract"));
     this.checks.push(t_true(true,
         "route program materializes an oriented ribbon from authored points"));
-    this.checks.push(t_true(ribbon_width_matches(this.doc, 0.12),
+    this.checks.push(t_true((this.curve_view.width_m - 0.12).abs() < 0.001,
         "route ribbon keeps a narrow terrain annotation width"));
-    this.checks.push(t_true(ribbon_is_open(this.doc),
+    this.checks.push(t_true(curve_ready(this.curve_view, point_count(this.doc)),
         "route ribbon is open and never connects the last point to the first"));
     this.checks.push(t_true(ribbon_present(this.doc),
         "route ribbon keeps one live identity for its mesh"));
@@ -819,6 +819,11 @@ fn route_step_move_preview_action(me) {
         }
         let ghost = waypoint_editor::move_preview_target(this.doc, ROUTE);
         if ghost == () || ghost.ok == false || ghost.armed != true { return; }
+        let refusal = command_result(this.absent_preview_command);
+        if refusal.status == "pending" { return; }
+        this.checks.push(t_true(refusal.ok == false,
+            "a preview of a prim that does not exist is refused once projection settles: "
+                + refusal.to_string()));
         this.checks.push(t_true(true,
             "the explicit Move action selects and arms the point with a disposable view marker"));
         this.checks.push(t_true(true,
@@ -861,6 +866,9 @@ fn route_step_move_preview_action(me) {
     this.checks.push(t_true(first_arm.ok && canceled.ok && idle.ok && !idle.armed
         && route_revision(this.doc) == before_drag,
         "arming and canceling a waypoint drag preserves the document generation"));
+    let absent = cmd("SetSceneViewObject", #{doc_id:this.doc, owner_id:find_path(ROUTE), key:"route.absent",
+        shape:#{MeshPreview:#{subject_id:1, mesh_id:2, color:[1.0,1.0,1.0,1.0]}}});
+    this.absent_preview_command = absent.id;
     let move_action = waypoint_editor::on_move_begin(
         context(this.doc, this.new_point, ()),
     );
@@ -918,9 +926,19 @@ fn route_step_move_projection_action(me) {
     let ghost = waypoint_editor::move_preview_target(this.doc, ROUTE);
     if position == () || position[0] != 6.0 || position[2] != -36.0
         || !ribbon_present(this.doc) { return; }
-    this.checks.push(t_true(ghost == () || ghost.ok == false
-        || ghost.armed != true,
-        "committing the move removes its transient ghost"));
+    let armed = ghost != () && ghost.ok == true && ghost.armed == true;
+    if armed {
+        // The window clears its view object and reports it on a later frame,
+        // while the simulation may already have projected the move.
+        if !("ghost_frames" in this) { this.ghost_frames = 0; }
+        let frame = this.window_query("ghost_frame", "ReadExposures", #{ surface: "engine-health" });
+        if frame != () {
+            if frame.ok == false { throw "ReadExposures failed: " + frame.to_string(); }
+            this.ghost_frames += 1;
+        }
+        if this.ghost_frames < 300 { return; }
+    }
+    this.checks.push(t_true(!armed, "committing the move removes its transient ghost"));
     this.route_step_move_projection_finished = true;
     return;
 }
@@ -1044,6 +1062,14 @@ fn route_step_redo_referenced_delete_action(me) {
     this.waiting_for = "redo of the referenced point deletion";
     if point_count(this.doc) != 3 || !has_path(this.doc, ROUTE + "/P2")
         || !ribbon_present(this.doc) { return; }
+    // Undo makes the window build the subject again, which the simulation
+    // does not repeat its own state for.
+    this.waiting_for = "the subject's Modelica values in the window after an undo";
+    let shown = this.window_query("undo_variables", "ReadPresentationComponent",
+        #{ paths: [SUBJECT_PATH], component: "ModelicaVariables" });
+    if shown == () || shown.ok == false || shown[SUBJECT_PATH] == () { return; }
+    this.checks.push(t_true(shown[SUBJECT_PATH].to_string().len() > 2,
+        "a subject the window builds again shows its Modelica values"));
     this.checks.push(t_true(true,
         "undo restores a referenced route point and its ribbon"));
     this.checks.push(t_true(find_path(SUBJECT_PATH) == this.subject,
@@ -1134,8 +1160,9 @@ fn empty_route_program_is_selected_and_current(me) {
     });
     if route_projection == () || route_projection.ok == false
         || route_projection.children == () { return false; }
-    let editor_selection = query("InspectUsdSelection", #{});
-    if editor_selection != () && editor_selection.ok != false
+    let editor_selection = this.window_query("editor_selection", "InspectUsdSelection", #{});
+    if editor_selection == () { return false; }
+    if editor_selection.ok != false
         && editor_selection.focused == true && editor_selection.doc_id == this.doc {
         return editor_selection.primary != ()
             && editor_selection.primary.path == this.program_path;
@@ -1793,11 +1820,15 @@ fn route_color_phase(me) {
         return;
     }
     let curve = waypoint_editor::ribbon_entity(this.doc, ROUTE);
-    let view = if curve >= 0 { query("InspectUsdCurveView", #{doc_id:this.doc, entity_id:curve}) } else { () };
+    let view = if curve >= 0 {
+        this.window_query("color_curve", "InspectUsdCurveView", #{doc_id:this.doc, entity_id:curve})
+    } else { () };
+    // A drawn ribbon answers later; wait for it before reading the line color.
+    if curve >= 0 && view == () { return; }
     let line = if view == () || view.state != "ready" { () } else { view.requested_surface_rgb };
     if this.color_phase == 1 {
         if !color_matches(marker_color_for(this.doc, point), blue) || !color_matches(line, blue)
-            || !ribbon_view_ready(this.doc, 3) { return; }
+            || !curve_ready(view, 3) { return; }
         this.checks.push(t_true(true, "route color updates projected markers and ribbon"));
         this.ribbon_color_revision = view.requested_revision;
         let result = waypoint_editor::on_set_color(#{doc_id:this.doc, route_path:ROUTE,edit_intent:"Persistent",
@@ -1847,11 +1878,29 @@ fn route_color_phase(me) {
         return;
     }
     if !color_matches(marker_color_for(this.doc, point), [0.10,0.95,0.22])
-        || !color_matches(line, [0.2,1.4,0.55]) || !ribbon_view_ready(this.doc, 3) { return; }
+        || !color_matches(line, [0.2,1.4,0.55]) || !curve_ready(view, 3) { return; }
     this.checks.push(t_true(true, "clearing colors restores authored marker and ribbon appearance"));
     this.color_phase = 7;
 }
 fn route_color_complete(me) { this.done || this.color_phase == 7 }
+
+// A program on the presentation clock drives this step, because it pauses the
+// simulation this program ticks with.
+fn paused_rebuild_action(me) {
+    if this.done { return; }
+    this.waiting_for = "the paused window rebuild";
+    if this.paused_rebuild != "idle" { return; }
+    this.paused_rebuild = "running";
+    let started = cmd("RunScenarioAsset", #{
+        target: find_path(ROOT),
+        source_asset: "lunco://scenarios/tests/paused_window_rebuild.rhai",
+        params: #{ doc_id: this.doc, subject: this.subject, subject_path: SUBJECT_PATH,
+            point_path: direct_points(this.doc)[0] },
+    });
+    this.checks.push(t_true(started != () && started.ok != false,
+        "the paused rebuild program starts"));
+}
+fn paused_rebuild_complete(me) { this.done || this.paused_rebuild == "done" }
 
 fn route_lifecycle_steps() {
     seq([
@@ -1903,6 +1952,7 @@ fn route_lifecycle_steps() {
         step(Fn("route_step_verify_insert_before_action"), Fn("route_step_verify_insert_before_complete")),
         step(Fn("route_step_verify_insert_after_action"), Fn("route_step_verify_insert_after_complete")),
         step(Fn("route_step_verify_ribbon_add_action"), Fn("route_step_verify_ribbon_add_complete")),
+        step(Fn("paused_rebuild_action"), Fn("paused_rebuild_complete")),
         step(Fn("route_step_nested_projection_admission_action"), Fn("route_step_nested_projection_admission_complete")),
         wait_until(Fn("nested_projection_tick_is_admitted")),
         step(Fn("route_step_nested_projection_verdict_action"), Fn("route_step_nested_projection_verdict_complete")),

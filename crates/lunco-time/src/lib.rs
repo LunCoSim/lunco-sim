@@ -55,7 +55,9 @@ pub use interaction::{
 };
 
 pub mod scales;
-pub use scales::{tdb_jd_to_utc_string, utc_now_tdb_jd, utc_string_to_tdb_jd};
+pub use scales::{
+    tdb_jd_to_utc_string, tdb_jd_to_utc_unix_s, utc_now_tdb_jd, utc_string_to_tdb_jd,
+};
 
 /// Seconds in one day — the JD/epoch unit conversion.
 pub const SECS_PER_DAY: f64 = 86_400.0;
@@ -1062,18 +1064,31 @@ pub struct WorldTime {
     pub met_secs: f64,
 }
 
+impl WorldTime {
+    /// The causal time at the boundary that `tick` ended on.
+    fn at_tick(tick: SimTick, clock: &MissionClock, timeline: &SimulationTimeline) -> Self {
+        Self {
+            epoch_jd: clock.epoch_jd(tick.0, timeline),
+            sim_secs: clock.sim_secs(tick.0, timeline),
+            met_secs: clock.met_secs(tick.0, timeline),
+        }
+    }
+}
+
 /// The single celestial epoch sample, published from the `CelestialTime`
 /// affine child of [`WorldTime`]. Celestial placement, body rotation, the
 /// semantic SunState, rendered shadows, and celestial geometry queries read
 /// this same sample. Physics and Modelica retain their ordinary cadence; model
 /// inputs derived from this sample are read at their existing communication
-/// points.
+/// points. Inside a step it is the start of that step ([`StepTimeSet`]); between
+/// updates it is the moment to draw.
 #[derive(Resource, Debug, Clone, Copy, Default, Reflect)]
 #[reflect(Resource)]
 pub struct CelestialTime {
     /// Shared celestial epoch (Julian Date, TDB).
     pub epoch_jd: f64,
-    /// Seconds advanced by the celestial clock this frame.
+    /// Seconds the celestial clock advanced to this epoch, in the step before or
+    /// since the last frame.
     pub delta_secs: f64,
 }
 
@@ -1199,13 +1214,42 @@ pub fn advance_world_clock(
     timeline: Res<SimulationTimeline>,
     mut world: ResMut<WorldTime>,
 ) {
-    world.epoch_jd = clock.epoch_jd(tick.0, &timeline);
-    world.sim_secs = clock.sim_secs(tick.0, &timeline);
-    world.met_secs = clock.met_secs(tick.0, &timeline);
+    *world = WorldTime::at_tick(*tick, &clock, &timeline);
+}
+
+/// Run condition: the simulation waits for a person, or its scene has not
+/// taken a step yet. What a step solves is then solved per update, so that a
+/// scene is complete before its first step and follows edits while paused. A
+/// step delayed by a slow computer or model does not count.
+pub fn simulation_is_parked(
+    transport: Option<Res<TimeTransport>>,
+    steps: Option<Res<SimulationStepControl>>,
+    tick: Option<Res<SimTick>>,
+    mission: Option<Res<MissionClock>>,
+) -> bool {
+    transport.is_some_and(|transport| !transport.is_running())
+        || steps.is_some_and(|steps| steps.is_held())
+        || tick
+            .zip(mission)
+            .is_none_or(|(tick, mission)| tick.0 <= mission.mission_tick0)
+}
+
+/// Drop the whole steps still owed and keep the started one. A computer that
+/// cannot reach the requested rate owes steps; they belong to that rate, and
+/// served after it changes they would run the simulation at the old speed.
+fn retire_owed_steps(fixed: &mut Time<Fixed>) {
+    let started = fixed
+        .timestep()
+        .mul_f64(fixed.overstep_fraction_f64().fract());
+    let owed = fixed.overstep().saturating_sub(started);
+    if owed >= fixed.timestep() {
+        fixed.discard_overstep(owed);
+    }
 }
 
 /// Project transport and scene preparation onto the pacing clock. Coupling
-/// gates fixed execution while its elapsed demand remains queued.
+/// gates fixed execution while its elapsed demand remains queued. A new rate
+/// starts without the steps owed at the old one.
 pub fn project_time_transport(world: &mut World) {
     let transport = *world.resource::<TimeTransport>();
     let admission_held = world
@@ -1216,6 +1260,7 @@ pub fn project_time_transport(world: &mut World) {
         .is_some_and(SceneTimeState::holds_simulation);
     let held = world.resource::<SimulationStepControl>().is_held();
     let faulted = world.resource::<lunco_core::RuntimeFaults>().active();
+    let rate_changed;
     let result = {
         let mut virtual_time = world.resource_mut::<Time<Virtual>>();
         let before = (
@@ -1235,8 +1280,12 @@ pub fn project_time_transport(world: &mut World) {
         {
             virtual_time.set_changed();
         }
+        rate_changed = before.0 != virtual_time.relative_speed_f64().to_bits();
         result
     };
+    if rate_changed {
+        retire_owed_steps(&mut world.resource_mut::<Time<Fixed>>());
+    }
     if let Err(detail) = result {
         world.resource_mut::<lunco_core::RuntimeFaults>().raise(
             "simulation-transport-invalid",
@@ -2147,6 +2196,32 @@ mod tests {
         assert_eq!(world.resource::<Time<Fixed>>().overstep(), Duration::ZERO);
     }
 
+    /// A computer that reached 6x of a requested 10x owes the rest. Back at 1x
+    /// it must run at 1x at once; at an unchanged rate the steps stay owed.
+    #[test]
+    fn a_new_rate_starts_without_the_steps_owed_at_the_old_one() {
+        let mut app = App::new();
+        app.add_plugins((bevy::time::TimePlugin, TimePlugin));
+        let world = app.world_mut();
+        let timestep = world.resource::<Time<Fixed>>().timestep();
+        world.resource_mut::<TimeTransport>().rate = 10.0;
+        project_time_transport(world);
+        let owed = timestep * 240 + timestep / 4;
+        world
+            .resource_mut::<Time<Fixed>>()
+            .accumulate_overstep(owed);
+
+        project_time_transport(world);
+        assert_eq!(world.resource::<Time<Fixed>>().overstep(), owed);
+
+        world.resource_mut::<TimeTransport>().rate = 1.0;
+        project_time_transport(world);
+        let fixed = world.resource::<Time<Fixed>>();
+        assert!(fixed.overstep() < timestep, "{:?}", fixed.overstep());
+        assert!((fixed.overstep_fraction() - 0.25).abs() < 1e-3);
+        assert_eq!(fixed.elapsed(), Duration::ZERO);
+    }
+
     #[test]
     fn scene_teardown_retires_transport_rate_and_pending_pacing_demand() {
         let mut app = App::new();
@@ -2504,6 +2579,7 @@ mod tests {
         for (mode, rate) in [(TransportMode::Paused, 1.0), (TransportMode::Paused, 0.25)] {
             let mut world = bevy::prelude::World::new();
             world.init_resource::<SimulationStepControl>();
+            world.init_resource::<Time<Fixed>>();
             world.init_resource::<lunco_core::RuntimeFaults>();
             world.insert_resource(lunco_core_runtime::SimTick(0));
             world.insert_resource(TimeTransport { mode, rate });
@@ -2534,6 +2610,7 @@ mod tests {
         for rate in [0.0, -1.0, f64::NAN, f64::INFINITY, MAX_REALTIME_RATE + 1.0] {
             let mut world = World::new();
             world.init_resource::<SimulationStepControl>();
+            world.init_resource::<Time<Fixed>>();
             world.init_resource::<lunco_core::RuntimeFaults>();
             world.insert_resource(TimeTransport {
                 mode: TransportMode::Playing,
@@ -2564,6 +2641,7 @@ mod tests {
     fn unchanged_transport_projection_preserves_change_detection() {
         let mut world = World::new();
         world.init_resource::<SimulationStepControl>();
+        world.init_resource::<Time<Fixed>>();
         world.init_resource::<lunco_core::RuntimeFaults>();
         world.init_resource::<TimeTransport>();
         world.init_resource::<Time<Virtual>>();
@@ -2585,6 +2663,7 @@ mod tests {
 
         let mut world = bevy::prelude::World::new();
         world.init_resource::<SimulationStepControl>();
+        world.init_resource::<Time<Fixed>>();
         world.init_resource::<lunco_core::RuntimeFaults>();
         world.insert_resource(lunco_core_runtime::SimTick(0));
         world.insert_resource(TimeTransport {
@@ -2694,6 +2773,7 @@ mod tests {
 
         let mut world = bevy::prelude::World::new();
         world.init_resource::<SimulationStepControl>();
+        world.init_resource::<Time<Fixed>>();
         world.init_resource::<lunco_core::RuntimeFaults>();
         world.insert_resource(TimeTransport {
             mode: TransportMode::Playing,

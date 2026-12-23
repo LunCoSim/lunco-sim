@@ -21,17 +21,19 @@ mod simulation_thread;
 pub use simulation_thread::SimulationThread;
 mod save_scenario;
 pub use presentation_world::{
-    MirroredBody, PresentationFeed, PresentationLink, PresentationPlugin, PresentationStep,
-    PresentationThread, PresentationWorld, PresentationWorldStatus, ProjectedBodyPoses,
-    SignalDemandSettings, SimulationEnd, SimulationReady, StallPresentationWorld, add_presentation,
-    forward_event_projection_to_presentation, forward_event_to_presentation,
+    LivePose, MirroredBody, PresentationFeed, PresentationLink, PresentationPlugin,
+    PresentationStep, PresentationThread, PresentationWorld, PresentationWorldStatus,
+    ProjectedBodyPoses, SceneFrameWait, SignalDemandSettings, SimulationEnd, SimulationReady,
+    StallPresentationWorld, add_presentation, forward_event_projection_to_presentation,
+    forward_event_to_presentation, forward_live_pose_to_presentation,
     forward_message_to_presentation, install_presentation_feed,
     mirror_component_copy_to_presentation, mirror_component_to_presentation,
     mirror_documents_to_presentation, mirror_exposures_to_presentation,
-    mirror_modelica_rows_to_presentation, mirror_query_colliders_to_presentation,
-    mirror_query_joints_to_presentation,
+    mirror_modelica_rows_to_presentation, mirror_ports_to_presentation,
+    mirror_query_colliders_to_presentation, mirror_query_joints_to_presentation,
     mirror_resource_to_presentation, mirror_scripts_to_presentation,
-    mirror_signals_to_presentation, mirror_workspace_to_presentation, presentation_channel,
+    mirror_signals_to_presentation, mirror_status_history_to_presentation,
+    mirror_workspace_to_presentation, presentation_channel, receive_window_reports,
 };
 pub use save_scenario::SaveScenario;
 
@@ -310,6 +312,26 @@ fn sync_telemetry_channel_scope(
     scope.set_if_neq(lunco_telemetry::TelemetryChannelScope { project, twin });
 }
 
+/// Install the mounted scene's authored policies in this World. A World that
+/// presents the scene needs them too: its presentation seams run there.
+pub fn install_presentation_policy_projection(app: &mut App) {
+    if !app.is_plugin_added::<lunco_scripting_rhai_world::source_asset::RhaiSourceAssetPlugin>() {
+        app.add_plugins(lunco_scripting_rhai_world::source_asset::RhaiSourceAssetPlugin);
+    }
+    app.init_scene_resource::<UsdPolicyProjectionState>()
+        .add_systems(
+            lunco_core::SceneTeardown,
+            retire_usd_policies.after(lunco_scripting_rhai_runtime::stop_scene_owned_scripts),
+        )
+        .add_systems(
+            Update,
+            project_usd_policies
+                .after(lunco_scripting_rhai_world::source_asset::RhaiSourceAssetSet)
+                .before(lunco_scripting_rhai_world::world_bridge::prepare_builtin_rhai_assets)
+                .run_if(usd_policy_projection_due),
+        );
+}
+
 fn install_usd_policy_projection(app: &mut App) {
     app.init_scene_resource::<UsdPolicyProjectionState>()
         .init_resource::<PolicySynthesizerRegistrations>()
@@ -482,12 +504,15 @@ pub fn build_headless_app_with_scene(
 
 /// Build the headless simulation app in a process whose window `App` already
 /// owns the logger, the panic hook, the task pools and the Twin mount
-/// registry `twin_roots`, and presents it.
+/// registry `twin_roots`, and presents it. `settings` is the window's
+/// [`lunco_settings::Settings::shared`] handle.
 pub fn build_secondary_headless_app(
     startup_scene: Option<String>,
     twin_roots: lunco_assets_core::TwinRoots,
+    settings: lunco_settings::Settings,
 ) -> std::io::Result<App> {
-    let mut app = lunco_luncosim_core::build_secondary_core_app(twin_roots)?;
+    // Scripts run in this World, so it reloads the sources the user edits.
+    let mut app = lunco_luncosim_core::build_secondary_core_app(twin_roots, settings, true)?;
     add_headless_simulation(&mut app, startup_scene, SimulationPresentation::Window);
     Ok(app)
 }

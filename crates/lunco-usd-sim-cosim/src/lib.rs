@@ -57,6 +57,7 @@ use lunco_usd_sim_domain::{GeneratedModelicaSource, UsdModelicaPortContract, Usd
 /// Installs USD-authored co-simulation participant and connection projection.
 pub struct UsdSimCosimPlugin;
 
+mod datasets;
 mod initialization;
 mod interfaces;
 mod preparations;
@@ -242,20 +243,9 @@ fn reset_usd_telemetry_projection_index(mut index: ResMut<UsdTelemetryProjection
     index.dirty = true;
 }
 
-/// Telemetry event published when a USD-declared model could not be handed to
-/// the solver at all — the worker channel was closed, so the compile that
-/// `SimStatus::Compiling` is waiting for will never be attempted.
-///
-/// Published at [`lunco_telemetry_core::Severity::Error`] so the workbench status bar's
-/// error-telemetry observer surfaces it. A scene whose models silently
-/// never step is indistinguishable from a scene that is merely still compiling;
-/// the difference has to reach the UI, not just the log.
-pub const MODEL_DISPATCH_FAILED: &str = "MODEL_DISPATCH_FAILED";
-
-/// Telemetry event for a USD program whose authored execution policy is
-/// invalid. It is distinct from a worker dispatch failure: the source was
-/// never admitted because the scene configuration itself is not executable.
-pub const MODEL_CONFIGURATION_INVALID: &str = "MODEL_CONFIGURATION_INVALID";
+/// Telemetry event for a Python program this binary cannot run. The program is
+/// skipped, not failed; failures are [`readiness::PROGRAM_FAILED_EVENT`].
+pub const PYTHON_UNAVAILABLE: &str = "PYTHON_UNAVAILABLE";
 
 /// Scene-scoped diagnostics for Python programs that are authored in USD but
 /// cannot run in this binary. The prim itself carries the durable `Error`
@@ -433,6 +423,71 @@ pub(crate) fn environment_probe_port_contracts<'a>(
             .expect("environment probe port contract is valid");
     }
     contracts
+}
+
+/// Frame of an orbit state's vectors: centred on the orbited body, +Z along its
+/// pole, +X where the right ascension of the ascending node is counted from. The
+/// axes do not turn with the body.
+const ORBIT_STATE_FRAME: &str = "lunco:body-equatorial-inertial";
+
+/// Engineering contracts for the ports of a `LunCoOrbitStateAPI` prim.
+fn orbit_state_port_contracts() -> lunco_port_core::ScalarPortContracts {
+    use lunco_cosim_core::*;
+    use lunco_engineering_values::{
+        CoordinateFrameId, Dimension, Unit, UnitReference, UnitScaleExactness,
+    };
+    let contract =
+        |symbol: &str, dimension: [i8; 7], in_frame: bool| lunco_port_core::ScalarPortContract {
+            unit: Some(UnitReference::resolved(
+                Unit::new_with_exactness(
+                    symbol,
+                    Dimension(dimension),
+                    1.0,
+                    0.0,
+                    UnitScaleExactness::Exact,
+                )
+                .expect("orbit state unit definition is valid"),
+            )),
+            frame: in_frame.then(|| {
+                CoordinateFrameId::new(ORBIT_STATE_FRAME).expect("static frame id is valid")
+            }),
+            ..Default::default()
+        };
+    let time = || contract("s", [0, 0, 1, 0, 0, 0, 0], false);
+    let entries = [
+        (ORBIT_CELESTIAL_TIME_OUTPUT, time()),
+        (ORBIT_CELESTIAL_RATE_OUTPUT, contract("1", [0; 7], false)),
+        (ORBIT_STATE_TIME_INPUT, time()),
+    ]
+    .into_iter()
+    .chain(ORBIT_POSITION_INPUTS.map(|name| (name, contract("m", [1, 0, 0, 0, 0, 0, 0], true))))
+    .chain(ORBIT_VELOCITY_INPUTS.map(|name| (name, contract("m/s", [1, 0, -1, 0, 0, 0, 0], true))))
+    .map(|(name, contract)| (name.to_owned(), contract));
+    lunco_port_core::ScalarPortContracts::new(entries).expect("orbit state contracts are valid")
+}
+
+/// The body a `LunCoOrbitStateAPI` prim orbits, or why the prim cannot take its
+/// motion from a model.
+fn read_orbit_state(
+    reader: &dyn UsdReadObject,
+    path: &SdfPath,
+) -> Result<lunco_celestial_spatial_core::OrbitState, &'static str> {
+    if reader.has_api_schema(path, "PhysicsRigidBodyAPI") {
+        return Err("is also a physics rigid body; one owner must place it");
+    }
+    if ["LunCoProgramAPI", "LunCoEnvironmentProbeAPI"]
+        .iter()
+        .any(|schema| reader.has_api_schema(path, schema))
+    {
+        return Err("is also a program or a probe; put those on their own prims");
+    }
+    if !reader.has_authored_attribute(path, "lunco:orbit:body") {
+        return Err("names no central body in `lunco:orbit:body`");
+    }
+    match reader.integer(path, "lunco:orbit:body") {
+        Some(body) if body != 0 => Ok(lunco_celestial_spatial_core::OrbitState { body }),
+        _ => Err("has an invalid `lunco:orbit:body`"),
+    }
 }
 
 /// Engineering contracts for a sight line's fixed outputs, mirroring its schema.
@@ -886,6 +941,68 @@ pub(crate) fn process_usd_cosim_prims(
         // queued by this pipeline uses the same despawn-safe form for the same
         // reason. The visual synchronization boundary owns that policy.
         commands.entity(entity).try_insert(UsdSourcedCosim);
+        if reader.has_api_schema(&sdf_path, "LunCoOrbitStateAPI") {
+            match read_orbit_state(&reader, &sdf_path) {
+                Ok(state) => {
+                    let names = |names: &[&str]| -> Vec<String> {
+                        names.iter().map(|name| (*name).to_owned()).collect()
+                    };
+                    let outputs = names(lunco_cosim_core::ORBIT_STATE_OUTPUTS);
+                    commands.entity(entity).try_insert((
+                        state,
+                        lunco_cosim_core::RequiredOutputSamples(outputs.clone()),
+                        SimComponent {
+                            model_name: "OrbitState".into(),
+                            inputs: names(lunco_cosim_core::ORBIT_STATE_INPUTS)
+                                .into_iter()
+                                .map(|name| (name, 0.0))
+                                .collect(),
+                            ..default()
+                        },
+                        DeclaredOutputPorts::new(outputs.into_iter().collect()),
+                        orbit_state_port_contracts(),
+                    ));
+                    wiring_dirty.0 = true;
+                }
+                Err(reason) => {
+                    error!("[cosim] orbit state {} {reason}; refused", prim_path.path);
+                }
+            }
+            continue;
+        }
+        if reader.has_api_schema(&sdf_path, "LunCoDatasetAPI") {
+            let locate = |authored: &str| {
+                let address = lunco_usd_bevy_stage::asset::resolve_stage_asset_path(
+                    &asset_server,
+                    id,
+                    authored,
+                    roots.as_deref(),
+                    canonical.native_asset_paths_for(id, stage_asset),
+                )
+                .map_err(|error| format!("has an invalid artifact path: {error}"))?;
+                let uri = lunco_assets_core::asset_path::source_uri_for_address(
+                    &address.to_string(),
+                    roots.as_deref(),
+                )
+                .map_err(|error| format!("has an artifact without an address: {error}"))?;
+                Ok((uri, address))
+            };
+            let installed = datasets::read(&reader, &sdf_path, &asset_server, locate)
+                .and_then(|dataset| dataset.install(&mut commands.entity(entity)));
+            if let Err(reason) = installed {
+                error!("[cosim] dataset {} {reason}; refused", prim_path.path);
+                commands
+                    .entity(entity)
+                    .try_remove::<(datasets::DatasetParticipant, datasets::DatasetLoading)>()
+                    .try_insert(SimComponent {
+                        model_name: "Dataset".into(),
+                        status: SimStatus::Error(reason),
+                        ..default()
+                    });
+            }
+            wiring_dirty.0 = true;
+            continue;
+        }
         if reader.type_name(&sdf_path).as_deref() == Some("LunCoSightLine") {
             // A sight line's target is a USD relationship; its live entity is
             // bound by `bind_sight_lines` once the target prim is projected.
@@ -1234,9 +1351,11 @@ fn project_usd_telemetry(
             index.processed_entities.insert(entity);
             continue;
         };
-        let declared = index.declares.fact(entity, id, generation, &prim_path.path, || {
-            read_authored_bool_strict(&reader, &path, "lunco:telemetry").map_err(|_| ())
-        });
+        let declared = index
+            .declares
+            .fact(entity, id, generation, &prim_path.path, || {
+                read_authored_bool_strict(&reader, &path, "lunco:telemetry").map_err(|_| ())
+            });
         let authored = match declared {
             Ok(Some(value)) => value,
             Ok(None) => false,
@@ -1718,15 +1837,6 @@ fn process_usd_cosim_prim_read(
         ));
         wiring_dirty.0 = true;
         warn!("[usd-cosim] {reason}");
-        commands.trigger(lunco_telemetry_core::TelemetryEvent {
-            name: MODEL_CONFIGURATION_INVALID.into(),
-            source: 0,
-            severity: lunco_telemetry_core::Severity::Error,
-            data: lunco_telemetry_core::TelemetryValue::String(reason),
-            timestamp: 0.0,
-            sim_secs: 0.0,
-            sim_tick: 0,
-        });
         return;
     }
 
@@ -1790,15 +1900,6 @@ fn process_usd_cosim_prim_read(
             ));
             wiring_dirty.0 = true;
             error!("[usd-cosim] {reason}");
-            commands.trigger(lunco_telemetry_core::TelemetryEvent {
-                name: MODEL_CONFIGURATION_INVALID.into(),
-                source: 0,
-                severity: lunco_telemetry_core::Severity::Error,
-                data: lunco_telemetry_core::TelemetryValue::String(reason),
-                timestamp: 0.0,
-                sim_secs: 0.0,
-                sim_tick: 0,
-            });
             return;
         }
     };
@@ -1839,7 +1940,7 @@ fn process_usd_cosim_prim_read(
                 prim_path.path
             );
             commands.trigger(lunco_telemetry_core::TelemetryEvent {
-                name: MODEL_DISPATCH_FAILED.into(),
+                name: PYTHON_UNAVAILABLE.into(),
                 source: 0,
                 severity: lunco_telemetry_core::Severity::Error,
                 data: lunco_telemetry_core::TelemetryValue::String(reason),
@@ -2167,15 +2268,6 @@ fn reject_modelica_source(
         level: lunco_modelica_runtime::NoticeLevel::Error,
         text: format!("[{}] {error}", component.model_name),
     });
-    commands.trigger(lunco_telemetry_core::TelemetryEvent {
-        name: MODEL_CONFIGURATION_INVALID.into(),
-        source: 0,
-        severity: lunco_telemetry_core::Severity::Error,
-        data: lunco_telemetry_core::TelemetryValue::String(error),
-        timestamp: 0.0,
-        sim_secs: 0.0,
-        sim_tick: 0,
-    });
 }
 
 fn dispatch_admitted_modelica_sources(
@@ -2403,15 +2495,6 @@ fn dispatch_admitted_modelica_sources(
             // Immediate verdict for this tick; `modelica_status` keeps it from
             // the following one.
             component.status = SimStatus::Error(error.clone());
-            commands.trigger(lunco_telemetry_core::TelemetryEvent {
-                name: MODEL_DISPATCH_FAILED.into(),
-                source: 0,
-                severity: lunco_telemetry_core::Severity::Error,
-                data: lunco_telemetry_core::TelemetryValue::String(error),
-                timestamp: 0.0,
-                sim_secs: 0.0,
-                sim_tick: 0,
-            });
         }
 
         commands
@@ -2460,15 +2543,6 @@ pub fn dispatch_loaded_python_sources(
             notices.write(lunco_modelica_runtime::ModelicaNotice {
                 level: lunco_modelica_runtime::NoticeLevel::Error,
                 text: format!("[{model_name}] Asset load error: {error}"),
-            });
-            commands.trigger(lunco_telemetry_core::TelemetryEvent {
-                name: MODEL_DISPATCH_FAILED.into(),
-                source: 0,
-                severity: lunco_telemetry_core::Severity::Error,
-                data: lunco_telemetry_core::TelemetryValue::String(error),
-                timestamp: 0.0,
-                sim_secs: 0.0,
-                sim_tick: 0,
             });
             commands.entity(entity).try_remove::<PendingPythonSource>();
             continue;
@@ -3055,6 +3129,36 @@ impl Plugin for UsdSimCosimPlugin {
         app.add_observer(interfaces::invalidate_preparing_bindings);
         app.add_systems(lunco_core::SceneTeardown, preparations::retire);
         app.init_schedule(lunco_cosim_core::schedule::InitializationSampling);
+        app.init_asset::<lunco_assets_runtime::TimeSeriesAsset>()
+            .init_asset::<lunco_assets_runtime::RasterAsset>();
+        let datasets_can_publish = || {
+            any_with_component::<datasets::DatasetParticipant>
+                .and_then(resource_exists::<lunco_time::MissionClock>)
+                .and_then(lunco_time::scene_time_ready)
+        };
+        app.add_systems(
+            Update,
+            datasets::bind_loaded_datasets
+                .run_if(any_with_component::<datasets::DatasetParticipant>)
+                .in_set(CosimUpdateSet::Projection),
+        )
+        .add_systems(
+            FixedUpdate,
+            (
+                datasets::publish_datasets.run_if(datasets_can_publish()),
+                datasets::record_dataset_sources
+                    .run_if(any_with_component::<datasets::DatasetParticipant>)
+                    .run_if(datasets::capture_is_recording),
+            )
+                .chain()
+                .after(lunco_core_runtime::SimTickSet)
+                .after(lunco_core_session::SessionInputCommitSet)
+                .before(lunco_cosim_core::schedule::CosimSet::Propagate),
+        )
+        .add_systems(
+            lunco_cosim_core::schedule::InitializationSampling,
+            datasets::publish_datasets.run_if(datasets_can_publish()),
+        );
         if !app.is_plugin_added::<lunco_core_runtime::AsyncWorkAdmissionPlugin>() {
             app.add_plugins(lunco_core_runtime::AsyncWorkAdmissionPlugin);
         }

@@ -216,7 +216,8 @@ a drawn collider lies between the camera and its anchor (one physics ray per
 occluding label each frame). A collider counts as drawn when its entity, or the
 authored prim it was cooked from, is visible: hidden walls, invisible collision
 proxies, sensors and the camera's own body never hide a label, and geometry
-without a collider never does. A label whose prim or an ancestor is in the
+without a collider never does. A planet or a moon hides the labels on its far
+side as a sphere of its own radius, not through its picking collider. A label whose prim or an ancestor is in the
 editor selection is always painted. A scenario that keeps its own selection
 lifts the rule for that object's labels with `billboard.occlude`
 (`#{Bool: #{value: false}}`, and `"Clear"` to return to the authored value);
@@ -407,9 +408,11 @@ after `WheelRaycastResultsSet` and appends one `WheelSupportTick` per
 integrated tick to `lunco_mobility::support_contacts::WheelSupportContacts`,
 a bounded queue keyed by `GlobalEntityId` that exists only when a consumer
 installs it (a full queue drops and counts its oldest tick).
-`lunco_luncosim_edit_ui::ui::trail::VehicleTrailPlugin` installs the queue and
-drains it in `Update`, recording one bounded lane per wheel tick by tick; it
-reads no ray hits, contact pairs or body poses. Wheels without a
+`lunco_luncosim_edit_ui::ui::trail::VehicleTrailPlugin` installs the queue in the
+World that draws. The simulation's presentation feed fills a separate window's
+queue. In `Update` the plugin records the ticks presented so far, one bounded
+lane per wheel; the contact carries the tire width, and the plugin reads no wheel
+component, ray hits, contact pairs or body poses. Wheels without a
 `GlobalEntityId` have no trail. Raycast wheels use the same first nondegenerate
 Avian hit, strut geometry and physics heading as the mobility solver; visual
 wheel roll is not a contact orientation. A hit must compress the suspension,
@@ -497,12 +500,12 @@ before distance scans. Producers precede `SurfaceAnnotationSet::Prepare`;
 publication belongs to `SurfaceAnnotationSet::Publish`.
 
 `InspectVehicleTrail { id }` exposes the same bounded contact history and
-render publication: wheel and render widths, current contact, stroke endpoints,
+render publication: contact and render widths, current contact, stroke endpoints,
 sample counts, projection kind and publication errors. `annotation_edits` counts
 contact deltas consumed during the latest presentation update. The production
-`vehicle_trail_contact.rhai` gate exercises grounded motion, sub-spacing head
-updates, airborne/inverted rejection and a disconnected landing in an owned
-visual session. The plugin is shared by the interactive viewport and GPU
+`vehicle_trail_contact` editor scene test drives raycast and physical wheels on a
+DEM and a static slab, and checks a parked rover, airborne/inverted rejection
+and a disconnected landing in the window. The plugin is shared by the interactive viewport and GPU
 recorder; contact math, history and bounded preparation are generic continuous
 presentation mechanisms rather than script polling or a second motion model.
 
@@ -585,6 +588,12 @@ source):
 |---|---|
 | `uniform asset info:sourceAsset = @scenarios/route_follow.rhai@` | the Rhai task-program runtime |
 | `uniform token info:id = "range_beam"` | a Rust driver, from `ProgramDriverRegistry` |
+
+A Rust driver runs in the window. The simulation resolves the program and mirrors
+`ProgramDriverId`, `ScriptParams` and the readings the driver uses to the window;
+a driver that reads another component needs that component mirrored as well
+(`mirror_component_copy_to_presentation`, doc 63). A driver that sizes its
+geometry by the camera's distance runs after `SceneCameraPoseSet`.
 
 Same prim type, same discovery, same per-instance params. Scene behavior does
 not dispatch through a behavior-specific Rust registry: USD composes a Modelica/Rhai program and

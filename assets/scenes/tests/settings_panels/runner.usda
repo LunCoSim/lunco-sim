@@ -1,0 +1,21 @@
+#usda 1.0
+(
+    defaultPrim = "TwinSettingsCheck"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+}
+
+def Xform "TwinSettingsCheck"
+{
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/settings_panels.rhai@
+    }
+}

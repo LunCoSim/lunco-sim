@@ -1,10 +1,10 @@
-//! Diagnostics panel — Modelica-specific parse and semantic errors.
+//! Data and commands of the Diagnostics panel: Modelica parse, compile and lint
+//! findings.
 //!
-//! Bottom-dock tab next to Console, sharing the same visual shape
-//! ([`lunco_ui::log::render_log_view`]) but scoped to
-//! Modelica document diagnostics. Console accumulates every
-//! workbench event; Diagnostics only shows the *current* set of
-//! problems with the open model.
+//! The Console accumulates every workbench event; Diagnostics shows what the
+//! checks said about the open model. The panel is
+//! `assets/ui/diagnostics.html`, and [`publish_diagnostics`] fills its
+//! `modelica_diagnostics` namespace while it is visible.
 //!
 //! # Source of truth
 //!
@@ -14,225 +14,171 @@
 //! bounded history keeps recent authoring feedback visible while the source is
 //! edited.
 
-use std::collections::VecDeque;
-
 use bevy::prelude::*;
-use bevy_egui::egui;
-use lunco_ui::log::{LogEmptyState, LogEntry, LogLevel, SourceLoc, render_log_view};
-use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
-use lunco_workbench_widgets::UiIcon;
+use lunco_core::{Command, on_command, register_commands};
+use lunco_doc::DiagnosticSourceState;
+use lunco_exposure_core::EngineExposures;
+use lunco_ui::log::{LogBuffer, LogEntry, LogLevel, SourceLoc};
+use lunco_workbench_core::{PanelId, WorkbenchSnapshot};
 
 use crate::ui::document_context::ModelicaDocuments;
 
+/// Panel id and exposure namespace.
+const DIAGNOSTICS: &str = "modelica_diagnostics";
+
 /// Panel id.
-pub const DIAGNOSTICS_PANEL_ID: PanelId = PanelId("modelica_diagnostics");
+pub const DIAGNOSTICS_PANEL_ID: PanelId = PanelId(DIAGNOSTICS);
 
-/// Clear the diagnostics view after paint.
-#[derive(Event, Clone, Copy, Default)]
-pub(crate) struct ClearDiagnosticsRequested;
+/// Remove all entries from the Diagnostics panel.
+#[Command(default, window)]
+pub struct ClearModelicaDiagnostics {}
 
-/// Move the editor caret to a selected diagnostic location.
-#[derive(Event)]
-pub(crate) struct DiagnosticJumpRequested {
-    pub(crate) doc: Option<lunco_doc::DocumentId>,
-    pub(crate) loc: SourceLoc,
+/// Copy all Diagnostics entries to the clipboard as text.
+#[Command(default, window)]
+pub struct CopyModelicaDiagnostics {}
+
+/// Move the code editor's caret to the place a Diagnostics entry names. An
+/// entry without a place leaves the caret where it is.
+#[Command(default, window)]
+pub struct GoToModelicaDiagnostic {
+    /// Number of the entry, the part of its row key before the dot.
+    pub entry: u64,
 }
 
-pub(crate) fn on_clear_diagnostics_requested(
-    _trigger: On<ClearDiagnosticsRequested>,
-    mut log: ResMut<DiagnosticsLog>,
-) {
-    log.clear();
+#[on_command(ClearModelicaDiagnostics)]
+fn on_clear_diagnostics(_trigger: On<ClearModelicaDiagnostics>, mut log: ResMut<DiagnosticsLog>) {
+    log.0.clear();
 }
 
-pub(crate) fn on_diagnostic_jump_requested(
-    trigger: On<DiagnosticJumpRequested>,
+#[on_command(CopyModelicaDiagnostics)]
+fn on_copy_diagnostics(_trigger: On<CopyModelicaDiagnostics>, log: Res<DiagnosticsLog>) {
+    crate::ui::model_share::copy_to_clipboard(&log.0.plain_text());
+}
+
+// The checks run on the active document, so its editor is the one to move.
+#[on_command(GoToModelicaDiagnostic)]
+fn on_go_to_diagnostic(
+    trigger: On<GoToModelicaDiagnostic>,
+    log: Res<DiagnosticsLog>,
+    workspace: Res<lunco_workspace::WorkspaceResource>,
     mut request: ResMut<crate::ui::panels::code_editor::EditorJumpRequest>,
-) {
-    let event = trigger.event();
-    request.request(event.doc, event.loc);
+) -> Result<lunco_command_contracts::Ack, String> {
+    let number = trigger.event().entry;
+    let entry = log
+        .0
+        .entry(number)
+        .ok_or_else(|| format!("the Diagnostics panel has no entry {number}"))?;
+    if let Some(loc) = entry.loc {
+        request.request(workspace.active_document, loc);
+    }
+    Ok(lunco_command_contracts::Ack::new(
+        lunco_command_contracts::OpId::new(),
+    ))
 }
+
+register_commands!(
+    on_clear_diagnostics,
+    on_copy_diagnostics,
+    on_go_to_diagnostic
+);
 
 /// Bounded history of diagnostics for the open Modelica model.
-#[derive(Resource, Default)]
-pub struct DiagnosticsLog {
-    entries: VecDeque<LogEntry>,
+#[derive(Resource)]
+pub struct DiagnosticsLog(LogBuffer);
+
+impl Default for DiagnosticsLog {
+    /// Errors come in bursts, not streams, so a short history is enough.
+    fn default() -> Self {
+        Self(LogBuffer::with_capacity(200))
+    }
 }
 
 impl DiagnosticsLog {
-    /// Maximum history retained. Older entries fall off the front
-    /// when new ones arrive. 200 is generous for a compile/lint
-    /// channel (errors come in bursts, not streams) while keeping
-    /// memory bounded.
-    const MAX_ENTRIES: usize = 200;
-
-    /// Append-with-dedup: push new entries onto the end, skipping
-    /// any whose `text` is identical to the *previous* entry. This
-    /// keeps the history (compile failed, then succeeded, then
-    /// failed again → all three events visible) while collapsing
-    /// "same error fired twice in one refresh".
-    ///
-    /// Replaces the earlier `replace` semantics which cleared the
-    /// log every refresh and lost the exact error message the
-    /// moment the user navigated away.
-    pub fn append(&mut self, entries: Vec<LogEntry>) {
-        for e in entries {
-            let dup = self
-                .entries
+    /// Append entries, skipping any that repeats the entry before it. The
+    /// history keeps "compile failed, then succeeded, then failed again" while
+    /// it collapses one error reported twice in one refresh.
+    fn append(&mut self, entries: Vec<LogEntry>) {
+        for entry in entries {
+            let repeated = self
+                .0
+                .entries()
                 .back()
-                .map(|last| last.text == e.text && last.level == e.level)
-                .unwrap_or(false);
-            if dup {
-                continue;
+                .is_some_and(|last| last.text == entry.text && last.level == entry.level);
+            if !repeated {
+                self.0.append(entry);
             }
-            self.entries.push_back(e);
         }
-        while self.entries.len() > Self::MAX_ENTRIES {
-            self.entries.pop_front();
-        }
-    }
-
-    /// Clear all entries. Kept for the panel's "Clear" button and
-    /// for tests — we no longer call this from the refresh system.
-    pub fn clear(&mut self) {
-        self.entries.clear();
-    }
-
-    /// Read-only access to the current entries.
-    pub fn entries(&self) -> &VecDeque<LogEntry> {
-        &self.entries
     }
 }
 
-pub struct DiagnosticsPanel;
+fn diagnostics_visible(workbench: Option<Res<WorkbenchSnapshot>>) -> bool {
+    workbench.is_some_and(|snapshot| snapshot.is_panel_visible(DIAGNOSTICS_PANEL_ID))
+}
 
-impl Panel for DiagnosticsPanel {
-    fn id(&self) -> PanelId {
-        DIAGNOSTICS_PANEL_ID
+/// Publish the history and how far the checks of the current source have got.
+fn publish_diagnostics(
+    mut exposures: ResMut<EngineExposures>,
+    log: Res<DiagnosticsLog>,
+    workspace: Res<lunco_workspace::WorkspaceResource>,
+    registry: Res<ModelicaDocuments>,
+    document_diagnostics: Res<lunco_doc_bevy::DocumentDiagnostics>,
+) {
+    if log.is_changed() {
+        super::console::publish_log(&mut exposures, DIAGNOSTICS, &log.0);
     }
-
-    fn title(&self) -> String {
-        "Diagnostics".into()
-    }
-
-    fn menu_group(&self) -> lunco_workbench_core::PanelMenuGroup {
-        lunco_workbench_core::PanelMenuGroup::Lunica
-    }
-
-    fn default_slot(&self) -> PanelSlot {
-        // Sit next to Console, which also docks at the Bottom.
-        PanelSlot::Bottom
-    }
-
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        // Snapshot so the scroll area doesn't hold a long world borrow.
-        let snapshot: VecDeque<LogEntry> = ctx
-            .resource::<DiagnosticsLog>()
-            .map(|d| d.entries.clone())
-            .unwrap_or_default();
-
-        let theme = ctx
-            .resource::<lunco_theme::Theme>()
-            .cloned()
-            .unwrap_or_else(lunco_theme::Theme::default);
-        let muted = theme.tokens.text_subdued;
-        let mut clear_requested = false;
-        let has_model = ctx
-            .resource::<lunco_workspace::WorkspaceResource>()
-            .and_then(|workspace| workspace.active_document)
-            .is_some_and(|doc| {
-                ctx.resource::<ModelicaDocuments>()
-                    .is_some_and(|docs| docs.host(doc).is_some())
-            });
-        let lint_status = ctx
-            .resource::<lunco_workspace::WorkspaceResource>()
-            .and_then(|workspace| workspace.active_document)
-            .and_then(|doc| {
-                let generation = ctx
-                    .resource::<ModelicaDocuments>()?
-                    .host(doc)?
-                    .document()
-                    .ast()
-                    .generation;
-                ctx.resource::<lunco_doc_bevy::DocumentDiagnostics>()?
-                    .get(doc)?
-                    .sources
-                    .get("modelica.rumoca-lint")
-                    .filter(|snapshot| snapshot.generation == generation)
-                    .map(|snapshot| snapshot.state.clone())
-            });
-        let (icon, title, guidance) = if !has_model {
-            (
-                UiIcon::Info,
-                "No model open",
-                "Open a Modelica model to check it.",
-            )
-        } else {
-            match &lint_status {
-                Some(lunco_doc::DiagnosticSourceState::Ready) => (
-                    UiIcon::Check,
-                    "No problems found",
-                    "The current source revision passed its checks.",
-                ),
-                Some(lunco_doc::DiagnosticSourceState::Pending) => (
-                    UiIcon::Pending,
-                    "Checking the model",
-                    "Problems appear here when the check finishes.",
-                ),
-                Some(
-                    lunco_doc::DiagnosticSourceState::Failed(_)
-                    | lunco_doc::DiagnosticSourceState::Unavailable(_),
-                ) => (
-                    UiIcon::Warning,
-                    "Checks did not complete",
-                    "The message above says why.",
-                ),
-                None => (
-                    UiIcon::Pending,
-                    "Not checked yet",
-                    "The current source revision has not been checked.",
-                ),
-            }
-        };
-        let empty = LogEmptyState {
-            icon,
-            title,
-            guidance,
-        };
-        match lint_status {
-            Some(lunco_doc::DiagnosticSourceState::Pending) => {
-                ui.label(
-                    egui::RichText::new("Rumoca lint is running in the background…").color(muted),
-                );
-            }
+    let model = workspace
+        .active_document
+        .and_then(|doc| Some((doc, registry.host(doc)?)));
+    let lint = model.and_then(|(doc, host)| {
+        let generation = host.document().ast().generation;
+        document_diagnostics
+            .get(doc)?
+            .sources
+            .get("modelica.rumoca-lint")
+            .filter(|snapshot| snapshot.generation == generation)
+            .map(|snapshot| &snapshot.state)
+    });
+    let (state, status) = match (model, lint) {
+        (None, _) => ("no_model", String::new()),
+        (Some(_), None) => ("not_checked", String::new()),
+        (Some(_), Some(DiagnosticSourceState::Ready)) => ("passed", String::new()),
+        (Some(_), Some(DiagnosticSourceState::Pending)) => (
+            "checking",
+            "Rumoca lint is running in the background".to_owned(),
+        ),
+        (
+            Some(_),
             Some(
-                lunco_doc::DiagnosticSourceState::Unavailable(message)
-                | lunco_doc::DiagnosticSourceState::Failed(message),
-            ) => {
-                ui.label(egui::RichText::new(format!("Rumoca lint: {message}")).color(muted));
-            }
-            Some(lunco_doc::DiagnosticSourceState::Ready) | None => {}
-        }
-        let jump = render_log_view(ui, &snapshot, empty, &mut clear_requested, muted, &theme);
-        if clear_requested {
-            ctx.trigger(ClearDiagnosticsRequested);
-        }
-        // A located diagnostic was clicked — ask the code editor to
-        // jump to it. The target is the currently active document
-        // (lint runs on the bound doc, so it's already the open tab).
-        if let Some(loc) = jump {
-            let doc = ctx
-                .resource::<lunco_workspace::WorkspaceResource>()
-                .and_then(|ws| ws.active_document);
-            ctx.trigger(DiagnosticJumpRequested { doc, loc });
-        }
-    }
+                DiagnosticSourceState::Failed(message)
+                | DiagnosticSourceState::Unavailable(message),
+            ),
+        ) => ("failed", format!("Rumoca lint: {message}")),
+    };
+    let mut surface = exposures.writer(DIAGNOSTICS);
+    surface.property("state", state);
+    surface.property("status", status);
+}
+
+pub(crate) fn install(app: &mut App) {
+    register_all_commands(app);
+    app.init_resource::<DiagnosticsLog>()
+        .init_resource::<super::code_editor::EditorJumpRequest>()
+        .add_systems(
+            Update,
+            (
+                refresh_diagnostics,
+                publish_diagnostics
+                    .run_if(diagnostics_visible)
+                    .run_if(super::log_publication_due()),
+            )
+                .chain(),
+        );
 }
 
 /// What changed between refreshes. Stored as `Local<DiagnosticsCursor>` so
 /// background lint completion also refreshes the visible diagnostics.
 #[derive(Default)]
-pub struct DiagnosticsCursor {
+struct DiagnosticsCursor {
     bound_doc: Option<lunco_doc::DocumentId>,
     last_revision: Option<u64>,
 }
@@ -240,18 +186,14 @@ pub struct DiagnosticsCursor {
 /// Bevy system: refresh [`DiagnosticsLog`] only when the set of
 /// diagnostics *could* have changed.
 ///
-/// Change detection: compare (bound doc id, AST generation, hash of
-/// compile-error string) to the previous tick's values. If all three
-/// match, return immediately — no allocations, no `replace` call.
-/// This avoids the "recompute + replace per frame" pattern that was
-/// the initial implementation and kept the log's internal VecDeque
-/// churning even when nothing was changing.
-pub fn refresh_diagnostics(
+/// Compares the bound document and its diagnostics revision with the previous
+/// run and returns when both match.
+fn refresh_diagnostics(
     workspace: Res<lunco_workspace::WorkspaceResource>,
     registry: Res<ModelicaDocuments>,
     document_diagnostics: Res<lunco_doc_bevy::DocumentDiagnostics>,
     mut diagnostics: ResMut<DiagnosticsLog>,
-    mut cursor: bevy::prelude::Local<DiagnosticsCursor>,
+    mut cursor: Local<DiagnosticsCursor>,
 ) {
     let doc_id = workspace.active_document;
 

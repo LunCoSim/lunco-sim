@@ -37,6 +37,8 @@ fn checks(report) {
         t_true(error_naming(report, "runtime_ui = \"ui/bindings.json\"",
             "expected `lunco.runtime-ui-manifest.v1`") != (),
             "a declared runtime UI document of the wrong kind is rejected: " + report.errors),
+        t_true(report.findings.filter(|f| f.rule == "twin-document-undeclared").is_empty(),
+            "a second file of a declared role is a draft, not a finding: " + report.findings),
         t_true(ui.is_empty(), "the undeclared runtime UI manifest is not read: " + ui),
         t_true(report.ok == false, "declaration faults fail the Twin report"),
     ]

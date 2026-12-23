@@ -64,20 +64,30 @@ use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use bevy_transform_interpolation::prelude::{TransformInterpolation, TransformInterpolationPlugin};
 use big_space::prelude::{CellCoord, Grid};
+use lunco_core::SceneResource as _;
 use lunco_core::{GlobalEntityId, Provenance, SceneMountState, SceneTransitionCoordinator};
+use lunco_mobility::support_contacts::WheelSupportContacts;
 use lunco_physics::snapshot::{SimSnapshot, SimSnapshotSet, SimSnapshots, SnapshotFrame};
 use lunco_render::{RenderingQualityProfiles, RenderingQualitySettings};
 use lunco_spatial::ActivePhysicsFrame;
-use lunco_usd_bevy_runtime_core::StageEditLog;
+use lunco_status_core::status_bus::{StatusBus, StatusLevel, USD_PROJECTION_SOURCE};
+use lunco_usd_bevy_runtime_core::{StageEditLog, StageEdits};
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneRoot};
 use lunco_usd_bevy_stage::UsdStageAsset;
 use lunco_usd_bevy_stage::canonical::{
     CanonicalStage, CanonicalStageRecipeSnapshot, CanonicalStages,
 };
-use lunco_usd_document::document::UsdOp;
 
+mod held_rows;
+mod live_poses;
 mod modelica_rows;
+mod ports;
+mod window_reports;
+pub use live_poses::{LivePose, forward_live_pose_to_presentation};
 pub use modelica_rows::mirror_modelica_rows_to_presentation;
+pub use ports::mirror_ports_to_presentation;
+use window_reports::mirror_requested_data;
+pub use window_reports::{SceneFrameWait, receive_window_reports};
 mod query_colliders;
 pub use query_colliders::mirror_query_colliders_to_presentation;
 mod query_joints;
@@ -248,8 +258,9 @@ enum FeedMessage {
         rows: Vec<(IdentityKey, GlobalEntityId)>,
     },
     /// Document edit ops the simulation applied incrementally to the
-    /// generation's stage, in order.
-    StageOps { generation: u64, ops: Vec<UsdOp> },
+    /// generation's stage, in order, with the reference layers it admitted
+    /// for them.
+    StageOps { generation: u64, edits: StageEdits },
     /// The simulation's live stage for the generation, captured after an edit
     /// the presentation World cannot replay.
     StageReplaced {
@@ -259,6 +270,8 @@ enum FeedMessage {
     /// A simulation edge or mirrored resource, applied to the presentation
     /// World in feed order.
     Apply(FeedApply),
+    /// Everything the feed carries for ticks up to this one has been sent.
+    TicksComplete(u64),
 }
 
 /// A clone of simulation data that applies it to the receiving World.
@@ -313,6 +326,56 @@ pub fn forward_event_projection_to_presentation<E, P>(
                 })));
         },
     );
+}
+
+/// Append each status event the simulation records to the window's status
+/// history, and retire that history when the simulation retires its own for a
+/// scene change. The history is what `ReadRecentEvents` and the workbench read. USD projection
+/// entries stay behind: the window projects its own stage and records them.
+/// Requires `StatusBusPlugin` in both Worlds. Call it after
+/// [`install_presentation_feed`].
+pub fn mirror_status_history_to_presentation(app: &mut App) {
+    app.add_systems(Last, send_status_history.before(publish_presentation_feed));
+}
+
+fn send_status_history(
+    bus: Res<StatusBus>,
+    mut sent_total: Local<u64>,
+    mut sent_clears: Local<u64>,
+    mut feed: ResMut<PresentationFeed>,
+) {
+    let total = bus.history_total();
+    let fresh = usize::try_from(total.saturating_sub(*sent_total)).unwrap_or(usize::MAX);
+    *sent_total = total;
+    let cleared = std::mem::replace(&mut *sent_clears, bus.scene_clears()) != *sent_clears;
+    if fresh == 0 && !cleared {
+        return;
+    }
+    let events: Vec<(&'static str, StatusLevel, String)> = bus
+        .history()
+        .skip(bus.history().len().saturating_sub(fresh))
+        .filter(|event| {
+            event.source != USD_PROJECTION_SOURCE && event.level != StatusLevel::Progress
+        })
+        .map(|event| (event.source, event.level, event.message.clone()))
+        .collect();
+    if events.is_empty() && !cleared {
+        return;
+    }
+    // Queued with the forwarded events, so a scene teardown that clears the
+    // window's history stays ahead of the entries recorded after it.
+    feed.events
+        .push(FeedApply(Box::new(move |world: &mut World| {
+            if let Some(mut bus) = world.get_resource_mut::<StatusBus>() {
+                // The simulation retired what it had recorded before these.
+                if cleared {
+                    bus.clear_scene();
+                }
+                for (source, level, message) in events {
+                    bus.push(source, level, message);
+                }
+            }
+        })));
 }
 
 /// Send every `M` the simulation World writes to the presentation World,
@@ -503,10 +566,10 @@ fn send_mirrored_documents<D>(
 /// onto the presentation entity with the same [`GlobalEntityId`], in feed
 /// order. `project` reads `C` and the rest of its entity. The simulation
 /// sends a row when an identified entity's `C` changes to a new projection or
-/// is removed. The presentation World applies a row with `apply` at once when
-/// the identity is bound, and otherwise when the prim that carries it is
-/// projected there. A component that precedes its entity's identity is
-/// sent when the identity is assigned.
+/// is removed. The presentation World applies a row with `apply` when the
+/// identity is bound, and applies it again to each later entity that takes the
+/// identity, because this World can build a prim again on its own. A component
+/// that precedes its entity's identity is sent when the identity is assigned.
 pub fn mirror_component_to_presentation<C, P>(
     app: &mut App,
     project: fn(&C, EntityRef) -> P,
@@ -523,12 +586,13 @@ pub fn mirror_component_to_presentation<C, P>(
         ),
     >,
                      mut removed: RemovedComponents<C>,
+                     live: Query<()>,
                      mut sent: Local<HashMap<Entity, (GlobalEntityId, P)>>,
                      mut feed: ResMut<PresentationFeed>| {
         let mut rows = Vec::new();
         for entity in removed.read() {
             if let Some((id, _)) = sent.remove(&entity) {
-                rows.push((id, None));
+                rows.push((id, MirroredRow::removed(live.contains(entity))));
             }
         }
         for (entity, id, component, entity_ref) in &changed {
@@ -540,7 +604,7 @@ pub fn mirror_component_to_presentation<C, P>(
                 continue;
             }
             sent.insert(entity, (*id, value.clone()));
-            rows.push((*id, Some(value)));
+            rows.push((*id, MirroredRow::Present(value)));
         }
         if rows.is_empty() {
             return;
@@ -579,15 +643,14 @@ where
 /// simulation's registry slot. A recorder is described once, when it appears
 /// or its owner, metadata or capacity changes. Samples cross only for the
 /// slots the presentation World demands: a newly demanded slot is described
-/// again with its whole history, and afterwards each publication carries its
-/// new samples.
+/// again with its whole history, which replaces what its replica held in one
+/// step, and afterwards each publication carries its new samples. A replica
+/// that is no longer demanded keeps the samples it has, so a plot shown again
+/// draws its last curve until the history arrives.
 struct MirroredSignalBatch {
     /// Slots whose recorder the simulation retired, applied first so a
     /// reused slot's new descriptor follows its removal.
     removed: Vec<usize>,
-    /// Slots the presentation World no longer demands: their replicas drop
-    /// their samples until a later demand sends the history again.
-    released: Vec<usize>,
     descriptors: Vec<MirroredSignalDescriptor>,
     /// New samples since the last publication, in recording order per slot.
     samples: Vec<(usize, lunco_signal::ScalarSample)>,
@@ -660,7 +723,6 @@ fn send_mirrored_signals(
     }
     let mut batch = MirroredSignalBatch {
         removed: Vec::new(),
-        released: Vec::new(),
         descriptors: Vec::new(),
         samples: Vec::new(),
     };
@@ -669,7 +731,6 @@ fn send_mirrored_signals(
         for &slot in demanded.difference(&next) {
             if let Some(Some(state)) = sent.get_mut(slot) {
                 state.last_time = None;
-                batch.released.push(slot);
             }
         }
         *demanded = next;
@@ -752,11 +813,7 @@ fn send_mirrored_signals(
             }
         }
     }
-    if batch.removed.is_empty()
-        && batch.released.is_empty()
-        && batch.descriptors.is_empty()
-        && batch.samples.is_empty()
-    {
+    if batch.removed.is_empty() && batch.descriptors.is_empty() && batch.samples.is_empty() {
         return;
     }
     feed.send(FeedMessage::Apply(FeedApply(Box::new(
@@ -953,20 +1010,6 @@ impl MirroredSignalSlot {
             }
         }
     }
-
-    /// Drop the samples the replica holds; its description stays.
-    fn release(&mut self, registry: &mut lunco_signal::SignalRegistry) {
-        match &mut self.target {
-            MirroredSignalTarget::Bound { binding, .. } => {
-                if registry.recording_is_current(binding)
-                    && let Err(error) = registry.clear_bound_history(binding)
-                {
-                    error!("[presentation] mirrored signal '{}': {error}", self.path);
-                }
-            }
-            MirroredSignalTarget::Pending { samples, .. } => samples.clear(),
-        }
-    }
 }
 
 fn apply_mirrored_signals(world: &mut World, batch: MirroredSignalBatch) {
@@ -987,11 +1030,6 @@ fn apply_mirrored_signals(world: &mut World, batch: MirroredSignalBatch) {
                 }) = slots.remove(slot)
                 {
                     registry.remove_signal(&signal);
-                }
-            }
-            for slot in batch.released {
-                if let Some(mirrored) = slots.slots.get_mut(&slot) {
-                    mirrored.release(&mut registry);
                 }
             }
             let api = world.resource::<lunco_api::ApiEntityRegistry>();
@@ -1085,7 +1123,9 @@ fn apply_mirrored_signals(world: &mut World, batch: MirroredSignalBatch) {
     });
 }
 
-/// Bind the mirrored recorders held for an owner when its identity binds.
+/// Bind the mirrored recorders of an owner when its identity binds. A recorder
+/// bound to an earlier entity of that identity moves to the new one with the
+/// history and metadata it has.
 fn apply_mirrored_signals_on_bind(bound: On<Insert<GlobalEntityId>>, mut commands: Commands) {
     let entity = bound.entity;
     commands.queue(move |world: &mut World| {
@@ -1102,19 +1142,37 @@ fn apply_mirrored_signals_on_bind(bound: On<Insert<GlobalEntityId>>, mut command
                 if mirrored.owner != Some(id) {
                     continue;
                 }
-                let MirroredSignalTarget::Pending {
-                    reset,
-                    meta,
-                    samples,
-                } = &mut mirrored.target
-                else {
-                    continue;
+                let (reset, meta, samples, previous) = match &mut mirrored.target {
+                    MirroredSignalTarget::Pending {
+                        reset,
+                        meta,
+                        samples,
+                    } => (*reset, meta.take(), std::mem::take(samples), None),
+                    MirroredSignalTarget::Bound { signal, .. } if signal.entity == entity => {
+                        continue;
+                    }
+                    MirroredSignalTarget::Bound { signal, binding } => {
+                        let (meta, samples) = registry
+                            .scalar_entry(binding.slot())
+                            .filter(|entry| entry.signal == signal)
+                            .map(|entry| {
+                                (entry.meta.cloned(), entry.history.iter().copied().collect())
+                            })
+                            .unwrap_or_default();
+                        let previous = binding.slot();
+                        registry.remove_signal(signal);
+                        (true, meta, samples, Some(previous))
+                    }
                 };
-                let (reset, meta, samples) = (*reset, meta.take(), std::mem::take(samples));
                 mirrored.bind(&mut registry, entity, reset, meta, samples);
-                bound.push(slot);
+                bound.push((slot, previous));
             }
-            for slot in bound {
+            for (_, previous) in &bound {
+                if let Some(previous) = previous {
+                    slots.replicas.remove(previous);
+                }
+            }
+            for (slot, _) in bound {
                 slots.index(slot);
             }
         });
@@ -1203,38 +1261,65 @@ fn demand_read_signals(world: &mut World, now: Duration) {
         demand.published = set;
     }
 }
-/// Rows of a mirrored component whose identity the presentation World has
-/// not bound yet, and how to apply them.
+/// What the simulation says about one identity's mirrored projection.
+#[derive(Clone)]
+enum MirroredRow<P> {
+    Present(P),
+    /// The entity lives on without the component.
+    Removed,
+    /// The entity is gone.
+    Retired,
+}
+
+impl<P> MirroredRow<P> {
+    fn removed(entity_lives: bool) -> Self {
+        if entity_lives {
+            Self::Removed
+        } else {
+            Self::Retired
+        }
+    }
+
+    fn value(self) -> Option<P> {
+        match self {
+            Self::Present(value) => Some(value),
+            Self::Removed | Self::Retired => None,
+        }
+    }
+}
+
+/// The newest row of a mirrored component for each identity the simulation
+/// has, and how to apply it.
 #[derive(Resource)]
-struct PendingMirroredRows<P: Send + Sync + 'static> {
-    rows: HashMap<GlobalEntityId, Option<P>>,
+struct MirroredRows<P: Send + Sync + 'static> {
+    rows: HashMap<GlobalEntityId, MirroredRow<P>>,
     apply: fn(&mut EntityWorldMut, Option<P>),
 }
 
 fn apply_mirrored_rows<P: Clone + Send + Sync + 'static>(
     world: &mut World,
-    rows: Vec<(GlobalEntityId, Option<P>)>,
+    rows: Vec<(GlobalEntityId, MirroredRow<P>)>,
     apply: fn(&mut EntityWorldMut, Option<P>),
 ) {
-    if !world.contains_resource::<PendingMirroredRows<P>>() {
-        world.insert_resource(PendingMirroredRows::<P> {
+    if !world.contains_resource::<MirroredRows<P>>() {
+        world.insert_resource(MirroredRows::<P> {
             rows: HashMap::new(),
             apply,
         });
         world.add_observer(apply_mirrored_rows_on_bind::<P>);
     }
-    for (id, value) in rows {
+    for (id, row) in rows {
+        let mut held = world.resource_mut::<MirroredRows<P>>();
+        if matches!(row, MirroredRow::Retired) {
+            held.rows.remove(&id);
+        } else {
+            held.rows.insert(id, row.clone());
+        }
         let entity = world
             .resource::<lunco_api::ApiEntityRegistry>()
             .resolve(&id);
-        match entity.and_then(|entity| world.get_entity_mut(entity).ok()) {
-            Some(mut entity) => apply(&mut entity, value),
-            None => {
-                world
-                    .resource_mut::<PendingMirroredRows<P>>()
-                    .rows
-                    .insert(id, value);
-            }
+        if let Some(mut entity) = entity.and_then(|entity| world.get_entity_mut(entity).ok()) {
+            apply(&mut entity, row.value());
         }
     }
 }
@@ -1248,13 +1333,13 @@ fn apply_mirrored_rows_on_bind<P: Clone + Send + Sync + 'static>(
         let Some(id) = world.get::<GlobalEntityId>(entity).copied() else {
             return;
         };
-        let mut pending = world.resource_mut::<PendingMirroredRows<P>>();
-        let Some(value) = pending.rows.remove(&id) else {
+        let held = world.resource::<MirroredRows<P>>();
+        let Some(row) = held.rows.get(&id).cloned() else {
             return;
         };
-        let apply = pending.apply;
+        let apply = held.apply;
         if let Ok(mut entity) = world.get_entity_mut(entity) {
-            apply(&mut entity, value);
+            apply(&mut entity, row.value());
         }
     });
 }
@@ -1462,6 +1547,13 @@ fn send_mirrored_exposures(
                 }
                 replica.replace_surface(&namespace, surface);
             }
+            // The scene's exposures have now been published here, which the
+            // runtime UI waits for before it reports a missing producer.
+            if let Some(mut refresh) =
+                world.get_resource_mut::<lunco_exposure_core::ExposureRefresh>()
+            {
+                refresh.first_update = false;
+            }
         },
     ))));
 }
@@ -1493,6 +1585,8 @@ pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
     let snapshots: SnapshotRing = Arc::new(ArrayQueue::new(RING_CAPACITY));
     let status: StatusRing = Arc::new(ArrayQueue::new(RING_CAPACITY));
     let signal_demand = signal_demand_cell();
+    let port_demand = ports::port_demand_cell();
+    let (report_sender, report_receiver) = crossbeam_channel::unbounded();
     (
         SimulationEnd {
             feed: PresentationFeed {
@@ -1500,9 +1594,12 @@ pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
                 snapshots: Arc::clone(&snapshots),
                 status: Arc::clone(&status),
                 signal_demand: Arc::clone(&signal_demand),
+                port_demand: Arc::clone(&port_demand),
+                window_reports: report_receiver,
                 latest_status: None,
                 followed: None,
                 snapshot_tick: None,
+                completed_tick: None,
                 stage_replacements: None,
                 closed: false,
                 ready: Some(ready_sender),
@@ -1515,6 +1612,8 @@ pub fn presentation_channel() -> (SimulationEnd, PresentationLink) {
             snapshots,
             status,
             signal_demand,
+            port_demand,
+            window_reports: report_sender,
             ready: SimulationReady(ready),
             route: Some(window_route),
         },
@@ -1529,11 +1628,17 @@ pub struct PresentationFeed {
     status: StatusRing,
     /// The window's newest signal demand, read by the signal mirror.
     signal_demand: SignalDemandCell,
+    /// The window's newest port demand, read by the port mirror.
+    port_demand: ports::PortDemandCell,
+    /// Facts the window reports, applied to the simulation World.
+    window_reports: Receiver<FeedApply>,
     /// Newest status drained from the status ring.
     latest_status: Option<PresentationWorldStatus>,
     /// Offered generation and the simulation stage it mounted.
     followed: Option<(u64, Option<AssetId<UsdStageAsset>>)>,
     snapshot_tick: Option<u64>,
+    /// Latest tick reported to the window as complete.
+    completed_tick: Option<u64>,
     /// Replacements of the followed simulation stage already mirrored; none
     /// until the first update after a handover.
     stage_replacements: Option<u64>,
@@ -1584,16 +1689,28 @@ pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
     mirror_resource_to_presentation::<RenderingQualityProfiles>(app);
     mirror_resource_to_presentation::<RenderingQualitySettings>(app);
     mirror_clocks_to_presentation(app);
-    app.add_systems(FixedLast, publish_tick_snapshot.after(SimSnapshotSet))
-        .add_systems(
-            Last,
-            (
-                publish_presentation_feed,
-                publish_presentation_identities,
-                publish_presentation_stage_edits,
-            )
-                .chain(),
-        );
+    // The window's vehicle trails record the wheel contacts observed here.
+    app.init_resource::<WheelSupportContacts>()
+        .add_systems(Last, send_wheel_supports.before(publish_presentation_feed));
+    app.add_systems(
+        Last,
+        mirror_requested_data.before(publish_presentation_feed),
+    )
+    .add_systems(FixedLast, publish_tick_snapshot.after(SimSnapshotSet))
+    .add_systems(
+        Last,
+        (
+            publish_presentation_feed,
+            publish_presentation_identities,
+            publish_presentation_stage_edits,
+            publish_presentation_scene_document,
+            complete_published_ticks,
+        )
+            .chain()
+            // The window admits a command only after the state it was sent
+            // against.
+            .before(lunco_api::CommandRouteSet::Publish),
+    );
 }
 
 /// Hand each completed tick's snapshot to the presentation as the tick
@@ -1606,6 +1723,18 @@ fn publish_tick_snapshot(snapshots: Res<SimSnapshots>, mut feed: ResMut<Presenta
     if Some(snapshot.tick) != feed.snapshot_tick {
         feed.snapshot_tick = Some(snapshot.tick);
         feed.snapshots.force_push(snapshot.clone());
+    }
+}
+
+/// Tell the window that it has all of the ticks this update completed. Their
+/// snapshots went ahead through the ring, but the live poses and clocks of the
+/// same ticks go through the feed when the update ends.
+fn complete_published_ticks(mut feed: ResMut<PresentationFeed>) {
+    if let Some(tick) = feed.snapshot_tick
+        && feed.completed_tick != Some(tick)
+    {
+        feed.completed_tick = Some(tick);
+        feed.send(FeedMessage::TicksComplete(tick));
     }
 }
 
@@ -1633,6 +1762,28 @@ fn mirror_clocks_to_presentation(app: &mut App) {
     );
 }
 
+/// Hand the wheel contacts observed in this update's ticks to the window. Each
+/// carries its tick, and the window records it when it presents that tick.
+fn send_wheel_supports(
+    mut contacts: ResMut<WheelSupportContacts>,
+    mut feed: ResMut<PresentationFeed>,
+) {
+    let ticks: Vec<_> = contacts.bypass_change_detection().drain().collect();
+    if ticks.is_empty() {
+        return;
+    }
+    feed.send(FeedMessage::Apply(FeedApply(Box::new(
+        move |world: &mut World| {
+            // A window without a trail recorder has no queue to fill.
+            if let Some(mut queue) = world.get_resource_mut::<WheelSupportContacts>() {
+                for tick in ticks {
+                    queue.push(tick);
+                }
+            }
+        },
+    ))));
+}
+
 /// Send the celestial clock's affine map over the simulation root whenever it
 /// changes. The celestial clock is always a child of the simulation root, so
 /// the presentation World applies the map to its own celestial clock.
@@ -1652,7 +1803,7 @@ fn send_celestial_clock_map(
         return;
     }
     *sent = true;
-    let (offset, scale, regime) = (domain.offset, domain.scale, domain.regime);
+    let map = *domain;
     feed.send(FeedMessage::Apply(FeedApply(Box::new(
         move |world: &mut World| {
             // A presentation World without a clock tree presents no clock.
@@ -1663,9 +1814,9 @@ fn send_celestial_clock_map(
                 error!("[presentation] the celestial clock has no time domain");
                 return;
             };
-            domain.offset = offset;
-            domain.scale = scale;
-            domain.regime = regime;
+            // Entities differ between the Worlds, so the parent stays.
+            let parent = domain.parent;
+            *domain = lunco_time::TimeDomain { parent, ..map };
         },
     ))));
 }
@@ -1766,7 +1917,7 @@ fn publish_presentation_identities(
 /// stage instead.
 fn publish_presentation_stage_edits(world: &mut World) {
     let followed = world.resource::<PresentationFeed>().followed;
-    let ops = world
+    let edits = world
         .resource_mut::<StageEditLog>()
         .take(followed.and_then(|(_, stage)| stage));
     let Some((generation, Some(stage))) = followed else {
@@ -1784,7 +1935,8 @@ fn publish_presentation_stage_edits(world: &mut World) {
         .replace(replacements);
     let replaced = seen.map_or(edited, |seen| seen != replacements);
     if replaced
-        || !ops
+        || !edits
+            .ops
             .iter()
             .all(lunco_usd_bevy_runtime_core::replays_without_document)
     {
@@ -1799,11 +1951,42 @@ fn publish_presentation_stage_edits(world: &mut World) {
                 generation,
                 snapshot,
             });
-    } else if !ops.is_empty() {
+    } else if !edits.is_empty() {
         world
             .resource_mut::<PresentationFeed>()
-            .send(FeedMessage::StageOps { generation, ops });
+            .send(FeedMessage::StageOps { generation, edits });
     }
+}
+
+/// Name the document behind the followed scene, so the presentation World's
+/// picking and inspection resolve their document edits against it. The
+/// document can be registered after the scene mounts, so it is sent whenever
+/// it changes.
+fn publish_presentation_scene_document(
+    backed: Option<Res<lunco_usd_bevy_twin::DocBackedTwinScenes>>,
+    mut sent: Local<Option<(u64, Option<lunco_doc::DocumentId>)>>,
+    mut feed: ResMut<PresentationFeed>,
+) {
+    let Some((generation, Some(stage))) = feed.followed else {
+        return;
+    };
+    let document = backed
+        .as_deref()
+        .and_then(|backed| lunco_usd_bevy_twin::scene_document_for(backed, stage));
+    if *sent == Some((generation, document)) {
+        return;
+    }
+    *sent = Some((generation, document));
+    feed.send(FeedMessage::Apply(FeedApply(Box::new(
+        move |world: &mut World| {
+            let stage = world.resource::<FollowedStage>().0;
+            if let Some(mut backed) =
+                world.get_resource_mut::<lunco_usd_bevy_twin::DocBackedTwinScenes>()
+            {
+                backed.set_followed_scene(document.zip(stage));
+            }
+        },
+    ))));
 }
 
 /// The simulation's primary scene, or none when the committed generation
@@ -1872,6 +2055,11 @@ fn stage_identities(
 #[derive(Resource)]
 struct SnapshotMirror {
     ring: SnapshotRing,
+    /// Snapshots of ticks whose feed messages have not all arrived. Shown
+    /// early, such a tick would move the sky without the live poses in it.
+    incomplete: VecDeque<Arc<SimSnapshot>>,
+    /// The latest tick the feed reported complete.
+    completed: Option<u64>,
     /// Received snapshots not yet presented, oldest first.
     waiting: VecDeque<Arc<SimSnapshot>>,
     /// Simulated seconds received per real second, smoothed.
@@ -1906,8 +2094,32 @@ struct SnapshotMirror {
 }
 
 impl SnapshotMirror {
+    fn new(ring: SnapshotRing) -> Self {
+        Self {
+            ring,
+            incomplete: VecDeque::new(),
+            completed: None,
+            waiting: VecDeque::new(),
+            arrival_rate: None,
+            arrival_gap_secs: 0.0,
+            last_arrival: None,
+            frame_peak_secs: 0.0,
+            newest_received: None,
+            last_drain: None,
+            underruns: 0,
+            dropped: 0,
+            followed: None,
+            tick: None,
+            bodies: 0,
+            mirrored: 0,
+            unmatched: 0,
+        }
+    }
+
     fn follow(&mut self, generation: Option<u64>, snapshots: &mut SimSnapshots) {
         self.followed = generation;
+        self.incomplete
+            .retain(|snapshot| snapshot.scene_generation == generation);
         self.waiting.clear();
         self.arrival_rate = None;
         self.arrival_gap_secs = 0.0;
@@ -1931,6 +2143,12 @@ impl SnapshotMirror {
         });
         let mut popped = 0u64;
         while let Some(snapshot) = self.ring.pop() {
+            self.incomplete.push_back(snapshot);
+        }
+        while let Some(snapshot) = self
+            .incomplete
+            .pop_front_if(|snapshot| Some(snapshot.tick) <= self.completed)
+        {
             popped += 1;
             self.waiting.push_back(snapshot);
         }
@@ -2177,6 +2395,57 @@ fn take_newest_snapshot(
     present_snapshot(world, grids, snapshot);
 }
 
+fn present_body(
+    entity: &mut EntityWorldMut,
+    tick: u64,
+    body: &lunco_physics::snapshot::BodySample,
+) {
+    let state = MirroredBody {
+        tick,
+        position: body.position,
+        rotation: body.rotation,
+        linear_velocity: body.linear_velocity,
+        angular_velocity: body.angular_velocity,
+    };
+    if let Some(mut current) = entity.get_mut::<MirroredBody>() {
+        *current = state;
+    } else {
+        entity.insert((
+            state,
+            TransformInterpolation,
+            lunco_usd_bevy_scene::UsdPoseExternal,
+        ));
+    }
+}
+
+fn present_wheel(entity: &mut EntityWorldMut, wheel: &lunco_physics::snapshot::WheelSample) {
+    match entity.get_mut::<lunco_physics::PhysicsWheelAxle>() {
+        Some(mut axle) => {
+            axle.set_if_neq(wheel.axle);
+        }
+        None => {
+            entity.insert(wheel.axle);
+        }
+    }
+}
+
+/// Give an entity that just took `id` its state in the presented tick. A held
+/// or paused simulation publishes no later tick that would bring it.
+fn present_latest_state(world: &mut World, entity: Entity, id: GlobalEntityId) {
+    let Some(snapshot) = world.resource::<SimSnapshots>().latest().cloned() else {
+        return;
+    };
+    if let Some(body) = snapshot.body(id) {
+        present_body(&mut world.entity_mut(entity), snapshot.tick, body);
+    }
+    if let Some(wheel) = snapshot.wheel(id) {
+        present_wheel(&mut world.entity_mut(entity), wheel);
+    }
+    if snapshot.physics_frame == SnapshotFrame::Identified(id) {
+        set_mirrored_frame(world, Ok(entity));
+    }
+}
+
 fn present_snapshot(
     world: &mut World,
     grids: &mut QueryState<Entity, With<lunco_spatial::WorldGrid>>,
@@ -2206,23 +2475,7 @@ fn present_snapshot(
         let Some(entity) = by_id(world, &body.id) else {
             continue;
         };
-        let state = MirroredBody {
-            tick: snapshot.tick,
-            position: body.position,
-            rotation: body.rotation,
-            linear_velocity: body.linear_velocity,
-            angular_velocity: body.angular_velocity,
-        };
-        let mut entity = world.entity_mut(entity);
-        if let Some(mut current) = entity.get_mut::<MirroredBody>() {
-            *current = state;
-        } else {
-            entity.insert((
-                state,
-                TransformInterpolation,
-                lunco_usd_bevy_scene::UsdPoseExternal,
-            ));
-        }
+        present_body(&mut world.entity_mut(entity), snapshot.tick, body);
         mirrored += 1;
     }
     // A raycast wheel has no body row; its axle state is presented from the
@@ -2231,15 +2484,7 @@ fn present_snapshot(
         let Some(entity) = by_id(world, &wheel.id) else {
             continue;
         };
-        let mut entity = world.entity_mut(entity);
-        match entity.get_mut::<lunco_physics::PhysicsWheelAxle>() {
-            Some(mut axle) => {
-                axle.set_if_neq(wheel.axle);
-            }
-            None => {
-                entity.insert(wheel.axle);
-            }
-        }
+        present_wheel(&mut world.entity_mut(entity), wheel);
     }
     let frame = match snapshot.physics_frame {
         SnapshotFrame::None => Err("the snapshot names no active physics frame".to_owned()),
@@ -2314,7 +2559,7 @@ fn pose_mirrored_bodies(
     }
 }
 
-/// Pose each mirrored body whose prim was just projected. The projection
+/// Pose each mirrored body whose prim was just projected or took its identity. The projection
 /// writes the authored transform, which differs from the simulated pose once
 /// the simulation moved the body or rewrote it at setup (a split wheel), and
 /// a held or paused simulation sends no new pose that would correct it. This
@@ -2329,7 +2574,10 @@ fn pose_projected_mirrored_bodies(
     q_mirrored: Query<&MirroredBody>,
     mut q_bodies: Query<
         (Entity, &MirroredBody, Option<&CellCoord>, &mut Transform),
-        Added<lunco_usd_bevy_scene::UsdSceneProjected>,
+        Or<(
+            Added<lunco_usd_bevy_scene::UsdSceneProjected>,
+            Added<MirroredBody>,
+        )>,
     >,
     mut poses: ResMut<MirroredPoses>,
     mut chain: Local<Vec<(DVec3, Quat)>>,
@@ -2463,6 +2711,8 @@ pub struct PresentationLink {
     snapshots: SnapshotRing,
     status: StatusRing,
     signal_demand: SignalDemandCell,
+    window_reports: Sender<FeedApply>,
+    port_demand: ports::PortDemandCell,
     ready: SimulationReady,
     route: Option<lunco_api::CommandRoute>,
 }
@@ -2540,6 +2790,9 @@ impl Plugin for PresentationPlugin {
         app.world_mut()
             .resource_mut::<lunco_api::ApiQueryRegistry>()
             .register(ReadPresentationComponent);
+        ports::install_port_replicas(app, link.port_demand);
+        window_reports::install_window_reports(app, link.window_reports);
+        live_poses::install(app);
         app.insert_resource(MirroredSignalDemand {
             cell: link.signal_demand,
             last_read: HashMap::new(),
@@ -2551,110 +2804,104 @@ impl Plugin for PresentationPlugin {
             Last,
             publish_signal_demand.before(report_presentation_status),
         );
-        app.insert_resource(SnapshotMirror {
-            ring: link.snapshots,
-            waiting: VecDeque::new(),
-            arrival_rate: None,
-            arrival_gap_secs: 0.0,
-            last_arrival: None,
-            frame_peak_secs: 0.0,
-            newest_received: None,
-            last_drain: None,
-            underruns: 0,
-            dropped: 0,
-            followed: None,
-            tick: None,
-            bodies: 0,
-            mirrored: 0,
-            unmatched: 0,
-        })
-        .init_resource::<SimSnapshots>()
-        .init_resource::<lunco_core_runtime::SimTick>()
-        .insert_resource(FeedFollower {
-            receiver: link.receiver,
-            status: link.status,
-            closed: false,
-            offered: None,
-            followed: None,
-            follow_error: None,
-            pending: HashMap::new(),
-            pending_content: HashMap::new(),
-            updates: 0,
-            stalls_completed: 0,
-            reported_pose_failure: None,
-            stage_ops_applied: 0,
-            stage_replacements: 0,
-            stage_error: None,
-            mounts_retired_at_transition: 0,
-            status_queries: None,
-        })
-        .init_resource::<MirroredFrameError>()
-        .init_resource::<MirroredPoses>()
-        .init_resource::<SceneMountState>()
-        .init_resource::<RequestedStall>()
-        .init_resource::<FollowedStage>()
-        .init_resource::<SimulationEdges>()
-        // Presentation faults belong to this World's scene and retire with it.
-        .init_resource::<lunco_core::PresentationFaults>()
-        .add_systems(
-            lunco_core::SceneTeardown,
-            |mut faults: ResMut<lunco_core::PresentationFaults>| faults.clear(),
-        )
-        .add_observer(observe_transition_started)
-        .add_observer(observe_transition_completed)
-        .add_observer(observe_transition_failed)
-        .add_observer(observe_simulation_lifecycle)
-        .configure_sets(
-            FixedUpdate,
-            (
-                MirrorSystems::Take,
-                MirrorSystems::Pose,
-                MirrorSystems::Check,
+        app.insert_resource(SnapshotMirror::new(link.snapshots))
+            .init_resource::<SimSnapshots>()
+            .init_resource::<lunco_core_runtime::SimTick>()
+            .init_resource::<lunco_time::ResolveDrawnTime>()
+            .insert_resource(FeedFollower {
+                receiver: link.receiver,
+                status: link.status,
+                closed: false,
+                offered: None,
+                followed: None,
+                follow_error: None,
+                pending: HashMap::new(),
+                identities: HashMap::default(),
+                pending_content: HashMap::new(),
+                updates: 0,
+                stalls_completed: 0,
+                reported_pose_failure: None,
+                stage_ops_applied: 0,
+                stage_replacements: 0,
+                stage_error: None,
+                mounts_retired_at_transition: 0,
+                status_queries: None,
+            })
+            .init_resource::<MirroredFrameError>()
+            .init_resource::<MirroredPoses>()
+            .init_resource::<SceneMountState>()
+            .init_resource::<RequestedStall>()
+            .init_resource::<FollowedStage>()
+            .init_resource::<ProjectedPrims>()
+            .add_observer(collect_projected_prim)
+            // `ReadPresentationComponent` reads the Modelica replicas by reflection.
+            .register_type::<lunco_modelica_runtime::ModelicaModel>()
+            .register_type::<lunco_modelica_runtime::ModelicaVariables>()
+            .init_resource::<SimulationEdges>()
+            // Presentation faults belong to this World's scene and retire with it.
+            .init_resource::<lunco_core::PresentationFaults>()
+            .add_systems(
+                lunco_core::SceneTeardown,
+                |mut faults: ResMut<lunco_core::PresentationFaults>| faults.clear(),
             )
-                .chain(),
-        )
-        .add_systems(Startup, bind_world_grid_frame)
-        .add_systems(
-            Update,
-            pose_projected_mirrored_bodies.in_set(ProjectedBodyPoses),
-        )
-        // The feed carries the simulation's recording clock state, which this
-        // World's clock follows.
-        .add_systems(
-            First,
-            drain_presentation_feed.before(lunco_time::RecordingClockSet),
-        )
-        .add_systems(
-            FixedUpdate,
-            (
-                take_next_snapshot.in_set(MirrorSystems::Take),
-                pose_mirrored_bodies.in_set(MirrorSystems::Pose),
-                check_mirrored_poses.in_set(MirrorSystems::Check),
-            ),
-        )
-        // While a recording holds the simulation clock, each update presents
-        // the latest snapshot exactly, before the fixed loop: easing starts
-        // and ends on that pose and presentation time is its completed tick.
-        .add_systems(
-            PreUpdate,
-            (
-                take_newest_snapshot,
-                pose_mirrored_bodies,
-                check_mirrored_poses,
+            .add_observer(observe_transition_started)
+            .add_observer(observe_transition_completed)
+            .add_observer(observe_transition_failed)
+            .add_observer(observe_simulation_lifecycle)
+            .configure_sets(
+                FixedUpdate,
+                (
+                    MirrorSystems::Take,
+                    MirrorSystems::Pose,
+                    MirrorSystems::Check,
+                )
+                    .chain(),
             )
-                .chain()
-                .run_if(presents_completed_tick),
-        )
-        .add_systems(
-            RunFixedMainLoop,
-            steer_presentation_clock
-                .in_set(bevy::app::RunFixedMainLoopSystems::BeforeFixedMainLoop)
-                .run_if(not(presents_completed_tick)),
-        )
-        .add_systems(
-            Last,
-            (report_presentation_status, serve_requested_stall).chain(),
-        );
+            .add_systems(Startup, bind_world_grid_frame)
+            .add_systems(
+                Update,
+                pose_projected_mirrored_bodies.in_set(ProjectedBodyPoses),
+            )
+            // The feed carries the simulation's recording clock state, which this
+            // World's clock follows.
+            .add_systems(
+                First,
+                drain_presentation_feed
+                    .after(lunco_api::CommandRouteSet::Receive)
+                    .before(lunco_api::CommandRouteSet::Admit)
+                    .before(lunco_time::RecordingClockSet),
+            )
+            .add_systems(
+                FixedUpdate,
+                (
+                    take_next_snapshot.in_set(MirrorSystems::Take),
+                    pose_mirrored_bodies.in_set(MirrorSystems::Pose),
+                    check_mirrored_poses.in_set(MirrorSystems::Check),
+                ),
+            )
+            // While a recording holds the simulation clock, each update presents
+            // the latest snapshot exactly, before the fixed loop: easing starts
+            // and ends on that pose and presentation time is its completed tick.
+            .add_systems(
+                PreUpdate,
+                (
+                    take_newest_snapshot,
+                    pose_mirrored_bodies,
+                    check_mirrored_poses,
+                )
+                    .chain()
+                    .run_if(presents_completed_tick),
+            )
+            .add_systems(
+                RunFixedMainLoop,
+                steer_presentation_clock
+                    .in_set(bevy::app::RunFixedMainLoopSystems::BeforeFixedMainLoop)
+                    .run_if(not(presents_completed_tick)),
+            )
+            .add_systems(
+                Last,
+                (report_presentation_status, serve_requested_stall).chain(),
+            );
     }
 }
 
@@ -2744,7 +2991,9 @@ impl PresentationWorld {
         update_duration: Duration,
         twin_roots: lunco_assets_core::TwinRoots,
     ) -> std::io::Result<Self> {
-        let mut app = lunco_luncosim_core::build_secondary_core_app(twin_roots)?;
+        // It presents with the documented defaults and saves no preferences.
+        let settings = lunco_settings::Settings::default().shared();
+        let mut app = lunco_luncosim_core::build_secondary_core_app(twin_roots, settings, false)?;
         link.install_route(&mut app);
         add_presentation(&mut app, link);
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
@@ -2773,6 +3022,14 @@ impl PresentationWorld {
     }
 }
 
+/// Prims this World projected since the follower last bound identities.
+#[derive(Resource, Default)]
+struct ProjectedPrims(Vec<Entity>);
+
+fn collect_projected_prim(added: On<Add<UsdPrimPath>>, mut projected: ResMut<ProjectedPrims>) {
+    projected.0.push(added.event().entity);
+}
+
 /// What the presentation World has taken from the feed.
 #[derive(Resource)]
 struct FeedFollower {
@@ -2786,6 +3043,10 @@ struct FeedFollower {
     /// Simulation identity of each prim path of the followed stage that is not
     /// bound to a presentation entity yet.
     pending: HashMap<String, GlobalEntityId>,
+    /// Every identity received for the followed stage, by prim path. A prim
+    /// this World rebuilds takes its identity from here, because the
+    /// simulation sends an identity only when its own entity changes.
+    identities: HashMap<String, GlobalEntityId>,
     /// Simulation identity of each content entity of the followed scene that
     /// is not bound to a presentation entity yet.
     pending_content: HashMap<Provenance, GlobalEntityId>,
@@ -2828,6 +3089,7 @@ impl FeedFollower {
                     for (key, id) in rows {
                         match key {
                             IdentityKey::Prim(path) => {
+                                self.identities.insert(path.clone(), id);
                                 self.pending.insert(path, id);
                             }
                             IdentityKey::Content(provenance) => {
@@ -2837,9 +3099,9 @@ impl FeedFollower {
                     }
                 }
             }
-            FeedMessage::StageOps { generation, ops } => {
+            FeedMessage::StageOps { generation, edits } => {
                 if let Some(stage) = self.followed_stage(generation) {
-                    self.replay_stage_ops(world, stage, &ops);
+                    self.replay_stage_edits(world, stage, &edits);
                 }
             }
             FeedMessage::StageReplaced {
@@ -2849,6 +3111,9 @@ impl FeedFollower {
                 if let Some(stage) = self.followed_stage(generation) {
                     self.replace_stage(world, stage, snapshot);
                 }
+            }
+            FeedMessage::TicksComplete(tick) => {
+                world.resource_mut::<SnapshotMirror>().completed = Some(tick);
             }
             FeedMessage::Apply(apply) => {
                 (apply.0)(world);
@@ -2893,10 +3158,16 @@ impl FeedFollower {
         bind_world_grid_frame(world);
         *world.resource_mut::<MirroredPoses>() = MirroredPoses::default();
         self.pending.clear();
+        self.identities.clear();
         self.pending_content.clear();
         self.follow_error = None;
         self.stage_error = None;
         world.resource_mut::<FollowedStage>().0 = None;
+        if let Some(mut backed) =
+            world.get_resource_mut::<lunco_usd_bevy_twin::DocBackedTwinScenes>()
+        {
+            backed.set_followed_scene(None);
+        }
     }
 
     fn mount_scene(
@@ -2979,13 +3250,19 @@ impl FeedFollower {
     }
 
     /// Replay the simulation's incremental edits on the presentation stage.
-    fn replay_stage_ops(
+    fn replay_stage_edits(
         &mut self,
         world: &mut World,
         stage: AssetId<UsdStageAsset>,
-        ops: &[UsdOp],
+        edits: &StageEdits,
     ) {
-        for op in ops {
+        if let Err(error) =
+            lunco_usd_bevy_runtime_core::admit_stage_edit_layers(world, stage, edits)
+        {
+            self.report_stage_error(error);
+            return;
+        }
+        for op in &edits.ops {
             if let Err(error) = lunco_usd_bevy_runtime_core::replay_stage_op(world, stage, op) {
                 self.report_stage_error(error);
                 return;
@@ -3032,6 +3309,17 @@ impl FeedFollower {
             return;
         };
         let mut bound: Vec<(Entity, GlobalEntityId)> = Vec::new();
+        for entity in std::mem::take(&mut world.resource_mut::<ProjectedPrims>().0) {
+            if let Some(prim) = world.get::<UsdPrimPath>(entity)
+                && prim.stage_handle.id() == stage
+                // A first projection binds from `pending` below.
+                && !self.pending.contains_key(&prim.path)
+                && let Some(id) = self.identities.get(&prim.path)
+                && world.get::<GlobalEntityId>(entity).is_none()
+            {
+                bound.push((entity, *id));
+            }
+        }
         if !self.pending.is_empty() {
             let mut prims = world.query::<(Entity, &UsdPrimPath)>();
             bound.extend(
@@ -3063,6 +3351,7 @@ impl FeedFollower {
         }
         for (entity, id) in bound {
             world.entity_mut(entity).insert(id);
+            present_latest_state(world, entity, id);
         }
     }
 
@@ -3456,14 +3745,16 @@ impl lunco_api::ApiQueryProvider for ReadPresentationAttribute {
     }
 }
 
-/// `ReadPresentationComponent { paths, component, drawn }` — a reflected
-/// component of each live prim as the presentation World holds it:
+/// `ReadPresentationComponent { paths, component, drawn, preview }` — a
+/// reflected component of each live prim as the presentation World holds it:
 /// `#{ path: value }`, the component serialized as the API serializes values,
 /// or `()` where the prim has none. `component` is the short type name
 /// (`Visibility`, `PbrViewColor`). With `drawn: true` the component is read
 /// from the entity that draws the prim's mesh: the prim's
 /// `UsdVisualMeshTarget` when a visual split mounted the mesh on a child,
-/// otherwise the prim itself. `drawn` defaults to `false`.
+/// otherwise the prim itself. `drawn` defaults to `false`. With
+/// `preview: true` the prim is the one an open USD preview projects, not the
+/// one in the running scene; `preview` defaults to `false`.
 /// A test reads what a visitor sees with this query: the window draws from
 /// its own components, which the simulation's writes reach through the
 /// presentation feed. A path with no single live prim, a drawn target that is
@@ -3514,11 +3805,14 @@ impl lunco_api::ApiQueryProvider for ReadPresentationComponent {
                 "`component` must be a component's short type name".to_owned(),
             ));
         };
-        let drawn = match field("drawn") {
-            None => false,
-            Some(ApiValue::Bool(drawn)) => *drawn,
-            Some(_) => return Err(invalid("`drawn` must be a boolean".to_owned())),
+        let flag = |name: &str| match field(name) {
+            None => Ok(false),
+            Some(ApiValue::Bool(value)) => Ok(*value),
+            Some(_) => Err(invalid(format!("`{name}` must be a boolean"))),
         };
+        let drawn = flag("drawn")?;
+        let preview = flag("preview")?;
+        let place = if preview { "a preview" } else { "the window" };
         let registry = world.resource::<AppTypeRegistry>().read();
         let reflect = registry
             .get_with_short_type_path(component)
@@ -3532,16 +3826,18 @@ impl lunco_api::ApiQueryProvider for ReadPresentationComponent {
             let ApiValue::Str(path) = path else {
                 return Err(invalid("every path must be a string".to_owned()));
             };
-            let mut live = index
-                .at_path(path)
-                .filter(|entity| !lunco_usd_bevy_scene::is_preview_only_entity(world, *entity));
+            let mut live = index.at_path(path).filter(|entity| {
+                lunco_usd_bevy_scene::is_preview_only_entity(world, *entity) == preview
+            });
             let entity = match (live.next(), live.next()) {
                 (Some(entity), None) => entity,
                 (None, _) => {
-                    return Err(rejected(format!("{path} has no live prim in the window")));
+                    return Err(rejected(format!("{path} has no live prim in {place}")));
                 }
                 (Some(_), Some(_)) => {
-                    return Err(rejected(format!("{path} names more than one live prim")));
+                    return Err(rejected(format!(
+                        "{path} names more than one live prim in {place}"
+                    )));
                 }
             };
             let entity = world
@@ -3575,6 +3871,55 @@ impl lunco_api::ApiQueryProvider for ReadPresentationComponent {
 }
 
 lunco_core::register_commands!(on_stall_presentation_world);
+
+#[cfg(test)]
+mod snapshot_mirror_tests {
+    use super::*;
+
+    /// A tick's snapshot overtakes the live poses and clocks of that tick,
+    /// which the feed carries. The window waits for both.
+    #[test]
+    fn a_tick_waits_until_the_feed_has_carried_all_of_it() {
+        let ring: SnapshotRing = Arc::new(ArrayQueue::new(RING_CAPACITY));
+        let mut mirror = SnapshotMirror::new(Arc::clone(&ring));
+        let replica = SimSnapshots::default();
+        for tick in [5, 6] {
+            let mut snapshot = SimSnapshot::default();
+            snapshot.tick = tick;
+            ring.force_push(Arc::new(snapshot));
+        }
+        let mut next = |completed| {
+            mirror.completed = completed;
+            mirror.drain(&replica, Instant::now());
+            mirror.next().map(|snapshot| snapshot.tick)
+        };
+        assert_eq!(next(None), None);
+        assert_eq!(next(Some(5)), Some(5));
+        assert_eq!(next(Some(5)), None, "tick 6 is not complete");
+        assert_eq!(next(Some(6)), Some(6));
+    }
+
+    /// The simulation reports a tick complete after the events of its update.
+    #[test]
+    fn a_tick_is_complete_after_the_events_of_its_update() {
+        let (end, link) = presentation_channel();
+        let mut simulation = App::new();
+        let mut feed = end.feed;
+        feed.snapshot_tick = Some(7);
+        feed.events.push(FeedApply(Box::new(|_| {})));
+        simulation.insert_resource(feed).add_systems(
+            Last,
+            (publish_presentation_feed, complete_published_ticks).chain(),
+        );
+        simulation.update();
+        simulation.update();
+        let sent: Vec<_> = link.receiver.try_iter().collect();
+        assert!(matches!(
+            sent[..],
+            [FeedMessage::Apply(_), FeedMessage::TicksComplete(7)]
+        ));
+    }
+}
 
 #[cfg(test)]
 mod signal_mirror_tests {
@@ -3672,19 +4017,35 @@ mod signal_mirror_tests {
         publish(&mut simulation, &mut window, &receiver);
         assert_eq!(times(&window, &shown), Some(vec![0.0, 1.0, 2.0]));
 
-        // Unread past the release delay, the replica drops its samples and
-        // the simulation stops sending them.
+        // Unread past the release delay, the simulation stops sending samples
+        // and the replica keeps the ones it has.
         let _ = window.resource_mut::<SignalRegistry>().take_history_reads();
         demand(&mut window, 10);
         assert_eq!(demanded(&window), 0);
         record(&mut simulation, &shown, 3.0);
         publish(&mut simulation, &mut window, &receiver);
-        assert_eq!(times(&window, &shown), Some(vec![]));
+        assert_eq!(times(&window, &shown), Some(vec![0.0, 1.0, 2.0]));
 
         // Read again, it is sent whole again.
         demand(&mut window, 11);
         publish(&mut simulation, &mut window, &receiver);
         assert_eq!(times(&window, &shown), Some(vec![0.0, 1.0, 2.0, 3.0]));
+
+        // A history that restarted while it was unread replaces the old one,
+        // even when its newest sample is later than the replica's.
+        let _ = window.resource_mut::<SignalRegistry>().take_history_reads();
+        demand(&mut window, 20);
+        simulation
+            .world_mut()
+            .resource_mut::<SignalRegistry>()
+            .clear_history(&shown);
+        record(&mut simulation, &shown, 2.5);
+        record(&mut simulation, &shown, 4.0);
+        publish(&mut simulation, &mut window, &receiver);
+        let _ = times(&window, &shown);
+        demand(&mut window, 21);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(times(&window, &shown), Some(vec![2.5, 4.0]));
     }
 
     #[test]
@@ -3752,5 +4113,80 @@ mod signal_mirror_tests {
         record(&mut simulation, &signal, 2.0);
         publish(&mut simulation, &mut window, &receiver);
         assert_eq!(times(&window, &replica), Some(vec![0.0, 1.0, 2.0]));
+    }
+
+    #[test]
+    fn a_signal_moves_with_its_history_to_an_owner_built_again() {
+        let (mut simulation, mut window, receiver) = mirror();
+        let id = GlobalEntityId::from_raw(42);
+        let owner = simulation.world_mut().spawn(id).id();
+        let signal = SignalRef::new(owner, "speed");
+        record(&mut simulation, &signal, 0.0);
+        publish(&mut simulation, &mut window, &receiver);
+        let first = window.spawn(id).id();
+        window.flush();
+        let _ = times(&window, &SignalRef::new(first, "speed"));
+        demand(&mut window, 0);
+        publish(&mut simulation, &mut window, &receiver);
+
+        window.despawn(first);
+        let rebuilt = window.spawn(id).id();
+        window.flush();
+        assert_eq!(times(&window, &SignalRef::new(first, "speed")), None);
+        let replica = SignalRef::new(rebuilt, "speed");
+        assert_eq!(times(&window, &replica), Some(vec![0.0]));
+        demand(&mut window, 1);
+        record(&mut simulation, &signal, 1.0);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(times(&window, &replica), Some(vec![0.0, 1.0]));
+        assert_eq!(demanded(&window), 1);
+    }
+}
+
+#[cfg(test)]
+mod component_mirror_tests {
+    use super::*;
+
+    #[derive(Component, Clone, PartialEq, Debug)]
+    struct Label(&'static str);
+
+    #[test]
+    fn a_rebuilt_entity_has_what_the_simulation_last_said_of_its_identity() {
+        let (end, link) = presentation_channel();
+        let mut simulation = App::new();
+        simulation.insert_resource(end.feed);
+        mirror_component_copy_to_presentation::<Label>(&mut simulation);
+        let mut window = World::new();
+        window.init_resource::<lunco_api::ApiEntityRegistry>();
+        let receiver = link.receiver;
+        let publish = |simulation: &mut App, window: &mut World| {
+            simulation.update();
+            while let Ok(message) = receiver.try_recv() {
+                if let FeedMessage::Apply(apply) = message {
+                    (apply.0)(window);
+                }
+            }
+            window.flush();
+        };
+        let id = GlobalEntityId::from_raw(5);
+        let source = simulation.world_mut().spawn((id, Label("first"))).id();
+        // The window's own projection can author the component as well.
+        let rebuild = |window: &mut World| {
+            let entity = window.spawn((Label("authored"), id)).id();
+            window.flush();
+            window.get::<Label>(entity).cloned()
+        };
+        publish(&mut simulation, &mut window);
+        assert_eq!(rebuild(&mut window), Some(Label("first")));
+        assert_eq!(rebuild(&mut window), Some(Label("first")));
+
+        simulation.world_mut().entity_mut(source).remove::<Label>();
+        publish(&mut simulation, &mut window);
+        assert_eq!(rebuild(&mut window), None, "the simulation removed it");
+
+        simulation.world_mut().despawn(source);
+        simulation.world_mut().spawn((id, Label("second")));
+        publish(&mut simulation, &mut window);
+        assert_eq!(rebuild(&mut window), Some(Label("second")));
     }
 }

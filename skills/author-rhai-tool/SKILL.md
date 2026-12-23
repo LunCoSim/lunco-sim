@@ -187,9 +187,9 @@ workflow in Rust or create an AI-only writer; Rhai supplies the policy and the
 existing USD owners supply validation and journalling.
 
 For Editor-driven authoring, add
-`assembly_builder::selected_authoring_context(preview)` as the first
-discovery call. It accepts `()` for the focused preview or an explicit hidden
-preview id and fails unless exactly one current, unambiguous prim is selected.
+`assembly_builder::selected_authoring_context(selection)` as the first
+discovery call. `selection` is the `InspectUsdSelection` answer read with
+`this.window_query`; the call fails unless exactly one current, unambiguous prim is selected.
 It returns the selection identity and generation alongside the normal
 `authoring_context`; do not replace those exact values with a display name.
 Use `functional_frame_catalog(doc, edit_target, root_path)` to enumerate

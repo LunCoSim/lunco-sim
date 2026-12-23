@@ -32,7 +32,7 @@ struct ScopeKeys {
 
 /// `[settings]` keys named by authored data, published by the owner that
 /// reads that data, for the application (`None`) and for each open Twin.
-#[derive(Resource, Default)]
+#[derive(Resource, Clone, Default)]
 pub struct TwinSettingDeclarations {
     providers: BTreeSet<&'static str>,
     scopes: HashMap<(Option<TwinId>, &'static str), ScopeKeys>,
@@ -58,6 +58,16 @@ impl TwinSettingDeclarations {
         let next = ScopeKeys { keys, complete };
         if self.scopes.get(&(scope, provider)) != Some(&next) {
             self.scopes.insert((scope, provider), next);
+        }
+    }
+
+    /// Take over the providers and keys another World declared.
+    pub fn adopt(&mut self, declared: &Self) {
+        self.providers.extend(&declared.providers);
+        for (scope, keys) in &declared.scopes {
+            if self.scopes.get(scope) != Some(keys) {
+                self.scopes.insert(*scope, keys.clone());
+            }
         }
     }
 

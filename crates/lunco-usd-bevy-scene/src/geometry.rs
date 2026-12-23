@@ -203,6 +203,20 @@ pub fn read_geometry_orientation(reader: &dyn UsdReadObject, path: &SdfPath) -> 
     )
 }
 
+/// Whether something besides the primitive's own mesh and standalone collider
+/// uses this prim's frame.
+///
+/// Prim children inherit the frame, a rigid body is posed in it, and a wheel
+/// measures its axle in it. The frame of such a prim is its authored pose
+/// alone: the projection draws the primitive from a child that carries
+/// [`read_geometry_orientation`], and a collider applies that basis to its own
+/// shape. Any other axial primitive composes the basis into its entity pose.
+pub fn primitive_frame_is_shared(reader: &dyn UsdReadObject, path: &SdfPath) -> bool {
+    reader.has_api_schema(path, "PhysicsRigidBodyAPI")
+        || reader.has_api_schema(path, "PhysxVehicleWheelAPI")
+        || !reader.children(path).is_empty()
+}
+
 /// Read the standard `UsdGeom` axis token for a primitive.
 pub fn read_primitive_axis(
     reader: &dyn UsdReadObject,

@@ -1038,7 +1038,7 @@ fn propose_coincident_translation_plan(plan, label, activate_editor) {
     }
     if activate_editor == true {
         let perspective = cmd("ActivatePerspective", #{ id: "editor" });
-        if perspective == () || perspective.ok != true {
+        if cmd_refused(perspective) {
             return #{ ok: false, stage: "perspective", error: "Editor perspective could not be activated", command: perspective };
         }
     }

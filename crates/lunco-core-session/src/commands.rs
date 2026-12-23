@@ -38,6 +38,13 @@ pub struct UpdateProfile {
     pub name: String,
 }
 
+/// Change the local user's saved profile. The session name follows it.
+#[Command(default, simulation)]
+pub struct SetUserProfile {
+    /// Display name other participants see.
+    pub username: String,
+}
+
 /// Begin a bounded in-memory capture of admitted simulation inputs.
 #[Command(default, simulation)]
 pub struct StartSessionInputCapture {}

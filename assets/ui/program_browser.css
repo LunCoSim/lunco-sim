@@ -33,7 +33,7 @@
 
 #program-browser-title {
   color: var(--accent-color);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   letter-spacing: 1px;
 }
@@ -42,7 +42,7 @@
 #program-browser-count,
 #program-empty {
   color: var(--muted-color);
-  font-size: 10px;
+  font-size: 12px;
   overflow: hidden;
   -bevy-line-break: no-wrap;
 }
@@ -95,7 +95,7 @@
 
 #program-path {
   color: var(--text-color);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
   overflow: hidden;
   -bevy-line-break: no-wrap;
@@ -104,7 +104,7 @@
 #program-source,
 #program-status {
   color: var(--muted-color);
-  font-size: 10px;
+  font-size: 12px;
   overflow: hidden;
   -bevy-line-break: no-wrap;
 }
@@ -116,7 +116,7 @@ button {
   border-radius: 4px;
   background-color: var(--button-background);
   color: var(--text-color);
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 700;
 }
 

@@ -56,6 +56,37 @@ For the agreed live feedback loop and the Blender/FreeCAD/Fusion/SOLIDWORKS/
 COMSOL/OpenUSD practice mapping, read
 [`interactive-component-authoring`](../interactive-component-authoring/SKILL.md).
 
+## Choose the edit scope
+
+Use the [dependency map](../use-asset-library/SKILL.md#map-dependencies-before-editing-usd)
+to decide who should see the change. For example, `skid_rover.usda` already
+overrides the accent from `box_chassis.usda`. Changing the weaker color there
+would miss First Drive. A scene opinion on
+`/FirstDrive/Rover/Chassis/HullLook/Shader.inputs:accent_color` keeps both
+library files unchanged. Confirm that all users of that scene want the finish.
+
+| Scope | Who sees it | What to verify |
+|---|---|---|
+| Library edit | All consumers inheriting that opinion. Editing `box_chassis.usda` reaches beyond `skid_rover.usda`. | Search both layers. Preflight affected roots and exercise raycast and physical consumers including First Drive and Crater Cup. |
+| Opt-in visual variant | Instances selecting it, provided the default stays unchanged. Keep appearance independent of `drivetrain`. | Compare the default, explicit selection and a nonparticipant after reopening. Check both sets of dependencies. |
+| Scene override | Every lesson loading that scene. For one lesson only, give it a dedicated layer referencing the original and select that layer in its catalog entry. | Check `tutorial_first_drive`, the shared-scene callers including `tutorial_authority_handoff`, and an independent rover. For a new layer, also test the actual catalog route. |
+
+Separate visual subtrees (`Hub`, `Tread`) and visual material inputs from
+physics materials and geometry used for collision. `Chassis`, `PanelFrame`
+and `PanelSurface` are colliders. Compare these facts before and after the edit.
+A child of a wheel prim rolls and travels with the hub on raycast and physical
+wheels. Apply `LunCoSuspensionVisualAPI` with a role to a strut part that must
+not roll. The `wheel_parts` editor scene test covers both.
+
+- Preserve transforms and `xformOpOrder`, mass and inertia, collision shapes,
+  enablement and the physical wheels' `physics:filteredPairs` to the chassis.
+- For `Suspension_FL/Wheel_FL` and its peers, keep the X axis, 0.4 m radius,
+  0.3 m width, FL/FR/RL/RR indices 0–3, `wheel.usda` and `suspensions/standard.usda`
+  references, shaft torque connections and `drive_left`, `drive_right`, `brake`.
+- Preserve the solar mount and probe, `Comms` gimbal and `LinkAperture`,
+  `WifiRadio`, `FrontCamera` and `Controls`. Check placement and wiring even
+  when the new mesh looks correct.
+
 ## Component contract before geometry
 
 For a component with multiple physical parts or domain connections, read
@@ -510,11 +541,6 @@ def Xform "Balloon" (prepend apiSchemas = ["LunCoProgramAPI"]) {
   on its `LunCoProgramAPI` prim. Connections must target that declared endpoint;
   check the generated network's public interface and the composed connection
   source before relying on it in a material, light, or another program.
-- For an authored USD change, open the exact source with `OpenFile`, inspect its
-  document and edit target, apply schema-aware commands or typed `ApplyUsdOp(s)`,
-  then `SaveDocument` and read the result back. Save an untitled document into
-  its Twin before composing Twin-relative dependencies; a runtime owner alone
-  does not establish a source-file composition origin.
 - Apply `LunCoProgramAPI` directly when the program *is* intrinsic to the thing
   (a vessel's flight control); apply it to a child `Scope` for a separable guidance
   law or patrol tree, so deleting that prim deletes the behaviour. Both placements
@@ -687,22 +713,11 @@ wheels.
 
 ## Verify
 
-**Pre-flight first — it costs seconds and needs no app:**
-
-```bash
-"$LUNCOSIM_BIN" --validate assets/<your file>.usda
-```
-
-It parses the layer, **composes the whole reference closure** (so a dangling
-`@lunco://…@` fails loudly here instead of silently at load), and runs the strict
-wheel reader on any `PhysxVehicleWheelAPI` prim. See
-[`validate-assets`](../validate-assets/SKILL.md).
-
-Then author → load → look. Per [`test-via-api`](../test-via-api/SKILL.md): drive the
-**already-running** workbench, never `pkill`, and always use the tagged command
-envelope `{"type":"ExecuteCommand","command":"…","params":{…}}`. Arguments
-outside `"params"` are rejected at the API boundary rather than silently
-dropped.
+Preflight the defining file and scene with `"$LUNCOSIM_BIN" --validate`.
+Follow the [document workflow and dependency checks](../validate-assets/SKILL.md#check-usd-dependencies)
+in your [own session](../test-via-api/SKILL.md). Save an untitled document
+inside its Twin before using Twin-relative dependencies. Reopen the consuming
+scene and verify the intended result against the protected facts above.
 
 Check the log before concluding anything about geometry. The reader warns on
 every skip path, and "no warning + no geometry" means the prim was never

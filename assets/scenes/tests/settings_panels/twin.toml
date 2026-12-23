@@ -1,0 +1,11 @@
+name = "Settings panels"
+version = "0.1.0"
+
+[usd]
+default_scene = "runner.usda"
+
+[settings]
+"garden.beds" = 3
+"garden.open" = false
+"garden.rate" = 0.5
+"garden.title" = "Rows"

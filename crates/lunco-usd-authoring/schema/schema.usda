@@ -90,6 +90,9 @@ class "LunCoPhysicsSceneAPI" (
     doc = "Avian solver and continuous-collision settings with no PhysxSceneAPI equivalent, applied to a PhysicsScene. Omitted values keep the engine defaults; an omitted speculative default follows the simulator setting. A body's authored physxRigidBody:enableCCD and physxRigidBody:enableSpeculativeCCD win, and an authored false turns that mechanism off. Swept CCD uses the standard physxScene:enableCCD gate instead of a LunCo attribute."
 )
 {
+    uint lunco:physics:substeps (
+        doc = "Solver substeps in one fixed simulation step, from 1 to 64. More substeps resolve stiff joints and long chains better and cost proportionally more. Every PhysicsScene that authors it must agree. The engine default is 8. PhysX has no scene substep count: its solver iterations are authored per body."
+    )
     bool lunco:physics:speculativeByDefault (
         doc = "Whether bodies that do not author physxRigidBody:enableSpeculativeCCD get speculative contacts. Omitted, the simulator setting decides; it ships enabled."
     )
@@ -515,7 +518,7 @@ class "LunCoEnvironmentProbeAPI" (
         doc = "Apparent angular radius of the Sun's disc, rad: asin(R/d) from the ephemeris Sun's catalog radius and live distance, or the authored angle of the scene's DistantLight."
     )
     double outputs:sun_visibility (
-        doc = "Visible fraction of the Sun's disc through admitted terrain and selected optical proxies, averaged over the authored probe sampling points, 0..1. The occluding edge is located across the disc in the Sun's vertical plane and treated as horizontal. Independent of panel incidence and direct-normal irradiance."
+        doc = "Visible fraction of the Sun's disc past the scene's celestial bodies, through admitted terrain and selected optical proxies, averaged over the authored probe sampling points, 0..1. The occluding edge is located across the disc in the Sun's vertical plane and treated as horizontal. Independent of panel incidence and direct-normal irradiance."
     )
     double outputs:sun_irradiance_w_m2 (
         doc = "Physical direct-normal solar irradiance, W/m2, before terrain or equipment occlusion and panel incidence. Missing source data publishes no sample."
@@ -546,7 +549,7 @@ class LunCoSightLine "LunCoSightLine" (
         doc = "Apparent angular radius of the target disc, rad: asin(R/d) from the target's physical radius R (catalog radius, else the bounding sphere of its admitted collision shapes, else 0) and live distance d; a DistantLight carries its authored angle."
     )
     double outputs:visibility (
-        doc = "Visible fraction of the target disc through admitted terrain and the probe's selected optical proxies, averaged over the probe's sampling points, 0..1. The occluding edge is located across the disc in the target's vertical plane and treated as horizontal. Independent of panel incidence and irradiance."
+        doc = "Visible fraction of the target disc past the scene's celestial bodies, through admitted terrain and the probe's selected optical proxies, averaged over the probe's sampling points, 0..1. The occluding edge is located across the disc in the target's vertical plane and treated as horizontal. Independent of panel incidence and irradiance."
     )
 }
 
@@ -742,7 +745,7 @@ class "LunCoSuspensionVisualAPI" (
 )
 {
     uniform token lunco:suspensionVisual:role (
-        doc = "Which moving part this prim is. `\"piston\"` ⇒ the prim is stamped\n        with a `SuspensionPiston` Bevy component (translates along the travel axis);\n        `\"spring\"` ⇒ a `SuspensionSpring` component (scales along the travel axis);\n        `casing` is carrier-mounted static geometry and receives no animation.\n        A `kind` token is NOT used for this — `kind` is USD's regulated model\n        taxonomy (component/assembly/subcomponent), and \"piston\"/\"spring\" are not\n        valid kinds. Read at load by `process_usd_sim_prim_read` (lunco-usd-sim).\n        No fallback and no `\"\"`: applying the API IS the claim to be a moving part,\n        so there is no such thing as a roleless one."
+        doc = "Which moving part this prim is. `\"piston\"` ⇒ the prim\n        travels with the hub along the suspension axis;\n        `\"spring\"` ⇒ the prim\n        spans the hub and the strut top, scaled along the suspension axis;\n        `casing` is carrier-mounted static geometry and receives no animation.\n        A `kind` token is NOT used for this — `kind` is USD's regulated model\n        taxonomy (component/assembly/subcomponent), and \"piston\"/\"spring\" are not\n        valid kinds. Read by `wheel_parts` (lunco-usd-sim).\n        No fallback and no `\"\"`: applying the API IS the claim to be a moving part,\n        so there is no such thing as a roleless one."
         allowedTokens = ["casing", "piston", "spring"]
     )
 }
@@ -979,6 +982,105 @@ class "LunCoOrbitAPI" (
     )
     double lunco:orbit:epochJd = 2451545.0 (
         doc = "Epoch of the elements, Julian date. The default is J2000."
+    )
+}
+
+class "LunCoOrbitStateAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "A body whose orbital motion a connected model owns, around the body named by `lunco:orbit:body`. Connect the model's time to `celestial_time_s` or integrate it at `celestial_rate`, and connect its state back to the inputs. Vectors are body-centred in the inertial equatorial frame of `LunCoOrbitAPI` elements: +Z along the pole, +X where `raanDeg` is counted from. Between states the body continues on the closed orbit through the last one, so the motion is right at any celestial rate. Elements authored with `LunCoOrbitAPI` place the body until the first state arrives. The prim must not be a physics rigid body."
+)
+{
+    double outputs:celestial_time_s (
+        doc = "Celestial time at the end of the interval the model is stepped over, seconds since J2000 (TDB)."
+    )
+    double outputs:celestial_rate (
+        doc = "Celestial seconds that pass per simulation second, 1."
+    )
+    double inputs:orbit_time_s = 0.0 (
+        doc = "Celestial time the state belongs to, seconds since J2000 (TDB)."
+    )
+    double inputs:orbit_position_x = 0.0 (
+        doc = "Body-centred inertial equatorial position, X, m."
+    )
+    double inputs:orbit_position_y = 0.0 (
+        doc = "Body-centred inertial equatorial position, Y, m."
+    )
+    double inputs:orbit_position_z = 0.0 (
+        doc = "Body-centred inertial equatorial position, Z (pole), m."
+    )
+    double inputs:orbit_velocity_x = 0.0 (
+        doc = "Body-centred inertial equatorial velocity, X, m/s."
+    )
+    double inputs:orbit_velocity_y = 0.0 (
+        doc = "Body-centred inertial equatorial velocity, Y, m/s."
+    )
+    double inputs:orbit_velocity_z = 0.0 (
+        doc = "Body-centred inertial equatorial velocity, Z (pole), m/s."
+    )
+}
+
+class "LunCoDatasetAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "Reference data as a co-simulation participant. Each authored `double outputs:<name>` is published every tick and can be connected, read and recorded like the output of a model. In `replay` each output takes the channel of the same name from the time series in `lunco:dataset:artifact`, read at the simulation's UTC; from a GeoTIFF the single output takes the first band's value at the place named by either `inputs:latitude` and `inputs:longitude` (degrees of the raster's datum) or `inputs:position_x`, `inputs:position_y` and `inputs:position_z` (the scene's site frame, m); without an artifact the outputs are constants and publish their authored values. In `live` each output takes the input of the same name, which a data source writes with `SetPorts` together with `inputs:sample_time`. An authored value of an output that is not a constant is published until the first sample; without one the output has no value until then. The prim must not also be a program, a probe or a physics rigid body."
+)
+{
+    uniform token lunco:dataset:mode = "replay" (
+        allowedTokens = ["replay", "live"]
+        doc = "Where the values come from: a prepared file, or writes to the inputs."
+    )
+    asset lunco:dataset:artifact (
+        doc = "The file that `replay` reads: a time series prepared by a `timeseries` entry of Assets.toml, or a georeferenced `.tif`. A declared artifact is a requirement of the scene, which waits until it is installed."
+    )
+    uniform token lunco:dataset:filter = "bilinear" (
+        allowedTokens = ["bilinear", "nearest"]
+        doc = "How a raster is read between its pixel centres. Use `nearest` for class maps."
+    )
+    double lunco:dataset:maxAge = 0.0 (
+        doc = "Greatest age of a sample that is still valid, s. Required in `live`. In `replay`, 0 leaves validity to the coverage and gap policy of the series."
+    )
+    string[] lunco:dataset:units (
+        doc = "Units of outputs that no time series describes, a raster's included, as `name=symbol`, e.g. `depth=m`."
+    )
+    double outputs:valid (
+        doc = "1 while every output has a value for the current instant, otherwise 0. Outputs keep their last sample while it is 0."
+    )
+    double outputs:age_s (
+        doc = "Time since the oldest sample in use, s. 0 when all outputs are constants."
+    )
+    double outputs:sample_time (
+        doc = "Time of the oldest sample in use, UTC as POSIX seconds."
+    )
+}
+
+class "LunCoOrbitPathAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "Draws the orbit the prim is on as a line: one revolution through the prim, along the orbit as it is at the current epoch. It follows an authored `LunCoOrbitAPI` orbit and a `LunCoOrbitStateAPI` orbit owned by a model alike. The central body hides the part behind it. The line is a view aid and changes no physics."
+)
+{
+    color3f lunco:orbitPath:color = (0.2, 0.7, 1.0) (
+        doc = "Linear colour of the line. It is brightest just behind the prim and fades towards the path still ahead."
+    )
+}
+
+class "LunCoFrameAxesAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "Draws the prim's local axes from its origin, X red, Y green and Z blue, each with its letter. The axes turn with the prim and show through the geometry. They are a view aid and change no physics."
+)
+{
+    double lunco:frameAxes:lengthM = 1.0 (
+        doc = "Length of each axis, metres; greater than zero."
     )
 }
 

@@ -465,6 +465,7 @@ impl Plugin for SceneEditUiPlugin {
         );
         app.add_observer(spawn_palette::on_spawn_state_requested);
         app.add_observer(terrain_tools::on_terrain_ui_action);
+        lunco_api::add_plugin_once(app, lunco_scene_commands::commands::SceneSelectionPlugin);
         app.add_observer(crate::selection::on_select_entity_target);
         app.add_systems(Update, crate::selection::handle_deselect_keys);
         app.add_systems(PostUpdate, crate::selection::project_selection_highlight);
@@ -523,9 +524,7 @@ impl Plugin for SceneEditUiPlugin {
             .register_panel(terrain_tools::ToolsPanel)
             .register_panel(cinematic::CinematicPanel)
             .register_panel(connection_canvas::UsdCanvasPanel)
-            .register_panel(command_deck::CommandDeck)
             .register_panel(authoring_review::AuthoringReviewPanel)
-            .register_panel(joint_state::JointStatePanel)
             .register_panel(ViewportPanel)
             // Task descriptions come from Rhai; domains supply control references.
             .register_perspective_help(
@@ -787,16 +786,23 @@ impl Plugin for SceneEditUiPlugin {
             connection_canvas::editor_canvas_changed,
         );
 
-        // Command Deck view-model: selection + possession for its visible
-        // panel. A hidden panel has no reader, so do not allocate its label or
-        // query control state in the frame loop.
-        app.init_scene_resource::<command_deck::CommandDeckView>();
+        // The HTML panels of this crate read live values, so their producers
+        // run at the exposure cadence, and only while the panel has a reader.
+        lunco_ui::RuntimeUiCapabilities::provide(app, "scene-editor");
+        app.init_scene_resource::<lunco_exposure_core::EngineExposures>();
+        let exposure_period =
+            std::time::Duration::from_secs_f32(1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ);
         app.add_systems(
             Update,
-            command_deck::populate_command_deck_view
+            (
+                command_deck::publish_command_deck.run_if(command_deck::command_deck_visible),
+                joint_state::publish_joint_state.run_if(joint_state::joint_state_visible),
+            )
                 .in_set(ViewModelSet)
                 .after(lunco_workbench_core::WorkbenchSnapshotPublishSet)
-                .run_if(command_deck::command_deck_visible),
+                .run_if(bevy::time::common_conditions::on_real_timer(
+                    exposure_period,
+                )),
         );
 
         // One generic human-facing evidence surface. It reads the existing
@@ -808,18 +814,6 @@ impl Plugin for SceneEditUiPlugin {
         app.add_view_model(
             authoring_review::populate_authoring_review_view,
             authoring_review::authoring_review_view_due,
-        );
-
-        // Joint State view-model: live physics readouts are rebuilt only while
-        // their panel is visible. Hidden dock tabs have no consumer and must
-        // not scan the scene's joints and wheels every app frame.
-        app.init_scene_resource::<joint_state::JointStateView>();
-        app.add_systems(
-            Update,
-            joint_state::populate_joint_state_view
-                .in_set(ViewModelSet)
-                .after(lunco_workbench_core::WorkbenchSnapshotPublishSet)
-                .run_if(joint_state::joint_state_visible),
         );
 
         // Debug-viz settings menu rows (joint + wheel-force gizmos).

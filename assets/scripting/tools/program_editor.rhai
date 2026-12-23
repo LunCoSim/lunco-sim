@@ -196,7 +196,7 @@ fn select(path) {
     // selecting a program must not advance the document generation or make
     // canonical doc_id reads wait for a structural projection.
     let result = cmd("SelectEntities", #{ entity_ids: [entity_id] });
-    if result == () || result.ok == false {
+    if cmd_refused(result) {
         return failure(if result == () { "SelectEntities command is unavailable in this host" } else { result.error });
     }
     emit_selected(path);

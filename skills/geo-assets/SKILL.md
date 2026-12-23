@@ -52,7 +52,7 @@ smallest typed operation at the owning USD layer first.
 The native texture decoder defaults to a bounded 1 GiB allocation budget.
 Users can edit Settings > Data & libraries > Texture preparation, or author
 `"assets.texture_decode_max_bytes" = 2147483648` in a Twin's `[settings]`
-for 2 GiB. Existing Twin values are editable in the native Twin settings panel.
+for 2 GiB. Existing Twin values are editable in the Twin settings panel.
 Precedence is explicit asset `max_decode_bytes`, owning Twin setting, then
 application setting. Changes affect the next job; Rebuild reruns cached output.
 For a large ordinary texture source that fails decoding with `Memory limit
@@ -336,6 +336,7 @@ output crop, frame and vertical datum.
 | `albedo` | grayscale PDS3 `.IMG` or georeferenced TIFF orthophoto | stable linear material-albedo PNG at `output` (a FILE) |
 | `normalmap` | DTM | DEM-local ENU normal PNG (`RGB = n*0.5+0.5`, decoded by the shared terrain-surface shader kernel) |
 | `texture` | any image | resized PNG (non-geo default) |
+| `timeseries` | CSV or JSON table | JSON series at `output` (a FILE): UTC times, units, interpolation, gaps, source, licence; or daily totals with coverage. See [Time series](../../docs/architecture/asset-processing.md#time-series) |
 | `gltf` | .glb | Draco-normalized .glb; WebP extension conversion pending |
 
 The built-in processors are registered through
@@ -486,6 +487,9 @@ the value under each point (`()` off the raster or over no-data; `filter` is
 newer load of a name replaces the older one; `UnloadRasterLayer` releases it,
 and the scene releases every layer when it closes. Points are in the raster's
 own datum. `assets/scenarios/tests/raster_layers.rhai` is the gate.
+To feed one value into a model or display as a port, name the raster on a
+`LunCoDatasetAPI` prim instead; see
+[reference data](../../docs/architecture/22-domain-cosim.md#reference-data-as-a-participant).
 
 The terrain prim anchors with `lunco:anchor:body = 399` and the crop centre's
 latitude/longitude. Earth crops are written on the 6371 km Earth sphere; see

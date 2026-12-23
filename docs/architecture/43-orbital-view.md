@@ -18,7 +18,8 @@ motion; Rhai owns any scene-specific asset selection.
 `BodyDescriptor` contains:
 
 - human name and canonical NAIF/ephemeris id;
-- mean radius and gravitational parameter;
+- mean radius, greatest depth of the surface below it, and gravitational
+  parameter;
 - optional sphere-of-influence and parent id;
 - the IAU/WGCCRE rotation model.
 
@@ -33,6 +34,59 @@ meridian, spin rate, and body-fixed quaternion are derived from those elements
 at the requested epoch. Missing catalog/ephemeris data returns `None`; it is
 never replaced with the Sun's centre or identity rotation.
 
+## Orbits owned by a model
+
+A prim with `LunCoOrbitStateAPI` takes its orbital motion from a co-simulation
+participant, normally a Modelica model. `lunco:orbit:body` names the central
+body. The prim publishes the celestial clock and receives a state:
+
+| Port | Meaning |
+| :--- | :--- |
+| `outputs:celestial_time_s` | Celestial time at the end of the interval the model is stepped over, seconds since J2000 (TDB) |
+| `outputs:celestial_rate` | Celestial seconds per simulation second |
+| `inputs:orbit_time_s` | Celestial time the state belongs to |
+| `inputs:orbit_position_x/y/z` | Body-centred position, m |
+| `inputs:orbit_velocity_x/y/z` | Body-centred velocity, m/s |
+
+Vectors use the frame `lunco:orbit:*` elements are measured in, with +Z along the
+pole and axes that do not turn with the body. No engine axis convention reaches
+the model.
+
+`orbit_state::apply_orbit_states` converts each state to the osculating
+`KeplerOrbit`, so placement, physical poses, solar poses, links and cameras have
+one orbit representation. Every state names its own time, and the orbit is
+continued from it to the epoch a reader asks for. A model stepped on the fixed
+simulation tick therefore stays right at any celestial rate and at any
+communication period, and the body keeps moving when the celestial clock is
+changed while physics is paused.
+
+`LunCo.Orbits.SecularOrbit` is a function of `celestial_time_s`: use it for fast
+clocks and after seeks. `LunCo.Orbits.OrbitDynamics` integrates the equations of
+motion at `celestial_rate`, with an applied acceleration for thrust and drag; a
+seek of the celestial clock does not move it, and its solver must resolve the
+orbit within one tick.
+
+Speed and step are the ordinary controls of any participant, and none of them
+changes the orbit:
+
+| Control | Effect |
+| :--- | :--- |
+| `SetTimeTransport` `rate` | Everything, 0.1 to 64 times real time |
+| `SetCelestialClock` `scale` | Sky and orbits only, up to 100 000 times |
+| `SetSimulationRate` `hz` | Step of physics and of every model |
+| `lunco:program:communicationPeriod` | Longer exchange step of one model, a whole number of ticks |
+| `RunExperiment` `dt`, `solver`, `tolerance` | Batch run without a scene, as fast as possible |
+
+`LunCo.Orbits.Examples.LowEarthOrbit` supplies its own clock, so it runs as a
+batch experiment.
+
+A state that is not finite, has no orbital plane, or is on an escape trajectory
+raises the fault `orbit-state-invalid`. Ports that no model feeds are reported as
+`orbit-state-missing`, and a state more than one orbit away from the clock as
+`orbit-state-stale`. The prim must not be a rigid body, because one owner places
+it. Handing a body over between orbital motion and Avian near the ground is not
+implemented.
+
 ## Physical placement
 
 User-facing components describe physical intent:
@@ -45,6 +99,7 @@ User-facing components describe physical intent:
   carries J2; the Moon does not, because low lunar orbits are dominated by
   mascons and Earth's pull rather than lunar J2. Short-period terms are not
   modeled, and TLE/SGP4 import is not part of this propagator;
+- `OrbitState` gives the same motion to a connected model; see below;
 - `LibrationAnchor` describes an Earth–Moon/Sun–body libration point;
 Natural bodies are evaluated from the shared `EphemerisResource`; moving scene
 objects use ordinary USD time-sampled transforms. A model's catalog and geometry
@@ -103,6 +158,56 @@ camera or inertially moving scene object uses the body's inertial sibling.
 Camera and placement systems resolve the semantic frame and use the common f64
 conversion/migration path. Orbital camera views remain avatar presentation
 state; moving scene objects use the USD animation path above.
+
+## Orbit line and frame axes
+
+Two applied schemas draw engineering annotations for any prim, in any scene:
+
+| Schema | Draws | Option |
+|---|---|---|
+| `LunCoOrbitPathAPI` | the orbit the prim is on, one revolution through the prim | `lunco:orbitPath:color` |
+| `LunCoFrameAxesAPI` | the prim's local X (red), Y (green) and Z (blue) axes | `lunco:frameAxes:lengthM` |
+
+The line follows an authored orbit and one owned by a model alike, because both
+are a `KeplerOrbit`. It is the closed orbit at the current epoch. The half ahead
+of the prim is lighter and brightest next to it: the path it will fly. The half
+behind has the authored colour and is fainter. The prediction is the osculating
+orbit, so it leaves out later perturbations. Points are computed in f64 relative to the prim, so the line
+passes through it at any distance from the world origin, and the planet hides
+the far side. USD projection stores `OrbitPathLook` and `FrameAxesLook` in
+`lunco-render`; only `lunco-render-bevy` draws.
+
+## Following a spacecraft
+
+`FollowTarget` puts the avatar's follow rig on a spacecraft. The rig's external
+frame is then the local orbital one: up is away from the planet and yaw 0 looks
+along the motion, so the planet stays below all the way round. `SetCameraFollow`
+sets distance, yaw and pitch; mode `body` turns with the spacecraft instead.
+A follow that cannot start fails the command with its reason: before the scene's
+avatar exists, while another presentation mode owns the camera pose, or when the
+target cannot be placed. A script that asks while the scene opens reads the
+reason from the command result and asks again; nothing waits silently.
+
+The orbit camera (`FocusTarget`) keeps its arm as a state of the rig. Its target
+moves kilometres between frames, so an arm measured from the last camera pose
+would contain the target's motion.
+
+## A planet's shadow on a spacecraft
+
+The scene has one Sun, and its shadow cascades reach metres to kilometres, so a
+planet never falls into them. `lunco-render-bevy` (`planet_shadow.rs`) places a
+sheet between the camera and the Sun instead, with its edge on the edge of the
+planet's shadow. Only the shadow pass sees it. Whatever is near the camera is
+then dark inside the shadow and lit outside it, while the planet's day side keeps
+its light. The edge is sharp: there is no penumbra in the picture. The probe's
+`sun_visibility` has the penumbra and is the value for models.
+
+The sheet stands only between a point near the camera and the Sun; from the
+Sun's own centre everything lies behind it, so the Sun's disc and glare are never
+inside the sheet's shadow. The planets' globes do not cast into the Sun's shadow
+map at all (`no_shadows`): a body hides the Sun through its `CelestialOccluder`,
+and a globe on the line to the Sun, or one still at its grid's centre while its
+ephemeris arrives, would otherwise cover the whole shadow map.
 
 ## Orbital camera poses
 

@@ -1,0 +1,18 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "blank",
+      "title": "Blank",
+      "namespace": "blank",
+      "template": "ui/blank.html",
+      "stylesheet": "ui/blank.css",
+      "bindings": {},
+      "placement": {
+        "mode": "panel",
+        "slot": "bottom",
+        "group": "analysis"
+      }
+    }
+  ]
+}

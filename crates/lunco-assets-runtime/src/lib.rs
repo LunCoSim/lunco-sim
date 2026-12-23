@@ -15,11 +15,11 @@ pub mod discovery;
 pub mod font;
 pub mod library;
 pub mod models;
+mod raster_asset;
 pub mod script_source;
 pub mod scripting;
 pub mod text_asset;
-#[cfg(feature = "ui")]
-pub mod ui_loader;
+pub mod time_series_asset;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use asset_read::read_asset_text;
@@ -34,7 +34,9 @@ pub use dataset_artifact::{
 pub use lunco_assets_core::closure::{
     FileClosureError, FileClosureLimits, transitive_file_closure, transitive_file_closure_with,
 };
+pub use raster_asset::{RasterAsset, RasterAssetPlugin};
 pub use text_asset::{
     JsonAssetRecord, JsonAssetScopeChanged, JsonAssetScopeLoading, TextAsset, TextAssetCatalog,
     TextAssetEntry, TextAssetLoader, TextAssetPlugin,
 };
+pub use time_series_asset::{TimeSeriesAsset, TimeSeriesAssetPlugin};

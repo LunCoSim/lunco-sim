@@ -10,7 +10,8 @@ use std::{collections::BTreeMap, sync::Arc};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 use lunco_core::{AppSceneExt, SceneResource};
-use lunco_workbench_runtime_ui as runtime_ui;
+use lunco_scripting_ui::{report_runtime_ui_failure, run_action_policy};
+use lunco_ui as runtime_ui;
 
 use lunco_usd_bevy_camera::camera_switch::{CameraSelectionStatus, ObserveAvatar};
 use lunco_workbench_core::presentation::{ViewportPlaceholder, ViewportPlaceholderAction};
@@ -409,6 +410,7 @@ pub fn add_runtime_ui_layer(app: &mut App) {
         app.add_plugins(lunco_capture::camera_feed::CameraFeedPlugin);
     }
     camera_feed_images::install(app);
+    runtime_ui::RuntimeUiCapabilities::provide(app, "simulator");
     app.add_plugins(runtime_ui::RuntimeUiPlugin)
         .add_systems(Update, sync_runtime_ui_capture_state)
         .add_systems(
@@ -589,7 +591,7 @@ impl Plugin for LunCoSimUiPlugin {
                 app.add_observer(on_runtime_ui_action)
                     .add_observer(on_guided_hud_action)
                     .add_observer(on_guided_stop_requested)
-                    .add_observer(on_runtime_error_warning)
+                    .add_observer(record_runtime_error)
                     .add_observer(on_dismiss_terrain_overlay)
                     .add_observer(scripted_menus::on_script_ui_request)
                     .add_observer(scripted_menus::invoke_scripted_menu)
@@ -865,65 +867,13 @@ fn on_runtime_ui_action(
             if action.trim().is_empty() {
                 return;
             }
-            let action = action.to_owned();
             if let Some(key) = manifest_state
-                .dropdown_key_for_action(&action, trigger.event().scope.surface_owner())
+                .dropdown_key_for_action(action, trigger.event().scope.surface_owner())
             {
                 dropdowns.toggle(&key, trigger.event().source);
                 return;
             }
-            let parameters = match runtime_ui_action_parameters_to_telemetry(
-                &trigger.event().parameters,
-                "runtime.ui.action.parameters",
-            ) {
-                Ok(parameters) => parameters,
-                Err(error) => {
-                    report_runtime_ui_failure(&mut commands, &error);
-                    return;
-                }
-            };
-            let action_args = lunco_telemetry_core::TelemetryValue::Map(BTreeMap::from([
-                (
-                    "action".to_owned(),
-                    lunco_telemetry_core::TelemetryValue::String(action.clone()),
-                ),
-                ("parameters".to_owned(), parameters),
-            ]));
-            let binding = match trigger.event().scope.lifetime {
-                lunco_core::InteractionLifetime::Owner => {
-                    lunco_scripting_bridge_core::ToolHookBinding::for_owner(
-                        &tools,
-                        "runtime_ui".to_owned(),
-                        "on_action".to_owned(),
-                        trigger.event().scope.owner_twin_id,
-                        lunco_scripting_bridge_core::ToolHookBindingRetention::Invocation,
-                    )
-                }
-                lunco_core::InteractionLifetime::Scene(_) => {
-                    lunco_scripting_bridge_core::ToolHookBinding::for_scene(
-                        &tools,
-                        "runtime_ui".to_owned(),
-                        "on_action".to_owned(),
-                        trigger.event().scope.owner_twin_id,
-                        lunco_scripting_bridge_core::ToolHookBindingRetention::Invocation,
-                        scene.as_deref(),
-                    )
-                }
-            };
-            let binding = match binding {
-                Ok(binding) => binding,
-                Err(error) => {
-                    report_runtime_ui_failure(&mut commands, &error);
-                    return;
-                }
-            };
-            commands.trigger(lunco_scripting_rhai_runtime::commands::RunRhaiToolHook {
-                binding: Some(binding),
-                tool: "runtime_ui".to_owned(),
-                hook: "on_action".to_owned(),
-                args: action_args,
-                owner_twin_id: trigger.event().scope.owner_twin_id,
-            });
+            run_action_policy(&mut commands, trigger.event(), &tools, scene.as_deref());
         }
     }
 }
@@ -993,18 +943,26 @@ fn on_guided_stop_requested(
     overlay.clear();
 }
 
-/// Present recoverable runtime faults through the shared notification surface.
-/// Domain menus keep their controls and selection state; the warning is owned
-/// by the application-wide notification layer.
-fn on_runtime_error_warning(trigger: On<lunco_core::RuntimeError>, mut commands: Commands) {
-    if trigger.event().name == "scene-load-failed" {
+/// Keep recoverable runtime faults in Recent events. They arrive from
+/// background work such as scene projection and file listing, so they raise no
+/// popup over the scene.
+fn record_runtime_error(trigger: On<lunco_core::RuntimeError>, mut commands: Commands) {
+    let error = trigger.event().clone();
+    commands.queue(move |world: &mut World| record_runtime_error_event(world, error));
+}
+
+/// Record one runtime error, raised in this World or in the simulation.
+pub(crate) fn record_runtime_error_event(world: &mut World, error: lunco_core::RuntimeError) {
+    if error.name == "scene-load-failed" {
         return;
     }
-    commands.trigger(lunco_notifications_core::ShowNotification {
-        text: trigger.event().message.clone(),
-        kind: "warn".to_owned(),
-        secs: 0.0,
-    });
+    if let Some(mut status) = world.get_resource_mut::<lunco_status_core::status_bus::StatusBus>() {
+        status.push(
+            "runtime",
+            lunco_status_core::status_bus::StatusLevel::Warn,
+            error.message,
+        );
+    }
 }
 
 const USD_SCENE_STATUS_ACTION: &str = "USD scene";
@@ -1062,75 +1020,6 @@ fn on_scene_status_action(
     commands.trigger(lunco_usd_bevy_runtime_core::scene::LoadScene { path, root_prim });
 }
 
-fn runtime_ui_action_parameters_to_telemetry(
-    value: &lunco_hooks::HookValue,
-    path: &str,
-) -> Result<lunco_telemetry_core::TelemetryValue, String> {
-    use lunco_hooks::HookValue;
-    use lunco_telemetry_core::TelemetryValue;
-
-    let HookValue::Map(fields) = value else {
-        return Err(format!("{path} must be a map, got {}", value.type_name()));
-    };
-    let mut result = BTreeMap::new();
-    for (key, value) in fields {
-        if result
-            .insert(
-                key.clone(),
-                runtime_ui_action_value_to_telemetry(value, &format!("{path}.{key}"))?,
-            )
-            .is_some()
-        {
-            return Err(format!("{path} contains `{key}` more than once"));
-        }
-    }
-    Ok(TelemetryValue::Map(result))
-}
-
-fn runtime_ui_action_value_to_telemetry(
-    value: &lunco_hooks::HookValue,
-    path: &str,
-) -> Result<lunco_telemetry_core::TelemetryValue, String> {
-    use lunco_hooks::HookValue;
-    use lunco_telemetry_core::TelemetryValue;
-
-    Ok(match value {
-        HookValue::Unit => return Err(format!("{path} cannot contain unit values")),
-        HookValue::Int(value) => TelemetryValue::I64(*value),
-        HookValue::UInt(value) => TelemetryValue::U64(*value),
-        HookValue::Float(value) => TelemetryValue::F64(*value),
-        HookValue::Bool(value) => TelemetryValue::Bool(*value),
-        HookValue::Str(value) => TelemetryValue::String(value.clone()),
-        HookValue::Array(values) => TelemetryValue::Array(
-            values
-                .iter()
-                .enumerate()
-                .map(|(index, value)| {
-                    runtime_ui_action_value_to_telemetry(value, &format!("{path}[{index}]"))
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        ),
-        HookValue::Map(fields) => {
-            let mut result = BTreeMap::new();
-            for (key, value) in fields {
-                if result
-                    .insert(
-                        key.clone(),
-                        runtime_ui_action_value_to_telemetry(value, &format!("{path}.{key}"))?,
-                    )
-                    .is_some()
-                {
-                    return Err(format!("{path} contains `{key}` more than once"));
-                }
-            }
-            TelemetryValue::Map(result)
-        }
-        HookValue::Bytes(_) => {
-            return Err(format!("{path} cannot contain byte buffers"));
-        }
-    })
-}
-
 fn runtime_focus_body(
     ephemeris_id: i32,
     q_bodies: &Query<(Entity, &lunco_celestial::CelestialBody)>,
@@ -1148,11 +1037,6 @@ fn runtime_focus_body(
     } else {
         false
     }
-}
-
-fn report_runtime_ui_failure(commands: &mut Commands, message: &str) {
-    warn!("[runtime-ui] {message}");
-    lunco_core::trigger_runtime_error(commands, "runtime-ui-action-failed", message);
 }
 
 fn reset_runtime_ui_dropdowns_on_twin_closed(

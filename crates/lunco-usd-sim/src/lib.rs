@@ -69,11 +69,9 @@ use lunco_usd_bevy_stage::{
 // See docs/architecture/render-decoupling.md.
 use lunco_core::{AppSceneExt, SceneResource};
 use lunco_materials::ShaderLook;
+use lunco_mobility::wheel_axle::WheelPartRig;
 use lunco_mobility::wheel_kinematics::{body_point_velocity, wheel_hub_pose, wheel_roll_rate};
-use lunco_mobility::{
-    DifferentialCoupling, JointedWheelTire, Suspension, SuspensionPiston, SuspensionSpring,
-    WheelRaycast,
-};
+use lunco_mobility::{DifferentialCoupling, JointedWheelTire, Suspension, WheelRaycast};
 use lunco_physics::joint::JointTorqueActuator;
 use lunco_physics::raycast::RaycastObservation;
 use lunco_port_core::ports::PortDirection;
@@ -95,6 +93,7 @@ use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 
 mod billboard_runtime;
 mod mount_runtime;
+pub mod wheel_parts;
 mod wheel_runtime;
 
 /// Plugin for mapping simulation-specific USD schemas (like NVIDIA PhysX Vehicles)
@@ -1147,6 +1146,12 @@ impl Plugin for UsdSimPlugin {
                 .run_if(any_pending_usd_sim)
                 .after(lunco_usd_bevy_scene::UsdVisualProjectionSet),)
                 .in_set(UsdSimSet::Projection),
+        )
+        .add_systems(
+            Update,
+            wheel_parts::mark_wheel_parts
+                .after(UsdSimSet::Projection)
+                .run_if(any_with_component::<WheelPartRig>),
         );
         // Dynamic admission must happen before the fixed loop. The body remains
         // kinematic until the initialization policy has accepted its composed
@@ -1193,13 +1198,16 @@ pub struct ScreenConstantMarkerPlugin;
 
 impl Plugin for ScreenConstantMarkerPlugin {
     fn build(&self, app: &mut App) {
-        // `PostUpdate` before transform propagation: the scale is a function
+        // After the camera's pose and before propagation: the scale is a function
         // of the camera's position THIS frame, and the markers sit on other
         // bodies' grids, which `place_celestial_bound_entities` may have just
         // re-parented.
         app.add_systems(
             PostUpdate,
-            marker::scale_screen_constant_markers.before(TransformSystems::Propagate),
+            marker::scale_screen_constant_markers
+                .in_set(TransformSystems::Propagate)
+                .after(lunco_render::SceneCameraPoseSet)
+                .before(big_space::prelude::BigSpaceSystems::RecenterLargeTransforms),
         );
     }
 }
@@ -1260,6 +1268,7 @@ fn process_usd_sim_prims(
             Option<&ShaderLook>,
             Has<UsdSceneGeometryPending>,
             Has<lunco_usd_bevy_scene::UsdVisualShaderBound>,
+            Option<&lunco_usd_bevy_scene::UsdVisualMeshTarget>,
         ),
         (
             With<lunco_usd_bevy_scene::UsdSceneProjected>,
@@ -1686,6 +1695,7 @@ fn process_usd_sim_prims(
             maybe_shader_mat,
             mesh_pending,
             shader_bound,
+            mounted_visual,
         ) = candidate.item;
         let Ok(sdf_path) = SdfPath::new(&prim_path.path) else {
             let message = format!(
@@ -1749,6 +1759,7 @@ fn process_usd_sim_prims(
             maybe_shader_mat,
             mesh_pending,
             shader_bound,
+            mounted_visual.map(|target| target.0),
             topology,
             &all_prims,
             &q_child_of,
@@ -2182,6 +2193,7 @@ fn process_usd_sim_prim_read(
     maybe_shader_mat: Option<&ShaderLook>,
     mesh_pending: bool,
     shader_bound: bool,
+    mounted_visual: Option<Entity>,
     topology: &StageJointTopology,
     all_prims: &Query<(Entity, &UsdPrimPath, Option<&Transform>)>,
     q_child_of: &Query<&ChildOf>,
@@ -2479,8 +2491,9 @@ fn process_usd_sim_prim_read(
     }
 
     // --- Suspension visual roles: a prim that applies `LunCoSuspensionVisualAPI`
-    // declares which moving part of a strut it is, and gets the Bevy component
-    // the mobility system animates. Gated on the APPLIED schema, not on the
+    // declares which part of a strut it is. `wheel_parts` gives a piston or a
+    // spring its motion under a raycast wheel, and physical-wheel projection
+    // moves every role to the carrier. Gated on the APPLIED schema, not on the
     // attr's presence — the API is the claim, the token is its parameter.
     //
     // The role is an authored attribute and NOT USD `kind` metadata: `kind` is
@@ -2492,19 +2505,7 @@ fn process_usd_sim_prim_read(
             .text(&sdf_path, "lunco:suspensionVisual:role")
             .as_deref()
         {
-            Some("piston") => {
-                commands.entity(entity).try_insert(SuspensionPiston {
-                    initial_y: existing_tf.translation.y,
-                });
-            }
-            Some("spring") => {
-                commands.entity(entity).try_insert(SuspensionSpring);
-            }
-            Some("casing") => {
-                // Static carrier-mounted housing. Physical-wheel projection
-                // reparents it to the carrier; raycast wheels leave it in the
-                // authored wheel hierarchy.
-            }
+            Some("casing" | "piston" | "spring") => {}
             // The API's whole purpose is the role; applying it without one (or
             // with a token outside `allowedTokens`) is an authoring mistake.
             other => warn!(
@@ -2738,7 +2739,34 @@ fn process_usd_sim_prim_read(
                 reader.rel_target(&h, "physics:body0")?,
             ))
         };
-        if let (Some((body_a, frame)), Some((body_b, frame_b))) =
+        // A hinge that is absent or inactive never becomes a joint, so the
+        // coupling would hold the scene's physics admission forever.
+        let missing = [&hinges.0, &hinges.1]
+            .into_iter()
+            .filter(|hinge| {
+                !hinge
+                    .as_deref()
+                    .and_then(|path| SdfPath::new(path).ok())
+                    .is_some_and(|path| {
+                        reader.has_prim(&path) && reader.is_active(&path) == Ok(true)
+                    })
+            })
+            .map(|hinge| hinge.as_deref().unwrap_or("<unauthored>"))
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            let message = format!(
+                "gear joint {} couples hinges that are not active prims: {}; coupling ignored",
+                prim_path.path,
+                missing.join(", ")
+            );
+            push_usd_sim_diagnostic(
+                diagnostics,
+                &prim_path.path,
+                "gear-joint-hinges",
+                message.clone(),
+            );
+            warn!("USD {message}");
+        } else if let (Some((body_a, frame)), Some((body_b, frame_b))) =
             (geared(&hinges.0), geared(&hinges.1))
         {
             if frame != frame_b {
@@ -2896,7 +2924,6 @@ fn process_usd_sim_prim_read(
                 return;
             }
         };
-        let render_root_path = render_path.as_ref().map(|path| path.as_str().to_owned());
         let render_root = if let Some(path) = render_path {
             let Some(visual) = usd_entity_for_path(
                 all_prims,
@@ -2989,7 +3016,7 @@ fn process_usd_sim_prim_read(
                 commands.entity(entity).try_insert(UsdSimProcessed);
                 return;
             }
-            let geometry = match authored_wheel_geometry(reader, &sdf_path) {
+            let geometry = match authored_wheel_collider(reader, &sdf_path) {
                 Ok(collider) => collider,
                 Err(error) => {
                     error!(
@@ -3345,6 +3372,7 @@ fn process_usd_sim_prim_read(
                 maybe_shader_mat,
                 mesh_pending,
                 shader_bound,
+                mounted_visual,
                 render_root,
                 visual_basis,
                 physical_suspension_visuals(
@@ -3392,11 +3420,6 @@ fn process_usd_sim_prim_read(
                 commands.entity(entity).try_insert(UsdSimProcessed);
                 return;
             };
-            if let Some(path) = &render_root_path {
-                commands
-                    .entity(entity)
-                    .try_insert(WheelRenderRoot(path.clone()));
-            }
             setup_raycast_wheel(
                 commands,
                 entity,
@@ -3408,6 +3431,7 @@ fn process_usd_sim_prim_read(
                 maybe_shader_mat,
                 mesh_pending,
                 shader_bound,
+                mounted_visual,
                 render_root,
                 visual_basis,
                 &params,
@@ -3672,10 +3696,10 @@ fn spawn_wheel_visual(
 
 /// Presentation projection of a physical wheel's generated visual.
 ///
-/// The simulation keeps the primitive geometry basis off the wheel body's pose
-/// and mounts the generated mesh on a child with that basis. A presentation
-/// World that poses the body from the simulation applies the same split to its
-/// own projected mesh, so the body pose and the mesh basis compose once.
+/// The simulation mounts a wheel's own mesh on a child, which rolls apart from
+/// the wheel and carries the geometry basis. The projection of either World
+/// mounts an axial primitive that way itself; a presentation World makes the
+/// same mount for every other wheel mesh and keeps the basis of the child.
 ///
 /// The mirrored row can arrive before the presentation World has projected the
 /// wheel prim. The component therefore records the owed mount, and
@@ -3691,9 +3715,9 @@ impl MirroredWheelVisual {
         Self(wheel.generated_visual.then_some(wheel.geometry_basis))
     }
 
-    /// Record the mount the simulation names. A removed mount returns the
-    /// mesh to the wheel entity at once; a present one is mounted by
-    /// [`mount_presented_wheel_visuals`].
+    /// Record the mount the simulation names, which
+    /// [`mount_presented_wheel_visuals`] performs. A mounted mesh stays on its
+    /// child when the row goes: the wheel's frame never holds the basis.
     pub fn apply(entity: &mut EntityWorldMut, visual: Option<Self>) {
         match visual {
             Some(visual) => {
@@ -3701,15 +3725,13 @@ impl MirroredWheelVisual {
             }
             None => {
                 entity.remove::<Self>();
-                unsplit_wheel_visual(entity);
             }
         }
     }
 }
 
 /// Mount each presented wheel's mesh on its geometry-basis child once its prim
-/// is projected, update the basis of a mounted child, or return the mesh to
-/// the wheel entity when the split no longer applies. A projected prim is
+/// is projected, or update the basis of a mounted child. A projected prim is
 /// projected again after a stale mesh build, so the mount is re-checked then.
 pub fn mount_presented_wheel_visuals(
     wheels: Query<
@@ -3736,7 +3758,8 @@ pub fn mount_presented_wheel_visuals(
 }
 
 fn mount_wheel_visual(entity: &mut EntityWorldMut) {
-    let Some(MirroredWheelVisual(basis)) = entity.get::<MirroredWheelVisual>().cloned() else {
+    let Some(MirroredWheelVisual(Some(basis))) = entity.get::<MirroredWheelVisual>().cloned()
+    else {
         return;
     };
     let mut target = entity
@@ -3751,16 +3774,16 @@ fn mount_wheel_visual(entity: &mut EntityWorldMut) {
         entity.remove::<lunco_usd_bevy_scene::UsdVisualMeshTarget>();
         target = None;
     }
-    match (basis, target) {
-        (Some(basis), Some(child)) => entity.world_scope(|world| {
+    match target {
+        Some(child) => entity.world_scope(|world| {
             if let Some(mut transform) = world.get_mut::<Transform>(child) {
                 transform.rotation = basis;
             }
         }),
-        (Some(basis), None) => {
+        None => {
             let Some(prim_path) = entity.get::<UsdPrimPath>().cloned() else {
                 error!(
-                    "[usd-sim] physical wheel {} has no USD identity; its visual stays unsplit",
+                    "[usd-sim] physical wheel {} has no USD identity; its visual stays unmounted",
                     entity.id()
                 );
                 return;
@@ -3794,168 +3817,78 @@ fn mount_wheel_visual(entity: &mut EntityWorldMut) {
                 );
                 return;
             }
-            // The simulation's setup took the geometry basis out of the
-            // projected rotation of the wheel it posed. Until its first
-            // simulated pose reaches this World, the wheel holds that
-            // projected rotation, so the mount makes the same change.
-            let posed = entity.contains::<lunco_usd_bevy_scene::UsdPoseExternal>()
-                || entity.contains::<lunco_physics::PhysicsWheelAxle>();
-            if !posed && let Some(mut transform) = entity.get_mut::<Transform>() {
-                transform.rotation *= basis.inverse();
-            }
         }
-        (None, Some(_)) => unsplit_wheel_visual(entity),
-        (None, None) => {}
     }
 }
 
-/// Return a split wheel's mesh and look from its basis child to the wheel.
-fn unsplit_wheel_visual(entity: &mut EntityWorldMut) {
-    let Some(child) = entity
-        .get::<lunco_usd_bevy_scene::UsdVisualMeshTarget>()
-        .map(|target| target.0)
-    else {
-        return;
-    };
-    let id = entity.id();
-    entity.world_scope(|world| {
-        let Ok(mut visual) = world.get_entity_mut(child) else {
-            return;
-        };
-        let mesh = visual.take::<Mesh3d>();
-        let look = visual.take::<PbrLook>();
-        let shader = visual.take::<ShaderLook>();
-        let shader_bound = visual.take::<lunco_usd_bevy_scene::UsdVisualShaderBound>();
-        visual.despawn();
-        let Ok(mut owner) = world.get_entity_mut(id) else {
-            return;
-        };
-        owner.remove::<lunco_usd_bevy_scene::UsdVisualMeshTarget>();
-        if let Some(mesh) = mesh {
-            owner.insert(mesh);
-        }
-        if let Some(look) = look {
-            owner.insert(look);
-        }
-        if let Some(shader) = shader {
-            owner.insert(shader);
-        }
-        if let Some(bound) = shader_bound {
-            owner.insert(bound);
-        }
-    });
-}
-
-/// Authored render root of a raycast wheel, by prim path.
-///
-/// A presentation World resolves the same child prim of its own projection.
-#[derive(Component, Clone, Debug, PartialEq)]
-pub struct WheelRenderRoot(pub String);
-
-/// Presentation projection of a raycast wheel's visual mount.
+/// Presentation projection of a raycast wheel.
 ///
 /// A raycast wheel has no body, so its roll, steering and suspension travel
 /// reach a presentation World as [`lunco_physics::PhysicsWheelAxle`] rows of
-/// the simulation snapshot. This mount names how that World poses its own
-/// projected visual from them.
+/// the simulation snapshot. That World poses the children of its own projected
+/// wheel from them, as the simulation does.
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct MirroredRaycastWheelVisual {
-    /// Authored wheel-local axle the visual rolls about.
-    pub axle_axis: DVec3,
-    /// Rest rotation of the visual under the wheel probe.
-    pub base_rotation: Quat,
-    /// Prim path of the authored render root; `None` for a generated mesh.
-    pub render_root: Option<String>,
+    rig: WheelPartRig,
+    mount_basis: Option<Quat>,
 }
 
 impl MirroredRaycastWheelVisual {
-    /// The simulation's mount of one raycast wheel's visual.
+    /// The simulation's projection of one raycast wheel.
     pub fn of(wheel: &WheelRaycast, entity: EntityRef) -> Self {
         Self {
-            axle_axis: wheel.axle_axis,
-            base_rotation: wheel.visual_base_rotation,
-            render_root: entity.get::<WheelRenderRoot>().map(|root| root.0.clone()),
+            rig: WheelPartRig {
+                axle_axis: wheel.axle_axis,
+                rest_length: entity
+                    .get::<Suspension>()
+                    .map_or(0.0, |suspension| suspension.rest_length),
+                wheel_radius: wheel.wheel_radius,
+            },
+            mount_basis: wheel.visual_mount_basis,
         }
     }
 
-    /// Mount the presentation visual as the simulation does: a generated mesh
-    /// moves to a child with the rest basis, an authored render root stays
-    /// the prim it is.
     pub fn apply(entity: &mut EntityWorldMut, visual: Option<Self>) {
         match visual {
             Some(visual) => {
-                let basis = visual.render_root.is_none().then_some(visual.base_rotation);
-                MirroredWheelVisual::apply(entity, Some(MirroredWheelVisual(basis)));
-                entity.insert(visual);
+                MirroredWheelVisual::apply(entity, Some(MirroredWheelVisual(visual.mount_basis)));
+                entity.insert((visual.rig, visual));
             }
             None => {
                 MirroredWheelVisual::apply(entity, None);
-                entity.remove::<Self>();
+                entity.remove::<(WheelPartRig, Self)>();
             }
         }
     }
 }
 
-/// Pose presented raycast wheels from the axle state of the latest snapshot:
-/// the probe carries the steering rotation and the visual the travel and roll.
-pub fn pose_presented_raycast_wheels(
+/// Steer presented raycast wheels from the axle state of the latest snapshot.
+/// [`lunco_mobility::wheel_axle::pose_wheel_parts`] poses their children.
+pub fn steer_presented_raycast_wheels(
     mut wheels: Query<
+        (&lunco_physics::PhysicsWheelAxle, &mut Transform),
         (
-            &lunco_physics::PhysicsWheelAxle,
-            &MirroredRaycastWheelVisual,
-            &mut Transform,
-            Option<&lunco_usd_bevy_scene::UsdVisualMeshTarget>,
-            Option<&Children>,
+            With<MirroredRaycastWheelVisual>,
+            Or<(
+                Changed<lunco_physics::PhysicsWheelAxle>,
+                Added<MirroredRaycastWheelVisual>,
+                Added<lunco_usd_bevy_scene::UsdSceneProjected>,
+            )>,
         ),
-        Or<(
-            Changed<lunco_physics::PhysicsWheelAxle>,
-            Changed<MirroredRaycastWheelVisual>,
-            Added<lunco_usd_bevy_scene::UsdSceneProjected>,
-        )>,
     >,
-    mut visuals: Query<(&mut Transform, Option<&UsdPrimPath>), Without<MirroredRaycastWheelVisual>>,
 ) {
-    for (axle, mount, mut probe, generated, children) in &mut wheels {
+    for (axle, mut probe) in &mut wheels {
         let heading = axle.heading.as_quat();
         if probe.rotation != heading {
             probe.rotation = heading;
-        }
-        let target = match &mount.render_root {
-            None => generated.map(|target| target.0),
-            Some(path) => children.and_then(|children| {
-                children.iter().find(|child| {
-                    visuals
-                        .get(*child)
-                        .is_ok_and(|(_, prim)| prim.is_some_and(|prim| prim.path == *path))
-                })
-            }),
-        };
-        let Some(target) = target else {
-            continue;
-        };
-        let Some((translation, rotation)) = lunco_mobility::wheel_axle::wheel_visual_pose(
-            axle,
-            mount.axle_axis,
-            mount.base_rotation,
-        ) else {
-            continue;
-        };
-        let Ok((mut transform, _)) = visuals.get_mut(target) else {
-            continue;
-        };
-        if transform.translation.y != translation.y {
-            transform.translation.y = translation.y;
-        }
-        if transform.rotation != rotation {
-            transform.rotation = rotation;
         }
     }
 }
 
 /// Sets up a raycast wheel with entity splitting for correct raycasting.
 ///
-/// The probe retains its mechanical frame; an authored render root or a
-/// generated primitive mesh child owns suspension displacement and axle roll.
+/// The probe retains its mechanical frame; its children own suspension
+/// displacement and axle roll as `WheelPart`s.
 fn setup_raycast_wheel(
     commands: &mut Commands,
     entity: Entity,
@@ -3967,6 +3900,7 @@ fn setup_raycast_wheel(
     maybe_shader_mat: Option<&ShaderLook>,
     mesh_pending: bool,
     shader_bound: bool,
+    mounted_visual: Option<Entity>,
     render_root: Option<Entity>,
     visual_basis: Quat,
     params: &WheelParams,
@@ -3978,31 +3912,36 @@ fn setup_raycast_wheel(
 ) {
     info!("Setting up RAYCAST wheel {}", prim_path.path);
 
-    let mut wheel = params.to_wheel_raycast(p_drive, p_speed, p_heading, Some(entity));
+    let mut wheel = params.to_wheel_raycast(p_drive, p_speed, p_heading);
 
     // The probe pose and the visual roll have separate owners. An authored
-    // render root is centered on this axle; primitive geometry uses its mesh child.
-    let wheel_rotation = visual_basis;
-    wheel.visual_base_rotation = wheel_rotation;
-    let visual_id = match render_root {
-        Some(visual) => Some(visual),
-        None => spawn_wheel_visual(
-            commands,
-            entity,
-            prim_path,
-            Transform {
-                translation: Vec3::ZERO,
-                rotation: wheel_rotation,
-                scale: existing_tf.scale,
-            },
-            maybe_mesh,
-            maybe_mat,
-            maybe_shader_mat,
-            mesh_pending,
-            shader_bound,
-        ),
+    // render root is centered on this axle; primitive geometry uses its mesh
+    // child.
+    if render_root.is_none() {
+        wheel.visual_mount_basis = Some(visual_basis);
+        if mounted_visual.is_none() {
+            spawn_wheel_visual(
+                commands,
+                entity,
+                prim_path,
+                Transform {
+                    translation: Vec3::ZERO,
+                    rotation: visual_basis,
+                    scale: existing_tf.scale,
+                },
+                maybe_mesh,
+                maybe_mat,
+                maybe_shader_mat,
+                mesh_pending,
+                shader_bound,
+            );
+        }
+    }
+    let rig = WheelPartRig {
+        axle_axis: wheel.axle_axis,
+        rest_length: susp.rest_length,
+        wheel_radius: wheel.wheel_radius,
     };
-    wheel.visual_entity = visual_id;
 
     // Physics entity: identity rotation, position preserved
     let wheel_tf = Transform {
@@ -4015,17 +3954,18 @@ fn setup_raycast_wheel(
     // projects the complete joint-connected assembly into the exclusion set
     // after Avian's runtime joint graph is available; setup cannot infer that
     // topology from one ChildOf edge.
-    // THE RAY STARTS AT THE STRUT TOP, NOT AT THE PRIM. The wheel prim is the AXLE —
+    // THE RAY MEASURES FROM THE STRUT TOP, NOT FROM THE PRIM. The wheel prim is the AXLE —
     // the same point the `physical` realization puts its wheel body at — so casting
     // from the prim itself would hang the hub a whole `rest_length` below the mount
     // and the two realizations would not share a ride height. `strut_offset` derives
     // the strut's rest extent (`rest_length − radius`) from the authored suspension,
     // which is what the drivetrain overlay used to fake with a 0.5 m difference in
-    // the authored mount.
+    // the authored mount. A strut top below the hub cannot find a surface that the
+    // tire has penetrated, so `suspension_ray_origin` then starts the ray at the hub.
     let mut ray_caster = RayCaster::new(
         DVec3::new(
             0.0,
-            lunco_mobility::strut_offset(susp.rest_length, params.radius),
+            lunco_mobility::suspension_ray_origin(susp.rest_length, params.radius),
             0.0,
         ),
         Dir3::NEG_Y,
@@ -4035,7 +3975,9 @@ fn setup_raycast_wheel(
     // traverse the entire collider tree every physics tick. The suspension
     // solver consumes only the nearest contact, so one bounded hit is the
     // complete physical query and keeps its cost independent of world extent.
-    .with_max_distance(lunco_mobility::suspension_ray_max_distance(susp.rest_length) as f32)
+    .with_max_distance(lunco_mobility::suspension_ray_max_distance(
+        lunco_mobility::suspension_ray_lead_in(susp.rest_length, params.radius) + susp.rest_length,
+    ) as f32)
     .with_max_hits(1);
     // Mask out the non-physical layers so suspension rays ignore trigger-zone
     // sensors (else the wheels ride up on an invisible waypoint sphere) and
@@ -4063,6 +4005,7 @@ fn setup_raycast_wheel(
     // it — the mobility sync is the sole writer.
     commands.entity(entity).try_insert((
         wheel,
+        rig,
         order_key,
         body_mount,
         Suspension {
@@ -4146,6 +4089,7 @@ fn setup_physical_wheel(
     maybe_shader_mat: Option<&ShaderLook>,
     mesh_pending: bool,
     shader_bound: bool,
+    mounted_visual: Option<Entity>,
     render_root: Option<Entity>,
     visual_basis: Quat,
     suspension_visuals: Vec<(Entity, Transform)>,
@@ -4157,7 +4101,7 @@ fn setup_physical_wheel(
     p_speed: Entity,
     p_local_brake: Option<Entity>,
     heat_ports: lunco_mobility::WheelHeatPorts,
-    authored_geometry: WheelGeometry,
+    authored_collider: Collider,
     native_material: Option<lunco_usd_avian::material::PhysicsMaterial>,
     continuous_collision: Option<bool>,
     control_entity: Entity,
@@ -4165,16 +4109,13 @@ fn setup_physical_wheel(
     info!("Setting up PHYSICAL wheel {}", prim_path.path);
     let radius = params.radius as f32;
 
-    // Move the visual projector's geometry basis onto the mesh child, keeping
-    // the rigid body's authored pose independent of its generated geometry.
+    // The projection keeps a wheel prim's frame free of its geometry basis, so
+    // the authored pose is the body pose.
     let axle_local = params.axle_axis.normalize_or_zero();
     let wheel_axis_rot = Quat::from_rotation_arc(Vec3::Y, axle_local.as_vec3());
-    // Native geometry and the visual mesh share the USD geometry basis. The
-    // mechanical axle independently owns roll, drive and inertia coordinates.
-    let visual_axis_rot = authored_geometry.basis.as_quat();
     let wheel_tf = Transform {
         translation: existing_tf.translation,
-        rotation: existing_tf.rotation * visual_axis_rot.inverse(),
+        rotation: existing_tf.rotation,
         scale: existing_tf.scale,
     };
 
@@ -4182,10 +4123,10 @@ fn setup_physical_wheel(
     // collision shape remains the one authored on the USD wheel prim. Avian
     // receives this projection from `lunco-usd-avian`; dynamics parameters never
     // become an implicit collision fallback.
-    let collider = authored_geometry.collider;
+    let collider = authored_collider;
     // Visual mesh child id, captured so the client-proxy animator
     // (`animate_proxy_physical_wheels`) can author its rotation directly.
-    let visual_id = match render_root {
+    let visual_id = match render_root.or(mounted_visual) {
         Some(visual) => Some(visual),
         None => spawn_wheel_visual(
             commands,
@@ -4203,6 +4144,7 @@ fn setup_physical_wheel(
     commands
         .entity(entity)
         .remove::<WheelRaycast>()
+        .remove::<WheelPartRig>()
         .remove::<RayCaster>()
         .remove::<RayHits>();
 
@@ -4299,16 +4241,12 @@ fn setup_physical_wheel(
     // to infer which body receives wheel torque, suspension, or mass.
 }
 
-/// Prepared USD geometry, distinct from the wheel's mechanical axle frame.
-pub(crate) struct WheelGeometry {
-    collider: Collider,
-    basis: DQuat,
-}
-
-pub(crate) fn authored_wheel_geometry(
+/// The wheel's authored collision shape on its geometry basis, distinct from
+/// the wheel's mechanical axle frame.
+pub(crate) fn authored_wheel_collider(
     reader: &dyn lunco_usd_bevy_stage::read::UsdReadObject,
     path: &SdfPath,
-) -> Result<WheelGeometry, lunco_usd_avian_reader::collider::ColliderProjectionError> {
+) -> Result<Collider, lunco_usd_avian_reader::collider::ColliderProjectionError> {
     let collider = lunco_usd_avian_reader::collider::authored_collider_from_usd(reader, path)?;
     let basis = lunco_usd_bevy_scene::read_geometry_orientation(reader, path).ok_or_else(|| {
         lunco_usd_avian_reader::collider::ColliderProjectionError::Backend {
@@ -4316,22 +4254,9 @@ pub(crate) fn authored_wheel_geometry(
             detail: "invalid authored geometry orientation or stage convention".to_owned(),
         }
     })?;
-    Ok(WheelGeometry {
-        collider: oriented_wheel_collider(collider, basis),
-        basis,
-    })
-}
-
-/// Apply the geometry owner's basis once, independently of the mechanical axle.
-pub(crate) fn oriented_wheel_collider(collider: Collider, basis: DQuat) -> Collider {
-    if basis.abs_diff_eq(DQuat::IDENTITY, 1e-12) {
-        collider
-    } else {
-        Collider::from(avian3d::parry::shape::SharedShape::compound(vec![(
-            avian3d::parry::math::Pose::from_parts(DVec3::ZERO, basis.into()),
-            collider.shape_scaled().clone(),
-        )]))
-    }
+    Ok(lunco_usd_avian_reader::collider::oriented_collider(
+        collider, basis,
+    ))
 }
 
 #[cfg(test)]
@@ -4346,7 +4271,7 @@ mod physical_wheel_geometry_tests {
             DVec3::Z,
             DVec3::new(0.2, 0.4, 0.8).normalize(),
         ] {
-            let collider = oriented_wheel_collider(
+            let collider = lunco_usd_avian_reader::collider::oriented_collider(
                 Collider::cylinder(0.34, 0.25),
                 DQuat::from_rotation_arc(DVec3::Y, axis),
             );
@@ -4365,7 +4290,8 @@ mod physical_wheel_geometry_tests {
             ];
             let mesh = Collider::convex_hull(&vertices).unwrap();
             let bounds = mesh.shape_scaled().compute_local_aabb();
-            let oriented = oriented_wheel_collider(mesh, DQuat::IDENTITY);
+            let oriented =
+                lunco_usd_avian_reader::collider::oriented_collider(mesh, DQuat::IDENTITY);
             assert_eq!(oriented.shape_scaled().compute_local_aabb(), bounds);
         }
     }

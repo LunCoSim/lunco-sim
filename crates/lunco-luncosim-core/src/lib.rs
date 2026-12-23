@@ -13,6 +13,7 @@ use bevy::prelude::*;
 pub use bevy::app::AppExit;
 
 /// Collapse repeated WARN/ERROR lines into one line plus a count.
+pub mod console;
 pub mod log_dedup;
 
 /// SemVer2 product version stamped into this build.
@@ -89,6 +90,17 @@ impl Plugin for HeadlessAssetTypePlugin {
     }
 }
 
+fn headless_asset_plugin(watch_for_changes: bool) -> std::io::Result<AssetPlugin> {
+    Ok(AssetPlugin {
+        file_path: lunco_assets_core::assets_dir_abs()?
+            .to_string_lossy()
+            .to_string(),
+        watch_for_changes_override: Some(watch_for_changes),
+        meta_check: AssetMetaCheck::Never,
+        ..default()
+    })
+}
+
 /// Build the headless Bevy substrate shared by servers and scene tests.
 ///
 /// The host owns scheduling. `MinimalPlugins` therefore has its default
@@ -101,31 +113,13 @@ pub fn default_plugins() -> std::io::Result<bevy::app::PluginGroupBuilder> {
         .add(bevy::app::PanicHandlerPlugin)
         .add(bevy::log::LogPlugin {
             filter: default_log_filter(),
-            fmt_layer: |_app| {
-                use bevy::log::tracing_subscriber::Layer;
-                use std::io::IsTerminal;
-                let ansi =
-                    std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
-                Some(Box::new(
-                    bevy::log::tracing_subscriber::fmt::Layer::default()
-                        .with_ansi(ansi)
-                        .with_writer(std::io::stderr)
-                        .with_filter(log_dedup::DedupFilter),
-                ))
-            },
+            fmt_layer: |_app| Some(Box::new(console::console_layer())),
             ..default()
         })
         .add(bevy::diagnostic::DiagnosticsPlugin)
         .add(bevy::input::InputPlugin)
         .add(bevy::state::app::StatesPlugin)
-        .add(AssetPlugin {
-            file_path: lunco_assets_core::assets_dir_abs()?
-                .to_string_lossy()
-                .to_string(),
-            watch_for_changes_override: Some(false),
-            meta_check: AssetMetaCheck::Never,
-            ..default()
-        })
+        .add(headless_asset_plugin(false)?)
         .add_after::<AssetPlugin>(HeadlessAssetTypePlugin)
         .build())
 }
@@ -172,14 +166,24 @@ pub fn build_core_app(compute_threads: Option<usize>) -> std::io::Result<App> {
 ///
 /// The process host owns the global logger, the panic hook and the task pools,
 /// so this substrate leaves them out and shares the existing pools. The
-/// process also has one Twin mount registry: pass the host's `twin_roots`.
-pub fn build_secondary_core_app(twin_roots: lunco_assets_core::TwinRoots) -> std::io::Result<App> {
+/// process also has one Twin mount registry and one settings document: pass
+/// the host's `twin_roots` and its [`lunco_settings::Settings::shared`] handle.
+/// `watch_for_changes` reloads edited source assets, for an interactive host
+/// whose scripts run in this World.
+pub fn build_secondary_core_app(
+    twin_roots: lunco_assets_core::TwinRoots,
+    settings: lunco_settings::Settings,
+    watch_for_changes: bool,
+) -> std::io::Result<App> {
     let mut app = App::new();
+    // Before any plugin registers a settings section.
+    app.insert_resource(settings);
     lunco_assets_runtime::register_lunco_asset_sources(&mut app, twin_roots)?;
     app.add_plugins(
         default_plugins()?
             .disable::<bevy::app::PanicHandlerPlugin>()
-            .disable::<bevy::log::LogPlugin>(),
+            .disable::<bevy::log::LogPlugin>()
+            .set(headless_asset_plugin(watch_for_changes)?),
     );
     lunco_assets_runtime::register_lunco_asset_types(&mut app);
     Ok(app)

@@ -13,7 +13,7 @@ lunco-doc = { path = "../lunco-doc" }
 # Shared per-document diagnostics store (the unified error-reporting substrate
 # used by Modelica + scripting). `default-features = false` drops its egui `ui`
 # feature so headless / wasm scripting builds don't pull bevy_egui→winit.
-lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }
+lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-scripting-bridge-core = { path = "../lunco-scripting-bridge-core", optional = true }
 # `ScriptOp` implements `OpPayload` (DomainKind::Script) so live script edits
 # auto-record into the canonical Twin journal — same "sync by default" bridge

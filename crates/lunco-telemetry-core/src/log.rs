@@ -2,9 +2,9 @@
 //!
 //! Every event stays on the typed bus with its full payload; scenarios and API
 //! telemetry subscriptions receive it unchanged. The console gets one bounded,
-//! human-readable line per event under the `blackbox` log target, so
-//! `RUST_LOG=info,blackbox=warn` silences it and `blackbox=debug` also shows
-//! mechanical events. An event whose emitter and payload repeat unchanged is
+//! human-readable line per event under the log target `blackbox::<event name>`,
+//! so `RUST_LOG=info,blackbox=warn` silences all events, `blackbox=debug` also
+//! shows mechanical ones and `blackbox::site.status=warn` hides one. An event whose emitter and payload repeat unchanged is
 //! counted rather than printed again.
 
 use std::collections::{BTreeMap, HashMap};
@@ -13,13 +13,19 @@ use std::fmt::Write as _;
 use bevy::prelude::*;
 use lunco_core::{AppSceneExt, SceneResource};
 
-use crate::telemetry::{SampledParameter, TelemetryValue};
+use crate::telemetry::{SampledParameter, TelemetryEvent, TelemetryValue};
 
-/// Log target of every black-box console line.
+/// Log target of the console lines that name no single event, and the prefix
+/// of the others.
 const BLACKBOX_LOG_TARGET: &str = "blackbox";
 
-/// Longest payload summary printed on the console, in characters.
-const MAX_DATA_CHARS: usize = 120;
+/// Longest event line the logger prints, in characters, without the console's
+/// own time, level and target and without the truncation marker.
+const MAX_LINE_CHARS: usize = 200;
+/// Payload characters printed however long the rest of the line is.
+const MIN_DATA_CHARS: usize = 40;
+/// Longest printed value of a continuous sample, in characters.
+const MAX_SAMPLE_CHARS: usize = 120;
 /// Collection members shown before the remainder is counted.
 const MAX_ITEMS: usize = 6;
 /// A string map with more entries than this is shown as a value histogram.
@@ -111,36 +117,55 @@ fn log_telemetry_events(
         || evt.name.starts_with("key:")
         || evt.name.starts_with("link.")
         || evt.name == "scene.pointer";
-    let enabled = if mechanical {
-        bevy::log::tracing::enabled!(target: BLACKBOX_LOG_TARGET, bevy::log::Level::DEBUG)
+    let level = if mechanical {
+        log::Level::Debug
     } else {
-        bevy::log::tracing::enabled!(target: BLACKBOX_LOG_TARGET, bevy::log::Level::INFO)
+        log::Level::Info
     };
-    if !enabled {
+    // `tracing` fixes a target when the code is compiled. The `log` facade,
+    // which the log plugin forwards, filters on a target made here. Its macros
+    // drop debug lines from a release build, so this calls the logger itself.
+    let target = format!("{BLACKBOX_LOG_TARGET}::{}", evt.name);
+    let metadata = log::Metadata::builder()
+        .level(level)
+        .target(&target)
+        .build();
+    if !log::logger().enabled(&metadata) {
         return;
     }
     let Some(hidden) = repeats.admit(&evt.name, evt.source, &evt.data) else {
         return;
     };
-    let mut line = format!(
-        "[BLACKBOX] EVENT: name={}, severity={:?}, data={}",
-        evt.name,
-        evt.severity,
-        summarize(&evt.data)
+    let line = event_line(evt, hidden);
+    log::logger().log(
+        &log::Record::builder()
+            .metadata(metadata)
+            .args(format_args!("{line}"))
+            .build(),
     );
+}
+
+/// The console line of an event. The payload summary takes what the other
+/// fields leave of [`MAX_LINE_CHARS`].
+fn event_line(evt: &TelemetryEvent, hidden: u64) -> String {
+    let head = format!(
+        "[BLACKBOX] EVENT: name={}, severity={:?}, data=",
+        evt.name, evt.severity
+    );
+    let mut tail = String::new();
     if hidden > 0 {
-        let _ = write!(line, ", hidden_repeats={hidden}");
+        let _ = write!(tail, ", hidden_repeats={hidden}");
     }
     let _ = write!(
-        line,
+        tail,
         ", sim_secs={:.6}, sim_tick={}",
         evt.sim_secs, evt.sim_tick
     );
-    if mechanical {
-        debug!(target: BLACKBOX_LOG_TARGET, "{line}");
-    } else {
-        info!(target: BLACKBOX_LOG_TARGET, "{line}");
-    }
+    let room = MAX_LINE_CHARS.saturating_sub(head.chars().count() + tail.chars().count());
+    format!(
+        "{head}{}{tail}",
+        summarize(&evt.data, room.max(MIN_DATA_CHARS))
+    )
 }
 
 fn log_sampled_parameter(trigger: On<SampledParameter>) {
@@ -154,24 +179,24 @@ fn log_sampled_parameter(trigger: On<SampledParameter>) {
         target: BLACKBOX_LOG_TARGET,
         "[BLACKBOX] SAMPLE: name={}, value={}, unit={}, sim_secs={:.6}, sim_tick={}",
         param.name,
-        summarize(&param.value),
+        summarize(&param.value, MAX_SAMPLE_CHARS),
         param.unit,
         param.sim_secs,
         param.sim_tick
     );
 }
 
-/// One-line console summary of a payload, at most [`MAX_DATA_CHARS`]
-/// characters plus an explicit truncation marker.
-fn summarize(value: &TelemetryValue) -> String {
+/// One-line console summary of a payload, at most `limit` characters plus an
+/// explicit truncation marker.
+fn summarize(value: &TelemetryValue, limit: usize) -> String {
     let mut out = String::new();
     write_value(&mut out, value);
     let total = out.chars().count();
-    if total <= MAX_DATA_CHARS {
+    if total <= limit {
         return out;
     }
-    let mut cut: String = out.chars().take(MAX_DATA_CHARS).collect();
-    let _ = write!(cut, "…(+{} chars)", total - MAX_DATA_CHARS);
+    let mut cut: String = out.chars().take(limit).collect();
+    let _ = write!(cut, "…(+{} chars)", total - limit);
     cut
 }
 
@@ -270,7 +295,7 @@ mod tests {
             "levels".to_owned(),
             TelemetryValue::Array(vec![TelemetryValue::I64(0); 24]),
         )]));
-        assert_eq!(summarize(&fill), "{levels: [24× 0]}");
+        assert_eq!(summarize(&fill, 120), "{levels: [24× 0]}");
 
         let status = TelemetryValue::Map(
             (0..250)
@@ -285,17 +310,31 @@ mod tests {
                 .collect(),
         );
         assert_eq!(
-            summarize(&status),
+            summarize(&status, 120),
             "{250 keys: running=100 waiting=100 none=50}"
         );
     }
 
     #[test]
     fn long_payloads_are_bounded_with_a_marker() {
-        let long = TelemetryValue::Array((0..40).map(|i| text(&"x".repeat(i))).collect());
-        let summary = summarize(&long);
-        assert!(summary.chars().count() <= MAX_DATA_CHARS + 20, "{summary}");
-        assert!(summary.contains("…(+"), "{summary}");
+        let long = TelemetryValue::Array((0..40).map(|i| text(&"x".repeat(40 + i))).collect());
+        let line = event_line(
+            &TelemetryEvent {
+                name: "griffin_compact_egress_held".into(),
+                source: 0,
+                severity: crate::Severity::Info,
+                data: long,
+                timestamp: 0.0,
+                sim_secs: 22.233333,
+                sim_tick: 1334,
+            },
+            12,
+        );
+        let marker = line.find("…(+").expect("a truncation marker");
+        let end = marker + line[marker..].find(')').unwrap() + 1;
+        let printed = line.chars().count() - line[marker..end].chars().count();
+        assert_eq!(printed, MAX_LINE_CHARS, "{line}");
+        assert!(line.ends_with(", hidden_repeats=12, sim_secs=22.233333, sim_tick=1334"));
     }
 
     #[test]

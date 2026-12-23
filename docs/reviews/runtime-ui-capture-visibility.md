@@ -1,6 +1,6 @@
 # Runtime UI capture visibility
 
-The retained UI owner, `lunco-workbench-runtime-ui`, supplies candidate surface
+The retained UI owner, `lunco-ui`, supplies candidate surface
 IDs to the existing `runtime.ui.recording` hook. The hook remains the active
 Twin's policy for choosing required surfaces. Its input is the typed manifest
 ID list, the eligible visible ID list and recording activity; its output is

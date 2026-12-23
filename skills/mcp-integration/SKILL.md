@@ -12,6 +12,15 @@ Windsurf, Codex, and other MCP-compatible hosts.
 
 ## Lifecycle
 
+For a restricted rover mission, use the
+[lunar traverse procedure](../../mcp/README.md#restricted-lunar-traverse)
+with one dedicated headless session. Expose only `mcp/src/mission.js`.
+The operator isolates the simulator API and starts the server with an
+explicit loopback address and port. Verify the exposed stop fails and the
+measured arrival passes the hourly power and thermal checks. Exit the
+held session through its own API. The following steps apply to the general
+development server, which has broader capabilities.
+
 1. Start this agent's production `luncosim` session with an explicit free
    `--api PORT`, from the same checkout and working directory as its terminal.
    MCP connects to that API; it does not launch, rebuild, or replace the
@@ -37,4 +46,5 @@ Test the package with `npm pack --dry-run` and confirm the tarball contains
 `skills/*/SKILL.md`. Test the server's skill listing and read operations without
 an API session; test simulation tools separately against a live `/api/ready`
 endpoint. Keep host-specific registration examples in `mcp/README.md`, not in
-individual skills.
+individual skills. Run `npm --prefix mcp test` for the stdio sandbox and
+catalogue checks. Verify `src/mission.js` and `src/LunarNight.mo` ship together.

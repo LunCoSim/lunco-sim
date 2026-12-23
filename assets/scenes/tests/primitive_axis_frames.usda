@@ -1,0 +1,77 @@
+#usda 1.0
+(
+    defaultPrim = "PrimitiveAxisFrames"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "PrimitiveAxisFrames"
+{
+    def Plane "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        uniform token axis = "Y"
+        double width = 200.0
+        double length = 200.0
+    }
+    def DistantLight "Sun"
+    {
+    }
+    def "Rover" (
+        prepend references = @lunco://scenes/luncosim/crater_cup.usda@</World/Comet>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 1.05, 0.0)
+    }
+    def Capsule "Lying" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        uniform token axis = "X"
+        double radius = 0.4
+        double height = 1.2
+        custom double3 xformOp:translate = (6.0, 1.2, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom float physics:mass = 5.0
+    }
+    def Cylinder "Post" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        uniform token axis = "X"
+        double radius = 0.2
+        double height = 2.0
+        custom double3 xformOp:translate = (6.0, 2.0, 4.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Cylinder "Band"
+        {
+            uniform token axis = "X"
+            double radius = 0.3
+            double height = 0.4
+        }
+    }
+    def Cylinder "Plain"
+    {
+        uniform token axis = "X"
+        double radius = 0.2
+        double height = 2.0
+        custom double3 xformOp:translate = (6.0, 2.0, 6.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cylinder "Turned"
+    {
+        uniform token axis = "X"
+        double radius = 0.2
+        double height = 2.0
+        custom double3 xformOp:translate = (6.0, 2.0, 8.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/primitive_axis_frames.rhai@
+    }
+}

@@ -1,0 +1,174 @@
+#usda 1.0
+(
+    defaultPrim = "OrbitState"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "OrbitState" (
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoEpochAPI"]
+    doc = "Spacecraft whose orbit comes from a connected Modelica model, beside the same orbit authored in USD."
+)
+{
+    int lunco:anchor:body = 399
+    double lunco:anchor:lat = 0.0
+    double lunco:anchor:lon = 0.0
+    double lunco:anchor:height = 550000.0
+    double lunco:time:epochJd = 2461396.0
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def "SolarSystem" (
+        prepend references = @lunco://celestial/solar_system.usda@</SolarSystem>
+    )
+    {
+    }
+    def Xform "Authored" (
+        prepend apiSchemas = ["LunCoOrbitAPI"]
+    )
+    {
+        int lunco:orbit:body = 399
+        double lunco:orbit:epochJd = 2461396.0
+        double lunco:orbit:semiMajorAxisM = 6928137.0
+        double lunco:orbit:eccentricity = 0.001
+        double lunco:orbit:inclinationDeg = 97.6
+        double lunco:orbit:raanDeg = 67.5
+        def Sphere "Body"
+        {
+            double radius = 0.15
+        }
+    }
+    def Xform "Secular" (
+        prepend apiSchemas = ["LunCoOrbitAPI", "LunCoOrbitStateAPI"]
+    )
+    {
+        int lunco:orbit:body = 399
+        double outputs:celestial_time_s = 0.0
+        double inputs:orbit_time_s
+        double inputs:orbit_time_s.connect = </OrbitState/SecularModel.outputs:orbit_time_s>
+        double inputs:orbit_position_x
+        double inputs:orbit_position_x.connect = </OrbitState/SecularModel.outputs:position_x>
+        double inputs:orbit_position_y
+        double inputs:orbit_position_y.connect = </OrbitState/SecularModel.outputs:position_y>
+        double inputs:orbit_position_z
+        double inputs:orbit_position_z.connect = </OrbitState/SecularModel.outputs:position_z>
+        double inputs:orbit_velocity_x
+        double inputs:orbit_velocity_x.connect = </OrbitState/SecularModel.outputs:velocity_x>
+        double inputs:orbit_velocity_y
+        double inputs:orbit_velocity_y.connect = </OrbitState/SecularModel.outputs:velocity_y>
+        double inputs:orbit_velocity_z
+        double inputs:orbit_velocity_z.connect = </OrbitState/SecularModel.outputs:velocity_z>
+        def Sphere "Body"
+        {
+            double radius = 0.15
+        }
+        def Xform "Environment" (
+            prepend apiSchemas = ["LunCoEnvironmentProbeAPI"]
+        )
+        {
+            def LunCoSightLine "Earth"
+            {
+                rel lunco:sight:target = </OrbitState/SolarSystem/Earth>
+            }
+        }
+    }
+    def Scope "SecularModel" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Orbits/SecularOrbit.mo@
+        custom double parameters:semi_major_axis = 6928137.0
+        custom double parameters:eccentricity = 0.001
+        custom double parameters:inclination_deg = 97.6
+        custom double parameters:raan_deg = 67.5
+        custom double parameters:epoch_s = 851126400.0
+        custom double inputs:celestial_time_s
+        double inputs:celestial_time_s.connect = </OrbitState/Secular.outputs:celestial_time_s>
+        custom double outputs:orbit_time_s = 0.0
+        custom double outputs:position_x = 0.0
+        custom double outputs:position_y = 0.0
+        custom double outputs:position_z = 0.0
+        custom double outputs:velocity_x = 0.0
+        custom double outputs:velocity_y = 0.0
+        custom double outputs:velocity_z = 0.0
+    }
+    def Scope "SunSensor" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Sensors/SunSensor.mo@
+        custom double inputs:sun_direction_x
+        double inputs:sun_direction_x.connect = </OrbitState/Secular/Environment.outputs:sun_direction_x>
+        custom double inputs:sun_direction_y
+        double inputs:sun_direction_y.connect = </OrbitState/Secular/Environment.outputs:sun_direction_y>
+        custom double inputs:sun_direction_z
+        double inputs:sun_direction_z.connect = </OrbitState/Secular/Environment.outputs:sun_direction_z>
+        custom double inputs:sun_visibility
+        double inputs:sun_visibility.connect = </OrbitState/Secular/Environment.outputs:sun_visibility>
+        custom double outputs:sun_valid = 0.0
+    }
+    def Xform "Dynamics" (
+        prepend apiSchemas = ["LunCoOrbitAPI", "LunCoOrbitStateAPI"]
+    )
+    {
+        int lunco:orbit:body = 399
+        double outputs:celestial_time_s = 0.0
+        double outputs:celestial_rate = 0.0
+        double inputs:orbit_time_s
+        double inputs:orbit_time_s.connect = </OrbitState/DynamicsModel.outputs:orbit_time_s>
+        double inputs:orbit_position_x
+        double inputs:orbit_position_x.connect = </OrbitState/DynamicsModel.outputs:position_x>
+        double inputs:orbit_position_y
+        double inputs:orbit_position_y.connect = </OrbitState/DynamicsModel.outputs:position_y>
+        double inputs:orbit_position_z
+        double inputs:orbit_position_z.connect = </OrbitState/DynamicsModel.outputs:position_z>
+        double inputs:orbit_velocity_x
+        double inputs:orbit_velocity_x.connect = </OrbitState/DynamicsModel.outputs:velocity_x>
+        double inputs:orbit_velocity_y
+        double inputs:orbit_velocity_y.connect = </OrbitState/DynamicsModel.outputs:velocity_y>
+        double inputs:orbit_velocity_z
+        double inputs:orbit_velocity_z.connect = </OrbitState/DynamicsModel.outputs:velocity_z>
+        def Sphere "Body"
+        {
+            double radius = 0.15
+        }
+    }
+    def Scope "DynamicsModel" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Orbits/OrbitDynamics.mo@
+        uniform double lunco:program:communicationPeriod = 0.1
+        custom double parameters:semi_major_axis = 6928137.0
+        custom double parameters:eccentricity = 0.001
+        custom double parameters:inclination_deg = 97.6
+        custom double parameters:raan_deg = 67.5
+        custom double inputs:celestial_time_s
+        double inputs:celestial_time_s.connect = </OrbitState/Dynamics.outputs:celestial_time_s>
+        custom double inputs:celestial_rate
+        double inputs:celestial_rate.connect = </OrbitState/Dynamics.outputs:celestial_rate>
+        custom double inputs:acceleration_x = 0.0
+        custom double inputs:acceleration_y = 0.0
+        custom double inputs:acceleration_z = 0.0
+        custom double outputs:orbit_time_s = 0.0
+        custom double outputs:position_x = 0.0
+        custom double outputs:position_y = 0.0
+        custom double outputs:position_z = 0.0
+        custom double outputs:velocity_x = 0.0
+        custom double outputs:velocity_y = 0.0
+        custom double outputs:velocity_z = 0.0
+        custom double outputs:radius = 0.0
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/orbit_state.rhai@
+    }
+}

@@ -105,6 +105,7 @@ pub(crate) fn render_workbench(
         return;
     }
 
+    let _span = bevy::log::info_span!("workbench_shell_render").entered();
     // Panel and menu callbacks need mutable access to both their owner state
     // and the rest of the world. The private dock state is the only resource
     // scoped out for that split; the menu registry stays installed in the
@@ -514,6 +515,9 @@ impl<'a> TabViewer for PanelTabViewer<'a> {
                     return true;
                 };
                 let is_main_scene = panel.scene_target() == Some(PanelRenderTarget::MainViewport);
+                if panel.shows_retained_body(self.world) {
+                    return false;
+                }
                 !panel_body_is_transparent(
                     self.world,
                     panel.transparent_background(),
@@ -653,6 +657,18 @@ impl<'a> TabViewer for PanelTabViewer<'a> {
             }
             return Some(style);
         }
+        // A retained body paints the whole tab, so the dock leaves no margin
+        // around it that nobody would paint.
+        if let TabId::Singleton(id) = *tab
+            && self
+                .panels
+                .get(&id)
+                .is_some_and(|panel| panel.shows_retained_body(self.world))
+        {
+            let mut style = global_style.clone();
+            style.tab_body.inner_margin = egui::Margin::ZERO;
+            return Some(style);
+        }
         None
     }
 }
@@ -733,6 +749,46 @@ pub(crate) fn run_menu_callback(
     menu.take_intents().apply(world);
 }
 
+/// Edit the saved display name through its owner's command. The field keeps
+/// its own draft while focused, because the saved name returns a frame or more
+/// after each edit when the simulation runs in another World.
+fn render_profile_name(ui: &mut egui::Ui, saved: String, world: &mut World) {
+    let draft_id = ui.make_persistent_id("lunco_network_menu_username");
+    let mut username = ui
+        .data(|data| data.get_temp::<String>(draft_id))
+        .unwrap_or(saved);
+    let response = ui
+        .horizontal(|ui| {
+            ui.label("Name:");
+            ui.add(lunco_workbench_widgets::text_editor::singleline(
+                &mut username,
+            ))
+        })
+        .inner;
+    if let Some(mut anchors) =
+        world.get_resource_mut::<lunco_workbench_core::presentation::HelpAnchors>()
+    {
+        anchors.set_static("menu.network.name", response.rect);
+    }
+    if response.changed() {
+        trigger_or_defer(
+            world,
+            lunco_core_session::commands::SetUserProfile {
+                username: username.clone(),
+            },
+        );
+    }
+    // Read the focus first: it takes the same egui lock as `data_mut`.
+    let editing = response.has_focus();
+    ui.data_mut(|data| {
+        if editing {
+            data.insert_temp(draft_id, username);
+        } else {
+            data.remove::<String>(draft_id);
+        }
+    });
+}
+
 /// Render the network controls shared by the File → Network submenu.
 ///
 /// The workbench owns only the menu surface and typed bridge events; the
@@ -745,25 +801,12 @@ pub(crate) fn render_network_menu(ui: &mut egui::Ui, world: &mut World) {
         .cloned()
         .unwrap_or_default();
 
-    // User Profile Settings Name Input
-    let mut profile = world.resource_mut::<lunco_settings::ProfileSettings>();
-    let mut name_changed = false;
-    ui.horizontal(|ui| {
-        ui.label("Name:");
-        if ui
-            .add(lunco_workbench_widgets::text_editor::singleline(
-                &mut profile.username,
-            ))
-            .changed()
-        {
-            name_changed = true;
-        }
-    });
-    if name_changed {
-        let mut p = world.resource_mut::<lunco_settings::ProfileSettings>();
-        p.set_changed();
+    // The host that owns the user's profile edits it; a host without one
+    // offers no name field.
+    if let Some(profile) = world.get_resource::<lunco_settings::ProfileSettings>() {
+        render_profile_name(ui, profile.username.clone(), world);
+        ui.separator();
     }
-    ui.separator();
 
     match status.role {
         NetworkRole::Host => {
@@ -3582,11 +3625,20 @@ pub(crate) fn register_graphics_settings_menu(world: &mut World) {
         ui.separator();
         if let Some(current) = ctx.resource::<lunco_render::CommunicationLineSettings>() {
             let mut settings = *current;
-            ui.checkbox(&mut settings.show, "Show communication lines")
-                .on_hover_text(
-                    "Display runtime connectivity beams between communication endpoints. \
-                     Off by default; the setting affects only this viewer.",
+            ui.horizontal(|ui| {
+                use lunco_render::CommunicationLines;
+                ui.label("Communication lines").on_hover_text(
+                    "Beams between connected communication endpoints. \
+                     The setting affects only this viewer.",
                 );
+                for (choice, label) in [
+                    (CommunicationLines::SceneDefault, "As the scene"),
+                    (CommunicationLines::Shown, "Show"),
+                    (CommunicationLines::Hidden, "Hide"),
+                ] {
+                    ui.selectable_value(&mut settings.lines, choice, label);
+                }
+            });
             if settings != *current {
                 ctx.set_resource(settings);
             }

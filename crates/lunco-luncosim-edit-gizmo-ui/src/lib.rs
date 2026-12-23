@@ -383,8 +383,9 @@ fn apply_gizmo_proxy_drag(
 ///
 /// `transform-gizmo-bevy::update_gizmos` runs in `Last`, after the unpausable
 /// interaction schedule that normally transfers active drags. This snapshot
-/// keeps the transaction current with that later write and preserves the
-/// release-frame pose after the frontend clears its transient active flag.
+/// runs in the following `First`, so it always reads that write and the release
+/// edge still sees the last dragged pose after the frontend clears its
+/// transient active flag.
 /// A changed live pose is sent to the simulation as [`UpdateBodyDrag`]; the
 /// editor never writes the live entity itself.
 fn capture_final_gizmo_pose(
@@ -1081,10 +1082,11 @@ impl Plugin for SceneEditGizmoPlugin {
 
         app.add_systems(Startup, configure_gizmo_modes);
         app.add_systems(lunco_core::SceneTeardown, retire_gizmo_admission);
-        app.add_systems(
-            Last,
-            (capture_final_gizmo_pose, restore_gizmo_dynamic).chain(),
-        );
+        // The frontend writes its proxies in `Last`, in a system that other
+        // crates cannot order against. Read them before anything else in the
+        // next frame, ahead of the `PostUpdate` sync that parks them again.
+        app.add_systems(First, capture_final_gizmo_pose);
+        app.add_systems(Last, restore_gizmo_dynamic);
         app.add_systems(
             lunco_time::InteractionSchedule,
             apply_gizmo_proxy_drag

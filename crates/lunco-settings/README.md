@@ -30,7 +30,11 @@ state, not user prefs.)
 - `AssetProcessingSettings` — bounded texture decoding policy, default 1 GiB.
   The native Data & libraries settings editor persists this value; dataset workers
   resolve a Twin override before beginning a job.
-- `Settings` — the raw merged document (`raw(key)` / `iter()`).
+- `Settings` — one World's handle to the process's settings document
+  (`raw(key)`). The World that loads it writes the file; `shared()` is the
+  handle for another World, whose changes go into the same document.
+- `AppSettingsExt::follow_settings_section::<S>()` — leave storing a section to
+  the World that edits it, in a World that only receives a copy.
 - `ProfileSettings` — built-in profile section.
 - `DownloadSettingsPlugin` / `ensure_download_settings` / `DownloadSettings` — the shared network policy
   used by asset provisioning, browser fetches, scenario HTTP, source libraries, and desktop

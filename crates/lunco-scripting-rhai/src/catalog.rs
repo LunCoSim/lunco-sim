@@ -306,6 +306,11 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
         "`to_jsonl(values)`: each value as one compact JSON line.",
     ),
     (
+        "period_totals",
+        "array",
+        "`period_totals([[unix_s, value], ...], #{ of, unit, max_gap_s, boundary_s, period_s, duplicates, late })`: totals over equal UTC periods, a day when `period_s` is omitted. `of` is `increment` or `counter`, `duplicates` is `reject`, `first` or `last`, `late` is `reject`, `drop` or `sort`. Each entry is `#{ start_unix_s, end_unix_s, total, unit, coverage, resets, complete }`; `total` is unit for a period without samples.",
+    ),
+    (
         "twin_read",
         "integer read id",
         "Native. `twin_read(path)` / `twin_read(path, max_bytes)` read a UTF-8 file of the calling Twin on a worker (default limit 4 MiB, at most 16 MiB). The path is Twin-relative and cannot leave the Twin or read `.lunco/`.",
@@ -763,9 +768,14 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
         "Admitted simulation seconds derived from SimTick; excludes scheduler overstep while a causal barrier is held. Calling outside the simulation cycle raises a Rhai invocation error.",
     ),
     (
+        "utc",
+        "string | error",
+        "READ. Admitted simulation time as ISO 8601 UTC, derived from the mission clock and SimTick, so the same start time gives the same sequence on replay. Calling outside the simulation cycle raises a Rhai invocation error.",
+    ),
+    (
         "clock_snapshot",
         "map",
-        "READ. Snapshot of fixed, virtual, physics, mission, wall, clock-tree, transport, and co-simulation clocks, including active physics-hold reasons. `sim_tick` is the deterministic master; wall time is diagnostic-only.",
+        "READ. Snapshot of fixed, virtual, physics, mission, wall, clock-tree, transport, and co-simulation clocks, including active physics-hold reasons. `sim_tick` is the deterministic master; wall time is diagnostic-only. `epoch_jd` and `utc` give the simulation time in TDB and civil UTC.",
     ),
     (
         "execution_context",

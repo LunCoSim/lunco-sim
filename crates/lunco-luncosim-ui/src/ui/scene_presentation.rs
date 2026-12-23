@@ -11,9 +11,10 @@ use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use lunco_core::SceneMountState;
 use lunco_readiness::SceneLoading;
+use lunco_usd_bevy_camera::camera_switch::CameraContractStatus;
 use lunco_viewport_core::{SceneViewport, SceneViewportSet};
 
-use crate::viewport_readiness::FirstFramePresented;
+use crate::viewport_readiness::{FirstFramePresented, expects_frame};
 
 pub(super) fn install(app: &mut App) {
     app.add_systems(
@@ -30,23 +31,27 @@ fn cover_inputs_changed(
     presented: Res<FirstFramePresented>,
     mount: Res<SceneMountState>,
     viewport: Res<SceneViewport>,
+    contract: Res<CameraContractStatus>,
 ) -> bool {
-    scene.is_changed() || presented.is_changed() || mount.is_changed() || viewport.is_changed()
+    scene.is_changed()
+        || presented.is_changed()
+        || mount.is_changed()
+        || viewport.is_changed()
+        || contract.is_changed()
 }
 
 fn present_scene_cover(
     scene: Res<SceneLoading>,
     mount: Res<SceneMountState>,
     presented: Res<FirstFramePresented>,
+    contract: Res<CameraContractStatus>,
     mut viewport: ResMut<SceneViewport>,
 ) {
-    // Only the first complete frame ends the cover. A hidden view or one with
-    // no bound camera draws nothing, so it has no frame to wait for yet.
+    // Only the first complete frame ends the cover, if the view will draw one.
     let drawing = !scene.loading
         && mount.active_root().is_some()
         && !presented.0
-        && viewport.visible
-        && viewport.active_camera.is_some();
+        && expects_frame(&viewport, &contract);
     let covered = scene.loading || drawing;
     if viewport.is_loading() != covered {
         viewport.loading_since = covered.then(Instant::now);

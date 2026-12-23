@@ -53,6 +53,131 @@ impl RuntimeMarker {
     }
 }
 
+/// A runtime marker's presentation change, for a World that presents the
+/// scene without simulating it. Entities are named by their stable identity;
+/// the sensor is the simulation's alone.
+#[derive(Event, Clone, Debug)]
+pub enum RuntimeMarkerChanged {
+    Drawn(DrawnRuntimeMarker),
+    Removed { marker: GlobalEntityId },
+}
+
+/// The drawn form of one runtime marker.
+#[derive(Clone, Debug)]
+pub struct DrawnRuntimeMarker {
+    owner: GlobalEntityId,
+    key: String,
+    marker: GlobalEntityId,
+    visual: GlobalEntityId,
+    cell: Option<CellCoord>,
+    transform: Transform,
+    radius: f32,
+    look: PbrLook,
+}
+
+/// Draw or retire a marker in the World that presents the scene, under the
+/// same owner and with the same identities, without physics.
+pub fn present_runtime_marker(world: &mut World, change: RuntimeMarkerChanged) {
+    let resolve =
+        |world: &World, gid: &GlobalEntityId| world.resource::<ApiEntityRegistry>().resolve(gid);
+    match change {
+        RuntimeMarkerChanged::Removed { marker } => {
+            if let Some(entity) = resolve(world, &marker) {
+                world.despawn(entity);
+            }
+        }
+        RuntimeMarkerChanged::Drawn(drawn) => {
+            let existing = resolve(world, &drawn.marker).zip(resolve(world, &drawn.visual));
+            let (root, visual) = match existing {
+                Some(parts) => parts,
+                None => {
+                    let Some(owner) = resolve(world, &drawn.owner) else {
+                        warn!(
+                            "Runtime marker `{}` cannot be drawn: its owner is not presented",
+                            drawn.key
+                        );
+                        return;
+                    };
+                    spawn_marker(world, owner, &drawn.key, drawn.marker, drawn.visual)
+                }
+            };
+            place_marker(world, root, drawn.cell, drawn.transform);
+            shape_marker(world, visual, drawn.radius, drawn.look);
+        }
+    }
+}
+
+/// The marker's root and visual, common to every World that draws it.
+fn spawn_marker(
+    world: &mut World,
+    owner: Entity,
+    key: &str,
+    marker: GlobalEntityId,
+    visual: GlobalEntityId,
+) -> (Entity, Entity) {
+    let pointer = ScenePointerPolicy {
+        left: PointerInteraction::PassThrough,
+        right: PointerInteraction::Context,
+    };
+    let mesh = if let Some(mesh) = world.get_resource::<MarkerMesh>() {
+        mesh.0.clone()
+    } else {
+        let mesh = world.resource_mut::<Assets<Mesh>>().add(Sphere::new(1.0));
+        world.insert_resource(MarkerMesh(mesh.clone()));
+        mesh
+    };
+    let root = world
+        .spawn((
+            Name::new(key.to_owned()),
+            ChildOf(owner),
+            marker,
+            SkipContentStamp,
+            pointer,
+            lunco_core::SelectableRoot,
+            RuntimeMarkerPart,
+            NativeViewVisibility(true),
+            Visibility::Inherited,
+        ))
+        .id();
+    let visual = world
+        .spawn((
+            Name::new("Marker visual"),
+            ChildOf(root),
+            visual,
+            SkipContentStamp,
+            pointer,
+            RuntimeMarkerPart,
+            NativeViewVisibility(true),
+            Visibility::Inherited,
+            Mesh3d(mesh),
+        ))
+        .id();
+    (root, visual)
+}
+
+fn place_marker(world: &mut World, root: Entity, cell: Option<CellCoord>, transform: Transform) {
+    if world.get::<Transform>(root) != Some(&transform) {
+        world.entity_mut(root).insert(transform);
+    }
+    if let Some(cell) = cell {
+        if world.get::<CellCoord>(root) != Some(&cell) {
+            world.entity_mut(root).insert(cell);
+        }
+    } else if world.get::<CellCoord>(root).is_some() {
+        world.entity_mut(root).remove::<CellCoord>();
+    }
+}
+
+fn shape_marker(world: &mut World, visual: Entity, radius: f32, look: PbrLook) {
+    let transform = Transform::from_scale(Vec3::splat(radius));
+    if world.get::<Transform>(visual) != Some(&transform) {
+        world.entity_mut(visual).insert(transform);
+    }
+    if world.get::<PbrLook>(visual) != Some(&look) {
+        world.entity_mut(visual).insert(look);
+    }
+}
+
 /// Marker roots and parts are owned by the marker command, not generic pose or delete operations.
 #[derive(Component)]
 pub(crate) struct RuntimeMarkerPart;
@@ -141,6 +266,9 @@ fn remove_marker(world: &mut World, root: Entity, marker: &RuntimeMarker) {
                 && e != marker.visual.entity
                 && !marker.sensor.is_some_and(|part| e == part.entity)
         });
+    }
+    if let Some(&marker) = world.get::<GlobalEntityId>(root) {
+        world.trigger(RuntimeMarkerChanged::Removed { marker });
     }
     world.despawn(root);
 }
@@ -265,46 +393,10 @@ fn set_marker(
     if existing.is_none() || (existing_sensor.is_none() && sensor_gid.is_some()) {
         commit_sequence(world, sequence);
     }
-    let pointer = ScenePointerPolicy {
-        left: PointerInteraction::PassThrough,
-        right: PointerInteraction::Context,
-    };
     let (root, visual) = match &existing {
         Some((entity, marker)) => (*entity, marker.visual),
         None => {
-            let mesh = if let Some(mesh) = world.get_resource::<MarkerMesh>() {
-                mesh.0.clone()
-            } else {
-                let mesh = world.resource_mut::<Assets<Mesh>>().add(Sphere::new(1.0));
-                world.insert_resource(MarkerMesh(mesh.clone()));
-                mesh
-            };
-            let root = world
-                .spawn((
-                    Name::new(cmd.key.clone()),
-                    ChildOf(cmd.owner),
-                    marker_gid,
-                    SkipContentStamp,
-                    pointer,
-                    lunco_core::SelectableRoot,
-                    RuntimeMarkerPart,
-                    NativeViewVisibility(true),
-                    Visibility::Inherited,
-                ))
-                .id();
-            let visual = world
-                .spawn((
-                    Name::new("Marker visual"),
-                    ChildOf(root),
-                    visual_gid,
-                    SkipContentStamp,
-                    pointer,
-                    RuntimeMarkerPart,
-                    NativeViewVisibility(true),
-                    Visibility::Inherited,
-                    Mesh3d(mesh),
-                ))
-                .id();
+            let (root, visual) = spawn_marker(world, cmd.owner, &cmd.key, marker_gid, visual_gid);
             (
                 root,
                 Part {
@@ -314,20 +406,7 @@ fn set_marker(
             )
         }
     };
-    if world.get::<Transform>(root) != Some(&transform) {
-        world.entity_mut(root).insert(transform);
-    }
-    if let Some(cell) = cell {
-        if world.get::<CellCoord>(root) != Some(&cell) {
-            world.entity_mut(root).insert(cell);
-        }
-    } else if world.get::<CellCoord>(root).is_some() {
-        world.entity_mut(root).remove::<CellCoord>();
-    }
-    let visual_transform = Transform::from_scale(Vec3::splat(radius));
-    if world.get::<Transform>(visual.entity) != Some(&visual_transform) {
-        world.entity_mut(visual.entity).insert(visual_transform);
-    }
+    place_marker(world, root, cell, transform);
     let look = PbrLook {
         base_color: LinearRgba::new(spec.color[0], spec.color[1], spec.color[2], spec.opacity),
         unlit: true,
@@ -335,9 +414,17 @@ fn set_marker(
         alpha: SurfaceAlpha::Blend,
         ..default()
     };
-    if world.get::<PbrLook>(visual.entity) != Some(&look) {
-        world.entity_mut(visual.entity).insert(look);
-    }
+    shape_marker(world, visual.entity, radius, look.clone());
+    let drawn = DrawnRuntimeMarker {
+        owner: parent_gid,
+        key: cmd.key.clone(),
+        marker: marker_gid,
+        visual: visual.gid,
+        cell,
+        transform,
+        radius,
+        look,
+    };
     let sensor = match sensor_change {
         SensorChange::Keep(part) => part,
         SensorChange::Resize(part, shape) => {
@@ -391,6 +478,7 @@ fn set_marker(
     };
     let data = api_value!({"marker": marker.record(marker_gid,spec.center)});
     world.entity_mut(root).insert(marker);
+    world.trigger(RuntimeMarkerChanged::Drawn(drawn));
     Ok(Ack::with_data(OpId::new(), data))
 }
 

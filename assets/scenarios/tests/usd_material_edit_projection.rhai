@@ -29,8 +29,8 @@ fn document_id() {
     ()
 }
 
-fn preview_ready(preview_id, doc, generation) {
-    for preview in assembly_edit::viewport().previews {
+fn preview_ready(viewport, preview_id, doc, generation) {
+    for preview in viewport.previews {
         if preview.preview.to_string() == preview_id.to_string() && preview.doc_id == doc
             && preview.projection_ready
             && preview.projected_generation == generation { return true; }
@@ -47,15 +47,15 @@ fn preview_matches(viewport, preview_id, doc) {
     matches
 }
 
-fn preview_record(id) {
-    for preview in assembly_edit::viewport().previews {
+fn preview_record(viewport, id) {
+    for preview in viewport.previews {
         if preview.preview.to_string() == id.to_string() { return preview; }
     }
     ()
 }
 
-fn framed_at(preview_id, view_id, x) {
-    let preview = preview_record(preview_id);
+fn framed_at(viewport, preview_id, view_id, x) {
+    let preview = preview_record(viewport, preview_id);
     if preview == () { return false; }
     for view in preview.views {
         if view.view.to_string() == view_id.to_string() {
@@ -99,13 +99,12 @@ fn geometry_matches(doc, expected_x, expected_half_x) {
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["InspectUsdDocument", "InspectUsdViewport", "ListOpenDocuments", "QueryUsdPrim", "SyncUsdDocument"], required_inputs: [] }
+       query_reads: ["InspectUsdDocument", "InspectUsdViewport", "ReadExposures", "ListOpenDocuments", "QueryUsdPrim", "SyncUsdDocument"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
     this.done = false;
     this.phase = 0;
-    this.elapsed = 0.0;
     this.doc = ();
     this.source_doc = ();
     this.initial_docs = [];
@@ -117,10 +116,18 @@ fn on_start(me, ctx) {
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.elapsed > 45.0 {
+    if this.window_overdue(1800) {
         this = finish(this, false, "USD material edit timed out in phase " + this.phase);
         return;
+    }
+
+    // The window owns the preview viewport and answers on a later update.
+    // Phase 7 asks only after its command result, so its answer follows it.
+    let viewport = ();
+    if [2, 3, 5, 10, 12, 13, 15, 16, 18].contains(this.phase) {
+        viewport = this.window_query("viewport" + this.phase, "InspectUsdViewport", #{});
+        if viewport == () { return; }
+        if viewport.ok == false { throw "InspectUsdViewport failed: " + viewport.error; }
     }
 
     if this.phase == 0 {
@@ -167,7 +174,7 @@ fn on_tick(me, ctx) {
     }
 
     if this.phase == 2 {
-        let prepared = preview_record(PREVIEW);
+        let prepared = preview_record(viewport, PREVIEW);
         if prepared == () || !prepared.projection_ready { return; }
         let description = assembly_edit::describe(this.doc);
         if description == () || description.ok == false {
@@ -175,12 +182,7 @@ fn on_tick(me, ctx) {
             return;
         }
         this.generation = description.generation;
-        if !preview_ready(PREVIEW, this.doc, this.generation) {
-            return;
-        }
-        let viewport = assembly_edit::viewport();
-        if viewport == () {
-            this = finish(this, false, "InspectUsdViewport returned no viewport state");
+        if !preview_ready(viewport, PREVIEW, this.doc, this.generation) {
             return;
         }
         let preview_count = preview_matches(viewport, PREVIEW, this.doc);
@@ -233,8 +235,9 @@ fn on_tick(me, ctx) {
             this = finish(this, false, "second USD preview view could not be focused: " + result.error);
             return;
         }
-        let viewport = assembly_edit::viewport();
-        if viewport == () {
+        let viewport = this.window_query("viewport7", "InspectUsdViewport", #{});
+        if viewport == () { return; }
+        if viewport.ok == false {
             this = finish(this, false, "InspectUsdViewport returned no viewport state");
             return;
         }
@@ -301,7 +304,7 @@ fn on_tick(me, ctx) {
     }
 
     if this.phase == 3 {
-        if !preview_ready(PREVIEW, this.doc, this.generation) { return; }
+        if !preview_ready(viewport, PREVIEW, this.doc, this.generation) { return; }
         if !shader_matches(this.doc, 0.0, 0.0, 1.0, 0.1) {
             this = finish(this, false, "USD edit did not update the authored material query and preview generation");
             return;
@@ -326,7 +329,7 @@ fn on_tick(me, ctx) {
     }
 
     if this.phase == 5 {
-        if !preview_ready(PREVIEW, this.doc, this.generation) { return; }
+        if !preview_ready(viewport, PREVIEW, this.doc, this.generation) { return; }
         if !shader_matches(this.doc, 1.0, 0.5, 0.25, 0.75) {
             this = finish(this, false, "whole-source replacement did not restore the original USD material");
             return;
@@ -335,7 +338,7 @@ fn on_tick(me, ctx) {
             this = finish(this, false, "whole-source replacement did not restore preview geometry");
             return;
         }
-        this.stage = preview_record(PREVIEW).stage_asset_id;
+        this.stage = preview_record(viewport, PREVIEW).stage_asset_id;
         let opened = assembly_ui::open_session(SECOND_PREVIEW, this.doc, "@root@");
         if opened == () || opened.ok == false {
             this = finish(this, false, "second document lease could not be opened"); return;
@@ -344,8 +347,8 @@ fn on_tick(me, ctx) {
     }
 
     if this.phase == 10 {
-        if !preview_ready(SECOND_PREVIEW, this.doc, this.generation) { return; }
-        let preview = preview_record(SECOND_PREVIEW);
+        if !preview_ready(viewport, SECOND_PREVIEW, this.doc, this.generation) { return; }
+        let preview = preview_record(viewport, SECOND_PREVIEW);
         if preview.stage_asset_id != this.stage || preview.views.len() != 1 {
             this = finish(this, false, "same-document leases do not share their source stage"); return;
         }
@@ -372,10 +375,10 @@ fn on_tick(me, ctx) {
     }
 
     if this.phase == 12 || this.phase == 15 {
-        if !preview_ready(PREVIEW, this.doc, this.generation)
-            || !preview_ready(SECOND_PREVIEW, this.doc, this.generation) { return; }
-        if preview_record(PREVIEW).stage_asset_id != this.stage
-            || preview_record(SECOND_PREVIEW).stage_asset_id != this.stage {
+        if !preview_ready(viewport, PREVIEW, this.doc, this.generation)
+            || !preview_ready(viewport, SECOND_PREVIEW, this.doc, this.generation) { return; }
+        if preview_record(viewport, PREVIEW).stage_asset_id != this.stage
+            || preview_record(viewport, SECOND_PREVIEW).stage_asset_id != this.stage {
             this = finish(this, false, "structural edit replaced a leased source stage"); return;
         }
         if this.phase == 12 {
@@ -391,8 +394,8 @@ fn on_tick(me, ctx) {
     }
 
     if this.phase == 13 {
-        if !framed_at(PREVIEW, this.primary_view, 17.0)
-            || !framed_at(SECOND_PREVIEW, this.other_view, 17.0) { return; }
+        if !framed_at(viewport, PREVIEW, this.primary_view, 17.0)
+            || !framed_at(viewport, SECOND_PREVIEW, this.other_view, 17.0) { return; }
         let edit = assembly_edit::batch(this.doc, "Retire structural projection probe", [
             #{RemovePrim: #{edit_target: "@root@", path: PROBE}},
         ], this.generation);
@@ -405,8 +408,8 @@ fn on_tick(me, ctx) {
     if this.phase == 16 {
         // Framing reads projected mesh bounds. A leaked probe would retain
         // the old x=17 extent even though the document no longer contains it.
-        if !framed_at(PREVIEW, this.primary_view, 0.0)
-            || !framed_at(SECOND_PREVIEW, this.other_view, 0.0) { return; }
+        if !framed_at(viewport, PREVIEW, this.primary_view, 0.0)
+            || !framed_at(viewport, SECOND_PREVIEW, this.other_view, 0.0) { return; }
         let removed = query("QueryUsdPrim", #{doc_id: this.doc, path: PROBE});
         if removed.ok != false || removed.code != 404 {
             this = finish(this, false, "retired probe remains in the document"); return;
@@ -434,8 +437,8 @@ fn on_tick(me, ctx) {
     }
 
     if this.phase == 18 {
-        if !preview_ready(PREVIEW, this.doc, this.generation)
-            || !preview_ready(SECOND_PREVIEW, this.doc, this.generation) { return; }
+        if !preview_ready(viewport, PREVIEW, this.doc, this.generation)
+            || !preview_ready(viewport, SECOND_PREVIEW, this.doc, this.generation) { return; }
         let marker = query("QueryUsdPrim", #{doc_id: this.doc, path: PROBE + "/Dome",
             attrs: [], geometry_bounds: true});
         if marker == () || marker.ok == false || marker.type_name != "Cylinder"

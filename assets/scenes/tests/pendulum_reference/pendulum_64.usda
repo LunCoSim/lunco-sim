@@ -1,0 +1,16 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World" (
+    references = @./pendulum_8.usda@</World>
+)
+{
+    over Scope "Observer"
+    {
+        custom double lunco:param:substeps = 64.0
+    }
+}

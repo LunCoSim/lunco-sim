@@ -235,12 +235,14 @@ pub struct MoonSurfaceRoot;
 /// rotation computed from `LocalGravityField`.
 /// Direction-source identity and physical radius for one catalogued body. The
 /// radius is catalog data, so probes size the body's disc from its real extent
-/// and live distance rather than from a per-body constant.
+/// and live distance rather than from a per-body constant. The occluder is what
+/// the body hides from a probe behind it.
 fn direction_target(
     body: &lunco_celestial::BodyDescriptor,
 ) -> (
     lunco_environment::DirectionTargetId,
     lunco_environment::DirectionTargetRadius,
+    lunco_environment::CelestialOccluder,
 ) {
     (
         lunco_environment::DirectionTargetId::new(
@@ -249,6 +251,10 @@ fn direction_target(
         )
         .expect("canonical celestial source ids follow the direction contract"),
         lunco_environment::DirectionTargetRadius(body.radius_m),
+        lunco_environment::CelestialOccluder {
+            radius_m: body.radius_m,
+            surface_depth_m: body.surface_depth_m,
+        },
     )
 }
 
@@ -766,7 +772,12 @@ pub fn setup_big_space_hierarchy(
                 // `PbrLook`'s default is 1.0, so state it or the planets go matte.
                 perceptual_roughness: 0.5,
                 ..default()
-            },
+            }
+            // As for the globes: what a body hides from the Sun is its
+            // `CelestialOccluder`. A planet on the line to the Sun, or one still
+            // waiting at the solar grid's centre for its ephemeris, would fill
+            // the whole shadow map.
+            .no_shadows(),
             Name::new(format!("{} Body", body_desc.name)),
             // PICKING-ONLY GEOMETRY. The empty collision filter is what keeps this
             // collider out of Avian's physical contact graph; the absence of a

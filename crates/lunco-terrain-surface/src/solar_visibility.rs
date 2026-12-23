@@ -7,7 +7,9 @@
 //! [`ResolvedSight`]. The occluding edge is located by bisecting ray elevation
 //! across the disc in the target's vertical plane and treated as horizontal
 //! across the disc, which is exact for a heightfield skyline; the shared
-//! circle-segment law converts it to a disc fraction. A probe's
+//! circle-segment law converts it to a disc fraction. The environment owner has
+//! already resolved how much of the disc natural bodies cover; the published
+//! visibility is the smaller of the two, because both describe one sky. A probe's
 //! `sun_irradiance_w_m2` publishes the Sun's physical direct-normal irradiance.
 //!
 //! This consumes the authoritative f64 surface independently of camera LOD,
@@ -20,6 +22,7 @@ use crate::oracle::DemHeightField;
 use avian3d::prelude::{Collider, Position, RigidBodyColliders, Rotation, Sensor};
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
+use lunco_cosim_core::initialization::UnavailableOutputs;
 use lunco_cosim_core::{
     SIGHT_VISIBILITY_OUTPUT, SUN_IRRADIANCE_SOURCE_CONNECTOR, SUN_VISIBILITY_OUTPUT, SimComponent,
     SimConnection,
@@ -28,7 +31,6 @@ use lunco_environment::{
     EnvironmentProbe, ProbeOccluderPaths, ProbeSampling, ResolvedSight, ResolvedSun, SightLine,
     disc_fraction_above_edge,
 };
-use lunco_cosim_core::initialization::UnavailableOutputs;
 use lunco_physics::SourceColliders;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -193,8 +195,16 @@ pub(crate) fn initialization_sample_ready(
     unavailable: Query<&UnavailableOutputs>,
     connections: Query<&SimConnection>,
 ) -> bool {
-    initialization_sample_wait(&sun, frame.is_some(), &preparing, &sights, &suns, &unavailable, &connections)
-        .is_none()
+    initialization_sample_wait(
+        &sun,
+        frame.is_some(),
+        &preparing,
+        &sights,
+        &suns,
+        &unavailable,
+        &connections,
+    )
+    .is_none()
 }
 
 /// Why initialization samples cannot be published yet, or `None` when they
@@ -267,7 +277,13 @@ pub(crate) fn report_initialization_sample_wait(
         return;
     };
     let wait = initialization_sample_wait(
-        &sun, frame.is_some(), &preparing, &sights, &suns, &unavailable, &connections,
+        &sun,
+        frame.is_some(),
+        &preparing,
+        &sights,
+        &suns,
+        &unavailable,
+        &connections,
     );
     let findings = wait.map(|message| lunco_core::RuntimeDiagnostic {
         code: "solar-initialization-wait".into(),
@@ -619,6 +635,11 @@ pub(crate) fn publish_probe_visibility(
                 targets.push((sight, resolved));
             }
             for (sight, resolved) in targets {
+                if resolved.clear_of_bodies <= 0.0 {
+                    // Nothing local can add to a target wholly behind a body.
+                    visibilities.push((sight, 0.0));
+                    continue;
+                }
                 let angular_radius = resolved.angular_radius;
                 let physical_direction = lunco_spatial::coords::UnitDirection3::normalized(
                     physical_rotation * resolved.direction.components(),
@@ -671,7 +692,8 @@ pub(crate) fn publish_probe_visibility(
                         && previous.geometry_revision == memo.geometry_index.revision()
                         && previous.angular_radius == angular_radius
                     {
-                        visibilities.push((sight, previous.visibility));
+                        visibilities
+                            .push((sight, previous.visibility.min(resolved.clear_of_bodies)));
                         continue;
                     }
                 }
@@ -681,33 +703,31 @@ pub(crate) fn publish_probe_visibility(
                 let horizontal =
                     DVec3::new(physical_direction.x, 0.0, physical_direction.z).normalize_or_zero();
                 let at_elevation = |angle: f64| horizontal * angle.cos() + DVec3::Y * angle.sin();
-                let mut ray_clear = |point: usize,
-                                     origin: DVec3,
-                                     ray: DVec3|
-                 -> Result<bool, String> {
-                    if memo.geometry_index.occludes(origin, ray, &occluders)? {
-                        return Ok(false);
-                    }
-                    for key in keys.iter().filter(|key| key.point == point) {
-                        let (_, field, horizon) =
-                            terrains.get(key.terrain).map_err(|e| e.to_string())?;
-                        let inverse = terrain_inverse.get(&key.terrain).ok_or_else(|| {
-                            format!("terrain frame unavailable for {:?}", key.terrain)
-                        })?;
-                        let local =
-                            lunco_spatial::coords::UnitDirection3::normalized(*inverse * ray)
-                                .ok_or_else(|| {
-                                    format!(
-                                        "target-to-terrain frame unavailable for {:?}",
-                                        key.terrain
-                                    )
-                                })?
-                                .components();
-                        // The far skyline is a cheap lookup; test it before the march.
-                        if horizon.is_some_and(|profile| profile.blocks(local)) {
+                let mut ray_clear =
+                    |point: usize, origin: DVec3, ray: DVec3| -> Result<bool, String> {
+                        if memo.geometry_index.occludes(origin, ray, &occluders)? {
                             return Ok(false);
                         }
-                        if field
+                        for key in keys.iter().filter(|key| key.point == point) {
+                            let (_, field, horizon) =
+                                terrains.get(key.terrain).map_err(|e| e.to_string())?;
+                            let inverse = terrain_inverse.get(&key.terrain).ok_or_else(|| {
+                                format!("terrain frame unavailable for {:?}", key.terrain)
+                            })?;
+                            let local =
+                                lunco_spatial::coords::UnitDirection3::normalized(*inverse * ray)
+                                    .ok_or_else(|| {
+                                        format!(
+                                            "target-to-terrain frame unavailable for {:?}",
+                                            key.terrain
+                                        )
+                                    })?
+                                    .components();
+                            // The far skyline is a cheap lookup; test it before the march.
+                            if horizon.is_some_and(|profile| profile.blocks(local)) {
+                                return Ok(false);
+                            }
+                            if field
                             .0
                             .occludes_ray(
                                 key.origin,
@@ -729,9 +749,9 @@ pub(crate) fn publish_probe_visibility(
                         {
                             return Ok(false);
                         }
-                    }
-                    Ok(true)
-                };
+                        }
+                        Ok(true)
+                    };
                 let mut visible = 0.0;
                 for (point, origin) in origins.iter().enumerate() {
                     visible += if angular_radius <= 0.0 || horizontal == DVec3::ZERO {
@@ -772,7 +792,7 @@ pub(crate) fn publish_probe_visibility(
                         visibility,
                     },
                 );
-                visibilities.push((sight, visibility));
+                visibilities.push((sight, visibility.min(resolved.clear_of_bodies)));
             }
             Ok((irradiance, visibilities))
         })();
@@ -860,6 +880,7 @@ mod tests {
             direction: UnitDirection3::from_unit(DVec3::Y).unwrap(),
             range_m: Some(100.0),
             angular_radius: 0.0,
+            clear_of_bodies: 1.0,
         });
         assert!(world.run_system_once(initialization_sample_ready).unwrap());
         wire(&mut world, probe, SUN_IRRADIANCE_SOURCE_CONNECTOR, consumer);

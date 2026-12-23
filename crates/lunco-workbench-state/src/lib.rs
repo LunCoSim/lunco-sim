@@ -103,6 +103,9 @@ pub struct WorkspaceGraphViewState {
     pub signals: Vec<WorkspaceGraphSignalState>,
     pub width: f32,
     pub height: f32,
+    /// Perspective showing this view's window; omitted means the View perspective.
+    #[serde(default)]
+    pub perspective: Option<String>,
     #[serde(default)]
     pub position: Option<[f32; 2]>,
 }
@@ -341,8 +344,9 @@ pub trait DocumentSessionCodec: Send + Sync + 'static {
 
 /// Result of a domain's background preparation of one session document.
 pub struct PreparedDocumentSnapshot {
-    /// Snapshot admitted by the domain's normal restore path.
-    pub snapshot: DocumentSnapshot,
+    /// Snapshot admitted by the domain's normal restore path, or `None` when
+    /// there is nothing left to restore and the session forgets the document.
+    pub snapshot: Option<DocumentSnapshot>,
     /// Read or recovery issue that should be shown in the application log.
     pub warning: Option<String>,
 }
@@ -351,7 +355,7 @@ impl PreparedDocumentSnapshot {
     /// Create a prepared snapshot without a warning.
     pub fn new(snapshot: DocumentSnapshot) -> Self {
         Self {
-            snapshot,
+            snapshot: Some(snapshot),
             warning: None,
         }
     }
@@ -359,7 +363,16 @@ impl PreparedDocumentSnapshot {
     /// Create a prepared snapshot with a visible recovery warning.
     pub fn with_warning(snapshot: DocumentSnapshot, warning: impl Into<String>) -> Self {
         Self {
-            snapshot,
+            snapshot: Some(snapshot),
+            warning: Some(warning.into()),
+        }
+    }
+
+    /// Leave the document out of the restored session, with a visible reason.
+    /// Only for a document without unsaved edits.
+    pub fn skipped(warning: impl Into<String>) -> Self {
+        Self {
+            snapshot: None,
             warning: Some(warning.into()),
         }
     }
@@ -1313,14 +1326,27 @@ fn poll_workspace_restore(world: &mut World) {
         .state
         .take()
         .expect("document preparation has a workspace state");
-    for (snapshot, prepared) in state.documents.iter_mut().zip(prepared) {
-        *snapshot = prepared.snapshot;
+    admit_prepared_documents(&mut state, prepared);
+    seed_workspace_state_last(world, &pending.root, pending.loaded_json.take());
+    apply_workspace_state(world, state, pending.initial_perspective.take());
+}
+
+/// Replace the stored documents with their prepared snapshots. Skipped
+/// documents leave the session, and the active document keeps its identity.
+fn admit_prepared_documents(state: &mut WorkspaceState, prepared: Vec<PreparedDocumentSnapshot>) {
+    let active = state.active_document.take();
+    state.documents.clear();
+    for (index, prepared) in prepared.into_iter().enumerate() {
         if let Some(warning) = prepared.warning {
             warn!("[WorkspaceState] {}", warning);
         }
+        if let Some(snapshot) = prepared.snapshot {
+            if active == Some(index) {
+                state.active_document = Some(state.documents.len());
+            }
+            state.documents.push(snapshot);
+        }
     }
-    seed_workspace_state_last(world, &pending.root, pending.loaded_json.take());
-    apply_workspace_state(world, state, pending.initial_perspective.take());
 }
 
 fn prepare_workspace_documents(
@@ -1348,10 +1374,29 @@ fn prepare_workspace_documents(
     AsyncComputeTaskPool::get().spawn(async move {
         let mut prepared = Vec::with_capacity(preparations.len());
         for preparation in preparations {
-            prepared.push(preparation.await);
+            let mut document = preparation.await;
+            if let Some(snapshot) = &mut document.snapshot {
+                settle_saved_edits(snapshot);
+            }
+            prepared.push(document);
         }
         prepared
     })
+}
+
+/// An unsaved buffer that its file already holds has nothing left to save: the
+/// edits were written after this session was stored, by a run that ended before
+/// storing it again or by another run of the same Twin.
+fn settle_saved_edits(snapshot: &mut DocumentSnapshot) {
+    let DocumentOrigin::File { path, .. } = &snapshot.origin else {
+        return;
+    };
+    if snapshot.dirty
+        && lunco_storage::read_file_sync(path)
+            .is_ok_and(|bytes| bytes == snapshot.source.as_bytes())
+    {
+        snapshot.dirty = false;
+    }
 }
 
 fn seed_workspace_state_last(world: &mut World, root: &Path, json: Option<String>) {
@@ -1735,6 +1780,64 @@ mod tests {
         assert!(last.seeded);
     }
 
+    #[test]
+    fn a_skipped_document_leaves_the_session_and_keeps_the_active_one() {
+        let document = |id| DocumentSnapshot {
+            kind: "usd".into(),
+            origin: DocumentOrigin::untitled("Untitled"),
+            title: String::new(),
+            source: String::new(),
+            dirty: false,
+            id,
+            tab_instance: 0,
+            view_state: serde_json::Value::Null,
+        };
+        let admitted = |active| {
+            let mut state = WorkspaceState {
+                documents: vec![document(1), document(2), document(3)],
+                active_document: Some(active),
+                ..Default::default()
+            };
+            let prepared = vec![
+                PreparedDocumentSnapshot::new(document(1)),
+                PreparedDocumentSnapshot::skipped("gone"),
+                PreparedDocumentSnapshot::new(document(3)),
+            ];
+            admit_prepared_documents(&mut state, prepared);
+            let ids: Vec<u64> = state.documents.iter().map(|saved| saved.id).collect();
+            (ids, state.active_document)
+        };
+        assert_eq!(admitted(2), (vec![1, 3], Some(1)));
+        assert_eq!(admitted(1), (vec![1, 3], None));
+    }
+
+    #[test]
+    fn edits_the_file_already_holds_are_no_longer_unsaved() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("flip.usda");
+        std::fs::write(&path, "edited").unwrap();
+        let settled = |path: PathBuf, source: &str| {
+            let mut snapshot = DocumentSnapshot {
+                kind: "usd".into(),
+                origin: DocumentOrigin::File {
+                    path,
+                    writable: true,
+                },
+                title: String::new(),
+                source: source.into(),
+                dirty: true,
+                id: 1,
+                tab_instance: 0,
+                view_state: serde_json::Value::Null,
+            };
+            settle_saved_edits(&mut snapshot);
+            !snapshot.dirty
+        };
+        assert!(settled(path.clone(), "edited"));
+        assert!(!settled(path, "edited again"));
+        assert!(!settled(folder.path().join("gone.usda"), "edited"));
+    }
+
     /// FNV-1a is stable for a given input — the keying must not drift,
     /// or yesterday's state files become unfindable.
     #[test]
@@ -1877,6 +1980,7 @@ mod tests {
                         }],
                         width: 640.0,
                         height: 360.0,
+                        perspective: Some("analysis".into()),
                         position: Some([120.0, 80.0]),
                     }],
                 },

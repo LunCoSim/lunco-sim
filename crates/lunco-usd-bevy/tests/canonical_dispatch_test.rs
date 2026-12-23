@@ -108,6 +108,9 @@ def Xform "World"
 }
 "#;
 
+#[path = "../../lunco-usd-viewport-runtime/tests/support/quality.rs"]
+mod quality;
+
 fn app() -> App {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
@@ -119,6 +122,9 @@ fn app() -> App {
         lunco_usd_bevy::UsdProjectionPlugin,
         lunco_usd_bevy::UsdVisualPlugin,
     ));
+    app.world_mut()
+        .resource_mut::<lunco_render::RenderingQualitySettings>()
+        .apply_profile(quality::preview_quality());
     app
 }
 
@@ -242,11 +248,13 @@ def Cylinder "Post" {
 }
 "#,
     );
-    assert!(
-        app.world_mut()
-            .non_send_mut::<CanonicalStages>()
-            .rebuild(stage_id, &rebuilt)
-    );
+    app.world_mut()
+        .non_send_mut::<CanonicalStages>()
+        .replace_rebuilt(
+            stage_id,
+            CanonicalStage::from_recipe(&rebuilt).unwrap(),
+            None,
+        );
     assert!(
         app.world()
             .non_send::<CanonicalStages>()
@@ -259,6 +267,17 @@ def Cylinder "Post" {
         .entity_mut(entity)
         .remove::<UsdSceneProjected>()
         .insert(UsdSceneProjectionQueued);
+    // The replacement holds projection until its native asset paths are
+    // admitted; the host's preparation owner does that for this generation.
+    for _ in 0..8 {
+        app.update();
+    }
+    assert!(app.world().get::<UsdSceneProjected>(entity).is_none());
+    app.world_mut()
+        .non_send_mut::<CanonicalStages>()
+        .get_mut(stage_id)
+        .unwrap()
+        .set_native_asset_paths(Default::default());
     for _ in 0..256 {
         app.update();
         if app.world().get::<UsdSceneProjected>(entity).is_some() {
@@ -476,12 +495,23 @@ fn recipe_asset_instantiates_from_prepared_projection_plan() {
     );
 
     // (i) Guide purpose inherits from the parent. Without an authored
-    // VisibilityAPI opinion, native effective visibility hides this cutter.
+    // VisibilityAPI opinion, native effective visibility hides this cutter. Its
+    // geometry stays prepared, so a visibility change needs no projection.
     let cutter_e =
         entity_at(&mut app, "/World/Cutters/PortholeCutter").expect("cutter prim entity");
     assert!(
-        app.world().get::<Mesh3d>(cutter_e).is_none(),
+        app.world().get::<Mesh3d>(cutter_e).is_some(),
+        "hidden geometry stays prepared"
+    );
+    assert_eq!(
+        app.world().get::<Visibility>(cutter_e),
+        Some(&Visibility::Hidden),
         "an inherited guide without a visible VisibilityAPI opinion remains hidden"
+    );
+    assert_ne!(
+        app.world().get::<Visibility>(box_e),
+        Some(&Visibility::Hidden),
+        "a prim of default purpose is shown"
     );
 }
 

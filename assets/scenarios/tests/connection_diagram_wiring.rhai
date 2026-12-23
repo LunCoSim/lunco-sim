@@ -10,17 +10,33 @@ const PORT_TYPE = "double";
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["InspectConnectionDiagram", "ListOpenDocuments"], required_inputs: [] }
+       query_reads: ["ReadExposures", "InspectConnectionDiagram", "ListOpenDocuments"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
-    this.done = false; this.elapsed = 0.0; this.checks = []; this.waiting_for = "the diagram";
+    this.done = false; this.checks = []; this.waiting_for = "the diagram";
     subscribe("TASK_FAILED");
     this.doc = ();
     this.result = cmd("OpenUsdSourceDocument", #{ source: NETWORK });
 }
 
-fn diagram() { query("InspectConnectionDiagram") }
+// The window owns the diagram, so a read answers on a later update. A method:
+// `this.poll_diagram()` is true once it has stored a new answer in `this.d`.
+fn poll_diagram() {
+    let d = this.window_query("diagram", "InspectConnectionDiagram", #{});
+    if d == () { return false; }
+    if d.ok == false { throw "InspectConnectionDiagram failed: " + d; }
+    this.d = d;
+    true
+}
+
+fn poll_documents() {
+    let data = this.window_query("documents", "ListOpenDocuments", #{});
+    if data == () { return false; }
+    if data.ok == false { throw "ListOpenDocuments failed: " + data; }
+    this.documents = data.open_documents;
+    true
+}
 
 fn diagram_node(d, key) {
     for node in d.nodes { if node.key == key { return node; } }
@@ -43,8 +59,7 @@ fn on_event(me, evt, ctx) {
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.elapsed > 30.0 { this = failed_state(this, "timeout"); }
+    if this.window_overdue(1800) { this = failed_state(this, "timeout"); }
 }
 
 // The owned network document opens; then the canvas shows it instead of the live scene.
@@ -53,7 +68,8 @@ fn network_open(me) {
     if result.status == "pending" { return false; }
     this.open_status = result.status;
     if result.status != "applied" { return true; }
-    for document in query("ListOpenDocuments").open_documents {
+    if !this.poll_documents() { return false; }
+    for document in this.documents {
         if document.kind == "usd" && document.title == "network" { this.doc = document.doc_id; }
     }
     this.doc != ()
@@ -69,8 +85,9 @@ fn show_network(me) {
 fn network_opened(me) { this.open_status == "applied" }
 
 fn network_diagram(me) {
-    let d = diagram();
-    d != () && d.built == true && !d.active_scene
+    if !this.poll_diagram() { return false; }
+    let d = this.d;
+    d.built == true && !d.active_scene
 }
 
 fn wire(doc, sink, sources) {
@@ -89,7 +106,7 @@ fn wire_found(d) {
 }
 
 fn add_source(me) {
-    let d = diagram();
+    let d = this.d;
     this.before = d.connection_count.to_int();
     let sources = [];
     for edge in d.connections {
@@ -105,11 +122,11 @@ fn add_source(me) {
 fn wired(me) {
     let result = command_result(this.result.id);
     if result.status == "pending" { return false; }
-    result.status != "applied" || wire_found(diagram())
+    this.poll_diagram() && (result.status != "applied" || wire_found(this.d))
 }
 
 fn verify_wire(me) {
-    let d = diagram();
+    let d = this.d;
     this.checks.push(t_true(command_result(this.result.id).status == "applied", "referenced sink accepts a local connection opinion"));
     this.checks.push(t_true(wire_found(d) && d.connection_count.to_int() == this.before + 1, "composed wiring appears in the USD diagram"));
 }
@@ -121,7 +138,10 @@ fn undo_wire(me) {
     cmd("UndoDocument", #{ doc_id: this.doc });
 }
 
-fn topology_restored(me) { diagram().connection_count.to_int() == this.before }
+fn topology_restored(me) { this.poll_diagram() && this.d.connection_count.to_int() == this.before }
+
+// The command has its result and a diagram read requested after it has answered.
+fn settled_diagram(me) { command_result(this.result.id).status != "pending" && this.poll_diagram() }
 
 fn verify_undo_and_wire_absent(me) {
     this.checks.push(t_true(true, "undo removes the local opinion and restores inherited topology"));
@@ -131,7 +151,7 @@ fn verify_undo_and_wire_absent(me) {
 
 fn verify_absent_rejected(me) {
     this.checks.push(t_true(rejected(command_result(this.result.id)), "missing composed sink rejects without crashing"));
-    this.checks.push(t_true(diagram().connection_count.to_int() == this.before, "rejected wiring leaves topology intact"));
+    this.checks.push(t_true(this.d.connection_count.to_int() == this.before, "rejected wiring leaves topology intact"));
     this.done = true; report_verdict(this.checks, "DIAGRAM WIRING", "DIAGRAM_WIRING");
 }
 
@@ -141,6 +161,6 @@ fn task(me, ctx) {
         wait_until(Fn("network_diagram")), once(Fn("add_source")),
         wait_until(Fn("wired")), once(Fn("verify_wire")), check(Fn("wire_applied")),
         once(Fn("undo_wire")), wait_until(Fn("topology_restored")), once(Fn("verify_undo_and_wire_absent")),
-        wait_until(Fn("settled")), once(Fn("verify_absent_rejected")),
+        wait_until(Fn("settled_diagram")), once(Fn("verify_absent_rejected")),
     ])
 }

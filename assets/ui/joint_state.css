@@ -1,0 +1,11 @@
+@import "engine_panel.css";
+
+#joint-state-joints {
+  display: var(--ui-joints-display);
+  flex-direction: column;
+  flex-grow: 1;
+  min-height: 0px;
+  row-gap: var(--space-item);
+}
+#joint-state-empty { display: var(--ui-empty-display); }
+#joint-state .table-cell { font-size: var(--font-body); }

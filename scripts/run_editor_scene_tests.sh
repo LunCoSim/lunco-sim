@@ -18,10 +18,18 @@ export LUNCOSIM_EPHEMERAL_SETTINGS=1
 export LUNCOSIM_ISOLATED_RUN=1
 export LUNCOSIM_CONFIG="$REPO_ROOT/target/scene-tests/config-editor-suite-$$"
 
+# A Wayland compositor may ignore a window's resize request, which the runtime
+# UI size tests depend on. Run under XWayland when the session offers it.
+if [[ -n "${DISPLAY:-}" ]]; then
+    unset WAYLAND_DISPLAY
+fi
+
 BIN="${LUNCOSIM_BIN:-target/debug/luncosim}"
 export LUNCOSIM_BIN="$BIN"
 EDITOR_TIMEOUT="${EDITOR_TIMEOUT:-120}"
 EDITOR_API_PORT="${EDITOR_API_PORT:-4700}"
+# Scenes run this many at a time; each app uses about 1.5 GB of memory.
+EDITOR_JOBS="${EDITOR_JOBS:-3}"
 LOG_DIR="target/scene-tests"
 
 if [[ ! -x "$BIN" ]]; then
@@ -34,6 +42,11 @@ if ! [[ "$EDITOR_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
 fi
 if ! [[ "$EDITOR_API_PORT" =~ ^[1-9][0-9]*$ && "$EDITOR_API_PORT" -le 65535 ]]; then
     echo "editor scene gate: EDITOR_API_PORT must be a valid TCP port" >&2
+    exit 2
+fi
+
+if ! [[ "$EDITOR_JOBS" =~ ^[1-9][0-9]*$ ]]; then
+    echo "editor scene gate: EDITOR_JOBS must be a positive integer" >&2
     exit 2
 fi
 
@@ -94,27 +107,58 @@ if ((EDITOR_API_PORT + ${#SCENES[@]} - 1 > 65535)); then
     exit 2
 fi
 
-mkdir -p "$LOG_DIR"
-overall=0
-passed=0
-index=0
-for scene in "${SCENES[@]}"; do
-    name="$(basename "$scene" .usda)"
+# A scene runs alone when its scenario injects window input, which a second
+# window would interrupt by taking focus, or sets the transport rate to measure
+# real time, which a busy machine would skew.
+runs_alone() {
+    local script
+    for script in $(grep -oE '[A-Za-z0-9_./-]+\.rhai' "assets/$1" | sort -u); do
+        script="${script#lunco://}"
+        [[ -f "assets/$script" ]] || script="$(dirname "$1")/$script"
+        grep -qE 'input_pointer|input_key|input_focus|InjectWindowInput|set_rate\(' \
+            "assets/$script" 2>/dev/null && return 0
+    done
+    return 1
+}
+
+run_scene() {
+    local scene="$1" index="$2" name log output
+    # Many scenes share a file name, so the log is named by the scene path.
+    name="${scene#scenes/tests/}"
+    name="${name%.usda}"
+    name="${name//\//_}"
     log="$LOG_DIR/$name.editor.log"
-    port=$((EDITOR_API_PORT + index))
-    index=$((index + 1))
-    echo "==> editor $name"
-    if LUNCOSIM_CONFIG="$LOG_DIR/config-${name}-$$-$index" \
+    if output="$(LUNCOSIM_CONFIG="$LOG_DIR/config-${name}-$$-$index" \
         "$PYTHON" scripts/api/run_editor_scene_test.py \
-        --port "$port" \
+        --port "$((EDITOR_API_PORT + index))" \
         --timeout "$EDITOR_TIMEOUT" \
         --scene "$scene" \
-        --log "$log"; then
-        passed=$((passed + 1))
-    else
-        overall=1
+        --log "$log" 2>&1)"; then
+        : > "$RESULTS/$index.pass"
     fi
+    printf '==> editor %s\n%s\n' "$name" "$output"
+}
+
+mkdir -p "$LOG_DIR"
+RESULTS="$LOG_DIR/results-editor-$$"
+mkdir -p "$RESULTS"
+alone=()
+for index in "${!SCENES[@]}"; do
+    if ((EDITOR_JOBS == 1)) || runs_alone "${SCENES[$index]}"; then
+        alone+=("$index")
+        continue
+    fi
+    while (($(jobs -rp | wc -l) >= EDITOR_JOBS)); do
+        wait -n
+    done
+    run_scene "${SCENES[$index]}" "$index" &
+done
+wait
+for index in "${alone[@]}"; do
+    run_scene "${SCENES[$index]}" "$index"
 done
 
+passed=$(find "$RESULTS" -name '*.pass' | wc -l)
+rm -rf "$RESULTS"
 echo "editor scene gate: ${passed}/${#SCENES[@]} passed"
-exit "$overall"
+((passed == ${#SCENES[@]}))

@@ -109,7 +109,7 @@ fn focus(role, preview, doc, edit_target) {
     } else {
         cmd("FocusPanel", #{ id: panel })
     };
-    #{ ok: result.ok, role: role, panel: panel, preview: preview, doc_id: doc, edit_target: edit_target, command: result }
+    #{ ok: !cmd_refused(result), role: role, panel: panel, preview: preview, doc_id: doc, edit_target: edit_target, command: result }
 }
 
 // Open one complete Editor workspace. Repeating this with another preview id
@@ -117,7 +117,7 @@ fn focus(role, preview, doc, edit_target) {
 // unresolved identities instead of this library guessing.
 fn open_session(preview, doc, edit_target) {
     let perspective = cmd("ActivatePerspective", #{ id: "editor" });
-    if perspective.ok == false {
+    if cmd_refused(perspective) {
         return #{ ok: false, error: "Editor perspective could not be activated", perspective: perspective };
     }
     let opened = assembly_edit::preview_open(preview, doc, edit_target);
@@ -165,7 +165,7 @@ fn open_review(preview, doc, edit_target) {
 /// explicit and keeps hidden previews from mutating the visible Inspector.
 fn select_prim(preview, path, extend, toggle) {
     let focused = cmd("FocusUsdPreview", #{ preview: preview });
-    if focused.ok == false {
+    if cmd_refused(focused) {
         return #{ ok: false, focus: focused };
     }
     let selected = cmd("SelectUsdPrim", #{
@@ -174,5 +174,5 @@ fn select_prim(preview, path, extend, toggle) {
         extend: extend,
         toggle: toggle,
     });
-    #{ ok: selected.ok, focus: focused, selection: selected }
+    #{ ok: !cmd_refused(selected), focus: focused, selection: selected }
 }

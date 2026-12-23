@@ -572,7 +572,7 @@ impl SceneResource for BlueprintBindingState {}
 /// different way and make periodic lines move at large coordinates.
 #[allow(private_interfaces)]
 pub fn wire_blueprint_origin(
-    origin: Query<(&CellCoord, &Grid), With<lunco_spatial::OriginAnchor>>,
+    origin: Query<(&CellCoord, &Transform, &Grid), With<lunco_spatial::OriginAnchor>>,
     active_frame: Option<Res<lunco_spatial::ActivePhysicsFrame>>,
     frame_render: Query<&GlobalTransform>,
     shader_mats: Option<ResMut<Assets<ShaderMaterial>>>,
@@ -596,7 +596,7 @@ pub fn wire_blueprint_origin(
     let offset = origin
         .single()
         .ok()
-        .map(|(cell, grid)| grid.cell_to_float(cell).as_vec3())
+        .map(|(cell, transform, grid)| grid.grid_position_double(cell, transform).as_vec3())
         .unwrap_or(Vec3::ZERO);
     let mut blueprint_origin = offset;
     let mut frame_origin = Vec3::ZERO;

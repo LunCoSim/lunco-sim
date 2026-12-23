@@ -14,12 +14,11 @@ fn has_operation(operations, name) {
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["ListOpenDocuments", "QueryUsdPrim", "InspectUsdDocument", "InspectUsdEditSession", "InspectUsdViewport", "InspectUsdSelection", "InspectUsdInspectionPresets", "ResolveUsdTarget"], required_inputs: [] }
+       query_reads: ["ListOpenDocuments", "QueryUsdPrim", "InspectUsdDocument", "InspectUsdEditSession", "InspectUsdViewport", "ReadExposures", "InspectUsdSelection", "InspectUsdInspectionPresets", "ResolveUsdTarget"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
     this.phase = 0;
-    this.elapsed = 0.0;
     this.done = false;
     this.original = ();
     this.fork = ();
@@ -27,12 +26,32 @@ fn on_start(me, ctx) {
     this.checks = [];
     this.inspection_preset = "selection-workflow";
     this.preset_checked = false;
+    this.preset_saved = false;
+    this.preset_applied = false;
     this.view = ();
 }
 
-fn ready(preview, doc) {
+// Answers of several window queries, collected until all have arrived.
+fn gather(key, requests) {
+    if !("gathered" in this) { this.gathered = #{}; }
+    if !(key in this.gathered) { this.gathered[key] = #{}; }
+    for name in requests.keys() {
+        if name in this.gathered[key] { continue; }
+        let request = requests[name];
+        let answer = this.window_query(key + "." + name, request[0], request[1]);
+        if answer != () { this.gathered[key][name] = answer; }
+    }
+    if this.gathered[key].len() < requests.len() { return (); }
+    let answers = this.gathered[key];
+    this.gathered.remove(key);
+    answers
+}
+
+// The window applies a command on a later update; its result settles then.
+fn settled(id) { command_result(id).status != "pending" }
+
+fn ready(viewport, preview, doc) {
     let generation = assembly_edit::describe(doc).generation;
-    let viewport = assembly_edit::viewport();
     for p in viewport.previews {
         if p.preview.to_string() == preview.to_string()
             && p.doc_id == doc && p.projection_ready
@@ -41,12 +60,29 @@ fn ready(preview, doc) {
     false
 }
 
+fn has_preset(presets, name) {
+    for preset in presets {
+        if preset.name == name { return true; }
+    }
+    false
+}
+
+fn shows_preset(viewport, view_id) {
+    for preview in viewport.previews {
+        for view in preview.views {
+            if view.view.to_string() == view_id.to_string() {
+                return view.active_preset == this.inspection_preset;
+            }
+        }
+    }
+    false
+}
+
 fn selection_doc(selection) {
     selection.doc_id
 }
 
-fn primary_view(preview, doc) {
-    let viewport = assembly_edit::viewport();
+fn primary_view(viewport, preview, doc) {
     for p in viewport.previews {
         if p.preview.to_string() == preview.to_string()
             && p.doc_id == doc && p.views != () && p.views.len() > 0 {
@@ -64,13 +100,15 @@ fn correction(context, generation) {
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.elapsed > 40.0 {
+    if this.window_overdue(1800) {
         this.checks.push(t_true(false, "selection workflow timeout phase " + this.phase));
         this.done = true;
         report_verdict(this.checks, "SELECTION AI WORKFLOW", "SELECTION_AI_WORKFLOW");
         return;
     }
+    let viewport = this.window_query("viewport", "InspectUsdViewport", #{});
+    if viewport == () { return; }
+    if viewport.ok == false { throw "InspectUsdViewport failed: " + viewport.error; }
     if this.phase == 0 {
         let docs = query("ListOpenDocuments");
         for record in docs.open_documents {
@@ -98,18 +136,26 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == 2 {
-        if !ready(ORIGINAL_PREVIEW, this.original) || !ready(FORK_PREVIEW, this.fork) { return; }
-        this.view = primary_view(FORK_PREVIEW, this.fork);
+        if !ready(viewport, ORIGINAL_PREVIEW, this.original) || !ready(viewport, FORK_PREVIEW, this.fork) { return; }
+        this.view = primary_view(viewport, FORK_PREVIEW, this.fork);
         if this.view == () { return; }
         this.original_generation = assembly_edit::describe(this.original).generation;
         this.fork_generation = assembly_edit::describe(this.fork).generation;
-        let saved = assembly_edit::save_inspection_preset(this.view, this.inspection_preset);
-        this.checks.push(t_true(saved.ok != false,
+        let empty = this.window_query("selection2", "InspectUsdSelection", #{});
+        if empty == () { return; }
+        // The preset commands have no result; the presets query reports them.
+        if !this.preset_saved {
+            assembly_edit::save_inspection_preset(this.view, this.inspection_preset);
+            this.preset_saved = true;
+        }
+        let stored = this.window_query("saved_presets", "InspectUsdInspectionPresets", #{});
+        if stored == () || stored.presets == ()
+            || !has_preset(stored.presets, this.inspection_preset) { return; }
+        this.checks.push(t_true(true,
             "inspection camera preset save is admitted through the typed view owner"));
-        let empty = assembly_edit::selection_context();
         this.checks.push(t_true(empty.selection_state == "no_selection"
             && empty.requires_single_target, "no selection cannot imply a target"));
-        let empty_authoring = assembly_builder::selected_authoring_context(());
+        let empty_authoring = assembly_builder::selected_authoring_context(empty);
         this.checks.push(t_true(!empty_authoring.ok,
             "selected authoring context rejects no selection"));
         assembly_ui::select_prim(FORK_PREVIEW, PART, false, false);
@@ -117,27 +163,39 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == 3 {
-        let selected = assembly_edit::selection_context();
+        let answers = this.gather("phase3", #{
+            selected: ["InspectUsdSelection", #{}],
+            presets: ["InspectUsdInspectionPresets", #{}],
+            hidden: ["InspectUsdSelection", #{ preview: ORIGINAL_PREVIEW }],
+            fork: ["InspectUsdSelection", #{ preview: FORK_PREVIEW }],
+        });
+        if answers == () { return; }
+        let selected = answers.selected;
         if selected.primary == () || selected.primary.path != PART { return; }
         this.context = selected;
-        let presets = assembly_edit::inspection_presets();
+        let presets = answers.presets;
         if presets.presets == () { return; }
         for preset in presets.presets {
             if preset.name == this.inspection_preset { this.preset_checked = true; }
         }
         if !this.preset_checked { return; }
-        let applied = assembly_edit::apply_inspection_preset(this.view, this.inspection_preset);
-        this.checks.push(t_true(applied.ok != false,
+        if !this.preset_applied {
+            let applied = assembly_edit::apply_inspection_preset(this.view, this.inspection_preset);
+            if applied.ok == false { throw "preset application rejected: " + applied.error; }
+            this.preset_applied = true;
+        }
+        if !this.shows_preset(viewport, this.view) { return; }
+        this.checks.push(t_true(true,
             "inspection camera preset applies to the addressed preview view"));
         this.checks.push(t_true(selection_doc(selected) == this.fork
             && selected.preview.to_string() == FORK_PREVIEW.to_string()
             && selected.selection_mode == "single" && !selected.requires_single_target,
             "selected part has exact fork and preview identity"));
-        let hidden = assembly_edit::selection_context_for(ORIGINAL_PREVIEW);
+        let hidden = answers.hidden;
         this.checks.push(t_true(selection_doc(hidden) == this.original
             && hidden.preview.to_string() == ORIGINAL_PREVIEW.to_string() && !hidden.focused
             && hidden.selection_state == "no_selection", "hidden same-name document stays isolated"));
-        let selected_authoring = assembly_builder::selected_authoring_context(12202);
+        let selected_authoring = assembly_builder::selected_authoring_context(answers.fork);
         let selected_authoring_message = if selected_authoring.ok {
             "selected authoring context preserves exact identity and edit target"
         } else {
@@ -152,7 +210,7 @@ fn on_tick(me, ctx) {
         this.checks.push(t_true(has_operation(
                 selected.primary.supported_operations, "UpdateComponent"),
             "component selection advertises the generic recipe-driven update plan"));
-        let component_context = component_editor::selected_update_context(12202, ());
+        let component_context = component_editor::selected_update_context(answers.fork, ());
         let component_context_message = if component_context.ok {
             "selected component context preserves the exact Editor checkpoint"
         } else {
@@ -178,8 +236,8 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == 4 {
-        let current = assembly_edit::selection_context();
-        if current.primary == () || current.primary.path != OTHER { return; }
+        let current = this.window_query("selection4", "InspectUsdSelection", #{});
+        if current == () || current.primary == () || current.primary.path != OTHER { return; }
         this.checks.push(t_true(current.primary.identity != this.context.primary.identity,
             "selection changed during planning is detectable"));
         this.checks.push(t_true(!has_operation(
@@ -194,8 +252,8 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == 5 {
-        let multiple = assembly_edit::selection_context();
-        if multiple.selected.len() != 2 { return; }
+        let multiple = this.window_query("selection5", "InspectUsdSelection", #{});
+        if multiple == () || multiple.selected.len() != 2 { return; }
         this.checks.push(t_true(multiple.selection_mode == "multiple"
             && multiple.requires_single_target, "ambiguous singular request requires clarification"));
         assembly_ui::select_prim(12202, PART, false, false);
@@ -203,8 +261,8 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == 6 {
-        let current = assembly_edit::selection_context();
-        if current.selected.len() != 1 || current.primary.path != PART { return; }
+        let current = this.window_query("selection6", "InspectUsdSelection", #{});
+        if current == () || current.selected.len() != 1 || current.primary.path != PART { return; }
         let current_doc = selection_doc(current);
         let document = assembly_edit::describe(current_doc);
         let proposal = correction(current, document.generation);
@@ -221,8 +279,10 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == 7 {
-        if !ready(12202, this.fork) { return; }
-        let retained = assembly_edit::selection_context_for(FORK_PREVIEW);
+        if !ready(viewport, 12202, this.fork) { return; }
+        let retained = this.window_query("selection7", "InspectUsdSelection",
+            #{ preview: FORK_PREVIEW });
+        if retained == () { return; }
         this.checks.push(t_true(retained.selection_mode == "single"
             && retained.primary.path == PART && retained.primary.identity == this.context.primary.identity,
             "a committed edit preserves the selected preview path and document identity through projection"));
@@ -264,13 +324,43 @@ fn on_tick(me, ctx) {
             this.fork, "/SelectionAiWorkflow", PART, true);
         let inspection_off = authoring_inspection::inspection_mode(
             this.fork, "/SelectionAiWorkflow", PART, false);
-        this.checks.push(t_true(inspection.ok && inspection.layers.ok
-                && inspection_off.ok && inspection_off.layers.ok,
-            "unified inspection mode controls reusable diagnostic layers"));
         let navigation = authoring_inspection::navigate_diagnostic(
             12202, this.view, #{ subject: PART });
-        this.checks.push(t_true(navigation.ok && navigation.path == PART,
+        this.inspection = inspection;
+        this.inspection_off = inspection_off;
+        this.navigation = navigation;
+        this.committed_generation = committed_generation;
+        this.phase = 71;
+        return;
+    }
+    if this.phase == 71 {
+        let inspection = this.inspection;
+        let inspection_off = this.inspection_off;
+        let navigation = this.navigation;
+        if inspection.ok && (!this.settled(inspection.layers.id)
+            || !this.settled(inspection_off.layers.id)) { return; }
+        let framed = false;
+        let navigated = this.window_query("selection71", "InspectUsdSelection",
+            #{ preview: FORK_PREVIEW });
+        if navigation.ok {
+            // The window frames the authored subject, which now sits at y = 1.
+            for preview in viewport.previews {
+                for view in preview.views {
+                    if view.view.to_string() == this.view.to_string()
+                        && (view.target[1] - 1.0).abs() < 0.001 { framed = true; }
+                }
+            }
+            if !framed || navigated == () { return; }
+        }
+        this.checks.push(t_true(inspection.ok && command_result(inspection.layers.id).ok
+                && inspection_off.ok && command_result(inspection_off.layers.id).ok,
+            "unified inspection mode controls reusable diagnostic layers"));
+        this.checks.push(t_true(navigation.ok && framed && navigated.primary.path == PART
+                && navigation.path == PART,
             "diagnostics navigate through canonical selection and preview framing"));
+        let committed_generation = this.committed_generation;
+        let changed = query("QueryUsdPrim", #{ doc_id: this.fork, path: PART });
+        let untouched = query("QueryUsdPrim", #{ doc_id: this.original, path: PART });
         this.checks.push(t_true(changed.attrs["xformOp:translate"][1] == 1.0,
             "correction reached selected document projection"));
         this.checks.push(t_true(untouched.attrs["xformOp:translate"][1] == 0.0
@@ -286,7 +376,7 @@ fn on_tick(me, ctx) {
     }
     if this.phase == 8 {
         let generation = assembly_edit::describe(this.fork).generation;
-        if !ready(12202, this.fork) { return; }
+        if !ready(viewport, 12202, this.fork) { return; }
         let restored = query("QueryUsdPrim", #{ doc_id: this.fork, path: PART });
         this.checks.push(t_true(restored.attrs["xformOp:translate"][1] == 0.0,
             "undo restores the selected part through the same projection"));
@@ -298,8 +388,10 @@ fn on_tick(me, ctx) {
     }
     if this.phase == 81 {
         let generation = assembly_edit::describe(this.fork).generation;
-        if generation <= this.pre_disable_generation || !ready(FORK_PREVIEW, this.fork) { return; }
-        let absent = assembly_edit::selection_context_for(FORK_PREVIEW);
+        if generation <= this.pre_disable_generation || !ready(viewport, FORK_PREVIEW, this.fork) { return; }
+        let absent = this.window_query("selection81", "InspectUsdSelection",
+            #{ preview: FORK_PREVIEW });
+        if absent == () { return; }
         this.checks.push(t_true(absent.primary == () && absent.stale_selection_count > 0,
             "the removed projection reports its saved selection as stale"));
         this.pre_enable_generation = generation;
@@ -310,8 +402,10 @@ fn on_tick(me, ctx) {
     }
     if this.phase == 82 {
         let generation = assembly_edit::describe(this.fork).generation;
-        if generation <= this.pre_enable_generation || !ready(FORK_PREVIEW, this.fork) { return; }
-        let retained = assembly_edit::selection_context_for(FORK_PREVIEW);
+        if generation <= this.pre_enable_generation || !ready(viewport, FORK_PREVIEW, this.fork) { return; }
+        let retained = this.window_query("selection82", "InspectUsdSelection",
+            #{ preview: FORK_PREVIEW });
+        if retained == () { return; }
         this.checks.push(t_true(retained.primary != ()
             && retained.primary.identity == this.context.primary.identity
             && retained.stale_selection_count == 0,
@@ -324,9 +418,16 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == 9 {
-        let closed = assembly_edit::selection_context_for(12202);
+        let answers = this.gather("phase9", #{
+            closed: ["InspectUsdSelection", #{ preview: 12202 }],
+            presets: ["InspectUsdInspectionPresets", #{}],
+        });
+        if answers == () { return; }
+        let closed = answers.closed;
+        if closed.ok != false || answers.presets.presets == ()
+            || has_preset(answers.presets.presets, this.inspection_preset) { return; }
         this.checks.push(t_true(closed.ok == false, "closed preview context is rejected"));
-        let presets = assembly_edit::inspection_presets();
+        let presets = answers.presets;
         let still_present = false;
         if presets.presets != () {
             for preset in presets.presets {

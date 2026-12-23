@@ -64,8 +64,10 @@ settle between admitted passes rather than scanning every grid in an idle gate.
 
 For a camera, compose the selected camera's authoritative f64 pose into the
 persistent `WorldGrid` and update the grid-direct `OriginAnchor`'s
-`(CellCoord, Transform)` split. `OriginAnchor` is the sole owner of
-`FloatingOrigin`; cameras never receive or transfer that marker. For a
+`(CellCoord, Transform)` split once the camera is farther than
+`RENDER_ORIGIN_REACH_M` from it. The sole `FloatingOrigin` is the anchor's child
+at its centre, because BigSpace ignores the marked entity's own translation;
+cameras never receive or transfer that marker. For a
 navigation precision check, use `RenderPrecisionQuery` and the anchor's typed
 `RenderOriginController` lease. Certify future native rebasing as well as the
 current transform; camera travel alone cannot bound an origin-cell jump. Include

@@ -5,8 +5,9 @@ use bevy::asset::AssetId;
 use bevy::log::{error, info};
 use bevy::math::DVec3;
 use bevy::prelude::{Entity, Quat, World};
+use lunco_mobility::wheel_axle::WheelPartRig;
 use lunco_mobility::{JointedWheelTire, RaycastSupportGeometryDirty, Suspension, WheelRaycast};
-use lunco_usd_bevy_scene::{UsdPrimPath, read_geometry_orientation};
+use lunco_usd_bevy_scene::{UsdPrimPath, UsdVisualMeshTarget, read_geometry_orientation};
 use lunco_usd_bevy_stage::{UsdRead, UsdStageAsset, canonical::CanonicalStages};
 use lunco_usd_sim_authoring::WheelParams;
 use lunco_usd_sim_core::PhysicalWheel;
@@ -67,7 +68,10 @@ pub(crate) fn validate_native_parameters(
         }
     }
     if params.suspension.is_some_and(|suspension| {
-        let distance = lunco_mobility::suspension_ray_max_distance(suspension.rest_length);
+        let distance = lunco_mobility::suspension_ray_max_distance(
+            lunco_mobility::suspension_ray_lead_in(suspension.rest_length, params.radius)
+                + suspension.rest_length,
+        );
         !distance.is_finite() || distance > f64::from(f32::MAX)
     }) {
         return Err("wheel suspension ray exceeds the native query range".to_owned());
@@ -253,8 +257,8 @@ pub(crate) fn resync_wheels_for_stage(
                             ));
                             continue;
                         }
-                        match crate::authored_wheel_geometry(&view, &sp) {
-                            Ok(geometry) => Some(geometry.collider),
+                        match crate::authored_wheel_collider(&view, &sp) {
+                            Ok(collider) => Some(collider),
                             Err(error) => {
                                 failures.push((
                                     Some(*entity),
@@ -320,7 +324,24 @@ pub(crate) fn resync_wheels_for_stage(
         if !u.physical {
             if let Some(mut wheel) = world.get_mut::<WheelRaycast>(u.entity) {
                 u.params.apply_to_raycast(&mut wheel);
-                wheel.visual_base_rotation = u.visual_basis;
+                let mount = wheel.visual_mount_basis.is_some();
+                if mount {
+                    wheel.visual_mount_basis = Some(u.visual_basis);
+                }
+                let rig = WheelPartRig {
+                    axle_axis: wheel.axle_axis,
+                    rest_length: u.params.suspension.map_or(0.0, |s| s.rest_length),
+                    wheel_radius: wheel.wheel_radius,
+                };
+                let mut entity = world.entity_mut(u.entity);
+                entity.insert(rig);
+                let drawn = entity.get::<UsdVisualMeshTarget>().map(|target| target.0);
+                if mount
+                    && let Some(drawn) = drawn
+                    && let Some(mut transform) = world.get_mut::<bevy::prelude::Transform>(drawn)
+                {
+                    transform.rotation = u.visual_basis;
+                }
             }
             if let Some(mut susp) = world.get_mut::<Suspension>(u.entity) {
                 u.params.apply_to_suspension(&mut susp);
@@ -334,11 +355,13 @@ pub(crate) fn resync_wheels_for_stage(
             ) {
                 ray.origin = DVec3::new(
                     0.0,
-                    lunco_mobility::strut_offset(susp.rest_length, u.params.radius),
+                    lunco_mobility::suspension_ray_origin(susp.rest_length, u.params.radius),
                     0.0,
                 );
-                ray.max_distance =
-                    lunco_mobility::suspension_ray_max_distance(susp.rest_length) as f32;
+                ray.max_distance = lunco_mobility::suspension_ray_max_distance(
+                    lunco_mobility::suspension_ray_lead_in(susp.rest_length, u.params.radius)
+                        + susp.rest_length,
+                ) as f32;
             }
             continue;
         }

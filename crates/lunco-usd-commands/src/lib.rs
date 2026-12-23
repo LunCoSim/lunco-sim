@@ -2567,9 +2567,11 @@ fn validate_live_attribute_types(
     // a second or more of the frame. A live stage behind the document (an edit not yet projected) is not used.
     let generation = document.generation();
     let live_is_current = scenes.is_some_and(|scenes| {
-        scenes.entries().any(|(entry, _, _, applied, view_applied, _)| {
-            entry == doc && applied == Some(generation) && view_applied == Some(generation)
-        })
+        scenes
+            .entries()
+            .any(|(entry, _, _, applied, view_applied, _)| {
+                entry == doc && applied == Some(generation) && view_applied == Some(generation)
+            })
     });
     if live_is_current
         && let Some(live) = lunco_usd_bevy_twin::canonical_stage_for_document(world, doc)
@@ -2596,9 +2598,24 @@ fn validate_live_attribute_types(
 fn validate_view_attribute_types(document: &UsdDocument, ops: &[UsdOp]) -> Result<(), String> {
     for op in ops {
         let (path, name, requested) = match op {
-            UsdOp::SetAttribute { path, name, type_name, .. }
-            | UsdOp::SetTimeSample { path, name, type_name, .. }
-            | UsdOp::SetConnection { path, name, type_name, .. } => (path, name, type_name),
+            UsdOp::SetAttribute {
+                path,
+                name,
+                type_name,
+                ..
+            }
+            | UsdOp::SetTimeSample {
+                path,
+                name,
+                type_name,
+                ..
+            }
+            | UsdOp::SetConnection {
+                path,
+                name,
+                type_name,
+                ..
+            } => (path, name, type_name),
             _ => continue,
         };
         let Ok(attr) = openusd::sdf::Path::new(&format!("{path}.{name}")) else {
@@ -2837,15 +2854,15 @@ fn validate_attribute_types_in_stage(
                 ));
             }
             let Some(source_type) = source_type else {
-                if type_name == "double" && is_environment_probe_output(source_name) {
-                    if prim
+                if type_name == "double"
+                    && let Some(provider) = api_schema_of_output(source_name)
+                    && prim
                         .api_schemas()
                         .map_err(|error| error.to_string())?
                         .iter()
-                        .any(|schema| schema.as_str() == "LunCoEnvironmentProbeAPI")
-                    {
-                        continue;
-                    }
+                        .any(|schema| schema.as_str() == provider)
+                {
+                    continue;
                 }
                 if type_name == "double"
                     && is_sight_line_output(source_name)
@@ -2886,12 +2903,20 @@ fn attribute_type_is_replaced(ops: &[UsdOp], path: &str, name: &str) -> bool {
     })
 }
 
-/// Environment probes expose their fixed schema outputs without a local
-/// authored declaration.
-fn is_environment_probe_output(name: &str) -> bool {
-    name.strip_prefix("outputs:").is_some_and(|connector| {
-        lunco_cosim_core::ENVIRONMENT_PROBE_BASE_OUTPUTS.contains(&connector)
-    })
+/// The applied schema whose prims expose `name` as a fixed output without a
+/// local authored declaration.
+fn api_schema_of_output(name: &str) -> Option<&'static str> {
+    let connector = name.strip_prefix("outputs:")?;
+    [
+        (
+            lunco_cosim_core::ENVIRONMENT_PROBE_BASE_OUTPUTS,
+            "LunCoEnvironmentProbeAPI",
+        ),
+        (lunco_cosim_core::ORBIT_STATE_OUTPUTS, "LunCoOrbitStateAPI"),
+        (lunco_cosim_core::DATASET_OUTPUTS, "LunCoDatasetAPI"),
+    ]
+    .into_iter()
+    .find_map(|(outputs, schema)| outputs.contains(&connector).then_some(schema))
 }
 
 /// A `LunCoSightLine` exposes its fixed schema outputs without a local
@@ -4058,7 +4083,6 @@ mod tests {
         );
     }
 }
-
 
 /// Keep each mounted document composed for authoring, so an edit does not pay for composing a large scene (see
 /// `UsdDocument::with_authoring_stage`). Edits keep the stage current themselves; it goes cold only when its inputs

@@ -130,3 +130,49 @@ impl ToolHookBinding {
         self.lifetime.validate(scene)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    struct Probe;
+    impl lunco_tools::Tool for Probe {
+        fn name(&self) -> &str {
+            "probe"
+        }
+        fn backend(&self) -> &str {
+            "test"
+        }
+        fn functions(&self) -> Vec<String> {
+            vec!["on_action/1".into()]
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn a_twin_tool_binds_only_for_its_own_twin() {
+        let tools = lunco_tools::ToolRegistry::default();
+        tools.register_scoped(lunco_tools::ToolScope::Twin("7".into()), Arc::new(Probe));
+        tools.set_active_twin(Some("7".into()));
+        let bind = |publisher| {
+            ToolHookBinding::for_owner(
+                &tools,
+                "probe".into(),
+                "on_action".into(),
+                publisher,
+                ToolHookBindingRetention::Surface,
+            )
+        };
+        assert!(bind(Some(7)).is_ok());
+        for outsider in [Some(8), None] {
+            assert!(
+                bind(outsider)
+                    .unwrap_err()
+                    .contains("does not belong to the publishing Twin")
+            );
+        }
+    }
+}

@@ -1171,25 +1171,36 @@ impl ModelicaCompiler {
             return Ok(selected.clone());
         }
         let mut parser = lunco_modelica_ast::rumoca_adapter::SourceFileParser::default();
-        let primary = parser.parse_with_document(filename, source)?;
-        let selected = primary
-            .snapshot
-            .definition
-            .qualified_class_name(model_name)
-            .ok_or_else(|| {
-                format!("source `{filename}` does not declare one unique class `{model_name}`")
-            })?;
-        self.requested_source_roots =
-            lunco_modelica_ast::source_dependencies::required_source_roots(
-                &primary.snapshot.definition,
-            )
-            .into_iter()
-            .collect();
-        let mut documents = vec![(primary, lunco_hash::content::cid(source.as_bytes()))];
-        let mut seen = std::collections::HashMap::from([(
-            filename.to_owned(),
-            lunco_hash::content::cid(source.as_bytes()),
-        )]);
+        let mut documents = Vec::new();
+        let mut seen = std::collections::HashMap::new();
+        let selected = if source.is_empty() {
+            // A library document carries no overlay: its exact qualified class
+            // compiles from the source root the caller admitted with it.
+            self.requested_source_roots = lunco_modelica_ast::modelica_path_parts(model_name)
+                .into_iter()
+                .take(1)
+                .collect();
+            model_name.to_owned()
+        } else {
+            let primary = parser.parse_with_document(filename, source)?;
+            let selected = primary
+                .snapshot
+                .definition
+                .qualified_class_name(model_name)
+                .ok_or_else(|| {
+                    format!("source `{filename}` does not declare one unique class `{model_name}`")
+                })?;
+            self.requested_source_roots =
+                lunco_modelica_ast::source_dependencies::required_source_roots(
+                    &primary.snapshot.definition,
+                )
+                .into_iter()
+                .collect();
+            let content = lunco_hash::content::cid(source.as_bytes());
+            seen.insert(filename.to_owned(), content);
+            documents.push((primary, content));
+            selected
+        };
         for (uri, text) in extras {
             let content = lunco_hash::content::cid(text.as_bytes());
             if let Some(previous) = seen.get(uri) {
@@ -1210,6 +1221,11 @@ impl ModelicaCompiler {
             documents.push((document, content));
         }
         self.prepare_requested_source_roots(source_roots_admitted)?;
+        if source.is_empty() && self.session.class_lookup_query(&selected).is_none() {
+            return Err(format!(
+                "library class `{selected}` is not loaded from its source root"
+            ));
+        }
         let mut admitted = Vec::new();
         let mut keep = std::collections::HashSet::new();
         for (document, content) in documents {

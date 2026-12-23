@@ -10,8 +10,9 @@
 //! child of an environment probe that names its target by USD relationship.
 //! The USD bridge binds that relationship to a [`SightLine`]; this module
 //! resolves it to a [`ResolvedSight`] and publishes the sight line's fixed
-//! direction, range and angular-radius outputs. Visibility through terrain is
-//! published by the terrain owner from the same resolved geometry.
+//! direction, range and angular-radius outputs. The share of the target that
+//! natural bodies leave clear is resolved here too; the terrain owner combines it
+//! with local terrain and publishes the visibility.
 //!
 //! Engine lighting resolves the celestial Sun and Earth by their internal
 //! [`DirectionSourceId`] through [`resolve_direction_for_frame`].
@@ -27,6 +28,8 @@ use lunco_cosim_core::{
     SIGHT_DIRECTION_Z_OUTPUT, SIGHT_RANGE_OUTPUT, SimComponent,
 };
 use lunco_spatial::coords::UnitDirection3;
+
+use crate::occlusion::{CelestialOccluder, fraction_clear_of_body};
 
 pub const SUN_DIRECTION_SOURCE: &str = "sun";
 pub const EARTH_DIRECTION_SOURCE: &str = "earth";
@@ -228,6 +231,46 @@ pub struct ResolvedSight {
     pub range_m: Option<f64>,
     /// Apparent angular radius of the target disc, radians.
     pub angular_radius: f64,
+    /// Fraction of the target disc, `0..=1`, that natural bodies leave clear.
+    /// Terrain and authored proxies are separate and owned by the sampler.
+    pub clear_of_bodies: f64,
+}
+
+/// Natural bodies that can stand between a probe and its target.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct OccludingBodies<'w, 's> {
+    bodies: Query<'w, 's, (Entity, &'static CelestialOccluder)>,
+}
+
+impl OccludingBodies<'_, '_> {
+    /// Visible fraction of the target disc behind the body that covers most of
+    /// it. Bodies that cover one target together usually overlap, so their
+    /// shares are not added. The target does not hide itself, and a body whose
+    /// owner publishes no pose has no place to hide anything from.
+    fn clear_fraction(
+        &self,
+        observer: Entity,
+        target: Option<Entity>,
+        direction: UnitDirection3,
+        range_m: Option<f64>,
+        angular_radius: f64,
+        poses: &lunco_physics::SimulationPoseQuery,
+    ) -> f64 {
+        self.bodies
+            .iter()
+            .filter(|(body, _)| Some(*body) != target)
+            .filter_map(|(body, occluder)| {
+                let (toward, distance) = point_from(observer, body, poses).ok()?;
+                Some(fraction_clear_of_body(
+                    occluder,
+                    toward.components() * distance,
+                    direction.components(),
+                    range_m,
+                    angular_radius,
+                ))
+            })
+            .fold(1.0, f64::min)
+    }
 }
 
 /// Collision-shape access for sizing a target without catalog radius data.
@@ -288,12 +331,21 @@ fn sight_geometry(
     poses: &lunco_physics::SimulationPoseQuery,
     radii: &Query<&DirectionTargetRadius>,
     shapes: &TargetShapes,
+    bodies: &OccludingBodies,
 ) -> Result<ResolvedSight, DirectionResolutionError> {
     match target {
         SightTarget::Ray(ray) => ray_in(observer, &ray, poses).map(|direction| ResolvedSight {
             direction,
             range_m: None,
             angular_radius: ray.angular_radius,
+            clear_of_bodies: bodies.clear_fraction(
+                observer,
+                None,
+                direction,
+                None,
+                ray.angular_radius,
+                poses,
+            ),
         }),
         SightTarget::Point(target) => {
             let (direction, range) = point_from(observer, target, poses)?;
@@ -307,10 +359,19 @@ fn sight_geometry(
                     shapes.bounding_radius(target, centre)
                 }
             };
+            let angular_radius = (radius.max(0.0) / range).min(1.0).asin();
             Ok(ResolvedSight {
                 direction,
                 range_m: Some(range),
-                angular_radius: (radius.max(0.0) / range).min(1.0).asin(),
+                angular_radius,
+                clear_of_bodies: bodies.clear_fraction(
+                    observer,
+                    Some(target),
+                    direction,
+                    Some(range),
+                    angular_radius,
+                    poses,
+                ),
             })
         }
     }
@@ -347,6 +408,7 @@ pub fn resolve_sight_lines(
     presence: Query<&PhysicalPresence>,
     radii: Query<&DirectionTargetRadius>,
     shapes: TargetShapes,
+    bodies: OccludingBodies,
     mut sights: Query<(
         Entity,
         &SightLine,
@@ -367,7 +429,7 @@ pub fn resolve_sight_lines(
             Some(ray) => SightTarget::Ray(ray),
             None => SightTarget::Point(target),
         };
-        let resolved = sight_geometry(sight.probe, target, &poses, &radii, &shapes);
+        let resolved = sight_geometry(sight.probe, target, &poses, &radii, &shapes, &bodies);
         let changed = match resolved {
             Ok(resolved) => {
                 // Same-tick consumers read the geometry in place; the first
@@ -450,6 +512,7 @@ pub fn resolve_probe_suns(
     q_targets: Query<(Entity, &DirectionTargetId)>,
     radii: Query<&DirectionTargetRadius>,
     shapes: TargetShapes,
+    occluding: OccludingBodies,
     mut probes: Query<
         (Entity, &mut SimComponent, Option<&mut ResolvedSun>),
         With<crate::EnvironmentProbe>,
@@ -461,7 +524,9 @@ pub fn resolve_probe_suns(
     diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
     mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
 ) {
-    use lunco_cosim_core::{SUN_GEOMETRY_OUTPUTS, SUN_IRRADIANCE_SOURCE_CONNECTOR, SUN_VISIBILITY_OUTPUT};
+    use lunco_cosim_core::{
+        SUN_GEOMETRY_OUTPUTS, SUN_IRRADIANCE_SOURCE_CONNECTOR, SUN_VISIBILITY_OUTPUT,
+    };
     // A scene that has finished loading and declares no Sun source can never
     // publish one: that is a terminal configuration fact, not a wait.
     let scene_settled = transitions
@@ -517,7 +582,9 @@ pub fn resolve_probe_suns(
                 },
                 &[SUN_GEOMETRY_OUTPUTS, &[SUN_VISIBILITY_OUTPUT, SUN_IRRADIANCE_SOURCE_CONNECTOR]],
             );
-            Some(target.and_then(|target| sight_geometry(probe, target, &poses, &radii, &shapes)))
+            Some(target.and_then(|target| {
+                sight_geometry(probe, target, &poses, &radii, &shapes, &occluding)
+            }))
         } else {
             None
         };

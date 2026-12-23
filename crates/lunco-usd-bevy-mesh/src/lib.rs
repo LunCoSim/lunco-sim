@@ -15,7 +15,8 @@ pub use primitive_assets::{PrimitiveMeshAssets, PrimitiveMeshRequest, PrimitiveM
 
 use lunco_usd_bevy_lathe as lathe;
 use lunco_usd_bevy_scene::{
-    ShapeDims, UsdPrimPath, UsdSceneChangeBatch, read_usd_mesh_points, read_usd_mesh_topology,
+    ShapeDims, UsdPrimPath, UsdSceneChangeBatch, UsdVisualMeshTarget, read_usd_mesh_points,
+    read_usd_mesh_topology,
 };
 use lunco_usd_bevy_stage::{
     UsdRead, UsdStageAsset, canonical::CanonicalStages, read, stage_convention,
@@ -224,34 +225,38 @@ pub fn build_primitive_mesh(
             width,
             length,
             axis,
-        } => {
-            // The generated plane is local XZ with a +Y normal. UsdGeomPlane
-            // defines X-axis width along Z and length along Y, so account for
-            // that axis-specific dimension mapping before the shared transform
-            // rotates the normal onto the authored axis.
-            let (mesh_width, mesh_length) = axis.plane_local_dimensions(width, length);
-            Some(
-                Plane3d::default()
-                    .mesh()
-                    .size(mesh_width as f32, mesh_length as f32)
-                    .into(),
-            )
-        }
+        } => Some(build_plane_mesh(width, length, axis)),
     }
+}
+
+/// Build the visual mesh of a `UsdGeomPlane`, which has no tessellation.
+///
+/// The generated plane is local XZ with a +Y normal. UsdGeomPlane
+/// defines X-axis width along Z and length along Y, so account for
+/// that axis-specific dimension mapping before the shared transform
+/// rotates the normal onto the authored axis.
+pub fn build_plane_mesh(width: f64, length: f64, axis: lunco_usd_bevy_scene::UsdGeomAxis) -> Mesh {
+    let (mesh_width, mesh_length) = axis.plane_local_dimensions(width, length);
+    Plane3d::default()
+        .mesh()
+        .size(mesh_width as f32, mesh_length as f32)
+        .into()
 }
 
 /// Rebuild built-in USD primitive meshes when the user changes Graphics quality.
 /// Dimensions are retained in [`UsdPrimitiveMesh`], so this is change-driven and
-/// does not repeat USD traversal or touch physics colliders.
+/// does not repeat USD traversal or touch physics colliders. A mounted primitive
+/// draws from the child its [`UsdVisualMeshTarget`] names.
 pub fn retessellate_primitive_meshes_on_quality_change(
     mut meshes: ResMut<Assets<Mesh>>,
     mut primitives: ResMut<PrimitiveMeshAssets>,
-    mut q: Query<(
+    q: Query<(
+        Entity,
         &UsdPrimitiveMesh,
-        &mut Mesh3d,
+        Option<&UsdVisualMeshTarget>,
         Option<&Name>,
-        Has<lunco_render::SharedMeshAsset>,
     )>,
+    mut drawn: Query<(&mut Mesh3d, Has<lunco_render::SharedMeshAsset>)>,
     quality: Res<lunco_render::RenderingQualitySettings>,
 ) {
     if !quality.is_changed() {
@@ -266,7 +271,12 @@ pub fn retessellate_primitive_meshes_on_quality_change(
             return;
         }
     };
-    for (primitive, mut handle, name, shared) in &mut q {
+    for (entity, primitive, target, name) in &q {
+        // A primitive whose mesh is still being built has nothing to rebuild.
+        let Ok((mut handle, shared)) = drawn.get_mut(target.map_or(entity, |target| target.0))
+        else {
+            continue;
+        };
         if shared {
             if let Some(next) = primitives.resolve_quality_edit(primitive.0, profile, &mut meshes) {
                 if next.id() != handle.0.id() {

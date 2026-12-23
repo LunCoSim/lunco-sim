@@ -1,0 +1,34 @@
+#usda 1.0
+(
+    defaultPrim = "TrollSat"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "TrollSat" (
+    prepend references = @lunco://components/comms/ground_station.usda@</GroundStation>
+    kind = "component"
+    displayName = "TrollSat, Antarctica"
+    doc = "TrollSat (KSAT), at Norway's Troll research station in Queen Maud Land. The southern partner of SvalSat.\n\nSee `structures/ground_stations/README.md` for the source and accuracy."
+)
+{
+    double lunco:anchor:lat = -72.012
+    double lunco:anchor:lon = 2.535
+    double lunco:anchor:height = 1270.0
+    int lunco:anchor:body = 399
+    over "Antenna"
+    {
+        over "YawHead"
+        {
+            over "DishGimbal"
+            {
+                over "DishHead"
+                {
+                    double3 xformOp:scale = (3.19, 3.19, 3.19) (
+                        doc = "3.7 m aperture = 1.16 · 3.19."
+                    )
+                }
+            }
+        }
+    }
+}

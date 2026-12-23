@@ -86,9 +86,33 @@ fn on_tick(me, ctx) {
     if this.waited > TIMEOUT_TICKS { this.finish("timed out in phase " + this.phase + " " + dataset("red")); return; }
     if this.phase == "declare" {
         // The Twin's datasets are discovered after the scene starts.
-        let declared = declare("red", declaration("spring-first", false));
+        let declared = declare("red", declaration("summer-first", false));
         if declared.contains("still being discovered") { return; }
         if !declared.starts_with("accepted ") { this.finish("the composite was refused: " + declared); return; }
+        this.priming = false;
+        this.phase = "prime";
+        return;
+    }
+    if this.phase == "prime" {
+        // The Twin cache outlives a run. Leave another source order installed,
+        // so the composite checked below is built by this run.
+        let primed = dataset("red");
+        if primed.state.kind == "missing" {
+            if !this.priming {
+                let declared = declare("red", declaration("summer-first", false));
+                if !declared.starts_with("accepted ") { this.finish("the composite was refused: " + declared); return; }
+                let requested = cmd("RequestDataset", #{ id: dataset("red").id });
+                if requested.ok != true { this.finish("RequestDataset was refused: " + requested); return; }
+                this.priming = true;
+            }
+            return;
+        }
+        if primed.state.kind == "failed" { this.finish("the priming composite failed: " + primed.state); return; }
+        if primed.state.kind != "installed" { return; }
+        let declared = declare("red", declaration("spring-first", false));
+        if !declared.starts_with("accepted ") { this.finish("the composite was refused: " + declared); return; }
+        this.checks.push(t_true(dataset("red").state.kind == "missing",
+            "the composite is unbuilt before it is requested: " + dataset("red").state));
         let with_url = declaration("spring-first", false);
         with_url.url = "https://fixture.invalid/red.tif";
         let refused = declare("with_url", with_url);

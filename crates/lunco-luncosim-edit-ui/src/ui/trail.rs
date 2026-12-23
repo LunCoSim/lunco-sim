@@ -7,14 +7,12 @@
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use lunco_core::MobilityRoot;
-use lunco_mobility::WheelRaycast;
 use lunco_mobility::support_contacts::WheelSupportContacts;
 use lunco_render::{PbrLook, SurfaceAlpha};
 use lunco_spatial::ActivePhysicsFrame;
 use lunco_spatial::coords::GridPos;
 use lunco_terrain_surface::annotations::SurfaceCurveAnnotation;
 use lunco_usd_geometry::ribbon::{RibbonPoint, build_ribbon_mesh};
-use lunco_usd_sim_core::PhysicalWheel;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 
@@ -270,7 +268,6 @@ impl Plugin for VehicleTrailPlugin {
                 (
                     ensure_vehicle_trail_history,
                     record_vehicle_trails,
-                    refresh_vehicle_trail_widths,
                     sync_ground_trail_annotations,
                     arm_trail_projection_rebuild,
                     rebuild_vehicle_trail_projection.run_if(trail_projection_rebuild_is_pending),
@@ -294,11 +291,12 @@ pub(crate) fn ensure_vehicle_trail_history(
     }
 }
 
-/// Record every queued tick of simulation wheel support contacts in order.
+/// Record the wheel support contacts of every tick presented so far, in order.
 pub(crate) fn record_vehicle_trails(
     active_frame: Res<ActivePhysicsFrame>,
     settings: Res<VehicleTrailSettings>,
     mut contacts: ResMut<WheelSupportContacts>,
+    presented: Res<lunco_core_runtime::SimTick>,
     registry: Res<lunco_api::registry::ApiEntityRegistry>,
     mut histories: Query<&mut VehicleTrailHistory, With<MobilityRoot>>,
     mut request: ResMut<TrailProjectionRebuildRequested>,
@@ -316,8 +314,7 @@ pub(crate) fn record_vehicle_trails(
         }
         return;
     }
-    let ticks: Vec<_> = contacts.drain().collect();
-    for tick in ticks {
+    for tick in contacts.drain_through(presented.0) {
         let active_wheels: HashSet<Entity> = tick
             .wheels
             .iter()
@@ -367,45 +364,6 @@ pub(crate) fn record_vehicle_trails(
                     lane.connected = false;
                 }
             }
-        }
-    }
-}
-
-/// Width edits and removed wheel realizations are presentation invalidations
-/// even while physics is paused. Broad wheel-component changes are not.
-fn refresh_vehicle_trail_widths(
-    mut histories: Query<&mut VehicleTrailHistory>,
-    wheels: Query<&WheelRaycast>,
-    physical: Query<&PhysicalWheel>,
-    mut request: ResMut<TrailProjectionRebuildRequested>,
-) {
-    for mut history in &mut histories {
-        let data = history.bypass_change_detection();
-        let mut changed = false;
-        data.lanes.retain(|wheel, lane| {
-            let width = wheels
-                .get(*wheel)
-                .map(|wheel| wheel.wheel_width)
-                .ok()
-                .or_else(|| {
-                    physical
-                        .get(*wheel)
-                        .ok()
-                        .map(|wheel| f64::from(wheel.wheel_width))
-                });
-            let Some(width) = width.filter(|w| w.is_finite() && *w > 0.0) else {
-                changed = true;
-                return false;
-            };
-            if lane.width != width {
-                lane.width = width;
-                changed = true;
-            }
-            true
-        });
-        if changed {
-            history.set_changed();
-            request.pending = true;
         }
     }
 }
@@ -822,12 +780,14 @@ pub(crate) fn sync_vehicle_trail_visuals(
 pub(crate) fn clear_vehicle_trails(
     mut projection: ResMut<TrailVisualProjection>,
     mut request: ResMut<TrailProjectionRebuildRequested>,
+    mut contacts: ResMut<WheelSupportContacts>,
     mut histories: Query<&mut VehicleTrailHistory>,
     trails: Query<Entity, With<VehicleTrailVisual>>,
     mut commands: Commands,
 ) {
     *projection = TrailVisualProjection::default();
     request.pending = true;
+    contacts.clear();
     for mut history in &mut histories {
         history.clear();
     }
@@ -959,7 +919,7 @@ impl lunco_api::queries::ApiQueryProvider for InspectVehicleTrailProvider {
                 name: "id".into(), type_name: "u64".into(), required: true,
                 description: "Stable identity of the topology-derived vehicle.".into(), allowed_values: None,
             }]), exactly_one_of: Vec::new(),
-            response: Some("{ annotation_edits, lanes: [{ wheel_id, width_m, wheel_width_m, render_width_m, contacting, sample_count, strokes: [{ id, count, start, end }], projection, published_revision, error }] }".into()),
+            response: Some("{ annotation_edits, lanes: [{ wheel_id, width_m, render_width_m, contacting, sample_count, strokes: [{ id, count, start, end }], projection, published_revision, error }] }".into()),
         }
     }
     fn simulation_read_scope(
@@ -1038,14 +998,6 @@ impl lunco_api::queries::ApiQueryProvider for InspectVehicleTrailProvider {
                         .map(|(_, revision)| *revision)
                 })
             });
-            let wheel_width = world
-                .get::<WheelRaycast>(wheel)
-                .map(|wheel| wheel.wheel_width)
-                .or_else(|| {
-                    world
-                        .get::<PhysicalWheel>(wheel)
-                        .map(|wheel| f64::from(wheel.wheel_width))
-                });
             let render_width = world.iter_entities().find_map(|entity| {
                 let marker = entity.get::<VehicleTrailVisual>()?;
                 if marker.vehicle != vehicle || marker.wheel != wheel {
@@ -1070,7 +1022,7 @@ impl lunco_api::queries::ApiQueryProvider for InspectVehicleTrailProvider {
                             .map(|run| run.width)
                     })
             });
-            lanes.push(api_value!({"wheel_id": registry.api_id_for(wheel).map(|id| id.get()), "width_m": lane.width, "wheel_width_m": wheel_width, "render_width_m": render_width, "contacting": lane.connected, "sample_count": lane.points.len(), "strokes": strokes, "projection": if lane.points.back().is_some_and(|p| p.terrain.is_some()) { "terrain" } else { "contact_mesh" }, "published_revision": published_revision, "error": lane.ground_errors.values().next().cloned().or_else(||publication.and_then(|p| p.error.clone()))}));
+            lanes.push(api_value!({"wheel_id": registry.api_id_for(wheel).map(|id| id.get()), "width_m": lane.width, "render_width_m": render_width, "contacting": lane.connected, "sample_count": lane.points.len(), "strokes": strokes, "projection": if lane.points.back().is_some_and(|p| p.terrain.is_some()) { "terrain" } else { "contact_mesh" }, "published_revision": published_revision, "error": lane.ground_errors.values().next().cloned().or_else(||publication.and_then(|p| p.error.clone()))}));
         }
         Ok(Some(
             api_value!({"lanes": lanes, "annotation_edits": history.annotation_edits}),

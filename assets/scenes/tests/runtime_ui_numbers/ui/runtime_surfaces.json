@@ -1,0 +1,21 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "numbers-panel",
+      "title": "numbers-panel",
+      "namespace": "numbers-panel",
+      "template": "ui/numbers.html",
+      "stylesheet": "ui/numbers.css",
+      "interactive": true,
+      "bindings": { "title": { "source": "title" } },
+      "placement": {
+        "mode": "window",
+        "anchor": "top_left",
+        "offset": [20, 80],
+        "width": 320,
+        "height": 420
+      }
+    }
+  ]
+}

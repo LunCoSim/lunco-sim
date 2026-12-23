@@ -102,6 +102,16 @@ impl HelpAnchors {
             })
     }
 
+    /// The area that shows the scene and nothing else: the docked viewport
+    /// panel, or everything between the menu and the status bar in a
+    /// perspective without docked panels.
+    pub fn scene_area(&self) -> Option<Rect> {
+        self.panel_rects
+            .get(crate::viewport::VIEWPORT_PANEL_ID.as_str())
+            .copied()
+            .or_else(|| self.get("panel.center"))
+    }
+
     /// Drop all recorded rectangles at the start of a new UI frame.
     pub fn clear(&mut self) {
         self.rects.clear();

@@ -101,7 +101,7 @@ pub(crate) fn feed_charts(world: &mut World, mut state: Local<FeedState>) {
     let signals = world.get_resource::<SignalRegistry>();
     let mut work = Vec::new();
     let mut result = FeedResult::new();
-    for (request, &window) in feeds.requests() {
+    for request in feeds.requests() {
         let entity = match resolve_live_prim(world, root, &request.prim) {
             Ok(entity) => entity,
             Err(reason) => {
@@ -120,7 +120,7 @@ pub(crate) fn feed_charts(world: &mut World, mut state: Local<FeedState>) {
         match signals.scalar_history(&signal) {
             Some(history) => {
                 let unit = signals.meta(&signal).and_then(|meta| meta.unit.clone());
-                work.push((request.clone(), window, unit, history.snapshot()));
+                work.push((request.clone(), unit, history.snapshot()));
             }
             None => {
                 let records_others = signals
@@ -147,17 +147,20 @@ pub(crate) fn feed_charts(world: &mut World, mut state: Local<FeedState>) {
         }
     }
     state.task = Some(AsyncComputeTaskPool::get().spawn(async move {
-        for (request, window, unit, snapshot) in work {
+        for (request, unit, snapshot) in work {
             let samples: Vec<(f64, f64)> = snapshot
                 .into_samples()
                 .into_iter()
                 .map(|sample| (sample.time, sample.value))
                 .collect();
-            let points = decimate_chart_samples(&samples, window);
-            let series = (!points.is_empty()).then(|| ChartSeries {
-                unit,
-                points: points.into(),
-            });
+            let series = samples
+                .first()
+                .zip(samples.last())
+                .map(|(first, last)| ChartSeries {
+                    unit,
+                    history: (first.0, last.0),
+                    points: decimate_chart_samples(&samples, request.span).into(),
+                });
             result.insert(request, Ok(series));
         }
         result
@@ -169,7 +172,7 @@ fn publish(world: &mut World, result: FeedResult) {
     let mut series = BTreeMap::new();
     let mut missing = BTreeMap::new();
     for (request, outcome) in result {
-        if !feeds.requests().contains_key(&request) {
+        if !feeds.requests().contains(&request) {
             continue;
         }
         match outcome {

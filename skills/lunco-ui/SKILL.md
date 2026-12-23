@@ -6,8 +6,7 @@ description: >
   solar system simulation — adding panels, building dashboards, creating
   inspectors, spawning UI, telemetry displays, docking layouts, themes,
   or anything involving egui, lunco-workbench, or Panel.
-  Also use when the user mentions typed commands, WidgetSystem, or 3D
-  world-space UI. Even if the request seems simple (like "add a button"),
+  Also use when the user mentions typed commands. Even if the request seems simple (like "add a button"),
   use this skill because the panel registration and command patterns
   are project-specific and not obvious from Bevy alone.
 ---
@@ -23,11 +22,17 @@ It is a design draft only; implementation and authentication are deferred.
 Before implementing ANY UI, read:
 
 ```
-crates/lunco-ui/ARCHITECTURE.md
+docs/architecture/11-workbench.md
+docs/architecture/runtime-authored-ui.md
 ```
 
-It explains the full architecture, step-by-step panel integration guide,
-and design decisions. This skill is a quick-reference summary.
+Section 11 of the first explains which crate owns what; the second is the guide
+for HTML panels. This skill is a quick-reference summary.
+
+`lunco-ui` is the one general UI crate and knows no domain. A domain crate
+publishes typed data and accepts typed commands, and never depends on
+`lunco-ui`, egui or HUI, not even behind a feature. Run
+`scripts/check_ui_boundary.sh` after changing dependencies.
 
 Windows **Settings → Debug → Show console on next start** dispatches
 `SetDebugConsoleStartup`; `lunco-luncosim-ui::debug_console` owns the persisted
@@ -87,7 +92,9 @@ signals contain explicit `target_gid`, `signal` and `caption` entries. Pass the
 same entry shape in `choices` to limit the picker to one object. Inspect
 with `InspectGraphHud` (the `huds` collection); style its native plot ids with
 `ConfigureLinePlot`. Omitting `hud` addresses the primary HUD. Allocate others
-with `CreateGraphHud` and close them with `RemoveGraphHud`.
+with `CreateGraphHud` and close them with `RemoveGraphHud`. A graph window shows
+in View only, unless it was added from the menu or a `+` in another perspective;
+`SetGraphHud { hud, perspective }` moves it.
 Selections validate atomically, retained channels preserve their styles, and
 scene teardown releases the HUD-owned grid and plots. Verify parameter choice,
 units, hide/show, invalid batches, instance isolation, native drag resizing,
@@ -522,8 +529,8 @@ A panel with nothing to show renders `lunco_workbench_widgets::empty_state`:
 an icon, a title that names the state, one line on how to fill the panel, and
 up to three actions that dispatch real typed commands (for example `OpenTwin`
 with an empty path for the folder picker). Do not show it beside a loading
-spinner. Log panels pass a `LogEmptyState` to `lunco_ui::log::render_log_view`,
-which draws it with the same widget. Every `ui.add_enabled(...)` control chains
+spinner. An HTML panel draws the same state with the `panel-empty` classes of
+`assets/ui/engine_panel.css`. Every `ui.add_enabled(...)` control chains
 `.on_disabled_hover_text(...)` with the reason it is disabled; egui hides
 `on_hover_text` on disabled widgets. `scripts/check_disabled_reasons.sh`
 enforces this.
@@ -916,8 +923,7 @@ DEM contacts resolve their `ColliderTileOf` owner and reuse streaming
 `SurfaceCurveAnnotation` segments painted on terrain fragments; ordinary static
 supports use the shared contact-plane ribbon builder. Do not derive tracks from
 root motion, visual wheel roll, controller input or authored routes. Inspect
-`InspectVehicleTrail` and exercise `vehicle_trail_contact.rhai` through the
-production API; verify the exact target scene visually. See the canonical
+`InspectVehicleTrail` and run the editor scene test `vehicle_trail_contact`; verify the exact target scene visually. See the canonical
 [motion trail contract](../../docs/architecture/50-usd-driven-visuals.md#motion-trails-are-bounded-physics-history)
 for history, admission budgets and publication fencing.
 
@@ -933,8 +939,10 @@ workbench's dock and pointer geometry. Ordinary surfaces draw on
 `WorkbenchEguiHost`. Surfaces with `"overlay": true` draw above dock panels
 on `WorkbenchOverlayCamera`. Both share the scene camera's main texture and
 MSAA/HDR key. Use `"owner": "application"` in the application manifest when a
-surface needs to survive scene teardown and Twin changes. Use `Panel`/egui for
-docked editors and `runtime-ui` for authored HTML/CSS surfaces. The
+surface needs to survive scene teardown and Twin changes. New dock
+panels are HTML surfaces with `panel` placement; write an egui `Panel` only for
+a [stated exception](../../docs/architecture/runtime-authored-ui.md#html-dock-panels),
+and delete the egui version in the change that moves a panel. The
 manifest controls the retained surface's outer rectangle: the runtime pins its
 minimum and maximum size to the resolved placement and clips overflow, while
 the authored CSS/profile must fit its contents inside that boundary. The
@@ -1013,7 +1021,7 @@ input, and modal dialogs use the shared `lunco-ui::modal` host.
 ```rust
 use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
 use lunco_workbench::WorkbenchAppExt;
-use lunco_ui::prelude::*;
+use bevy_egui::egui;
 
 pub struct MyPanel;
 
@@ -1025,8 +1033,8 @@ impl Panel for MyPanel {
     fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
         // READ state — view-model resources / selected components via the
         // ctx, never raw `&mut World` scans, never mutate.
-        if let Some(sel) = ctx.resource::<UiSelection>() {
-            // ... read sel ...
+        if let Some(sel) = ctx.resource::<MyPanelState>() {
+            // ... read the published state ...
         }
 
         // EMIT a typed command event — never mutate directly.
@@ -1049,7 +1057,6 @@ impl Panel for MyPanel {
 |----------|------|
 | Mutate resources directly from UI | `ctx.trigger(TypedCommand { .. })` (or `ctx.defer`), let observers handle it |
 | Put UI code in `lib.rs` or outside `ui/` | All UI in `src/ui/` subdirectory |
-| Use `world.query()` every frame for graphs | Use `WidgetSystem` for O(1) cached queries |
 | Copy a SignalRegistry history every graph paint | Use the visualization-owned history fingerprint cache; copy only at the egui plot data boundary |
 | Reproject every canvas edge every paint | Cache screen geometry by scene generation and viewport key; keep selection/tool state live |
 | Walk the dock tree once per anchor group | Publish all slot anchors from one dock traversal |
@@ -1076,19 +1083,12 @@ To add a new command: define a `#[Command]` struct + `#[on_command(..)]`
 observer in the relevant domain crate (see the `test-via-api` skill's
 "Add a command" section for the full pattern).
 
-## When to Use WidgetSystem
-
-| Use `WidgetSystem` | Use raw queries |
-|-------------------|-----------------|
-| Queries same entities every frame | Reading 1-2 resources |
-| 10+ query fields | Simple UI, minimal ECS |
-| 100+ rendered items | Infrequent panels |
-
 ## File Structure
 
 ```
-crates/lunco-ui/           ← mechanisms (WidgetSystem, typed commands, 3D UI)
-crates/lunco-*/src/ui/     ← domain-specific panels
+assets/ui/                 ← HTML, CSS and manifest of the built-in panels
+crates/lunco-ui/           ← the UI mechanism; no domain knowledge
+crates/lunco-*-ui/         ← egui panels that have not moved to HTML
 ```
 
 Wheel-track history uses `VehicleTrailSettings.max_points_per_wheel` (default
@@ -1149,6 +1149,8 @@ dispatches through the transport-free reflected command core. Menu labels read
 `ActiveInputBindings::label` so remapping and Twin overrides remain visible.
 Twin bindings displace conflicting global chords in the effective snapshot only;
 Recent Events reports the winner and displaced identity when conflicts change.
+The panel itself is HTML; `scenes/tests/settings_panels/runner.usda` covers
+editing, conflicts, saving and keyboard use of it and of Twin settings.
 Use `InspectInputBindings` plus native injected key events in authored behavior
 trees to verify override, rejection, notification and restoration. Run
 `scripts/api/test_command_keybindings.py --port <owned-free-port>` and inspect

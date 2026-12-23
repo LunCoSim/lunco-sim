@@ -44,6 +44,9 @@ use lunco_viewport_core::SceneViewport;
 pub struct GlobeVisualReadiness {
     /// Every desired region has a material-ready drawable cover.
     pub complete_cover: bool,
+    /// The cover is coarser than the view asks for, because
+    /// [`GlobeLodBudget::max_resident_mesh_bytes`] cannot hold that detail.
+    pub limited_by_memory: bool,
 }
 
 /// Per-body live-LOD context read by the runtime LOD system to stream
@@ -972,7 +975,9 @@ pub(crate) struct GlobeTiles {
     last_selection_handoff: Option<GlobeHandoff>,
     last_selection_resident_revision: u64,
     resident_revision: u64,
-    last_selection_lod_key: Option<(u64, u32, u64, u32)>,
+    last_selection_lod_key: Option<(u64, u32, u64, u32, usize)>,
+    /// The memory budget made the last selection coarser than the view asks for.
+    selection_limited: bool,
     /// CPU mesh builds queued away from the frame thread. The task result is
     /// installed into `Assets<Mesh>` only after it is ready; tile selection and
     /// visibility remain owned by this reconciler.
@@ -1117,7 +1122,9 @@ pub struct GlobeLodBudget {
     /// Maximum retired tile entities released for one body in one frame.
     pub despawn_tiles_per_frame: usize,
     /// Approximate mesh bytes reserved by resident, retiring, in-flight, and
-    /// completed tiles.
+    /// completed tiles. A selected cover takes at most half, so that a moving
+    /// view can load its replacement while the old cover stays drawn; a view
+    /// that asks for more gets a coarser cover.
     pub max_resident_mesh_bytes: usize,
     /// Whether the active Twin's resident mesh budget was valid.
     ///
@@ -1162,6 +1169,64 @@ const LOD_CAMERA_MOTION_FRACTION: f64 = 0.01;
 fn tile_dist2(coord: &TileCoord, radius_m: f64, camera_body_local: DVec3) -> f64 {
     let (u, v) = tile_center_uv(coord.face, coord.level, coord.i, coord.j);
     (cube_to_sphere(coord.face, u, v) * radius_m).distance_squared(camera_body_local)
+}
+
+/// The most tiles one selected cover may have. The six root tiles are always
+/// admitted: they are the coarsest cover there is.
+fn max_cover_tiles(budget: &GlobeLodBudget, tile_bytes: usize) -> usize {
+    (budget.max_resident_mesh_bytes / 2 / tile_bytes.max(1)).max(6)
+}
+
+/// Select the balanced leaf cover for a view, and whether `max_tiles` limited it.
+///
+/// `resident` keeps tiles near a split threshold from flapping. A limited cover
+/// ignores it: it depends on the view alone, so that streaming tiles in cannot
+/// change which limit fits and restart the selection.
+#[allow(clippy::too_many_arguments)]
+fn select_cover(
+    body: Entity,
+    resident: &HashSet<TileCoord>,
+    camera_body_local: DVec3,
+    radius_m: f64,
+    max_lod: u32,
+    distance_factor: f64,
+    max_tiles: usize,
+) -> (HashSet<TileCoord>, bool) {
+    /// Each step refines tiles from a fifth closer.
+    const COARSEN: f64 = 0.8;
+    /// Enough steps to refine nothing.
+    const STEPS: i32 = 48;
+    let select = |resident: &HashSet<TileCoord>, max_lod: u32, factor: f64| {
+        let mut desired = HashSet::new();
+        for face in 0..6u8 {
+            subdivide_face(
+                &mut desired,
+                resident,
+                body,
+                face,
+                0,
+                0,
+                0,
+                &[camera_body_local],
+                radius_m,
+                max_lod,
+                factor,
+                &[],
+            );
+        }
+        let max_level = desired.iter().map(|tile| tile.level).max().unwrap_or(0);
+        balance_cube_sphere_lod(&mut desired, body, max_level);
+        desired
+    };
+    let none = HashSet::new();
+    if select(&none, max_lod, distance_factor).len() <= max_tiles {
+        return (select(resident, max_lod, distance_factor), false);
+    }
+    let cover = (1..=STEPS)
+        .map(|step| select(&none, max_lod, distance_factor * COARSEN.powi(step)))
+        .find(|cover| cover.len() <= max_tiles)
+        .unwrap_or_else(|| select(&none, 0, distance_factor));
+    (cover, true)
 }
 
 /// Conservative CPU/GPU accounting for the mesh layout produced by
@@ -1668,11 +1733,13 @@ pub(crate) fn update_globe_lod(
         // resident set catches up. Material readiness and retirement do not
         // change the mathematical selection, so they must not force another
         // full quadtree walk.
+        let max_cover_tiles = max_cover_tiles(&budget, tile_bytes);
         let lod_key = (
             render_radius_m.to_bits(),
             lod.max_lod,
             lod.lod_distance_factor.to_bits(),
             lod.res,
+            max_cover_tiles,
         );
         let selection_needs_rebuild = tiles.last_selection_cam.is_none_or(|previous| {
             let altitude = (camera_body_local.length() - render_radius_m)
@@ -1681,30 +1748,22 @@ pub(crate) fn update_globe_lod(
             let slack = LOD_CAMERA_MOTION_FRACTION * altitude;
             (camera_body_local - previous).length_squared() >= slack * slack
         }) || tiles.last_selection_handoff.as_ref() != handoff
-            || tiles.last_selection_resident_revision != tiles.resident_revision
+            || (!tiles.selection_limited
+                && tiles.last_selection_resident_revision != tiles.resident_revision)
             || tiles.last_selection_lod_key != Some(lod_key);
         let resident: HashSet<TileCoord> = tiles.resident.keys().copied().collect();
         let resident_coverage = resident_coverage(&tiles.resident);
         let desired = if selection_needs_rebuild {
-            let mut desired = HashSet::new();
-            for face in 0..6u8 {
-                subdivide_face(
-                    &mut desired,
-                    &resident,
-                    body_ent,
-                    face,
-                    0,
-                    0,
-                    0,
-                    &[camera_body_local],
-                    render_radius_m,
-                    lod.max_lod,
-                    lod.lod_distance_factor,
-                    &[],
-                );
-            }
-            let max_level = desired.iter().map(|tile| tile.level).max().unwrap_or(0);
-            balance_cube_sphere_lod(&mut desired, body_ent, max_level);
+            let (desired, limited) = select_cover(
+                body_ent,
+                &resident,
+                camera_body_local,
+                render_radius_m,
+                lod.max_lod,
+                lod.lod_distance_factor,
+                max_cover_tiles,
+            );
+            tiles.selection_limited = limited;
             if tiles.last_selection_handoff.as_ref() != handoff {
                 let deepest_level = desired.iter().map(|tile| tile.level).max().unwrap_or(0);
                 debug!(
@@ -1805,6 +1864,7 @@ pub(crate) fn update_globe_lod(
                 .saturating_add(tiles.pending_meshes.len())
                 .saturating_add(tiles.completed_meshes.len());
             if needs_fresh_mesh
+                && coord.level > 0
                 && (fresh_bytes.saturating_add(tile_bytes) > budget.max_fresh_mesh_bytes_per_frame
                     || reserved_meshes
                         .saturating_mul(tile_bytes)
@@ -1904,9 +1964,10 @@ pub(crate) fn update_globe_lod(
         let coverage = self::resident_coverage(&drawable);
         let complete_cover = !desired.is_empty()
             && (0..6).all(|face| !branch_has_gap(&desired, &drawable, &coverage, face));
-        commands
-            .entity(body_ent)
-            .insert(GlobeVisualReadiness { complete_cover });
+        commands.entity(body_ent).insert(GlobeVisualReadiness {
+            complete_cover,
+            limited_by_memory: tiles.selection_limited,
+        });
 
         // Visibility is one exact quadtree partition. This is the critical LOD
         // invariant: no coplanar parent/child overlap (z-fighting/brightness
@@ -1999,6 +2060,45 @@ pub(crate) fn update_globe_lod(
 
 #[cfg(test)]
 mod tests {
+    /// A view close to the surface under a budget its detail does not fit.
+    #[test]
+    fn a_cover_that_does_not_fit_is_coarser_and_still_complete() {
+        let radius = 1_737_400.0;
+        let body = Entity::from_raw_u32(1).unwrap();
+        let camera = DVec3::new(139_491.0, -1_730_067.0, -77_794.0);
+        let none = HashSet::new();
+        let (full, limited) = select_cover(body, &none, camera, radius, 12, 2.5, usize::MAX);
+        assert!(!limited && full.len() > 38, "{}", full.len());
+        for max_tiles in [38, 12, 6] {
+            let (cover, limited) = select_cover(body, &none, camera, radius, 12, 2.5, max_tiles);
+            assert!(limited && cover.len() <= max_tiles, "{}", cover.len());
+            // Disjoint quadtree leaves cover the sphere when their areas add up.
+            let area: f64 = cover
+                .iter()
+                .map(|tile| 0.25f64.powi(tile.level as i32))
+                .sum();
+            assert_eq!(area, 6.0);
+            // Streaming tiles in does not change a limited selection.
+            let again = select_cover(body, &cover, camera, radius, 12, 2.5, max_tiles).0;
+            assert!(again == cover);
+        }
+    }
+
+    #[test]
+    fn a_cover_leaves_room_for_its_replacement() {
+        let budget = GlobeLodBudget::default();
+        let tile = tile_mesh_bytes(128);
+        assert_eq!(
+            max_cover_tiles(&budget, tile) * 2,
+            budget.max_resident_mesh_bytes / tile
+        );
+        let tiny = GlobeLodBudget {
+            max_resident_mesh_bytes: 1,
+            ..budget
+        };
+        assert_eq!(max_cover_tiles(&tiny, tile), 6);
+    }
+
     #[test]
     fn collar_scale_interpolation_retains_filtered_surface_slope() {
         let profile = BoundarySignalProfile {

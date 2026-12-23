@@ -67,6 +67,7 @@ fn empty_usd_lint_facts(shader_interface) {
     facts.network_roots = [];
     facts.drives = [];
     facts.gear_drives = [];
+    facts.armatures = [];
     facts.wheel_attachments = [];
     facts.invalid_wheel_attachments = [];
     facts.collision_enabled_without_api = [];

@@ -8,10 +8,11 @@
 // that the readout shows the authored position, follows a runtime move, and
 // that the missing port raises one diagnostic naming the binding. Removing the
 // broken binding through `SaveSourceText` must withdraw that diagnostic, and
-// writing the checked-in manifest back must raise it again.
+// writing the checked-in manifest back must raise it again. The window World
+// serves the surface and its files, so every wait counts its answers.
 const TEST_KIND = "editor";
 
-const TIMEOUT_TICKS = 3600;
+const TIMEOUT_ANSWERS = 900;
 const BLOCK = "/RuntimeUiPortBinding/Block";
 const NAMESPACE = "port-readout";
 const READOUT = "port:/RuntimeUiPortBinding/Block#translation_x:2:true";
@@ -71,24 +72,24 @@ fn missing_finding() {
     ()
 }
 
-fn readout() {
-    let surface = query("ReadExposures", #{surface: NAMESPACE}).surfaces[NAMESPACE];
-    if surface == () { return (); }
-    surface.properties[READOUT]
+// The readout of the latest `ReadExposures` answer.
+fn read_readout() {
+    let data = this.window_query("readout", "ReadExposures", #{ surface: NAMESPACE });
+    if data == () { return false; }
+    if data.ok == false { throw "ReadExposures failed: " + data; }
+    this.waited += 1;
+    let surface = data.surfaces[NAMESPACE];
+    this.readout = if surface == () { () } else { surface.properties[READOUT] };
+    true
 }
 
-fn raised() {
-    let count = 0;
-    for event in query("ReadRecentEvents", #{source: "runtime-ui"}).events {
-        if event.message.contains("no_such_port") { count += 1; }
-    }
-    count
-}
-
+// True once the window has written the manifest; false while it is pending.
 fn save_manifest(missing) {
-    let saved = cmd("SaveSourceText", #{ twin_root: twin_root(), relative_path: "ui/runtime_surfaces.json",
-        text: manifest(missing), update: false });
+    let saved = this.window_command("save", "SaveSourceText", #{ twin_root: twin_root(),
+        relative_path: "ui/runtime_surfaces.json", text: manifest(missing), update: false });
+    if saved == () { return false; }
     if saved.ok != true { throw "SaveSourceText was rejected: " + saved; }
+    true
 }
 
 fn on_start(me, ctx) {
@@ -96,6 +97,7 @@ fn on_start(me, ctx) {
     this.checks = [];
     this.waited = 0;
     this.clear_since = ();
+    this.readout = ();
 }
 
 fn advance(phase) {
@@ -111,17 +113,41 @@ fn finish(failure) {
 
 fn on_tick(me, ctx) {
     if this.phase == "done" { return; }
-    this.waited += 1;
-    if this.waited > TIMEOUT_TICKS {
-        // Leave the checked-in fixture as it was, whatever phase timed out.
-        if this.phase == "repaired" { save_manifest(MISSING_BINDING); }
-        this.finish("timed out in phase " + this.phase + "; readout " + readout()
+    if this.waited > TIMEOUT_ANSWERS {
+        // Leave the checked-in fixture as it was. The write is not awaited:
+        // the run is already failing.
+        if this.phase == "repaired" || this.phase == "restoring" {
+            cmd("SaveSourceText", #{ twin_root: twin_root(), relative_path: "ui/runtime_surfaces.json",
+                text: manifest(MISSING_BINDING), update: false });
+        }
+        this.finish("timed out in phase " + this.phase + "; readout " + this.readout
             + "; findings: " + ui_findings().map(|f| f.code + " " + f.message).to_string());
         return;
     }
+    if this.phase == "removing" {
+        if this.save_manifest("") { this.advance("repaired"); }
+        return;
+    }
+    if this.phase == "restoring" {
+        if this.save_manifest(MISSING_BINDING) { this.advance("restored"); }
+        return;
+    }
+    if this.phase == "raised" {
+        let events = this.window_query("events", "ReadRecentEvents", #{ source: "runtime-ui" });
+        if events == () { return; }
+        let count = events.events.filter(|e| e.message.contains("no_such_port")).len();
+        this.checks.push(t_true(count == 1, "the missing port is raised once in Recent Events: " + count));
+        let block = find_path(BLOCK);
+        let moved = cmd("TransformEntity", #{ entity_id: block, translation: [2.25, 0.0, 0.0],
+            rotation: [0.0, 0.0, 0.0, 1.0], intent: "Interactive" });
+        this.checks.push(t_true(moved.ok == true, "the block moves at runtime: " + moved));
+        this.advance("moved");
+        return;
+    }
+    if !this.read_readout() { return; }
     if this.phase == "bound" {
         let finding = missing_finding();
-        if readout() != "1.50 m" || finding == () { return; }
+        if this.readout != "1.50 m" || finding == () { return; }
         this.checks.push(t_true(true, "a port binding shows the authored value with its unit"));
         this.checks.push(t_true(finding.message.contains("binding `missing`")
             && finding.message.contains("no_such_port")
@@ -130,29 +156,22 @@ fn on_tick(me, ctx) {
         this.checks.push(t_true(ui_findings().len() == 1,
             "the surface is bound by its port readout, so only the missing port is reported: "
                 + ui_findings().map(|f| f.code).to_string()));
-        this.checks.push(t_true(raised() == 1, "the missing port is raised once in Recent Events: " + raised()));
-        let block = find_path(BLOCK);
-        let moved = cmd("TransformEntity", #{ entity_id: block, translation: [2.25, 0.0, 0.0],
-            rotation: [0.0, 0.0, 0.0, 1.0], intent: "Interactive" });
-        this.checks.push(t_true(moved.ok == true, "the block moves at runtime: " + moved));
-        this.advance("moved");
+        this.advance("raised");
         return;
     }
     if this.phase == "moved" {
-        if readout() != "2.25 m" { return; }
+        if this.readout != "2.25 m" { return; }
         this.checks.push(t_true(true, "the readout follows the port's owner after a runtime move"));
-        save_manifest("");
-        this.advance("repaired");
+        this.advance("removing");
         return;
     }
     if this.phase == "repaired" {
         if missing_finding() != () { this.clear_since = (); return; }
-        if this.clear_since == () { this.clear_since = sim_tick(); }
-        if sim_tick() < this.clear_since + 120 { return; }
+        if this.clear_since == () { this.clear_since = this.waited; }
+        if this.waited < this.clear_since + 120 { return; }
         this.checks.push(t_true(ui_findings().len() == 0, "removing the broken binding withdraws its diagnostic"));
-        this.checks.push(t_true(readout() == "2.25 m", "the remaining binding keeps its value: " + readout()));
-        save_manifest(MISSING_BINDING);
-        this.advance("restored");
+        this.checks.push(t_true(this.readout == "2.25 m", "the remaining binding keeps its value: " + this.readout));
+        this.advance("restoring");
         return;
     }
     if this.phase == "restored" {

@@ -3,7 +3,7 @@ const TEST_KIND = "editor";
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["PhysicsPerformance", "GetReadiness", "RuntimeDiagnostics", "GetToolLibrary", "ListOpenDocuments", "InspectUsdViewport", "InspectUsdSelection"],
+       query_reads: ["ReadExposures", "PhysicsPerformance", "GetReadiness", "RuntimeDiagnostics", "GetToolLibrary", "ListOpenDocuments", "InspectUsdViewport", "InspectUsdSelection"],
        required_inputs: [] }
 }
 
@@ -20,7 +20,7 @@ fn same_physics_topology(before, after) {
 }
 
 fn on_start(me, ctx) {
-    this.done = false; this.elapsed = 0.0; this.checks = [];
+    this.done = false; this.checks = [];
     this.native_path = ctx.expected_native_path; this.selection_path = ctx.selection_path;
     this.waiting_for = "source projection";
     this.source_ok = false; this.preview_ready = false; this.text_ready = false; this.matches = 0;
@@ -133,6 +133,5 @@ fn on_event(me, evt, ctx) {
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.elapsed > 30.0 { this = failed_state(this, "source isolation timeout"); }
+    if this.window_overdue(1800) { this = failed_state(this, "source isolation timeout"); }
 }

@@ -10,17 +10,33 @@ const BACKEND = "Modelica";
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["InspectConnectionDiagram", "ListOpenDocuments"], required_inputs: [] }
+       query_reads: ["ReadExposures", "InspectConnectionDiagram", "ListOpenDocuments"], required_inputs: [] }
 }
 
 fn on_start(me, ctx) {
-    this.done = false; this.elapsed = 0.0; this.checks = []; this.waiting_for = "the diagram";
+    this.done = false; this.checks = []; this.waiting_for = "the diagram";
     subscribe("TASK_FAILED");
     this.doc = ();
     this.result = cmd("OpenUsdSourceDocument", #{ source: NETWORK });
 }
 
-fn diagram() { query("InspectConnectionDiagram") }
+// The window owns the diagram, so a read answers on a later update. A method:
+// `this.poll_diagram()` is true once it has stored a new answer in `this.d`.
+fn poll_diagram() {
+    let d = this.window_query("diagram", "InspectConnectionDiagram", #{});
+    if d == () { return false; }
+    if d.ok == false { throw "InspectConnectionDiagram failed: " + d; }
+    this.d = d;
+    true
+}
+
+fn poll_documents() {
+    let data = this.window_query("documents", "ListOpenDocuments", #{});
+    if data == () { return false; }
+    if data.ok == false { throw "ListOpenDocuments failed: " + data; }
+    this.documents = data.open_documents;
+    true
+}
 
 fn diagram_node(d, key) {
     for node in d.nodes { if node.key == key { return node; } }
@@ -43,8 +59,7 @@ fn on_event(me, evt, ctx) {
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.elapsed > 30.0 { this = failed_state(this, "timeout"); }
+    if this.window_overdue(1800) { this = failed_state(this, "timeout"); }
 }
 
 // The owned network document opens; then the canvas shows it instead of the live scene.
@@ -53,7 +68,8 @@ fn network_open(me) {
     if result.status == "pending" { return false; }
     this.open_status = result.status;
     if result.status != "applied" { return true; }
-    for document in query("ListOpenDocuments").open_documents {
+    if !this.poll_documents() { return false; }
+    for document in this.documents {
         if document.kind == "usd" && document.title == "network" { this.doc = document.doc_id; }
     }
     this.doc != ()
@@ -69,12 +85,13 @@ fn show_network(me) {
 fn network_opened(me) { this.open_status == "applied" }
 
 fn network_diagram(me) {
-    let d = diagram();
+    if !this.poll_diagram() { return false; }
+    let d = this.d;
     d != () && d.built == true && !d.active_scene
 }
 
 fn drop_reference(me) {
-    let d = diagram();
+    let d = this.d;
     this.checks.push(t_true(d.connection_count.to_int() >= 2, "the network's authored connections are in the diagram"));
     let keys = #{}; let unique = true;
     for node in d.nodes { if keys.contains(node.key) { unique = false; } keys[node.key] = true; }
@@ -92,13 +109,13 @@ fn reference_placed(d) {
 fn reference_done(me) {
     let result = command_result(this.result.id);
     if result.status == "pending" { return false; }
-    result.status != "applied" || reference_placed(diagram())
+    this.poll_diagram() && (result.status != "applied" || reference_placed(this.d))
 }
 
 fn verify_reference_and_drop_program(me) {
     let result = command_result(this.result.id);
     this.checks.push(t_true(result.status == "applied", "USD reference reaches terminal journal success: " + result));
-    this.checks.push(t_true(reference_placed(diagram()), "referenced USD prim is placed in its named view"));
+    this.checks.push(t_true(reference_placed(this.d), "referenced USD prim is placed in its named view"));
     this.waiting_for = "the dropped program";
     this.result = cmd("DropConnectionAsset", #{ view_id: this.view, source: PROGRAM_ASSET, target_path: HOST_PATH, x: 200.0, y: 220.0 });
 }
@@ -113,13 +130,13 @@ fn program_attached(d) {
 fn program_done(me) {
     let result = command_result(this.result.id);
     if result.status == "pending" { return false; }
-    result.status != "applied" || program_attached(diagram())
+    this.poll_diagram() && (result.status != "applied" || program_attached(this.d))
 }
 
 fn verify_program_and_drop_absent(me) {
     let result = command_result(this.result.id);
     this.checks.push(t_true(result.status == "applied", "program reaches terminal journal success: " + result));
-    this.checks.push(t_true(program_attached(diagram()), "program facet belongs to the composed USD prim"));
+    this.checks.push(t_true(program_attached(this.d), "program facet belongs to the composed USD prim"));
     this.waiting_for = "the absent-target rejection";
     this.result = cmd("DropConnectionAsset", #{ view_id: this.view, source: PROGRAM_ASSET, target_path: "/AbsentDropTarget", x: 0.0, y: 0.0 });
 }

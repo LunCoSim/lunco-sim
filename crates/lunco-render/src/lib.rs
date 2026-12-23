@@ -15,6 +15,7 @@
 
 use bevy::ecs::reflect::ReflectComponent;
 
+pub mod annotation;
 pub mod appearance;
 pub mod backend;
 pub mod camera;
@@ -24,6 +25,7 @@ pub mod quality;
 mod quality_policy;
 pub mod sun;
 
+pub use annotation::{FrameAxesLook, OrbitPathLook};
 pub use appearance::{
     FailedPbrLook, PbrLook, PbrLookKey, PbrTextures, PbrViewColor, PendingPbrLook,
     ProceduralSkybox, ScreenConstantMarker, ScreenConstantMarkerVisibility, SurfaceAlpha,
@@ -47,10 +49,9 @@ pub use sun::LunarSunShadow;
 
 /// Persisted presentation preference for runtime communication-link beams.
 ///
-/// The link topology and its authored up/down appearance remain scene facts;
-/// this setting owns only whether that presentation is enabled for the local
-/// viewer. The default is deliberately off so a scenario never gains extra
-/// visual clutter merely by declaring a communication graph.
+/// The link topology, its authored up/down appearance and whether a node's
+/// beams show by default remain scene facts. The local viewer follows the scene
+/// or overrides it either way.
 #[derive(
     bevy::prelude::Resource,
     serde::Serialize,
@@ -63,9 +64,33 @@ pub use sun::LunarSunShadow;
     Default,
 )]
 pub struct CommunicationLineSettings {
-    /// Show runtime-generated communication lines.
+    /// Which communication lines this viewer sees.
     #[serde(default)]
-    pub show: bool,
+    pub lines: CommunicationLines,
+}
+
+/// The viewer's choice of communication lines.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CommunicationLines {
+    /// Those a scene shows by default.
+    #[default]
+    SceneDefault,
+    /// Every line.
+    Shown,
+    /// None.
+    Hidden,
+}
+
+impl CommunicationLines {
+    /// Whether to draw the lines of a node with this authored default.
+    pub fn draws(self, shown_by_default: bool) -> bool {
+        match self {
+            Self::SceneDefault => shown_by_default,
+            Self::Shown => true,
+            Self::Hidden => false,
+        }
+    }
 }
 
 /// Scene-authored bloom override, if the composed USD environment provides one.
@@ -75,6 +100,14 @@ pub struct CommunicationLineSettings {
 pub struct SceneBloomOverride {
     pub intensity: Option<f32>,
 }
+
+/// The systems that give the scene camera its pose for this frame, in
+/// `PostUpdate` before BigSpace recenters transforms. A visual sized or aimed by the
+/// camera's distance runs after this set: a followed spacecraft has already
+/// moved along its orbit by then, 127 m a frame in a low one, and a camera
+/// that has not caught up yet measures that as distance.
+#[derive(bevy::ecs::schedule::SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SceneCameraPoseSet;
 
 /// Concrete render-camera binding precedes consumers of the shared target key.
 /// Render hosts use this boundary before synchronizing overlay cameras.

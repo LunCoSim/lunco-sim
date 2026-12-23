@@ -60,12 +60,24 @@ pub use invariants::BigSpaceInvariantsPlugin;
 pub use navigation::{NavigationCommand, nav_setpoint, steering_command};
 pub use scene_handoff::SceneSpatialHandoffSet;
 pub use world::{
-    ActivePhysicsFrame, OriginAnchor, WorldGrid, WorldGridConfig, WorldRoot, WorldShellPlugin,
-    WorldShellSet, ensure_world_root,
+    ActivePhysicsFrame, OriginAnchor, RENDER_ORIGIN_REACH_M, WorldGrid, WorldGridConfig, WorldRoot,
+    WorldShellPlugin, WorldShellSet, ensure_world_root,
 };
 
 use bevy::prelude::*;
 use big_space::prelude::CellCoord;
+
+/// The entity rides `mount` at a fixed local `offset` without being its child.
+///
+/// A presentation system writes the drawn `Transform` once per frame. The
+/// simulation pose is `mount · offset` at the moment it is read, so a reader
+/// never pairs the mount's current step with an earlier drawn pose.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct MountFollower {
+    pub mount: Entity,
+    /// Authored pose in the mount's local axes.
+    pub offset: Transform,
+}
 
 /// A spatial entity that moves as a single unit — rover, ball, vessel, avatar,
 /// terrain tile, or scene-level light.

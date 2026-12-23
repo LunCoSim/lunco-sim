@@ -22,7 +22,7 @@ fn open_resource(
     preview.uri = Some(trigger.event().uri.clone());
     preview.rejection = None;
     if let Ok(ctx) = contexts.ctx_mut() {
-        lunco_assets_runtime::ui_loader::invalidate_resource_image(ctx, &trigger.event().uri);
+        lunco_ui::egui_images::invalidate_resource_image(ctx, &trigger.event().uri);
     }
 }
 #[lunco_core::on_command(OpenWebUrl)]
@@ -71,7 +71,7 @@ fn retire_preview(
 ) {
     *preview = ResourcePreview::default();
     if let Ok(ctx) = contexts.ctx_mut() {
-        lunco_assets_runtime::ui_loader::invalidate_resource_images(ctx);
+        lunco_ui::egui_images::invalidate_resource_images(ctx);
     }
 }
 
@@ -87,7 +87,7 @@ fn draw(
     mut contexts: EguiContexts,
     mut preview: ResMut<ResourcePreview>,
     server: Res<bevy::asset::AssetServer>,
-    settings: Res<lunco_assets_runtime::ui_loader::AssetUiSettings>,
+    settings: Res<lunco_ui::egui_images::AssetUiSettings>,
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
     mut installed: Local<bool>,
     mut commands: Commands,
@@ -96,14 +96,14 @@ fn draw(
         return;
     };
     if !*installed {
-        lunco_assets_runtime::ui_loader::install_image_decoders(ctx);
+        lunco_ui::egui_images::install_image_decoders(ctx);
         for scheme in [
             lunco_assets_core::LUNCO_SCHEME,
             lunco_assets_core::TWIN_SCHEME,
             lunco_assets_runtime::library::LIBRARY_SCHEME,
         ] {
             ctx.add_bytes_loader(std::sync::Arc::new(
-                lunco_assets_runtime::ui_loader::AssetBytesLoader::new(
+                lunco_ui::egui_images::AssetBytesLoader::new(
                     scheme,
                     server.clone(),
                     settings.max_resource_bytes,
@@ -116,7 +116,7 @@ fn draw(
             ));
         }
         ctx.add_bytes_loader(std::sync::Arc::new(
-            lunco_assets_runtime::ui_loader::AssetBytesLoader::new(
+            lunco_ui::egui_images::AssetBytesLoader::new(
                 "file",
                 server.clone(),
                 settings.max_resource_bytes,
@@ -241,7 +241,7 @@ fn draw(
 pub(super) fn install(app: &mut App) {
     {
         use lunco_settings::AppSettingsExt;
-        app.register_settings_section::<lunco_assets_runtime::ui_loader::AssetUiSettings>();
+        app.register_settings_section::<lunco_ui::egui_images::AssetUiSettings>();
     }
     app.init_resource::<ResourcePreview>()
         .add_observer(on_link)

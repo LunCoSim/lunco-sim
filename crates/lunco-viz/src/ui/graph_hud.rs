@@ -4,7 +4,10 @@ use bevy::{ecs::system::SystemState, prelude::*};
 use bevy_egui::EguiContexts;
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{Command, GlobalEntityId, SceneResource, on_command, register_commands};
-use lunco_workbench_core::{InstancePanel, MenuCtx, PanelCtx, presentation::HelpAnchors};
+use lunco_workbench_core::{
+    InstancePanel, MenuCtx, PanelCtx, PerspectiveId, WorkbenchSnapshot, presentation::HelpAnchors,
+    scene_window_perspective,
+};
 use std::collections::BTreeMap;
 
 use super::signal_grid::{
@@ -33,6 +36,9 @@ pub struct SetGraphHud {
     /// Limit the Parameters picker to these channels, such as one selected
     /// object's. An empty list restores the full catalog.
     pub choices: Option<Vec<SignalGridEntry>>,
+    /// The one perspective that shows this HUD's window. A HUD with no choice
+    /// belongs to the View perspective.
+    pub perspective: Option<String>,
     /// One or two columns, at most the selected parameter count.
     pub columns: Option<u32>,
     /// Card dimensions in logical pixels, including its frame.
@@ -47,6 +53,7 @@ pub struct SetGraphHud {
 #[derive(Clone, PartialEq)]
 struct GraphHud {
     visibility_override: Option<bool>,
+    perspective: Option<PerspectiveId>,
     grid: Option<u64>,
     choices: Vec<SignalGridEntry>,
     size: egui::Vec2,
@@ -59,6 +66,7 @@ impl Default for GraphHud {
     fn default() -> Self {
         Self {
             visibility_override: Some(false),
+            perspective: None,
             grid: None,
             choices: Vec::new(),
             size: egui::vec2(640.0, 360.0),
@@ -89,6 +97,27 @@ impl Default for GraphHuds {
 
 impl SceneResource for GraphHuds {}
 
+impl GraphHuds {
+    /// Open an empty HUD in one perspective and return its identity.
+    fn open(&mut self, perspective: Option<PerspectiveId>) -> Result<u64, String> {
+        if self.instances.len() >= MAX_HUDS {
+            return Err(format!("at most {MAX_HUDS} graph HUDs may be open"));
+        }
+        let id = self.next_id;
+        self.next_id = id.checked_add(1).ok_or("HUD identity space exhausted")?;
+        self.instances.insert(
+            id,
+            GraphHud {
+                visibility_override: None,
+                perspective,
+                ..Default::default()
+            },
+        );
+        self.revision = self.revision.wrapping_add(1);
+        Ok(id)
+    }
+}
+
 /// One graph HUD's selected channels and window layout.
 #[derive(Clone, Debug)]
 pub struct GraphHudSnapshot {
@@ -98,6 +127,8 @@ pub struct GraphHudSnapshot {
     pub signals: Vec<SignalGridEntry>,
     pub width: f32,
     pub height: f32,
+    /// The chosen perspective; omitted means the View perspective.
+    pub perspective: Option<String>,
     pub position: Option<[f32; 2]>,
 }
 
@@ -147,6 +178,10 @@ pub fn workspace_snapshots(world: &World) -> Vec<GraphHudSnapshot> {
                 signals: selected,
                 width: hud.size.x,
                 height: hud.size.y,
+                perspective: hud
+                    .perspective
+                    .as_ref()
+                    .map(|perspective| perspective.as_str().to_owned()),
                 position: hud.position.map(|position| [position.x, position.y]),
             }
         })
@@ -180,23 +215,25 @@ pub struct RemoveGraphHud {
 
 #[on_command(CreateGraphHud)]
 fn on_create_graph_hud(_: On<CreateGraphHud>, mut huds: ResMut<GraphHuds>) -> Result<Ack, String> {
-    if huds.instances.len() >= MAX_HUDS {
-        return Err(format!("at most {MAX_HUDS} graph HUDs may be open"));
-    }
-    let id = huds.next_id;
-    huds.next_id = id.checked_add(1).ok_or("HUD identity space exhausted")?;
-    huds.instances.insert(
-        id,
-        GraphHud {
-            visibility_override: None,
-            ..Default::default()
-        },
-    );
-    huds.revision = huds.revision.wrapping_add(1);
+    let id = huds.open(None)?;
     Ok(Ack::with_data(
         OpId::new(),
         lunco_api_core::api_value!({"hud": id}),
     ))
+}
+
+/// A graph HUD added from the UI, owned by the perspective it was added in.
+#[derive(Event)]
+pub(crate) struct AddGraphHud;
+
+pub(crate) fn add_graph_hud(
+    _: On<AddGraphHud>,
+    layout: Res<WorkbenchSnapshot>,
+    mut huds: ResMut<GraphHuds>,
+) {
+    if let Err(error) = huds.open(layout.active_perspective()) {
+        warn!("[graph-hud] {error}");
+    }
 }
 
 #[on_command(RemoveGraphHud)]
@@ -226,6 +263,7 @@ fn on_set_graph_hud(
     mut grids: ResMut<SignalGrids>,
     mut huds: ResMut<GraphHuds>,
     theme: Res<lunco_theme::Theme>,
+    layout: Res<WorkbenchSnapshot>,
 ) -> Result<Ack, String> {
     let request = trigger.event();
     let id = request.hud.unwrap_or(PRIMARY_HUD);
@@ -235,6 +273,9 @@ fn on_set_graph_hud(
         None if request.hud.is_none() && huds.instances.len() < MAX_HUDS => GraphHud::default(),
         None => return Err("graph HUD is unavailable; create it before selecting its id".into()),
     };
+    if let Some(perspective) = &request.perspective {
+        hud.perspective = Some(layout.registered_perspective(perspective)?);
+    }
     let known_colours: Vec<_> = huds
         .instances
         .values()
@@ -548,16 +589,21 @@ pub fn graph_hud_menu_ui(ui: &mut egui::Ui, ctx: &mut MenuCtx<'_>, available: bo
     let Some(huds) = ctx.resource::<GraphHuds>() else {
         return;
     };
+    let layout = ctx.resource::<WorkbenchSnapshot>();
     let rows: Vec<_> = huds
         .instances
         .iter()
-        .map(|(id, hud)| (*id, hud.visibility_override))
+        .map(|(id, hud)| {
+            let in_perspective =
+                layout.is_some_and(|layout| layout.shows_scene_window(hud.perspective.as_ref()));
+            (*id, hud.visibility_override, in_perspective)
+        })
         .collect();
     ui.label(egui::RichText::new("Telemetry graphs").strong());
-    for (id, preference) in rows {
+    for (id, preference, in_perspective) in rows {
         if let Some(visible) = (lunco_workbench_core::HudVisibility {
             enabled: preference.unwrap_or(true),
-            available,
+            available: available && in_perspective,
         })
         .menu_row(ui, format!("Telemetry {id}"), preference)
         .choice
@@ -566,7 +612,7 @@ pub fn graph_hud_menu_ui(ui: &mut egui::Ui, ctx: &mut MenuCtx<'_>, available: bo
         }
     }
     if ui.button("+ New graph HUD").clicked() {
-        ctx.trigger(CreateGraphHud {});
+        ctx.trigger(AddGraphHud);
     }
 }
 
@@ -879,7 +925,7 @@ fn controls(ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>, hud_id: u64, hud: &GraphH
                 .on_hover_text("New independent graph HUD")
                 .clicked()
             {
-                ctx.trigger(CreateGraphHud {});
+                ctx.trigger(AddGraphHud);
             }
             ui.menu_button("Style", |ui| {
                 ui.label("Drag the edges or corner to resize this HUD.");
@@ -993,11 +1039,15 @@ fn controls(ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>, hud_id: u64, hud: &GraphH
 
 /// Paint independent native windows over the shared measured scene area.
 pub fn draw_graph_hud(world: &mut World, state: &mut SystemState<EguiContexts>) {
+    let layout = world.resource::<WorkbenchSnapshot>();
     let huds: Vec<_> = world
         .resource::<GraphHuds>()
         .instances
         .iter()
-        .filter(|(_, hud)| hud.visibility_override.unwrap_or(true))
+        .filter(|(_, hud)| {
+            hud.visibility_override.unwrap_or(true)
+                && layout.shows_scene_window(hud.perspective.as_ref())
+        })
         .map(|(id, hud)| (*id, hud.clone()))
         .collect();
     if huds.is_empty() {
@@ -1012,7 +1062,7 @@ pub fn draw_graph_hud(world: &mut World, state: &mut SystemState<EguiContexts>) 
     };
     let Some(viewport) = world
         .get_resource::<HelpAnchors>()
-        .and_then(|anchors| anchors.get("panel.center"))
+        .and_then(HelpAnchors::scene_area)
     else {
         return;
     };
@@ -1129,7 +1179,7 @@ impl lunco_api::queries::ApiQueryProvider for InspectGraphHudProvider {
         use lunco_api_core::api_value;
         let huds = world.resource::<GraphHuds>();
         let anchors = world.get_resource::<HelpAnchors>();
-        let viewport = anchors.and_then(|anchors| anchors.get("panel.center"));
+        let viewport = anchors.and_then(HelpAnchors::scene_area);
         let grids = world.resource::<SignalGrids>();
         let plots = world.resource::<VisualizationRegistry>();
         let signals = world.resource::<SignalRegistry>();
@@ -1147,7 +1197,8 @@ impl lunco_api::queries::ApiQueryProvider for InspectGraphHudProvider {
                     "series_color": style.series_color, "show_controls": style.show_controls, "compact_layout": style.compact_layout,
                 }))
             }).collect();
-            api_value!({"hud": *id, "visible": hud.visibility_override.unwrap_or(true), "grid": hud.grid,
+            api_value!({"hud": *id, "visible": hud.visibility_override.unwrap_or(true),
+                "perspective": scene_window_perspective(hud.perspective.as_ref()), "grid": hud.grid,
                 "plots": ids.iter().map(|id| id.raw()).collect::<Vec<_>>(), "signals": entries,
                 "columns": hud.grid.and_then(|grid| grids.columns(grid)), "width": hud.size.x, "height": hud.size.y,
                 "position": hud.position.map(|position| [position.x, position.y]), "rendered": hud.visibility_override.unwrap_or(true) && rect.is_some(),

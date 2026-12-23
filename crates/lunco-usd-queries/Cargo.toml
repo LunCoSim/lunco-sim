@@ -15,7 +15,7 @@ lunco-api-core = { path = "../lunco-api-core" }
 lunco-doc = { path = "../lunco-doc" }
 # Query providers are shared by headless/API hosts. The optional egui bridge is
 # a UI composition concern and must not enter this crate's dependency closure.
-lunco-doc-bevy = { path = "../lunco-doc-bevy", default-features = false }
+lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-usd-bevy-twin = { path = "../lunco-usd-bevy-twin" }
 lunco-usd-authoring = { path = "../lunco-usd-authoring" }
 lunco-usd-compose = { path = "../lunco-usd-compose" }

@@ -643,6 +643,20 @@ mod orbit_return_transition_tests {
         assert!((midway.0 - DVec3::new(100.0, 0.0, 0.0)).length() > 1.0);
     }
 }
+/// Distance from a body's centre at which a camera shows all of it: three
+/// radii, or farther when the lens is too long for that, with a margin around
+/// the limb.
+fn whole_body_distance(radius_m: f64, projection: Option<&Projection>) -> f64 {
+    const RADII: f64 = 3.0;
+    const LIMB_MARGIN: f64 = 1.15;
+    let Some(Projection::Perspective(lens)) = projection else {
+        return radius_m * RADII;
+    };
+    let half_v = f64::from(lens.fov) * 0.5;
+    let half_h = (half_v.tan() * f64::from(lens.aspect_ratio)).atan();
+    radius_m * RADII.max(LIMB_MARGIN / half_v.min(half_h).sin())
+}
+
 /// Focuses on a target with an instant transition to OrbitCamera mode.
 ///
 /// Intent-only: this observer picks the orbit *parameters* (target, distance,
@@ -677,6 +691,7 @@ pub(crate) fn on_focus_command(
         (With<Embodiment>, With<LocalEmbodiment>),
     >,
     mut q_zoom: Query<&mut CameraZoomInput, (With<Embodiment>, With<LocalEmbodiment>)>,
+    q_projection: Query<&Projection>,
     q_bodies: Query<&CelestialBody>,
     q_body_decls: Query<&lunco_celestial_spatial_core::CelestialBodyDecl>,
     q_body_entities: Query<(Entity, &CelestialBody)>,
@@ -773,7 +788,7 @@ pub(crate) fn on_focus_command(
         zoom.begin_mode_transition(None);
     }
     if let Ok(body) = q_bodies.get(physical_target) {
-        distance = body.radius_m * 3.0;
+        distance = whole_body_distance(body.radius_m, q_projection.get(avatar_ent).ok());
     }
 
     let (yaw, pitch, _) = cam_tf.rotation.to_euler(EulerRot::YXZ);
@@ -875,6 +890,16 @@ fn resolve_declared_body(
         .map(|(entity, _)| entity)
 }
 
+/// Whether a camera behavior already owns this avatar's pose.
+fn has_camera_mode(avatar: &EntityWorldMut) -> bool {
+    avatar.contains::<FreeFlightCamera>()
+        || avatar.contains::<SurfaceCamera>()
+        || avatar.contains::<SpringArmCamera>()
+        || avatar.contains::<OrbitCamera>()
+        || avatar.contains::<lunco_camera_core::PivotCamera>()
+        || avatar.contains::<CameraPoseLock>()
+}
+
 /// Initializes avatar entities that lack a behavior component.
 ///
 /// Inserts `FreeFlightCamera` as the default behavior with the entity's
@@ -883,6 +908,10 @@ fn resolve_declared_body(
 /// `Without<CameraPoseLock>` is load-bearing, not hygiene: a path-driven
 /// camera has no interactive mode, and this initializer must never create one
 /// after the authored path has claimed pose ownership.
+///
+/// The insert checks the avatar again when it is applied: a camera command run
+/// later in the same frame may already have chosen a mode, which this default
+/// must not replace.
 pub(crate) fn avatar_init_system(
     mut commands: Commands,
     q_avatar: Query<
@@ -927,12 +956,17 @@ pub(crate) fn avatar_init_system(
         // presentation profile, exposure, and initial look-at transform. The
         // avatar owner adds only the generic interactive movement substrate;
         // Rhai selects richer behavior through typed camera commands.
-        let mut avatar = commands.entity(entity);
         let (yaw, pitch, _) = tf.rotation.to_euler(EulerRot::YXZ);
-        avatar.try_insert(FreeFlightCamera {
-            yaw,
-            pitch,
-            damping: None,
+        commands.queue(move |world: &mut World| {
+            if let Ok(mut avatar) = world.get_entity_mut(entity)
+                && !has_camera_mode(&avatar)
+            {
+                avatar.insert(FreeFlightCamera {
+                    yaw,
+                    pitch,
+                    damping: None,
+                });
+            }
         });
     }
     let mut failure = None;
@@ -975,6 +1009,65 @@ mod tests {
     use lunco_camera_core::FollowAttitude;
     use lunco_celestial_spatial_core::LocalGravityField;
     use lunco_control_core::ControlLink;
+
+    #[test]
+    fn focusing_a_body_shows_all_of_it_through_any_lens() {
+        let lens = |fov: f32, aspect_ratio: f32| {
+            Projection::Perspective(PerspectiveProjection {
+                fov,
+                aspect_ratio,
+                ..default()
+            })
+        };
+        assert_eq!(whole_body_distance(1.0, None), 3.0);
+        assert_eq!(whole_body_distance(1.0, Some(&lens(1.0, 1.6))), 3.0);
+        for (fov, aspect) in [(0.304_f32, 1.6_f32), (0.6, 0.4)] {
+            let half = (fov * 0.5).min(((fov * 0.5).tan() * aspect).atan());
+            let distance = whole_body_distance(1.0, Some(&lens(fov, aspect)));
+            assert!((1.0 / distance).asin() < f64::from(half), "{distance}");
+            assert!(distance > 3.0);
+        }
+    }
+
+    #[test]
+    fn a_mode_chosen_in_the_initial_frame_outlives_the_default() {
+        let avatar_modes = |chosen: bool| {
+            let mut world = World::new();
+            let avatar = world
+                .spawn((
+                    Embodiment,
+                    LocalEmbodiment,
+                    Transform::default(),
+                    Projection::default(),
+                    lunco_render::SceneCamera::default(),
+                ))
+                .id();
+            let mut init = IntoSystem::into_system(avatar_init_system);
+            init.initialize(&mut world);
+            init.run_without_applying_deferred((), &mut world).unwrap();
+            if chosen {
+                world
+                    .entity_mut(avatar)
+                    .insert(lunco_camera_core::PivotCamera::at(
+                        lunco_camera_core::PivotView {
+                            pivot: DVec3::ZERO,
+                            yaw: 0.0,
+                            pitch: -0.6,
+                            distance: 45.0,
+                        },
+                    ));
+            }
+            init.apply_deferred(&mut world);
+            (
+                world
+                    .get::<lunco_camera_core::PivotCamera>(avatar)
+                    .is_some(),
+                world.get::<FreeFlightCamera>(avatar).is_some(),
+            )
+        };
+        assert_eq!(avatar_modes(true), (true, false));
+        assert_eq!(avatar_modes(false), (false, true));
+    }
 
     #[test]
     fn generic_avatar_clipping_seeds_once_and_preserves_authored_source() {

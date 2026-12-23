@@ -1,0 +1,8 @@
+name = "twin_documents_undeclared"
+version = "0.1.0"
+
+# `runtime_ui` is left out on purpose: `ValidateTwin` must warn that the two
+# manifests under `ui/` are never read. `input_bindings` is declared, so its
+# draft copy is not a finding.
+[documents]
+input_bindings = "config/bindings.json"

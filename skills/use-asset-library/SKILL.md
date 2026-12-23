@@ -1,6 +1,7 @@
 ---
 name: use-asset-library
 description: >
+  Map USD dependencies and affected Twins before editing a shared asset.
   Add or locate LunCoSim assets under `assets/`: USD components, WESL shaders,
   Modelica models, SysML requirements, or event-driven Rhai policies. Use for discovery, spawn
   palette entries, `lunco://` references, Twin-mounted assets, source programs,
@@ -214,11 +215,8 @@ optional Python source with no declared `inputs:`/`outputs:` is reported as sour
 it is not treated as a running participant. `AttachProgram` is the canonical
 way to add the source and its explicit scalar contract. "My model does nothing"
 should be diagnosed by checking `CosimStatus` and `GetBrokenConnections`, not by
-assuming a hidden fallback. The production scene-test catalog reports read and
-parse status for every discovered `.usd*` asset, and the sandbox smoke
-scenario asserts that shipped USD sources are readable and parseable. Only
-[`validate-assets`](../validate-assets/SKILL.md) catches a broken `references`
-arc before you launch.
+assuming a hidden fallback. The scene-test catalog and sandbox smoke scenario
+check readability and parsing. Check composition and external files separately.
 
 > Rhai `import` uses the same canonical asset identity as USD. Use a logical
 > `lunco://…` or `twin://…` URI, an assets-root `/…` path, or a path relative to
@@ -231,44 +229,54 @@ the same canonical identity; Twin paths retain `twin://`. Consumers commit the
 complete loaded import graph before binding or starting a source because Bevy
 can report graph readiness before its `Added` messages are consumed.
 
-## Add a USD component
+## Map dependencies before editing USD
 
-Write one file = one spawnable thing. The full authoring reference is
-[`author-usd-component`](../author-usd-component/SKILL.md); the *library* rules
-are:
+Start at the requested Twin's `twin.toml` or the lesson's catalog entry.
+Record the revision, scene, instance path, defining layer and prim, selected
+variants, external files, protected behavior, consumers and search limits.
+Trace references, payloads and sublayers forward from each contributing layer.
+Inspect the composed instance for stronger opinions. Search back from **each
+file you might change**, including shared materials and shaders.
 
-```usda
-#usda 1.0
-( defaultPrim = "Widget"   # ← lunco:spawnable is ONLY read here
-  upAxis = "Y"  metersPerUnit = 1.0
-  doc = """What this is." """ )
+Run these checks for First Drive from the checkout root with a matching build.
 
-def Xform "Widget" ( kind = "component" prepend apiSchemas = ["LunCoCatalogAPI"] )
-{
-    uniform bool lunco:spawnable = true
-}
+```bash
+git rev-parse HEAD
+git grep -nF '@lunco://vessels/rovers/skid_rover.usda@</SkidRover>' -- 'assets/*.usda'
+rg -n 'skid_rover|first_drive\.usda|rover_lab\.usda' assets -g '*.rhai' -g '*.json' -g '*.usda'
+rg -o '@[^@]+@' assets/vessels/rovers/skid_rover.usda | sort -u
+"$LUNCOSIM_BIN" --validate assets/vessels/rovers/skid_rover.usda assets/tutorials/sandbox/first_drive.usda
 ```
 
-**How it reaches the palette** (`crates/lunco-scene-catalog/src/catalog.rs`):
+The rover layer at `0405498eb` names 28 distinct USD files across its variants.
+Follow the selected branches. Paths below start at `assets/`.
 
-| Palette field | Derived from |
+| What to record | First Drive |
 |---|---|
-| `id` | the **file stem** |
-| `display_name` | stem Title-cased (splits `_` and `-`) |
-| `category` | the **immediate parent folder**, Title-cased |
-| description | the stage's `doc` metadata |
+| Entry and definition | `tutorials/catalog.json` → `tutorials/sandbox/first_drive.usda` → `/FirstDrive/Rover` → `vessels/rovers/skid_rover.usda` at `/SkidRover`. The scene selects solar generation and adds `SolarPanel/Mount` from `components/power/skid_deck_mount.usda`. The rover defaults to raycast, battery and no thermal model. |
+| Chassis and power | `components/mobility/chassis/box_chassis.usda` → `HullLook/Shader` → `shaders/rover_hull.wesl`. `components/power/solar_panel.usda` → `materials/vehicle_finishes.usda` → `shaders/solar_panel.wesl`. |
+| Wheel visuals | Under `components/mobility/`, `wheel.usda` selects `tires/regolith.usda` → `shaders/wheel.wesl`. `hub_cover.usda` and `wheel_tread.usda` supply inline meshes including `BeadAndFlange` and `Chevrons`, with bindings to vehicle finishes. These meshes need no GLB. |
+| Consumers | 41 exact references in 31 tracked USDA files. The `luncosim` Twin opens Crater Cup with four physical instances. Lunar Rover Lab reaches the rover via `tutorials/classroom/scene.usda` → `tutorials/sandbox/rover_lab.usda`. `scenarios/tests/wifi_links.rhai` spawns it by catalog ID. |
 
-So `components/power/solar_panel.usda` lands under **"Power"** — not
-"Components". A file with no parent folder lands in "Other". Nothing is
-hardcoded; **moving the file changes its category.**
+Eight lessons share the First Drive scene. Its test wrappers in `scenes/tests/`
+are `tutorial_first_drive.usda` and `tutorial_authority_handoff.usda`.
+Check the selected subtree at each step. For example, `regolith_haul.usda`
+selects Crater Cup's `CraterRim`, `Ground` and `Works` subtrees, excluding the rovers.
+These searches can miss binary layers, computed names and external Twins.
+List the roots checked. Even after successful preflight, run the
+[dependency checks](../validate-assets/SKILL.md#check-usd-dependencies).
+Then [choose the edit scope](../author-usd-component/SKILL.md#choose-the-edit-scope).
 
-- `lunco:spawnable` defaults to **false** — it is opt-in.
-- It must sit on the stage's `defaultPrim`. On any other prim the palette never
-  sees it (child `lunco:spawnable` is a different feature — subpart selection).
-- An unreadable file is not spawnable and logs `CATALOG: … unreadable`.
-- Editing an already-scanned file? Send **`RescanSpawnCatalog`** — the scan
-  caches per asset. Adding a *new* file is picked up automatically on native
-  (the filesystem is the manifest).
+## Add a USD component
+
+Use the [component workflow](../author-usd-component/SKILL.md) for the file.
+For one spawnable per file, apply `LunCoCatalogAPI` and opt in with
+`lunco:spawnable = true` on the stage's `defaultPrim`. The default is false.
+Child flags control subpart selection. The palette uses the file stem as ID,
+its title-cased form for display, the default prim's `doc` for description and
+the parent folder for category (`Power` for `components/power/solar_panel.usda`,
+`Other` without a parent). Native discovery picks up new files automatically.
+Use `RescanSpawnCatalog` after edits and check the log for unreadable assets.
 
 For photographic terrain detail, declare the scan maps in the Twin's
 `Assets.toml` and download them through the asset manager into `.cache`.
@@ -402,16 +410,6 @@ Bundle-qualified keys are for log identity; temporary download files use an
 opaque process/attempt name, so adding a grouped asset never creates a
 platform-dependent cache subdirectory.
 
-## Validate before you run
-
-```bash
-"$LUNCOSIM_BIN" --validate assets/vessels/rovers/my_rover.usda
-```
-
-Seconds, no GPU, no app. Composes the whole reference closure — so it catches
-the broken `@lunco://…@` that would otherwise be a mystery at load — and runs the
-strict wheel reader. See [`validate-assets`](../validate-assets/SKILL.md).
-
 ## Anti-patterns
 
 USD composition is owned by `lunco-usd-compose`: `lunco-assets-core` supplies
@@ -442,7 +440,7 @@ in their own layers. A tutorial only projects metadata from that stage.
 
 Interpret a language reference once, then return a typed asset location. Use
 `lunco-assets-core::registered_read` for bounded source/directory bytes and the
-optional `lunco-assets-runtime::ui_loader::AssetBytesLoader` for egui. Do not add
+`lunco-ui::egui_images::AssetBytesLoader` for egui. Do not add
 per-language byte readers, cache searches, percent decoders or pending-load
 caches. Standard URI components decode at their boundary; literal internal
 asset addresses do not. Scheme case normalizes without changing name/path case.

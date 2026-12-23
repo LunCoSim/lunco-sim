@@ -867,6 +867,9 @@ fn simulation_progress_facts(
                         "UsdPhysicsAdmission"
                     }
                     lunco_core_runtime::SimulationProgressOwner::SceneDatasets => "SceneDatasets",
+                    lunco_core_runtime::SimulationProgressOwner::ScenePresentation => {
+                        "ScenePresentation"
+                    }
                     lunco_core_runtime::SimulationProgressOwner::TerrainPreparation => {
                         "TerrainPreparation"
                     }

@@ -1743,8 +1743,9 @@ impl RenderPrecisionQuery<'_, '_> {
             .as_dvec3();
         let travel = eye_start.distance(eye_end);
         let root_radius = maximum * 3.0f64.sqrt();
-        // The root origin is the controller's CELL, not its exact translation.
-        // This cube remains valid at either side of a native cell transition.
+        // The root origin is within `RENDER_ORIGIN_REACH_M` of the controller.
+        // A whole cell is a looser bound that holds for any anchor placement and
+        // at either side of a native cell transition.
         let origin_travel = travel + 2.0 * root_radius;
         let camera_error =
             self.branch_error(&camera_path[..camera_path.len() - 1], origin_travel)?;

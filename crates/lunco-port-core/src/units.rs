@@ -1,7 +1,9 @@
 //! Fixed engineering contracts of native engine endpoints. This is not a
 //! general unit catalog; authored participants retain their resolved units.
 
-use lunco_engineering_values::{Dimension, Unit, UnitReference, UnitScaleExactness};
+use lunco_engineering_values::{
+    Dimension, Unit, UnitReference, UnitReferenceError, UnitScaleExactness,
+};
 use std::sync::LazyLock;
 
 /// Coherent SI units for engine-owned scalar port contracts.
@@ -25,6 +27,35 @@ pub enum EngineUnit {
 }
 
 impl EngineUnit {
+    const ALL: [Self; 15] = [
+        Self::Dimensionless,
+        Self::Meter,
+        Self::MeterPerSecond,
+        Self::MeterPerSecondSquared,
+        Self::Radian,
+        Self::RadianPerSecond,
+        Self::Newton,
+        Self::NewtonMeter,
+        Self::Kilogram,
+        Self::KilogramMeterSquared,
+        Self::Second,
+        Self::PerSecond,
+        Self::Watt,
+        Self::Kelvin,
+        Self::Lumen,
+    ];
+
+    /// The unit reference data names by `symbol`: defined, and therefore
+    /// convertible on a connection, for the units above; otherwise only
+    /// identified, and passed through a connection unchanged.
+    pub fn named(symbol: &str) -> Result<UnitReference, UnitReferenceError> {
+        Self::ALL
+            .into_iter()
+            .map(Self::reference)
+            .find(|unit| unit.id() == symbol)
+            .map_or_else(|| UnitReference::identified(symbol), Ok)
+    }
+
     pub fn reference(self) -> UnitReference {
         // Only these built-in unit definitions are static. The port owner,
         // direction, bounds and frame are still derived from the live world.

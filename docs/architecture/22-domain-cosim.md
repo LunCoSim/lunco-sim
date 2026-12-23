@@ -341,6 +341,18 @@ The measured port reads that report rather than reconstructing a spring force
 or omitting velocity-only damping. Its native producer is required when the
 joint port backend is installed.
 
+`gravity_torque` (N m, revolute) and `gravity_force` (N, prismatic) are the
+effort of gravity along the same coordinate, from every body the joint carries.
+They come from the current pose, not from the solve: a controller, usually a
+Modelica model, compensates gravity with the opposite effort. A joint in a
+closed loop has no independent coordinate, so the port has no sample.
+`QueryArticulation { id, base, point }` gives scripts the whole chain that
+carries one body: its joints from the base outwards, the Jacobian of a point on
+the body, the mass matrix and the gravity effort of each joint.
+[`lunco_physics::articulation`](../../crates/lunco-physics/src/articulation.rs)
+owns both. It ignores contacts, motors, limits and damping, and refuses closed
+loops and joints that are not fixed, revolute or prismatic.
+
 The USD-specific boundary is split between
 [`lunco-usd-sim-domain`](../../crates/lunco-usd-sim-domain/),
 [`lunco-usd-sim-domain-api`](../../crates/lunco-usd-sim-domain-api/),
@@ -587,8 +599,8 @@ sets the level and releases it at the following simulation callback, as in the
 | Kind | Ports |
 |---|---|
 | **Rigid body** | out: `position_{x,y,z}`, `velocity_{x,y,z}`, `quat_{w,x,y,z}`, `yaw`/`pitch`/`roll`, `angvel_{x,y,z}`; in: `force_{x,y,z}`, `force_local_{x,y,z}`, `torque_{x,y,z}`, `mass`, `inertia_{xx,yy,zz}`, `com_{x,y,z}` |
-| **Revolute joint** | `angle` (out = measured, in = drives `AngularMotor`) |
-| **Prismatic joint** | `displacement` (out = slider offset, in = drives `LinearMotor`) |
+| **Revolute joint** | `angle` (out = measured, in = drives `AngularMotor`); out: `angular_velocity`, `torque`, `gravity_torque` |
+| **Prismatic joint** | `displacement` (out = slider offset, in = drives `LinearMotor`); out: `velocity`, `force`, `gravity_force` |
 | **Avian observations** | Native rigid-body/contact ports plus generic ray ray_distance, ray_hit_valid, hit point/normal, and sample time |
 | **Modelica sensor conversions** | IMU, altimeter, attitude estimator, and touchdown models with authored inputs/outputs wires |
 | **Modelica / hardware** | model `input`/`output` vars; `value` / `raw` |
@@ -754,6 +766,9 @@ must be a whole number of ticks at the rate in force, from one tick through
 `MAX_MACRO_STEP_DT`; otherwise the participant faults. This master admits at most one asynchronous participant transaction per
 fixed tick, so a sub-tick period is rejected instead of being silently
 undersampled. The default exchanges state on every physics tick.
+When the simulation rate changes inside an interval, the ticks already taken
+keep their step and the interval closes on the last boundary within the period;
+the next one is exact again.
 
 **2. The macro step is `communication_point − current_time`, bounded by the
 participant contract.**
@@ -1263,6 +1278,73 @@ a Rust edit. `assets/scenes/tests/cosim_chain.usda` and its Rhai scenario
 exercise the canonical chain (Modelica oscillator → Python amplifier → Avian
 sphere) through the production runner. The scene requires the optional Python
 backend, so its acceptance command uses a binary built with `--features python`.
+
+### Reference data as a participant
+
+A prim with `LunCoDatasetAPI` publishes measured or stated values as ordinary
+outputs, so a model, script, display or recording reads weather or soil data the
+same way it reads another model. Each authored `double outputs:<name>` is one
+value.
+
+```usda
+def Scope "Weather" (prepend apiSchemas = ["LunCoDatasetAPI"])
+{
+    asset lunco:dataset:artifact = @data/weather.json@
+    double outputs:temperature = 285.0
+}
+def Scope "Thermal" (prepend apiSchemas = ["LunCoProgramAPI"])
+{
+    double inputs:ambient.connect = </World/Weather.outputs:temperature>
+}
+```
+
+| Source | Authored as | Value of `outputs:<name>` |
+|---|---|---|
+| Time series | `lunco:dataset:artifact`, a prepared [`timeseries`](asset-processing.md#time-series) file | The channel `<name>` at the simulation's UTC, by its interpolation and gap policy. Every output must be a channel. |
+| Raster | `lunco:dataset:artifact`, a georeferenced `.tif`, and inputs that name a place | The first band under that place. One output per prim. |
+| Constant | no artifact | The authored value. |
+| Live | `lunco:dataset:mode = "live"` and `lunco:dataset:maxAge` | `inputs:<name>`, written with `SetPorts` or connected, once `inputs:sample_time` is set. |
+
+A raster is read at `inputs:latitude` and `inputs:longitude`, in degrees of its
+own datum, or at `inputs:position_x`, `inputs:position_y` and
+`inputs:position_z` in the scene's site frame, which needs a site anchor. Connect
+the position outputs of a body to read what lies beneath it; the value follows
+the body by one tick. `lunco:dataset:filter = "nearest"` keeps the values of a
+class map; the default blends neighbouring pixels. Use one prim per layer; prims
+that name the same file share it.
+
+`outputs:valid` is 1 while every value holds for the current instant and 0 in a
+gap, off the raster or over its no-data, before the first sample, after the end of the data, or when the oldest
+sample is older than `lunco:dataset:maxAge`. The values then stay at their last
+sample; they never become zero. `outputs:age_s` and `outputs:sample_time` (UTC,
+POSIX seconds) describe the oldest sample in use. One `valid` covers the whole
+prim, so put quantities with different coverage on separate prims.
+
+Before its first sample an output publishes its authored value with `valid = 0`. Without an authored value it has no sample, and a
+Modelica model connected to it waits for one before it starts.
+
+Values are published on the fixed tick before the causal exchange. The file is
+read in the background; the participant is `Compiling` until then. An artifact
+declared in `Assets.toml` is a requirement of the scene. A missing channel, a
+corrupt file or a live prim without a maximum age makes the participant fail
+with a reason instead of publishing. A live source never holds the simulation.
+
+The unit of an output is the channel's; `lunco:dataset:units` states it for
+constants, rasters and live values (`["depth=m"]`). Coherent SI symbols (`m`, `m/s`, `K`,
+`W`, …) are checked against the unit of the connected input; any other symbol
+is shown but not checked or converted. Scale a wire with `lunco:factor:<input>`
+and `lunco:offset:<input>`. Connections can be added, moved and removed while the
+simulation runs, with `SetConnection` like any other.
+
+A session capture records `source_artifact`, the file's address and SHA-256, for
+every participant that replays one, and the admitted external writes to live
+participants, so it states every outside value the run read. Writes a scenario
+makes on the simulation clock are part of the scene and are not captured.
+
+`crates/lunco-usd-sim-cosim/src/datasets.rs` owns the participant;
+`assets/scenes/tests/dataset_participant.usda`, `dataset_participant_unbound.usda`
+and `dataset_raster.usda` test it. To sample many points at once from a script,
+use the `RasterLayer` query instead.
 
 ### Interface before solution
 

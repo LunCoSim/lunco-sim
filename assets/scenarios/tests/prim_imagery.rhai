@@ -98,12 +98,6 @@ fn on_tick(me, ctx) {
     if this.phase == "wait-summer" {
         let item = entry(this.field, points());
         if item == () { return; }
-        // The plane's mesh is projected after the scene starts; until then
-        // the request fails as not yet placeable, and is sent again.
-        if item.state == "failed" && (item.error.contains("no mesh") || item.error.contains("not loaded yet")) {
-            cmd("SetTerrainImagery", request(this.field, "20250803", "summer"));
-            return;
-        }
         if item.state == "loading" || (item.state == "ready" && item.overlay != true) { return; }
         this.checks.push(t_true(item.prim == true && item.state == "ready" && item.label == "summer" && item.draped,
             "the summer NDVI drape is ready on the field plane: " + item.error));

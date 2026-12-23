@@ -299,7 +299,8 @@ explicit when historical bench results accompany a different live scene. Read ba
 inspect the image before recording; labels never convert units or samples.
 Use `follow_latest=true` to scroll with new samples while keeping the current
 horizontal window. `time_window_s=5` sets an initial five-second span; subsequent
-user zoom is retained, and zero uses the current span. Turning follow off
+user zoom is retained, and zero uses the current span. While following, the value
+axis holds round limits and moves only when a value leaves them. Turning follow off
 restores fit-all. These are viewing controls, independent of telemetry retention.
 For clean Modelica and connection diagrams, dispatch
 `ConfigureDiagramPresentation {show_controls:false,use_authored_colors:true,show_hover_values:false}`.
@@ -320,16 +321,16 @@ scopes; verify both before claiming full system coverage.
 
 Generated USD unit diagrams place connected causal branches together, route
 high fan-out outputs on shared trunks with target taps, and group boundary
-inputs shared across members on labeled buses. Single-target boundary inputs
-remain short stubs labeled with the receiving input beside their members. Each member and
-connector-domain group is named, repeated causal chains have outlined groups,
-and member captions identify their native Modelica types. The unit header reports member, physical
-connection, signal-link, and external-input counts. These are Modelica diagram
+inputs shared across members on labeled buses. A boundary input with one target
+is drawn and named once, at the network boundary; the receiving member does not
+repeat it. Each member and connector-domain group is named, and repeated causal
+chains have outlined groups. These are Modelica diagram
 annotations; inspect the generated declarations and `connect()` equations for
 the authoritative bindings and physical topology.
 When changing boundary-input graphics, run the authored production scene
 `assets/scenes/tests/generated_boundary_graphics.usda`. It checks that two
-inputs on one receiver each draw one caption and retain their solved bindings.
+inputs on one receiver each draw one boundary caption and retain their solved
+bindings.
 
 **In `luncosim`, switch to the Modelica view before plotting/screenshotting.**
 The compile/run/experiment *commands and query providers work regardless* (they're
@@ -474,7 +475,8 @@ same surface is `assembly_edit::attach_program(...)` with
 result with `ListPorts`, `CosimStatus`, and `GetBrokenConnections`; a source
 without declared ports is reported as source-only and does not step.
 Inspect `GetReadiness` as well: a rejected program has a `program_failed`
-item labelled `<program> failed: <reason>`, even when no solver was created. Removing that program retires its exact
+item labelled `<program> failed: <reason>`, even when no solver was created, and
+Recent Events shows one `PROGRAM_FAILED` error with its prim path. Removing that program retires its exact
 readiness ticket while preserving its physical host. A terminal `CosimStatus`
 error is a failed admission, not an unfinished compile or a performance sample.
 

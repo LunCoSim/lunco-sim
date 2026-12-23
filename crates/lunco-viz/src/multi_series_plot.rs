@@ -468,6 +468,45 @@ pub fn follow_latest_x(
     ui.set_plot_bounds_x(start..=end);
 }
 
+/// Hold the value axis of a following plot still while its data moves inside
+/// it. The range goes in as the least the automatic fit shows, so a user's own
+/// zoom keeps priority. `data` is `[x, y]` limits of every series shown.
+pub(crate) fn steady_value_axis<'a>(
+    plot: Plot<'a>,
+    ctx: &egui::Context,
+    id: egui::Id,
+    data: Option<PlotBounds>,
+    time_span: Option<[f64; 2]>,
+    window_s: Option<f64>,
+) -> Plot<'a> {
+    let Some(data) = data else { return plot };
+    let filling = time_span
+        .zip(window_s)
+        .is_some_and(|([first, latest], window)| latest - first < window);
+    let range = crate::scene_state::scene_data(ctx, |state| {
+        let key = id.with("steady_value_axis");
+        let mut axis = state
+            .get_temp::<lunco_viz_core::SteadyRange>(key)
+            .unwrap_or_default();
+        let range = axis.update([data.min()[1], data.max()[1]], filling);
+        state.insert_temp(key, axis);
+        range
+    });
+    match range {
+        Some([low, high]) => plot.include_y(low).include_y(high),
+        None => plot,
+    }
+}
+
+/// The limits around every series, or `None` without a finite value.
+pub(crate) fn joined_bounds(series: impl Iterator<Item = PlotBounds>) -> Option<PlotBounds> {
+    let mut joined = PlotBounds::NOTHING;
+    for bounds in series {
+        joined.merge(&bounds);
+    }
+    (joined.min()[1] <= joined.max()[1]).then_some(joined)
+}
+
 fn following_bounds(first: f64, latest: f64, width: f64) -> Option<[f64; 2]> {
     if !first.is_finite()
         || !latest.is_finite()
@@ -812,6 +851,21 @@ pub fn render_multi_series_plot(
                 [span[0].min(bounds[0]), span[1].max(bounds[1])]
             }))
         });
+    if options.follow_latest {
+        plot = steady_value_axis(
+            plot,
+            &egui_ctx,
+            options.id,
+            joined_bounds(
+                plotted_series
+                    .iter()
+                    .map(|(_, _, _, points)| points.bounds)
+                    .chain(plotted_overlays.iter().map(|(_, _, points)| points.bounds)),
+            ),
+            endpoints,
+            options.time_window_s,
+        );
+    }
     let response = with_plot_text(ui, options.text_size, |ui| {
         plot.show(ui, |plot_ui| {
             for (label, color, style, points) in &plotted_series {
@@ -885,7 +939,7 @@ pub fn render_multi_series_plot(
 
 #[cfg(test)]
 mod follow_tests {
-    use super::{follow_latest_x, following_bounds};
+    use super::{follow_latest_x, following_bounds, joined_bounds, steady_value_axis};
     use crate::shared_time_axis::shared_time_span;
     use egui_plot::{Line, Plot, PlotBounds, PlotMemory};
 
@@ -1004,6 +1058,50 @@ mod follow_tests {
             [11.0, 16.0],
         );
     }
+    /// The value limits a following plot shows for samples up to `latest`.
+    fn value_limits(ctx: &egui::Context, value: impl Fn(f64) -> f64, latest: f64) -> [f64; 2] {
+        let id = egui::Id::new("steady-test");
+        let samples: Vec<[f64; 2]> = (0..=20)
+            .map(|index| latest * f64::from(index) / 20.0)
+            .map(|time| [time, value(time)])
+            .collect();
+        let mut bounds = PlotBounds::NOTHING;
+        for sample in &samples {
+            bounds.extend_with(&egui_plot::PlotPoint::from(*sample));
+        }
+        let mut limits = None;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let plot = steady_value_axis(
+                Plot::new("steady-test").id(id),
+                ctx,
+                id,
+                joined_bounds([bounds].into_iter()),
+                Some([0.0, latest]),
+                Some(20.0),
+            );
+            let response = plot.show(ui, |plot_ui| {
+                plot_ui.line(Line::new("data", samples.clone()));
+                let span = Some([0.0, latest]);
+                follow_latest_x(plot_ui, ctx, id, span, true, Some(20.0), 0);
+            });
+            let bounds = *response.transform.bounds();
+            limits = Some([bounds.min()[1], bounds.max()[1]]);
+        });
+        output.textures_delta.clear();
+        limits.unwrap()
+    }
+
+    #[test]
+    fn a_filling_plot_holds_its_value_axis_still() {
+        let ctx = egui::Context::default();
+        let drift = |time: f64| 2070.0 - 0.045 * time;
+        let first = value_limits(&ctx, drift, 0.2);
+        assert!(first[1] - first[0] > 1.0, "{first:?}");
+        for step in 2..=100 {
+            assert_eq!(value_limits(&ctx, drift, f64::from(step) * 0.2), first);
+        }
+    }
+
     #[test]
     fn compact_labels_are_horizontal_inside_the_native_plot_frame() {
         let ctx = egui::Context::default();
