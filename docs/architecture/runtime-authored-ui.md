@@ -797,7 +797,10 @@ scrollable `<node>`. A horizontal-only area maps an ordinary vertical mouse
 wheel to horizontal movement; trackpad and Shift-wheel horizontal deltas retain
 their native direction. Nodes out of view are not drawn, but they are laid out and
 stay reachable by keyboard, assistive technology and `InspectRuntimeUiNodes`; a long
-collection also saves their layout with a `row_height`.
+collection also saves their layout with a `row_height`. The whole interface is laid
+out and stacked only on frames that change one of its inputs, which
+`crates/lunco-ui/src/layout_gate.rs` lists; a system added to `UiSystems::Layout` or
+`UiSystems::Stack` adds its inputs there.
 
 ### Keyed HUI collections
 

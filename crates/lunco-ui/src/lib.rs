@@ -41,6 +41,7 @@ pub mod egui_images;
 mod forms;
 mod huds;
 mod input_regions;
+mod layout_gate;
 mod lazy_rows;
 pub mod log;
 mod manifest;
@@ -385,6 +386,7 @@ impl Plugin for RuntimeUiPlugin {
             );
         install_runtime_ui_style_handoff(app);
         install_runtime_ui_render_readiness(app);
+        layout_gate::install(app);
         offscreen::install(app);
         register_runtime_ui_form_commands(app);
     }
