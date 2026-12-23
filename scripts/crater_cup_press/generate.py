@@ -1,0 +1,126 @@
+import re, math, random, colorsys, sys
+SRC, OUT = sys.argv[1], sys.argv[2]
+lines = open(SRC).read().split('\n')
+GPRIM = {'Cube','Cylinder','Sphere','Cone','Capsule','Mesh'}
+stack=[]  # (name,type,indent)
+prims={}  # path -> dict
+order=[]
+pending=None
+cur=None
+for ln in lines:
+    m=re.match(r'^(\s*)(def|over)\s+(?:(\w+)\s+)?"([^"]+)"', ln)
+    if m:
+        pending=(m.group(4), m.group(3) or '', len(m.group(1)))
+        continue
+    s=ln.strip()
+    if s=='{' and pending:
+        stack.append(pending); pending=None
+        path='/'+'/'.join(n for n,_,_ in stack)
+        prims[path]={'type':stack[-1][1],'color':None,'bound':False,'pos':None}
+        order.append(path); continue
+    if s=='}' and stack:
+        stack.pop(); continue
+    if not stack: continue
+    path='/'+'/'.join(n for n,_,_ in stack)
+    p=prims[path]
+    m=re.search(r'primvars:displayColor = \[\(([^)]*)\)\]', ln)
+    if m: p['color']=tuple(float(x) for x in m.group(1).split(','))
+    if re.search(r'rel material:binding = <', ln): p['bound']=True
+    m=re.search(r'xformOp:translate = \(([^)]*)\)', ln)
+    if m: p['pos']=tuple(float(x) for x in m.group(1).split(','))
+
+SKIP_ROOTS=('/World/Ground','/World/CraterRim')
+targets=[(pa,p) for pa,p in prims.items() if p['type'] in GPRIM and p['color'] and not p['bound'] and not pa.startswith(SKIP_ROOTS)]
+
+def finish(c):
+    r,g,b=c; h,s,v=colorsys.rgb_to_hsv(r,g,b)
+    if s<0.18:
+        if v>0.62: return (min(v,0.82),)*3, 0.52, 0.06      # white thermal paint
+        if v>0.28: return (v*1.05,v*1.07,v*1.1), 0.36, 0.78 # bare aluminium
+        if v>0.09: return (v,v,v*1.04), 0.48, 0.55          # dark anodised steel
+        return (v,v,v), 0.8, 0.1                             # rubber, graphite
+    s2=s*0.72; v2=min(v,0.78)
+    return colorsys.hsv_to_rgb(h,s2,v2), 0.46, 0.22          # industrial paint
+mats={}
+def matname(c):
+    k=tuple(round(x,3) for x in c)
+    if k not in mats: mats[k]='Finish%02d'%len(mats)
+    return mats[k]
+
+# nested overs
+tree={}
+for pa,p in targets:
+    node=tree
+    for part in pa.strip('/').split('/')[1:]:
+        node=node.setdefault(part,{})
+    node['__mat__']=matname(p['color'])
+def emit(node,ind):
+    out=[]
+    for k,v in node.items():
+        if k=='__mat__': continue
+        pad=' '*ind
+        if '__mat__' in v:
+            out.append(f'{pad}over "{k}" (\n{pad}    prepend apiSchemas = ["MaterialBindingAPI"]\n{pad})\n{pad}{{')
+            out.append(f'{pad}    rel material:binding = </World/PressFinishes/{v["__mat__"]}>')
+        else:
+            out.append(f'{pad}over "{k}"\n{pad}{{')
+        out+=emit(v,ind+4)
+        out.append(f'{pad}}}')
+    return out
+overs=emit(tree,4)
+
+matdefs=[]
+for k,name in mats.items():
+    col,rough,metal=finish(k)
+    matdefs.append(f'''        def Material "{name}"
+        {{
+            token outputs:surface
+            token outputs:surface.connect = </World/PressFinishes/{name}/Surface.outputs:surface>
+            def Shader "Surface"
+            {{
+                uniform token info:id = "UsdPreviewSurface"
+                custom color3f inputs:diffuseColor = ({col[0]:.3f}, {col[1]:.3f}, {col[2]:.3f})
+                custom float inputs:roughness = {rough}
+                custom float inputs:metallic = {metal}
+                custom token outputs:surface = ""
+            }}
+        }}''')
+
+sys.path.insert(0, __import__('os').path.dirname(__file__))
+import scenery
+ridge,nv,nr=scenery.scenery()
+print('relief verts',nv,'rocks',nr)
+rocks=[]
+doc=f'''#usda 1.0
+(
+    defaultPrim = "World"
+    doc = "Crater Cup, presentation layer. Composes the playable scene unchanged and adds what a photograph needs: polar sunlight, light scattered from the regolith, surface finishes for parts that only had a display colour, rising ground with craters and a far rim, loose rocks and outlying structures. Scenery has no collision, so the mission behaves as in crater_cup.usda."
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World" (
+    prepend references = @lunco://scenes/luncosim/crater_cup.usda@</World>
+)
+{{
+    over "Sun"
+    {{
+        double3 xformOp:rotateXYZ = (-14.0, 70.0, 0.0)
+    }}
+    def DomeLight "RegolithBounce" (
+        doc = "Sunlight scattered from the surrounding regolith onto shaded faces."
+    )
+    {{
+        float inputs:intensity = 5000.0
+        color3f inputs:color = (1.0, 0.97, 0.93)
+    }}
+    def Scope "PressFinishes"
+    {{
+{chr(10).join(matdefs)}
+    }}
+{ridge}
+{chr(10).join(overs)}
+}}
+'''
+open(OUT,'w').write(doc)
+print('targets',len(targets),'materials',len(mats),'rocks',len(rocks),'lines',doc.count(chr(10)))
