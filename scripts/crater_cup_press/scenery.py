@@ -528,7 +528,7 @@ def lander():
             }}"""
     out.append('        def Scope "PressLooks"\n        {\n'+'\n'.join([
         look("White",(0.84,0.84,0.82),0.6,0.0), look("Engine",(0.17,0.14,0.13),0.32,0.9),
-        look("Dark",(0.05,0.05,0.06),0.7,0.2), look("Plume",(0.5,0.6,1.0),0.9,0.0,(2.2,2.8,5.0)).replace('custom float inputs:metallic = 0.0','custom float inputs:metallic = 0.0\n                    custom float inputs:opacity = 0.09'), look("Beacon",(1.0,0.95,0.85),0.4,0.0,(18,17,15))])+'\n        }')
+        look("Dark",(0.05,0.05,0.06),0.7,0.2), look("Beacon",(1.0,0.95,0.85),0.4,0.0,(18,17,15))])+'\n        }')
     S=0.70710678
     # bus: eight-sided, foil wrapped, with a white equipment ring and a metal deck
     out.append(_lathe_mesh("PressBus",[(0.0,-0.56),(0.78,-0.56),(0.9,-0.42),(0.9,0.36),(0.0,0.36)],(0,0,0),segs=8,mat=FOIL))
@@ -551,7 +551,6 @@ def lander():
     # engine: bell nozzle on a thrust cone, with four small attitude engines beside it
     bell=[(0.11,-0.56),(0.1,-0.6),(0.13,-0.66),(0.2,-0.74),(0.28,-0.83),(0.35,-0.92),(0.4,-1.0),(0.43,-1.08),(0.445,-1.08)]
     out.append(_lathe_mesh("PressNozzle",bell,(0,0,0),segs=36,mat=LK+"/Engine"))
-    out.append(_lathe_mesh("PressPlume",[(0.4,-1.06),(0.6,-1.5),(0.95,-2.2),(1.4,-3.1),(1.9,-4.1)],(0,0,0),segs=28,mat=LK+"/Plume"))
     out.append(_lathe_mesh("PressThrustCone",[(0.6,-0.56),(0.3,-0.63),(0.2,-0.63),(0.2,-0.56)],(0,0,0),segs=24,mat=MET))
     for k,(sx,sz) in enumerate(((1,0),(-1,0),(0,1),(0,-1))):
         out.append(_lathe_mesh(f"PressVernier{k}",[(0.035,-0.56),(0.03,-0.6),(0.07,-0.72),(0.078,-0.72)],(sx*0.62,0,sz*0.62),segs=14,mat=LK+"/Engine"))
