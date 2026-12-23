@@ -7,11 +7,12 @@
 //! participant is `Compiling`, and a source that stops writing only makes the
 //! values old.
 
+use crate::raster_asset::RasterAsset;
 use bevy::asset::{AssetPath, UntypedAssetId};
 use bevy::ecs::system::SystemParam;
 use bevy::math::DVec3;
 use bevy::prelude::*;
-use lunco_assets_runtime::{RasterAsset, TimeSeriesAsset};
+use lunco_assets_runtime::TimeSeriesAsset;
 use lunco_celestial::SiteFrame;
 use lunco_core_runtime::{SimTick, SimulationTimeline};
 use lunco_cosim_core::{

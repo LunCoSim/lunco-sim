@@ -345,8 +345,9 @@ all later resampling or application allocations.
 
 ### WESL image steps
 
-Native desktop composition enables `shader-processing`; standalone CLI builds
-can opt into the same feature. A `shader` step selects `shader = "kernel"`
+The desktop composition (`lunco-luncosim-ui`) enables `shader-processing`;
+standalone CLI builds can opt into the same feature. The headless server links
+no GPU stack, so a `shader` step fails there and names the missing feature. A `shader` step selects `shader = "kernel"`
 from declared WESL/WGSL inputs, `uniforms = [1.0]`, explicit
 `input_color_space` / `output_color_space` (`linear` or `srgb`), target dimensions,
 and `timeout_s`. The dynamic file supplies:

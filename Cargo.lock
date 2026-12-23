@@ -8379,7 +8379,6 @@ dependencies = [
  "lunco-assets-datasets",
  "lunco-assets-path",
  "lunco-core",
- "lunco-geotiff",
  "lunco-settings",
  "lunco-storage",
  "lunco-twin",

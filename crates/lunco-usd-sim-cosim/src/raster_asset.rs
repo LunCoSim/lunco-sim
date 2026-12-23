@@ -6,7 +6,7 @@ use lunco_geotiff::{GeoRaster, MAX_HELD_SAMPLES};
 
 /// One band of a GeoTIFF and the identity of the file it was read from.
 #[derive(Asset, TypePath, Debug)]
-pub struct RasterAsset {
+pub(crate) struct RasterAsset {
     /// The band's samples and georeferencing.
     pub raster: GeoRaster,
     /// SHA-256 of the artifact's bytes, in lowercase hexadecimal.
@@ -35,15 +35,5 @@ impl AssetLoader for RasterLoader {
             raster: GeoRaster::decode(&bytes, MAX_HELD_SAMPLES).map_err(std::io::Error::other)?,
             sha256: lunco_assets_datasets::timeseries::artifact_sha256(&bytes),
         })
-    }
-}
-
-/// Registers the raster asset type.
-pub struct RasterAssetPlugin;
-
-impl Plugin for RasterAssetPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_asset::<RasterAsset>()
-            .init_asset_loader::<RasterLoader>();
     }
 }

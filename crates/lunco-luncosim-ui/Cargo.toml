@@ -128,7 +128,7 @@ lunco-luncosim-edit-ui = { path = "../lunco-luncosim-edit-ui" }
 lunco-luncosim-edit-inspector-ui = { path = "../lunco-luncosim-edit-inspector-ui" }
 lunco-luncosim-core = { path = "../lunco-luncosim-core", default-features = false }
 lunco-luncosim-simulation = { path = "../lunco-luncosim-simulation", default-features = false }
-lunco-luncosim-runtime = { path = "../lunco-luncosim-runtime", default-features = false, features = ["datasets"] }
+lunco-luncosim-runtime = { path = "../lunco-luncosim-runtime", default-features = false, features = ["shader-processing"] }
 lunco-luncosim-services = { path = "../lunco-luncosim-services", default-features = false }
 lunco-usd-prim-tree-ui = { path = "../lunco-usd-prim-tree-ui" }
 lunco-modelica-api = { path = "../lunco-modelica-api", default-features = false }

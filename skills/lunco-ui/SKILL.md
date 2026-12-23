@@ -534,6 +534,10 @@ spinner. An HTML panel draws the same state with the `panel-empty` classes of
 `.on_disabled_hover_text(...)` with the reason it is disabled; egui hides
 `on_hover_text` on disabled widgets. `scripts/check_disabled_reasons.sh`
 enforces this.
+Background work a user starts or waits for runs through
+`lunco_status_core::tracked_task::spawn_tracked`, which keeps a status bar entry
+until the task ends; a panel with its own running state may use the task pool
+directly. `scripts/check_no_bare_spawn.sh` lists each such case with its reason.
 For painted buttons use `icon_button` or `icon_text_button` from
 `lunco_workbench_widgets`. Give each icon-only action a meaningful tooltip
 that also serves as its accessible name. The shared buttons show their help on

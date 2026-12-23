@@ -431,7 +431,7 @@ archives, raster, SVG, GeoTIFF, or native processing.
 
 **`lunco-assets-runtime`**
 The Bevy asset-source, authored-text, and selected-dataset runtime. It owns
-source registration, discovery/catalogs, typed scene inventory facts from admitted Twin inventories, canonical installed-source admission with language-neutral resident inventories, library/model/script/text loaders, the checked and hashed `TimeSeriesAsset` and `RasterAsset`,
+source registration, discovery/catalogs, typed scene inventory facts from admitted Twin inventories, canonical installed-source admission with language-neutral resident inventories, library/model/script/text loaders, the checked and hashed `TimeSeriesAsset`,
 policy-requested dataset artifact reads, web fetch integration, the optional
 shared egui byte loader, and the asset-manifest tool while consuming identity and storage contracts from
 `lunco-assets-core` and dataset declarations from `lunco-assets-datasets`.
@@ -1127,7 +1127,8 @@ lifetime contract at this owner.
 **`lunco-usd-sim-cosim`**
 USD-to-cosim translator. `UsdSimCosimPlugin` installs source discovery,
 wiring, readiness, telemetry projection, and the Modelica/script participant
-exchange independently from vehicle realization. Wiring facts are cached by
+exchange independently from vehicle realization. It owns the GeoTIFF band asset
+that dataset prims sample, so geodesy stays out of the shared asset runtime. Wiring facts are cached by
 composed generation and instance, with unchanged runtime edges retained across
 unrelated endpoint arrivals. Source edges preserve the authored prim and named
 port; the shared port registry selects the producer, including child-backed

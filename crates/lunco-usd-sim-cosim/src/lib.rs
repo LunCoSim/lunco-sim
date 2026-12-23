@@ -61,6 +61,7 @@ mod datasets;
 mod initialization;
 mod interfaces;
 mod preparations;
+mod raster_asset;
 pub use initialization::{
     CoupledInitialization, CoupledInitializationPhase, CoupledInitializationReceipt,
     last_coupled_initialization,
@@ -3130,7 +3131,8 @@ impl Plugin for UsdSimCosimPlugin {
         app.add_systems(lunco_core::SceneTeardown, preparations::retire);
         app.init_schedule(lunco_cosim_core::schedule::InitializationSampling);
         app.init_asset::<lunco_assets_runtime::TimeSeriesAsset>()
-            .init_asset::<lunco_assets_runtime::RasterAsset>();
+            .init_asset::<raster_asset::RasterAsset>()
+            .init_asset_loader::<raster_asset::RasterLoader>();
         let datasets_can_publish = || {
             any_with_component::<datasets::DatasetParticipant>
                 .and_then(resource_exists::<lunco_time::MissionClock>)

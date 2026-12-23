@@ -662,7 +662,7 @@ pub struct EguiFocus {
 
 /// Whether a retained (Bevy UI) control owns the keyboard.
 ///
-/// Bevy's [`bevy::input_focus::InputFocus`] also lands on a button the user
+/// Bevy's `InputFocus` also lands on a button the user
 /// clicked, and a clicked button must not take the vehicle keys. The retained
 /// UI owner (`lunco-ui`) publishes `captured` as: an editable
 /// text field holds focus, or the user moved focus with the keyboard (Bevy's

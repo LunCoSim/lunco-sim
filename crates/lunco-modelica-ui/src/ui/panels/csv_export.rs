@@ -2,6 +2,8 @@
 //! exports never resample or extend a series beyond its measured timestamps.
 
 use bevy::prelude::*;
+use lunco_status_core::status_bus::{BusyScope, StatusBus};
+use lunco_status_core::tracked_task::{TrackedTask, spawn_tracked};
 
 /// Append `s` as a single CSV field to `out`, RFC-4180 quoting when it
 /// contains a comma, double-quote, or newline (doubling embedded quotes).
@@ -23,7 +25,7 @@ pub fn push_csv_field(out: &mut String, s: &str) {
 #[derive(Component)]
 struct PendingCsv {
     name: String,
-    task: bevy::tasks::Task<Result<String, String>>,
+    task: TrackedTask<Result<String, String>>,
 }
 
 /// Serialize an admitted immutable snapshot off the UI thread.
@@ -60,15 +62,19 @@ pub fn export_snapshot(
         });
         return;
     }
-    let task = bevy::tasks::AsyncComputeTaskPool::get().spawn(async move { encode() });
+    let task = spawn_tracked(
+        &mut world.resource_mut::<StatusBus>(),
+        BusyScope::Global,
+        "csv-export",
+        format!("Preparing {name}"),
+        async move { encode() },
+    );
     world.spawn(PendingCsv { name, task });
 }
 
 fn finish_csv(mut jobs: Query<(Entity, &mut PendingCsv)>, mut commands: Commands) {
     for (entity, mut job) in &mut jobs {
-        let Some(result) = bevy::tasks::futures_lite::future::block_on(
-            bevy::tasks::futures_lite::future::poll_once(&mut job.task),
-        ) else {
+        let Some(result) = job.task.poll_once() else {
             continue;
         };
         match result {
