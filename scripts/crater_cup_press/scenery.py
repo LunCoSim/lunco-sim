@@ -84,22 +84,24 @@ KEEP=[((-66,36),9),((-34.4,-51),19),((-36,-20),10),((-24,6),3),((-38.5,11),3),((
 def dseg(p,a,b):
     ax,az=a;bx,bz=b;px,pz=p; vx,vz=bx-ax,bz-az; t=max(0,min(1,((px-ax)*vx+(pz-az)*vz)/(vx*vx+vz*vz)))
     return math.hypot(px-ax-t*vx,pz-az-t*vz)
-def rocks(nrocks=170):
+def rocks(nrocks=320):
     out=[];k=0;tries=0
     V,F=ico()
     while k<nrocks and tries<60000:
         tries+=1
-        a=random.uniform(0,6.283); d=18+abs(random.gauss(0,1))*70
-        x=-30+d*math.cos(a); z=-5+d*math.sin(a)
+        near = k>=nrocks-150
+        a=random.uniform(0,6.283); d=(7.5+abs(random.gauss(0,1))*16) if near else (18+abs(random.gauss(0,1))*70)
+        x,z=((-34.4+d*math.cos(a),-51+d*math.sin(a)) if near else (-30+d*math.cos(a),-5+d*math.sin(a)))
         if d>230: continue
-        if any(math.hypot(x-c[0],z-c[1])<r for c,r in KEEP): continue
+        if any(math.hypot(x-c[0],z-c[1])<r for c,r in KEEP if not (near and abs(c[1]+51)<0.1 and r>16)): continue
         ds=min(dseg((x,z),a_,b_) for a_,b_ in SEGS)
-        if ds<7: continue
+        if ds<(3.4 if near else 7): continue
         s=random.choice([0.07,0.09,0.12,0.12,0.16,0.2,0.26,0.34,0.5,0.75])*random.uniform(0.8,1.25)
+        if near: s=s*0.8+0.05
         if ds>30 and random.random()<0.12: s=random.uniform(0.9,2.2)
         sx,sy,sz=s*random.uniform(0.85,1.5),s*random.uniform(0.5,0.9),s*random.uniform(0.85,1.35)
         rot=random.uniform(0,6.283); ca,sa=math.cos(rot),math.sin(rot)
-        gy=max(0.0,height(x,z))
+        gy=max(0.0,height(x,z))+(0.08 if near else 0.0)
         seeds=[random.uniform(0,6.283) for _ in range(6)]
         P=[]
         for vx,vy,vz in V:
@@ -533,7 +535,7 @@ def lander():
     # bus: eight-sided, foil wrapped, with a white equipment ring and a metal deck
     out.append(_lathe_mesh("PressBus",[(0.0,-0.56),(0.78,-0.56),(0.9,-0.42),(0.9,0.36),(0.0,0.36)],(0,0,0),segs=8,mat=FOIL))
     out.append(_lathe_mesh("PressBay",[(0.9,0.36),(0.96,0.38),(0.96,0.58),(0.9,0.6),(0.0,0.6)],(0,0,0),segs=16,mat=LK+"/White"))
-    out.append(_lathe_mesh("PressDeck",[(0.0,0.6),(1.02,0.6),(1.02,0.65),(0.0,0.65)],(0,0,0),segs=32,mat=MET))
+    out.append(_lathe_mesh("PressDeck",[(0.0,0.6),(1.5,0.6),(1.54,0.62),(1.54,0.68),(1.5,0.7),(1.46,0.66),(0.0,0.66)],(0,0,0),segs=40,mat=MET))
     out.append(_lathe_mesh("PressAdapter",[(0.5,0.65),(0.5,0.78),(0.56,0.8),(0.56,0.84),(0.44,0.84),(0.44,0.65)],(0,0,0),segs=32,mat=MET))
     out.append(_lathe_mesh("PressCargo",[(0.44,0.84),(0.47,0.86),(0.47,1.22),(0.4,1.34),(0.22,1.42),(0.0,1.44)],(0,0,0),segs=32,mat=FOIL))
     # four propellant tanks: white capsules with straps, outside the bus
@@ -546,8 +548,9 @@ def lander():
             out.append(_lathe_mesh(f"PressStrap{k}{j}",[(0.362,y-0.03),(0.375,y-0.03),(0.375,y+0.03),(0.362,y+0.03)],(tx,0.0,tz),segs=28,mat=MET))
         nx,nz=(tx/1.18,tz/1.18)
         for y in (-0.3,0.3):
-            _strut(P,I,(nx*0.84,y,nz*0.84),(nx*1.0,y+0.02,nz*1.0),0.07)
-        _tube(P,I,[(tx,0.56,tz),(tx,0.7,tz),(nx*0.7,0.72,nz*0.7)],0.03,6)      # pressurant line
+            _strut(P,I,(nx*0.8,y,nz*0.8),(nx*0.9,y,nz*0.9),0.09)
+        _tube(P,I,[(tx,0.56,tz),(tx,0.6,tz)],0.07,8)                                 # hung from the deck
+        _tube(P,I,[(tx,-0.5,tz),(tx,-0.57,tz),(nx*0.74,-0.57,nz*0.74)],0.028,6)      # feed line to the engine
     # engine: bell nozzle on a thrust cone, with four small attitude engines beside it
     bell=[(0.11,-0.56),(0.1,-0.6),(0.13,-0.66),(0.2,-0.74),(0.28,-0.83),(0.35,-0.92),(0.4,-1.0),(0.43,-1.08),(0.445,-1.08)]
     out.append(_lathe_mesh("PressNozzle",bell,(0,0,0),segs=36,mat=LK+"/Engine"))
@@ -555,21 +558,27 @@ def lander():
     for k,(sx,sz) in enumerate(((1,0),(-1,0),(0,1),(0,-1))):
         out.append(_lathe_mesh(f"PressVernier{k}",[(0.035,-0.56),(0.03,-0.6),(0.07,-0.72),(0.078,-0.72)],(sx*0.62,0,sz*0.62),segs=14,mat=LK+"/Engine"))
     # legs: telescoping main strut, two braces, dished footpad
-    WP=[];WI=[]
+    Q=0.95
     for k,(sx,sz) in enumerate(((1,1),(1,-1),(-1,-1),(-1,1))):
-        A=(sx*0.7,0.42,sz*0.7); F=(sx*1.45,-1.13,sz*1.45)
-        K=tuple(A[i]+(F[i]-A[i])*0.58 for i in range(3))
+        T=(sx*Q,0.6,sz*Q); Bt=(sx*Q,-0.56,sz*Q)
+        _tube(P,I,[T,Bt],0.05,10)                                                   # corner post of the frame
+        _tube(P,I,[(sx*0.6,-0.5,sz*0.6),Bt],0.04,8); _tube(P,I,[(sx*0.62,0.3,sz*0.62),(sx*Q,0.3,sz*Q)],0.035,8)
+        nxt=((1,-1),(-1,-1),(-1,1),(1,1))[k]
+        _tube(P,I,[Bt,(nxt[0]*Q,-0.56,nxt[1]*Q)],0.04,8)                            # lower ring under the tanks
+        A=(sx*Q,0.46,sz*Q); F=(sx*1.45,-1.13,sz*1.45)
         d=tuple(F[i]-A[i] for i in range(3)); Ln=math.sqrt(sum(q*q for q in d))
-        out.append(_lathe_mesh(f"PressLegUpper{k}",[(0.0,0.0),(0.085,0.0),(0.085,Ln*0.56),(0.1,Ln*0.56),(0.1,Ln*0.6),(0.0,Ln*0.6)],A,d,segs=20,mat=LK+"/White"))
-        out.append(_lathe_mesh(f"PressLegLower{k}",[(0.05,Ln*0.6),(0.05,Ln)],A,d,segs=16,mat=MET))
-        for B in ((sx*0.88,-0.44,sz*0.2),(sx*0.2,-0.44,sz*0.88)):
-            _tube(P,I,[B,K],0.034,6)
-        _tube(P,I,[(sx*0.6,-0.5,sz*0.6),tuple(A[i]+(F[i]-A[i])*0.3 for i in range(3))],0.03,6)
+        K=tuple(A[i]+d[i]*0.6 for i in range(3))
+        out.append(_lathe_mesh(f"PressLegUpper{k}",[(0.0,-0.06),(0.075,-0.06),(0.075,Ln*0.56),(0.092,Ln*0.56),(0.092,Ln*0.62),(0.0,Ln*0.62)],A,d,segs=20,mat=LK+"/White"))
+        out.append(_lathe_mesh(f"PressLegLower{k}",[(0.048,Ln*0.62),(0.048,Ln)],A,d,segs=16,mat=MET))
+        out.append(_lathe_mesh(f"PressLegHinge{k}",[(0.0,-0.09),(0.07,-0.09),(0.07,0.09),(0.0,0.09)],A,(sx,0,-sz),segs=14,mat=MET))
+        _tube(P,I,[Bt,K],0.036,8)                                                   # lower strut to the knee
+        for B in ((sx*Q,-0.56,sz*0.25),(sx*0.25,-0.56,sz*Q)):
+            _tube(P,I,[B,K],0.026,6)
         out.append(_lathe_mesh(f"PressPad{k}",[(0.0,-1.27),(0.27,-1.27),(0.36,-1.2),(0.37,-1.16),(0.3,-1.17),(0.1,-1.14),(0.0,-1.1)],(sx*1.45,0,sz*1.45),segs=24,mat=FOIL))
-        # attitude thruster quad on an outrigger above each leg
-        c=(sx*0.98,0.52,sz*0.98)
-        _strut(P,I,(sx*0.66,0.5,sz*0.66),c,0.07); _box(P,I,c,(0.2,0.2,0.2),0.785)
-        for q,axv in enumerate(((0,1,0),(0,-1,0),(sx*S,0,-sz*S),(-sx*S,0,sz*S))):
+        # attitude thruster quad bolted to the deck corner
+        c=(sx*1.0,0.8,sz*1.0)
+        _box(P,I,c,(0.22,0.2,0.22),0.785)
+        for q,axv in enumerate(((0,1,0),(sx*S,0,sz*S),(sx*S,0,-sz*S),(-sx*S,0,sz*S))):
             out.append(_lathe_mesh(f"PressRcs{k}{q}",[(0.02,0.08),(0.055,0.2),(0.06,0.2)],c,axv,segs=10,mat=LK+"/Engine"))
     # deck equipment: avionics boxes, star trackers, omni antennas, landing radar
     BP=[];BI=[]
@@ -588,12 +597,72 @@ def lander():
     L=math.sqrt(sum(q*q for q in hax)); ha=[q/L for q in hax]
     _strut(P,I,hb,tuple(hb[i]+ha[i]*0.36 for i in range(3)),0.03)
     out.append(_mesh("PressStructure",P,I,MET))
-    # landing lights under the bus rim
+    # landing lights at the foot of each corner post
     LP=[];LI=[]
-    for sx,sz in ((1,0),(-1,0),(0,1),(0,-1)):
-        _box(LP,LI,(sx*0.8,-0.57,sz*0.8),(0.1,0.04,0.1),0.0)
+    for sx,sz in ((1,1),(1,-1),(-1,-1),(-1,1)):
+        _box(LP,LI,(sx*Q,-0.63,sz*Q),(0.09,0.05,0.09),0.785)
     out.append(_mesh("PressLights",LP,LI,LK+"/Beacon"))
     return '\n'.join(out)
+def ground():
+    """Low relief laid over the flat working site: hummocks, craterlets and their rims.
+    Drops out of sight on pads, roads and around buildings, which stay graded and flat."""
+    rnd=random.Random(29); cx0,cz0,half,step=-34.4,-51.0,76.0,0.5; n=int(2*half/step)+1
+    cr=[]
+    while len(cr)<420:
+        x,z=cx0+rnd.uniform(-half,half),cz0+rnd.uniform(-half,half)
+        r=rnd.choice([0.35,0.45,0.6,0.6,0.8,1.0,1.0,1.4,1.9,2.6,3.6,5.0])*rnd.uniform(0.8,1.25)
+        cr.append((x,z,r,rnd.uniform(0.5,1.0)))
+    cell=6.0; grid={}
+    for c in cr:
+        for gx in range(int((c[0]-c[2]*1.8)//cell),int((c[0]+c[2]*1.8)//cell)+1):
+            for gz in range(int((c[1]-c[2]*1.8)//cell),int((c[1]+c[2]*1.8)//cell)+1):
+                grid.setdefault((gx,gz),[]).append(c)
+    wv=[(rnd.uniform(0,6.283),rnd.uniform(0,6.283),w,a) for w,a in ((1/23.,0.05),(1/13.,0.035),(1/7.,0.025),(1/3.7,0.014),(1/1.9,0.008),(1/1.1,0.005))]
+    def clear(x,z):
+        d=min([math.hypot(x-c[0],z-c[1])-r for c,r in KEEP if not (abs(c[1]+51)<0.1 and r>16)]+[dseg((x,z),a_,b_)-2.6 for a_,b_ in SEGS]+[math.hypot(x+34.4,z+51.0)-6.5])
+        e=half-max(abs(x-cx0),abs(z-cz0))
+        return sstep(0.0,3.5,d)*sstep(0.0,10.0,e)
+    def h(x,z):
+        m=clear(x,z)
+        if m<=0: return -0.06
+        y=0.13
+        for ph,dr,w,a in wv: y+=a*math.sin((x*math.cos(dr)+z*math.sin(dr))*w*6.283+ph)
+        for ccx,ccz,r,dp in grid.get((int(x//cell),int(z//cell)),()):
+            q=math.hypot(x-ccx,z-ccz)/r
+            if q<1.8:
+                y+= -min(0.11,r*0.16)*dp*(1-q*q) if q<1.0 else 0.0
+                y+= min(0.07,r*0.05)*dp*math.exp(-((q-1.05)/0.25)**2)
+        return max(0.012,y)*m-0.06*(1-m)
+    H=[[h(cx0-half+i*step,cz0-half+j*step) for i in range(n)] for j in range(n)]
+    P=[];N=[]
+    for j in range(n):
+        for i in range(n):
+            x=cx0-half+i*step; z=cz0-half+j*step
+            dx=H[j][min(n-1,i+1)]-H[j][max(0,i-1)]; dz=H[min(n-1,j+1)][i]-H[max(0,j-1)][i]
+            nx,ny,nz=-dx,2*step,-dz; l=math.sqrt(nx*nx+ny*ny+nz*nz)
+            P.append((x,H[j][i],z)); N.append((nx/l,ny/l,nz/l))
+    idx=[]
+    for j in range(n-1):
+        for i in range(n-1):
+            a=j*n+i; b=a+1; c=a+n; d=c+1
+            if max(P[a][1],P[b][1],P[c][1],P[d][1])<=-0.05: continue
+            idx+=[a,c,d, a,d,b]
+    used=sorted(set(idx)); remap={o:k for k,o in enumerate(used)}
+    return f'''        def Mesh "GroundRelief" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+            doc = "Hummocks and craterlets over the flat site. Seen, not touched."
+        )
+        {{
+            point3f[] points = [{", ".join("(%.2f, %.3f, %.2f)"%P[o] for o in used)}]
+            normal3f[] normals = [{", ".join("(%.3f, %.3f, %.3f)"%N[o] for o in used)}] (
+                interpolation = "vertex"
+            )
+            int[] faceVertexIndices = [{", ".join(str(remap[o]) for o in idx)}]
+            int[] faceVertexCounts = [{", ".join(["3"]*(len(idx)//3))}]
+            uniform token subdivisionScheme = "none"
+            color3f[] primvars:displayColor = [(0.3, 0.29, 0.27)]
+            rel material:binding = </World/Regolith>
+        }}'''
 def scenery():
     t,nv=terrain(); r,nr=rocks()
     return f'''    def Scope "Scenery" (
@@ -601,6 +670,7 @@ def scenery():
     )
     {{
 {t}
+{ground()}
         def Scope "Rocks"
         {{
 {r}
