@@ -109,6 +109,7 @@ fn authored_data_source_publication_is_twin_scoped_typed_and_key_safe() {
         ])
     };
     app.world_mut().trigger(SetRuntimeUiDataSource {
+        merge: false,
         namespace: "factory-studio".to_owned(),
         source: "ingredient_rows".to_owned(),
         items: vec![
@@ -142,6 +143,7 @@ fn authored_data_source_publication_is_twin_scoped_typed_and_key_safe() {
         ]
     );
     app.world_mut().trigger(SetRuntimeUiDataSource {
+        merge: false,
         namespace: "factory-studio".to_owned(),
         source: "recipe_options".to_owned(),
         items: vec![BTreeMap::from([
@@ -170,6 +172,7 @@ fn authored_data_source_publication_is_twin_scoped_typed_and_key_safe() {
     let published_revision = exposures.revision;
 
     app.world_mut().trigger(SetRuntimeUiDataSource {
+        merge: false,
         namespace: "factory-studio".to_owned(),
         source: "ingredient_rows".to_owned(),
         items: vec![
@@ -178,6 +181,7 @@ fn authored_data_source_publication_is_twin_scoped_typed_and_key_safe() {
         ],
     });
     app.world_mut().trigger(SetRuntimeUiDataSource {
+        merge: false,
         namespace: "factory-studio".to_owned(),
         source: "undeclared_rows".to_owned(),
         items: Vec::new(),
@@ -290,7 +294,7 @@ fn authored_data_source_payload_limits_are_enforced_before_publication() {
         .map(|index| BTreeMap::from([("row_key".to_owned(), format!("row-{index}"))]))
         .collect::<Vec<_>>();
     assert!(
-        runtime_ui_data_source_value("row_key", &too_many_rows)
+        runtime_ui_data_source_value("row_key", &too_many_rows, DataSourceLimits::MOUNTED)
             .unwrap_err()
             .contains("at most 128")
     );
@@ -300,7 +304,7 @@ fn authored_data_source_payload_limits_are_enforced_before_publication() {
             .chain((0..32).map(|index| (format!("field-{index}"), "value".to_owned()))),
     );
     assert!(
-        runtime_ui_data_source_value("row_key", &[too_many_fields])
+        runtime_ui_data_source_value("row_key", &[too_many_fields], DataSourceLimits::MOUNTED)
             .unwrap_err()
             .contains("1 to 32 fields")
     );
@@ -310,10 +314,93 @@ fn authored_data_source_payload_limits_are_enforced_before_publication() {
         ("value".to_owned(), "x".repeat(2049)),
     ]);
     assert!(
-        runtime_ui_data_source_value("row_key", &[oversized])
+        runtime_ui_data_source_value("row_key", &[oversized], DataSourceLimits::MOUNTED)
             .unwrap_err()
             .contains("exceeds 2048 characters")
     );
+
+    let rows = |count: usize, value: &str| {
+        (0..count)
+            .map(|index| {
+                BTreeMap::from([
+                    ("row_key".to_owned(), format!("row-{index}")),
+                    ("value".to_owned(), value.to_owned()),
+                ])
+            })
+            .collect::<Vec<_>>()
+    };
+    let table = |rows: &[BTreeMap<String, String>]| {
+        runtime_ui_data_source_value("row_key", rows, DataSourceLimits::TABLE)
+    };
+    assert!(table(&rows(10_000, "x")).is_ok());
+    assert!(
+        table(&rows(10_001, "x"))
+            .unwrap_err()
+            .contains("at most 10000 rows, not 10001")
+    );
+    assert!(
+        table(&rows(5000, &"x".repeat(1000)))
+            .unwrap_err()
+            .contains("at most 4096 KiB")
+    );
+}
+
+#[test]
+fn merged_rows_replace_their_key_and_follow_the_last_row() {
+    use super::*;
+
+    let rows = |keys: &[(&str, &str)]| {
+        let items: Vec<_> = keys
+            .iter()
+            .map(|(key, value)| {
+                BTreeMap::from([
+                    ("key".to_owned(), (*key).to_owned()),
+                    ("value".to_owned(), (*value).to_owned()),
+                ])
+            })
+            .collect();
+        match runtime_ui_data_source_value("key", &items, DataSourceLimits::MOUNTED).unwrap() {
+            ExposureValue::Array(rows) => rows,
+            other => panic!("rows are an array, not {other:?}"),
+        }
+    };
+    let published = rows(&[("a", "1"), ("b", "1")]);
+    let merge =
+        |limits| merge_data_source_rows("key", &published, rows(&[("c", "2"), ("a", "2")]), limits);
+    assert_eq!(
+        merge(DataSourceLimits::MOUNTED).unwrap(),
+        rows(&[("a", "2"), ("b", "1"), ("c", "2")])
+    );
+    let small = DataSourceLimits { rows: 2, bytes: 64 };
+    assert!(merge(small).unwrap_err().contains("at most 2 rows, not 3"));
+    let short = DataSourceLimits { rows: 3, bytes: 16 };
+    assert!(merge(short).is_err());
+}
+
+#[test]
+fn only_a_source_that_tables_alone_show_may_be_long() {
+    use super::*;
+
+    let limits = |extra: &str, source: &str| {
+        let manifest: RuntimeUiManifest = serde_json::from_str(&format!(
+            r#"{{"kind":"lunco.runtime-ui-manifest.v1","surfaces":[{{"id":"s","title":"s","namespace":"s","interactive":true,
+                "template":"t.html","stylesheet":"t.css","placement":{{"mode":"viewport"}},
+                "data_sources":[{{"source":"rows","key":"key"}},{{"source":"other","key":"key"}}],
+                "tables":[{{"id":"t","source":"rows","empty":"None","columns":[{{"field":"a","header":"A"}}]}}]{extra}}}]}}"#
+        ))
+        .unwrap();
+        let mut state = RuntimeUiManifestState::default();
+        state
+            .scopes
+            .insert(Some(TwinId::new(41)), Ok(Some(manifest)));
+        state
+            .data_source_limits(Some(TwinId::new(41)), "s", source)
+            .unwrap()
+    };
+    assert_eq!(limits("", "rows"), DataSourceLimits::TABLE);
+    assert_eq!(limits("", "other"), DataSourceLimits::MOUNTED);
+    let diagram = r#","diagrams":[{"id":"d","nodes":"rows","wires":"other","kinds":{"k":{"width":10,"height":10,"template":"k.html"}}}]"#;
+    assert_eq!(limits(diagram, "rows"), DataSourceLimits::MOUNTED);
 }
 
 #[test]
@@ -333,6 +420,7 @@ fn keyed_collection_reconciliation_reuses_rows_updates_fields_and_retires_remove
                 ("material_value".to_owned(), "Vanilla".to_owned()),
             ]),
         ],
+        DataSourceLimits::MOUNTED,
     )
     .unwrap();
     let mut app = App::new();
@@ -419,6 +507,7 @@ fn keyed_collection_reconciliation_reuses_rows_updates_fields_and_retires_remove
                 ("material_value".to_owned(), "Milk".to_owned()),
             ]),
         ],
+        DataSourceLimits::MOUNTED,
     )
     .unwrap();
     app.world_mut()
@@ -496,6 +585,7 @@ fn keyed_collection_reconciliation_reuses_rows_updates_fields_and_retires_remove
                 ("material_value".to_owned(), "Cocoa".to_owned()),
             ]),
         ],
+        DataSourceLimits::MOUNTED,
     )
     .unwrap();
     app.world_mut()
@@ -566,7 +656,8 @@ fn pre_mount_collection_snapshot_survives_exposure_rebuild_and_is_twin_scoped() 
             ("material_value".to_owned(), "Vanilla".to_owned()),
         ]),
     ];
-    let ExposureValue::Array(rows) = runtime_ui_data_source_value("row_key", &items).unwrap()
+    let ExposureValue::Array(rows) =
+        runtime_ui_data_source_value("row_key", &items, DataSourceLimits::MOUNTED).unwrap()
     else {
         unreachable!("validated collection snapshots are arrays")
     };

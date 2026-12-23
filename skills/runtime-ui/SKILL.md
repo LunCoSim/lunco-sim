@@ -175,8 +175,9 @@ Tables replace flat per-cell fields (`s0..s10`): declare the table over a data
 source in the manifest (columns with field, header, width, alignment; the empty
 text; an optional `row_action`), place `<table tag:ui_table="id" tag:class="...">`
 and publish rows with `SetRuntimeUiDataSource`. Rows are keyboard controls and
-the body scrolls. A publication over the limits is rejected with a
-`data-rejected` diagnostic. See "Tables" in
+the body scrolls. A table takes up to 10,000 rows and mounts only those in view:
+publish long lists in parts and change single rows with `merge: true`. A
+publication over the limits is rejected with a `data-rejected` diagnostic. See "Tables" in
 `docs/architecture/runtime-authored-ui.md`;
 `assets/scenarios/tests/runtime_ui_table.rhai` is the reference test.
 

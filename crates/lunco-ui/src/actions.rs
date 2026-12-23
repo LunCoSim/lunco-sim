@@ -185,7 +185,7 @@ pub(crate) fn runtime_ui_action_parameters(
     let mut fields = tags
         .tags()
         .iter()
-        .filter(|(key, _)| key.as_str() != "action")
+        .filter(|(key, _)| !matches!(key.as_str(), "action" | "class"))
         .map(|(key, value)| (key.clone(), HookValue::str(value.clone())))
         .collect::<Vec<_>>();
     if let Some(form_values) = form_values {

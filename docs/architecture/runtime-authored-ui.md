@@ -922,23 +922,42 @@ with `SetRuntimeUiDataSource`. A table has 1 to 12 columns, each a row field and
 header text, with an optional width (`px`, `rem` or `%`; columns without one
 share the rest) and alignment (`start`, `center`, `end`). `empty` is shown while
 the source has no rows or has not been published. A publication over the data
-source limits (128 rows, 32 fields a row, 2048 characters a value, 256 KiB in
-all) is rejected: the rows already shown stay and a `data-rejected` diagnostic
-names the source until it is published within its limits. Rows are kept by
-key, so republishing updates cells in place and keeps focus. Every row is a
-control: Tab, the pointer and the View → HUD controls menu focus it, Up and Down move
-between rows, the focused row scrolls into view, and Enter, Space or a press
-emits `row_action` with the row's `key` and the `table` id. The body scrolls
-with the wheel. The stylesheet lays out the table (`flex-direction: column` and
+source limits is rejected: the rows already shown stay and a `data-rejected`
+diagnostic names the source until it is published within its limits. A row has
+at most 32 fields and a value 2048 characters. A source that only tables show
+holds up to 10,000 rows and 4 MiB; every other source holds 128 rows and
+256 KiB, because all its rows become UI nodes.
+
+A script value holds at most 64 KiB of text, so a script publishes a long list
+in parts: the first part replaces the rows and the next ones set
+`merge: true`. A merged row whose key is already published takes that row's
+place, and the others follow the last row. Use `merge` also to change a few rows
+of a long list or to add lines to a log; publishing 5,000 rows again costs one
+long frame.
+
+Only the rows in view, a few on either side and the focused row exist as nodes.
+Every row therefore has the height of one line in the stylesheet's
+`table-row` and `table-cell`, and a text that needs more lines shows its first.
+Focus and selection belong to a row's key and stay with it through scrolling
+and publication until the row is gone. Every row is a control: Tab, the pointer
+and the View → HUD controls menu focus it; Up, Down, Page Up, Page Down, Home and
+End move between rows and scroll the focused row into view; Enter, Space or a
+press selects the row and emits `row_action` with the row's `key` and the
+`table` id. The body scrolls with the wheel.
+
+The stylesheet lays out the table (`flex-direction: column` and
 a size, or `flex-grow` with `min-height: 0px`) and styles `table-header`,
-`table-heading`, `table-body`, `table-row`, `table-row-odd`, `table-cell` and
-`table-empty`. `InspectRuntimeUiTables` reports headings, row keys, the rows in
-view, the scroll offset and the focused row. A surface with a workspace
-declares no tables. The editor scene test
+`table-heading`, `table-body`, `table-row`, `table-row-odd`,
+`table-row-selected`, `table-cell` and `table-empty`. A property that no rule
+sets any more keeps its value, so give `table-row` and `table-cell` a value for
+everything `table-row-selected` changes. `InspectRuntimeUiTables` reports the
+headings, the number of rows, the keys of the mounted rows and of those in view,
+the scroll offset, the focused row and the selected one. A surface with a
+workspace declares no tables. The editor scene test
 `scenes/tests/runtime_ui_table/runner.usda`
-(`assets/scenarios/tests/runtime_ui_table.rhai`) checks the empty state, 100
-rows, scrolling, the row action from pointer and keyboard, and the rejected
-publication.
+(`assets/scenarios/tests/runtime_ui_table.rhai`) checks the empty state, 5,000
+rows, scrolling, focus and selection, the row action from pointer and keyboard,
+and the rejected publication.
 
 ### Diagrams
 

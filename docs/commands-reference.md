@@ -1340,7 +1340,9 @@ actually call, with the fields the deserializer actually accepts. See the
 
  Publish keyed rows from the active Twin's presentation policy. A declared
  data source can feed a native dropdown without creating a hidden HUI list;
- collection sources use the same rows for their authored HUI host.
+ collection sources use the same rows for their authored HUI host. The rows
+ replace the published ones, or with `merge` join them: a row whose key is
+ already published takes that row's place and the others follow the last row.
 
 - *defined in:* `crates/lunco-ui/src/forms.rs`
 
@@ -1349,6 +1351,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `namespace` | `String` |   |
 | `source` | `String` |   |
 | `items` | `Vec < BTreeMap < String, String > >` |   |
+| `merge` | `bool` |   |
 
 #### `SetRuntimeUiFormStatus`
 

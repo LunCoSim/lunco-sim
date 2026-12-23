@@ -198,6 +198,40 @@ impl RuntimeUiManifestState {
         })
     }
 
+    /// The limits of a data source by what shows it: a table mounts only the
+    /// rows in view, everything else mounts them all.
+    pub(crate) fn data_source_limits(
+        &self,
+        selected: Option<TwinId>,
+        namespace: &str,
+        source: &str,
+    ) -> Result<DataSourceLimits, String> {
+        let only_tables = self.resolve_manifest(selected, |manifest| {
+            let surfaces = || {
+                manifest
+                    .surfaces
+                    .iter()
+                    .filter(|surface| surface.namespace == namespace)
+            };
+            surfaces().any(|surface| surface.tables.iter().any(|table| table.source == source))
+                && surfaces().all(|surface| {
+                    !surface
+                        .collections
+                        .iter()
+                        .any(|collection| collection.source == source)
+                        && !surface
+                            .diagrams
+                            .iter()
+                            .any(|diagram| diagram.nodes == source || diagram.wires == source)
+                })
+        })?;
+        Ok(if only_tables == Some(true) {
+            DataSourceLimits::TABLE
+        } else {
+            DataSourceLimits::MOUNTED
+        })
+    }
+
     pub(crate) fn find_data_source(
         &self,
         selected: Option<TwinId>,

@@ -13,15 +13,22 @@
 //! source limits is rejected and raises a `data-rejected` diagnostic, and the
 //! rows already shown stay.
 //!
-//! Rows are kept by key, so a republication updates cells in place and keeps
-//! keyboard focus. Every row is a control: it takes focus from Tab, the
-//! pointer and the View → HUD controls menu, Up and Down move between rows, the focused
-//! row scrolls into view, and Enter, Space or a press emits `row_action` with
-//! the row's `key` and the table id. Classes for the stylesheet: `table-header`,
-//! `table-heading`, `table-body`, `table-row` (with `table-row-odd` on every
-//! second row), `table-cell` and `table-empty`. The stylesheet lays out the
-//! table itself, normally `flex-direction: column` with a size, so the body
-//! fills the space below the header and scrolls.
+//! Only the rows in view, a few on either side and the focused row exist as
+//! nodes; scrolling moves nodes to the rows that come into view. Every row
+//! therefore has the height of one line in the stylesheet's `table-row` and
+//! `table-cell`, and shows the first line of a text that needs more.
+//!
+//! Focus and selection belong to a row's key, so they stay with it through
+//! scrolling and republication until the row is gone. Every row is a control:
+//! it takes focus from Tab, the pointer and the View → HUD controls menu; Up,
+//! Down, Page Up, Page Down, Home and End move between rows and scroll the
+//! focused row into view; Enter, Space or a press selects the row and emits
+//! `row_action` with the row's `key` and the table id. Classes for the
+//! stylesheet: `table-header`, `table-heading`, `table-body`, `table-row` (with
+//! `table-row-odd` on every second row and `table-row-selected` on the selected
+//! one), `table-cell` and `table-empty`. The stylesheet lays out the table
+//! itself, normally `flex-direction: column` with a size, so the body fills the
+//! space below the header and scrolls.
 
 use super::*;
 use bevy::input::ButtonState;
@@ -30,21 +37,50 @@ use bevy::input_focus::{FocusedInput, InputFocus, InputFocusVisible};
 
 const MAX_COLUMNS: usize = 12;
 
+/// Rows kept mounted above and below the ones in view.
+const ROW_MARGIN: usize = 4;
+
 #[derive(Component)]
 struct TableElement;
 
-/// The nodes a table owns once attached.
+/// The nodes a table owns once attached, and what they show.
 #[derive(Component)]
 struct TableParts {
     header: Entity,
     body: Entity,
+    /// As tall as all rows together; the mounted rows are placed in it.
+    list: Entity,
+    /// A hidden row whose laid out height is the height of every row.
+    ruler: Entity,
     empty: Entity,
     /// The definition the header was built for.
     built_for: Option<RuntimeUiTableDefinition>,
-    /// Row entity and cell entities by row key.
-    rows: HashMap<String, (Entity, Vec<Entity>)>,
-    /// Row keys in shown order.
+    /// Namespace and key field of the data source.
+    namespace: String,
+    key_field: String,
+    /// The publication the keys below come from.
+    revision: Option<u64>,
+    /// Row keys in shown order, and the place of each.
     order: Vec<String>,
+    places: HashMap<String, usize>,
+    /// The mounted rows by place.
+    rows: Vec<MountedRow>,
+    row_height: f32,
+    /// Whole rows that fit in the body.
+    page: usize,
+    selected: Option<String>,
+    /// The place the keyboard moves focus to.
+    focus_next: Option<usize>,
+    /// The mounted rows no longer show the state above.
+    stale: bool,
+}
+
+struct MountedRow {
+    entity: Entity,
+    cells: Vec<Entity>,
+    place: usize,
+    key: String,
+    classes: String,
 }
 
 /// A row of a table and the table it belongs to.
@@ -170,6 +206,94 @@ fn cell_node(column: &RuntimeUiTableColumn) -> Node {
     }
 }
 
+fn row_node() -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        width: Val::Percent(100.0),
+        flex_direction: FlexDirection::Row,
+        overflow: Overflow::clip(),
+        ..default()
+    }
+}
+
+fn spawn_cells(
+    commands: &mut Commands,
+    row: Entity,
+    table: &RuntimeUiTableDefinition,
+    text: &str,
+) -> Vec<Entity> {
+    table
+        .columns
+        .iter()
+        .map(|column| {
+            commands
+                .spawn((
+                    Node {
+                        overflow: Overflow::clip(),
+                        ..cell_node(column)
+                    },
+                    Text::new(text),
+                    TextLayout::justify(justify(column.align.as_deref())),
+                    ClassList::new("table-cell"),
+                    Pickable::IGNORE,
+                    ChildOf(row),
+                ))
+                .id()
+        })
+        .collect()
+}
+
+fn row_classes(place: usize, selected: bool) -> String {
+    let mut classes = "table-row".to_owned();
+    if place % 2 == 1 {
+        classes.push_str(" table-row-odd");
+    }
+    if selected {
+        classes.push_str(" table-row-selected");
+    }
+    classes
+}
+
+/// The shown text of one field of a published row.
+fn field_text(row: &ExposureValue, field: &str) -> String {
+    let ExposureValue::Map(fields) = row else {
+        return String::new();
+    };
+    fields
+        .iter()
+        .find(|(name, _)| name == field)
+        .and_then(|(_, value)| value.scalar_render())
+        .unwrap_or_default()
+}
+
+/// The places to mount: the rows in view with a margin, and the kept rows.
+fn mounted_places(
+    scroll: f32,
+    view: f32,
+    row_height: f32,
+    count: usize,
+    keep: [Option<usize>; 2],
+) -> Vec<usize> {
+    let first = ((scroll / row_height).floor() as usize).min(count);
+    let last = (((scroll + view) / row_height).ceil() as usize).min(count);
+    let shown = first.saturating_sub(ROW_MARGIN)..(last + ROW_MARGIN).min(count);
+    let mut places: Vec<usize> = shown.clone().collect();
+    places.extend(
+        keep.into_iter()
+            .flatten()
+            .filter(|place| *place < count && !shown.contains(place)),
+    );
+    places.sort_unstable();
+    places.dedup();
+    places
+}
+
+/// The scroll offset nearest to `scroll` that shows the whole row at `place`.
+fn reveal(scroll: f32, view: f32, row_height: f32, place: usize) -> f32 {
+    let top = place as f32 * row_height;
+    scroll.max(top + row_height - view).min(top)
+}
+
 fn attach_tables(
     mut commands: Commands,
     tables: Query<(Entity, &Tags), (With<TableElement>, Without<TableParts>)>,
@@ -218,21 +342,50 @@ fn attach_tables(
                 ChildOf(entity),
             ))
             .id();
+        let list = commands
+            .spawn((
+                Node {
+                    width: Val::Percent(100.0),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                Pickable::IGNORE,
+                ChildOf(body),
+            ))
+            .id();
+        let ruler = commands
+            .spawn((
+                row_node(),
+                Visibility::Hidden,
+                ClassList::new("table-row"),
+                Pickable::IGNORE,
+                ChildOf(list),
+            ))
+            .id();
         commands.entity(entity).insert(TableParts {
             header,
             body,
+            list,
+            ruler,
             empty,
             built_for: None,
-            rows: HashMap::new(),
+            namespace: String::new(),
+            key_field: String::new(),
+            revision: None,
             order: Vec::new(),
+            places: HashMap::new(),
+            rows: Vec::new(),
+            row_height: 0.0,
+            page: 1,
+            selected: None,
+            focus_next: None,
+            stale: false,
         });
     }
 }
 
-/// Fill each table from its data source: the header when the definition
-/// changes, and rows by key when the published rows change.
-#[allow(clippy::too_many_arguments)]
-fn sync_tables(
+/// Read each table's definition and rows when they change.
+fn read_tables(
     mut commands: Commands,
     manifest_state: Res<RuntimeUiManifestState>,
     forms: Res<RuntimeUiForms>,
@@ -242,173 +395,91 @@ fn sync_tables(
     mut texts: Query<&mut Text>,
     mut nodes: Query<&mut Node>,
 ) {
-    let manifest = manifest_state.manifest();
-    let changed = manifest_state.is_changed() || forms.is_changed();
     for (entity, tags, mut parts) in &mut tables {
-        let fresh = parts.built_for.is_none();
-        if !changed && !fresh {
+        if parts.built_for.is_none() || manifest_state.is_changed() {
+            let Some(id) = tags.tags().get("ui_table") else {
+                continue;
+            };
+            let Some((_, surface)) = runtime_ui_surface_ancestor(entity, &roots, &parents)
+                .and_then(|root| roots.get(root).ok())
+            else {
+                continue;
+            };
+            let Some((definition, table)) = tables_of(manifest_state.manifest())
+                .find(|(definition, table)| definition.id == surface.layout_id && table.id == *id)
+            else {
+                warn_once!(
+                    "[runtime-ui] `<table tag:ui_table=\"{id}\">` on surface `{}` names no table its manifest declares",
+                    surface.layout_id
+                );
+                continue;
+            };
+            let key_field = definition
+                .data_sources
+                .iter()
+                .find(|source| source.source == table.source)
+                .map(|source| source.key.clone())
+                .unwrap_or_default();
+            if parts.built_for.as_ref() != Some(table)
+                || parts.namespace != surface.namespace
+                || parts.key_field != key_field
+            {
+                commands.entity(parts.header).despawn_children();
+                for column in &table.columns {
+                    commands.spawn((
+                        cell_node(column),
+                        Text::new(column.header.clone()),
+                        TextLayout::justify(justify(column.align.as_deref())),
+                        ClassList::new("table-heading"),
+                        Pickable::IGNORE,
+                        ChildOf(parts.header),
+                    ));
+                }
+                for row in parts.rows.drain(..) {
+                    commands.entity(row.entity).try_despawn();
+                }
+                commands.entity(parts.ruler).despawn_children();
+                spawn_cells(&mut commands, parts.ruler, table, "0");
+                if let Ok(mut text) = texts.get_mut(parts.empty) {
+                    text.0 = table.empty.clone();
+                }
+                parts.namespace = surface.namespace.clone();
+                parts.key_field = key_field;
+                parts.revision = None;
+                parts.built_for = Some(table.clone());
+            }
+        }
+
+        if parts.revision.is_some() && !forms.is_changed() {
             continue;
         }
-        let Some(id) = tags.tags().get("ui_table") else {
+        let Some(source) = parts.built_for.as_ref().map(|table| table.source.clone()) else {
             continue;
         };
-        let Some(root) = runtime_ui_surface_ancestor(entity, &roots, &parents) else {
+        let revision = forms.data_source_revision(&parts.namespace, &source);
+        if parts.revision == Some(revision) {
             continue;
-        };
-        let Ok((_, surface)) = roots.get(root) else {
-            continue;
-        };
-        let Some((definition, table)) = tables_of(manifest)
-            .find(|(definition, table)| definition.id == surface.layout_id && table.id == *id)
-            .map(|(definition, table)| (definition.clone(), table.clone()))
-        else {
-            warn_once!(
-                "[runtime-ui] `<table tag:ui_table=\"{id}\">` on surface `{}` names no table its manifest declares",
-                surface.layout_id
-            );
-            continue;
-        };
-        let key_field = definition
-            .data_sources
-            .iter()
-            .find(|source| source.source == table.source)
-            .map(|source| source.key.clone())
-            .unwrap_or_default();
-
-        if parts.built_for.as_ref() != Some(&table) {
-            commands.entity(parts.header).despawn_children();
-            for column in &table.columns {
-                commands.spawn((
-                    cell_node(column),
-                    Text::new(column.header.clone()),
-                    TextLayout::justify(justify(column.align.as_deref())),
-                    ClassList::new("table-heading"),
-                    Pickable::IGNORE,
-                    ChildOf(parts.header),
-                ));
-            }
-            // Columns changed: rebuild every row.
-            for (_, (row, _)) in parts.rows.drain() {
-                commands.entity(row).try_despawn();
-            }
-            parts.order.clear();
-            if let Ok(mut text) = texts.get_mut(parts.empty) {
-                text.0 = table.empty.clone();
-            }
-            parts.built_for = Some(table.clone());
         }
-
-        let rows: Vec<(String, Vec<(String, String)>)> = forms
-            .published_rows(&surface.namespace, &table.source)
+        // Published rows all have a key of their own.
+        let order: Vec<String> = forms
+            .published_rows(&parts.namespace, &source)
             .unwrap_or_default()
             .iter()
-            .filter_map(|row| {
-                let fields = collection_item_fields(row, &key_field)?;
-                let key = fields
-                    .iter()
-                    .find(|(name, _)| *name == key_field)
-                    .map(|(_, value)| value.clone())?;
-                Some((key, fields))
-            })
+            .map(|row| field_text(row, &parts.key_field))
             .collect();
-
-        let keep: HashSet<&str> = rows.iter().map(|(key, _)| key.as_str()).collect();
-        let retired: Vec<String> = parts
-            .rows
-            .keys()
-            .filter(|key| !keep.contains(key.as_str()))
-            .cloned()
+        parts.places = order
+            .iter()
+            .enumerate()
+            .map(|(place, key)| (key.clone(), place))
             .collect();
-        for key in retired {
-            if let Some((row, _)) = parts.rows.remove(&key) {
-                commands.entity(row).try_despawn();
-            }
+        parts.order = order;
+        if let Some(key) = &parts.selected
+            && !parts.places.contains_key(key)
+        {
+            parts.selected = None;
         }
-        let mut order = Vec::with_capacity(rows.len());
-        for (index, (key, fields)) in rows.iter().enumerate() {
-            let value = |field: &str| {
-                fields
-                    .iter()
-                    .find(|(name, _)| name == field)
-                    .map(|(_, value)| value.clone())
-                    .unwrap_or_default()
-            };
-            let classes = if index % 2 == 1 {
-                "table-row table-row-odd"
-            } else {
-                "table-row"
-            };
-            match parts.rows.get(key) {
-                Some((row, cells)) => {
-                    for (cell, column) in cells.iter().zip(&table.columns) {
-                        let shown = value(&column.field);
-                        if let Ok(mut text) = texts.get_mut(*cell)
-                            && text.0 != shown
-                        {
-                            text.0 = shown;
-                        }
-                    }
-                    // A row keeps its classes for as long as it keeps its place.
-                    if parts.order.get(index) != Some(key) {
-                        commands.entity(*row).try_insert(ClassList::new(classes));
-                    }
-                    order.push(*row);
-                }
-                None => {
-                    let mut row_tags = Tags::default();
-                    row_tags.insert("key".to_owned(), key.clone());
-                    row_tags.insert("table".to_owned(), table.id.clone());
-                    let callbacks = match &table.row_action {
-                        Some(action) => {
-                            row_tags.insert("action".to_owned(), action.clone());
-                            vec![DYNAMIC_ACTION_CALLBACK.to_owned()]
-                        }
-                        None => Vec::new(),
-                    };
-                    let row = commands
-                        .spawn((
-                            Node {
-                                flex_direction: FlexDirection::Row,
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                            ClassList::new(classes),
-                            row_tags,
-                            RuntimeUiPressCallbacks(callbacks),
-                            TableRow {
-                                table: entity,
-                                key: key.clone(),
-                            },
-                            Pickable::default(),
-                            ChildOf(parts.body),
-                        ))
-                        .id();
-                    let cells = table
-                        .columns
-                        .iter()
-                        .map(|column| {
-                            commands
-                                .spawn((
-                                    cell_node(column),
-                                    Text::new(value(&column.field)),
-                                    TextLayout::justify(justify(column.align.as_deref())),
-                                    ClassList::new("table-cell"),
-                                    Pickable::IGNORE,
-                                    ChildOf(row),
-                                ))
-                                .id()
-                        })
-                        .collect();
-                    parts.rows.insert(key.clone(), (row, cells));
-                    order.push(row);
-                }
-            }
-        }
-        let keys: Vec<String> = rows.into_iter().map(|(key, _)| key).collect();
-        if keys != parts.order {
-            commands.entity(parts.body).replace_children(&order);
-            parts.order = keys;
-        }
+        parts.revision = Some(revision);
+        parts.stale = true;
         if let Ok(mut node) = nodes.get_mut(parts.empty) {
             let display = if parts.order.is_empty() {
                 Display::Flex
@@ -422,56 +493,269 @@ fn sync_tables(
     }
 }
 
-/// Up and Down move focus between the rows of one table.
+/// Mount the rows in view, moving the nodes of rows that left it.
+#[allow(clippy::too_many_arguments)]
+fn mount_rows(
+    mut commands: Commands,
+    forms: Res<RuntimeUiForms>,
+    mut tables: Query<(Entity, &mut TableParts)>,
+    mut bodies: Query<(&ComputedNode, &mut ScrollPosition), With<RuntimeUiScrollArea>>,
+    rulers: Query<&ComputedNode>,
+    mut nodes: Query<&mut Node>,
+    mut texts: Query<&mut Text>,
+    mut focus: ResMut<InputFocus>,
+    mut focus_visible: ResMut<InputFocusVisible>,
+) {
+    let focus_moved = focus.is_changed();
+    for (entity, mut parts) in &mut tables {
+        let parts = &mut *parts;
+        let Some(table) = parts.built_for.clone() else {
+            continue;
+        };
+        let Ok((body, mut scroll)) = bodies.get_mut(parts.body) else {
+            continue;
+        };
+        // A hidden table has no layout and keeps the height it had.
+        if let Ok(ruler) = rulers.get(parts.ruler) {
+            let height = ruler.size().y * ruler.inverse_scale_factor();
+            if height > 0.0 && (height - parts.row_height).abs() > 0.01 {
+                parts.row_height = height;
+                parts.stale = true;
+            }
+        }
+        let row_height = parts.row_height;
+        if row_height <= 0.0 {
+            continue;
+        }
+        let view = body.size().y * body.inverse_scale_factor();
+        parts.page = ((view / row_height) as usize).max(1);
+
+        let count = parts.order.len();
+        let focused = focus.get();
+        let focused_place = parts
+            .rows
+            .iter()
+            .find(|row| Some(row.entity) == focused)
+            .and_then(|row| parts.places.get(&row.key))
+            .copied();
+        let focus_next = parts.focus_next.take().filter(|place| *place < count);
+        if let Some(place) = focus_next.or(focused_place.filter(|_| focus_moved)) {
+            let shown = reveal(scroll.y, view, row_height, place);
+            if shown != scroll.y {
+                scroll.y = shown;
+            }
+        }
+        // Fewer rows can leave the offset past the end until the next layout.
+        let end = (count as f32 * row_height - view).max(0.0);
+        let places = mounted_places(
+            scroll.y.clamp(0.0, end),
+            view,
+            row_height,
+            count,
+            [focused_place, focus_next],
+        );
+        if !parts.stale
+            && places
+                .iter()
+                .copied()
+                .eq(parts.rows.iter().map(|row| row.place))
+        {
+            if let Some(row) =
+                focus_next.and_then(|place| parts.rows.iter().find(|row| row.place == place))
+            {
+                focus.set(row.entity, bevy::input_focus::FocusCause::Navigated);
+                focus_visible.0 = true;
+            }
+            continue;
+        }
+
+        if let Ok(mut list) = nodes.get_mut(parts.list) {
+            let height = Val::Px(count as f32 * row_height);
+            if list.height != height {
+                list.height = height;
+            }
+        }
+        let published = forms
+            .published_rows(&parts.namespace, &table.source)
+            .unwrap_or_default();
+        let before: Vec<Entity> = parts.rows.iter().map(|row| row.entity).collect();
+        let mut kept: HashMap<String, MountedRow> = HashMap::new();
+        let mut free: Vec<MountedRow> = Vec::new();
+        let wanted: HashSet<&str> = places
+            .iter()
+            .map(|place| parts.order[*place].as_str())
+            .collect();
+        for row in std::mem::take(&mut parts.rows) {
+            if wanted.contains(row.key.as_str()) {
+                kept.insert(row.key.clone(), row);
+            } else if Some(row.entity) == focused {
+                // Its row is gone; focus must not pass to another row.
+                commands.entity(row.entity).try_despawn();
+            } else {
+                free.push(row);
+            }
+        }
+        let mut rows = Vec::with_capacity(places.len());
+        for place in places {
+            let key = parts.order[place].clone();
+            let classes = row_classes(place, parts.selected.as_ref() == Some(&key));
+            // A property that no rule sets any more keeps its value, so a node
+            // passes only to a row with the same classes.
+            let mut reuse = || {
+                let at = free.iter().position(|row| row.classes == classes)?;
+                Some(free.swap_remove(at))
+            };
+            let mut row = kept.remove(&key).or_else(&mut reuse).unwrap_or_else(|| {
+                let row = commands
+                    .spawn((
+                        row_node(),
+                        RuntimeUiPressCallbacks(
+                            table
+                                .row_action
+                                .iter()
+                                .map(|_| DYNAMIC_ACTION_CALLBACK.to_owned())
+                                .collect(),
+                        ),
+                        Pickable::default(),
+                        ChildOf(parts.list),
+                    ))
+                    .id();
+                MountedRow {
+                    entity: row,
+                    cells: spawn_cells(&mut commands, row, &table, ""),
+                    place,
+                    key: String::new(),
+                    classes: String::new(),
+                }
+            });
+            row.place = place;
+            if row.key != key || row.classes != classes {
+                let mut tags = Tags::default();
+                tags.insert("key".to_owned(), key.clone());
+                tags.insert("table".to_owned(), table.id.clone());
+                tags.insert("class".to_owned(), classes.clone());
+                if let Some(action) = &table.row_action {
+                    tags.insert("action".to_owned(), action.clone());
+                }
+                commands.entity(row.entity).try_insert((
+                    tags,
+                    ClassList::new(&classes),
+                    TableRow {
+                        table: entity,
+                        key: key.clone(),
+                    },
+                ));
+                row.key = key;
+                row.classes = classes;
+            }
+            let (top, height) = (Val::Px(place as f32 * row_height), Val::Px(row_height));
+            match nodes.get_mut(row.entity) {
+                Ok(mut node) => {
+                    if node.top != top || node.height != height {
+                        node.top = top;
+                        node.height = height;
+                    }
+                }
+                Err(_) => {
+                    commands.entity(row.entity).try_insert(Node {
+                        top,
+                        height,
+                        ..row_node()
+                    });
+                }
+            }
+            for (cell, column) in row.cells.iter().zip(&table.columns) {
+                let shown = published
+                    .get(place)
+                    .map(|row| field_text(row, &column.field))
+                    .unwrap_or_default();
+                match texts.get_mut(*cell) {
+                    Ok(mut text) => {
+                        if text.0 != shown {
+                            text.0 = shown;
+                        }
+                    }
+                    Err(_) => {
+                        commands.entity(*cell).try_insert(Text::new(shown));
+                    }
+                }
+            }
+            if focus_next == Some(place) {
+                focus.set(row.entity, bevy::input_focus::FocusCause::Navigated);
+                focus_visible.0 = true;
+            }
+            rows.push(row);
+        }
+        for row in free {
+            commands.entity(row.entity).try_despawn();
+        }
+        // Tab follows the order of the nodes.
+        if !before.iter().copied().eq(rows.iter().map(|row| row.entity)) {
+            let children: Vec<Entity> = std::iter::once(parts.ruler)
+                .chain(rows.iter().map(|row| row.entity))
+                .collect();
+            commands.entity(parts.list).replace_children(&children);
+        }
+        parts.rows = rows;
+        parts.stale = false;
+    }
+}
+
+/// Up, Down, Page Up, Page Down, Home and End move focus between the rows of
+/// one table.
 fn step_table_rows(
     mut event: On<FocusedInput<KeyboardInput>>,
     rows: Query<&TableRow>,
-    tables: Query<&TableParts>,
-    mut focus: ResMut<InputFocus>,
-    mut visible: ResMut<InputFocusVisible>,
+    mut tables: Query<&mut TableParts>,
 ) {
     let input = &event.input;
     if input.state != ButtonState::Pressed {
         return;
     }
-    let step: isize = match input.key_code {
-        KeyCode::ArrowDown => 1,
-        KeyCode::ArrowUp => -1,
-        _ => return,
-    };
+    let key = input.key_code;
     let Ok(row) = rows.get(event.focused_entity) else {
         return;
     };
-    let Ok(parts) = tables.get(row.table) else {
+    let Ok(mut parts) = tables.get_mut(row.table) else {
         return;
     };
-    let Some(index) = parts.order.iter().position(|key| *key == row.key) else {
+    let Some(place) = parts
+        .focus_next
+        .or_else(|| parts.places.get(&row.key).copied())
+    else {
         return;
     };
-    event.propagate(false);
-    let next = index as isize + step;
-    if next < 0 || next as usize >= parts.order.len() {
-        return;
+    let last = parts.order.len().saturating_sub(1);
+    let next = match key {
+        KeyCode::ArrowDown => place + 1,
+        KeyCode::ArrowUp => place.saturating_sub(1),
+        KeyCode::PageDown => place + parts.page,
+        KeyCode::PageUp => place.saturating_sub(parts.page),
+        KeyCode::Home => 0,
+        KeyCode::End => last,
+        _ => return,
     }
-    if let Some((target, _)) = parts.rows.get(&parts.order[next as usize]) {
-        focus.set(*target, bevy::input_focus::FocusCause::Navigated);
-        visible.0 = true;
+    .min(last);
+    event.propagate(false);
+    if next != place {
+        parts.focus_next = Some(next);
     }
 }
 
-/// Keep the focused row in view.
-fn reveal_focused_row(
-    mut commands: Commands,
-    focus: Res<InputFocus>,
-    rows: Query<(), With<TableRow>>,
+/// Activating a row selects it.
+fn select_row(
+    event: On<accessibility::ActivateControl>,
+    rows: Query<&TableRow>,
+    mut tables: Query<&mut TableParts>,
 ) {
-    if !focus.is_changed() {
+    let Ok(row) = rows.get(event.0) else {
         return;
-    }
-    if let Some(entity) = focus.get()
-        && rows.contains(entity)
+    };
+    if let Ok(mut parts) = tables.get_mut(row.table)
+        && parts.selected.as_ref() != Some(&row.key)
     {
-        commands.trigger(bevy_ui_widgets::ScrollIntoView { entity });
+        parts.selected = Some(row.key.clone());
+        parts.stale = true;
     }
 }
 
@@ -546,12 +830,26 @@ fn on_inspect_runtime_ui_tables(
             .and_then(|entity| rows.get(entity).ok())
             .filter(|row| row.table == entity)
             .map_or(HookValue::Unit, |row| HookValue::str(row.key.clone()));
-        let first_cells = parts
-            .order
+        let in_view: Vec<&MountedRow> = parts
+            .rows
+            .iter()
+            .filter(|row| {
+                let (Ok((_, computed, at, _)), Ok((_, body, body_at, _))) =
+                    (nodes.get(row.entity), nodes.get(parts.body))
+                else {
+                    return false;
+                };
+                let top = at.translation.y - computed.size().y / 2.0;
+                let bottom = at.translation.y + computed.size().y / 2.0;
+                let body_top = body_at.translation.y - body.size().y / 2.0;
+                let body_bottom = body_at.translation.y + body.size().y / 2.0;
+                top >= body_top - 1.0 && bottom <= body_bottom + 1.0
+            })
+            .collect();
+        let first_cells = in_view
             .first()
-            .and_then(|key| parts.rows.get(key))
-            .map(|(_, cells)| {
-                cells
+            .map(|row| {
+                row.cells
                     .iter()
                     .map(|cell| {
                         HookValue::str(
@@ -564,42 +862,24 @@ fn on_inspect_runtime_ui_tables(
                     .collect()
             })
             .unwrap_or_default();
-        let visible_rows = parts
-            .order
-            .iter()
-            .filter(|key| {
-                let (Some((row, _)), Ok((_, body, body_at, _))) =
-                    (parts.rows.get(*key), nodes.get(parts.body))
-                else {
-                    return false;
-                };
-                let Ok((_, computed, at, _)) = nodes.get(*row) else {
-                    return false;
-                };
-                let top = at.translation.y - computed.size().y / 2.0;
-                let bottom = at.translation.y + computed.size().y / 2.0;
-                let body_top = body_at.translation.y - body.size().y / 2.0;
-                let body_bottom = body_at.translation.y + body.size().y / 2.0;
-                top >= body_top - 1.0 && bottom <= body_bottom + 1.0
-            })
-            .map(|key| HookValue::str(key.clone()))
-            .collect();
+        let keys = |rows: &mut dyn Iterator<Item = &MountedRow>| {
+            HookValue::Array(rows.map(|row| HookValue::str(row.key.clone())).collect())
+        };
         out.push(HookValue::map([
             ("surface", HookValue::str(surface)),
             ("table", HookValue::str(id.clone())),
             ("headings", HookValue::Array(headings)),
+            ("row_count", HookValue::UInt(parts.order.len() as u64)),
+            ("mounted_rows", keys(&mut parts.rows.iter())),
+            ("visible_rows", keys(&mut in_view.iter().copied())),
+            ("first_visible_cells", HookValue::Array(first_cells)),
             (
-                "rows",
-                HookValue::Array(
-                    parts
-                        .order
-                        .iter()
-                        .map(|key| HookValue::str(key.clone()))
-                        .collect(),
-                ),
+                "selected",
+                parts
+                    .selected
+                    .as_ref()
+                    .map_or(HookValue::Unit, |key| HookValue::str(key.clone())),
             ),
-            ("first_row_cells", HookValue::Array(first_cells)),
-            ("visible_rows", HookValue::Array(visible_rows)),
             ("empty_shown", HookValue::Bool(empty_shown)),
             ("scroll", HookValue::Float(f64::from(scroll))),
             ("scroll_max", HookValue::Float(f64::from(scroll_max))),
@@ -628,16 +908,18 @@ pub(super) fn install(app: &mut App) {
                 TableElement,
             ));
         });
-    app.add_observer(step_table_rows).add_systems(
-        Update,
-        (
-            attach_tables
-                .after(resolve_runtime_ui_html_input_attributes)
-                .before(bevy_hui::HuiSystems::Style),
-            sync_tables.after(attach_tables),
-            reveal_focused_row,
-        ),
-    );
+    app.add_observer(step_table_rows)
+        .add_observer(select_row)
+        .add_systems(
+            Update,
+            (
+                attach_tables
+                    .after(resolve_runtime_ui_html_input_attributes)
+                    .before(bevy_hui::HuiSystems::Style),
+                read_tables.after(attach_tables),
+                mount_rows.after(read_tables),
+            ),
+        );
 }
 
 #[cfg(test)]
@@ -667,6 +949,28 @@ mod tests {
         ] {
             assert!(validate_tables(&surface(&bad)).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn only_rows_near_the_view_are_mounted() {
+        // 10 rows fit in the view.
+        let places = |scroll, keep| mounted_places(scroll, 200.0, 20.0, 5000, keep);
+        assert_eq!(places(0.0, [None, None]), (0..14).collect::<Vec<_>>());
+        assert_eq!(places(2010.0, [None, None]), (96..115).collect::<Vec<_>>());
+        assert_eq!(
+            places(99_800.0, [None, None]),
+            (4986..5000).collect::<Vec<_>>()
+        );
+        let kept = places(2000.0, [Some(3), Some(100)]);
+        assert_eq!((kept[0], kept[1], kept.len()), (3, 96, 19));
+        assert!(mounted_places(0.0, 200.0, 20.0, 0, [Some(3), None]).is_empty());
+    }
+
+    #[test]
+    fn revealing_a_row_scrolls_as_little_as_possible() {
+        assert_eq!(reveal(100.0, 200.0, 20.0, 7), 100.0);
+        assert_eq!(reveal(100.0, 200.0, 20.0, 2), 40.0);
+        assert_eq!(reveal(100.0, 200.0, 20.0, 20), 220.0);
     }
 
     #[test]

@@ -95,7 +95,7 @@ fn html_rows_shown() {
         if view == () || view.ok != true { return false; }
         let table = this.window_command("table", "InspectRuntimeUiTables", #{ surface: "html-joints" });
         if table == () || table.ok != true { return false; }
-        view.data.nodes.some(|node| node.visible && node.id == "joints-vessel") && table.data.tables[0].rows.len() == JOINTS
+        view.data.nodes.some(|node| node.visible && node.id == "joints-vessel") && table.data.tables[0].row_count == JOINTS
     })
 }
 

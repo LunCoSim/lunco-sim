@@ -49,12 +49,15 @@ pub struct SetRuntimeUiFormValues {
 
 /// Publish keyed rows from the active Twin's presentation policy. A declared
 /// data source can feed a native dropdown without creating a hidden HUI list;
-/// collection sources use the same rows for their authored HUI host.
+/// collection sources use the same rows for their authored HUI host. The rows
+/// replace the published ones, or with `merge` join them: a row whose key is
+/// already published takes that row's place and the others follow the last row.
 #[lunco_core::Command(default, window)]
 pub struct SetRuntimeUiDataSource {
     pub namespace: String,
     pub source: String,
     pub items: Vec<BTreeMap<String, String>>,
+    pub merge: bool,
 }
 
 /// Set the inline status text for a Twin-authored HTML form.
@@ -135,6 +138,7 @@ pub(crate) fn on_set_runtime_ui_data_source(
         &event.namespace,
         &event.source,
         &event.items,
+        event.merge,
         &surfaces,
         manifest_state.as_deref(),
         &mut forms,
@@ -180,6 +184,7 @@ pub(crate) fn publish_runtime_ui_data_source(
     namespace: &str,
     source: &str,
     items: &[BTreeMap<String, String>],
+    merge: bool,
     surfaces: &Query<&RuntimeUiSurface>,
     manifest_state: Option<&RuntimeUiManifestState>,
     forms: &mut RuntimeUiForms,
@@ -222,9 +227,19 @@ pub(crate) fn publish_runtime_ui_data_source(
             "`{source}` is not a declared data source on runtime surface `{namespace}`"
         ));
     };
-    let rows = runtime_ui_data_source_value(&source_key, items)?;
+    let limits = match manifest_state {
+        Some(state) => state.data_source_limits(Some(active_twin), namespace, source)?,
+        None => DataSourceLimits::MOUNTED,
+    };
+    let rows = runtime_ui_data_source_value(&source_key, items, limits)?;
     let ExposureValue::Array(rows) = rows else {
         unreachable!("validated runtime UI data source rows are always an array")
+    };
+    let rows = if merge && forms.owner_twin_id == Some(owner) {
+        let published = forms.published_rows(namespace, source).unwrap_or_default();
+        merge_data_source_rows(&source_key, published, rows, limits)?
+    } else {
+        rows
     };
     let Some(exposures) = exposures.as_deref_mut() else {
         return Err("EngineExposures is not available for runtime UI data sources".to_owned());
@@ -247,18 +262,54 @@ pub(crate) fn publish_runtime_ui_data_source(
     Ok(Ack::new(OpId::new()))
 }
 
+/// How much one publication of a data source may hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DataSourceLimits {
+    pub(crate) rows: usize,
+    pub(crate) bytes: usize,
+}
+
+impl DataSourceLimits {
+    fn check_rows(self, rows: usize) -> Result<(), String> {
+        if rows > self.rows {
+            return Err(format!(
+                "this runtime UI data source may contain at most {} rows, not {rows}",
+                self.rows
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_bytes(self, bytes: usize) -> Result<(), String> {
+        if bytes > self.bytes {
+            return Err(format!(
+                "this runtime UI data source may hold at most {} KiB",
+                self.bytes / 1024
+            ));
+        }
+        Ok(())
+    }
+
+    /// Every row becomes UI nodes.
+    pub(crate) const MOUNTED: Self = Self {
+        rows: 128,
+        bytes: 256 * 1024,
+    };
+    /// A table mounts only the rows in view. The row count is the longest array
+    /// a script can build.
+    pub(crate) const TABLE: Self = Self {
+        rows: 10_000,
+        bytes: 4 * 1024 * 1024,
+    };
+}
+
 pub(crate) fn runtime_ui_data_source_value(
     key_field: &str,
     items: &[BTreeMap<String, String>],
+    limits: DataSourceLimits,
 ) -> Result<ExposureValue, String> {
-    const MAX_ITEMS: usize = 128;
     const MAX_FIELDS_PER_ITEM: usize = 32;
-    const MAX_TOTAL_BYTES: usize = 262_144;
-    if items.len() > MAX_ITEMS {
-        return Err(format!(
-            "a runtime UI data source may contain at most {MAX_ITEMS} rows"
-        ));
-    }
+    limits.check_rows(items.len())?;
     let mut seen = HashSet::with_capacity(items.len());
     let mut total_bytes = 0usize;
     let mut rows = Vec::with_capacity(items.len());
@@ -294,16 +345,59 @@ pub(crate) fn runtime_ui_data_source_value(
             total_bytes = total_bytes
                 .saturating_add(name.len())
                 .saturating_add(value.len());
-            if total_bytes > MAX_TOTAL_BYTES {
-                return Err(format!(
-                    "runtime UI data source exceeds {MAX_TOTAL_BYTES} bytes"
-                ));
-            }
+            limits.check_bytes(total_bytes)?;
             fields.push((name.clone(), ExposureValue::Text(value.clone())));
         }
         rows.push(ExposureValue::Map(fields));
     }
     Ok(ExposureValue::Array(rows))
+}
+
+/// Join validated `rows` to the `published` ones by key.
+pub(crate) fn merge_data_source_rows(
+    key_field: &str,
+    published: &[ExposureValue],
+    rows: Vec<ExposureValue>,
+    limits: DataSourceLimits,
+) -> Result<Vec<ExposureValue>, String> {
+    let field = |row: &ExposureValue| match row {
+        ExposureValue::Map(fields) => fields
+            .iter()
+            .find(|(name, _)| name == key_field)
+            .and_then(|(_, value)| value.scalar_render()),
+        _ => None,
+    };
+    let places: HashMap<String, usize> = published
+        .iter()
+        .enumerate()
+        .filter_map(|(place, row)| Some((field(row)?, place)))
+        .collect();
+    let mut merged = published.to_vec();
+    for row in rows {
+        match field(&row).and_then(|key| places.get(&key)) {
+            Some(place) => merged[*place] = row,
+            None => merged.push(row),
+        }
+    }
+    limits.check_rows(merged.len())?;
+    limits.check_bytes(
+        merged
+            .iter()
+            .filter_map(|row| match row {
+                ExposureValue::Map(fields) => Some(fields),
+                _ => None,
+            })
+            .flatten()
+            .map(|(name, value)| {
+                name.len()
+                    + match value {
+                        ExposureValue::Text(text) => text.len(),
+                        _ => 0,
+                    }
+            })
+            .sum(),
+    )?;
+    Ok(merged)
 }
 
 pub(crate) fn clear_runtime_ui_data_sources(
