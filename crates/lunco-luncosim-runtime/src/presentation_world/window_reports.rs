@@ -7,7 +7,7 @@
 //! replica of [`SelectedEntities`] by stable identity, the user's
 //! [`InputBindingsSettings`], the port readouts and
 //! chart series the runtime UI and the guided HUD ask for, the diagnostics of
-//! both and of the camera rigs, the
+//! both, of the camera rigs and of the shaders, the
 //! first presentation fault of the scene, the Twin setting keys it declares, and the events scripts wait on: scene
 //! pointer contexts and viewport image measurements.
 //! [`mirror_requested_data`] carries back what the simulation could read.
@@ -377,6 +377,7 @@ fn window_producers() -> impl Iterator<Item = &'static str> {
     [
         RUNTIME_UI_DIAGNOSTIC_PRODUCER,
         GUIDED_HUD_DIAGNOSTIC_PRODUCER,
+        lunco_materials::SHADER_DIAGNOSTIC_PRODUCER,
     ]
     .into_iter()
     .chain(CAMERA_RIG_DIAGNOSTIC_PRODUCERS.iter().copied())

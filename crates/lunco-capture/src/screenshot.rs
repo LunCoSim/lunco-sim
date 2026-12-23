@@ -2464,7 +2464,8 @@ fn abort_recording_on_terminal_failure(
                 finding.severity == lunco_core::DiagnosticSeverity::Error
                     && (matches!(
                         finding.producer.as_str(),
-                        "terrain-mesh-residency"
+                        "shader-render"
+                            | "terrain-mesh-residency"
                             | "terrain-visual-preparation"
                             | "terrain-view-projection"
                     ) || (finding.producer == "usd-camera"

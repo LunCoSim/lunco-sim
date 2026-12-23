@@ -10,6 +10,7 @@ name = "lunco_luncosim_runtime"
 path = "src/lib.rs"
 
 [dependencies]
+lunco-materials = { path = "../lunco-materials" }
 # Native dataset provisioning (download, verify, prepare). Opt-in through the
 # `datasets` feature: the GUI always has it; servers enable it explicitly.
 lunco-assets = { path = "../lunco-assets", features = ["modelica-processing"], optional = true }

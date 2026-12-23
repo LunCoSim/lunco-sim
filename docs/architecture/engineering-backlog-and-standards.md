@@ -216,18 +216,13 @@ remains is the Storage-API migration, which needs a dependency line from
 
 ### Shaders are never compiled by CI
 
-**What:** Validate the WESL at build or test time, not only when a scene renders.
+**What:** Run `luncosim --validate` on `assets/shaders` in CI.
 
-**Why:** `cargo check` does not compile shaders — naga_oil does, at startup, when
-a material is first bound. So the entire shader tree can be broken by a rename
-and every check stays green. The import graph is real code: `lunco::shaders::lunco_noise`,
-`lunco::shaders::pbr_lit`, `lunco::shaders::horizon_march` and `lunco::shaders::transfer` are shared modules with
-call sites across 20 files, and a symbol both `import`ed and defined locally is
-a hard naga_oil error. A static import/redefinition check catches most of it
-cheaply; a headless run that binds one material of each family catches the rest.
+**Why:** `cargo check` does not compile shaders, so a rename can break the shader
+tree while every check stays green. `--validate` compiles each shader with its
+imports, without a GPU.
 
-**Scope:** small for the static check; small–medium for a headless render smoke
-test.
+**Scope:** small.
 
 ### Per-crate builds are never exercised
 

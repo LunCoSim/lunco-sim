@@ -85,9 +85,11 @@ from the sum; connected or time-varying inputs reject document authoring before
 any edits. Run `scripts/api/test_native_activity.py --port <free-port>` for the
 production Rhai checks on ambient edits, mount scope, prim retyping and activation.
 
-Use native WESL (`.wesl`) imports and conditional attributes. Headless
-`ValidateAsset` checks syntax with the shared WESL frontend; full pipeline and
-GPU acceptance still require the rendered fixture and a clean process log.
+Use native WESL (`.wesl`) imports and conditional attributes. Check a shader, or
+every shader of a scene, with `luncosim --validate <path>`: it compiles them and
+names file, line and reason. The live `ValidateAsset` query checks syntax only.
+A mesh drawn in flat magenta has a rejected shader; read the `shader-render`
+finding of `RuntimeDiagnostics`. Acceptance still needs the rendered fixture.
 
 ## Diagnose in order
 

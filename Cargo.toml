@@ -483,6 +483,8 @@ multihash-codetable = { version = "0.2", default-features = false, features = ["
 bevy_reflect = "0.20.0"
 bevy_math = "0.20.0"
 bevy_mesh = "0.20.0"
+# Shader checks without a GPU. The renderer brings the same Naga through wgpu.
+naga = { version = "30.0.0", features = ["wgsl-in"] }
 wesl = { version = "0.6.0", features = ["naga-ext"] }
 bevy_asset = "0.20.0"
 

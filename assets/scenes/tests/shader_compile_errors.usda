@@ -1,0 +1,137 @@
+#usda 1.0
+(
+    defaultPrim = "ShaderCompileErrors"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Four squares facing the camera: three have a shader that does not compile and must be drawn in the error colour, the fourth has a shader that does."
+)
+
+def Xform "ShaderCompileErrors" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 14.5
+    }
+    def "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+        double3 xformOp:rotateXYZ = (0.0, 20.0, 0.0)
+    }
+    def Scope "Looks"
+    {
+        def Material "ReservedWord"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </ShaderCompileErrors/Looks/ReservedWord/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                custom asset info:wesl:sourceAsset = @lunco://scenes/tests/shader_compile_errors/reserved_word.wesl@
+                custom token outputs:surface = "surface"
+            }
+        }
+        def Material "TypeError"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </ShaderCompileErrors/Looks/TypeError/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                custom asset info:wesl:sourceAsset = @lunco://scenes/tests/shader_compile_errors/type_error.wesl@
+                custom token outputs:surface = "surface"
+            }
+        }
+        def Material "MissingImport"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </ShaderCompileErrors/Looks/MissingImport/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                custom asset info:wesl:sourceAsset = @lunco://scenes/tests/shader_compile_errors/missing_import.wesl@
+                custom token outputs:surface = "surface"
+            }
+        }
+        def Material "Good"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </ShaderCompileErrors/Looks/Good/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                custom asset info:wesl:sourceAsset = @lunco://shaders/balloon.wesl@
+                custom token outputs:surface = "surface"
+            }
+        }
+    }
+    def Cube "ReservedWordSquare" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        custom double3 xformOp:translate = (-0.36, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (0.16, 0.16, 0.01)
+        custom rel material:binding = </ShaderCompileErrors/Looks/ReservedWord>
+    }
+    def Cube "TypeErrorSquare" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        custom double3 xformOp:translate = (-0.12, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (0.16, 0.16, 0.01)
+        custom rel material:binding = </ShaderCompileErrors/Looks/TypeError>
+    }
+    def Cube "MissingImportSquare" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        custom double3 xformOp:translate = (0.12, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (0.16, 0.16, 0.01)
+        custom rel material:binding = </ShaderCompileErrors/Looks/MissingImport>
+    }
+    def Cube "GoodSquare" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        custom double3 xformOp:translate = (0.36, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (0.16, 0.16, 0.01)
+        custom rel material:binding = </ShaderCompileErrors/Looks/Good>
+    }
+    def Camera "Camera" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, 1.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.009999999776482582, 100.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Camera",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/shader_compile_errors.rhai@
+    }
+}

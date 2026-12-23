@@ -225,7 +225,7 @@ the stage, or silently save. See the [model-authoring guide](../../docs/scriptin
 | `.mo` | rumoca `parse_to_syntax` + AST facts + authored `lint.modelica` policy | yes |
 | `.sysml`/`.kerml` | SysML parser/resolver + typed requirement/verification facts + authored `lint.sysml` policy | yes |
 | `.usd`/`.usda`/`.usdc` | byte-layer preparation → **compose the reference closure** → strict `WheelParams::read` on every `PhysxVehicleWheelAPI` prim | yes |
-| `.wesl` | `ParamSchema::parse` — reflect the `struct Material` uniform + `//!@` annotations | **no** — warnings only |
+| `.wesl` | syntax, and the `struct Material` uniform + `//!@` annotations; `luncosim --validate` also compiles the shader with its imports, for this file and for every shader that a USD scene or Twin uses | yes; a missing `struct Material` is a warning |
 | `.rhai` | `rhai::Engine::new().compile()`, nothing executed | yes |
 | `.css` | runtime UI stylesheet split into rules, paired with the `runtime_surfaces.json` beside it and its templates, + authored `lint.runtime_ui` policy (`scale-over-text`, `scale-unchecked`) | yes, for an unbalanced stylesheet; lint findings are warnings |
 | anything else | `unsupported extension` error | yes |

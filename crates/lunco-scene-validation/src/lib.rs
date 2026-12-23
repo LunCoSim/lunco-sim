@@ -15,6 +15,8 @@ mod preparation;
 mod runtime_ui_lint;
 pub use preparation::QueryPreparationLimits;
 /// Typed, policy-neutral semantic SysML snapshot for authored Rhai tools.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod shader_check;
 pub mod sysml_analysis;
 /// Static discovery of authored scene tests and their execution kind.
 /// The scene supplies the USD program binding; the Rhai test source supplies

@@ -53,8 +53,11 @@ pub use look::{
 };
 pub use naming::to_snake_case;
 pub use regolith_detail::RegolithDetail;
+/// Producer of the runtime findings about shaders that cannot be drawn.
+pub const SHADER_DIAGNOSTIC_PRODUCER: &str = "shader-render";
+
 pub use shader_stage::{
-    ShaderStage, ShaderStageError, validate_shader_stage, validate_shader_syntax,
+    ShaderStage, ShaderStageError, source_line, validate_shader_stage, validate_shader_syntax,
 };
 pub use vertex::{
     ATTRIBUTE_GLOBE_DIRECTION, ATTRIBUTE_MORPH_EDGE, ATTRIBUTE_MORPH_NORMAL, ATTRIBUTE_MORPH_TARGET,

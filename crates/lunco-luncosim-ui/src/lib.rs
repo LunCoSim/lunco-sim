@@ -25,6 +25,7 @@ mod viewport_readiness;
 pub use application::run_gui;
 #[cfg(windows)]
 pub use debug_console::initialize_windows_console;
+pub use lunco_render_bevy::shader_compile::check_shaders;
 #[cfg(feature = "api-transport")]
 pub use offscreen::LunCoSimOffscreenPlugin;
 #[cfg(feature = "package-icons")]
