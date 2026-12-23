@@ -189,6 +189,11 @@ pub struct DocumentStageInputOwner {
 struct DocumentStageInputReader(Arc<InputState>);
 
 impl DocumentStageInputOwner {
+    /// The input the next load of this stage composes.
+    pub fn current(&self) -> Result<Arc<lunco_usd_compose::recipe::StageRecipe>> {
+        DocumentStageInputReader(Arc::clone(&self.state)).capture()
+    }
+
     pub fn publish(&self, recipe: lunco_usd_compose::recipe::StageRecipe) -> Result<()> {
         let mut current = self
             .state

@@ -7,6 +7,7 @@
 use bevy::asset::{AssetEvent, AssetLoadFailedEvent, AssetServer, Handle};
 use bevy::prelude::*;
 use big_space::prelude::{CellCoord, Grid};
+use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{
     Command, SceneTransition, SceneTransitionAdmission, SceneTransitionAdmitted,
     SceneTransitionCompleted, SceneTransitionCoordinator, SceneTransitionFailed,
@@ -192,6 +193,9 @@ pub struct SceneLoadInFlight {
     /// Stage asset id of the in-flight load. Only the matching explicit asset
     /// outcome may close this transaction.
     pub stage_id: bevy::asset::AssetId<UsdStageAsset>,
+    /// Whether this load reads the stage asset again under the same handle. The
+    /// cached stage is then the outgoing one and must not be projected.
+    pub reloads_stage: bool,
 }
 
 /// The simulation's preparation of its scene, as a viewer reports it: the
@@ -297,10 +301,12 @@ fn publish_loaded_scene_stage_outcomes(
         if let AssetEvent::LoadedWithDependencies { id } = event
             && *id == in_flight.stage_id
         {
-            if matches!(
-                coordinator.active(),
-                Some(SceneTransition::Restart { .. } | SceneTransition::RuntimeReset { .. })
-            ) && let (Some(server), Some(backed)) = (asset_server.as_deref(), backed.as_deref())
+            if (in_flight.reloads_stage
+                || matches!(
+                    coordinator.active(),
+                    Some(SceneTransition::RuntimeReset { .. })
+                ))
+                && let (Some(server), Some(backed)) = (asset_server.as_deref(), backed.as_deref())
                 && let Some(path) = server.get_path(*id)
                 && let Some((name, rel)) =
                     lunco_assets_core::split_twin_rel(&path.path().to_string_lossy())
@@ -776,6 +782,7 @@ pub(crate) fn execute_admitted_runtime_reset(
         transition_id,
         path: asset_path.clone(),
         stage_id: stage_handle.id(),
+        reloads_stage: false,
     });
     commands.trigger(lunco_core::SceneTransitionStarted {
         id: transition_id,
@@ -808,7 +815,14 @@ pub(crate) fn execute_admitted_runtime_reset(
 pub struct ClearScene {}
 
 #[on_command(ClearScene)]
-fn on_clear_scene(_trigger: On<ClearScene>, mut coordinator: ResMut<SceneTransitionCoordinator>) {
+fn on_clear_scene(
+    _trigger: On<ClearScene>,
+    mut coordinator: ResMut<SceneTransitionCoordinator>,
+    mut backed: Option<ResMut<lunco_usd_bevy_twin::DocBackedTwinScenes>>,
+) -> Result<Ack, String> {
+    if let Some(backed) = backed.as_deref_mut() {
+        backed.discard_waiting_start_values(None)?;
+    }
     match coordinator.admit(SceneTransitionRequest::clear()) {
         SceneTransitionAdmission::AlreadyActive => {
             info!("[clear-scene] clear is already in progress — no-op");
@@ -820,6 +834,7 @@ fn on_clear_scene(_trigger: On<ClearScene>, mut coordinator: ResMut<SceneTransit
             info!("[clear-scene] admitted for the next scene lifecycle phase");
         }
     }
+    Ok(Ack::new(OpId::new()))
 }
 
 pub(crate) fn execute_admitted_clear_scene(
@@ -828,9 +843,13 @@ pub(crate) fn execute_admitted_clear_scene(
     mut commands: Commands,
     scene: SceneEntities,
     mut mount_state: Option<ResMut<lunco_core::SceneMountState>>,
+    mut backed: Option<ResMut<lunco_usd_bevy_twin::DocBackedTwinScenes>>,
 ) {
     if trigger.event().request != SceneTransitionRequest::Clear {
         return;
+    }
+    if let Some(Err(error)) = backed.as_deref_mut().map(|backed| backed.begin_scene(None)) {
+        lunco_core::trigger_runtime_error(&mut commands, "scene-start-values-retirement", error);
     }
 
     info!("[clear-scene] clearing viewport");
@@ -1397,14 +1416,13 @@ pub fn spawn_scene_root_with_stage(
     if let Some(mut state) = world.get_resource_mut::<lunco_core::SceneMountState>() {
         state.register_root(root, primary);
     }
-    // A restart reuses the asset handle while its fresh prepared stage loads.
+    // A reload reuses the asset handle while its fresh prepared stage loads.
     // Park the root before its Add observer sees the still-cached old asset;
     // LoadedWithDependencies admits projection of the replacement revision.
     let awaiting_reload = primary
         && world
-            .get_resource::<SceneTransitionCoordinator>()
-            .and_then(SceneTransitionCoordinator::active)
-            .is_some_and(|transition| matches!(transition, SceneTransition::Restart { .. }))
+            .get_resource::<SceneLoadInFlight>()
+            .is_some_and(|load| load.reloads_stage)
         && world
             .get_resource::<AssetServer>()
             .and_then(|server| server.get_path(new_id))
@@ -1582,6 +1600,7 @@ mod tests {
                 transition_id,
                 path: "scene.usda".to_owned(),
                 stage_id,
+                reloads_stage: false,
             });
             app.world_mut()
                 .write_message(SceneStageAssetOutcome::Loaded {
@@ -1653,6 +1672,7 @@ mod tests {
             transition_id,
             path: "scene.usda".to_owned(),
             stage_id,
+            reloads_stage: false,
         });
         app.world_mut()
             .write_message(SceneStageAssetOutcome::Loaded {
@@ -1706,6 +1726,7 @@ mod tests {
             transition_id,
             path: "scene.usda".to_owned(),
             stage_id,
+            reloads_stage: false,
         });
         app.world_mut()
             .write_message(SceneStageAssetOutcome::Loaded {

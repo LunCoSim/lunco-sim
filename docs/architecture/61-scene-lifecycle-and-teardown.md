@@ -96,6 +96,27 @@ root prim. `RestartScene` requires a reloadable asset address; use
 `ResetSceneRuntime` for an in-memory stage. A stage asset load failure after
 teardown follows the ordinary terminal scene-load failure boundary.
 
+`OpenTwinScene` can open a scene from a given state: `start_bodies` sets pose
+and velocity by prim path, `start_parameters` sets Modelica parameters. This is
+how one scene continues where another ended. Body values use the scene frame
+(metres, Y up, radians per second), as `world_pose` and the velocity ports
+report them. The scene preparation worker converts them to the attributes that
+the projection reads (`xformOp:*`, `physics:velocity`,
+`physics:angularVelocity`, `parameters:*` or an unconnected `inputs:*`) and
+keeps them as the strongest opinions in the session layer of the stage. They are
+therefore in place before the first simulation step, and they never enter the
+document, its undo history or its saved file. An edit to an attribute that has a
+start value shows only after the scene is opened without that value.
+
+Values that are not finite, given twice or empty are refused in the command
+result. An unknown path, a prim of the wrong kind or a value that does not fit
+the authored type needs the composed scene, so it is refused during preparation
+with the runtime error `SCENE_START_VALUES_REFUSED`. In both cases the running
+scene stays. `RestartScene` and `ResetSceneRuntime` start from the same values
+again; the next `OpenTwinScene` replaces them, and one without start values
+returns to the authored state. The Twin gate `open_scene_start_values` covers
+this contract.
+
 Failed loads leave the viewport in its normal empty-scene presentation. The
 typed transition failure and runtime diagnostics retain the cause; the failure
 text does not replace the empty-state headline.

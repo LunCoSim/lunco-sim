@@ -49,6 +49,49 @@ struct TwinSceneRef {
     source_stage: Option<Handle<UsdStageAsset>>,
     source_input: Option<lunco_usd_bevy_stage::asset::DocumentStageInputOwner>,
     overlay_synced_generation: Option<u64>,
+    /// Start values the scene is opened with, beside the document.
+    start: Option<SceneStart>,
+    /// Start values that the current stage asset was loaded with.
+    loaded_start: Option<Arc<openusd::sdf::Data>>,
+}
+
+/// Opinions a scene starts with instead of its authored state.
+struct SceneStart {
+    values: Arc<openusd::sdf::Data>,
+    /// Whether the scene load these values were requested for has begun. Until
+    /// then they wait for it; afterwards they live as long as that scene.
+    in_use: bool,
+}
+
+impl TwinSceneRef {
+    fn start_values(&self) -> Option<&Arc<openusd::sdf::Data>> {
+        self.start.as_ref().map(|start| &start.values)
+    }
+
+    /// Bring the published stage input in line with the current start values.
+    fn publish_start_values(&self) -> Result<(), String> {
+        let Some(owner) = self.source_input.as_ref() else {
+            return Ok(());
+        };
+        let mut recipe = owner
+            .current()
+            .map_err(|error| error.to_string())?
+            .as_ref()
+            .clone();
+        self.apply_start_values(&mut recipe)?;
+        owner.publish(recipe).map_err(|error| error.to_string())
+    }
+
+    fn apply_start_values(
+        &self,
+        recipe: &mut lunco_usd_compose::recipe::StageRecipe,
+    ) -> Result<(), String> {
+        lunco_usd_authoring::author::set_recipe_start_values(
+            recipe,
+            self.start_values().map(Arc::as_ref),
+        )
+        .map_err(|error| error.to_string())
+    }
 }
 
 /// Maps a document to the Twin scene that backs it.
@@ -101,7 +144,7 @@ impl DocBackedTwinScenes {
         doc: DocumentId,
         roots: &lunco_assets_core::TwinRoots,
         server: &AssetServer,
-        input: lunco_usd_document::document::DocumentStageInput,
+        mut input: lunco_usd_document::document::DocumentStageInput,
     ) -> Result<(), String> {
         let (name, rel) = self
             .coords_of(doc)
@@ -112,6 +155,9 @@ impl DocBackedTwinScenes {
                 "document input root {} does not match {root_id}",
                 input.recipe.root_id
             ));
+        }
+        if let Some(scene) = self.map.get(&doc).filter(|scene| scene.start.is_some()) {
+            scene.apply_start_values(&mut input.recipe)?;
         }
         if let Some(owner) = self.source_input(doc) {
             roots
@@ -152,7 +198,89 @@ impl DocBackedTwinScenes {
         scene.stage_id = Some(handle.id());
         scene.source_stage = Some(handle);
         scene.source_input = Some(input);
+        scene.loaded_start = scene.start_values().cloned();
         Ok(())
+    }
+
+    /// Set the state the next load of this document's scene starts from. `None`
+    /// is the authored state. The document itself does not change.
+    pub fn set_start_values(
+        &mut self,
+        doc: DocumentId,
+        values: Option<Arc<openusd::sdf::Data>>,
+    ) -> Result<(), String> {
+        let scene = self
+            .map
+            .get_mut(&doc)
+            .ok_or_else(|| format!("document {doc} has no projection lease"))?;
+        if values.is_none() && scene.start.is_none() {
+            return Ok(());
+        }
+        scene.start = values.map(|values| SceneStart {
+            values,
+            in_use: false,
+        });
+        scene.publish_start_values()
+    }
+
+    /// Start values of this document's scene, when it has any.
+    pub fn start_values(&self, doc: DocumentId) -> Option<&Arc<openusd::sdf::Data>> {
+        self.map.get(&doc)?.start_values()
+    }
+
+    /// A load of `requested` replaces any other scene request that has not
+    /// begun, so start values waiting for one of those are dropped.
+    pub fn discard_waiting_start_values(
+        &mut self,
+        requested: Option<DocumentId>,
+    ) -> Result<(), String> {
+        self.discard_start_values(|doc, start| Some(doc) != requested && !start.in_use)
+    }
+
+    /// The scene of `begun` replaces the running one. Its start values are now
+    /// in use, and those of the scene it replaces end with that scene.
+    pub fn begin_scene(&mut self, begun: Option<DocumentId>) -> Result<(), String> {
+        self.discard_start_values(|doc, start| Some(doc) != begun && start.in_use)?;
+        if let Some(start) = begun
+            .and_then(|doc| self.map.get_mut(&doc))
+            .and_then(|scene| scene.start.as_mut())
+        {
+            start.in_use = true;
+        }
+        Ok(())
+    }
+
+    fn discard_start_values(
+        &mut self,
+        discard: impl Fn(DocumentId, &SceneStart) -> bool,
+    ) -> Result<(), String> {
+        for (doc, scene) in &mut self.map {
+            if scene
+                .start
+                .as_ref()
+                .is_some_and(|start| discard(*doc, start))
+            {
+                scene.start = None;
+                scene.publish_start_values()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the stage asset must be loaded again because it composed other
+    /// start values. The caller reloads it when this returns `true`.
+    pub fn take_start_reload(&mut self, doc: DocumentId) -> bool {
+        let Some(scene) = self.map.get_mut(&doc) else {
+            return false;
+        };
+        let wanted = scene.start_values().cloned();
+        let same = match (&wanted, &scene.loaded_start) {
+            (Some(wanted), Some(loaded)) => Arc::ptr_eq(wanted, loaded),
+            (None, None) => true,
+            _ => false,
+        };
+        scene.loaded_start = wanted;
+        !same
     }
 
     /// Current native input owner for this document projection lease.
@@ -358,6 +486,8 @@ impl DocBackedTwinScenes {
                 source_stage: None,
                 source_input: None,
                 overlay_synced_generation: None,
+                start: None,
+                loaded_start: None,
             },
         );
     }
@@ -375,6 +505,8 @@ impl DocBackedTwinScenes {
                 scene.applied_view_generation = None;
                 scene.synced_generation = None;
                 scene.overlay_synced_generation = None;
+                scene.start = None;
+                scene.loaded_start = None;
             }
             return;
         }
@@ -392,6 +524,8 @@ impl DocBackedTwinScenes {
                 source_stage: None,
                 source_input: None,
                 overlay_synced_generation: None,
+                start: None,
+                loaded_start: None,
             },
         );
     }

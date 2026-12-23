@@ -10,8 +10,11 @@ lunco-usd-bevy-stage = { path = "../lunco-usd-bevy-stage" }
 bevy = { workspace = true, features = ["bevy_asset"] }
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-doc = { path = "../lunco-doc" }
+lunco-usd-authoring = { path = "../lunco-usd-authoring" }
+lunco-usd-compose = { path = "../lunco-usd-compose" }
 lunco-usd-document = { path = "../lunco-usd-document" }
 lunco-workspace = { path = "../lunco-workspace" }
+openusd = { workspace = true }
 
 [lints]
 workspace = true

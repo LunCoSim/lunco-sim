@@ -1,0 +1,5 @@
+name = "Open Scene Start Values"
+version = "0.1.0"
+
+[usd]
+default_scene = "open_scene_start_values.usda"
