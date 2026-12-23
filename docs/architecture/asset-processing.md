@@ -98,7 +98,7 @@ step overrides before converting to explicit native operation arguments. A DEM a
 different output resolutions. Step inputs name `source`, a declared source/code input, or another step.
 The catalog policy chooses stable topological order and rejects cycles or missing inputs. Scratch outputs must be distinct and cannot overlap.
 Each artifact names its producing step, an optional file inside its directory,
-the final relative path, format (`dem`, `image`, `file`) and optional dimensions.
+the final relative path, format (`dem`, `image`, `timeseries`, `file`) and optional dimensions.
 The artifact table is the final consumer contract; a planner cannot replace it.
 
 `coverage` emits a node-aligned PNG mask: 255 where source resampling has finite
@@ -135,6 +135,63 @@ This mode does not turn reference-geometry reflectance into intrinsic albedo.
 The bake identity includes a detached PDS label as well as its image, so a label
 change invalidates the processed result. Pinned source checksums and bake keys
 hash files incrementally rather than loading a large source into memory.
+
+## Time series
+
+`kind = "timeseries"` turns a CSV or JSON table of measurements into one JSON
+artifact with UTC times, units and explicit gaps:
+
+```toml
+[weather]
+name = "Hourly weather"
+url = "https://example.org/weather.csv"
+dest = "sources/weather.csv"
+sha256 = "<source SHA-256>"
+
+[weather.process]
+kind = "timeseries"
+output = "data/weather.json"
+
+[weather.process.series]
+format = "csv"                  # or "json"
+source = "Example weather service"
+license = "CC BY 4.0"
+skip_lines = 3                  # lines before the CSV header
+missing = ["-999"]              # texts that mean "no value"
+max_gap_s = 3600
+gap_policy = "invalid"          # "reject", "invalid" or "hold"
+time = { column = "time", format = "iso8601", utc_offset = "+00:00" }
+channels = [
+  { name = "rain", column = "rain (mm)", unit = "m", scale = 0.001, interpolation = "hold" },
+  { name = "temperature", column = "temp (°C)", unit = "K", offset = 273.15, interpolation = "linear" },
+]
+```
+
+- **Table.** CSV also takes `delimiter`. JSON is an array of objects or an
+  object of equally long arrays; `records = "hourly"` names it inside the
+  document by a dotted path.
+- **Time.** `format` is `iso8601` (when omitted), `unix_s`, `unix_ms` or a
+  strftime pattern. A time that does not state its UTC offset needs
+  `utc_offset`; without one, preparation fails instead of assuming UTC. A
+  fixed offset cannot describe local time with daylight saving. Times must
+  increase from row to row.
+- **Values.** The stored value is `source * scale + offset`, in `unit`
+  (`"1"` for a dimensionless quantity). An empty cell, JSON `null` or a
+  `missing` text is no value and is stored as `null`, never as zero. Any other
+  text that is not a number fails and names its line.
+- **Gaps.** An interval longer than `max_gap_s` between two samples of a
+  channel is a gap. `reject` fails preparation and names the first one;
+  `invalid` and `hold` record every gap, meaning no value inside it or the last
+  sample carried through it.
+
+The artifact states `source`, `license`, `source_sha256`, `start_utc`,
+`end_utc`, the gap terms, `time_unix_s`, and for each channel its `unit`,
+`interpolation`, own coverage, `missing` count, `gaps` and `values`. Its
+SHA-256 is in the completion receipt beside it, as for every leaf artifact.
+Rust consumers read it with `lunco_assets_datasets::timeseries::TimeSeries`,
+which rejects a file whose coverage does not match its samples. Rhai reads it
+with `twin_read` and `parse_json`. Once the source file is in the cache,
+preparation and loading need no network.
 
 ## Dynamic code
 

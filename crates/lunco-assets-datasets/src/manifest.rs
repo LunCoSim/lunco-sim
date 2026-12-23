@@ -108,7 +108,7 @@ impl AssetEntry {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ProcessConfig {
     /// Pipeline selector. Built-ins include `texture`, `gltf`, `dem`, `map`,
-    /// `albedo`, and `normalmap`; native hosts may register additional kinds.
+    /// `albedo`, `normalmap`, and `timeseries`; native hosts may register additional kinds.
     pub kind: String,
     /// Ordered artifact recipe when `kind = "pipeline"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

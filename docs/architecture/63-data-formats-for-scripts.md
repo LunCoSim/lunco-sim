@@ -25,6 +25,7 @@ TOML `toml`, GeoTIFF `tiff` with `geotiff-core`, and `GDAL_METADATA`
 | JSON, TOML | `parse_json`, `parse_toml` | |
 | CSV | `parse_csv(text[, #{ delimiter, header }])`, `to_csv(rows, columns)` | |
 | JSON Lines | `parse_jsonl(text)`, `to_jsonl(values)` | |
+| Measured time series | dataset `kind = "timeseries"` ([recipe](asset-processing.md#time-series)); the artifact is JSON | |
 | GeoJSON (RFC 7946) | `parse_json`; `site_positions` and the geodesy below | `geojson.rhai`: features, validation, site points, area and length |
 | STAC, other HTTP JSON | `http_request`, `http_result` | `stac.rhai` |
 | GeoTIFF, COG | dataset `window` reads, composites, `LoadRasterLayer` sampling, imagery drapes | `imagery.rhai` |

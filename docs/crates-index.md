@@ -37,7 +37,7 @@ Low-level primitives, document/journal systems, time, and cross-cutting concerns
 | **`lunco-assets-catalog`** | Application bootstrap adapter for the shipped Rhai catalog policy: discovery, decoding, recipe lowering and typed route admission. Shared by desktop, browser mount preflight, CLI and scene validation. |
 | **`lunco-assets-transport`** | Small native HTTP transport boundary: bounded HTTP methods, idle-read timeouts, caller-scheduled retries, and representation-safe (strong-validator) resumable streaming. It has no catalog, archive, raster, or Bevy dependency. `RangeReader` gives `Read + Seek` over HTTP byte ranges in cached blocks, for reading part of a remote file. |
 | **`lunco-assets-download`** | Single-source native acquisition: cross-process source lock, durable verified prefix, SHA-256 verification, archive extraction, staging, and atomic installation. It does not discover catalogs or traverse recipes and has no Bevy or raster-processing dependency. An entry with a `window` installs only that latitude/longitude box of a remote cloud-optimized GeoTIFF. |
-| **`lunco-assets-processing`** | Native offline image/DEM/map/albedo/normal-map/glTF processors, with shared staging/commit and an open `ProcessorRegistry` selected by `ProcessConfig.kind`. Heavy decode and raster math live here. |
+| **`lunco-assets-processing`** | Native offline image/DEM/map/albedo/normal-map/glTF/time-series processors, with shared staging/commit and an open `ProcessorRegistry` selected by `ProcessConfig.kind`. Heavy decode and raster math live here. |
 | **`lunco-assets`** | Explicit Bevy provisioning and manifest-processing workers plus the asset-manager CLI. It composes the lightweight dataset contract with transport, download, processing, and renderer-independent operation status; ordinary asset readers should not depend on this package. Rhai selects and sequences authored provisioning and bake policy. |
 | **`lunco-modelica-assets`** | Native Modelica asset packaging and indexing: bundles source-library files and pre-parsed Rumoca definitions for the web runtime, provides the shared editor-index tools, and runs the native source-library lifecycle (`NativeLibraryIndexerPlugin`, `RebuildModelicaLibraryIndex`) beside the engine; keeps Modelica build-only dependencies out of the generic asset manager. |
 | The shared dataset read contract includes worker-prepared input availability
@@ -475,7 +475,7 @@ External stages use declared inputs, explicit process arguments and captured
 logs. One staging/validation/commit boundary publishes leaf and bundle
 artifacts with separate scratch and rollback storage and operation-level
 filesystem diagnostics.
-Lightweight recipe/receipt types remain in `lunco-assets-datasets`; policy stays
+Lightweight recipe/receipt types and the `TimeSeries` artifact remain in `lunco-assets-datasets`; policy stays
 authored. See [artifact processing](architecture/asset-processing.md).
 
 **`lunco-assets`**

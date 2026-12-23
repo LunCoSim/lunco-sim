@@ -8288,6 +8288,7 @@ name = "lunco-assets-datasets"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "chrono",
  "lunco-assets-core",
  "lunco-assets-path",
  "lunco-command-contracts",
@@ -8297,6 +8298,7 @@ dependencies = [
  "lunco-telemetry-core",
  "lunco-workspace",
  "serde",
+ "serde_json",
  "sha2 0.11.0",
  "tempfile",
  "toml 1.1.2+spec-1.1.0",
@@ -8336,6 +8338,8 @@ dependencies = [
 name = "lunco-assets-processing"
 version = "0.1.0-dev"
 dependencies = [
+ "chrono",
+ "csv",
  "draco-gltf",
  "futures-lite",
  "image",
@@ -8352,6 +8356,8 @@ dependencies = [
  "lunco-settings",
  "lunco-storage",
  "resvg",
+ "serde",
+ "serde_json",
  "tempfile",
  "tiff",
  "toml 1.1.2+spec-1.1.0",
