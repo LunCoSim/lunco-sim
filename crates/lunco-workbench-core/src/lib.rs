@@ -40,7 +40,7 @@ pub use perspective::{
     PerspectiveSlotPlan,
 };
 pub use registration::{WorkbenchPanelAppExt, WorkbenchPanelRegistry};
-pub use snapshot::WorkbenchSnapshot;
+pub use snapshot::{WorkbenchSnapshot, scene_window_perspective};
 
 /// Stable identifier of the main scene View perspective.
 pub const VIEW_PERSPECTIVE_ID: &str = "sandbox_view";

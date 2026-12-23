@@ -103,6 +103,9 @@ pub struct WorkspaceGraphViewState {
     pub signals: Vec<WorkspaceGraphSignalState>,
     pub width: f32,
     pub height: f32,
+    /// Perspective showing this view's window; omitted means the View perspective.
+    #[serde(default)]
+    pub perspective: Option<String>,
     #[serde(default)]
     pub position: Option<[f32; 2]>,
 }
@@ -1977,6 +1980,7 @@ mod tests {
                         }],
                         width: 640.0,
                         height: 360.0,
+                        perspective: Some("analysis".into()),
                         position: Some([120.0, 80.0]),
                     }],
                 },

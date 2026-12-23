@@ -40,6 +40,8 @@ Optional paired `x` and `y` set its logical-pixel position; widths and heights
 apply through the native resize owner, which also publishes operator drag
 measurements. Each HUD has independent parameter selection, layout and history
 window. A parameter keeps its chosen colour when added to another HUD.
+A HUD shows in one perspective only: View, unless it was added from the menu or
+a `+` in another one. `perspective` moves it; an unregistered name rejects.
 
 Use actual owners and exact measured names from `ListTelemetryChannels`.
 `SetGraphHud` validates the complete selection and dimensions before mutation;
@@ -56,8 +58,8 @@ changing parameters retains the identity and style of channels still selected.
 The HUD shares `ConfigureSignalGrid`'s mutation owner and renderer, the native
 picker catalog, and `SignalRegistry` history. It records no second measurement
 stream. Its grid and plots retire at scene teardown, including while hidden.
-The workbench's `panel.center` anchor supplies the measured scene area;
-`hud.graph.<id>` reports each painted window. The application draws it in View outside
+The workbench's `HelpAnchors::scene_area` supplies the measured scene area;
+`hud.graph.<id>` reports each painted window. The application draws it outside
 offline recording.
 
 Run `python3 scripts/api/test_graph_hud.py --port <free-port>` with a built

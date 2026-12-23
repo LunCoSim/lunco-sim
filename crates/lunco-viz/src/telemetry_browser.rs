@@ -2926,6 +2926,7 @@ impl TelemetryBrowserState {
             match crate::ui::graph_hud::signal_entry(ctx, sel) {
                 Ok(entry) => ctx.trigger(crate::SetGraphHud {
                     visible: Some(true),
+                    perspective: Some(lunco_workbench_core::VIEW_PERSPECTIVE_ID.into()),
                     signals: Some(vec![entry]),
                     ..Default::default()
                 }),

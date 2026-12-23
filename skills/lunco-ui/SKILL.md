@@ -92,7 +92,9 @@ signals contain explicit `target_gid`, `signal` and `caption` entries. Pass the
 same entry shape in `choices` to limit the picker to one object. Inspect
 with `InspectGraphHud` (the `huds` collection); style its native plot ids with
 `ConfigureLinePlot`. Omitting `hud` addresses the primary HUD. Allocate others
-with `CreateGraphHud` and close them with `RemoveGraphHud`.
+with `CreateGraphHud` and close them with `RemoveGraphHud`. A graph window shows
+in View only, unless it was added from the menu or a `+` in another perspective;
+`SetGraphHud { hud, perspective }` moves it.
 Selections validate atomically, retained channels preserve their styles, and
 scene teardown releases the HUD-owned grid and plots. Verify parameter choice,
 units, hide/show, invalid batches, instance isolation, native drag resizing,

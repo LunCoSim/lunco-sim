@@ -1311,10 +1311,14 @@ windows use the measured View scene area and exclude offline capture.
 View → HUDs → Built-in HUDs includes **+ Add camera view** with the current view count and
 eight-view limit, so the first view can be opened without an existing camera
 window. The new view then uses its toolbar to select a live camera. Each camera
-view window shows in one perspective only: the one it was added in from the menu
-or a window's `+`. Views created with `CreateCameraFeed` belong to the View
-perspective until `SetCameraHudPerspective` names another. The choice is saved
-with the view's geometry; in other perspectives its menu row is unavailable. The same menu lists current guided cards and authored
+and graph window shows in one perspective only: the one it was added in from the
+menu or a window's `+`. Windows created with `CreateCameraFeed`, `CreateGraphHud`
+or the browser's **Show in HUD** belong to the View perspective until
+`SetCameraHudPerspective` or `SetGraphHud { perspective }` names another. The
+choice is saved with the window's geometry; in other perspectives its menu row is
+unavailable. `WorkbenchSnapshot::shows_scene_window` is the one rule both use, and
+`HelpAnchors::scene_area` keeps both kinds inside the scene, so they cover no
+docked panel. The editor scene test `scene_window_perspectives` checks this. The same menu lists current guided cards and authored
 runtime HUDs.
 Each provider reports user permission and current eligibility through
 `lunco_workbench_core::HudVisibility`. A checked but unavailable row says

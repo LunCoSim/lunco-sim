@@ -20,6 +20,11 @@ pub struct WorkbenchSnapshot {
     docked_panels: Vec<PanelId>,
 }
 
+/// The perspective that shows a floating scene window with this owner.
+pub fn scene_window_perspective(owner: Option<&PerspectiveId>) -> &str {
+    owner.map_or(crate::VIEW_PERSPECTIVE_ID, PerspectiveId::as_str)
+}
+
 impl WorkbenchSnapshot {
     /// Record a perspective registered by the concrete shell.
     ///
@@ -32,6 +37,24 @@ impl WorkbenchSnapshot {
         if !self.registered_perspectives.contains(&id) {
             self.registered_perspectives.push(id);
         }
+    }
+
+    /// Name a registered perspective, or say why it cannot own a scene window.
+    pub fn registered_perspective(&self, id: &str) -> Result<PerspectiveId, String> {
+        let perspective = PerspectiveId::new(id);
+        if self.has_perspective(perspective.clone()) {
+            Ok(perspective)
+        } else {
+            Err(format!("no registered perspective `{id}`"))
+        }
+    }
+
+    /// Whether the active perspective shows a floating scene window with this
+    /// owner. A window without an owner belongs to the View perspective.
+    pub fn shows_scene_window(&self, owner: Option<&PerspectiveId>) -> bool {
+        self.active_perspective
+            .as_ref()
+            .is_some_and(|active| active.as_str() == scene_window_perspective(owner))
     }
 
     /// Publish a new snapshot from the concrete shell.
