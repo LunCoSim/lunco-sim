@@ -705,10 +705,14 @@ fn persist_section<S: SettingsSection>(section: Res<S>, mut settings: ResMut<Set
         return;
     }
     if let Err(reason) = section.validate_section() {
-        warn!(
-            "[Settings:{}] refusing to persist invalid runtime section: {reason}",
-            S::KEY
-        );
+        // A session value that is no valid preference is refused only where
+        // preferences are saved.
+        if user_config_persists() {
+            warn!(
+                "[Settings:{}] refusing to persist invalid runtime section: {reason}",
+                S::KEY
+            );
+        }
         return;
     }
     let value = match serde_json::to_value(&*section) {
