@@ -75,6 +75,15 @@ pub(crate) struct RuntimeUiCollectionHost;
 #[derive(Component)]
 pub(crate) struct RuntimeUiCollectionInitialSnapshotApplied;
 
+/// The publication a collection host shows. The host has nothing to reconcile
+/// while its data source stays at this revision.
+#[derive(Component, Debug, PartialEq, Eq)]
+pub(crate) struct RuntimeUiCollectionShown {
+    surface: Entity,
+    container: String,
+    revision: u64,
+}
+
 /// Reconcile every authored collection host against its Twin-scoped published
 /// snapshot, with typed exposures as the fallback for non-form producers. This
 /// is the only collection mechanic: it knows neither programs nor cameras,
@@ -89,7 +98,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
     ids: Query<(Entity, &UiId), With<Node>>,
     parents: Query<&ChildOf>,
     rows: Query<(Entity, &RuntimeUiCollectionRow)>,
-    hosts: Query<(), With<RuntimeUiCollectionHost>>,
+    hosts: Query<(Entity, Option<&RuntimeUiCollectionShown>), With<RuntimeUiCollectionHost>>,
     initial_snapshots: Query<(), With<RuntimeUiCollectionInitialSnapshotApplied>>,
     mut properties: Query<&mut TemplateProperties>,
     styles: Query<&InlineStyle>,
@@ -111,17 +120,46 @@ pub(crate) fn reconcile_runtime_ui_collections(
             continue;
         };
         for collection in &surface.collections {
-            let Some(host) = ids.iter().find_map(|(entity, id)| {
-                (id.id() == &collection.container
-                    && is_descendant_of_runtime_surface(
-                        entity,
-                        &HashSet::from([surface_entity]),
-                        &parents,
-                    ))
-                .then_some(entity)
+            let cached_values = collections_belong_to_active_twin
+                .then(|| {
+                    forms
+                        .published_data_sources
+                        .get(&(surface.namespace.clone(), collection.source.clone()))
+                        .map(Vec::as_slice)
+                })
+                .flatten();
+            // A Twin's publications are odd and the engine's even, so one never
+            // passes for the other.
+            let revision = if cached_values.is_some() {
+                2 * forms.data_source_revision(&surface.namespace, &collection.source) + 1
+            } else {
+                2 * exposures.namespace_revision(&surface.namespace)
+            };
+            let known = hosts
+                .iter()
+                .filter_map(|(host, shown)| Some((host, shown?)))
+                .find(|(_, shown)| {
+                    shown.surface == surface_entity && shown.container == collection.container
+                });
+            if known.is_some_and(|(_, shown)| shown.revision == revision) {
+                continue;
+            }
+            let Some(host) = known.map(|(host, _)| host).or_else(|| {
+                ids.iter().find_map(|(entity, id)| {
+                    (id.id() == &collection.container
+                        && is_descendant_of_runtime_surface(
+                            entity,
+                            &HashSet::from([surface_entity]),
+                            &parents,
+                        ))
+                    .then_some(entity)
+                })
             }) else {
                 continue;
             };
+            // A host with a problem stays unsettled, so its report outlives a
+            // cleared diagnostics list.
+            let mut settled = true;
             let host_was_reconciled = hosts.get(host).is_ok();
             if !host_was_reconciled {
                 commands
@@ -130,7 +168,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
             }
 
             if let Some(track_id) = &collection.scrollbar {
-                if let Some(track) = ids.iter().find_map(|(entity, id)| {
+                let track = ids.iter().find_map(|(entity, id)| {
                     (id.id() == track_id
                         && is_descendant_of_runtime_surface(
                             entity,
@@ -138,7 +176,10 @@ pub(crate) fn reconcile_runtime_ui_collections(
                             &parents,
                         ))
                     .then_some(entity)
-                }) && scrollbars.get(track).is_err()
+                });
+                settled &= track.is_some();
+                if let Some(track) = track
+                    && scrollbars.get(track).is_err()
                 {
                     let default_theme;
                     let theme = match theme.as_deref() {
@@ -175,17 +216,10 @@ pub(crate) fn reconcile_runtime_ui_collections(
                 }
             }
 
-            let cached_values = collections_belong_to_active_twin
-                .then(|| {
-                    forms
-                        .published_data_sources
-                        .get(&(surface.namespace.clone(), collection.source.clone()))
-                        .map(Vec::as_slice)
-                })
-                .flatten();
             let exposed_values = match exposure.properties.get(&collection.source) {
                 Some(lunco_exposure_core::ExposureValue::Array(values)) => Some(values.as_slice()),
                 Some(value) => {
+                    settled = false;
                     diagnostics.report(RuntimeUiDiagnostic {
                         surface: surface.layout_id.clone(),
                         kind: RuntimeUiDiagnosticKind::ValueDropped,
@@ -355,6 +389,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
                     &subject,
                 );
             } else {
+                settled = false;
                 dropped.sort();
                 dropped.dedup();
                 diagnostics.report(RuntimeUiDiagnostic {
@@ -401,6 +436,13 @@ pub(crate) fn reconcile_runtime_ui_collections(
                 .unwrap_or(&[]);
             if current_children != ordered.as_slice() {
                 commands.entity(host).replace_children(&ordered);
+            }
+            if settled {
+                commands.entity(host).try_insert(RuntimeUiCollectionShown {
+                    surface: surface_entity,
+                    container: collection.container.clone(),
+                    revision,
+                });
             }
         }
     }
