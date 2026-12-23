@@ -680,9 +680,17 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         .world()
         .resource::<lunco_assets_core::TwinRoots>()
         .clone();
+    // One settings document per process, which the window writes to disk. The
+    // simulation owns the user's profile; the window holds a mirrored copy.
+    {
+        use lunco_settings::AppSettingsExt;
+        app.follow_settings_section::<lunco_settings::ProfileSettings>();
+    }
+    let settings = app.world().resource::<lunco_settings::Settings>().clone();
     let simulation = match lunco_luncosim_runtime::SimulationThread::spawn(
         startup_scene,
         twin_roots,
+        settings.shared(),
         end,
         move |app| {
             app.insert_resource(scene_loading_cli);
@@ -1075,6 +1083,8 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
     // an error (such as an unresolvable startup scene) ends the window too.
     let window = lunco_assets_runtime::run_asset_app(&mut app);
     let simulation = simulation.join();
+    // Settings the simulation changed after the window's last frame.
+    settings.flush();
     if window.is_error() {
         window
     } else {

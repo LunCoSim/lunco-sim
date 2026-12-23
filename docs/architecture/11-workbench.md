@@ -1267,8 +1267,13 @@ After registration the slice is a normal `Resource`. The crate:
 - Loads `settings.json` once on startup; deserialises each
   registered section out of its key (or seeds `Default` if absent).
 - Persists on change via `Res::is_changed()` — per-section system
-  re-serialises into the in-memory mirror, central
+  re-serialises into the in-memory document, central
   `Last`-schedule flush writes the file.
+- Keeps one document per process. In the split GUI the window writes the
+  file and the simulation holds a `Settings::shared` handle. Each World
+  stores only the sections it changed, so neither overwrites the other's.
+  A World that only receives a section's copy calls
+  `follow_settings_section` and never stores it.
 - Treats absent or corrupt `settings.json` as "use defaults"; never
   panics. Atomic writes (write + rename) keep partial files from
   corrupting on kill.
@@ -1520,7 +1525,9 @@ command names and arguments before persisting through `lunco-settings`;
 `SetInputIntentBinding` edits semantic alternatives through the same owner.
 The admitted application asset also publishes `ApplicationInputBindings` before
 preferences are composed; `lunco-input-core` composes them in each World, and
-the split window receives the simulation's admitted snapshots. Keybindings uses that current snapshot for explicit
+the split window receives the simulation's admitted snapshots. The window edits
+and stores the user's bindings and reports each change to the simulation, whose
+`input_binding(...)` and collision events follow it. Keybindings uses that current snapshot for explicit
 Restore default actions; it never reconstructs defaults from a compiled keymap.
 The `<shortcut>` control captures a key or a chord while suppressing command dispatch;
 unbind and conflict previews use the same authoritative settings resolver.

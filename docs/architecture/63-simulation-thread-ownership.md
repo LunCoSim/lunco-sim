@@ -636,6 +636,10 @@ the stage that moves it.
       markers retire a script's leases), `SceneSourceRepairReady` and
       `DatasetScopeReady` to their window consumers; a removed
       `ScriptedModel` retires its card through the mirrored component.
+      The window edits the user's `InputBindingsSettings` and reports them, so
+      the simulation's `input_binding(...)` and `input-binding-collision`
+      events follow a rebinding. Both Worlds share one settings document
+      (`Settings::shared`), which only the window writes to disk.
       The window also reports what only it knows: the port readouts and chart
       series its runtime UI asks for, the diagnostics of the runtime UI and of
       the camera rigs, the Twin

@@ -459,12 +459,13 @@ pub struct InputBindingsSet;
 /// Compose the admitted application keymap under the user's settings: an
 /// intent the user bound keeps the user's keys, and every other intent takes
 /// the application default. Runs in each World that reads the keyboard or
-/// bindings, whichever World admitted the application document.
+/// bindings, whichever World admitted the application document or edited the
+/// settings.
 fn compose_application_input_bindings(
     defaults: Res<ApplicationInputBindings>,
     mut settings: ResMut<InputBindingsSettings>,
 ) {
-    if !defaults.is_changed() {
+    if !defaults.is_changed() && !settings.is_changed() {
         return;
     }
     if let Some(defaults) = &defaults.0 {

@@ -31,7 +31,8 @@ for the winning and displaced identities. Command shortcuts use reflected comman
 dispatch, including terminal rejection reporting.
 Normal Twin loading discovers it. `InputBindingsSettings` retains user
 preferences; all input consumers and `input_binding(...)` read the composed
-`ActiveInputBindings`. Omitted entries inherit; explicit empty lists unbind.
+`ActiveInputBindings`. The window owns rebinding; the simulation's scripts see it
+a few updates after the command succeeds, so wait for the new label. Omitted entries inherit; explicit empty lists unbind.
 Verify a fresh direct `OpenTwin` without launcher configuration, actual actuator
 response and release, then replacement/restoration of user bindings. Scene
 profiles must never be copied into the global settings file.

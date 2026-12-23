@@ -2991,7 +2991,9 @@ impl PresentationWorld {
         update_duration: Duration,
         twin_roots: lunco_assets_core::TwinRoots,
     ) -> std::io::Result<Self> {
-        let mut app = lunco_luncosim_core::build_secondary_core_app(twin_roots, false)?;
+        // It presents with the documented defaults and saves no preferences.
+        let settings = lunco_settings::Settings::default().shared();
+        let mut app = lunco_luncosim_core::build_secondary_core_app(twin_roots, settings, false)?;
         link.install_route(&mut app);
         add_presentation(&mut app, link);
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(

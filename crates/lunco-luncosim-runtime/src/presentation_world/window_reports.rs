@@ -4,7 +4,8 @@
 //! selection; scripts and the signal owners run in the simulation World. The
 //! window reports each on change, and the simulation applies the reports in
 //! order: the [`SceneViewRecords`] that answer `InspectSceneViewObject`, a
-//! replica of [`SelectedEntities`] by stable identity, the port readouts and
+//! replica of [`SelectedEntities`] by stable identity, the user's
+//! [`InputBindingsSettings`], the port readouts and
 //! chart series the runtime UI asks for, the diagnostics of the runtime UI and
 //! the camera rigs, the
 //! first presentation fault of the scene, the Twin setting keys it declares, and the events scripts wait on: scene
@@ -31,8 +32,10 @@ use lunco_exposure_core::{
     ChartFeeds, ChartSeriesRequest, PortReadoutRequest, PortReadouts,
     RUNTIME_UI_DIAGNOSTIC_PRODUCER,
 };
+use lunco_input_core::InputBindingsSettings;
 use lunco_interaction_core::{SceneViewRecord, SceneViewRecords};
 use lunco_scene_selection::SelectedEntities;
+use lunco_settings::AppSettingsExt;
 use lunco_telemetry_core::{OrderedTelemetryEvent, Severity, TelemetryEvent, TelemetryValue};
 use lunco_workspace::settings_check::TwinSettingDeclarations;
 
@@ -55,6 +58,7 @@ pub(super) fn install_window_reports(app: &mut App, sender: Sender<FeedApply>) {
             (
                 report_scene_views.run_if(resource_exists_and_changed::<SceneViewRecords>),
                 report_selection.run_if(resource_exists_and_changed::<SelectedEntities>),
+                report_input_bindings.run_if(resource_exists_and_changed::<InputBindingsSettings>),
                 report_previews.run_if(
                     resource_exists_and_changed::<lunco_usd_bevy_twin::DocBackedTwinScenes>,
                 ),
@@ -263,6 +267,17 @@ fn report_setting_declarations(
     });
 }
 
+/// The window edits and saves the user's bindings. The simulation composes its
+/// own effective bindings from them, for scripts and collision events.
+fn report_input_bindings(settings: Res<InputBindingsSettings>, reports: Res<WindowReports>) {
+    let settings = settings.clone();
+    reports.send(move |world| {
+        world
+            .get_resource_or_init::<InputBindingsSettings>()
+            .set_if_neq(settings);
+    });
+}
+
 fn report_scene_views(records: Res<SceneViewRecords>, reports: Res<WindowReports>) {
     let records = records.clone();
     reports.send(move |world| apply_scene_views(world, records));
@@ -447,7 +462,8 @@ pub fn receive_window_reports(app: &mut App) {
         .init_resource::<ApiQueryRegistry>()
         .add_systems(First, admit_window_reports)
         .add_observer(hold_until_presented)
-        .add_observer(release_failed_scene);
+        .add_observer(release_failed_scene)
+        .follow_settings_section::<InputBindingsSettings>();
     app.world_mut()
         .resource_mut::<ApiQueryRegistry>()
         .register(ReportedSceneViewObject);

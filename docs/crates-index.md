@@ -497,7 +497,7 @@ Content-addressed precompute disk cache. Provides the `bake_or_load` mechanism t
 Centralized design tokens read from CSS theme stylesheets; the bundled system stylesheet uses the Catppuccin palette. Provides semantic colors for general UI and schematic editors (which themes exist is the `ui.theme.select` Rhai policy, applied by `lunco-workbench`), plus theme-owned egui typography roles for headings, body copy, buttons, labels, tree rows, captions, and dense data.
 
 **`lunco-settings`**
-Centralised user-settings system. Persists one namespaced JSON file at `<OS config dir>/lunco/settings.json` with auto-save on change, giving subsystems a single place to read and write per-user preferences. It also owns the application-wide `DownloadSettings` policy: total attempts, exponential retry delay, and delay cap.
+Centralised user-settings system. Persists one namespaced JSON file at `<OS config dir>/lunco/settings.json` with auto-save on change, giving subsystems a single place to read and write per-user preferences. The Worlds of a process share one document; the host's World writes the file. It also owns the application-wide `DownloadSettings` policy: total attempts, exponential retry delay, and delay cap.
 
 **`lunco-command-macro`**
 Procedural macros for the typed command system. Provides the `#[Command]`, `#[on_command]`, and `register_commands!` macros used to simplify the creation and registration of simulation actions.

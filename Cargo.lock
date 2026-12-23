@@ -9111,6 +9111,7 @@ dependencies = [
  "bevy",
  "lunco-assets-core",
  "lunco-assets-runtime",
+ "lunco-settings",
 ]
 
 [[package]]
@@ -9410,6 +9411,7 @@ dependencies = [
  "lunco-doc",
  "lunco-doc-bevy",
  "lunco-exposure-core",
+ "lunco-input-core",
  "lunco-interaction-core",
  "lunco-luncosim-core",
  "lunco-luncosim-services",

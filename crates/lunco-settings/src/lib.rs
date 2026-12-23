@@ -37,14 +37,24 @@
 //! ```
 //!
 //! After that, mutate `ResMut<PerfHudSettings>` from any system; the
-//! crate persists the change next frame.
+//! crate persists the change at the end of the frame.
+//!
+//! ## Several Worlds in one process
+//!
+//! A process has one settings document. The host's World loads it and is the
+//! only one that writes the file; every other World gets
+//! [`Settings::shared`] before its plugins register sections. Each World
+//! stores only the sections it changed itself, so no World can put back an
+//! older copy of a section. A section edited in one World and copied to
+//! another is stored by the editing World alone: the World that receives the
+//! copy calls [`AppSettingsExt::follow_settings_section`].
 
 pub mod scoped;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -272,27 +282,80 @@ pub fn load_section_from_disk<S: SettingsSection>() -> S {
     }
 }
 
-/// In-memory mirror of `settings.json`. Sections deserialize out of
-/// `raw` on registration; the central flush serialises back into
-/// `raw` and writes to disk when `dirty`.
-#[derive(Resource, Default, Debug)]
-pub struct Settings {
+/// The process's in-memory `settings.json`, shared by its Worlds.
+#[derive(Default, Debug)]
+struct SettingsDocument {
     raw: BTreeMap<String, serde_json::Value>,
     dirty: bool,
 }
 
+/// One World's handle to the process's settings document. Sections
+/// deserialize out of the document on registration, and each World stores the
+/// sections it changes back into it. Only the World that loaded the document
+/// writes the file. The lock is held for map access, never during file I/O.
+#[derive(Resource, Clone, Debug)]
+pub struct Settings {
+    document: Arc<Mutex<SettingsDocument>>,
+    writes_file: bool,
+    /// Sections another World stores.
+    followed: BTreeSet<&'static str>,
+    /// The value of each section this World last loaded or stored. A section
+    /// that still has it was not changed here.
+    known: BTreeMap<&'static str, serde_json::Value>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self::new(SettingsDocument::default())
+    }
+}
+
 impl Settings {
-    /// Read the raw JSON value for `key`, if any. Domain crates
-    /// shouldn't need this — register a `SettingsSection` instead —
-    /// but it's useful for the "advanced: edit raw JSON" UI escape
-    /// hatch.
-    pub fn raw(&self, key: &str) -> Option<&serde_json::Value> {
-        self.raw.get(key)
+    fn new(document: SettingsDocument) -> Self {
+        Self {
+            document: Arc::new(Mutex::new(document)),
+            writes_file: true,
+            followed: BTreeSet::new(),
+            known: BTreeMap::new(),
+        }
     }
 
-    /// Iterate registered keys and their current JSON values.
-    pub fn iter(&self) -> impl Iterator<Item = (&String, &serde_json::Value)> {
-        self.raw.iter()
+    /// The handle for another World of this process. It stores that World's
+    /// changes in the same document and leaves the file to this World.
+    pub fn shared(&self) -> Self {
+        Self {
+            document: self.document.clone(),
+            writes_file: false,
+            followed: BTreeSet::new(),
+            known: BTreeMap::new(),
+        }
+    }
+
+    /// The document's current JSON value for `key`, if any. Domain crates
+    /// shouldn't need this — register a `SettingsSection` instead.
+    pub fn raw(&self, key: &str) -> Option<serde_json::Value> {
+        self.lock().raw.get(key).cloned()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, SettingsDocument> {
+        self.document.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Store `value` if this World changed it. A value the document lacks is
+    /// stored too, so a new file lists every section's defaults.
+    fn store(&mut self, key: &'static str, value: serde_json::Value) {
+        if self.followed.contains(key) {
+            return;
+        }
+        let changed_here = self.known.get(key) != Some(&value);
+        let mut document = self.lock();
+        let stored = document.raw.get(key);
+        if stored != Some(&value) && (changed_here || stored.is_none()) {
+            document.raw.insert(key.to_owned(), value.clone());
+            document.dirty = true;
+        }
+        drop(document);
+        self.known.insert(key, value);
     }
 
     fn load_from_disk() -> Self {
@@ -316,7 +379,7 @@ impl Settings {
             Err(_) => return Self::default(),
         };
         match serde_json::from_str(&text) {
-            Ok(raw) => Self { raw, dirty: false },
+            Ok(raw) => Self::new(SettingsDocument { raw, dirty: false }),
             Err(e) => {
                 // A corrupt/hand-mistyped settings blob used to be parsed to an
                 // empty map and then silently overwritten on the next flush —
@@ -340,24 +403,32 @@ impl Settings {
         }
     }
 
-    fn write_if_dirty(&mut self) {
-        if !self.dirty {
+    /// Write the file if a World changed the document since the last write.
+    /// Does nothing on a [`Self::shared`] handle. The host calls it once more
+    /// after its other Worlds have stopped.
+    pub fn flush(&self) {
+        if !self.writes_file {
             return;
         }
-        // THE GUARD. A test binary must never write the developer's real settings file.
-        // Clear the dirty bit so we don't re-attempt (and the in-memory value still
-        // reflects the change — only persistence is suppressed).
-        if !user_config_persists() {
-            self.dirty = false;
-            return;
-        }
-        let json = match serde_json::to_string_pretty(&self.raw) {
+        let raw = {
+            let mut document = self.lock();
+            if !std::mem::take(&mut document.dirty) {
+                return;
+            }
+            // THE GUARD. A test binary must never write the developer's real settings file.
+            // The dirty bit is cleared so we don't re-attempt (and the in-memory value still
+            // reflects the change — only persistence is suppressed).
+            if !user_config_persists() {
+                return;
+            }
+            document.raw.clone()
+        };
+        let json = match serde_json::to_string_pretty(&raw) {
             Ok(s) => s,
             Err(e) => {
+                // Serialising the same `raw` would fail identically next frame,
+                // so the dirty bit stays clear.
                 warn!("[Settings] serialise failed: {e}");
-                // Serialising the same `raw` will fail identically next frame —
-                // clear the dirty bit so we don't retry (and re-warn) forever.
-                self.dirty = false;
                 return;
             }
         };
@@ -368,30 +439,31 @@ impl Settings {
         let path = settings_path();
         if let Err(e) = lunco_storage::write_file_sync(&path, json.as_bytes()) {
             warn!("[Settings] write {} failed: {e}", path.display());
-            return;
+            self.lock().dirty = true;
         }
-        self.dirty = false;
     }
 }
 
-/// Adds the [`Settings`] resource (loaded from disk) and the central
-/// flush system. Idempotent.
+/// Adds the central flush system and the [`Settings`] resource, loaded from
+/// disk unless the host inserted a [`Settings::shared`] handle.
 pub struct SettingsPlugin;
 
 impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
         if !app.world().contains_resource::<Settings>() {
             app.insert_resource(Settings::load_from_disk());
-            app.add_systems(Last, flush_settings);
         }
+        app.add_systems(
+            Last,
+            flush_settings.run_if(|settings: Res<Settings>| settings.writes_file),
+        );
     }
 }
 
-/// Writes `Settings` to disk at the end of the frame when something
-/// marked it dirty. Runs in `Last` so all section persisters have
-/// already serialised into `raw` for this frame.
-fn flush_settings(mut settings: ResMut<Settings>) {
-    settings.write_if_dirty();
+/// Writes the document to disk at the end of the frame, after this World's
+/// changed sections are stored in it.
+fn flush_settings(settings: Res<Settings>) {
+    settings.flush();
 }
 
 /// Extension trait for registering typed sections with the
@@ -404,6 +476,10 @@ pub trait AppSettingsExt {
     /// is warned about, removed, and replaced with `Default`. A system writes
     /// the current section back when the resource changes.
     fn register_settings_section<S: SettingsSection>(&mut self) -> &mut Self;
+
+    /// Leave storing section `S` to another World of this process, which
+    /// sends this one its copy. Call it before or after registration.
+    fn follow_settings_section<S: SettingsSection>(&mut self) -> &mut Self;
 }
 
 impl AppSettingsExt for App {
@@ -412,8 +488,9 @@ impl AppSettingsExt for App {
             self.add_plugins(SettingsPlugin);
         }
         let initial: S = {
-            let mut settings = self.world_mut().resource_mut::<Settings>();
-            match settings.raw.get(S::KEY).cloned() {
+            let settings = self.world().resource::<Settings>();
+            let mut document = settings.lock();
+            match document.raw.get(S::KEY).cloned() {
                 None => S::default(),
                 Some(value) => match decode_persisted_section::<S>(value) {
                     Err(reason) => {
@@ -421,14 +498,14 @@ impl AppSettingsExt for App {
                             "[Settings:{}] {reason}; removing it and using defaults",
                             S::KEY
                         );
-                        settings.raw.remove(S::KEY);
-                        settings.dirty = true;
+                        document.raw.remove(S::KEY);
+                        document.dirty = true;
                         S::default()
                     }
                     Ok((section, true)) => match serde_json::to_value(&section) {
                         Ok(value) => {
-                            settings.raw.insert(S::KEY.to_string(), value);
-                            settings.dirty = true;
+                            document.raw.insert(S::KEY.to_string(), value);
+                            document.dirty = true;
                             section
                         }
                         Err(error) => {
@@ -436,8 +513,8 @@ impl AppSettingsExt for App {
                                 "[Settings:{}] could not persist migrated section: {error}; removing it and using defaults",
                                 S::KEY
                             );
-                            settings.raw.remove(S::KEY);
-                            settings.dirty = true;
+                            document.raw.remove(S::KEY);
+                            document.dirty = true;
                             S::default()
                         }
                     },
@@ -445,11 +522,34 @@ impl AppSettingsExt for App {
                 },
             }
         };
+        // An unserialisable section is reported when it is stored.
+        if let Ok(value) = serde_json::to_value(&initial) {
+            self.world_mut()
+                .resource_mut::<Settings>()
+                .known
+                .insert(S::KEY, value);
+        }
         self.insert_resource(initial);
         // Every section writes the shared `Settings` resource, so unconditional
         // instances serialize behind one another on every frame. Gate each on
         // its own section's change so an idle frame dispatches none of them.
-        self.add_systems(Last, persist_section::<S>.run_if(resource_changed::<S>));
+        self.add_systems(
+            Last,
+            persist_section::<S>
+                .run_if(resource_changed::<S>)
+                .before(flush_settings),
+        );
+        self
+    }
+
+    fn follow_settings_section<S: SettingsSection>(&mut self) -> &mut Self {
+        if !self.is_plugin_added::<SettingsPlugin>() {
+            self.add_plugins(SettingsPlugin);
+        }
+        self.world_mut()
+            .resource_mut::<Settings>()
+            .followed
+            .insert(S::KEY);
         self
     }
 }
@@ -458,7 +558,8 @@ impl AppSettingsExt for App {
 ///
 /// Cargo builds test/bench binaries into `target/<profile>/deps/`, or, with the
 /// unit-per-directory build layout, into
-/// `<build-dir>/build/<package>/<hash>/out/<crate>-<hash>`. Real application
+/// `<build-dir>/build/<package>/<hash>/out/<crate>-<hash>` (with `.exe` on
+/// Windows). Real application
 /// binaries live at `target/<profile>/<name>`, examples in `examples/`, and an
 /// installed binary anywhere else. Nothing legitimately *runs* an app from
 /// either test location, so the executable's path identifies a test harness
@@ -487,7 +588,9 @@ fn is_test_binary_path(exe: &Path) -> bool {
         && name(build_dir) == Some("build")
         && name(hash_dir).is_some_and(|hash| {
             name(Some(exe)).is_some_and(|file| {
-                file.strip_suffix(hash)
+                file.strip_suffix(".exe")
+                    .unwrap_or(file)
+                    .strip_suffix(hash)
                     .is_some_and(|stem| stem.ends_with('-'))
             })
         })
@@ -592,7 +695,7 @@ pub fn isolate_config_dir_for_tests(tag: &str) {
 }
 
 /// Per-section persister — when the typed resource changes,
-/// re-serialise and stash the JSON value back into `Settings.raw`.
+/// re-serialise and store the JSON value in the shared document.
 /// The central `flush_settings` system then writes the file.
 ///
 /// NOTE: this fires in tests too, writing to whatever `user_config_dir()` resolves to —
@@ -615,11 +718,7 @@ fn persist_section<S: SettingsSection>(section: Res<S>, mut settings: ResMut<Set
             return;
         }
     };
-    if settings.raw.get(S::KEY) == Some(&value) {
-        return;
-    }
-    settings.raw.insert(S::KEY.to_string(), value);
-    settings.dirty = true;
+    settings.store(S::KEY, value);
 }
 
 /// Persisted user profile settings (e.g. username).
@@ -955,16 +1054,20 @@ mod disk_guard_tests {
         }
     }
 
+    fn stored(key: &str, value: serde_json::Value) -> Settings {
+        Settings::new(SettingsDocument {
+            raw: BTreeMap::from([(key.to_owned(), value)]),
+            dirty: false,
+        })
+    }
+
     #[test]
     fn invalid_section_is_removed_and_current_defaults_are_registered() {
         let mut app = App::new();
-        app.insert_resource(Settings {
-            raw: BTreeMap::from([(
-                TestSection::KEY.to_string(),
-                serde_json::json!({ "enabled": true, "obsolete": 1 }),
-            )]),
-            dirty: false,
-        });
+        app.insert_resource(stored(
+            TestSection::KEY,
+            serde_json::json!({ "enabled": true, "obsolete": 1 }),
+        ));
 
         app.register_settings_section::<TestSection>();
 
@@ -975,19 +1078,16 @@ mod disk_guard_tests {
         let settings = app.world().resource::<Settings>();
         assert!(settings.raw(TestSection::KEY).is_none());
         assert!(settings.raw("test_section.bad").is_none());
-        assert!(settings.dirty);
+        assert!(settings.lock().dirty);
     }
 
     #[test]
     fn semantically_invalid_section_is_removed_and_defaults_are_registered() {
         let mut app = App::new();
-        app.insert_resource(Settings {
-            raw: BTreeMap::from([(
-                ValidatedTestSection::KEY.to_string(),
-                serde_json::json!({ "value": 0 }),
-            )]),
-            dirty: false,
-        });
+        app.insert_resource(stored(
+            ValidatedTestSection::KEY,
+            serde_json::json!({ "value": 0 }),
+        ));
 
         app.register_settings_section::<ValidatedTestSection>();
 
@@ -997,19 +1097,16 @@ mod disk_guard_tests {
         );
         let settings = app.world().resource::<Settings>();
         assert!(settings.raw(ValidatedTestSection::KEY).is_none());
-        assert!(settings.dirty);
+        assert!(settings.lock().dirty);
     }
 
     #[test]
     fn persisted_section_migration_is_written_back_before_registration() {
         let mut app = App::new();
-        app.insert_resource(Settings {
-            raw: BTreeMap::from([(
-                MigratedTestSection::KEY.to_string(),
-                serde_json::json!({ "schema_version": 0, "enabled": true }),
-            )]),
-            dirty: false,
-        });
+        app.insert_resource(stored(
+            MigratedTestSection::KEY,
+            serde_json::json!({ "schema_version": 0, "enabled": true }),
+        ));
 
         app.register_settings_section::<MigratedTestSection>();
 
@@ -1023,21 +1120,18 @@ mod disk_guard_tests {
         let settings = app.world().resource::<Settings>();
         assert_eq!(
             settings.raw(MigratedTestSection::KEY),
-            Some(&serde_json::json!({ "schema_version": 1, "enabled": false }))
+            Some(serde_json::json!({ "schema_version": 1, "enabled": false }))
         );
-        assert!(settings.dirty);
+        assert!(settings.lock().dirty);
     }
 
     #[test]
     fn invalid_runtime_section_does_not_replace_last_valid_persisted_value() {
         let mut app = App::new();
-        app.insert_resource(Settings {
-            raw: BTreeMap::from([(
-                ValidatedTestSection::KEY.to_string(),
-                serde_json::json!({ "value": 3 }),
-            )]),
-            dirty: false,
-        });
+        app.insert_resource(stored(
+            ValidatedTestSection::KEY,
+            serde_json::json!({ "value": 3 }),
+        ));
         app.register_settings_section::<ValidatedTestSection>();
 
         app.world_mut().resource_mut::<ValidatedTestSection>().value = 0;
@@ -1046,7 +1140,7 @@ mod disk_guard_tests {
             app.world()
                 .resource::<Settings>()
                 .raw(ValidatedTestSection::KEY),
-            Some(&serde_json::json!({ "value": 3 }))
+            Some(serde_json::json!({ "value": 3 }))
         );
 
         app.world_mut().resource_mut::<ValidatedTestSection>().value = 4;
@@ -1055,7 +1149,7 @@ mod disk_guard_tests {
             app.world()
                 .resource::<Settings>()
                 .raw(ValidatedTestSection::KEY),
-            Some(&serde_json::json!({ "value": 4 }))
+            Some(serde_json::json!({ "value": 4 }))
         );
     }
 
@@ -1068,6 +1162,7 @@ mod disk_guard_tests {
         for test in [
             "/w/target/debug/deps/lunco_settings-4e64c75a51d355de",
             "/w/target/debug/build/lunco-settings/4e64c75a51d355de/out/lunco_settings-4e64c75a51d355de",
+            "/w/target/debug/build/lunco-settings/4e64c75a51d355de/out/lunco_settings-4e64c75a51d355de.exe",
         ] {
             assert!(is_test_binary_path(Path::new(test)), "{test}");
         }
@@ -1127,17 +1222,15 @@ mod disk_guard_tests {
     /// A dirty in-memory Settings must NOT write when the guard is closed — and must clear
     /// its dirty bit so it doesn't retry every frame.
     #[test]
-    fn write_if_dirty_is_a_noop_under_the_guard() {
+    fn flush_is_a_noop_under_the_guard() {
         if std::env::var_os("LUNCOSIM_CONFIG").is_some() || TEST_CONFIG_DIR.get().is_some() {
             return; // persistence is explicitly enabled; nothing to assert here
         }
-        let mut s = Settings::default();
-        s.raw
-            .insert("telemetry".into(), serde_json::json!({ "enabled": false }));
-        s.dirty = true;
-        s.write_if_dirty();
+        let s = stored("telemetry", serde_json::json!({ "enabled": false }));
+        s.lock().dirty = true;
+        s.flush();
         assert!(
-            !s.dirty,
+            !s.lock().dirty,
             "the dirty bit must clear so we don't retry the suppressed write"
         );
     }

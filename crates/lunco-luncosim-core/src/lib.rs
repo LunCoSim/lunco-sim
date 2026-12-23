@@ -166,14 +166,18 @@ pub fn build_core_app(compute_threads: Option<usize>) -> std::io::Result<App> {
 ///
 /// The process host owns the global logger, the panic hook and the task pools,
 /// so this substrate leaves them out and shares the existing pools. The
-/// process also has one Twin mount registry: pass the host's `twin_roots`.
+/// process also has one Twin mount registry and one settings document: pass
+/// the host's `twin_roots` and its [`lunco_settings::Settings::shared`] handle.
 /// `watch_for_changes` reloads edited source assets, for an interactive host
 /// whose scripts run in this World.
 pub fn build_secondary_core_app(
     twin_roots: lunco_assets_core::TwinRoots,
+    settings: lunco_settings::Settings,
     watch_for_changes: bool,
 ) -> std::io::Result<App> {
     let mut app = App::new();
+    // Before any plugin registers a settings section.
+    app.insert_resource(settings);
     lunco_assets_runtime::register_lunco_asset_sources(&mut app, twin_roots)?;
     app.add_plugins(
         default_plugins()?
