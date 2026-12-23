@@ -138,6 +138,7 @@ backing-component presence that changes the emitted rows.
 | --- | --- |
 | **Modelica `SimComponent`** | its declared `input`/`output` variables (`height`, `netForce`, …) |
 | **Avian rigid body** (`RIGID_BODY_GROUP`) | **out:** `position_{x,y,z}`, `velocity_{x,y,z}`, `quat_{w,x,y,z}`, `yaw`/`pitch`/`roll`, `angvel_{x,y,z}` · **in:** `force_{x,y,z}` (world), `force_local_{x,y,z}` (body-frame), `torque_{x,y,z}`, `mass`, `inertia_{xx,yy,zz}`, `com_{x,y,z}` |
+| **Avian collider** (`COLLIDER_CONTACT_GROUP`, `COLLIDER_MASS_GROUP`) | `contact`, `contact_force`, `contact_approach_speed` — out; `mass` — out, the mass of a shape that is not itself a rigid body. A body's `mass` is always the one the solver uses |
 | **Avian revolute joint** (`REVOLUTE_JOINT_GROUP`) | `angle` — out (measured twist) + in (drives the `AngularMotor`) |
 | **Avian prismatic actuator** (`PRISMATIC_JOINT_GROUP`) | `displacement` — out (slider offset) + in (drives the `LinearMotor`) |
 | **Avian observations** | Native rigid-body/contact facts plus a port adapter for physics-owned `RaycastObservation` → ray_distance, ray_hit_valid, hit point/normal, and sample time |

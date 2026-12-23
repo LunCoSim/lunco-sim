@@ -685,22 +685,7 @@ fn with_pending_actuator_command(
 pub const COLLIDER_CONTACT_GROUP: AvianGroup = AvianGroup {
     source: "Avian contact solver",
     present: |w, e| lunco_physics::collider_entities(w, e).next().is_some(),
-    entities: |world, out| {
-        out.extend(
-            world
-                .query_filtered::<Entity, Or<(
-                    With<Collider>,
-                    With<avian3d::prelude::RigidBodyColliders>,
-                    With<lunco_physics::SourceColliders>,
-                )>>()
-                .iter(world)
-                .filter(|entity| {
-                    lunco_physics::collider_entities(world, *entity)
-                        .next()
-                        .is_some()
-                }),
-        );
-    },
+    entities: extend_with_collider_entities,
     topology_key: collider_contact_topology_key,
     ports: &[
         AvianPort {
@@ -730,34 +715,90 @@ pub const COLLIDER_CONTACT_GROUP: AvianGroup = AvianGroup {
             read: Some(lunco_physics::contact_approach_speed_from_world),
             write: None,
         },
-        // This SHAPE's own mass (kg), as physics computes it from the geometry and
-        // its density — `UsdPhysicsMassAPI`'s `physics:mass`, or `physics:density`
-        // times the volume of the shape USD authored.
-        //
-        // Here so a part's model can ASK for its mass instead of restating it. A
-        // strut's spring-damper needs the mass it is accelerating, and that number
-        // was hand-typed into the Modelica input on all four legs — a physical
-        // property duplicated beside the physics that owns it, free to drift the
-        // moment the geometry changed. Wire `inputs:m_strut.connect` to this and
-        // there is one mass, in the one place UsdPhysics puts it.
-        AvianPort {
-            name: "mass",
-            contract: AvianPortContract::MASS,
-            dir: PortDirection::Out,
-            read: Some(|w, e| {
-                lunco_physics::collider_entities(w, e)
-                    .map(|collider| {
-                        w.get::<ColliderMassProperties>(collider)
-                            .map(|mass| mass.mass as f64)
-                    })
-                    .collect::<Option<Vec<_>>>()
-                    .map(|masses| masses.into_iter().sum())
-            }),
-            write: None,
-        },
     ],
     install_topology: register_collider_contact_topology,
 };
+
+fn extend_with_collider_entities(world: &mut World, out: &mut Vec<Entity>) {
+    out.extend(
+        world
+            .query_filtered::<Entity, Or<(
+                With<Collider>,
+                With<avian3d::prelude::RigidBodyColliders>,
+                With<lunco_physics::SourceColliders>,
+            )>>()
+            .iter(world)
+            .filter(|entity| {
+                lunco_physics::collider_entities(world, *entity)
+                    .next()
+                    .is_some()
+            }),
+    );
+}
+
+/// The mass of a SHAPE that is not itself a rigid body: `UsdPhysicsMassAPI`'s
+/// `physics:mass`, or `physics:density` times the volume of the authored shape.
+///
+/// A part's model reads its mass here instead of restating it, so a strut's
+/// spring-damper follows the geometry it stands for.
+///
+/// A rigid body has its own `mass` in [`RIGID_BODY_GROUP`], which can differ from
+/// the sum of its shapes because it can be authored or wired. The shape sum must
+/// not appear beside it: a consumer that looks ports up by name would find two
+/// values for `mass`, one of which the solver does not use.
+pub const COLLIDER_MASS_GROUP: AvianGroup = AvianGroup {
+    source: "Avian collider mass",
+    present: is_collider_part,
+    entities: |world, out| {
+        let mut colliders = Vec::new();
+        extend_with_collider_entities(world, &mut colliders);
+        out.extend(
+            colliders
+                .into_iter()
+                .filter(|entity| is_collider_part(world, *entity)),
+        );
+    },
+    topology_key: |world, entity| {
+        if !is_collider_part(world, entity) {
+            return 0;
+        }
+        1 | (u64::from(collider_mass_sum(world, entity).is_some()) << 1)
+    },
+    ports: &[AvianPort {
+        name: "mass",
+        contract: AvianPortContract::MASS,
+        dir: PortDirection::Out,
+        read: Some(collider_mass_sum),
+        write: None,
+    }],
+    // `COLLIDER_CONTACT_GROUP` and `RIGID_BODY_GROUP` watch shapes and bodies.
+    install_topology: |app| {
+        app.add_observer(
+            lunco_port_core::ports::bump_port_topology_on_add::<ColliderMassProperties>,
+        )
+        .add_observer(
+            lunco_port_core::ports::bump_port_topology_on_remove::<ColliderMassProperties>,
+        );
+    },
+};
+
+fn is_collider_part(world: &World, entity: Entity) -> bool {
+    world.get::<RigidBody>(entity).is_none()
+        && lunco_physics::collider_entities(world, entity)
+            .next()
+            .is_some()
+}
+
+fn collider_mass_sum(world: &World, entity: Entity) -> Option<f64> {
+    lunco_physics::collider_entities(world, entity)
+        .map(|collider| {
+            world
+                .get::<ColliderMassProperties>(collider)
+                .map(|properties| f64::from(properties.mass))
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(|masses| masses.into_iter().sum())
+}
 
 fn register_collider_contact_topology(app: &mut App) {
     app.add_observer(lunco_port_core::ports::bump_port_topology_on_add::<Collider>)
@@ -781,21 +822,15 @@ fn register_collider_contact_topology(app: &mut App) {
                 }
             },
         )
-        .add_observer(lunco_port_core::ports::bump_port_topology_on_remove::<ColliderOf>)
-        .add_observer(lunco_port_core::ports::bump_port_topology_on_add::<ColliderMassProperties>)
-        .add_observer(
-            lunco_port_core::ports::bump_port_topology_on_remove::<ColliderMassProperties>,
-        );
+        .add_observer(lunco_port_core::ports::bump_port_topology_on_remove::<ColliderOf>);
 }
 
 fn collider_contact_topology_key(world: &World, entity: Entity) -> u64 {
-    let mut colliders = lunco_physics::collider_entities(world, entity).peekable();
-    if colliders.peek().is_none() {
-        return 0;
-    }
-    1 | (u64::from(
-        colliders.all(|collider| world.get::<ColliderMassProperties>(collider).is_some()),
-    ) << 1)
+    u64::from(
+        lunco_physics::collider_entities(world, entity)
+            .next()
+            .is_some(),
+    )
 }
 
 /// A USD-authored force actuator. Its command is scalar force; position and
@@ -2666,6 +2701,41 @@ mod tests {
             assert!(registry.write_port(&mut world, body, name, 1.0e50).is_err());
             assert_eq!(registry.read_port(&world, body, name).unwrap(), before);
         }
+    }
+
+    #[test]
+    fn a_body_with_shapes_reads_back_its_own_mass_properties() {
+        let mut world = World::new();
+        world.init_resource::<lunco_port_core::ports::PortTopologyRevision>();
+        let shape_mass = ColliderMassProperties::from_shape(&Collider::cuboid(1.0, 1.0, 1.0), 9.0);
+        let body = world
+            .spawn((
+                RigidBody::Dynamic,
+                ComputedMass::new(4.0),
+                ComputedAngularInertia::new(Vec3::splat(2.0)),
+                ComputedCenterOfMass(Vec3::ZERO),
+                GlobalTransform::default(),
+            ))
+            .id();
+        let shape = world
+            .spawn((
+                Collider::cuboid(1.0, 1.0, 1.0),
+                shape_mass,
+                ColliderOf { body },
+                GlobalTransform::default(),
+            ))
+            .id();
+        let mut registry = lunco_port_core::ports::PortRegistry::default();
+        crate::ports::register_builtin_port_backends(&mut registry);
+        assert!(registry.read_port(&world, body, "contact").is_some());
+        for (name, value) in [("mass", 5.0), ("inertia_yy", 3.0), ("com_y", 0.5)] {
+            registry.write_port(&mut world, body, name, value).unwrap();
+            let read = registry.read_port(&world, body, name).unwrap();
+            assert!((read - value).abs() < 1.0e-6, "{name}: {read}");
+            let rows = registry.entity_port_infos_for_names(&world, body, &[name.to_owned()]);
+            assert_eq!(rows.len(), 1, "{name} has one owner");
+        }
+        assert_eq!(registry.read_port(&world, shape, "mass"), Some(9.0));
     }
 
     #[test]
