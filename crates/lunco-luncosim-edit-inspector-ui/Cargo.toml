@@ -18,7 +18,6 @@ bevy = { workspace = true, features = [
     "bevy_anti_alias",
     "bevy_gizmos",
 ] }
-egui = { workspace = true }
 openusd = { workspace = true }
 avian3d = { workspace = true }
 big_space.workspace = true
@@ -30,7 +29,6 @@ lunco-celestial = { path = "../lunco-celestial", default-features = false }
 lunco-core = { path = "../lunco-core" }
 lunco-core-session = { path = "../lunco-core-session" }
 lunco-cosim-core = { path = "../lunco-cosim-core" }
-lunco-port-core = { path = "../lunco-port-core" }
 lunco-control-core = { path = "../lunco-control-core" }
 lunco-doc = { path = "../lunco-doc" }
 lunco-doc-bevy = { path = "../lunco-doc-bevy" }
@@ -61,7 +59,6 @@ lunco-usd-viewport-core = { path = "../lunco-usd-viewport-core" }
 lunco-interaction-core = { path = "../lunco-interaction-core" }
 lunco-viewport-core = { path = "../lunco-viewport-core" }
 lunco-workbench-core = { path = "../lunco-workbench-core" }
-lunco-workbench-widgets = { path = "../lunco-workbench-widgets" }
 
 [lints]
 workspace = true

@@ -1759,7 +1759,7 @@ codes. Native ordered-transform variation and consumed appearance samples determ
 An animated rigid body is demoted to `RigidBody::Kinematic` (`lunco-usd-avian`) so the
 sampler's writes don't fight the physics solver. Unbound authored animation follows
 `SimulationPresentationTime`; an explicit `TimeBinding` may select the editor's
-**animation-preview** domain, driven by `ControlAnimation` and the Inspector
+**animation-preview** domain, driven by `ControlAnimation` and the Environment panel's
 **Animation** section. See [`19-unified-time-and-clock.md`](19-unified-time-and-clock.md)
 for the clock model.
 

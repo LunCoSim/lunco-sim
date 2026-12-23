@@ -505,12 +505,13 @@ workspace snapshot. Older position-only snapshots deserialize with no size
 override, and a surface without `resizable: true` continues to use its authored
 dimensions.
 
-Dynamic collection rows request `ScrollIntoView` after their new HUI template
-has a computed layout. The shared widget event scrolls the nearest authored
+A row added at the end of a list that keeps other rows requests `ScrollIntoView`
+after its new HUI template has a computed layout. The shared widget event scrolls the nearest authored
 scroll area, including an enclosing form when the collection host itself does
 not overflow. Each collection's first published snapshot establishes its
 initial contents without moving the form, even when the snapshot arrives after
-the panel mounts. Later row additions request scrolling. Collection hosts claim
+the panel mounts. A row added higher up, or a list replaced as a whole, does not
+move the form either. Collection hosts claim
 wheel events only when their authored style actually sets vertical overflow to
 scroll; visible-overflow hosts let wheel input reach the enclosing form.
 
@@ -794,7 +795,9 @@ remains the owner of focus, queued rich-dialog outcomes, and typed
 Put `tag:ui_scroll_area="vertical"`, `"horizontal"`, or `"both"` on a
 scrollable `<node>`. A horizontal-only area maps an ordinary vertical mouse
 wheel to horizontal movement; trackpad and Shift-wheel horizontal deltas retain
-their native direction.
+their native direction. Rows out of view are not drawn, so a long list costs a frame
+little more than its visible part. They stay reachable by keyboard, assistive
+technology and `InspectRuntimeUiNodes`.
 
 ### Keyed HUI collections
 
@@ -860,7 +863,10 @@ not stored: a `form-missing` diagnostic names the surface, form and field, and
 publishing the form withdraws it. Choosing a row stores its key as the form
 value and, with `tag:ui_action`, emits that action with the select's tags, `key`
 and the form's fields. The list opens and takes keys as a `<menu>` does, starting
-on its first row, and a row with `disabled` set to `true` cannot be chosen. It
+on its first row, and a row with `disabled` set to `true` cannot be chosen.
+Selects, choices and menus that a row list draws share one source: each names its
+own options with `tag:ui_list="{key}"`, and only source rows whose `list` field
+has that value are offered. A select
 is drawn with retained nodes and styled by the surface's stylesheet through
 `select`, `select-label`, `select-chevron`, `select-popup`, `select-option`,
 `select-option-label`, `selected`, `focused` and `disabled`.
@@ -882,6 +888,17 @@ command it became has had time to take effect, and then shows what the engine ma
 of it, so a refused edit returns to the real value. It exists without a Twin, survives a
 Twin change, and the command refuses to write it, so a Twin cannot change what an
 engine panel is about to save.
+
+### The Inspector's rows
+
+The Inspector (`sandbox_inspector`) has no markup for a particular property. Its
+Rust sections describe the selection as one list of rows with
+`Rows::number`, `vector`, `flag`, `choice`, `color`, `text` and `action` in
+`lunco-luncosim-edit-inspector-ui`, and each row's kind picks its
+`ui/inspector_<kind>.html` template. A new property is one more call with the edit
+it makes. `EditInspectorRow` carries an answer back by the row's key and refuses an
+unknown row, text the row cannot hold and a number outside its limits. A pressed
+section title closes or opens the section; a closed one publishes no rows.
 
 ### Recording a key
 
@@ -982,6 +999,8 @@ negative cases.
   therefore gives one undo step for each drag.
 - **Precision.** Numbers are `f64` from the typed text to the action. A step keeps
   the decimals of the value and the step, so 0.1 and 0.2 make 0.3.
+- **An empty limit** is no limit, so one row template can bind `ui_min`, `ui_max`
+  and `ui_step` for rows with and without them.
 - **Refused text** changes neither the form nor anything else. A message below the
   field says why, and the field has the class `invalid`. A colour code that is no
   colour is marked in the same way. The stored value has to match the element,

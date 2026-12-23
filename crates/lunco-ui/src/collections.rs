@@ -252,7 +252,9 @@ pub(crate) fn reconcile_runtime_ui_collections(
 
             let mut ordered = Vec::with_capacity(values.len());
             let mut seen = HashSet::new();
-            let mut added_row = false;
+            // Whether the list kept a row, and whether its last row is a new one.
+            let mut kept_row = false;
+            let mut appended_row = false;
             let mut dropped = Vec::new();
             for value in values {
                 if let ExposureValue::Map(fields) = value {
@@ -298,6 +300,8 @@ pub(crate) fn reconcile_runtime_ui_collections(
                 });
                 let entity = if let Some(entity) = drawn {
                     existing.remove(&key);
+                    kept_row = true;
+                    appended_row = false;
                     if let Ok(mut state) = properties.get_mut(entity) {
                         let previous = rows
                             .get(entity)
@@ -335,7 +339,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
                     }
                     entity
                 } else {
-                    added_row |= !existing.contains_key(&key);
+                    appended_row = !existing.contains_key(&key);
                     let mut state = TemplateProperties::default();
                     for (name, value) in &fields {
                         state.set(name, value);
@@ -413,7 +417,8 @@ pub(crate) fn reconcile_runtime_ui_collections(
 
             if host_was_reconciled
                 && initial_snapshot_applied
-                && added_row
+                && kept_row
+                && appended_row
                 && let Some(target) = ordered.last().copied()
             {
                 commands

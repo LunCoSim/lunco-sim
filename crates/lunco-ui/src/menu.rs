@@ -55,8 +55,10 @@ pub(super) fn install(app: &mut App) {
     );
 }
 
-/// The rows with a key and a label, in published order.
-pub(super) fn menu_rows(rows: Option<&[ExposureValue]>) -> Vec<MenuRow> {
+/// The rows with a key and a label, in published order. With a `list`, only
+/// those whose `list` field names it, so the controls of a row list share one
+/// source.
+pub(super) fn menu_rows(rows: Option<&[ExposureValue]>, list: Option<&str>) -> Vec<MenuRow> {
     rows.unwrap_or_default()
         .iter()
         .filter_map(|row| {
@@ -67,6 +69,9 @@ pub(super) fn menu_rows(rows: Option<&[ExposureValue]>) -> Vec<MenuRow> {
                     .find(|(field, _)| field == name)
                     .map(|(_, value)| value.clone())
             };
+            if list.is_some() && field("list").as_deref() != list {
+                return None;
+            }
             Some(MenuRow {
                 key: field("key")?,
                 label: field("label")?,
@@ -183,7 +188,7 @@ pub(super) fn popup_rows(
     let rows = runtime_ui_surface_ancestor(control, roots, parents)
         .and_then(|root| roots.get(root).ok())
         .and_then(|(_, surface)| sources.get(&surface.namespace, tags.tags().get("ui_source")?));
-    let mut rows = menu_rows(rows);
+    let mut rows = menu_rows(rows, tags.tags().get("ui_list").map(String::as_str));
     if rows.is_empty() {
         let label = tags.tags().get("ui_empty").cloned();
         rows.push(MenuRow {
@@ -271,15 +276,30 @@ mod tests {
                     .collect(),
             )
         };
-        let rows = menu_rows(Some(&[
-            row(&[("key", "pump"), ("label", "Pump")]),
-            row(&[("key", "well"), ("label", "Well"), ("disabled", "true")]),
-            row(&[("key", "nameless")]),
-        ]));
+        let rows = menu_rows(
+            Some(&[
+                row(&[("key", "pump"), ("label", "Pump")]),
+                row(&[("key", "well"), ("label", "Well"), ("disabled", "true")]),
+                row(&[("key", "nameless")]),
+            ]),
+            None,
+        );
         let shown: Vec<_> = rows
             .iter()
             .map(|row| (row.key.as_str(), row.enabled))
             .collect();
         assert_eq!(shown, [("pump", true), ("well", false)]);
+
+        let shared = [
+            row(&[("list", "axis"), ("key", "X"), ("label", "X")]),
+            row(&[("list", "body"), ("key", "/Hull"), ("label", "Hull")]),
+            row(&[("key", "free"), ("label", "Free")]),
+        ];
+        let listed = |list| {
+            let rows = menu_rows(Some(&shared), Some(list));
+            rows.into_iter().map(|row| row.key).collect::<Vec<_>>()
+        };
+        assert_eq!(listed("axis"), ["X"]);
+        assert!(listed("wheel").is_empty());
     }
 }

@@ -12,7 +12,8 @@
 //! Down change it by one step, and dragging a label sideways changes it by a
 //! step every few pixels. The form follows a drag; the action is emitted once,
 //! at the end of the gesture, so one gesture is one command and one undo step.
-//! `value` is a float, or an array of floats for a vector. `tag:ui_whole="true"`
+//! An empty limit or step is the same as an omitted one, so a row template can
+//! bind it. `value` is a float, or an array of floats for a vector. `tag:ui_whole="true"`
 //! takes only whole numbers that `f64` holds exactly. Text that is no
 //! number or is outside the limits is refused with a message under the field,
 //! and changes neither the form nor anything else. Escape restores the field.
@@ -59,6 +60,7 @@ impl NumberSpec {
     fn from_tags(tags: &Tags, vector: bool) -> Result<Self, String> {
         let number = |name: &str, omitted: f64| match tags.tags().get(name) {
             None => Ok(omitted),
+            Some(text) if text.is_empty() => Ok(omitted),
             Some(text) => {
                 finite(text).ok_or_else(|| format!("tag:{name} `{text}` is not a number"))
             }
@@ -189,7 +191,8 @@ fn form_text(values: &[f64]) -> String {
 #[derive(Component)]
 struct NumberShown {
     inputs: Vec<Entity>,
-    error: Entity,
+    /// The message, while the text is refused.
+    error: Option<Entity>,
     state: Result<(NumberSpec, Vec<f64>), String>,
 }
 
@@ -248,6 +251,10 @@ fn sync_numbers(
     mut faults: ControlFaults,
 ) {
     for (entity, tags, shown, vector, id) in &fields {
+        let drawn = |shown: &&NumberShown| shown.inputs.iter().all(|i| texts.contains(*i));
+        if !forms.is_changed() && !tags.is_changed() && shown.is_some_and(|shown| drawn(&shown)) {
+            continue;
+        }
         let state = match field_fault(&tags) {
             Some(fault) => Err(fault),
             None => NumberSpec::from_tags(&tags, vector).and_then(|spec| {
@@ -255,8 +262,7 @@ fn sync_numbers(
                 Ok((spec, values))
             }),
         };
-        let kept = shown
-            .filter(|shown| !tags.is_changed() && shown.inputs.iter().all(|i| texts.contains(*i)));
+        let kept = shown.filter(|shown| !tags.is_changed() && drawn(shown));
         if kept.is_some_and(|shown| shown.state == state) {
             continue;
         }
@@ -305,7 +311,7 @@ fn sync_numbers(
             },
             |id| id.id().clone(),
         );
-        let (inputs, error) = draw_number(
+        let inputs = draw_number(
             &mut commands,
             entity,
             &tags,
@@ -318,14 +324,14 @@ fn sync_numbers(
             NumberError::default(),
             NumberShown {
                 inputs,
-                error,
+                error: None,
                 state,
             },
         ));
     }
 }
 
-/// Draw the labels, inputs, unit and message of a field.
+/// Draw the labels, inputs and unit of a field.
 fn draw_number(
     commands: &mut Commands,
     field: Entity,
@@ -334,7 +340,7 @@ fn draw_number(
     spec: Option<&NumberSpec>,
     text: impl Fn(usize) -> String,
     theme: Option<&lunco_theme::Theme>,
-) -> (Vec<Entity>, Entity) {
+) -> Vec<Entity> {
     let theme = theme.cloned().unwrap_or_default();
     let tag = |name: &str| tags.tags().get(name).cloned().unwrap_or_default();
     let axes = spec.map(|spec| spec.axes.clone()).unwrap_or_default();
@@ -428,21 +434,7 @@ fn draw_number(
         inputs.push(input.id());
     }
     label(commands, tag("ui_unit"), "number-unit", whole);
-    let error = commands
-        .spawn((
-            Node {
-                display: Display::None,
-                width: percent(100),
-                ..default()
-            },
-            Text::new(""),
-            TextColor(bevy_color(theme.tokens.error)),
-            ClassList::new("number-error"),
-            Pickable::IGNORE,
-            ChildOf(field),
-        ))
-        .id();
-    // The message takes its own line under the field.
+    // The error message takes its own line under the field.
     commands
         .entity(field)
         .entry::<Node>()
@@ -450,30 +442,41 @@ fn draw_number(
             node.flex_wrap = FlexWrap::Wrap;
             node.align_items = AlignItems::Center;
         });
-    (inputs, error)
+    inputs
 }
 
 fn show_number_errors(
     mut commands: Commands,
-    fields: Query<
+    mut fields: Query<
         (
             Entity,
             &Tags,
-            &NumberShown,
+            &mut NumberShown,
             &NumberError,
             Has<RuntimeUiHtmlVector>,
         ),
         Changed<NumberError>,
     >,
-    mut messages: Query<(&mut Text, &mut Node), Without<NumberError>>,
+    theme: Option<Res<lunco_theme::Theme>>,
 ) {
-    for (entity, tags, shown, error, vector) in &fields {
-        if let Ok((mut text, mut node)) = messages.get_mut(shown.error) {
-            text.0 = error.0.clone().unwrap_or_default();
-            node.display = match error.0 {
-                Some(_) => Display::Flex,
-                None => Display::None,
-            };
+    for (entity, tags, mut shown, error, vector) in &mut fields {
+        if let Some(message) = shown.error.take() {
+            commands.entity(message).try_despawn();
+        }
+        if let Some(text) = &error.0 {
+            let theme = theme.as_deref().cloned().unwrap_or_default();
+            let message = commands.spawn((
+                Node {
+                    width: percent(100),
+                    ..default()
+                },
+                Text::new(text),
+                TextColor(bevy_color(theme.tokens.error)),
+                ClassList::new("number-error"),
+                Pickable::IGNORE,
+                ChildOf(entity),
+            ));
+            shown.error = Some(message.id());
         }
         let classes = match (vector, error.0.is_some() || shown.state.is_err()) {
             (false, false) => "number",

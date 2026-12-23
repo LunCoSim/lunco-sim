@@ -673,6 +673,41 @@
       "placement": { "mode": "panel", "slot": "right", "group": "lunica" }
     },
     {
+      "id": "sandbox_inspector",
+      "requires": "scene-editor",
+      "title": "Scene Properties",
+      "owner": "application",
+      "namespace": "sandbox_inspector",
+      "template": "ui/inspector.html",
+      "stylesheet": "ui/inspector.css",
+      "interactive": true,
+      "data_sources": [{ "source": "choices", "key": "key" }],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "inspector-rows",
+          "key": "key",
+          "template": "ui/inspector_value.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/inspector_group.html",
+            "heading": "ui/inspector_heading.html",
+            "note": "ui/inspector_note.html",
+            "problem": "ui/inspector_problem.html",
+            "number": "ui/inspector_number.html",
+            "slider": "ui/inspector_slider.html",
+            "vector": "ui/inspector_vector.html",
+            "color": "ui/inspector_color.html",
+            "flag": "ui/inspector_flag.html",
+            "choice": "ui/inspector_choice.html",
+            "text": "ui/inspector_text.html",
+            "action": "ui/inspector_action.html"
+          }
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "right", "group": "builder" }
+    },
+    {
       "id": "sandbox_environment",
       "requires": "scene-editor",
       "title": "Environment",

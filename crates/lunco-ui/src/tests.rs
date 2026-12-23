@@ -572,6 +572,35 @@ fn keyed_collection_reconciliation_reuses_rows_updates_fields_and_retires_remove
         );
     }
 
+    // Only a row appended to rows that stay is revealed: one inserted above them, or
+    // a list replaced as a whole, leaves the form where the user put it.
+    for keys in [
+        ["ingredient-0", "ingredient-2", "ingredient-3"].as_slice(),
+        ["other-1", "other-2"].as_slice(),
+        ["ingredient-2", "ingredient-3"].as_slice(),
+    ] {
+        app.world_mut()
+            .entity_mut(container)
+            .remove::<RuntimeUiScrollIntoViewPending>();
+        let records: Vec<_> = keys
+            .iter()
+            .map(|key| BTreeMap::from([("row_key".to_owned(), (*key).to_owned())]))
+            .collect();
+        let rows =
+            runtime_ui_data_source_value("row_key", &records, DataSourceLimits::MOUNTED).unwrap();
+        app.world_mut()
+            .resource_mut::<EngineExposures>()
+            .writer("factory-studio")
+            .property("ingredient_rows", rows);
+        app.update();
+        assert!(
+            app.world()
+                .get::<RuntimeUiScrollIntoViewPending>(container)
+                .is_none(),
+            "{keys:?} must not scroll the form"
+        );
+    }
+
     // Reordering the same keys is still a hierarchy change.
     let reordered = runtime_ui_data_source_value(
         "row_key",

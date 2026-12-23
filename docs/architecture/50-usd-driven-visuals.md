@@ -224,8 +224,9 @@ lifts the rule for that object's labels with `billboard.occlude`
 (`#{Bool: #{value: false}}`, and `"Clear"` to return to the authored value);
 the value retires with the scenario, as the runtime text does.
 
-Inspector material sliders preview the changed intent fields during a drag
-and submit one USD transaction on release. Render binders consume the intent
+A live Inspector material edit changes the intent fields once, when the drag
+ends. An edit of a USD preview joins a draft that Apply submits as one USD
+transaction. Render binders consume the intent
 through Bevy change detection. Authored value changes can fan out to multiple
 geometry targets through shared material bindings.
 
@@ -236,9 +237,10 @@ queries and Bevy change detection.
 
 Engine systems that own continuously changing values write through their
 typed ECS queries or resolved port slots at the owner's cadence. Use commands
-for requests that cross the scripting or external API boundary. In-process
-Inspector previews use typed Bevy events and update only the fields that
-changed, so pointer motion stays out of the reflected command dispatcher.
+for requests that cross the scripting or external API boundary. The
+Inspector's row edits become typed Bevy events that update only the fields that
+changed. A row reports a drag once, at its end, so pointer motion stays out of
+the reflected command dispatcher.
 
 ## Why not gizmos
 

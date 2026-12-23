@@ -6,7 +6,8 @@
 //! ```
 //!
 //! Source rows carry `key` and `label`; a row whose `disabled` is `true` is
-//! shown but cannot be chosen. Choosing a row stores its key as the field's form
+//! shown but cannot be chosen. `tag:ui_list` offers only the rows whose `list`
+//! field names it. Choosing a row stores its key as the field's form
 //! value and, when `ui_action` is set, emits that action with the select's tags,
 //! `key` and the form's fields. The list opens and takes keys as a `<menu>`
 //! does. Classes: `select`, `select-label`, `select-chevron`, `select-popup`,
@@ -28,6 +29,9 @@ pub(super) struct RuntimeUiHtmlSelect;
 struct SelectShown {
     label: Entity,
     text: String,
+    /// What the text was found from: the publication of the rows and the key.
+    published: u64,
+    value: Option<String>,
 }
 
 pub(super) fn install(app: &mut App) {
@@ -69,15 +73,31 @@ fn draw_selects(
         if !redraw && !sources.is_changed() {
             continue;
         }
-        let rows = runtime_ui_surface_ancestor(entity, &roots, &parents)
+        let source = runtime_ui_surface_ancestor(entity, &roots, &parents)
             .and_then(|root| roots.get(root).ok())
-            .and_then(|(_, surface)| {
-                sources.get(&surface.namespace, tags.tags().get("ui_source")?)
-            });
-        let text = chosen_label(&menu_rows(rows), stored_value(&tags, &sources.forms))
+            .and_then(|(_, surface)| Some((&surface.namespace, tags.tags().get("ui_source")?)));
+        let published = source.map_or(0, |(namespace, source)| sources.revision(namespace, source));
+        let value = stored_value(&tags, &sources.forms);
+        if !redraw
+            && kept.is_some_and(|shown| {
+                shown.published == published && shown.value.as_deref() == value
+            })
+        {
+            continue;
+        }
+        let rows = source.and_then(|(namespace, source)| sources.get(namespace, source));
+        let list = tags.tags().get("ui_list").map(String::as_str);
+        let text = chosen_label(&menu_rows(rows, list), value)
             .or_else(|| tags.tags().get("ui_placeholder").cloned())
             .unwrap_or_else(|| "Choose".to_owned());
-        if !redraw && kept.is_some_and(|shown| shown.text == text) {
+        let value = value.map(str::to_owned);
+        if let Some(shown) = kept.filter(|shown| !redraw && shown.text == text) {
+            commands.entity(entity).insert(SelectShown {
+                label: shown.label,
+                text,
+                published,
+                value,
+            });
             continue;
         }
         let label = match kept {
@@ -118,7 +138,12 @@ fn draw_selects(
                 label: name,
                 text: text.clone(),
             },
-            SelectShown { label, text },
+            SelectShown {
+                label,
+                text,
+                published,
+                value,
+            },
         ));
     }
 }

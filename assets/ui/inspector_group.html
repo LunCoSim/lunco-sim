@@ -1,0 +1,12 @@
+<template>
+  <property name="key">—</property>
+  <property name="label">—</property>
+  <property name="sign">—</property>
+
+  <node tag:class="form-row inspector-row">
+    <button tag:class="inspector-group" on_press="runtime_ui_authored_action" tag:action="inspector.press" tag:row="{key}">
+      <text tag:class="inspector-sign">{sign}</text>
+      <text tag:class="inspector-title">{label}</text>
+    </button>
+  </node>
+</template>

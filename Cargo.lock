@@ -9199,7 +9199,6 @@ dependencies = [
  "avian3d",
  "bevy",
  "big_space",
- "egui",
  "lunco-api",
  "lunco-assets-core",
  "lunco-celestial",
@@ -9220,7 +9219,6 @@ dependencies = [
  "lunco-modelica-ui-core",
  "lunco-obstacle-field",
  "lunco-physics",
- "lunco-port-core",
  "lunco-render",
  "lunco-scene-authoring",
  "lunco-scene-catalog",
@@ -9241,7 +9239,6 @@ dependencies = [
  "lunco-usd-viewport-core",
  "lunco-viewport-core",
  "lunco-workbench-core",
- "lunco-workbench-widgets",
  "openusd",
 ]
 

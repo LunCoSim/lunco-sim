@@ -4,8 +4,8 @@
 // `InterfaceTimings` for a few seconds of settled frames. It then shows the
 // Joint State panel, an HTML table of live joints, in alternating rounds with a
 // blank panel in the same dock slot, and measures the frame time it adds. The
-// Environment panel, whose animation clock runs, is measured against the Ports
-// panel it shares its slot with. The
+// Environment panel, whose animation clock runs, and the Inspector of a selected
+// rover are measured against the Ports panel they share their slot with. The
 // limits below are the regression gate; they hold for the repository's dev
 // profile on a desktop PC. Every measured number is printed as an
 // `INTERFACE COST` line, so runs can be compared. Other work on the machine
@@ -108,7 +108,8 @@ fn compare() {
     }
     steps.push(show("blank"));
     for round in 0..ROUNDS {
-        steps += [ show("port_inspector"), measure("ports"), show("sandbox_environment"), measure("environment") ];
+        steps += [ show("port_inspector"), measure("ports"), show("sandbox_environment"), measure("environment"),
+                   show("sandbox_inspector"), measure("inspector") ];
     }
     seq(steps)
 }
@@ -145,7 +146,7 @@ fn verdict() {
             id + ": opening it takes no pass longer than " + PANEL_FIRST_DRAW_LIMIT + " ms: " + opening.ms));
     }
     let added = #{};
-    for pair in [["blank", "blank"], ["joints", "blank"], ["ports", "ports"], ["environment", "ports"]] {
+    for pair in [["blank", "blank"], ["joints", "blank"], ["ports", "ports"], ["environment", "ports"], ["inspector", "ports"]] {
         let key = pair[0];
         let mean = this.typical(key, "frame", "mean_ms");
         added[key] = mean - this.typical(pair[1], "frame", "mean_ms");
@@ -155,6 +156,7 @@ fn verdict() {
     }
     checks.push(t_true(added["joints"] <= HTML_PANEL_LIMIT, "the Joint State panel adds at most " + HTML_PANEL_LIMIT + " ms to a frame: " + added["joints"]));
     checks.push(t_true(added["environment"] <= HTML_PANEL_LIMIT, "the Environment panel adds at most " + HTML_PANEL_LIMIT + " ms to a frame: " + added["environment"]));
+    checks.push(t_true(added["inspector"] <= HTML_PANEL_LIMIT, "the Inspector adds at most " + HTML_PANEL_LIMIT + " ms to a frame: " + added["inspector"]));
     report_verdict(checks, "INTERFACE COST", "INTERFACE_COST");
 }
 

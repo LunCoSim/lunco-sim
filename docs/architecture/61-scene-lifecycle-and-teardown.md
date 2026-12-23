@@ -419,7 +419,9 @@ pending tree builds, port snapshots, row indexes and edit drafts are resources
 rather than fields on application-owned panel objects; hidden panels therefore
 release outgoing data without painting. Tree publication revisions remain
 monotonic across reset and are independent of worker submission revisions.
-The live Inspector snapshot is a registered scene resource. Parameter drafts
+The live Inspector snapshot and the edits of its shown rows are registered scene
+resources. A row's key names the selected object, so an edit that arrives after the
+selection changed is refused. Parameter drafts
 belong to an explicit preview and document, survive unrelated scene reloads,
 and retire immediately at `DocumentClosed` or when the preview owner removes
 or replaces that session. Draft retirement runs independently of panel paint.

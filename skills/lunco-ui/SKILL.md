@@ -946,7 +946,10 @@ MSAA/HDR key. Use `"owner": "application"` in the application manifest when a
 surface needs to survive scene teardown and Twin changes. New dock
 panels are HTML surfaces with `panel` placement; write an egui `Panel` only for
 a [stated exception](../../docs/architecture/runtime-authored-ui.md#html-dock-panels),
-and delete the egui version in the change that moves a panel. The
+and delete the egui version in the change that moves a panel. The Inspector
+draws whatever rows it is given: a new property is a row added in
+`lunco-luncosim-edit-inspector-ui`, with no new HTML ([row
+kinds](../../docs/architecture/runtime-authored-ui.md)). The
 manifest controls the retained surface's outer rectangle: the runtime pins its
 minimum and maximum size to the resolved placement and clips overflow, while
 the authored CSS/profile must fit its contents inside that boundary. The

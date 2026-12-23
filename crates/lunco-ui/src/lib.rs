@@ -47,6 +47,7 @@ mod manifest_state;
 mod menu;
 pub mod modal;
 mod number;
+mod offscreen;
 mod placement;
 mod popup;
 mod rows;
@@ -381,6 +382,7 @@ impl Plugin for RuntimeUiPlugin {
             );
         install_runtime_ui_style_handoff(app);
         install_runtime_ui_render_readiness(app);
+        offscreen::install(app);
         register_runtime_ui_form_commands(app);
     }
 }

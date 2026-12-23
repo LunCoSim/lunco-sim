@@ -73,6 +73,7 @@ fn choice_view(
     let rows = menu_rows(
         tags.get("ui_source")
             .and_then(|source| sources.get(namespace, source)),
+        tags.get("ui_list").map(String::as_str),
     )
     .into_iter()
     .map(|row| (row.key, row.label))

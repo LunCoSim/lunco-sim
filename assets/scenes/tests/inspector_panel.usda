@@ -1,0 +1,49 @@
+#usda 1.0
+(
+    defaultPrim = "AssemblyPropertyEditorTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "AssemblyPropertyEditorTest" (
+    kind = "assembly"
+)
+{
+    def DistantLight "TestLight"
+    {
+        float intensity = 1.0
+    }
+    def Xform "Assembly"
+    {
+        def Cube "Panel" (
+            kind = "component"
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+            variants = { string "configuration" = "base" }
+        )
+        {
+            double3 xformOp:translate = (11.0, 0.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            bool physics:collisionEnabled = true
+            float inputs:surface_area = 17.0
+            float outputs:observed_area = 17.0
+            variantSet "configuration" = {
+                "base" {
+                    double size = 13.0
+                }
+                "wide" {
+                    double size = 19.0
+                }
+            }
+        }
+    }
+    def Scope "Scenario"
+    {
+        def Scope "Test" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            asset info:sourceAsset = @lunco://scenarios/tests/inspector_panel.rhai@
+        }
+    }
+}

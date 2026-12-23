@@ -222,8 +222,8 @@ The editor shell, visualization framework, generic 2D canvas, in-scene/luncosim 
 | **`lunco-luncosim-edit-core`** | Headless-safe scene-editing mechanisms: spawn and terrain tools, scene picking, typed command registration, and ECS state. |
 | **`lunco-luncosim-edit-gizmo-ui`** | Focused rendered transform-gizmo capability: render-space proxies, USD preview pose transactions, camera binding, and live-body drags sent to the simulation as body-drag commands; it never mutates physics state. It owns the external `transform-gizmo-bevy` dependency independently of the editor panels. |
 | **`lunco-luncosim-edit-ui`** | Rendered scene-editing presentation: egui/workbench panels, selection and preview adapters (the selection highlight and gizmo are projected from `SelectedEntities`), document-scoped opt-in pointer-move hooks, primary-drag delivery to `scene_interaction::on_drag` with `SetViewportRect` screen rectangles, physics diagnostics, bounded background construction of transient USD curve views, and `InspectUsdCurveView` status for current curve-view results. Its USD Connections workspace shares topology, interface and binding views, Rhai presentation policy, source-owned Modelica icons, journaled authoring and bounded runtime inspection. It composes the focused transform-gizmo package. |
-| **`lunco-luncosim-edit-inspector-core`** | Renderer-independent, scene-scoped Inspector readout snapshot and change gate. It owns the bounded ECS queries for sun, camera, ambient, and joint facts; the rendered Inspector consumes this package without moving those scans into egui paint. |
-| **`lunco-luncosim-edit-inspector-ui`** | Domain-heavy Inspector and authored USD panels: standard USD joint/animation/mount/variant/parameter view models plus entity authoring surfaces and the data of the HTML Environment panel. Parameter drafts follow their explicit document and preview lifetimes, independently of panel paint. It is installed explicitly by windowed composition roots. |
+| **`lunco-luncosim-edit-inspector-core`** | Renderer-independent, scene-scoped Inspector readout snapshot and change gate. It owns the bounded ECS queries for sun, camera, ambient, and joint facts; the Inspector and Environment publishers consume it. |
+| **`lunco-luncosim-edit-inspector-ui`** | Domain-heavy Inspector and authored USD panels: standard USD joint/animation/mount/variant/parameter view models plus the rows of the HTML Inspector and the data of the HTML Environment panel. Parameter drafts follow their explicit document and preview lifetimes, independently of panel visibility. It is installed explicitly by windowed composition roots. |
 | **`lunco-usd-prim-tree-ui`** | Reusable composed-USD prim hierarchy panel and reactive view model. It is independent of the domain Inspector and its physics/environment authoring dependencies. |
 | **`lunco-render`** | Render-free appearance intent, including screen-constant marker sizing and visibility, typed scalar/float texture updates, and graphics settings; `RenderQualityPolicyPlugin` resolves Rhai-owned profiles for graphical and headless scene projection. Names `Mesh3d`, never `MeshMaterial3d`. |
 | **`lunco-render-recovery`** | Render-bound GPU health and presentation recovery: wgpu error handling, adapter shadow-capability admission, transient shadow-map resolution reduction after allocation OOM, bounded failure escalation, presentation gating, and scene-teardown rearming. It is independent of the workbench shell. |
@@ -1456,15 +1456,16 @@ not recompile the gizmo adapter.
 
 **`lunco-luncosim-edit-inspector-ui`**
 Domain-heavy Inspector and authored USD panels. It owns USD parameter, variant,
-mount, joint, and animation view models, component authoring surfaces, and the
-data of the HTML Environment panel (`assets/ui/environment.html`). It consumes shared selection and viewport contracts without
+mount, joint, and animation view models, the rows of the HTML Inspector
+(`assets/ui/inspector.html`) with the edits they make, and the data of the HTML
+Environment panel (`assets/ui/environment.html`). It consumes shared selection and viewport contracts without
 depending on the broader scene-editing interaction package.
 
 **`lunco-luncosim-edit-inspector-core`**
 Renderer-independent Inspector readout capability. It owns the bounded ECS
 queries for sun, camera, ambient, and joint facts plus the value-based change
-gate that avoids rescanning a quiescent scene. The egui Inspector and the
-Environment panel's publisher consume its `InspectorView`; the Inspector does not perform these world scans while painting.
+gate that avoids rescanning a quiescent scene. The Inspector and Environment
+publishers consume its `InspectorView`.
 
 **`lunco-usd-prim-tree-ui`**
 Reusable composed-USD prim hierarchy panel and change-driven view model. It
