@@ -134,7 +134,8 @@ positions, the wire is wrong.**
 
 **A real instrument and its simulation share one boundary.** An external
 device (an Arduino over serial, a bench rig) writes a Modelica boundary's
-inputs through `SetPorts`; its consumers read the boundary's outputs. Put the
+inputs through `SetPorts` (for a board that prints text lines, use the
+`serial_feed` tool, which needs no external program); its consumers read the boundary's outputs. Put the
 simulated instrument chain behind that same boundary and select it with one
 authored input, so consumers and the bridge stay unchanged when the source
 flips. Keep the bridge transport only: it writes what the device emitted

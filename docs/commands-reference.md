@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**390 commands** across **63** crates. All documented.
+**392 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -43,7 +43,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Vessels, mobility & control**
 
 - [`lunco-controller`](#lunco-controller) (5 commands)
-- [`lunco-hardware`](#lunco-hardware) (5 commands)
+- [`lunco-hardware`](#lunco-hardware) (7 commands)
 
 **Embodiment & possession**
 
@@ -1192,6 +1192,16 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `prefix` | `String` |   |
 
+#### `UnwatchSerialLines`
+
+ End the line watch started for `prefix`; its threads close their ports.
+
+- *defined in:* `crates/lunco-hardware/src/external.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `prefix` | `String` |   |
+
 #### `WatchJson`
 
  Fetch a JSON document now and then every `every_s` seconds. The URL must
@@ -1222,6 +1232,28 @@ actually call, with the fields the deserializer actually accepts. See the
 | `start` | `u16` |   |
 | `count` | `u16` |   |
 | `period_ms` | `u64` |  Time between reads, 20 to 60000 ms. |
+
+#### `WatchSerialLines`
+
+ Read the text lines that devices print on every serial port whose name
+ starts with `prefix`, and send them as `serial.lines` events. Nothing is
+ written to the port.
+
+ An event holds `prefix`, `time_s` and `ports`. Each port has its name
+ `port`, an `error`, the `connection` its lines come from (a new number each
+ time the port is opened), the `count` of lines received on that connection,
+ and the `lines` received since the last event. Each line has its `number` in
+ that count, the UTC `time_s` it was received, its `text`, and an `error` if
+ its text could not be read. Without new lines an event is sent twice a
+ second.
+
+- *defined in:* `crates/lunco-hardware/src/external.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `prefix` | `String` |  Start of the port names to read, as in [`WatchModbus`]. |
+| `baud` | `u32` |   |
+| `parity` | `String` |  `none`, `even` or `odd`; omitted means `none` (8N1). |
 
 ## Embodiment & possession
 

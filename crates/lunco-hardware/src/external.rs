@@ -1,11 +1,14 @@
 //! Readings from outside the simulation, handed to scripts as events.
 //!
-//! Two read-only sources, both polled on their own threads:
+//! Three read-only sources, each on its own threads:
 //! - Modbus RTU holding registers (function 0x03) or input registers (0x04) on
-//!   serial ports, read only and sent as `modbus.snapshot` events. Ports are opened through the `serialport` crate
-//!   on Linux, macOS and Windows; a port is named by its device path, its
-//!   stable `/dev/serial/by-id` link, or its `COM` name;
+//!   serial ports, polled and sent as `modbus.snapshot` events;
+//! - text lines a device prints on a serial port, sent as `serial.lines`;
 //! - JSON documents over HTTPS, sent as `fetch.json`.
+//!
+//! Serial ports are opened through the `serialport` crate on Linux, macOS and
+//! Windows; a port is named by its device path, its stable
+//! `/dev/serial/by-id` link, or its `COM` name.
 //!
 //! `OpenWebPage` shows a page in the user's browser.
 //!
@@ -16,18 +19,18 @@
 //! (the API, an application script) to the active Twin's. When a Twin opens,
 //! Recent Events lists the hosts it declares.
 //!
-//! A watch runs until `UnwatchModbus`/`UnwatchJson` ends it, the same name is
+//! A watch runs until its `Unwatch…` command ends it, the same name is
 //! configured again, or the Twin whose script started it closes. A serial port
 //! is held exclusively while a watch reads it, so a second reader — another
 //! LunCoSim included — gets an error naming the port instead of sharing it.
 //!
-//! What a register or a JSON field means is decided by the scripts that receive
+//! What a register, a line or a JSON field means is decided by the scripts that receive
 //! them; nothing here knows a device or a service.
 
 use lunco_twin::NetworkHostList;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -60,6 +63,32 @@ pub struct WatchModbus {
     pub count: u16,
     /// Time between reads, 20 to 60000 ms.
     pub period_ms: u64,
+}
+
+/// Read the text lines that devices print on every serial port whose name
+/// starts with `prefix`, and send them as `serial.lines` events. Nothing is
+/// written to the port.
+///
+/// An event holds `prefix`, `time_s` and `ports`. Each port has its name
+/// `port`, an `error`, the `connection` its lines come from (a new number each
+/// time the port is opened), the `count` of lines received on that connection,
+/// and the `lines` received since the last event. Each line has its `number` in
+/// that count, the UTC `time_s` it was received, its `text`, and an `error` if
+/// its text could not be read. Without new lines an event is sent twice a
+/// second.
+#[Command(default, simulation)]
+pub struct WatchSerialLines {
+    /// Start of the port names to read, as in [`WatchModbus`].
+    pub prefix: String,
+    pub baud: u32,
+    /// `none`, `even` or `odd`; omitted means `none` (8N1).
+    pub parity: String,
+}
+
+/// End the line watch started for `prefix`; its threads close their ports.
+#[Command(default, simulation)]
+pub struct UnwatchSerialLines {
+    pub prefix: String,
 }
 
 /// Fetch a JSON document now and then every `every_s` seconds. The URL must
@@ -103,6 +132,9 @@ struct Sources {
     sender: Sender<(&'static str, TelemetryValue)>,
     receiver: Mutex<Receiver<(&'static str, TelemetryValue)>>,
     watches: HashMap<String, Watch>,
+    /// Numbers the connections of line watches, so that a watch started again
+    /// does not repeat one.
+    line_openings: Arc<AtomicU64>,
 }
 
 /// One running watch: its configuration, stop flag and owning Twin.
@@ -120,6 +152,7 @@ impl Default for Sources {
             sender,
             receiver: Mutex::new(receiver),
             watches: HashMap::new(),
+            line_openings: Arc::default(),
         }
     }
 }
@@ -357,7 +390,7 @@ fn unix_s() -> f64 {
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
 }
 
-fn map<const N: usize>(entries: [(&str, TelemetryValue); N]) -> TelemetryValue {
+fn map<'a>(entries: impl IntoIterator<Item = (&'a str, TelemetryValue)>) -> TelemetryValue {
     TelemetryValue::Map(
         entries
             .into_iter()
@@ -366,10 +399,91 @@ fn map<const N: usize>(entries: [(&str, TelemetryValue); N]) -> TelemetryValue {
     )
 }
 
+// --- Serial ports -----------------------------------------------------------
+
+/// What a watch reads from each serial port it finds.
+trait PortReader: Clone + Send + 'static {
+    /// Name of the event that carries what the ports hold.
+    const EVENT: &'static str;
+    type State: Default + Send;
+
+    /// Read `path` until it fails for good or `stop` is set. The scanner opens
+    /// it again later.
+    fn read(&self, path: &str, slot: &PortSlot<Self::State>, stop: &AtomicBool);
+
+    /// The fields of one port in the event. What is taken out of `state` is
+    /// sent once.
+    fn fields(state: &mut Self::State) -> Vec<(&'static str, TelemetryValue)>;
+}
+
+/// The state of each present port, and whether it changed since the last event.
+type PortStates<S> = Arc<Mutex<BTreeMap<String, (S, bool)>>>;
+
+/// Where a reader keeps what its port last said.
+struct PortSlot<S> {
+    path: String,
+    states: PortStates<S>,
+}
+
+impl<S: Default> PortSlot<S> {
+    fn update(&self, change: impl FnOnce(&mut S)) {
+        if let Ok(mut states) = self.states.lock() {
+            let (state, fresh) = states.entry(self.path.clone()).or_default();
+            change(state);
+            *fresh = true;
+        }
+    }
+}
+
+/// The checked line settings of a serial watch.
+fn line_settings(
+    prefix: &str,
+    baud: u32,
+    parity: &str,
+) -> Result<(u32, serialport::Parity), String> {
+    if !port_prefix_allowed(prefix) {
+        return Err(format!(
+            "prefix must name serial ports: {PREFIX_FORM}, not `{prefix}`"
+        ));
+    }
+    if !matches!(
+        baud,
+        2400 | 4800 | 9600 | 19200 | 38400 | 57600 | 115200 | 230400
+    ) {
+        return Err(format!("unsupported baud rate {baud}"));
+    }
+    let parity = match parity {
+        "" | "none" => serialport::Parity::None,
+        "even" => serialport::Parity::Even,
+        "odd" => serialport::Parity::Odd,
+        other => return Err(format!("parity must be none, even or odd, not `{other}`")),
+    };
+    Ok((baud, parity))
+}
+
+/// Start a scanner for `prefix` unless the same watch already runs.
+fn watch_ports<R: PortReader>(
+    sources: &mut Sources,
+    name: String,
+    config: String,
+    twin: Option<u64>,
+    prefix: String,
+    reader: R,
+) -> Result<(), String> {
+    if let Some(stop) = sources.start(name, config, twin) {
+        let sender = sources.sender.clone();
+        std::thread::Builder::new()
+            .name("serial-scan".to_owned())
+            .spawn(move || scan(prefix, reader, sender, stop))
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 // --- Modbus RTU ------------------------------------------------------------
 
-#[derive(Clone)]
-struct PortState {
+#[derive(Default)]
+struct RegisterState {
     registers: Vec<u16>,
     error: String,
     time_s: f64,
@@ -394,16 +508,7 @@ fn on_watch_modbus(
     active: Option<Res<ActiveCommandId>>,
 ) -> Result<Ack, String> {
     let command = trigger.event();
-    if !port_prefix_allowed(&command.prefix) {
-        return Err(format!(
-            "prefix must name serial ports: {}, not `{}`",
-            PREFIX_FORM, command.prefix
-        ));
-    }
-    let baud = command.baud;
-    if !matches!(baud, 2400 | 4800 | 9600 | 19200 | 38400 | 115200) {
-        return Err(format!("unsupported baud rate {baud}"));
-    }
+    let (baud, parity) = line_settings(&command.prefix, command.baud, &command.parity)?;
     if command.address == 0 || command.address > 247 {
         return Err("address must be 1 to 247".to_owned());
     }
@@ -416,12 +521,6 @@ fn on_watch_modbus(
             command.period_ms
         ));
     }
-    let parity = match command.parity.as_str() {
-        "" | "none" => serialport::Parity::None,
-        "even" => serialport::Parity::Even,
-        "odd" => serialport::Parity::Odd,
-        other => return Err(format!("parity must be none, even or odd, not `{other}`")),
-    };
     let function = match command.registers.as_str() {
         "" | "holding" => 0x03,
         "input" => 0x04,
@@ -449,17 +548,14 @@ fn on_watch_modbus(
         command.count,
         command.period_ms
     );
-    if let Some(stop) = sources.start(
+    watch_ports(
+        &mut sources,
         format!("modbus:{prefix}"),
         config,
         active.as_deref().and_then(calling_twin),
-    ) {
-        let sender = sources.sender.clone();
-        std::thread::Builder::new()
-            .name("modbus-scan".to_owned())
-            .spawn(move || scan(prefix, request, sender, stop))
-            .map_err(|error| error.to_string())?;
-    }
+        prefix,
+        request,
+    )?;
     Ok(Ack::new(OpId::new()))
 }
 
@@ -476,23 +572,19 @@ fn port_prefix_allowed(prefix: &str) -> bool {
     }
 }
 
-/// The serial ports present now whose names start with `prefix`.
+/// The serial ports present now whose names start with `prefix`: the entries of
+/// the directory it names, such as `/dev` or `/dev/serial/by-id`.
 #[cfg(unix)]
 fn present_ports(prefix: &str) -> Vec<String> {
-    // Device nodes, plus the stable links udev keeps for each adapter.
-    let mut ports = Vec::new();
-    for dir in ["/dev", "/dev/serial/by-id", "/dev/serial/by-path"] {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        ports.extend(
-            entries
-                .filter_map(|entry| Some(entry.ok()?.path().to_str()?.to_owned()))
-                .filter(|path| path.starts_with(prefix)),
-        );
-    }
+    let dir = prefix.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut ports = entries
+        .filter_map(|entry| Some(entry.ok()?.path().to_str()?.to_owned()))
+        .filter(|path| path.starts_with(prefix))
+        .collect::<Vec<_>>();
     ports.sort();
-    ports.dedup();
     ports
 }
 
@@ -513,16 +605,16 @@ fn present_ports(prefix: &str) -> Vec<String> {
 }
 
 /// Keep one reader per present port and publish what they last saw.
-fn scan(
+fn scan<R: PortReader>(
     prefix: String,
-    request: Request,
+    reader: R,
     sender: Sender<(&'static str, TelemetryValue)>,
     stop: Arc<AtomicBool>,
 ) {
-    let states: Arc<Mutex<BTreeMap<String, PortState>>> = Arc::default();
+    let states: PortStates<R::State> = Arc::default();
     let mut readers: HashMap<String, std::thread::JoinHandle<()>> = HashMap::new();
     let mut retry_at: HashMap<String, Instant> = HashMap::new();
-    let mut sent: Vec<(String, f64)> = Vec::new();
+    let mut sent_ports: Vec<String> = Vec::new();
     let mut sent_at: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) {
         let present = present_ports(&prefix);
@@ -532,58 +624,52 @@ fn scan(
                 .is_some_and(|reader| !reader.is_finished());
             let waiting = retry_at.get(port).is_some_and(|at| Instant::now() < *at);
             if !running && !waiting {
-                let (port_name, states, stop) = (port.clone(), states.clone(), stop.clone());
+                let (reader, stop) = (reader.clone(), stop.clone());
+                let slot = PortSlot {
+                    path: port.clone(),
+                    states: states.clone(),
+                };
                 readers.insert(
                     port.clone(),
-                    std::thread::spawn(move || read_port(port_name, request, states, stop)),
+                    std::thread::spawn(move || reader.read(&slot.path, &slot, &stop)),
                 );
                 retry_at.insert(port.clone(), Instant::now() + Duration::from_secs(3));
             }
         }
-        let (ports, stamps) = {
+        // Pass a reading on as soon as it arrives. Without one, a heartbeat
+        // still reports which ports are present.
+        let ports = {
             let Ok(mut states) = states.lock() else {
                 break;
             };
             states.retain(|port, _| present.contains(port));
-            let stamps: Vec<(String, f64)> = states
-                .iter()
-                .map(|(port, state)| (port.clone(), state.time_s))
-                .collect();
-            let ports = states
-                .iter()
-                .map(|(port, state)| {
-                    map([
-                        ("port", TelemetryValue::String(port.clone())),
-                        ("error", TelemetryValue::String(state.error.clone())),
-                        ("time_s", TelemetryValue::F64(state.time_s)),
-                        (
-                            "registers",
-                            TelemetryValue::Array(
-                                state
-                                    .registers
-                                    .iter()
-                                    .map(|value| TelemetryValue::I64(i64::from(*value)))
-                                    .collect(),
-                            ),
-                        ),
-                    ])
-                })
-                .collect();
-            (ports, stamps)
+            let quiet = states.values().all(|(_, fresh)| !fresh)
+                && states.keys().eq(sent_ports.iter())
+                && sent_at.is_some_and(|at| at.elapsed() < HEARTBEAT);
+            if quiet {
+                None
+            } else {
+                sent_ports = states.keys().cloned().collect();
+                let ports = states.iter_mut().map(|(port, (state, fresh))| {
+                    *fresh = false;
+                    let mut fields = vec![("port", TelemetryValue::String(port.clone()))];
+                    fields.extend(R::fields(state));
+                    map(fields)
+                });
+                Some(ports.collect())
+            }
         };
-        // Pass a reading on as soon as it arrives. Without one, a heartbeat
-        // still reports which ports are present.
-        if stamps == sent && sent_at.is_some_and(|at| at.elapsed() < HEARTBEAT) {
+        let Some(ports) = ports else {
             std::thread::sleep(CHECK);
             continue;
-        }
-        sent = stamps;
+        };
         sent_at = Some(Instant::now());
         let snapshot = map([
+            ("prefix", TelemetryValue::String(prefix.clone())),
             ("time_s", TelemetryValue::F64(unix_s())),
             ("ports", TelemetryValue::Array(ports)),
         ]);
-        if sender.send(("modbus.snapshot", snapshot)).is_err() {
+        if sender.send((R::EVENT, snapshot)).is_err() {
             break;
         }
         std::thread::sleep(CHECK);
@@ -739,46 +825,251 @@ fn exchange(port: &mut Port, request: Request) -> Result<Vec<u16>, String> {
     decode_reply(request, &reply)
 }
 
-/// Poll one port until it fails repeatedly; the scanner then opens it again.
-fn read_port(
-    path: String,
-    request: Request,
-    states: Arc<Mutex<BTreeMap<String, PortState>>>,
-    stop: Arc<AtomicBool>,
-) {
-    let publish = |registers: Vec<u16>, error: String| {
-        if let Ok(mut states) = states.lock() {
-            states.insert(
-                path.clone(),
-                PortState {
+impl PortReader for Request {
+    const EVENT: &'static str = "modbus.snapshot";
+    type State = RegisterState;
+
+    /// Poll one port until it fails repeatedly.
+    fn read(&self, path: &str, slot: &PortSlot<RegisterState>, stop: &AtomicBool) {
+        let publish = |registers: Vec<u16>, error: String| {
+            slot.update(|state| {
+                *state = RegisterState {
                     registers,
                     error,
                     time_s: unix_s(),
-                },
-            );
-        }
-    };
-    let mut port = match open_port(&path, request.baud, request.parity) {
-        Ok(port) => port,
-        Err(error) => return publish(Vec::new(), error),
-    };
-    let mut failures = 0;
-    while failures < 5 && !stop.load(Ordering::Relaxed) {
-        let started = Instant::now();
-        match exchange(&mut port, request) {
-            Ok(registers) => {
-                failures = 0;
-                publish(registers, String::new());
-            }
-            Err(error) => {
-                failures += 1;
-                if failures == 5 {
-                    publish(Vec::new(), error);
+                };
+            });
+        };
+        let mut port = match open_port(path, self.baud, self.parity) {
+            Ok(port) => port,
+            Err(error) => return publish(Vec::new(), error),
+        };
+        let mut failures = 0;
+        while failures < 5 && !stop.load(Ordering::Relaxed) {
+            let started = Instant::now();
+            match exchange(&mut port, *self) {
+                Ok(registers) => {
+                    failures = 0;
+                    publish(registers, String::new());
+                }
+                Err(error) => {
+                    failures += 1;
+                    if failures == 5 {
+                        publish(Vec::new(), error);
+                    }
                 }
             }
+            pause(self.period.saturating_sub(started.elapsed()), stop);
         }
-        pause(request.period.saturating_sub(started.elapsed()), &stop);
     }
+
+    fn fields(state: &mut RegisterState) -> Vec<(&'static str, TelemetryValue)> {
+        let registers = state
+            .registers
+            .iter()
+            .map(|value| TelemetryValue::I64(i64::from(*value)))
+            .collect();
+        vec![
+            ("error", TelemetryValue::String(state.error.clone())),
+            ("time_s", TelemetryValue::F64(state.time_s)),
+            ("registers", TelemetryValue::Array(registers)),
+        ]
+    }
+}
+
+// --- Text lines ------------------------------------------------------------
+
+/// Longest line passed on, in bytes. A longer one is reported without its text.
+const LINE_LIMIT: usize = 1024;
+/// Most lines one event carries for a port. Older ones are dropped, which shows
+/// as a gap in the line count.
+const LINES_HELD: usize = 256;
+
+#[derive(Clone)]
+struct LineReader {
+    baud: u32,
+    parity: serialport::Parity,
+    /// Openings of any port for lines so far, in every watch.
+    openings: Arc<AtomicU64>,
+}
+
+#[derive(Default)]
+struct LineState {
+    error: String,
+    /// Which opening of a port the lines come from; it differs after a replug.
+    connection: u64,
+    /// Lines received on this connection.
+    count: u64,
+    lines: VecDeque<ReceivedLine>,
+}
+
+#[derive(Debug, PartialEq)]
+struct ReceivedLine {
+    number: u64,
+    time_s: f64,
+    /// The line without its line ending, or why its text is not available.
+    text: Result<String, String>,
+}
+
+/// Splits received bytes into lines.
+#[derive(Default)]
+struct LineSplitter {
+    /// Reading can start in the middle of a line, whose rest looks like a whole
+    /// one, so nothing counts before the first line ending.
+    started: bool,
+    line: Vec<u8>,
+    too_long: bool,
+}
+
+impl LineSplitter {
+    /// The lines that `bytes` complete.
+    fn split(&mut self, bytes: &[u8]) -> Vec<Result<String, String>> {
+        let mut lines = Vec::new();
+        for byte in bytes {
+            if *byte != b'\n' {
+                if self.line.len() < LINE_LIMIT {
+                    self.line.push(*byte);
+                } else {
+                    self.too_long = true;
+                }
+                continue;
+            }
+            let line = std::mem::take(&mut self.line);
+            let too_long = std::mem::take(&mut self.too_long);
+            if !std::mem::replace(&mut self.started, true) {
+                continue;
+            }
+            lines.push(if too_long {
+                Err(format!("the line is longer than {LINE_LIMIT} bytes"))
+            } else {
+                String::from_utf8(line)
+                    .map(|text| text.trim_end_matches('\r').to_owned())
+                    .map_err(|_| "the line is not UTF-8 text; check the baud rate".to_owned())
+            });
+        }
+        lines
+    }
+}
+
+impl PortReader for LineReader {
+    const EVENT: &'static str = "serial.lines";
+    type State = LineState;
+
+    fn read(&self, path: &str, slot: &PortSlot<LineState>, stop: &AtomicBool) {
+        let fail = |error: String| slot.update(|state| state.error = error);
+        let mut port = match open_port(path, self.baud, self.parity) {
+            Ok(port) => port,
+            Err(error) => return fail(error),
+        };
+        // A board with native USB prints only while the host signals that it
+        // listens. A port without modem lines has nothing to signal.
+        if let Err(error) = port.write_data_terminal_ready(true) {
+            debug!("[hardware] {path} takes no DTR signal: {error}");
+        }
+        if let Err(error) = port.set_timeout(CHECK) {
+            return fail(format!("{path}: {error}"));
+        }
+        let connection = self.openings.fetch_add(1, Ordering::Relaxed) + 1;
+        slot.update(|state| {
+            *state = LineState {
+                connection,
+                ..default()
+            };
+        });
+        let mut splitter = LineSplitter::default();
+        let mut buffer = [0u8; 1024];
+        while !stop.load(Ordering::Relaxed) {
+            let read = match port.read(&mut buffer) {
+                Ok(0) => return fail(format!("{path}: port closed")),
+                Ok(read) => read,
+                Err(error) if error.kind() == std::io::ErrorKind::TimedOut => continue,
+                Err(error) => return fail(format!("{path}: {error}")),
+            };
+            let time_s = unix_s();
+            let lines = splitter.split(&buffer[..read]);
+            if lines.is_empty() {
+                continue;
+            }
+            slot.update(|state| {
+                for text in lines {
+                    state.count += 1;
+                    if state.lines.len() == LINES_HELD {
+                        state.lines.pop_front();
+                    }
+                    state.lines.push_back(ReceivedLine {
+                        number: state.count,
+                        time_s,
+                        text,
+                    });
+                }
+            });
+        }
+    }
+
+    fn fields(state: &mut LineState) -> Vec<(&'static str, TelemetryValue)> {
+        let count = |value: u64| TelemetryValue::I64(i64::try_from(value).unwrap_or(i64::MAX));
+        let lines = state
+            .lines
+            .drain(..)
+            .map(|line| {
+                let (text, error) = match line.text {
+                    Ok(text) => (text, String::new()),
+                    Err(error) => (String::new(), error),
+                };
+                map([
+                    ("number", count(line.number)),
+                    ("time_s", TelemetryValue::F64(line.time_s)),
+                    ("text", TelemetryValue::String(text)),
+                    ("error", TelemetryValue::String(error)),
+                ])
+            })
+            .collect();
+        vec![
+            ("error", TelemetryValue::String(state.error.clone())),
+            ("connection", count(state.connection)),
+            ("count", count(state.count)),
+            ("lines", TelemetryValue::Array(lines)),
+        ]
+    }
+}
+
+#[on_command(WatchSerialLines)]
+fn on_watch_serial_lines(
+    trigger: On<WatchSerialLines>,
+    mut sources: ResMut<Sources>,
+    active: Option<Res<ActiveCommandId>>,
+) -> Result<Ack, String> {
+    let command = trigger.event();
+    let prefix = command.prefix.clone();
+    let (baud, parity) = line_settings(&prefix, command.baud, &command.parity)?;
+    let openings = sources.line_openings.clone();
+    watch_ports(
+        &mut sources,
+        format!("lines:{prefix}"),
+        format!("{baud} {parity:?}"),
+        active.as_deref().and_then(calling_twin),
+        prefix,
+        LineReader {
+            baud,
+            parity,
+            openings,
+        },
+    )?;
+    Ok(Ack::new(OpId::new()))
+}
+
+#[on_command(UnwatchSerialLines)]
+fn on_unwatch_serial_lines(
+    trigger: On<UnwatchSerialLines>,
+    mut sources: ResMut<Sources>,
+) -> Result<Ack, Reject> {
+    let prefix = &trigger.event().prefix;
+    if !sources.stop(&format!("lines:{prefix}")) {
+        return Err(Reject::InvalidOp(format!(
+            "no serial line watch runs for {prefix}"
+        )));
+    }
+    Ok(Ack::new(OpId::new()))
 }
 
 // --- JSON over HTTPS -------------------------------------------------------
@@ -909,8 +1200,10 @@ fn on_open_web_page(
 
 register_commands!(
     on_watch_modbus,
+    on_watch_serial_lines,
     on_watch_json,
     on_unwatch_modbus,
+    on_unwatch_serial_lines,
     on_unwatch_json,
     on_open_web_page
 );
@@ -1064,6 +1357,140 @@ mod tests {
         assert!(
             error.contains("no permission to open") && error.contains("sudo usermod -aG"),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn lines_count_from_the_first_whole_one() {
+        let mut splitter = LineSplitter::default();
+        // Reading started inside a line: `70` could be the end of `570`.
+        assert_eq!(splitter.split(b"70\r\n57"), []);
+        assert_eq!(
+            splitter.split(b"1\r\n\n572\n5"),
+            [
+                Ok("571".to_owned()),
+                Ok(String::new()),
+                Ok("572".to_owned())
+            ]
+        );
+        assert_eq!(splitter.split(b""), [], "a pause completes no line");
+        assert_eq!(splitter.split(b"73\n"), [Ok("573".to_owned())]);
+        let refused = splitter.split(b"\xff\xfe\n");
+        assert!(refused[0].as_ref().unwrap_err().contains("baud rate"));
+        let mut long = vec![b'7'; LINE_LIMIT + 1];
+        long.push(b'\n');
+        let refused = splitter.split(&long);
+        assert!(refused[0].as_ref().unwrap_err().contains("longer than"));
+        assert_eq!(splitter.split(b"574\n"), [Ok("574".to_owned())]);
+    }
+
+    /// What one port row of a `serial.lines` event holds.
+    #[cfg(unix)]
+    #[derive(Debug, Default)]
+    struct PortRow {
+        error: String,
+        connection: i64,
+        count: i64,
+        lines: Vec<(i64, String)>,
+    }
+
+    /// Wait for the next event with a port row that `wanted` accepts.
+    #[cfg(unix)]
+    fn port_row(
+        receiver: &Receiver<(&'static str, TelemetryValue)>,
+        wanted: impl Fn(&PortRow) -> bool,
+    ) -> PortRow {
+        let field = |value: &TelemetryValue, name: &str| match value {
+            TelemetryValue::Map(entries) => entries
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.clone())
+                .unwrap_or_else(|| panic!("no field {name}")),
+            other => panic!("not a map: {other:?}"),
+        };
+        let array = |value| match value {
+            TelemetryValue::Array(values) => values,
+            other => panic!("not an array: {other:?}"),
+        };
+        let text = |value| match value {
+            TelemetryValue::String(value) => value,
+            other => panic!("not text: {other:?}"),
+        };
+        let integer = |value| match value {
+            TelemetryValue::I64(value) => value,
+            other => panic!("not an integer: {other:?}"),
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while let Ok((name, event)) =
+            receiver.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            assert_eq!(name, "serial.lines");
+            for port in array(field(&event, "ports")) {
+                let row = PortRow {
+                    error: text(field(&port, "error")),
+                    connection: integer(field(&port, "connection")),
+                    count: integer(field(&port, "count")),
+                    lines: array(field(&port, "lines"))
+                        .iter()
+                        .map(|line| (integer(field(line, "number")), text(field(line, "text"))))
+                        .collect(),
+                };
+                if wanted(&row) {
+                    return row;
+                }
+            }
+        }
+        panic!("no such port row arrived");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_line_watch_sends_each_line_once_and_ends_with_its_port_closed() {
+        // A pseudo-terminal pair stands in for a board.
+        let (mut board, slave) = serialport::TTYPort::pair().expect("a pseudo-terminal opens");
+        let path = serialport::SerialPort::name(&slave).expect("the pseudo-terminal has a name");
+        drop(slave);
+        let other = open_port(&path, 115200, serialport::Parity::None).expect("it opens");
+        let (sender, receiver) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let watch = {
+            let (path, stop) = (path.clone(), stop.clone());
+            let reader = LineReader {
+                baud: 115200,
+                parity: serialport::Parity::None,
+                openings: Arc::default(),
+            };
+            std::thread::spawn(move || scan(path, reader, sender, stop))
+        };
+        let refused = port_row(&receiver, |row| !row.error.is_empty());
+        assert!(refused.error.contains("in use"), "{refused:?}");
+        assert_eq!(refused.connection, 0);
+        // The watch opens the port once the other program lets go of it.
+        drop(other);
+        let opened = port_row(&receiver, |row| row.connection == 1);
+        assert_eq!((opened.error.as_str(), opened.count), ("", 0));
+
+        let mut received = Vec::new();
+        board.write_all(b"70\r\n570\r\n571\r\n").unwrap();
+        while received.len() < 2 {
+            received.extend(port_row(&receiver, |row| !row.lines.is_empty()).lines);
+        }
+        board.write_all(b"572\r\n").unwrap();
+        let last = port_row(&receiver, |row| !row.lines.is_empty());
+        assert_eq!(last.count, 3);
+        received.extend(last.lines);
+        assert_eq!(
+            received,
+            [(1, "570".into()), (2, "571".into()), (3, "572".into())]
+        );
+        let heartbeat = port_row(&receiver, |_| true);
+        assert_eq!((heartbeat.count, heartbeat.lines.len()), (3, 0));
+
+        stop.store(true, Ordering::Relaxed);
+        watch.join().unwrap();
+        drop(
+            open_port(&path, 115200, serialport::Parity::None)
+                .expect("the ended watch released the port"),
         );
     }
 
