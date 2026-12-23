@@ -13,7 +13,7 @@ pub const MAX_SESSION_INPUT_RECORDS: usize = 65_536;
 pub const MAX_SESSION_INPUT_ARCHIVE_BYTES: usize = 16 * 1024 * 1024;
 
 const ARCHIVE_MAGIC: &[u8; 8] = b"LCSINP\0\0";
-const ARCHIVE_VERSION: u16 = 7;
+const ARCHIVE_VERSION: u16 = 8;
 const HEADER_BYTES: usize = 8 + 2 + 4 + 4;
 const MAX_ARCHIVE_PAYLOAD_BYTES: usize = MAX_SESSION_INPUT_ARCHIVE_BYTES - HEADER_BYTES;
 
@@ -86,6 +86,10 @@ enum ArchivePayload {
     PortInputTransaction {
         batches: Vec<crate::PortInputTargetWrites>,
         correlation_id: u64,
+    },
+    SourceArtifact {
+        artifact: String,
+        sha256: String,
     },
 }
 
@@ -205,6 +209,12 @@ impl From<&SessionInputRecord> for ArchiveRecord {
             crate::SessionInputPayload::ControlInputsReleased => {
                 ArchivePayload::ControlInputsReleased
             }
+            crate::SessionInputPayload::SourceArtifact { artifact, sha256 } => {
+                ArchivePayload::SourceArtifact {
+                    artifact: artifact.clone(),
+                    sha256: sha256.clone(),
+                }
+            }
         };
 
         Self {
@@ -319,6 +329,9 @@ impl From<ArchiveRecord> for SessionInputRecord {
             }
             ArchivePayload::ControlInputsReleased => {
                 crate::SessionInputPayload::ControlInputsReleased
+            }
+            ArchivePayload::SourceArtifact { artifact, sha256 } => {
+                crate::SessionInputPayload::SourceArtifact { artifact, sha256 }
             }
         };
 
@@ -549,6 +562,9 @@ fn estimated_encoded_record_bytes(record: &SessionInputRecord) -> usize {
         }
         crate::SessionInputPayload::PortInputRelease { name, .. } => {
             add_text(FIXED_RECORD_BOUND, name)
+        }
+        crate::SessionInputPayload::SourceArtifact { artifact, sha256 } => {
+            add_text(add_text(FIXED_RECORD_BOUND, artifact), sha256)
         }
         crate::SessionInputPayload::ControlInputRelease { .. }
         | crate::SessionInputPayload::ControlInputsReleased => FIXED_RECORD_BOUND,
@@ -876,7 +892,7 @@ mod tests {
             .unwrap()
             .to_bytes()
             .unwrap();
-        for version in [0_u16, 1, 2, 3, 4, 5, 6, 8, u16::MAX] {
+        for version in [0_u16, ARCHIVE_VERSION - 1, ARCHIVE_VERSION + 1, u16::MAX] {
             let mut invalid = bytes.clone();
             invalid[8..10].copy_from_slice(&version.to_le_bytes());
             let error = SessionInputCaptureArchive::from_bytes(&invalid).unwrap_err();

@@ -93,6 +93,18 @@ pub struct TimeSeries {
     pub channels: Vec<SeriesChannel>,
 }
 
+/// A channel read at one instant.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ChannelReading {
+    /// Value at the instant. When `valid` is false it is the last sample before
+    /// it, so a consumer that ignores validity still sees a measured value.
+    pub value: f64,
+    /// Time of the last sample at or before the instant, UTC POSIX seconds.
+    pub sample_unix_s: f64,
+    /// Whether the series states a value for the instant.
+    pub valid: bool,
+}
+
 /// The authored half of a channel, before its coverage is known.
 #[derive(Debug, Clone)]
 pub struct ChannelSamples {
@@ -123,6 +135,15 @@ pub struct SeriesTerms {
 
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
+
+/// SHA-256 of an artifact's bytes, in lowercase hexadecimal.
+pub fn artifact_sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// RFC 3339 text of a UTC POSIX time, with a fraction only when it has one.
@@ -238,6 +259,40 @@ impl TimeSeries {
         Ok(series)
     }
 
+    /// The channel called `name`.
+    pub fn channel(&self, name: &str) -> Option<&SeriesChannel> {
+        self.channels.iter().find(|channel| channel.name == name)
+    }
+
+    /// Read `channel` at a UTC POSIX time by its interpolation and the series'
+    /// gap policy. `None` before the first sample, where there is no value.
+    /// After the last sample the value stands for `max_gap_s`.
+    pub fn read(&self, channel: &SeriesChannel, unix_s: f64) -> Option<ChannelReading> {
+        let after = self.time_unix_s.partition_point(|time| *time <= unix_s);
+        let sample =
+            |index: usize| channel.values[index].map(|value| (self.time_unix_s[index], value));
+        let (start, value) = (0..after).rev().find_map(sample)?;
+        let next = (after..self.time_unix_s.len()).find_map(sample);
+        let held = |valid| ChannelReading {
+            value,
+            sample_unix_s: start,
+            valid,
+        };
+        let Some((end, next_value)) = next else {
+            return Some(held(unix_s - start <= self.max_gap_s));
+        };
+        if end - start > self.max_gap_s {
+            return Some(held(unix_s == start || self.gap_policy == GapPolicy::Hold));
+        }
+        Some(match channel.interpolation {
+            Interpolation::Hold => held(true),
+            Interpolation::Linear => ChannelReading {
+                value: value + (next_value - value) * ((unix_s - start) / (end - start)),
+                ..held(true)
+            },
+        })
+    }
+
     /// Encode the artifact.
     pub fn to_json(&self) -> io::Result<Vec<u8>> {
         serde_json::to_vec(self).map_err(|error| invalid(error.to_string()))
@@ -309,4 +364,58 @@ fn measure(
         gaps,
         values,
     })
+}
+
+#[cfg(test)]
+mod reading_tests {
+    use super::*;
+
+    fn series(gap_policy: GapPolicy, interpolation: Interpolation) -> TimeSeries {
+        TimeSeries::new(
+            SeriesTerms {
+                source: "Test".into(),
+                license: "CC0".into(),
+                source_sha256: "0".repeat(64),
+                max_gap_s: 20.0,
+                gap_policy,
+            },
+            vec![100.0, 110.0, 120.0, 200.0],
+            vec![ChannelSamples {
+                name: "level".into(),
+                unit: "m".into(),
+                interpolation,
+                values: vec![Some(1.0), None, Some(3.0), Some(5.0)],
+            }],
+        )
+        .unwrap()
+    }
+
+    fn read(series: &TimeSeries, time: f64) -> Option<(f64, f64, bool)> {
+        series
+            .read(series.channel("level").unwrap(), time)
+            .map(|reading| (reading.value, reading.sample_unix_s, reading.valid))
+    }
+
+    #[test]
+    fn a_reading_follows_interpolation_and_coverage() {
+        let linear = series(GapPolicy::Invalid, Interpolation::Linear);
+        assert_eq!(read(&linear, 99.0), None);
+        assert_eq!(read(&linear, 100.0), Some((1.0, 100.0, true)));
+        // The time without a value lies on the line between its neighbours.
+        assert_eq!(read(&linear, 110.0), Some((2.0, 100.0, true)));
+        assert_eq!(read(&linear, 200.0), Some((5.0, 200.0, true)));
+        assert_eq!(read(&linear, 220.0), Some((5.0, 200.0, true)));
+        assert_eq!(read(&linear, 220.5), Some((5.0, 200.0, false)));
+        let hold = series(GapPolicy::Invalid, Interpolation::Hold);
+        assert_eq!(read(&hold, 119.0), Some((1.0, 100.0, true)));
+    }
+
+    #[test]
+    fn a_gap_is_invalid_or_held_as_the_series_states() {
+        let invalid = series(GapPolicy::Invalid, Interpolation::Linear);
+        assert_eq!(read(&invalid, 120.0), Some((3.0, 120.0, true)));
+        assert_eq!(read(&invalid, 125.0), Some((3.0, 120.0, false)));
+        let held = series(GapPolicy::Hold, Interpolation::Linear);
+        assert_eq!(read(&held, 199.0), Some((3.0, 120.0, true)));
+    }
 }

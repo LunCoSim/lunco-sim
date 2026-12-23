@@ -55,7 +55,9 @@ pub use interaction::{
 };
 
 pub mod scales;
-pub use scales::{tdb_jd_to_utc_string, utc_now_tdb_jd, utc_string_to_tdb_jd};
+pub use scales::{
+    tdb_jd_to_utc_string, tdb_jd_to_utc_unix_s, utc_now_tdb_jd, utc_string_to_tdb_jd,
+};
 
 /// Seconds in one day — the JD/epoch unit conversion.
 pub const SECS_PER_DAY: f64 = 86_400.0;

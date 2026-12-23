@@ -1267,6 +1267,65 @@ exercise the canonical chain (Modelica oscillator → Python amplifier → Avian
 sphere) through the production runner. The scene requires the optional Python
 backend, so its acceptance command uses a binary built with `--features python`.
 
+### Reference data as a participant
+
+A prim with `LunCoDatasetAPI` publishes measured or stated values as ordinary
+outputs, so a model, script, display or recording reads weather or soil data the
+same way it reads another model. Each authored `double outputs:<name>` is one
+value.
+
+```usda
+def Scope "Weather" (prepend apiSchemas = ["LunCoDatasetAPI"])
+{
+    asset lunco:dataset:artifact = @data/weather.json@
+    double outputs:temperature = 285.0
+}
+def Scope "Thermal" (prepend apiSchemas = ["LunCoProgramAPI"])
+{
+    double inputs:ambient.connect = </World/Weather.outputs:temperature>
+}
+```
+
+| Source | Authored as | Value of `outputs:<name>` |
+|---|---|---|
+| Time series | `lunco:dataset:artifact`, a prepared [`timeseries`](asset-processing.md#time-series) file | The channel `<name>` at the simulation's UTC, by its interpolation and gap policy. Every output must be a channel. |
+| Constant | no artifact | The authored value. |
+| Live | `lunco:dataset:mode = "live"` and `lunco:dataset:maxAge` | `inputs:<name>`, written with `SetPorts` or connected, once `inputs:sample_time` is set. |
+
+`outputs:valid` is 1 while every value holds for the current instant and 0 in a
+gap, before the first sample, after the end of the data, or when the oldest
+sample is older than `lunco:dataset:maxAge`. The values then stay at their last
+sample; they never become zero. `outputs:age_s` and `outputs:sample_time` (UTC,
+POSIX seconds) describe the oldest sample in use. One `valid` covers the whole
+prim, so put quantities with different coverage on separate prims.
+
+Before its first sample a time-series or live output publishes its authored
+value with `valid = 0`. Without an authored value it has no sample, and a
+Modelica model connected to it waits for one before it starts.
+
+Values are published on the fixed tick before the causal exchange. The file is
+read in the background; the participant is `Compiling` until then. An artifact
+declared in `Assets.toml` is a requirement of the scene. A missing channel, a
+corrupt file or a live prim without a maximum age makes the participant fail
+with a reason instead of publishing. A live source never holds the simulation.
+
+The unit of an output is the channel's; `lunco:dataset:units` states it for
+constants and live values (`["depth=m"]`). Coherent SI symbols (`m`, `m/s`, `K`,
+`W`, …) are checked against the unit of the connected input; any other symbol
+is shown but not checked or converted. Scale a wire with `lunco:factor:<input>`
+and `lunco:offset:<input>`. Connections can be added, moved and removed while the
+simulation runs, with `SetConnection` like any other.
+
+A session capture records `source_artifact`, the file's address and SHA-256, for
+every participant that replays one, and the admitted external writes to live
+participants, so it states every outside value the run read. Writes a scenario
+makes on the simulation clock are part of the scene and are not captured.
+
+`crates/lunco-usd-sim-cosim/src/datasets.rs` owns the participant;
+`assets/scenes/tests/dataset_participant.usda` and
+`dataset_participant_unbound.usda` test it. Values that depend on a position,
+such as a raster, have no source kind here.
+
 ### Interface before solution
 
 A model's INTERFACE — its `input Real …` and parameters — is a **declaration**

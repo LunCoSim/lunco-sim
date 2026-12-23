@@ -569,6 +569,19 @@ Do not add terrain, several new domains, and a long scenario to an unproven
 vehicle at once. At every stage record whether the result is only parsed,
 compiled, ready, numerically observed, or visually accepted.
 
+## Drive a scene with reference data
+
+Put weather, soil or other measured data on its own prim with `LunCoDatasetAPI`
+and connect its outputs to the models that need them; do not copy values into
+`inputs:` or poll a file from Rhai. Prepare the file with a
+[`timeseries`](../geo-assets/SKILL.md) entry, name it in
+`lunco:dataset:artifact`, and declare one `double outputs:<channel>` per channel
+used. For a sensor, set `lunco:dataset:mode = "live"` with
+`lunco:dataset:maxAge` and write the values and `sample_time` with `SetPorts`.
+Connect or check `outputs:valid` wherever stale data matters. The contract is in
+[`22-domain-cosim.md`](../../docs/architecture/22-domain-cosim.md#reference-data-as-a-participant);
+the reference scene is `assets/scenes/tests/dataset_participant.usda`.
+
 ## Let a model own an orbit
 
 Apply `LunCoOrbitAPI` and `LunCoOrbitStateAPI` to the spacecraft prim and author

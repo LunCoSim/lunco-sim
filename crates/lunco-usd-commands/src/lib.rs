@@ -2913,6 +2913,7 @@ fn api_schema_of_output(name: &str) -> Option<&'static str> {
             "LunCoEnvironmentProbeAPI",
         ),
         (lunco_cosim_core::ORBIT_STATE_OUTPUTS, "LunCoOrbitStateAPI"),
+        (lunco_cosim_core::DATASET_OUTPUTS, "LunCoDatasetAPI"),
     ]
     .into_iter()
     .find_map(|(outputs, schema)| outputs.contains(&connector).then_some(schema))

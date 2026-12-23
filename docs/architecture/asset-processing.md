@@ -188,6 +188,8 @@ The artifact states `source`, `license`, `source_sha256`, `start_utc`,
 `end_utc`, the gap terms, `time_unix_s`, and for each channel its `unit`,
 `interpolation`, own coverage, `missing` count, `gaps` and `values`. Its
 SHA-256 is in the completion receipt beside it, as for every leaf artifact.
+To drive a scene with it, name it on a `LunCoDatasetAPI` prim, which
+[publishes its channels as ports](22-domain-cosim.md#reference-data-as-a-participant).
 Rust consumers read it with `lunco_assets_datasets::timeseries::TimeSeries`,
 which rejects a file whose coverage does not match its samples. Rhai reads it
 with `twin_read` and `parse_json`. Once the source file is in the cache,

@@ -968,6 +968,15 @@ pub enum SessionInputPayload {
     /// Release controller holds at a lifecycle boundary while preserving
     /// authored program setpoints.
     ControlInputsReleased,
+    /// A participant replays recorded data: which artifact, and its content.
+    /// Written when a capture starts and whenever the artifact is replaced, so
+    /// the capture states every external value the run read.
+    SourceArtifact {
+        /// Address of the artifact.
+        artifact: String,
+        /// SHA-256 of its bytes, in lowercase hexadecimal.
+        sha256: String,
+    },
 }
 
 /// Named writes for one participant in a multi-target port transaction.
@@ -1198,6 +1207,14 @@ fn validate_session_input(
             }
         }
         SessionInputPayload::ControlInputsReleased => {}
+        SessionInputPayload::SourceArtifact { artifact, sha256 } => {
+            if artifact.trim().is_empty() {
+                return Err("source artifact requires an address".to_owned());
+            }
+            if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err("source artifact requires a SHA-256 digest".to_owned());
+            }
+        }
     }
 
     if target.get() == 0 {
@@ -1292,7 +1309,10 @@ fn validate_session_input(
             SessionInputPayload::PortInputRelease { .. }
             | SessionInputPayload::ControlInputRelease { .. },
         )
-        | (SessionInputProducer::RuntimeLifecycle, SessionInputPayload::ControlInputsReleased) => {}
+        | (
+            SessionInputProducer::RuntimeLifecycle,
+            SessionInputPayload::ControlInputsReleased | SessionInputPayload::SourceArtifact { .. },
+        ) => {}
         (SessionInputProducer::PhysicalController { .. }, _) => {
             return Err("physical controller producer requires a physical intent frame".to_owned());
         }
@@ -1301,6 +1321,9 @@ fn validate_session_input(
         }
         (SessionInputProducer::RuntimeLifecycle, _) => {
             return Err("runtime lifecycle producer requires a lifecycle payload".to_owned());
+        }
+        (_, SessionInputPayload::SourceArtifact { .. }) => {
+            return Err("source artifact requires a runtime lifecycle producer".to_owned());
         }
         (_, SessionInputPayload::ControlInputsReleased) => {
             return Err(

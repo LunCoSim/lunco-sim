@@ -57,6 +57,7 @@ use lunco_usd_sim_domain::{GeneratedModelicaSource, UsdModelicaPortContract, Usd
 /// Installs USD-authored co-simulation participant and connection projection.
 pub struct UsdSimCosimPlugin;
 
+mod datasets;
 mod initialization;
 mod interfaces;
 mod preparations;
@@ -978,6 +979,39 @@ pub(crate) fn process_usd_cosim_prims(
                     error!("[cosim] orbit state {} {reason}; refused", prim_path.path);
                 }
             }
+            continue;
+        }
+        if reader.has_api_schema(&sdf_path, "LunCoDatasetAPI") {
+            let load = |authored: &str| {
+                let address = lunco_usd_bevy_stage::asset::resolve_stage_asset_path(
+                    &asset_server,
+                    id,
+                    authored,
+                    roots.as_deref(),
+                    canonical.native_asset_paths_for(id, stage_asset),
+                )
+                .map_err(|error| format!("has an invalid artifact path: {error}"))?;
+                let uri = lunco_assets_core::asset_path::source_uri_for_address(
+                    &address.to_string(),
+                    roots.as_deref(),
+                )
+                .map_err(|error| format!("has an artifact without an address: {error}"))?;
+                Ok((uri, asset_server.load(address)))
+            };
+            let installed = datasets::read(&reader, &sdf_path, load)
+                .and_then(|dataset| dataset.install(&mut commands.entity(entity)));
+            if let Err(reason) = installed {
+                error!("[cosim] dataset {} {reason}; refused", prim_path.path);
+                commands
+                    .entity(entity)
+                    .try_remove::<(datasets::DatasetParticipant, datasets::DatasetLoading)>()
+                    .try_insert(SimComponent {
+                        model_name: "Dataset".into(),
+                        status: SimStatus::Error(reason),
+                        ..default()
+                    });
+            }
+            wiring_dirty.0 = true;
             continue;
         }
         if reader.type_name(&sdf_path).as_deref() == Some("LunCoSightLine") {
@@ -3151,6 +3185,35 @@ impl Plugin for UsdSimCosimPlugin {
         app.add_observer(interfaces::invalidate_preparing_bindings);
         app.add_systems(lunco_core::SceneTeardown, preparations::retire);
         app.init_schedule(lunco_cosim_core::schedule::InitializationSampling);
+        app.init_asset::<lunco_assets_runtime::TimeSeriesAsset>();
+        let datasets_can_publish = || {
+            any_with_component::<datasets::DatasetParticipant>
+                .and_then(resource_exists::<lunco_time::MissionClock>)
+                .and_then(lunco_time::scene_time_ready)
+        };
+        app.add_systems(
+            Update,
+            datasets::bind_loaded_datasets
+                .run_if(any_with_component::<datasets::DatasetParticipant>)
+                .in_set(CosimUpdateSet::Projection),
+        )
+        .add_systems(
+            FixedUpdate,
+            (
+                datasets::publish_datasets.run_if(datasets_can_publish()),
+                datasets::record_dataset_sources
+                    .run_if(any_with_component::<datasets::DatasetParticipant>)
+                    .run_if(datasets::capture_is_recording),
+            )
+                .chain()
+                .after(lunco_core_runtime::SimTickSet)
+                .after(lunco_core_session::SessionInputCommitSet)
+                .before(lunco_cosim_core::schedule::CosimSet::Propagate),
+        )
+        .add_systems(
+            lunco_cosim_core::schedule::InitializationSampling,
+            datasets::publish_datasets.run_if(datasets_can_publish()),
+        );
         if !app.is_plugin_added::<lunco_core_runtime::AsyncWorkAdmissionPlugin>() {
             app.add_plugins(lunco_core_runtime::AsyncWorkAdmissionPlugin);
         }

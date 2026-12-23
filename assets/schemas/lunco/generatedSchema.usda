@@ -383,6 +383,19 @@ class "LunCoOrbitStateAPI"
     double inputs:orbit_velocity_z = 0.0
 }
 
+class "LunCoDatasetAPI"
+{
+    uniform token lunco:dataset:mode = "replay" (
+        allowedTokens = ["replay", "live"]
+    )
+    asset lunco:dataset:artifact
+    double lunco:dataset:maxAge = 0.0
+    string[] lunco:dataset:units
+    double outputs:valid
+    double outputs:age_s
+    double outputs:sample_time
+}
+
 class "LunCoOrbitPathAPI"
 {
     color3f lunco:orbitPath:color = (0.20000000298023224, 0.699999988079071, 1.0)
