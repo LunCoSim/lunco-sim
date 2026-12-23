@@ -27,6 +27,8 @@ pub struct RuntimeUiManifestState {
     /// Compiled panel ids the applied manifest was checked against.
     pub(crate) applied_compiled_panels: u64,
     pub(crate) selected: Option<TwinId>,
+    /// The user chose the application's interface for the selected Twin.
+    pub(crate) default_interface: bool,
     pub(crate) manifest: Option<RuntimeUiManifest>,
     pub(crate) error: Option<String>,
     pub(crate) applied: Option<u64>,
@@ -288,7 +290,9 @@ impl RuntimeUiManifestState {
         selected: Option<TwinId>,
         resolve: impl Fn(&RuntimeUiManifest) -> T,
     ) -> Result<Option<T>, String> {
+        // A Twin whose surfaces are set aside still publishes their data.
         if self.selected == selected
+            && !self.default_interface
             && let Some(manifest) = &self.manifest
         {
             return Ok(Some(resolve(manifest)));
@@ -380,6 +384,9 @@ pub(crate) fn admit_runtime_ui_manifest(
                 surface.id
             ));
         }
+        for surface in &manifest.surfaces {
+            require_application_files(surface)?;
+        }
         for surface in &mut manifest.surfaces {
             for path in [&mut surface.template, &mut surface.stylesheet] {
                 if !path.contains("://") {
@@ -442,6 +449,31 @@ pub(crate) fn admit_runtime_ui_manifest(
     }
 }
 
+/// The system layer loads its files from the application only: paths relative to
+/// its manifest, which a Twin cannot write.
+pub(crate) fn require_application_files(
+    surface: &RuntimeUiSurfaceDefinition,
+) -> Result<(), String> {
+    if surface.owner != RuntimeUiSurfaceOwner::System {
+        return Ok(());
+    }
+    let mut collections = surface.collections.clone();
+    let templates = collections
+        .iter_mut()
+        .flat_map(|collection| collection.templates_mut())
+        .map(|template| template.clone());
+    [surface.template.clone(), surface.stylesheet.clone()]
+        .into_iter()
+        .chain(templates)
+        .find(|path| path.contains("://"))
+        .map_or(Ok(()), |path| {
+            Err(format!(
+                "system surface `{}` must name application files by relative path, not `{path}`",
+                surface.id
+            ))
+        })
+}
+
 /// Provider name of the runtime UI in the Twin settings check.
 pub(crate) const TWIN_SETTINGS_PROVIDER: &str = "runtime-ui";
 
@@ -494,10 +526,13 @@ pub(crate) fn sync_runtime_ui_manifest(
     mut surface_layouts: ResMut<RuntimeSurfaceLayouts>,
     mut faults: ResMut<lunco_core::PresentationFaults>,
     mut panels: ResMut<lunco_workbench_core::AuthoredPanels>,
+    default_interface: Res<lunco_workbench_core::DefaultInterface>,
 ) {
     let selected = workspace.as_ref().and_then(|w| w.active_twin);
+    let set_aside = default_interface.covers(selected.map(TwinId::raw));
     if state.applied == Some(state.revision)
         && state.selected == selected
+        && state.default_interface == set_aside
         && state.applied_compiled_panels == panels.compiled_revision()
     {
         return;
@@ -522,7 +557,7 @@ pub(crate) fn sync_runtime_ui_manifest(
         .map_err(Clone::clone)
         .and_then(|application| {
             let mut manifest = application.clone();
-            if let Some(layer) = state.workspace_layer(selected)? {
+            if !set_aside && let Some(layer) = state.workspace_layer(selected)? {
                 manifest.apply_workspace_layer(layer)?;
                 dock_panels::refuse_compiled_ids(&manifest, &panels)?;
             }
@@ -533,6 +568,7 @@ pub(crate) fn sync_runtime_ui_manifest(
         state.hud_visibility_overrides.clear();
     }
     state.selected = selected;
+    state.default_interface = set_aside;
     state.applied_compiled_panels = panels.compiled_revision();
     state.applied = Some(state.revision);
     state.applied_application = application
@@ -542,7 +578,7 @@ pub(crate) fn sync_runtime_ui_manifest(
     state.rebuild_pending = true;
     let mut retained = HashSet::new();
     for (entity, surface) in &roots {
-        if keep_application && surface.owner == RuntimeUiSurfaceOwner::Application {
+        if keep_application && surface.owner.is_application() {
             retained.insert(surface.layout_id.as_str());
         } else {
             commands.entity(entity).try_despawn();
@@ -570,7 +606,7 @@ pub(crate) fn sync_runtime_ui_manifest(
             // A rejected workspace layer cannot retire independent app controls.
             application
                 .surfaces
-                .retain(|surface| surface.owner == RuntimeUiSurfaceOwner::Application);
+                .retain(|surface| surface.owner.is_application());
             application
         }
     };

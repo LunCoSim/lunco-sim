@@ -1375,6 +1375,8 @@ fn workspace_layer_preserves_reserved_application_surfaces() {
         r#"{
         "kind":"lunco.runtime-ui-manifest.v1","surfaces":[
           {"id":"global","owner":"application","namespace":"global-state","template":"global.html","stylesheet":"a.css","placement":{"mode":"viewport"}},
+          {"id":"prompt","owner":"system","namespace":"prompt-state","template":"prompt.html","stylesheet":"a.css","interactive":true,"placement":{"mode":"viewport"},
+           "actions":[{"callback":"prompt_approve","action":"approve"}]},
           {"id":"local","namespace":"local-state","template":"local.html","stylesheet":"a.css","placement":{"mode":"viewport"}}
         ]}"#,
     );
@@ -1387,11 +1389,14 @@ fn workspace_layer_preserves_reserved_application_surfaces() {
     let mut merged = application.clone();
     merged.apply_workspace_layer(&workspace).unwrap();
     assert_eq!(merged.surfaces[0].template, "global.html");
-    assert_eq!(merged.surfaces[1].template, "edited.html");
+    assert_eq!(merged.surfaces[2].template, "edited.html");
     for (id, owner, namespace) in [
         ("global", "workspace", "other"),
         ("other", "workspace", "global-state"),
         ("other", "application", "other"),
+        ("prompt", "workspace", "other"),
+        ("other", "workspace", "prompt-state"),
+        ("other", "system", "other"),
     ] {
         let source = format!(
             r#"{{
@@ -1402,6 +1407,19 @@ fn workspace_layer_preserves_reserved_application_surfaces() {
         let layer = parse(&source);
         assert!(application.clone().apply_workspace_layer(&layer).is_err());
     }
+    // Callbacks share one table, so a Twin's must not replace the application's.
+    let hijack = parse(
+        r#"{
+        "kind":"lunco.runtime-ui-manifest.v1","surfaces":[
+          {"id":"other","namespace":"other","template":"twin.html","stylesheet":"a.css","interactive":true,"placement":{"mode":"viewport"},
+           "actions":[{"callback":"prompt_approve","action":"nothing"}]}
+        ]}"#,
+    );
+    let error = application
+        .clone()
+        .apply_workspace_layer(&hijack)
+        .unwrap_err();
+    assert!(error.contains("callback"), "{error}");
 }
 
 use super::*;
@@ -2033,6 +2051,7 @@ fn only_explicit_drag_handle_moves_its_draggable_surface_root() {
             RuntimeUiSurface {
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
+                twin_authored: false,
                 layout_id: "view-switcher".to_owned(),
                 title: None,
                 source: String::new(),
@@ -2144,6 +2163,7 @@ fn only_explicit_resize_handle_changes_resizable_surface_size() {
             RuntimeUiSurface {
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
+                twin_authored: false,
                 layout_id: "resizable-window".to_owned(),
                 title: None,
                 source: String::new(),
@@ -2358,6 +2378,7 @@ fn viewport_surface_does_not_blanket_scene_input() {
             RuntimeUiSurface {
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
+                twin_authored: false,
                 layout_id: "hud".to_owned(),
                 title: None,
                 source: String::new(),
@@ -2476,6 +2497,7 @@ fn non_recording_surface_does_not_wait_for_render_acknowledgement() {
             RuntimeUiSurface {
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
+                twin_authored: false,
                 layout_id: "control-hud".to_owned(),
                 title: None,
                 source: String::new(),
@@ -2573,6 +2595,7 @@ fn presentation_generation_tracks_visibility_lifecycle_not_value_updates() {
     let mut surface = RuntimeUiSurface {
         owner: RuntimeUiSurfaceOwner::Workspace,
         overlay: false,
+        twin_authored: false,
         layout_id: "recorded".to_owned(),
         title: None,
         source: String::new(),
@@ -2656,6 +2679,7 @@ fn mounted_surface_is_fully_despawned_when_exposure_or_user_visibility_turns_off
                 RuntimeUiSurface {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
+                    twin_authored: false,
                     layout_id: "terrain-progress".to_owned(),
                     title: None,
                     source: String::new(),
@@ -2734,6 +2758,7 @@ fn retained_unmounted_surface_is_fully_despawned_when_exposure_turns_off() {
             RuntimeUiSurface {
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
+                twin_authored: false,
                 layout_id: "terrain-progress".to_owned(),
                 title: None,
                 source: String::new(),
@@ -3360,4 +3385,20 @@ fn live_values_wait_for_an_edit_in_progress() {
     std::thread::sleep(std::time::Duration::from_millis(450));
     forms.follow_application("panel", [("yaw", "2".to_owned())]);
     assert_eq!(shown(&forms), "2");
+}
+
+#[test]
+fn a_system_surface_takes_its_files_from_the_application() {
+    let admit = |template: &str| {
+        let source = format!(
+            r#"{{
+            "kind":"lunco.runtime-ui-manifest.v1","surfaces":[
+              {{"id":"prompt","owner":"system","namespace":"prompt","template":"{template}","stylesheet":"a.css","placement":{{"mode":"viewport"}}}}
+            ]}}"#
+        );
+        let manifest = super::parse_runtime_ui_manifest("test manifest", &source).unwrap();
+        manifest_state::require_application_files(&manifest.surfaces[0])
+    };
+    assert!(admit("ui/prompt.html").is_ok());
+    assert!(admit("twin://someone/ui/prompt.html").is_err());
 }

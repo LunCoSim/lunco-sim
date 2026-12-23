@@ -131,6 +131,14 @@ impl SettingsSection for InputBindingsSettings {
     const KEY: &'static str = "input_bindings";
 
     fn validate_section(&self) -> Result<(), String> {
+        for keys in self
+            .bindings
+            .values()
+            .chain(self.key_chords.values().flatten())
+            .chain(self.command_bindings.values().map(|binding| &binding.keys))
+        {
+            command_bindings::refuse_system_key(keys)?;
+        }
         let mut chords = std::collections::BTreeSet::new();
         for (id, binding) in &self.command_bindings {
             if id.trim().is_empty() || binding.command.trim().is_empty() {
@@ -697,6 +705,19 @@ mod tests {
             InputBindingsSettings::from_json(r#"{"look_button":"Middle"}"#).expect("look only");
         assert!(unbound.pan_button().is_none());
         assert!(unbound.input_map().is_ok());
+    }
+
+    #[test]
+    fn no_profile_or_shortcut_can_bind_the_system_key() {
+        for profile in [
+            r#"{"action": ["F10"]}"#,
+            r#"{"key_chords": {"pause": [["ControlLeft", "F10"]]}}"#,
+            r#"{"command_bindings": {"take": {"keys": ["F10"], "command": "Ping"}}}"#,
+        ] {
+            let error = InputBindingsSettings::from_json(profile).unwrap_err();
+            assert!(error.contains("system menu"), "{profile}: {error}");
+        }
+        assert!(parse_shortcut("Ctrl+F10").is_err());
     }
 
     #[test]

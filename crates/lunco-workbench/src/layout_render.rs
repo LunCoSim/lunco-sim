@@ -983,7 +983,15 @@ pub(super) fn render_layout(
     let show_status_bar = crate::authored_perspectives::twin_flag(
         world.get_resource::<lunco_workspace::WorkspaceResource>(),
         "ui.status_bar",
-    ) != Some(false);
+    ) != Some(false)
+        || world
+            .resource::<lunco_workbench_core::DefaultInterface>()
+            .covers(
+                world
+                    .get_resource::<lunco_workspace::WorkspaceResource>()
+                    .and_then(|workspace| workspace.active_twin)
+                    .map(|twin| twin.raw()),
+            );
     if show_status_bar {
         egui::Panel::bottom("lunco_workbench_status_bar")
             .frame(egui::Frame::NONE.fill(status_surface_fill))

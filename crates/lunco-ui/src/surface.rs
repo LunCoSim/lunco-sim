@@ -19,6 +19,8 @@ pub struct RuntimeUiSurface {
     pub(crate) active_workspace_page: Option<String>,
     pub(crate) owner: RuntimeUiSurfaceOwner,
     pub(crate) overlay: bool,
+    /// Declared by the active Twin's manifest.
+    pub(crate) twin_authored: bool,
     pub(crate) template: Handle<HtmlTemplate>,
     pub(crate) stylesheet: Handle<StyleSheet>,
     pub(crate) bindings: HashMap<String, RuntimeUiBindingDefinition>,
@@ -69,12 +71,21 @@ impl RuntimeUiSurface {
         scene: Option<&lunco_core::SceneTransitionCoordinator>,
         exposures: Option<&EngineExposures>,
     ) -> RuntimeUiActionScope {
-        if self.owner == RuntimeUiSurfaceOwner::Application {
+        if self.owner.is_application() {
             RuntimeUiActionScope::application()
         } else if exposures.is_some_and(|values| values.is_application_surface(&self.namespace)) {
             RuntimeUiActionScope::capture_owner(workspace)
         } else {
             RuntimeUiActionScope::capture(workspace, scene)
+        }
+    }
+
+    /// The layer above the dock shell this surface draws in, if it does.
+    pub(crate) fn overlay_layer(&self) -> Option<WorkbenchOverlayCamera> {
+        if self.owner == RuntimeUiSurfaceOwner::System {
+            Some(WorkbenchOverlayCamera::System)
+        } else {
+            self.overlay.then_some(WorkbenchOverlayCamera::Interface)
         }
     }
 
@@ -162,7 +173,8 @@ impl RuntimeUiSurface {
             active_workspace_page: initial_page_id,
             workspace: workspace_runtime.take(),
             owner: definition.owner,
-            overlay: definition.overlay,
+            overlay: definition.overlay || definition.owner == RuntimeUiSurfaceOwner::System,
+            twin_authored: definition.twin_authored,
             template,
             stylesheet,
             bindings: initial_bindings.unwrap_or_else(|| definition.bindings.clone()),
@@ -393,7 +405,7 @@ pub fn mount_runtime_ui_surfaces(
         commands.entity(entity).try_insert((
             HtmlNode(surface.template.clone()),
             Styled::new(surface.stylesheet.clone()),
-            theme.inline_style(),
+            theme.inline_style(surface.owner),
         ));
         surface.mounted = true;
     }
@@ -412,7 +424,7 @@ pub(crate) fn bind_runtime_ui_to_camera(
         (Entity, &Camera, Has<PrimaryEguiContext>, Has<SceneCamera>),
         Without<WorkbenchOverlayCamera>,
     >,
-    mut overlay: Query<(Entity, &mut Camera), With<WorkbenchOverlayCamera>>,
+    mut overlays: Query<(Entity, &mut Camera, &WorkbenchOverlayCamera)>,
     ui_picking_cameras: Query<(), With<UiPickingCamera>>,
     roots: Query<(
         Entity,
@@ -452,42 +464,51 @@ pub(crate) fn bind_runtime_ui_to_camera(
         commands.entity(camera).insert(UiPickingCamera);
     }
 
-    let overlay_active = egui_camera.is_some()
-        && roots.iter().any(|(_, surface, visibility, _)| {
-            surface.overlay && *visibility == Visibility::Visible
-        });
-    let overlay_camera = if let Ok((entity, mut overlay)) = overlay.single_mut() {
-        if overlay.is_active != overlay_active {
-            overlay.is_active = overlay_active;
-        }
-        egui_camera.map(|_| entity)
-    } else if overlay_active {
-        Some(
-            commands
-                .spawn((
-                    Camera2d,
-                    Camera {
-                        order: lunco_workbench_core::presentation::RETAINED_OVERLAY_CAMERA_ORDER,
-                        clear_color: bevy::camera::ClearColorConfig::None,
-                        ..default()
-                    },
-                    bevy::camera::visibility::RenderLayers::none(),
-                    UiPickingCamera,
-                    WorkbenchOverlayCamera,
-                    Name::new("WorkbenchOverlayCamera"),
-                ))
-                .id(),
-        )
-    } else {
-        None
-    };
+    let layer_cameras = WorkbenchOverlayCamera::ALL.map(|layer| {
+        let active = egui_camera.is_some()
+            && roots.iter().any(|(_, surface, visibility, _)| {
+                surface.overlay_layer() == Some(layer) && *visibility == Visibility::Visible
+            });
+        let camera = if let Some((entity, mut camera, _)) =
+            overlays.iter_mut().find(|(_, _, found)| **found == layer)
+        {
+            if camera.is_active != active {
+                camera.is_active = active;
+            }
+            egui_camera.map(|_| entity)
+        } else if active {
+            Some(
+                commands
+                    .spawn((
+                        Camera2d,
+                        Camera {
+                            order: layer.order(),
+                            clear_color: bevy::camera::ClearColorConfig::None,
+                            ..default()
+                        },
+                        bevy::camera::visibility::RenderLayers::none(),
+                        UiPickingCamera,
+                        layer,
+                        Name::new(format!("WorkbenchOverlayCamera::{layer:?}")),
+                    ))
+                    .id(),
+            )
+        } else {
+            None
+        };
+        (layer, camera)
+    });
 
     for (entity, surface, _, target) in &roots {
-        let camera = if surface.overlay {
-            overlay_camera.unwrap_or(camera)
-        } else {
-            camera
-        };
+        let camera = surface
+            .overlay_layer()
+            .and_then(|wanted| {
+                layer_cameras
+                    .iter()
+                    .find(|(layer, _)| *layer == wanted)
+                    .and_then(|(_, camera)| *camera)
+            })
+            .unwrap_or(camera);
         if target.is_none_or(|target| target.entity() != camera) {
             commands.entity(entity).try_insert(UiTargetCamera(camera));
         }
@@ -523,6 +544,7 @@ pub(crate) fn apply_runtime_ui_exposures(
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<UiScale>>,
     theme: SurfaceTheme,
+    dialogs: Option<Res<modal::ModalQueue>>,
     mut diagnostics: ResMut<RuntimeUiDiagnostics>,
     mut roots: Query<(
         Entity,
@@ -552,6 +574,7 @@ pub(crate) fn apply_runtime_ui_exposures(
     let theme_changed = theme.is_changed();
     let window = windows.iter().next();
     let ui_scale = live_ui_scale(ui_scale.as_deref());
+    let dialog_open = dialogs.is_some_and(|dialogs| dialogs.is_open());
 
     for (entity, mut surface, mut node, mut visibility, properties, existing_style, target) in
         &mut roots
@@ -576,7 +599,10 @@ pub(crate) fn apply_runtime_ui_exposures(
             ),
             available: exposure.is_some_and(|exposure| exposure.visible)
                 && runtime_ui_is_allowed(&surface, layout.as_deref(), gates.as_deref())
-                && placement.is_some(),
+                && placement.is_some()
+                // An application dialog, such as the save prompt, lies beneath
+                // the overlays; a Twin's make way for it.
+                && !(dialog_open && surface.overlay && surface.twin_authored),
         };
         let should_be_visible = visibility_state.visible();
         // Only recording surfaces need to wait for the cross-world render
@@ -670,7 +696,7 @@ pub(crate) fn apply_runtime_ui_exposures(
         let mut properties_changed = false;
         let mut style = existing_style.as_deref().cloned().unwrap_or_default();
         let mut style_changed = false;
-        theme.apply(&mut style, &mut style_changed);
+        theme.apply(surface.owner, &mut style, &mut style_changed);
         if surface.bindings.is_empty() {
             for (name, value) in &exposure.properties {
                 if let Some(rendered) = value.scalar_render() {

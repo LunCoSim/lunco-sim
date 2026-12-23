@@ -5786,6 +5786,15 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `name` | `String` |   |
 
+#### `CloseTwin`
+
+ Close the active Twin or folder with its documents and scene. Unsaved changes
+ are discarded: the caller asks first.
+
+- *defined in:* `crates/lunco-workspace/src/open.rs`
+
+- *fields:* none — call with `CloseTwin` (no params)
+
 #### `OpenFolder`
 
  Open a folder as the workspace root — a Twin if it has a `twin.toml`,

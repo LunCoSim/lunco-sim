@@ -17,6 +17,7 @@ pub struct InspectRuntimeHuds {}
 
 pub(crate) fn dismissible_hud(surface: &RuntimeUiSurfaceDefinition) -> bool {
     surface.user_dismissible
+        && surface.owner != RuntimeUiSurfaceOwner::System
         && !surface.modal
         && !matches!(
             &surface.placement,

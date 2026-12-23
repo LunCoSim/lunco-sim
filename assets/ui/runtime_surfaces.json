@@ -2,6 +2,44 @@
   "kind": "lunco.runtime-ui-manifest.v1",
   "surfaces": [
     {
+      "id": "system-menu",
+      "title": "System menu",
+      "owner": "system",
+      "template": "ui/system_menu.html",
+      "stylesheet": "ui/system_menu.css",
+      "namespace": "system-menu",
+      "bindings": {
+        "twin": { "source": "twin" },
+        "fault": { "source": "fault" },
+        "fault_display": { "source": "fault_display", "css": true },
+        "interface_label": { "source": "interface_label" },
+        "interface_display": { "source": "interface_display", "css": true },
+        "close_twin_label": { "source": "close_twin_label" },
+        "close_twin_display": { "source": "close_twin_display", "css": true },
+        "exit_label": { "source": "exit_label" },
+        "unsaved": { "source": "unsaved" },
+        "unsaved_display": { "source": "unsaved_display", "css": true }
+      },
+      "interactive": true,
+      "modal": true,
+      "dismiss_action": "system.close",
+      "placement": { "mode": "viewport" }
+    },
+    {
+      "id": "system-notice",
+      "title": "System notice",
+      "owner": "system",
+      "template": "ui/system_notice.html",
+      "stylesheet": "ui/system_notice.css",
+      "namespace": "system-notice",
+      "bindings": {
+        "title": { "source": "title" },
+        "message": { "source": "message" }
+      },
+      "interactive": true,
+      "placement": { "mode": "window", "anchor": "top_center", "offset": [0.0, 48.0], "width": 520.0, "height": 170.0 }
+    },
+    {
       "id": "lunica-schema",
       "requires": "simulator",
       "built_in_hud": true,
@@ -375,7 +413,7 @@
       "requires": "simulator",
       "title": "Asset download approval",
       "user_dismissible": false,
-      "overlay": true,
+      "owner": "system",
       "template": "ui/asset_consent.html",
       "stylesheet": "ui/asset_consent.css",
       "namespace": "asset-consent",
@@ -414,8 +452,7 @@
       "requires": "simulator",
       "title": "Startup assets",
       "user_dismissible": false,
-      "owner": "application",
-      "overlay": true,
+      "owner": "system",
       "template": "ui/startup_assets.html",
       "stylesheet": "ui/startup_assets.css",
       "namespace": "startup-assets",

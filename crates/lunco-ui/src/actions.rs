@@ -85,18 +85,20 @@ impl RuntimeUiActionScope {
     }
 }
 
-pub(crate) fn authored_action_scope(
+/// The owner of the surface that holds `source` and the scope of its actions.
+pub(crate) fn authored_action_origin(
     world: &bevy::ecs::world::DeferredWorld,
     source: Entity,
-) -> Option<RuntimeUiActionScope> {
+) -> Option<(RuntimeUiSurfaceOwner, RuntimeUiActionScope)> {
     let mut entity = source;
     loop {
         if let Some(surface) = world.get::<RuntimeUiSurface>(entity) {
-            return Some(surface.action_scope(
+            let scope = surface.action_scope(
                 world.get_resource::<WorkspaceResource>(),
                 world.get_resource::<lunco_core::SceneTransitionCoordinator>(),
                 world.get_resource::<EngineExposures>(),
-            ));
+            );
+            return Some((surface.owner, scope));
         }
         let parent = world.get::<ChildOf>(entity)?;
         entity = parent.parent();
@@ -112,15 +114,16 @@ pub(crate) fn register_action(
     functions.register(
         callback,
         move |In(source): In<Entity>, mut world: bevy::ecs::world::DeferredWorld| {
-            let Some(scope) = authored_action_scope(&world, source) else {
+            let Some((owner, scope)) = authored_action_origin(&world, source) else {
                 return;
             };
-            world.trigger(RuntimeUiAction {
+            let action = RuntimeUiAction {
                 scope,
                 action: action.clone(),
                 source,
                 parameters: HookValue::Map(Vec::new()),
-            });
+            };
+            emit_action(&mut world, owner, action);
         },
     );
 }
@@ -138,7 +141,7 @@ pub(crate) fn register_dynamic_action(functions: &mut HtmlFunctions) {
                 return;
             };
             let action = tags.tags().get("action").cloned().unwrap_or_default();
-            let Some(scope) = authored_action_scope(&world, source) else {
+            let Some((owner, scope)) = authored_action_origin(&world, source) else {
                 return;
             };
             let form_id = tags.tags().get("ui_form").map(String::as_str);
@@ -149,12 +152,13 @@ pub(crate) fn register_dynamic_action(functions: &mut HtmlFunctions) {
                     .map(|form| &form.values)
             });
             let parameters = runtime_ui_action_parameters(tags, form_values);
-            world.trigger(RuntimeUiAction {
+            let action = RuntimeUiAction {
                 scope,
                 action,
                 source,
                 parameters,
-            });
+            };
+            emit_action(&mut world, owner, action);
         },
     );
 }
@@ -219,7 +223,7 @@ pub(crate) fn dispatch_runtime_ui_press(
 
 /// Route Escape through the same authored semantic action path as a button.
 /// The runtime owns only the key-to-dismiss primitive; Rhai owns the resulting
-/// lifecycle decision. An open menu takes the key first.
+/// lifecycle decision. The system layer takes the key first, then an open menu.
 pub(crate) fn dismiss_runtime_ui(
     keys: Res<ButtonInput<KeyCode>>,
     menus: Query<(), With<bevy_ui_widgets::MenuPopup>>,
@@ -229,22 +233,32 @@ pub(crate) fn dismiss_runtime_ui(
     exposures: Res<EngineExposures>,
     mut commands: Commands,
 ) {
-    if !keys.just_pressed(KeyCode::Escape) || !menus.is_empty() {
+    if !keys.just_pressed(KeyCode::Escape) {
         return;
     }
-    let Some((source, surface, _)) = roots.iter().find(|(_, surface, visibility)| {
-        surface.dismiss_action.is_some() && matches!(*visibility, Visibility::Visible)
-    }) else {
+    let dismissible = || {
+        roots.iter().filter(|(_, surface, visibility)| {
+            surface.dismiss_action.is_some() && matches!(*visibility, Visibility::Visible)
+        })
+    };
+    let system =
+        dismissible().find(|(_, surface, _)| surface.owner == RuntimeUiSurfaceOwner::System);
+    let Some((source, surface, _)) = system.or_else(|| dismissible().find(|_| menus.is_empty()))
+    else {
         return;
     };
     let Some(action) = surface.dismiss_action.clone() else {
         return;
     };
     let scope = surface.action_scope(workspace.as_deref(), scene.as_deref(), Some(&exposures));
-    commands.trigger(RuntimeUiAction {
-        scope,
-        action,
-        source,
-        parameters: HookValue::Map(Vec::new()),
+    let owner = surface.owner;
+    commands.queue(move |world: &mut World| {
+        let action = RuntimeUiAction {
+            scope,
+            action,
+            source,
+            parameters: HookValue::Map(Vec::new()),
+        };
+        emit_action(&mut world.into(), owner, action);
     });
 }

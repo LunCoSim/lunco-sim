@@ -590,8 +590,9 @@ and controls remain hidden or unavailable until scene time is ready.
 The status popup is sized to roughly
 half the available parent window and clamped to 420–960 logical px;
 the message column consumes the remaining inner width rather than an arbitrary
-fixed fraction. A new terminal RuntimeFault opens the popup automatically, but
-its explanation is published as the ordinary Modelica Error event in history.
+fixed fraction. A terminal RuntimeFault shows the system layer's notice
+(`system-notice`), and its explanation is published as the ordinary Modelica
+Error event in history.
 Selecting that row expands the complete message. Compile failures explain why
 simulation did not start and include unmatched unknown names, categories, and
 referencing equation rows when Rumoca can diagnose them. Step failures list

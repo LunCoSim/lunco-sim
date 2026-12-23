@@ -269,6 +269,22 @@ fn fire_app_exit(world: &mut World) {
     }
 }
 
+/// Leave as the interface asked: at once, or through the save prompt.
+pub(crate) fn on_close_application(
+    trigger: On<lunco_workbench_core::app_close::CloseApplication>,
+    mut commands: Commands,
+) {
+    let discard_changes = trigger.event().discard_changes;
+    commands.queue(move |world: &mut World| {
+        if discard_changes {
+            cancel_inflight_runs(world);
+            world.write_message(bevy::app::AppExit::Success);
+        } else {
+            request_app_close(world);
+        }
+    });
+}
+
 /// Signal every in-flight experiment to cancel before the graceful app exit.
 /// Workers stop at their next solver-step or compile boundary; the normal
 /// lifecycle remains responsible for reporting a worker that does not stop.

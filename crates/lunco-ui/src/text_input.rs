@@ -180,9 +180,10 @@ pub(crate) fn publish_retained_ui_keyboard(
     focus: Res<bevy::input_focus::InputFocus>,
     visible: Res<bevy::input_focus::InputFocusVisible>,
     key_owners: Query<(), RuntimeUiKeyOwner>,
+    system_layer: Res<system_layer::SystemLayer>,
     mut keyboard: ResMut<lunco_control_core::RetainedUiKeyboard>,
 ) {
-    let captured = retained_ui_has_keys(&focus, &visible, &key_owners);
+    let captured = system_layer.is_open() || retained_ui_has_keys(&focus, &visible, &key_owners);
     keyboard.set_if_neq(lunco_control_core::RetainedUiKeyboard { captured });
 }
 
@@ -214,24 +215,30 @@ pub(crate) fn keep_retained_ui_keys_from_egui(
     visible: Res<bevy::input_focus::InputFocusVisible>,
     key_owners: Query<(), RuntimeUiKeyOwner>,
     recording: Query<(), With<shortcut::RuntimeUiShortcutRecording>>,
+    system_layer: Res<system_layer::SystemLayer>,
     mut contexts: Query<
         (&mut bevy_egui::EguiInput, &mut bevy_egui::EguiContext),
         With<PrimaryEguiContext>,
     >,
 ) {
-    if !retained_ui_has_keys(&focus, &visible, &key_owners) {
+    let system = system_layer.is_open();
+    if !system && !retained_ui_has_keys(&focus, &visible, &key_owners) {
         return;
     }
     for (mut input, mut context) in &mut contexts {
-        if context.get_mut().egui_wants_keyboard_input() {
+        if !system && context.get_mut().egui_wants_keyboard_input() {
             continue;
         }
         input.0.events.retain(|event| match event {
             egui::Event::Key { modifiers, .. } => {
-                recording.is_empty() && (modifiers.ctrl || modifiers.command || modifiers.alt)
+                !system
+                    && recording.is_empty()
+                    && (modifiers.ctrl || modifiers.command || modifiers.alt)
             }
             egui::Event::Text(_) => false,
-            egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => recording.is_empty(),
+            egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => {
+                !system && recording.is_empty()
+            }
             _ => true,
         });
     }

@@ -94,12 +94,19 @@ impl SurfaceTheme<'_> {
             || self.dock.as_ref().is_some_and(|dock| dock.is_changed())
     }
 
-    /// Write every variable; `changed` is set when a value differs.
-    pub(crate) fn apply(&self, style: &mut InlineStyle, changed: &mut bool) {
+    /// Write every variable; `changed` is set when a value differs. The system
+    /// layer always has the bundled theme, so a Twin's colors cannot hide it.
+    pub(crate) fn apply(
+        &self,
+        owner: RuntimeUiSurfaceOwner,
+        style: &mut InlineStyle,
+        changed: &mut bool,
+    ) {
+        let system = owner == RuntimeUiSurfaceOwner::System;
         let default_theme;
         let theme = match self.theme.as_deref() {
-            Some(theme) => theme,
-            None => {
+            Some(theme) if !system => theme,
+            _ => {
                 default_theme = lunco_theme::Theme::default();
                 &default_theme
             }
@@ -108,14 +115,15 @@ impl SurfaceTheme<'_> {
         let dock = self
             .dock
             .as_deref()
+            .filter(|_| !system)
             .map_or(theme.tokens.overlay_backdrop, |dock| dock.0);
         set_style_variable(style, changed, "--dock-background", css_color(dock));
     }
 
     /// The style a retained root mounts with.
-    pub(crate) fn inline_style(&self) -> InlineStyle {
+    pub(crate) fn inline_style(&self, owner: RuntimeUiSurfaceOwner) -> InlineStyle {
         let mut style = InlineStyle::default();
-        self.apply(&mut style, &mut false);
+        self.apply(owner, &mut style, &mut false);
         style
     }
 }

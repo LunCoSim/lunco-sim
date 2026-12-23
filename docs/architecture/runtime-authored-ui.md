@@ -246,13 +246,13 @@ is `lunco.runtime-ui-manifest.v1`.
 | `owner` | Where to declare it | Lifetime and interaction |
 |---|---|---|
 | `application` | Application manifest only | The retained surface survives scene teardown and Twin replacement. Its semantic actions run with application ownership and no Twin target. |
+| `system` | Application manifest only | As `application`, and part of the [system layer](#layers): drawn above everything else with the bundled theme. It cannot have pages, a gate, a perspective, a dock placement or a HUD switch, and its files are application files. |
 | `workspace` (default) | Application or Twin manifest | The active Twin can replace a shared workspace surface by ID or add one. The runtime reconciles these surfaces for the current workspace and retires callbacks from the outgoing Twin. |
 
 Choose the owner by what the control acts on. The built-in download card is
-application-owned. The required-data notice is declared in the same manifest
-and uses workspace ownership because its actions act on the current data
-scope. Both set `"overlay": true` to draw above dock panels. This flag controls
-paint order and pointer priority independently of the owner.
+application-owned and sets `"overlay": true` to draw above dock panels. This flag
+controls paint order and pointer priority independently of the owner. The
+required-data notice is a system surface, which always draws above both.
 [Shipped manifest entries](../../assets/ui/runtime_surfaces.json)
 
 For an application surface, reserve a dedicated `id` and `namespace` and
@@ -265,8 +265,9 @@ engine exposure sources. `SetRuntimeUiDataSource` publishes Twin-owned rows to
 declared workspace collections or standalone data sources, and the `setting`
 field binds workspace surfaces to the active Twin's settings.
 
-The runtime rejects a Twin manifest that claims application ownership or
-reuses an application-owned ID or namespace. It raises the
+The runtime rejects a Twin manifest that claims application or system ownership,
+reuses an ID or namespace of such a surface, or redefines a callback one of them
+uses: callbacks share one table of names. It raises the
 `runtime-ui-manifest-invalid` presentation fault (`PresentationFaults`,
 reported as `/api/ready` `presentation_fault`) and keeps valid
 application-owned surfaces available; simulation keeps running. Duplicate
@@ -289,9 +290,10 @@ admission, validated composition and retained-tree lifecycle.
 
 ## Interface packages a Twin can replace
 
-> Status: agreed 23 December 2026, not implemented. The manifest does not accept
-> `mode` yet, there is no system layer, and F10 does nothing. Until they ship,
-> Twins extend the interface as described above.
+> Status: agreed 23 December 2026. The system layer and F10 are in place. The
+> manifest does not accept `mode` yet, so a Twin extends the interface as
+> described above, and the choice of the default interface lasts until the Twin
+> closes.
 
 An interface is the set of files a Twin already ships; it needs no new file
 type:
@@ -332,6 +334,25 @@ The system layer gets input first and stays hidden until it is needed. **F10**
 always opens it. A Twin cannot bind or capture F10, or claim the ID of a system
 surface. The required-data notice (`asset-consent`) belongs to this layer, so a
 Twin cannot supply its own.
+
+| Part | How it is kept |
+|---|---|
+| Drawing | Surfaces with `"owner": "system"` use their own camera, above the one for other overlays, and the bundled theme instead of the live one |
+| F10 | `lunco_ui` reads it from the keyboard. An input profile, a binding command or a shortcut recorder that names it is refused (`lunco_input_core::SYSTEM_KEY`) |
+| Keyboard | While the menu is open it holds the focus, and no key reaches the scene or the rest of the interface. Escape closes the menu first |
+| Actions | `system.*` actions mean something only from a system surface, and no command opens the menu or chooses the interface |
+| Files | Relative paths in the application's manifest; another scheme is refused |
+| Default interface | `DefaultInterface` sets the active Twin's surfaces, layouts and theme aside. Data the Twin publishes is still accepted |
+| Application dialogs | A Twin's overlays are hidden while a dialog such as the save prompt is open. These dialogs are drawn by egui and follow the live theme, so a Twin can still make one unreadable; the system menu does not depend on them |
+
+Close Twin and Exit ask for a second press when documents have unsaved changes.
+The second press always works: it does not depend on a dialog or on the close flow
+of the window, which may refuse. A scene
+fault or a refused interface shows the `system-notice` surface with a way to the
+menu.
+
+The layer protects the interface. It does not limit what a Twin's scripts may do:
+a script can issue any command, including `Exit` and simulated input.
 
 ### Standard panels
 

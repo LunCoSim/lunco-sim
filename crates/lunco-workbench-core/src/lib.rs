@@ -7,6 +7,7 @@
 
 pub mod app_close;
 mod authored_panel;
+mod default_interface;
 mod menu;
 pub mod navigation;
 mod panel;
@@ -25,6 +26,7 @@ pub mod commands;
 pub mod presentation;
 
 pub use authored_panel::{AuthoredPanel, AuthoredPanelBody, AuthoredPanels, DockBodyFill};
+pub use default_interface::DefaultInterface;
 pub use menu::{
     CustomMenu, DeferredWorldTriggers, HudMenuGroup, HudMenuRow, HudVisibility, MenuCallback,
     MenuCtx, MenuIntents, ScriptedMenu, SetAllHudVisibility, SettingsSubmenu, UndoProbe,

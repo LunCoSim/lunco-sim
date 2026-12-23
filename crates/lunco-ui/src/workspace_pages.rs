@@ -201,7 +201,7 @@ pub(crate) fn mount_runtime_ui_workspace_page(
             Node::default(),
             HtmlNode(page.template.clone()),
             Styled::new(page.stylesheet.clone()),
-            theme.inline_style(),
+            theme.inline_style(RuntimeUiSurfaceOwner::Workspace),
             TemplateProperties::default(),
             RuntimeUiWorkspacePageRoot {
                 owner: root,
@@ -288,7 +288,12 @@ pub(crate) fn apply_runtime_ui_workspace_page_exposures(
         let mut style = existing_style.as_deref().cloned().unwrap_or_default();
         let mut properties_changed = false;
         let mut style_changed = false;
-        theme.apply(&mut style, &mut style_changed);
+        // A system surface has no pages, so a page follows the live theme.
+        theme.apply(
+            RuntimeUiSurfaceOwner::Workspace,
+            &mut style,
+            &mut style_changed,
+        );
         if page.bindings.is_empty() {
             for (name, value) in &exposure.properties {
                 if let Some(rendered) = value.scalar_render() {

@@ -484,7 +484,10 @@ for scene and Twin controls. A Twin can add or replace shared workspace
 surfaces by ID. Set `"owner": "application"` in the application manifest for
 a surface that stays available across Twin changes. Its ID and namespace are
 reserved, and its actions carry no Twin target. Set `"overlay": true` when
-either kind of surface needs to draw above dock panels.
+either kind of surface needs to draw above dock panels. Use `"owner": "system"`
+only for what a Twin must never cover or restyle, such as a permission prompt;
+F10 opens that layer's menu and cannot be bound. Test changes to it with
+`scenes/tests/hostile_twin/runner.usda` and `scenes/tests/impostor_twin/runner.usda`.
 [Ownership and publisher requirements](../../docs/architecture/runtime-authored-ui.md#application-and-workspace-surface-ownership)
 
 Paths resolve from the manifest's source root. Use explicit `lunco://`

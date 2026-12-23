@@ -452,13 +452,13 @@ enum ViewMode<'a> {
     },
     Startup {
         ids: &'a HashSet<String>,
-        policy: Option<&'a RegisteredHook>,
         scene_notice_visible: bool,
     },
 }
 
 fn invoke_policy(
     hooks: &lunco_hooks::HookRegistry,
+    application_policy: Option<&RegisteredHook>,
     registry: &DatasetRegistry,
     requirements: Option<&SceneDatasetRequirements>,
     scope: &DatasetScope,
@@ -577,10 +577,12 @@ fn invoke_policy(
     ]);
     let args = [facts];
     let result = match mode {
-        ViewMode::Startup { policy, .. } => {
-            policy.map(|policy| policy.invoke(&lunco_hooks::HookInvocation::unclassified(&args)))
+        // The prompts belong to the system layer: a Twin's policy cannot word them.
+        ViewMode::Startup { .. } | ViewMode::Scene { .. } => application_policy
+            .map(|policy| policy.invoke(&lunco_hooks::HookInvocation::unclassified(&args))),
+        ViewMode::Settings { .. } => {
+            hooks.invoke_unclassified(lunco_core_session::DATASET_PROVISION_HOOK, &args)
         }
-        _ => hooks.invoke_unclassified(lunco_core_session::DATASET_PROVISION_HOOK, &args),
     };
     match result {
         Some(Ok(value)) => parse_view(value),
@@ -859,6 +861,7 @@ pub(crate) fn publish_dataset_provisioning_surface(
             .map(|((scope_id, owner), (scope, group))| {
                 let rows = invoke_policy(
                     &hooks,
+                    None,
                     &registry,
                     requirements.as_deref(),
                     &scope,
@@ -880,6 +883,9 @@ pub(crate) fn publish_dataset_provisioning_surface(
             .collect();
     }
     advance_active(&mut state, &registry, requirements.as_deref());
+    let application_policy = policies
+        .as_deref()
+        .and_then(|policies| policies.application_hook(lunco_core_session::DATASET_PROVISION_HOOK));
     let view = state.active.as_ref().and_then(|scope| {
         let startup_working = state.startup_ids.iter().any(|id| {
             matches!(
@@ -893,6 +899,7 @@ pub(crate) fn publish_dataset_provisioning_surface(
         });
         invoke_policy(
             &hooks,
+            application_policy,
             &registry,
             requirements.as_deref(),
             scope,
@@ -909,6 +916,7 @@ pub(crate) fn publish_dataset_provisioning_surface(
     let startup = state.startup_notice_open.then(|| {
         invoke_policy(
             &hooks,
+            application_policy,
             &registry,
             None,
             &DatasetScope::Engine,
@@ -917,9 +925,6 @@ pub(crate) fn publish_dataset_provisioning_surface(
             None,
             ViewMode::Startup {
                 ids: &state.startup_ids,
-                policy: policies.as_deref().and_then(|policies| {
-                    policies.application_hook(lunco_core_session::DATASET_PROVISION_HOOK)
-                }),
                 scene_notice_visible,
             },
         )

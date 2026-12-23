@@ -142,9 +142,14 @@ impl ModalQueue {
         true
     }
 
-    /// `true` if any modal is currently displayed or queued.
+    /// Whether a dialog is on screen or waits for its turn.
+    pub fn is_open(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// `true` if a dialog is open or its outcome has not been read.
     pub fn is_active(&self) -> bool {
-        !self.pending.is_empty() || !self.results.is_empty()
+        self.is_open() || !self.results.is_empty()
     }
 }
 

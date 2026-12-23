@@ -189,7 +189,8 @@ fn record_key(
         return;
     }
     let key = event.input.key_code;
-    if key == KeyCode::Escape {
+    // The system menu opens instead.
+    if key == KeyCode::Escape || key == lunco_input_core::SYSTEM_KEY {
         recording.done = true;
         return;
     }

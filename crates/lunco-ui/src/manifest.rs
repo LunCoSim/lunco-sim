@@ -18,6 +18,15 @@ pub enum RuntimeUiSurfaceOwner {
     #[default]
     Workspace,
     Application,
+    /// The application's layer above every other, which a Twin cannot change.
+    System,
+}
+
+impl RuntimeUiSurfaceOwner {
+    /// Whether the application owns the surface, whatever Twin is active.
+    pub fn is_application(self) -> bool {
+        self != Self::Workspace
+    }
 }
 
 /// One authored perspective or a bounded set, using the same field and gate
@@ -695,19 +704,31 @@ pub enum RuntimeUiWindowAnchor {
 impl RuntimeUiManifest {
     pub(crate) fn apply_workspace_layer(&mut self, layer: &Self) -> Result<(), String> {
         for surface in &layer.surfaces {
-            if surface.owner == RuntimeUiSurfaceOwner::Application || surface.built_in_hud {
+            if surface.owner.is_application() || surface.built_in_hud {
                 return Err(format!(
-                    "Twin runtime UI surface '{}' cannot declare application ownership or built-in HUD membership",
+                    "Twin runtime UI surface '{}' cannot declare application or system ownership or built-in HUD membership",
                     surface.id
                 ));
             }
             if self.surfaces.iter().any(|existing| {
-                existing.owner == RuntimeUiSurfaceOwner::Application
+                existing.owner.is_application()
                     && (existing.id == surface.id || existing.namespace == surface.namespace)
             }) {
                 return Err(format!(
                     "Twin runtime UI surface '{}' conflicts with an application surface",
                     surface.id
+                ));
+            }
+            if let Some(action) = surface.actions.iter().find(|action| {
+                self.surfaces
+                    .iter()
+                    .filter(|existing| existing.owner.is_application())
+                    .flat_map(|existing| &existing.actions)
+                    .any(|existing| existing.callback == action.callback)
+            }) {
+                return Err(format!(
+                    "Twin runtime UI surface '{}' cannot redefine the application callback '{}'",
+                    surface.id, action.callback
                 ));
             }
             let mut surface = surface.clone();
@@ -828,7 +849,7 @@ impl RuntimeUiManifest {
                 require_non_empty("workspace page host", &workspace.host)?;
                 require_non_empty("workspace default page", &workspace.default_page)?;
                 if let Some(setting) = &workspace.selection_setting {
-                    if surface.owner == RuntimeUiSurfaceOwner::Application {
+                    if surface.owner.is_application() {
                         return Err(format!(
                             "application workspace `{}` cannot bind Twin page settings",
                             surface.id
@@ -881,7 +902,7 @@ impl RuntimeUiManifest {
                         default_found = true;
                     }
                     if let Some(setting) = &page.setting {
-                        if surface.owner == RuntimeUiSurfaceOwner::Application {
+                        if surface.owner.is_application() {
                             return Err(format!(
                                 "application workspace `{}` cannot bind Twin page settings",
                                 surface.id
@@ -1023,7 +1044,7 @@ impl RuntimeUiManifest {
                 require_non_empty("surface gate", gate)?;
             }
             if let Some(setting) = &surface.setting {
-                if surface.owner == RuntimeUiSurfaceOwner::Application {
+                if surface.owner.is_application() {
                     return Err(format!(
                         "application surface '{}' cannot bind a Twin setting",
                         surface.id
@@ -1080,6 +1101,22 @@ impl RuntimeUiManifest {
                         ));
                     }
                 }
+            }
+            // Nothing outside the layer may decide whether or where it shows.
+            if surface.owner == RuntimeUiSurfaceOwner::System
+                && (surface.workspace.is_some()
+                    || surface.gate.is_some()
+                    || surface.visible_in_perspective.is_some()
+                    || matches!(
+                        surface.placement,
+                        RuntimeUiPlacementDefinition::DockPanel { .. }
+                            | RuntimeUiPlacementDefinition::Panel { .. }
+                    ))
+            {
+                return Err(format!(
+                    "system runtime UI surface `{}` cannot have pages, a gate, a perspective or a dock placement",
+                    surface.id
+                ));
             }
             if surface.modal && !surface.interactive {
                 return Err(format!(

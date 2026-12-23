@@ -60,6 +60,7 @@ pub use shortcut::RuntimeUiShortcutRecording;
 mod slider;
 mod style;
 mod surface;
+mod system_layer;
 mod table;
 mod text_input;
 mod tooltip;
@@ -85,6 +86,7 @@ use rows::*;
 use scroll::*;
 use style::*;
 pub use surface::*;
+use system_layer::emit_action;
 use text_input::*;
 pub use values::{
     ClearRuntimeUiValues, InspectRuntimeUiValues, RuntimeUiValue, RuntimeUiValues,
@@ -387,6 +389,7 @@ impl Plugin for RuntimeUiPlugin {
         install_runtime_ui_style_handoff(app);
         install_runtime_ui_render_readiness(app);
         layout_gate::install(app);
+        system_layer::install(app);
         offscreen::install(app);
         register_runtime_ui_form_commands(app);
     }
