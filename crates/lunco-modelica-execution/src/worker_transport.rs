@@ -1630,7 +1630,7 @@ pub fn __lc_test_dispatch_compile(model_name: &str, source: &str) {
         initial_inputs: Vec::new(),
         initial_state_values: None,
         // A transport smoke-test compile drives no predicted body.
-        realtime_safe: false,
+        live_solver: Default::default(),
     };
     if let Err(e) = tx.send(cmd) {
         bevy::log::error!("[worker_transport] dispatch_compile: send failed: {e}");

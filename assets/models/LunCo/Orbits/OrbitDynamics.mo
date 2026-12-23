@@ -8,6 +8,9 @@ within LunCo.Orbits;
 // The elements here describe the first instant, while those of SecularOrbit are
 // averages over an orbit. With j2 the same numbers give the same plane, but
 // periods up to about ten seconds apart in low orbit.
+//
+// The nominal values tell the solver the size of a state, so its tolerance does not
+// become finer than a floating-point metre where a coordinate passes through zero.
 model OrbitDynamics "Motion under gravity, oblateness and applied acceleration"
   extends LunCo.Icons.Orbit;
 
@@ -28,17 +31,17 @@ model OrbitDynamics "Motion under gravity, oblateness and applied acceleration"
   input Real acceleration_z(unit = "m/s2") = 0.0 "Applied acceleration, inertial Z";
 
   output Real orbit_time_s(unit = "s") "Celestial time this state belongs to";
-  output Real position_x(unit = "m");
-  output Real position_y(unit = "m");
-  output Real position_z(unit = "m");
-  output Real velocity_x(unit = "m/s");
-  output Real velocity_y(unit = "m/s");
-  output Real velocity_z(unit = "m/s");
+  output Real position_x(unit = "m", nominal = 1e7);
+  output Real position_y(unit = "m", nominal = 1e7);
+  output Real position_z(unit = "m", nominal = 1e7);
+  output Real velocity_x(unit = "m/s", nominal = 1e4);
+  output Real velocity_y(unit = "m/s", nominal = 1e4);
+  output Real velocity_z(unit = "m/s", nominal = 1e4);
   output Real radius(unit = "m") "Distance from the centre of the body";
 protected
   parameter Real deg = 3.141592653589793/180;
-  Real start_time "Celestial time of the first state, s";
-  Real elapsed "Celestial time integrated since then, s";
+  Real start_time(nominal = 1e9) "Celestial time of the first state, s";
+  Real elapsed(nominal = 1e4) "Celestial time integrated since then, s";
   Real pull "Point-mass acceleration per metre of position, 1/s2";
   Real bulge "Strength of the j2 term, dimensionless";
   Real polar "(z/radius)^2";

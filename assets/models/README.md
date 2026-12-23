@@ -59,11 +59,13 @@ names either way, so a scene flips sources by changing that one authored input.
 
 `LunCo/Orbits/` owns spacecraft motion around one central body. `SecularOrbit`
 is the closed-form orbit with secular J2 drift, exact at any celestial rate;
-`OrbitDynamics` integrates gravity, J2 and an applied acceleration, for thrust
-and drag. Both publish a state that names its own celestial time; wire it to a
+`OrbitDynamics` integrates gravity, J2 and an applied acceleration.
+`EarthOrbitForces` supplies that acceleration for air drag, the Sun and the Moon.
+Both orbits publish a state that names its own celestial time; wire it to a
 prim with `LunCoOrbitStateAPI` (see
 [`43-orbital-view.md`](../../docs/architecture/43-orbital-view.md)).
-`assets/scenes/tests/orbit_state.usda` is the gate.
+`assets/scenes/tests/orbit_state.usda` and `orbit_forces.usda`, beside a flight in
+NASA's GMAT, are the gates.
 
 ## Library version and interface changes
 
@@ -83,6 +85,13 @@ commit.
 The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
+
+### 2.1.0 (2026-12-23)
+
+- Added `LunCo.Orbits.EarthOrbitForces` (air drag, Sun and Moon), the functions
+  `airDensity`, `sunPosition`, `moonPosition` and `tidalPull`, and the runnable
+  `Examples.ForcesAgainstGmat`.
+- `SecularOrbit` gained the parameter `decay_m_day`, 0 by default.
 
 ### 2.0.0 (2026-12-22)
 

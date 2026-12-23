@@ -93,6 +93,7 @@ ui = [
     "dep:bevy",
     "dep:lunco-luncosim-ui",
     "lunco-scene-runner/ui",
+    "lunco-scene-runner/datasets",
     "lunco-luncosim-ui/avatar-ui",
     "lunco-luncosim-runtime/experiments",
 ]
@@ -107,7 +108,7 @@ package-icons = ["lunco-luncosim-ui?/package-icons", "dep:winresource"]
 # Lean headless multiplayer server: API + networking host, NO `ui`. Build with
 # `--no-default-features --features server`. Celestial data remains external
 # through the runtime asset and dataset pipelines.
-server = ["lunco-luncosim-runtime/server"]
+server = ["lunco-luncosim-runtime/server", "lunco-scene-runner/datasets"]
 luncosim = []
 # Compile the API in. Transport is chosen automatically: the native HTTP
 # server comes from `lunco-api-transport/transport-http` (added to `default` above);

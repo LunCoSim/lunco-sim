@@ -179,6 +179,7 @@ class "LunCoProgramAPI"
     uniform token info:sourceAsset:subIdentifier = ""
     uniform bool lunco:program:realtimeSafe = false
     uniform double lunco:program:communicationPeriod
+    uniform double lunco:program:solverTolerance
 }
 
 class "LunCoModelicaTopologyAPI"

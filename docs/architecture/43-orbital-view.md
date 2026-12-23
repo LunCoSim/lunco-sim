@@ -62,9 +62,20 @@ changed while physics is paused.
 
 `LunCo.Orbits.SecularOrbit` is a function of `celestial_time_s`: use it for fast
 clocks and after seeks. `LunCo.Orbits.OrbitDynamics` integrates the equations of
-motion at `celestial_rate`, with an applied acceleration for thrust and drag; a
+motion at `celestial_rate`, with an applied acceleration for thrust and drag.
+Author `lunco:program:solverTolerance` for a run of more than a few orbits: the
+live default of 1e-6 is an error of 7 m in a low orbit at every step. A
 seek of the celestial clock does not move it, and its solver must resolve the
 orbit within one tick.
+
+`LunCo.Orbits.EarthOrbitForces` gives the acceleration from air drag, the Sun and
+the Moon; connect it to `OrbitDynamics`. For a satellite of 4 kg at 550 km, drag
+moves the position by 16 km in three days, the Sun and the Moon by about 0.3 km
+in a week. Next to a flight in NASA's GMAT R2026a with all its forces, the model
+stays within 2 km for three days (`Examples.ForcesAgainstGmat`, gated by
+`assets/scenes/tests/orbit_forces.usda`). `SecularOrbit` has `decay_m_day` for a
+steady fall. What the air really does depends on the Sun's activity, which
+`density_factor` stands for: at solar maximum drag can be ten times stronger.
 
 Speed and step are the ordinary controls of any participant, and none of them
 changes the orbit:
@@ -75,6 +86,7 @@ changes the orbit:
 | `SetCelestialClock` `scale` | Sky and orbits only, up to 100 000 times |
 | `SetSimulationRate` `hz` | Step of physics and of every model |
 | `lunco:program:communicationPeriod` | Longer exchange step of one model, a whole number of ticks |
+| `lunco:program:solverTolerance` | Error the solver of one model may make in one step |
 | `RunExperiment` `dt`, `solver`, `tolerance` | Batch run without a scene, as fast as possible |
 
 `LunCo.Orbits.Examples.LowEarthOrbit` supplies its own clock, so it runs as a

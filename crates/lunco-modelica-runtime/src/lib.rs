@@ -168,6 +168,41 @@ pub fn resolve_communication_period_secs(
         .map(Some)
 }
 
+/// What an authored program asks of its live solver.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModelicaLiveSolverRequest {
+    /// The program promised to be fast enough to drive a predicted body.
+    pub realtime_safe: bool,
+    /// Relative and absolute error per internal step; `None` takes
+    /// [`LIVE_TOLERANCE`].
+    pub tolerance: Option<f64>,
+}
+
+/// Solver tolerance of a live model whose program asks for none.
+///
+/// Deliberately neither the model's `experiment(Tolerance=…)` annotation nor the
+/// batch runner's default: those describe an offline run.
+pub const LIVE_TOLERANCE: f64 = 1e-6;
+
+/// Tightest tolerance a live solver accepts. Below it the rounding of `f64`
+/// is larger than the error the solver would control.
+pub const MIN_LIVE_TOLERANCE: f64 = 1e-13;
+
+/// Resolve the authored solver tolerance of one program. Omission means
+/// [`LIVE_TOLERANCE`] (`None`); an explicit malformed value is an authoring error.
+pub fn resolve_solver_tolerance(authored: bool, value: Option<f64>) -> Result<Option<f64>, String> {
+    if !authored {
+        return Ok(None);
+    }
+    let value = value.ok_or_else(|| "not a valid authored real value".to_string())?;
+    if !(MIN_LIVE_TOLERANCE..=1e-2).contains(&value) {
+        return Err(format!(
+            "invalid Modelica solver tolerance {value:?}; expected a value from {MIN_LIVE_TOLERANCE:?} to 0.01"
+        ));
+    }
+    Ok(Some(value))
+}
+
 /// Values exchanged in one accepted Modelica communication transaction.
 ///
 /// Inputs and outputs are retained together so observations can distinguish a
@@ -400,7 +435,7 @@ pub enum ModelicaCommand {
         execution_domain: ModelicaExecutionDomain,
         model_name: String,
         source: String,
-        realtime_safe: bool,
+        live_solver: ModelicaLiveSolverRequest,
         doc_uri: String,
         extra_sources: Vec<(String, String)>,
         /// Compiler source-root revision admitted by interface preparation.
@@ -827,6 +862,9 @@ pub struct ModelicaModel {
     pub target_time: f64,
     /// Authored communication period; `None` exchanges on every tick.
     pub communication_period_secs: Option<f64>,
+    /// What the authored program asks of the solver; kept across recompiles.
+    #[reflect(ignore)]
+    pub live_solver: ModelicaLiveSolverRequest,
     /// Resettable child of the authoritative physics tick.
     #[reflect(ignore)]
     pub master_clock: lunco_core_runtime::TickClock,
@@ -897,6 +935,7 @@ impl Default for ModelicaModel {
             current_time: 0.0,
             target_time: 0.0,
             communication_period_secs: None,
+            live_solver: ModelicaLiveSolverRequest::default(),
             master_clock: Default::default(),
             communication_tick: 0,
             next_communication_time: 0.0,

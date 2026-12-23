@@ -43,10 +43,7 @@ pub(super) fn execute_wasm(
     );
     let inputs = merge_instance_values(&compiled.authored_bindings.initial_inputs, &initial_inputs);
     let plan = live_build_plan(
-        solver::RuntimeProfile {
-            live: true,
-            predicted: false,
-        },
+        lunco_modelica_runtime::ModelicaLiveSolverRequest::default(),
         &parameters,
         &inputs,
         compiled.prepared_source_key,
@@ -254,10 +251,7 @@ pub(super) fn compiled_work(
         &pending.initial_inputs,
     );
     let plan = live_build_plan(
-        solver::RuntimeProfile {
-            live: true,
-            predicted: false,
-        },
+        lunco_modelica_runtime::ModelicaLiveSolverRequest::default(),
         &parameters,
         &inputs,
         comp_res.prepared_source_key,

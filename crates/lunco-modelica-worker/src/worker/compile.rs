@@ -520,15 +520,18 @@ fn dispatch_one(
                 model.session_id,
                 model.inputs.clone(),
                 model.communication_period_secs,
+                model.live_solver,
                 model.is_compiled,
                 model.is_compiling,
                 model.compiled_generation,
             )
         })
     });
-    let communication_period = existing
+    let communication_period = existing.as_ref().and_then(|(_, _, period, ..)| *period);
+    let live_solver = existing
         .as_ref()
-        .and_then(|(_, _, period, _, _, _)| *period);
+        .map(|(_, _, _, live_solver, ..)| *live_solver)
+        .unwrap_or_default();
     if let Err(error) = communication_period
         .map(lunco_modelica_runtime::validate_communication_period_secs)
         .transpose()
@@ -551,7 +554,7 @@ fn dispatch_one(
                     && model.source_snapshot.as_ref() == Some(&source_snapshot)
             })
         && existing.as_ref().is_some_and(
-            |(_, _, _, is_compiled, is_compiling, compiled_generation)| {
+            |(_, _, _, _, is_compiled, is_compiling, compiled_generation)| {
                 *is_compiled && !*is_compiling && *compiled_generation == generation
             },
         )
@@ -823,7 +826,7 @@ fn dispatch_one(
     };
     let mut inputs = existing
         .as_ref()
-        .map(|(_, inputs, _, _, _, _)| inputs.clone())
+        .map(|(_, inputs, ..)| inputs.clone())
         .unwrap_or_default();
 
     let initial_state_values = connected_inputs.state_values;
@@ -902,6 +905,7 @@ fn dispatch_one(
         current_time: 0.0,
         target_time: 0.0,
         communication_period_secs: communication_period,
+        live_solver,
         master_clock: Default::default(),
         communication_tick: 0,
         next_communication_time: 0.0,
@@ -921,9 +925,7 @@ fn dispatch_one(
         next_step_id: 1,
         is_compiling: true,
         is_compiled: false,
-        compiled_generation: existing
-            .as_ref()
-            .map_or(0, |(_, _, _, _, _, generation)| *generation),
+        compiled_generation: existing.as_ref().map_or(0, |(.., generation)| *generation),
         live_solver_snapshot: None,
         variable_metadata: None,
         construction_profile: None,
@@ -986,7 +988,7 @@ fn dispatch_one(
             expected_library_revision,
             initial_inputs,
             initial_state_values,
-            realtime_safe: false,
+            live_solver,
         })
         .is_err()
     {

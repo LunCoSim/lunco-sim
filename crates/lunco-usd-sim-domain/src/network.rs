@@ -9,6 +9,19 @@ use super::*;
 
 const COMMUNICATION_PERIOD_ATTR: &str = "lunco:program:communicationPeriod";
 
+const SOLVER_TOLERANCE_ATTR: &str = "lunco:program:solverTolerance";
+
+/// The solver tolerance one Modelica program authors, or `None` for the live default.
+pub fn program_solver_tolerance(
+    view: &dyn ComposedReader,
+    path: &SdfPath,
+) -> Result<Option<f64>, String> {
+    lunco_modelica_runtime::resolve_solver_tolerance(
+        view.has_authored_attribute(path, SOLVER_TOLERANCE_ATTR),
+        view.real(path, SOLVER_TOLERANCE_ATTR),
+    )
+}
+
 /// Aggregate member communication periods for one generated Modelica solver.
 ///
 /// Periods are compared within the communication tolerance rather than by raw
@@ -23,13 +36,6 @@ pub(super) fn aggregate_communication_periods<I>(
 where
     I: IntoIterator<Item = Result<(String, Option<f64>), DomainProjectionError>>,
 {
-    const SAME_PERIOD_EPS_S: f64 = 1e-9;
-    let describe = |period: Option<f64>| {
-        period.map_or_else(
-            || "every master tick".to_owned(),
-            |period| format!("{period:.9}s"),
-        )
-    };
     let mut errors = Vec::new();
     let mut selected: Option<(String, Option<f64>)> = None;
     for period in periods {
@@ -88,6 +94,36 @@ fn network_communication_period(
         })?;
         Ok((component.path.clone(), period))
     }))
+}
+
+/// The strictest tolerance any member asks for. One solver runs the whole
+/// network, and a tighter one keeps every member's promise.
+fn network_solver_tolerance(
+    view: &dyn ComposedReader,
+    components: &[DomainComponent],
+) -> Result<Option<f64>, Vec<DomainProjectionError>> {
+    let mut strictest: Option<f64> = None;
+    let mut errors = Vec::new();
+    for component in components {
+        let tolerance = SdfPath::new(&component.path)
+            .map_err(|error| error.to_string())
+            .and_then(|path| program_solver_tolerance(view, &path));
+        match tolerance {
+            Ok(Some(value)) => {
+                strictest = Some(strictest.map_or(value, |current| current.min(value)));
+            }
+            Ok(None) => {}
+            Err(reason) => errors.push(DomainProjectionError {
+                path: format!("{}.{SOLVER_TOLERANCE_ATTR}", component.path),
+                message: reason,
+            }),
+        }
+    }
+    if errors.is_empty() {
+        Ok(strictest)
+    } else {
+        Err(errors)
+    }
 }
 
 /// Read one composed network root as a network, or say why it cannot be one.
@@ -328,6 +364,7 @@ pub(super) fn read_network_with_members(
             input_sources: BTreeMap::new(),
             outputs: BTreeMap::new(),
             communication_period_secs: None,
+            solver_tolerance: None,
             pending_sources: true,
         }));
     }
@@ -348,6 +385,7 @@ pub(super) fn read_network_with_members(
         let _span = bevy::log::info_span!("domain_network_communication_period").entered();
         network_communication_period(view, &components)?
     };
+    let solver_tolerance = network_solver_tolerance(view, &components)?;
     let _boundary_span = bevy::log::info_span!("domain_network_boundary").entered();
     let attrs = view.attr_names(root);
     let boundary_index = lunco_usd_bevy_core::program::ModelicaNetworkBoundaryIndex::new(
@@ -502,6 +540,7 @@ pub(super) fn read_network_with_members(
         input_sources,
         outputs,
         communication_period_secs,
+        solver_tolerance,
         pending_sources: false,
     };
     let mut errors = {

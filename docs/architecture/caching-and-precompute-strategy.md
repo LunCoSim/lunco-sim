@@ -61,7 +61,7 @@ schedule ordering encodes a data dependency. Those look cacheable and are not
 | In-memory async dedup | **The ECS idiom** — a `Task` *Component* + `Without<BakeTask>` in the spawning query (`lunco-environment/src/horizon.rs:274`, `terrain-surface/src/derived_layers.rs:96`, …) | Entity-keyed load with in-flight dedup **for free** — the query filter *is* the pending set. |
 | I/O chokepoint | `lunco-storage` `atomic_write` / `read_file_sync` | Cross-target, wasm-aware; tmp+fsync+rename. |
 | SHA-256 asset pinning | `lunco-assets-download/src/download.rs` | Integrity + skip-redownload on hash match. |
-| rumoca parse cache | `.cache/rumoca/parsed-files/` (content-hash keyed) + `parsed-library.bin` bincode bundle | Cold-parse avoidance for Modelica source libraries. |
+| rumoca parse cache | `.cache/rumoca/parsed-files/` (content-hash keyed) + `parsed-library-v2.bin` bincode bundle, whose files are named relative to the library folder | Cold-parse avoidance for Modelica source libraries. |
 | Structural change-detection | `Added<SimConnection>` (`lunco-cosim/src/lib.rs:252`), USD `Without<Marker>` gates | Recompute-only-on-change is already idiomatic here. |
 | **Real CIDv1 content-address** | `lunco-hash/src/lib.rs:118-140`, used by `lunco-networking-scenario/src/lib.rs` | IPLD CIDv1 (raw `0x55` + sha2-256), `ipfs add`-compatible; incremental fail-closed verify (`lunco-networking-sync/src/scenario_sync.rs:88-94`). The hash substrate owns the algorithm; scenario owns the manifest/wire contract and sync owns only transfer. |
 | **OPFS web blob backend** | `lunco-storage/src/opfs_storage.rs` | Working async `read`/`write`/`exists` on wasm via `createWritable` (main-thread-legal). Path-keyed on `StorageHandle::File`. |

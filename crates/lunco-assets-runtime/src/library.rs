@@ -35,6 +35,8 @@ pub enum LibrarySource {
 pub struct FilesystemLibrary {
     root: PathBuf,
     files: std::collections::BTreeSet<PathBuf>,
+    #[cfg(not(target_arch = "wasm32"))]
+    reader: lunco_assets_core::NativeAssetReader,
 }
 
 impl FilesystemLibrary {
@@ -74,10 +76,34 @@ struct InstalledLibrarySources {
     primary_filesystem_root: Option<PathBuf>,
 }
 
-static GLOBAL_LIBRARY_SOURCES: OnceLock<InstalledLibrarySources> = OnceLock::new();
+/// The installed store. A computer without the downloadable library starts with
+/// the engine's own sources; the library is added once when it is installed.
+/// Sources already published keep their index and their identity.
+struct LibraryStore {
+    without_library: OnceLock<InstalledLibrarySources>,
+    with_library: OnceLock<InstalledLibrarySources>,
+}
+
+impl LibraryStore {
+    const fn new() -> Self {
+        Self {
+            without_library: OnceLock::new(),
+            with_library: OnceLock::new(),
+        }
+    }
+
+    fn get(&self) -> Option<&InstalledLibrarySources> {
+        self.with_library
+            .get()
+            .or_else(|| self.without_library.get())
+    }
+}
+
+static GLOBAL_LIBRARY_SOURCES: LibraryStore = LibraryStore::new();
 
 /// Install source roots and identify the configured library root, if present.
-/// The primary root must be one of the installed filesystem sources.
+/// The primary root must be one of the installed filesystem sources. A store
+/// installed without a library accepts one later, after its first sources.
 pub fn install_global_library_sources(
     sources: Vec<LibrarySource>,
     primary_filesystem_root: Option<PathBuf>,
@@ -86,7 +112,7 @@ pub fn install_global_library_sources(
 }
 
 fn install_sources(
-    slot: &OnceLock<InstalledLibrarySources>,
+    store: &LibraryStore,
     sources: Vec<LibrarySource>,
     primary_filesystem_root: Option<PathBuf>,
 ) -> std::io::Result<()> {
@@ -105,13 +131,42 @@ fn install_sources(
         sources,
         primary_filesystem_root,
     };
+    let slot = if candidate.primary_filesystem_root.is_some() {
+        if let Some(earlier) = store.without_library.get()
+            && !starts_with(&candidate.sources, &earlier.sources)
+        {
+            return Err(identity_change());
+        }
+        &store.with_library
+    } else if store.with_library.get().is_some() {
+        return Err(identity_change());
+    } else {
+        &store.without_library
+    };
     let installed = slot.get_or_init(|| candidate.clone());
-    let same = installed.primary_filesystem_root == candidate.primary_filesystem_root
+    if installed.primary_filesystem_root == candidate.primary_filesystem_root
         && installed.sources.len() == candidate.sources.len()
-        && installed
-            .sources
+        && starts_with(&installed.sources, &candidate.sources)
+    {
+        Ok(())
+    } else {
+        Err(identity_change())
+    }
+}
+
+fn identity_change() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "installed source-library identities are immutable; restart to select another store",
+    )
+}
+
+/// Whether `sources` begins with exactly the stores of `prefix`.
+fn starts_with(sources: &[LibrarySource], prefix: &[LibrarySource]) -> bool {
+    sources.len() >= prefix.len()
+        && sources
             .iter()
-            .zip(&candidate.sources)
+            .zip(prefix)
             .all(|(left, right)| match (left, right) {
                 (LibrarySource::Filesystem(left), LibrarySource::Filesystem(right)) => {
                     left.root == right.root
@@ -120,15 +175,7 @@ fn install_sources(
                     Arc::ptr_eq(left, right)
                 }
                 _ => false,
-            });
-    if same {
-        Ok(())
-    } else {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "installed source-library identities are immutable; restart to select another store",
-        ))
-    }
+            })
 }
 
 fn admit_sources(sources: Vec<LibrarySource>) -> std::io::Result<Vec<LibrarySource>> {
@@ -255,6 +302,22 @@ pub fn primary_filesystem_library_root() -> Option<&'static std::path::Path> {
         .and_then(|installed| installed.primary_filesystem_root.as_deref())
 }
 
+/// The library-relative identity, with `/` separators, of a file in the
+/// configured library. A parsed library names its files this way, so it stays
+/// valid when its folder moves.
+pub fn library_file_uri(path: &std::path::Path) -> Option<String> {
+    if has_in_memory_library() {
+        return path.to_str().map(str::to_owned);
+    }
+    relative_uri(primary_filesystem_library_root()?, path)
+}
+
+/// `path` relative to `root`, with `/` separators on every platform.
+pub fn relative_uri(root: &std::path::Path, path: &std::path::Path) -> Option<String> {
+    let relative = path.strip_prefix(root).ok()?.to_str()?;
+    Some(lunco_assets_path::slashed(relative))
+}
+
 impl LibrarySource {
     /// Prepare a complete, language-neutral inventory. Run on a preparation
     /// worker when installing a store after the UI has started.
@@ -275,6 +338,7 @@ impl LibrarySource {
                 })
                 .collect::<std::io::Result<_>>()?;
             Ok(Self::Filesystem(Arc::new(FilesystemLibrary {
+                reader: lunco_assets_core::NativeAssetReader::new(vec![root.clone()]),
                 root,
                 files,
             })))
@@ -506,7 +570,7 @@ mod resolution_tests {
             assert!(catalog.contains(&root.join(path)));
             assert_eq!(catalog.read(path).unwrap(), parity.read(path).unwrap());
         }
-        let slot = OnceLock::new();
+        let slot = LibraryStore::new();
         install_sources(&slot, vec![native.clone()], Some(root.clone())).unwrap();
         install_sources(&slot, vec![native.clone()], Some(root.clone())).unwrap();
         assert_eq!(
@@ -517,14 +581,14 @@ mod resolution_tests {
         assert!(install_sources(&slot, vec![memory.clone()], None).is_err());
         assert!(
             install_sources(
-                &OnceLock::new(),
+                &LibraryStore::new(),
                 vec![native.clone()],
                 Some(outside.clone())
             )
             .is_err()
         );
 
-        let additional_source = OnceLock::new();
+        let additional_source = LibraryStore::new();
         install_sources(&additional_source, vec![native.clone()], None).unwrap();
         assert!(
             additional_source
@@ -532,6 +596,35 @@ mod resolution_tests {
                 .unwrap()
                 .primary_filesystem_root
                 .is_none()
+        );
+        // A library installed later joins after the sources already published.
+        let library_root = folder.path().join("downloaded");
+        std::fs::create_dir_all(library_root.join("Modelica")).unwrap();
+        std::fs::write(library_root.join("Modelica/package.mo"), b"x").unwrap();
+        let library = LibrarySource::filesystem(library_root).unwrap();
+        let library_root = library.base().to_path_buf();
+        let reordered = vec![library.clone(), native.clone()];
+        assert!(
+            install_sources(&additional_source, reordered, Some(library_root.clone())).is_err()
+        );
+        let extended = vec![native.clone(), library.clone()];
+        install_sources(
+            &additional_source,
+            extended.clone(),
+            Some(library_root.clone()),
+        )
+        .unwrap();
+        install_sources(&additional_source, extended, Some(library_root.clone())).unwrap();
+        let current = additional_source.get().unwrap();
+        assert_eq!(current.sources.len(), 2);
+        assert_eq!(
+            current.primary_filesystem_root.as_deref(),
+            Some(library_root.as_path())
+        );
+        assert!(install_sources(&additional_source, vec![native.clone()], None).is_err());
+        assert_eq!(
+            relative_uri(&library_root, &library_root.join("Modelica/package.mo")).as_deref(),
+            Some("Modelica/package.mo")
         );
         for source in [&native, &memory] {
             assert_eq!(source.read(literal).unwrap(), Some(b"inside".to_vec()));
@@ -570,11 +663,7 @@ mod resolution_tests {
 /// resolve to this identity; readers never expose the store's cache location.
 pub use lunco_assets_path::LIBRARY_SCHEME;
 
-#[derive(Default)]
-struct LibraryReader {
-    #[cfg(not(target_arch = "wasm32"))]
-    native_readers: OnceLock<Vec<Option<lunco_assets_core::NativeAssetReader>>>,
-}
+struct LibraryReader;
 
 impl bevy::asset::io::AssetReader for LibraryReader {
     async fn read<'a>(
@@ -582,28 +671,11 @@ impl bevy::asset::io::AssetReader for LibraryReader {
         path: &'a std::path::Path,
     ) -> Result<impl bevy::asset::io::Reader + 'a, bevy::asset::io::AssetReaderError> {
         use bevy::asset::io::{AssetReaderError, Reader, SliceReader};
-        let (_index, source, relative) = source_request(path)?;
+        let (source, relative) = source_request(path)?;
         match source {
             #[cfg(not(target_arch = "wasm32"))]
-            LibrarySource::Filesystem(_) => {
-                let readers = self.native_readers.get_or_init(|| {
-                    global_library_sources()
-                        .iter()
-                        .map(|source| match source {
-                            LibrarySource::Filesystem(root) => {
-                                Some(lunco_assets_core::NativeAssetReader::new(vec![
-                                    root.root().to_path_buf(),
-                                ]))
-                            }
-                            LibrarySource::InMemory(_) => None,
-                        })
-                        .collect()
-                });
-                let reader = readers
-                    .get(_index)
-                    .and_then(Option::as_ref)
-                    .ok_or_else(|| AssetReaderError::NotFound(path.to_path_buf()))?;
-                Ok(Box::new(reader.read(relative).await?) as Box<dyn Reader + 'a>)
+            LibrarySource::Filesystem(library) => {
+                Ok(Box::new(library.reader.read(relative).await?) as Box<dyn Reader + 'a>)
             }
             LibrarySource::InMemory(tree) => {
                 let bytes = tree
@@ -645,7 +717,7 @@ impl bevy::asset::io::AssetReader for LibraryReader {
         &'a self,
         path: &'a std::path::Path,
     ) -> Result<bool, bevy::asset::io::AssetReaderError> {
-        let (_, source, relative) = source_request(path)?;
+        let (source, relative) = source_request(path)?;
         match source {
             #[cfg(not(target_arch = "wasm32"))]
             LibrarySource::Filesystem(root) => {
@@ -667,12 +739,12 @@ impl bevy::asset::io::AssetReader for LibraryReader {
 }
 
 pub(crate) fn library_asset_source() -> bevy::asset::io::AssetSourceBuilder {
-    bevy::asset::io::AssetSourceBuilder::new(|| Box::new(LibraryReader::default()))
+    bevy::asset::io::AssetSourceBuilder::new(|| Box::new(LibraryReader))
 }
 
 fn source_request(
     path: &std::path::Path,
-) -> std::io::Result<(usize, &'static LibrarySource, &std::path::Path)> {
+) -> std::io::Result<(&'static LibrarySource, &std::path::Path)> {
     validate_request(path)?;
     let mut components = path.components();
     let index = components
@@ -699,7 +771,7 @@ fn source_request(
         ));
     }
     validate_request(&relative)?;
-    Ok((index, source, relative))
+    Ok((source, relative))
 }
 
 /// Address a resource beside an already selected source file. The authority
@@ -739,7 +811,7 @@ pub fn library_resource_path(
 
 /// Native read-side mirror of the registered source-library reader.
 pub fn library_resource_local_path(path: &std::path::Path) -> std::io::Result<Option<PathBuf>> {
-    let (_, source, _relative) = source_request(path)?;
+    let (source, _relative) = source_request(path)?;
     match source {
         #[cfg(not(target_arch = "wasm32"))]
         LibrarySource::Filesystem(root) => owned_path(root.root(), &_relative),

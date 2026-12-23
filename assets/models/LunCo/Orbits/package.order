@@ -1,7 +1,12 @@
 stateFromElements
 eccentricAnomaly
 fixedStep
+airDensity
+sunPosition
+moonPosition
+tidalPull
 SecularOrbit
 OrbitDynamics
+EarthOrbitForces
 FixedStepOrbit
 Examples

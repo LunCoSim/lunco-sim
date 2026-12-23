@@ -10,7 +10,16 @@ name = "Modelica Standard Library"
 version = "4.1.0"
 url = "https://github.com/modelica/ModelicaStandardLibrary/archive/refs/tags/v4.1.0.tar.gz"
 dest = "library"
-# sha256 = ""  # fill after first download
+sha256 = "39b0b3bbb8fc5f2ef3e436a4a0d635d764b890bf968e64ff4e15e558515fc430"
+# A model that uses one of these packages downloads the library when needed.
+provides = [
+    "Complex",
+    "Modelica",
+    "ModelicaReference",
+    "ModelicaServices",
+    "ModelicaTest",
+    "ObsoleteModelica4",
+]
 
 [thermofluidstream]
 name = "DLR Thermofluid Stream Library"

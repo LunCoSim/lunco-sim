@@ -9740,6 +9740,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.0",
  "tar",
+ "tempfile",
  "web-time",
  "zstd 0.13.3",
 ]

@@ -19,6 +19,9 @@ const FORWARDED: &[&str] = &[
     "--readiness-timeout",
 ];
 
+/// Flags without a value, forwarded unchanged to every case process.
+const FORWARDED_SWITCHES: &[&str] = &["--datasets"];
+
 /// The verdict of one case process, read from its exit code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CaseVerdict {
@@ -52,6 +55,7 @@ luncosim test-twin — run a Twin's preflight and every [verification] case.
 USAGE:
     luncosim test-twin --twin <PATH> [--max-ticks N] [--tick-hz HZ] [--threads N]
                [--jitter FRAC] [--seed U64] [--readiness-timeout SECS]
+               [--datasets]
 
     --twin PATH   REQUIRED. Twin folder whose twin.toml declares [verification] cases.
     Other flags are forwarded to each `luncosim test` case process.
@@ -91,6 +95,10 @@ fn parse(args: &[String]) -> Result<SuiteArgs, String> {
             _ if FORWARDED.contains(&flag) => {
                 forwarded.extend([flag.to_owned(), value()?]);
                 i += 2;
+            }
+            _ if FORWARDED_SWITCHES.contains(&flag) => {
+                forwarded.push(flag.to_owned());
+                i += 1;
             }
             other => {
                 return Err(format!(
@@ -261,6 +269,9 @@ mod tests {
         let parsed = parse(&args(&["test-twin", "--twin", "t", "--max-ticks", "9"])).unwrap();
         assert_eq!(parsed.twin, PathBuf::from("t"));
         assert_eq!(parsed.forwarded, ["--max-ticks", "9"]);
+        let parsed = parse(&args(&["test-twin", "--datasets", "--twin", "t"])).unwrap();
+        assert_eq!(parsed.twin, PathBuf::from("t"));
+        assert_eq!(parsed.forwarded, ["--datasets"]);
         assert!(parse(&args(&["test-twin"])).is_err());
         assert!(parse(&args(&["test-twin", "--twin", "t", "--scene", "x"])).is_err());
     }

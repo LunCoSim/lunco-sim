@@ -132,6 +132,8 @@ pub struct SynthesisPlan {
     pub layout: SynthesisLayout,
     /// Communication period inherited from the composed Modelica members.
     pub communication_period_secs: Option<f64>,
+    /// Strictest solver tolerance of the composed Modelica members.
+    pub solver_tolerance: Option<f64>,
 }
 
 /// One way of turning a composed USD network root into ONE Modelica compilation unit.
@@ -459,6 +461,7 @@ impl HookSynthesizer {
             units,
             layout,
             communication_period_secs: network.communication_period_secs,
+            solver_tolerance: network.solver_tolerance,
         })))
     }
 }
@@ -2066,6 +2069,7 @@ impl ActuatorWrenchSynthesizer {
             units: Vec::new(),
             layout: SynthesisLayout::default(),
             communication_period_secs: None,
+            solver_tolerance: None,
         })))
     }
 }

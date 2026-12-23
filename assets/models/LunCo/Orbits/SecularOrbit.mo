@@ -2,7 +2,7 @@ within LunCo.Orbits;
 
 // Closed form: the state is a function of celestial time alone, so it is exact
 // at any clock rate and after a jump of the clock. Use OrbitDynamics when
-// thrust or drag acts on the spacecraft.
+// thrust acts on the spacecraft or drag changes with its height.
 model SecularOrbit "Keplerian orbit that drifts with the central body's oblateness"
   extends LunCo.Icons.Orbit;
 
@@ -16,6 +16,8 @@ model SecularOrbit "Keplerian orbit that drifts with the central body's oblatene
   parameter Real arg_periapsis_deg(unit = "deg") = 0.0 "Argument of periapsis at the epoch";
   parameter Real mean_anomaly_deg(unit = "deg") = 0.0 "Mean anomaly at the epoch";
   parameter Real epoch_s(unit = "s") = 0.0 "Epoch of the elements, seconds since J2000";
+
+  parameter Real decay_m_day(unit = "m/d") = 0.0 "Steady fall of the semi-major axis from drag; keep the total far below the air's scale height, about 60 km";
 
   input Real celestial_time_s(unit = "s") = 0.0 "Celestial time, seconds since J2000";
 
@@ -32,16 +34,18 @@ protected
   parameter Real n = sqrt(mu/semi_major_axis^3) "Mean motion, rad/s";
   parameter Real p = semi_major_axis*(1 - eccentricity^2);
   parameter Real k = 1.5*j2*(reference_radius/p)^2*n;
+  parameter Real fall = decay_m_day/86400 "Fall of the semi-major axis, m/s";
   Real elapsed "Celestial time since the epoch of the elements, s";
   Real state[6] "Position, m, and velocity, m/s";
 equation
   elapsed = celestial_time_s - epoch_s;
   orbit_time_s = celestial_time_s;
-  state = LunCo.Orbits.stateFromElements(mu, semi_major_axis, eccentricity, inclination,
+  state = LunCo.Orbits.stateFromElements(mu, semi_major_axis - fall*elapsed, eccentricity, inclination,
     raan_deg*deg - k*cos(inclination)*elapsed,
     arg_periapsis_deg*deg + k*(2 - 2.5*sin(inclination)^2)*elapsed,
     mean_anomaly_deg*deg
-      + (n + k*sqrt(1 - eccentricity^2)*(1 - 1.5*sin(inclination)^2))*elapsed);
+      + (n + k*sqrt(1 - eccentricity^2)*(1 - 1.5*sin(inclination)^2))*elapsed
+      + 0.75*n/semi_major_axis*fall*elapsed^2);
   position_x = state[1];
   position_y = state[2];
   position_z = state[3];

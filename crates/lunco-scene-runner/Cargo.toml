@@ -54,6 +54,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [features]
+datasets = ["lunco-luncosim-runtime/datasets"]
 ui = [
     "dep:lunco-luncosim-edit-ui",
     "dep:lunco-settings",

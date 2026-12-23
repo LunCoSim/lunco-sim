@@ -288,6 +288,21 @@ pub enum SourceRootOwner {
     Replicated(lunco_workspace::ReplicationOwner),
 }
 
+/// What this host knows about the packages of its installable source library.
+/// They join the registry only when the library is installed and indexed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum LibraryInventory {
+    /// The registered roots are complete.
+    #[default]
+    Settled,
+    /// The library is being looked for, downloaded or indexed.
+    Pending,
+    /// The library is not on this computer. Installing it provides these packages.
+    Installable(std::collections::BTreeSet<String>),
+    /// The library could not be installed.
+    Failed(String),
+}
+
 /// Process-wide registry of every named source root. Owned by the
 /// Modelica host/application; populated at host start by inventorying:
 ///  - Bundled examples via [`lunco_assets_runtime::models::model_filenames`].
@@ -301,6 +316,8 @@ pub struct SourceRootRegistry {
     /// namespace results resolve here; the gate transitions state per entry.
     pub roots: HashMap<String, SourceRoot>,
     next_operation_id: u64,
+    library: LibraryInventory,
+    library_wanted: bool,
 }
 
 impl Default for SourceRootRegistry {
@@ -308,6 +325,8 @@ impl Default for SourceRootRegistry {
         Self {
             roots: HashMap::new(),
             next_operation_id: 1,
+            library: LibraryInventory::default(),
+            library_wanted: false,
         }
     }
 }
@@ -422,6 +441,7 @@ impl SourceRootRegistry {
         Self {
             roots,
             next_operation_id: 1,
+            ..Self::default()
         }
     }
 
@@ -568,7 +588,7 @@ impl SourceRootRegistry {
     /// A Twin directory can declare arbitrary top-level Modelica namespaces.
     /// Before its load publishes those names, an apparently missing or
     /// uniquely owned namespace can still acquire another owner.
-    pub fn twin_namespace_inventory_pending(&self) -> bool {
+    fn twin_namespace_inventory_pending(&self) -> bool {
         self.roots.values().any(|root| {
             matches!(root.owner, SourceRootOwner::Twin(_))
                 && matches!(root.kind, SourceRootKind::Disk { .. })
@@ -576,28 +596,95 @@ impl SourceRootRegistry {
         })
     }
 
+    /// Whether one of `namespaces` may still get an owner without any change to
+    /// the sources: a Twin directory or the source library is not published
+    /// yet. A package of a library that is not installed asks for the library.
+    pub fn namespaces_pending<'a>(
+        &mut self,
+        namespaces: impl IntoIterator<Item = &'a str>,
+    ) -> bool {
+        if self.twin_namespace_inventory_pending() {
+            return true;
+        }
+        if self.library == LibraryInventory::Settled {
+            return false;
+        }
+        let mut pending = false;
+        for namespace in namespaces {
+            if !self.owners(namespace).is_empty() {
+                continue;
+            }
+            match &self.library {
+                LibraryInventory::Pending => pending = true,
+                LibraryInventory::Installable(packages) if packages.contains(namespace) => {
+                    self.library_wanted = true;
+                    pending = true;
+                }
+                _ => {}
+            }
+        }
+        pending
+    }
+
+    /// State of the installable source library.
+    pub fn library(&self) -> &LibraryInventory {
+        &self.library
+    }
+
+    /// Publish the state of the installable source library.
+    pub fn set_library(&mut self, library: LibraryInventory) {
+        self.library_wanted &= matches!(library, LibraryInventory::Installable(_));
+        self.library = library;
+    }
+
+    /// Whether a model needs the library that is not installed.
+    pub fn library_wanted(&self) -> bool {
+        self.library_wanted
+    }
+
+    /// Registered source sets that own a top-level namespace, sorted.
+    fn owners(&self, namespace: &str) -> Vec<String> {
+        let mut owners = self
+            .roots
+            .iter()
+            .filter(|(id, entry)| {
+                *id == namespace
+                    || entry
+                        .effective_namespaces()
+                        .iter()
+                        .any(|name| name == namespace)
+            })
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        owners.sort_unstable();
+        owners
+    }
+
+    fn unregistered(&self, namespace: &str) -> String {
+        let missing = format!("Modelica source root `{namespace}` is not registered");
+        match &self.library {
+            LibraryInventory::Settled => missing,
+            LibraryInventory::Pending => {
+                format!("{missing}: the Modelica library is still being prepared, try again")
+            }
+            LibraryInventory::Installable(packages) if packages.contains(namespace) => {
+                format!("{missing}: the Modelica library is not on this computer yet, try again")
+            }
+            LibraryInventory::Installable(_) => missing,
+            LibraryInventory::Failed(error) => {
+                format!("{missing}: the Modelica library is not available ({error})")
+            }
+        }
+    }
+
     /// Resolve a qualified Modelica root to its unique source-set owner.
     /// Registration IDs identify ordinary application roots before first load;
     /// completed parsed namespaces identify Twin-scoped source sets.
     pub fn resolve_source_root(&self, namespace: &str) -> Result<String, String> {
-        let mut owners = self
-            .roots
-            .iter()
-            .filter_map(|(id, entry)| {
-                (id == namespace
-                    || entry
-                        .effective_namespaces()
-                        .iter()
-                        .any(|name| name == namespace))
-                .then(|| id.clone())
-            })
-            .collect::<Vec<_>>();
-        owners.sort_unstable();
+        let owners = self.owners(namespace);
         match owners.as_slice() {
             [id] => Ok(id.clone()),
-            [] => Err(format!(
-                "Modelica source root `{namespace}` is not registered"
-            )),
+            [] => Err(self.unregistered(namespace)),
             _ => Err(format!(
                 "Modelica namespace `{namespace}` has multiple registered source-set owners: {}",
                 owners
@@ -728,10 +815,14 @@ fn drive_native_library_index(
         }));
 }
 
+/// Registration identity of the installed source library.
+pub const LIBRARY_ROOT_ID: &str = "source-bundle";
+
 /// Publish installed library namespaces from its parsed declaration index.
 fn register_indexed_library_source_root(
     _trigger: On<lunco_modelica_index::visual_diagram::LibraryEditorIndexBecameReady>,
     mut registry: ResMut<SourceRootRegistry>,
+    state: Option<ResMut<LibraryLoadState>>,
 ) {
     let namespaces = lunco_modelica_index::visual_diagram::library_class_library()
         .iter()
@@ -744,10 +835,15 @@ fn register_indexed_library_source_root(
         .into_iter()
         .collect::<Vec<_>>();
     if namespaces.is_empty() {
-        bevy::log::error!("[source-roots] installed library index has no declared namespaces");
+        let error = "installed library index has no declared namespaces";
+        bevy::log::error!("[source-roots] {error}");
+        if let Some(mut state) = state {
+            *state = LibraryLoadState::Failed(error.to_owned());
+        }
         return;
     }
-    let id = "source-bundle";
+    let id = LIBRARY_ROOT_ID;
+    registry.set_library(LibraryInventory::Settled);
     registry.roots.insert(
         id.to_owned(),
         SourceRoot {
@@ -1612,9 +1708,11 @@ pub fn admit_compile_roots(
     roots: impl IntoIterator<Item = String>,
     channels: &ModelicaChannels,
 ) -> Result<Vec<String>, String> {
-    let roots = roots
-        .into_iter()
-        .map(|namespace| registry.resolve_source_root(&namespace))
+    let namespaces = roots.into_iter().collect::<Vec<_>>();
+    registry.namespaces_pending(namespaces.iter().map(String::as_str));
+    let roots = namespaces
+        .iter()
+        .map(|namespace| registry.resolve_source_root(namespace))
         .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
     for id in &roots {
         let Some(state) = registry.state(id) else {
@@ -1845,6 +1943,28 @@ mod tests {
             commands.try_recv().is_err(),
             "a ready root is not loaded twice"
         );
+    }
+
+    #[test]
+    fn a_library_package_waits_for_the_library_and_asks_for_it() {
+        let mut registry = SourceRootRegistry::default();
+        assert!(!registry.namespaces_pending(["Modelica"]));
+
+        registry.set_library(LibraryInventory::Pending);
+        assert!(registry.namespaces_pending(["Modelica"]));
+        assert!(!registry.library_wanted());
+
+        registry.set_library(LibraryInventory::Installable(["Modelica".into()].into()));
+        assert!(!registry.namespaces_pending(["Unknown"]));
+        assert!(!registry.library_wanted());
+        assert!(registry.namespaces_pending(["Modelica"]));
+        assert!(registry.library_wanted());
+
+        registry.set_library(LibraryInventory::Failed("no connection".into()));
+        assert!(!registry.library_wanted());
+        assert!(!registry.namespaces_pending(["Modelica"]));
+        let error = registry.resolve_source_root("Modelica").unwrap_err();
+        assert!(error.contains("not registered") && error.contains("no connection"));
     }
 
     #[test]

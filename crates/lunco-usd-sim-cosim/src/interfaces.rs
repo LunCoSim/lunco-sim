@@ -485,7 +485,7 @@ fn admit_interface_roots(world: &mut World, entities: &[(Entity, String)]) -> Re
     }
     world.resource_scope(
         |world, mut registry: Mut<lunco_modelica_source_roots::SourceRootRegistry>| {
-            if registry.twin_namespace_inventory_pending() {
+            if registry.namespaces_pending(roots.iter().map(String::as_str)) {
                 return Ok(false);
             }
             lunco_modelica_source_roots::admit_compile_roots(

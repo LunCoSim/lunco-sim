@@ -308,9 +308,10 @@ pub fn modelica_dir() -> PathBuf {
     cache_subdir("modelica")
 }
 
-/// Return the cache directory assigned to a source library.
+/// Return the cache directory assigned to a source library. Asking for it does
+/// not create it: its existence says that a library is installed.
 pub fn source_library_dir(name: &str) -> PathBuf {
-    cache_subdir(name)
+    cache_dir().join(name)
 }
 
 /// Returns a materialised filesystem path for a source library when its cache
@@ -326,13 +327,23 @@ pub fn source_library_dir(name: &str) -> PathBuf {
 /// the package contents rather than selecting one package by name.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn source_library_root_path(cache_name: &str) -> std::io::Result<Option<PathBuf>> {
-    let root = source_library_dir(cache_name);
-    match std::fs::symlink_metadata(&root) {
+    installed_library_root(&source_library_dir(cache_name))
+}
+
+/// The library at `root`, or `None` when the directory is absent or empty. An
+/// empty one holds no library: a download may have been cancelled in it.
+#[cfg(not(target_arch = "wasm32"))]
+fn installed_library_root(root: &Path) -> std::io::Result<Option<PathBuf>> {
+    match std::fs::symlink_metadata(root) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
         Ok(_) => {}
     }
-    canonical_directory_root(&root).map(Some)
+    let root = canonical_directory_root(root)?;
+    if std::fs::read_dir(&root)?.next().is_none() {
+        return Ok(None);
+    }
+    Ok(Some(root))
 }
 
 /// Admit one explicit native directory identity. Directory mounts, source
@@ -961,6 +972,25 @@ pub fn modelica_entity_dir(entity_name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_missing_or_empty_folder_holds_no_library() {
+        let cache = tempfile::tempdir().unwrap();
+        let library = cache.path().join("library");
+        assert_eq!(installed_library_root(&library).unwrap(), None);
+        assert!(
+            !library.exists(),
+            "looking for a library must not create it"
+        );
+        std::fs::create_dir(&library).unwrap();
+        assert_eq!(installed_library_root(&library).unwrap(), None);
+        std::fs::write(library.join("Complex.mo"), "").unwrap();
+        assert_eq!(
+            installed_library_root(&library).unwrap(),
+            Some(std::fs::canonicalize(&library).unwrap())
+        );
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

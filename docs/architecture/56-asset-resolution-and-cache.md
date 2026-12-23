@@ -148,6 +148,16 @@ by startup admission, the manifest packager and scene-test discovery. Native
 filenames convert to logical IDs only after containment; unrepresentable logical
 names reject rather than being rewritten into another path.
 
+The Modelica Standard Library is an engine dataset. Its manifest entry lists the
+top-level packages it `provides`. A model that uses one of them on a computer
+without the library starts the download, with or without a window, and waits for
+it to be indexed; so does a model compiled while the library is still loading.
+This needs a pinned checksum, like every download that starts without a user
+request. If it fails, the model reports why. A library installed while the
+application runs joins the store after the engine's own models and needs no
+restart. The generated index names files relative to the library folder, so the
+cache can be moved.
+
 The Modelica package browser projects the admitted library inventory. Its native
 adapter uses the existing Modelica file-layout mapper and `LibrarySource::read`;
 the browser adapter projects the admitted parsed bundle. Neither guesses a native

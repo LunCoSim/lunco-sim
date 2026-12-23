@@ -19,12 +19,13 @@ use crossbeam_channel::{Receiver, Sender};
 use lunco_experiments::solver;
 use lunco_modelica_compiler::{ModelicaCompiler, PreparedSourceRoot};
 use lunco_modelica_runtime::{
-    CompileRequested, InFlightModelicaStep, LIVE_INTERNAL_STEP_SECS, LoadSourceRootPayload,
-    MAX_MACRO_STEP_DT, ModelicaCacheLimits, ModelicaChannels, ModelicaCommand,
-    ModelicaInitializationOutcome, ModelicaInterfaceOutcome, ModelicaLiveSolverSnapshot,
-    ModelicaModel, ModelicaNotice, ModelicaPreparationOutcome, ModelicaPreparationResult,
-    ModelicaResult, ModelicaRuntimeProfile, ModelicaSessionStarted, ModelicaSolverCapabilities,
-    ModelicaSolverParameters, ModelicaVariables, ModelicaWorkerResponse, NoticeLevel,
+    CompileRequested, InFlightModelicaStep, LIVE_INTERNAL_STEP_SECS, LIVE_TOLERANCE,
+    LoadSourceRootPayload, MAX_MACRO_STEP_DT, ModelicaCacheLimits, ModelicaChannels,
+    ModelicaCommand, ModelicaInitializationOutcome, ModelicaInterfaceOutcome,
+    ModelicaLiveSolverRequest, ModelicaLiveSolverSnapshot, ModelicaModel, ModelicaNotice,
+    ModelicaPreparationOutcome, ModelicaPreparationResult, ModelicaResult, ModelicaRuntimeProfile,
+    ModelicaSessionStarted, ModelicaSolverCapabilities, ModelicaSolverParameters,
+    ModelicaVariables, ModelicaWorkerResponse, NoticeLevel,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lunco_modelica_runtime::{ModelicaPreparationId, ModelicaResponseSender};
@@ -94,10 +95,11 @@ fn diagnostics_from_sim_error(
 /// Live solver selection and numerical settings. The shared master supplies
 /// exact communication points; the selected backend owns internal integration.
 /// Adaptive sessions use Rumoca's Model Exchange driver, while prediction
-/// requires the registered fixed-step deterministic capability. Live tolerance
-/// and initial/internal step size are independent of offline experiment settings.
+/// requires the registered fixed-step deterministic capability. The tolerance
+/// comes from the authored program, and it and the initial/internal step size are
+/// independent of offline experiment settings.
 fn live_stepper_options(
-    profile: solver::RuntimeProfile,
+    request: ModelicaLiveSolverRequest,
 ) -> Result<
     (
         solver::SolverSpec,
@@ -109,16 +111,17 @@ fn live_stepper_options(
     lunco_modelica_solver::solver_backends::ensure_builtin_solvers();
 
     let spec = solver::resolve(&solver::SolverRequest {
-        profile,
+        profile: runtime_profile(request),
         // The live path takes no authored override: an `experiment(...)`
         // annotation is an offline knob, and the same reasoning that keeps its
         // tolerance out of this loop keeps its solver out.
         authored: None,
     })?;
 
+    let tolerance = request.tolerance.unwrap_or(LIVE_TOLERANCE);
     let parameters = solver::SolverParams {
-        atol: LIVE_TOL,
-        rtol: LIVE_TOL,
+        atol: tolerance,
+        rtol: tolerance,
         // Fixed prediction owns this internal lattice. Adaptive sessions
         // consume the same numerical setting through Rumoca's options adapter.
         h0: Some(LIVE_INTERNAL_STEP_SECS),
@@ -131,17 +134,22 @@ fn live_stepper_options(
     Ok((spec, parameters, options))
 }
 
-/// Resolve execution requirements for one live participant. Prediction is
-/// admitted only by a fixed-step deterministic backend.
-fn profile_for(
-    entity: Entity,
-    realtime_models: &std::collections::HashSet<Entity>,
-) -> solver::RuntimeProfile {
+/// Prediction is admitted only by a fixed-step deterministic backend.
+fn runtime_profile(request: ModelicaLiveSolverRequest) -> solver::RuntimeProfile {
     solver::RuntimeProfile {
         // Everything the worker steps is driven by the frame loop.
         live: true,
-        predicted: realtime_models.contains(&entity),
+        predicted: request.realtime_safe,
     }
+}
+
+/// What one live participant asked of its solver. A model that was never
+/// compiled through its program asks for nothing.
+fn live_solver_for(
+    entity: Entity,
+    live_solvers: &HashMap<Entity, ModelicaLiveSolverRequest>,
+) -> ModelicaLiveSolverRequest {
+    live_solvers.get(&entity).copied().unwrap_or_default()
 }
 
 fn canonical_parameter_overrides(values: &[(String, f64)]) -> Vec<(String, f64)> {
@@ -249,7 +257,7 @@ fn test_checked_interface() -> Arc<lunco_modelica_ast::resolved_interface::Resol
 }
 
 fn live_build_plan(
-    profile: solver::RuntimeProfile,
+    request: ModelicaLiveSolverRequest,
     parameter_overrides: &[(String, f64)],
     initial_inputs: &[(String, f64)],
     _source_key: u64,
@@ -257,7 +265,7 @@ fn live_build_plan(
     _admitted_library_revision: Option<u64>,
 ) -> Result<LiveBuildPlan, rumoca_sim::SimulationDiagnosticError> {
     let parameter_overrides = canonical_parameter_overrides(parameter_overrides);
-    let (spec, parameters, mut options) = live_stepper_options(profile).map_err(|e| {
+    let (spec, parameters, mut options) = live_stepper_options(request).map_err(|e| {
         rumoca_sim::SimulationDiagnosticError::Solver(format!("solver selection failed: {e}"))
     })?;
     for (name, value) in structural_overrides {
@@ -288,8 +296,8 @@ fn live_build_plan(
             deterministic: spec.caps.deterministic,
         },
         profile: ModelicaRuntimeProfile {
-            live: profile.live,
-            predicted: profile.predicted,
+            live: true,
+            predicted: request.realtime_safe,
         },
         parameters: ModelicaSolverParameters {
             atol: parameters.atol,
@@ -315,7 +323,7 @@ fn live_build_plan(
 #[cfg(target_arch = "wasm32")]
 fn build_stepper(
     comp_res: &CompiledModelArtifact,
-    profile: solver::RuntimeProfile,
+    request: ModelicaLiveSolverRequest,
     parameter_overrides: &[(String, f64)],
     initial_inputs: &[(String, f64)],
     initial_state_values: Option<&[(String, f64)]>,
@@ -325,7 +333,7 @@ fn build_stepper(
     let plan = {
         let _span = bevy::log::info_span!("modelica_live_plan_admission").entered();
         live_build_plan(
-            profile,
+            request,
             parameter_overrides,
             initial_inputs,
             source_key,
@@ -1413,7 +1421,7 @@ fn commit_ready_compiler_completions(
     solve_preparation_pool: &mut ModelicaWorkerPools,
     live_preparation_pipeline: &mut LivePreparationPipeline,
     pending_compile_works: &mut HashMap<u64, PreparationWork>,
-    realtime_models: &std::collections::HashSet<Entity>,
+    live_solvers: &HashMap<Entity, ModelicaLiveSolverRequest>,
     latest_source_root_operations: &mut HashMap<String, u64>,
     tx: &ModelicaResponseSender,
     preparation_requests: &mut PreparationRequests,
@@ -1608,7 +1616,7 @@ fn commit_ready_compiler_completions(
                     &pending.initial_inputs,
                 );
                 let plan = match live_build_plan(
-                    profile_for(pending.entity, realtime_models),
+                    live_solver_for(pending.entity, live_solvers),
                     &pending.parameter_overrides,
                     &pending.initial_inputs,
                     unit_key,
@@ -2344,11 +2352,11 @@ impl NativeCachedRebuild {
         entity: Entity,
         session_id: u64,
         library_gen: u64,
-        profile: solver::RuntimeProfile,
+        request: ModelicaLiveSolverRequest,
         intent: CompileIntent,
     ) -> Result<CompileWork, rumoca_sim::SimulationDiagnosticError> {
         let plan = live_build_plan(
-            profile,
+            request,
             &self.parameter_overrides,
             &self.initial_inputs,
             self.unit_key,
@@ -2442,7 +2450,7 @@ fn submit_cached_solve_preparation(
     entity: Entity,
     session_id: u64,
     library_gen: u64,
-    profile: solver::RuntimeProfile,
+    request: ModelicaLiveSolverRequest,
     intent: CompileIntent,
     solve_preparation_pool: &mut ModelicaWorkerPools,
     live_preparation_pipeline: &mut LivePreparationPipeline,
@@ -2451,7 +2459,7 @@ fn submit_cached_solve_preparation(
 ) {
     let source = Arc::clone(&cached.source);
     let failure_intent = intent.clone();
-    let work = match cached.into_compile_work(entity, session_id, library_gen, profile, intent) {
+    let work = match cached.into_compile_work(entity, session_id, library_gen, request, intent) {
         Ok(work) => work,
         Err(error) => {
             send_compile_stepper_error(tx, entity, session_id, &source, &error, &failure_intent);
@@ -2536,11 +2544,6 @@ fn merge_initial_inputs(initial: &mut Vec<(String, f64)>, values: &[(String, f64
     merged.extend(values.iter().cloned());
     initial.extend(merged);
 }
-
-/// Fixed solver tolerance on the LIVE path. Explicit, and deliberately NOT the
-/// model's `experiment(Tolerance=…)` annotation nor the batch runner's default —
-/// see [`live_stepper_options`] and the runtime solver capability contract.
-const LIVE_TOL: f64 = 1e-6;
 
 const COMMUNICATION_TIME_ROUNDOFF: f64 = 32.0 * f64::EPSILON;
 
@@ -2876,7 +2879,7 @@ pub fn modelica_worker(
     // solver-selection input, kept per entity because every later rebuild — Reset,
     // parameter update, Step
     // auto-init — must resolve the SAME solver as the original compile did.
-    let mut realtime_models: std::collections::HashSet<Entity> = Default::default();
+    let mut live_solvers: HashMap<Entity, ModelicaLiveSolverRequest> = HashMap::new();
     // Compiled-artifact cache per entity (M3) — Reset and Step auto-init
     // rebuild steppers from `CachedModel::compiled` without recompiling.
     let mut cached_models: HashMap<Entity, CachedModel> = HashMap::default();
@@ -3022,7 +3025,7 @@ pub fn modelica_worker(
             &mut solve_preparation_pool,
             &mut live_preparation_pipeline,
             &mut pending_compile_works,
-            &realtime_models,
+            &live_solvers,
             &mut latest_source_root_operations,
             &tx,
             &mut preparation_requests,
@@ -3092,7 +3095,7 @@ pub fn modelica_worker(
             &mut solve_preparation_pool,
             &mut live_preparation_pipeline,
             &mut pending_compile_works,
-            &realtime_models,
+            &live_solvers,
             &mut latest_source_root_operations,
             &tx,
             &mut preparation_requests,
@@ -3613,17 +3616,13 @@ pub fn modelica_worker(
                         expected_library_revision,
                         initial_inputs,
                         initial_state_values,
-                        realtime_safe,
+                        live_solver,
                     } => {
                         current_sessions.insert(entity, session_id);
-                        // Record the declared promise for THIS model, so every
-                        // later rebuild (Reset, parameter update, Step auto-init)
-                        // resolves the same solver class the first compile did.
-                        if realtime_safe {
-                            realtime_models.insert(entity);
-                        } else {
-                            realtime_models.remove(&entity);
-                        }
+                        // Record the request of THIS model, so every later rebuild
+                        // (Reset, parameter update, Step auto-init) builds the
+                        // same solver the first compile did.
+                        live_solvers.insert(entity, live_solver);
 
                         // Keep the raw sibling docs for cache-invalidating
                         // rebuilds, but submit the immutable source set to the
@@ -3764,7 +3763,7 @@ pub fn modelica_worker(
                                         entity,
                                         session_id,
                                         library_gen,
-                                        profile_for(entity, &realtime_models),
+                                        live_solver_for(entity, &live_solvers),
                                         CompileIntent::StepInit(step),
                                         &mut solve_preparation_pool,
                                         &mut live_preparation_pipeline,
@@ -3926,7 +3925,7 @@ pub fn modelica_worker(
                     steppers.remove(&entity);
                     cached_models.remove(&entity);
                     current_sessions.remove(&entity);
-                    realtime_models.remove(&entity);
+                    live_solvers.remove(&entity);
                 }
                 match panic_result {
                     ModelicaWorkerResponse::Preparation(result) => {
@@ -4139,9 +4138,9 @@ pub struct ModelicaWorkerState {
     cached_models: HashMap<Entity, CachedModel>,
     compiled_artifacts: CompiledArtifactCache,
     compiler: Option<ModelicaCompiler>,
-    /// Models that declared the realtime promise — the same per-entity fact the
-    /// native worker keeps, so wasm resolves the same solver for the same model.
-    realtime_models: std::collections::HashSet<Entity>,
+    /// What each model's program asked of its solver: the same per-entity fact the
+    /// native worker keeps, so wasm builds the same solver for the same model.
+    live_solvers: HashMap<Entity, ModelicaLiveSolverRequest>,
     /// M3: bumped on every LoadSourceRoot (and compiler reset) to invalidate
     /// cached compiled artifacts — same contract as the native worker's local.
     library_gen: u64,
@@ -4164,7 +4163,7 @@ impl ModelicaWorkerState {
                 lunco_hooks::HookRegistry::default(),
             ),
             compiler: None,
-            realtime_models: Default::default(),
+            live_solvers: Default::default(),
             library_gen: 0,
             latest_source_root_operations: HashMap::new(),
         })
@@ -4177,7 +4176,7 @@ impl ModelicaWorkerState {
         self.cached_models.clear();
         self.compiled_artifacts.clear();
         self.compiler = None;
-        self.realtime_models.clear();
+        self.live_solvers.clear();
         self.library_gen = 0;
         self.latest_source_root_operations.clear();
     }
@@ -4336,7 +4335,7 @@ pub fn process_worker_command<F: FnMut(ModelicaWorkerResponse)>(
                             retained,
                         ) = match build_stepper(
                             &comp_res,
-                            profile_for(entity, &w.realtime_models),
+                            live_solver_for(entity, &w.live_solvers),
                             &rb.parameter_overrides,
                             &rb.initial_inputs,
                             rb.initial_state_values.as_deref(),
@@ -4468,13 +4467,9 @@ pub fn process_worker_command<F: FnMut(ModelicaWorkerResponse)>(
             expected_library_revision,
             initial_inputs,
             initial_state_values,
-            realtime_safe,
+            live_solver,
         } => {
-            if realtime_safe {
-                w.realtime_models.insert(entity);
-            } else {
-                w.realtime_models.remove(&entity);
-            }
+            w.live_solvers.insert(entity, live_solver);
             w.current_sessions.insert(entity, session_id);
             // Raw sibling docs for the cache — see the native Compile arm.
             let raw_extras = extra_sources.clone();
@@ -4505,7 +4500,7 @@ pub fn process_worker_command<F: FnMut(ModelicaWorkerResponse)>(
                     );
                     let stepper_result = build_stepper(
                         &comp_res,
-                        profile_for(entity, &w.realtime_models),
+                        live_solver_for(entity, &w.live_solvers),
                         &parameter_overrides,
                         &initial_inputs,
                         initial_state_values.as_deref(),
@@ -4758,7 +4753,7 @@ pub fn process_worker_command<F: FnMut(ModelicaWorkerResponse)>(
                 Ok(comp_res) => {
                     match build_stepper(
                         &comp_res,
-                        profile_for(entity, &w.realtime_models),
+                        live_solver_for(entity, &w.live_solvers),
                         &parameter_overrides,
                         &initial_inputs,
                         initial_state_values.as_deref(),
@@ -5045,7 +5040,7 @@ mod worker_budget_tests {
         command_tx.send(ModelicaCommand::Compile {
             entity, session_id: 1,
             execution_domain: lunco_modelica_runtime::ModelicaExecutionDomain::Document,
-            model_name: "ParameterProbe".into(), source: source(1), realtime_safe: false,
+            model_name: "ParameterProbe".into(), source: source(1), live_solver: Default::default(),
             doc_uri: "ParameterProbe.mo".into(),
             extra_sources: vec![("ParameterHelper.mo".into(), "model ParameterHelper output Real value; equation value=2; end ParameterHelper;".into())],
             expected_library_revision: None,
@@ -5330,7 +5325,7 @@ mod macro_step_tests {
                 session_id: 4,
                 model_name: "Balloon".into(),
                 source: String::new(),
-                realtime_safe: false,
+                live_solver: Default::default(),
                 doc_uri: "balloon.mo".into(),
                 extra_sources: Vec::new(),
                 parameter_overrides: Vec::new(),
@@ -5824,10 +5819,7 @@ mod artifact_cache_tests {
         };
         assert_eq!(count(&first), 3);
         let plan = live_build_plan(
-            solver::RuntimeProfile {
-                live: true,
-                predicted: false,
-            },
+            ModelicaLiveSolverRequest::default(),
             &unit.parameter_overrides,
             &[],
             first.prepared_source_key,
@@ -5916,10 +5908,7 @@ end Probe;
                 first_dae = Some(Arc::clone(&artifact.compiled.dae));
             }
             let plan = live_build_plan(
-                solver::RuntimeProfile {
-                    live: true,
-                    predicted: false,
-                },
+                ModelicaLiveSolverRequest::default(),
                 &unit.parameter_overrides,
                 &[],
                 artifact.prepared_source_key,
@@ -5976,10 +5965,7 @@ end CoupledArrays;
         )
         .expect("whole-array feedback modifiers and indexed parameter overlays compile together");
         let plan = live_build_plan(
-            solver::RuntimeProfile {
-                live: true,
-                predicted: false,
-            },
+            ModelicaLiveSolverRequest::default(),
             &unit.parameter_overrides,
             &[],
             artifact.prepared_source_key,
@@ -6098,10 +6084,7 @@ mod live_solver_snapshot_tests {
     #[test]
     fn reset_inputs_preserve_the_admitted_solver_and_source_plan() {
         let original = live_build_plan(
-            solver::RuntimeProfile {
-                live: true,
-                predicted: false,
-            },
+            ModelicaLiveSolverRequest::default(),
             &[("gain".into(), 6.0)],
             &[("u".into(), 1.0)],
             17,
@@ -6128,12 +6111,12 @@ mod live_solver_snapshot_tests {
 
     #[test]
     fn snapshot_matches_the_resolved_live_plan_and_ordered_overrides() {
-        let profile = solver::RuntimeProfile {
-            live: true,
-            predicted: true,
+        let request = ModelicaLiveSolverRequest {
+            realtime_safe: true,
+            tolerance: None,
         };
         let plan = live_build_plan(
-            profile,
+            request,
             &[("zeta".to_owned(), 2.0), ("alpha".to_owned(), 1.0)],
             &[],
             17,
@@ -6142,15 +6125,15 @@ mod live_solver_snapshot_tests {
         )
         .expect("built-in solvers include a deterministic fixed-step live backend");
 
-        let expected_solver_id = live_stepper_options(profile).unwrap().0.id.to_string();
+        let expected_solver_id = live_stepper_options(request).unwrap().0.id.to_string();
         assert_eq!(plan.snapshot.solver_id, expected_solver_id);
-        assert_eq!(plan.snapshot.profile.live, profile.live);
-        assert_eq!(plan.snapshot.profile.predicted, profile.predicted);
+        assert!(plan.snapshot.profile.live);
+        assert!(plan.snapshot.profile.predicted);
         assert!(plan.snapshot.capabilities.usable_live);
         assert!(plan.snapshot.capabilities.fixed_step);
         assert!(plan.snapshot.capabilities.deterministic);
-        assert_eq!(plan.snapshot.parameters.atol, LIVE_TOL);
-        assert_eq!(plan.snapshot.parameters.rtol, LIVE_TOL);
+        assert_eq!(plan.snapshot.parameters.atol, LIVE_TOLERANCE);
+        assert_eq!(plan.snapshot.parameters.rtol, LIVE_TOLERANCE);
         assert_eq!(plan.snapshot.parameters.h0, Some(LIVE_INTERNAL_STEP_SECS));
         assert_eq!(plan.snapshot.parameters.t_start, 0.0);
         assert_eq!(plan.snapshot.parameters.t_end, LIVE_INTERNAL_STEP_SECS);
@@ -6162,6 +6145,15 @@ mod live_solver_snapshot_tests {
             plan.options.param_overrides,
             plan.snapshot.parameter_overrides
         );
+
+        let precise = ModelicaLiveSolverRequest {
+            realtime_safe: false,
+            tolerance: Some(1e-10),
+        };
+        let plan = live_build_plan(precise, &[], &[], 17, &[], Some(9))
+            .expect("an authored tolerance is admitted");
+        assert_eq!(plan.snapshot.parameters.atol, 1e-10);
+        assert_eq!(plan.snapshot.parameters.rtol, 1e-10);
     }
 }
 
@@ -6178,10 +6170,7 @@ mod checked_step_tests {
             .compile_str("ClockProbe", source, "ClockProbe.mo")
             .unwrap();
         let plan = live_build_plan(
-            solver::RuntimeProfile {
-                live: true,
-                predicted: false,
-            },
+            ModelicaLiveSolverRequest::default(),
             &[],
             &[],
             0,
@@ -6217,10 +6206,7 @@ mod checked_step_tests {
             .unwrap();
         for (name, value) in [("unadmitted", 99.0), ("admitted", f64::NAN)] {
             let plan = live_build_plan(
-                solver::RuntimeProfile {
-                    live: true,
-                    predicted: false,
-                },
+                ModelicaLiveSolverRequest::default(),
                 &[],
                 &[("admitted".into(), 1.0)],
                 0,

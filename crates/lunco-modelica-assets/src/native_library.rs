@@ -9,13 +9,27 @@
 use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
-use lunco_assets_datasets::{DatasetRegistry, DatasetState};
+use lunco_assets_datasets::{
+    DatasetProvisioningActive, DatasetRegistry, DatasetScope, DatasetState, RequestDataset,
+};
 use lunco_assets_runtime::library::{LibraryLoadPhase, LibraryLoadState};
 use lunco_core::{Command, on_command, register_commands};
 use lunco_modelica_index::visual_diagram::LIBRARY_INDEX_FILE_NAME;
-use lunco_modelica_source_roots::NativeLibraryIndexLoad;
+use lunco_modelica_library::source_library::PARSED_LIBRARY_BUNDLE_FILE_NAME;
+use lunco_modelica_source_roots::{
+    LIBRARY_ROOT_ID, LibraryInventory, NativeLibraryIndexLoad, SourceRootRegistry,
+};
 
 const NATIVE_LIBRARY_DATASET_ID: &str = "engine/modelica/library";
+/// Manifest key that lists the top-level packages a library dataset installs.
+const PROVIDED_PACKAGES_KEY: &str = "provides";
+
+/// Whether both artifacts of the indexer are present in their current layout.
+fn library_is_indexed(root: &std::path::Path) -> bool {
+    [LIBRARY_INDEX_FILE_NAME, PARSED_LIBRARY_BUNDLE_FILE_NAME]
+        .iter()
+        .all(|name| root.join(name).is_file())
+}
 
 type NativeInstallSlot = Arc<Mutex<NativeInstallSlotInner>>;
 
@@ -43,7 +57,12 @@ impl Plugin for NativeLibraryIndexerPlugin {
         register_all_commands(app);
         app.add_systems(
             Update,
-            (drain_native_library_install, drive_native_library_dataset).chain(),
+            (
+                drain_native_library_install,
+                drive_native_library_dataset,
+                publish_library_inventory,
+            )
+                .chain(),
         );
         let Some(root) = lunco_assets_runtime::library::primary_filesystem_library_root()
             .map(std::path::Path::to_path_buf)
@@ -51,9 +70,9 @@ impl Plugin for NativeLibraryIndexerPlugin {
             return;
         };
         app.init_resource::<NativeLibraryIndexLoad>();
-        if !root.join(LIBRARY_INDEX_FILE_NAME).is_file() {
+        if !library_is_indexed(&root) {
             info!(
-                "[source library] source root is present but its generated editor index is missing; indexing in the background"
+                "[source library] source root is present but its generated index is missing; indexing in the background"
             );
             app.insert_resource(LibraryLoadState::Loading {
                 phase: LibraryLoadPhase::Parsing,
@@ -95,7 +114,7 @@ fn spawn_native_index(
                     root.clone(),
                 ))
                 .map_err(|error| error.to_string())?;
-                if !rebuild && root.join(LIBRARY_INDEX_FILE_NAME).is_file() {
+                if !rebuild && library_is_indexed(&root) {
                     return Ok(());
                 }
                 crate::indexer::run_with_cancel(
@@ -115,12 +134,12 @@ fn spawn_native_index(
                 set_install_state(&slot, LibraryLoadState::Failed(error));
                 return;
             }
-            if !root.join(LIBRARY_INDEX_FILE_NAME).is_file() {
+            if !library_is_indexed(&root) {
                 set_install_state(
                     &slot,
                     LibraryLoadState::Failed(format!(
-                        "source library editor index was not generated at {}",
-                        root.join(LIBRARY_INDEX_FILE_NAME).display()
+                        "source library index was not generated in {}",
+                        root.display()
                     )),
                 );
                 return;
@@ -290,6 +309,90 @@ fn drive_native_library_dataset(
             commands.insert_resource(start_native_index(root, false));
         }
     }
+}
+
+/// Tell the source-root registry what the library can still provide, and
+/// download it when a model needs one of its packages. A download without a
+/// user request needs a pinned file, like every dataset that fetches itself.
+/// A host without dataset provisioning cannot download, so there a missing
+/// library is a final answer.
+fn publish_library_inventory(
+    registry: Option<Res<DatasetRegistry>>,
+    provisioning: Option<Res<DatasetProvisioningActive>>,
+    state: Res<LibraryLoadState>,
+    roots: Option<ResMut<SourceRootRegistry>>,
+    mut commands: Commands,
+) {
+    let Some(mut roots) = roots else { return };
+    let dataset = registry
+        .as_ref()
+        .and_then(|registry| registry.entry(NATIVE_LIBRARY_DATASET_ID));
+    let library = match &*state {
+        LibraryLoadState::Failed(error) => LibraryInventory::Failed(error.clone()),
+        LibraryLoadState::Ready { .. } if roots.roots.contains_key(LIBRARY_ROOT_ID) => {
+            LibraryInventory::Settled
+        }
+        LibraryLoadState::Ready { .. } | LibraryLoadState::Loading { .. } => {
+            LibraryInventory::Pending
+        }
+        LibraryLoadState::NotStarted => match (&registry, dataset) {
+            (None, _) => LibraryInventory::Settled,
+            (Some(registry), None) if registry.is_scope_scanned(&DatasetScope::Engine) => {
+                LibraryInventory::Settled
+            }
+            (_, Some(entry)) if matches!(entry.state, DatasetState::Cancelled) => {
+                LibraryInventory::Failed("its download was cancelled".to_owned())
+            }
+            (_, Some(entry))
+                if matches!(entry.state, DatasetState::Missing) && provisioning.is_none() =>
+            {
+                LibraryInventory::Failed(
+                    "it is not on this computer and this run may not download it; \
+                     add --datasets to allow that"
+                        .to_owned(),
+                )
+            }
+            (_, Some(entry)) if matches!(entry.state, DatasetState::Missing) => {
+                LibraryInventory::Installable(provided_packages(entry))
+            }
+            // Its declaration or its new state arrives in a later update.
+            _ => LibraryInventory::Pending,
+        },
+    };
+    if *roots.library() != library {
+        roots.set_library(library);
+    }
+    if roots.library_wanted()
+        && let Some(entry) = dataset
+    {
+        if entry.spec.is_pinned() {
+            info!(
+                "[source library] a model needs '{}'; downloading it",
+                entry.spec.name
+            );
+            commands.trigger(RequestDataset {
+                id: entry.id.clone(),
+            });
+        } else {
+            roots.set_library(LibraryInventory::Failed(
+                "its download has no checksum, so it must be started by hand".to_owned(),
+            ));
+        }
+    }
+}
+
+fn provided_packages(
+    entry: &lunco_assets_datasets::DatasetEntry,
+) -> std::collections::BTreeSet<String> {
+    entry
+        .spec
+        .extra
+        .get(PROVIDED_PACKAGES_KEY)
+        .and_then(|value| value.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|value| value.as_str().map(str::to_owned))
+        .collect()
 }
 
 register_commands!(on_rebuild_modelica_library_index);

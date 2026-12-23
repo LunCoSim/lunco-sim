@@ -69,8 +69,13 @@ impl AssetEntry {
     /// Opening a Twin must not fetch unverifiable files, so `auto` alone is not
     /// enough: the transport must be `https` and the bytes pinned.
     pub fn fetches_itself(&self) -> bool {
-        self.auto
-            && self.url.starts_with("https://")
+        self.auto && self.is_pinned()
+    }
+
+    /// Whether the downloaded bytes can be verified: fetched over `https` and
+    /// pinned by a checksum.
+    pub fn is_pinned(&self) -> bool {
+        self.url.starts_with("https://")
             && self.sha256.as_deref().is_some_and(|hash| hash.len() == 64)
     }
 
