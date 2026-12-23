@@ -133,6 +133,7 @@ fn parse_recording_args(
     let mut output_dir = None;
     let mut fps = None;
     let mut frame_limit = None;
+    let mut times = None;
     let mut index = 0;
     while index < args.len() {
         if args[index] == "--record-offline" {
@@ -172,24 +173,48 @@ fn parse_recording_args(
             frame_limit = Some(parse_positive_record_number("--record-frames", value)? as u64);
         } else if let Some(value) = args[index].strip_prefix("--record-frames=") {
             frame_limit = Some(parse_positive_record_number("--record-frames", value)? as u64);
+        } else if args[index] == "--record-at" {
+            index += 1;
+            let value = args.get(index).ok_or_else(|| {
+                "`--record-at` needs a list of times, such as 0,30,72.5".to_string()
+            })?;
+            times = Some(parse_record_times(value)?);
+        } else if let Some(value) = args[index].strip_prefix("--record-at=") {
+            times = Some(parse_record_times(value)?);
         }
         index += 1;
     }
+    if times.is_some() && frame_limit.is_some() {
+        return Err(
+            "`--record-at` takes one picture for each time; do not give `--record-frames` with it"
+                .to_string(),
+        );
+    }
 
-    if output_dir.is_none() && (fps.is_some() || frame_limit.is_some()) {
-        return Err("`--record-fps` and `--record-frames` require `--record-offline`".to_string());
+    if output_dir.is_none() && (fps.is_some() || frame_limit.is_some() || times.is_some()) {
+        return Err(
+            "`--record-fps`, `--record-frames` and `--record-at` require `--record-offline`"
+                .to_string(),
+        );
     }
 
     let request = output_dir.map(
         |output_dir| lunco_capture::screenshot::OfflineRecordingRequest {
             output_dir,
             fps: fps.unwrap_or(60),
+            times: times.unwrap_or_default(),
         },
     );
     Ok((
         request,
         frame_limit.map(lunco_capture::screenshot::OfflineRecordLimit),
     ))
+}
+
+fn parse_record_times(list: &str) -> Result<Vec<f64>, String> {
+    lunco_capture::screenshot::OfflineRecordTimes::parse(list)
+        .map(|times| times.0)
+        .map_err(|error| format!("`--record-at`: {error}"))
 }
 
 fn parse_positive_record_number(flag: &str, value: &str) -> Result<u32, String> {
@@ -277,6 +302,39 @@ mod render_profile_tests {
     }
 
     #[test]
+    fn pictures_at_listed_times_bound_the_take_by_their_number() {
+        let args = |list: &[&str]| {
+            list.iter()
+                .map(|arg| (*arg).to_string())
+                .collect::<Vec<_>>()
+        };
+        let (request, limit) = parse_recording_args(&args(&[
+            "luncosim",
+            "--record-offline=shots",
+            "--record-at",
+            "0, 30,72.5",
+        ]))
+        .unwrap();
+        assert_eq!(request.unwrap().times, [0.0, 30.0, 72.5]);
+        assert!(limit.is_none(), "the recorder sets the limit from the list");
+        for bad in [
+            vec!["luncosim", "--record-at=1,2"],
+            vec!["luncosim", "--record-offline=shots", "--record-at=2,1"],
+            vec!["luncosim", "--record-offline=shots", "--record-at=1,1"],
+            vec!["luncosim", "--record-offline=shots", "--record-at=-1"],
+            vec!["luncosim", "--record-offline=shots", "--record-at=1,x"],
+            vec![
+                "luncosim",
+                "--record-offline=shots",
+                "--record-at=1",
+                "--record-frames=2",
+            ],
+        ] {
+            assert!(parse_recording_args(&args(&bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn recording_limits_require_an_output_and_positive_values() {
         assert!(
             parse_recording_args(&[
@@ -349,6 +407,11 @@ RECORDING:
                          veryfast or medium for archival capture files).
         --record-frames N
                          Stop the recording automatically after N frames.
+        --record-at T1,T2,...
+                         Take one picture at each of these simulation times
+                         (seconds since the scene's start, ascending) instead
+                         of one every 1/fps, then stop. Nothing is drawn in
+                         between.
         --offscreen      GPU-full windowless recording: no window opens, the
                          scene renders into an offscreen target and the process
                          exits when the recording drains. Use with

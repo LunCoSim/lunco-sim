@@ -47,6 +47,9 @@ pub use quality::{
 pub use quality_policy::{RenderQualityPolicyPlugin, RenderQualityPolicySet};
 pub use sun::LunarSunShadow;
 
+/// Producer of the findings about the renderer's own health.
+pub const RENDER_RECOVERY_DIAGNOSTIC_PRODUCER: &str = "render-recovery";
+
 /// Persisted presentation preference for runtime communication-link beams.
 ///
 /// The link topology, its authored up/down appearance and whether a node's

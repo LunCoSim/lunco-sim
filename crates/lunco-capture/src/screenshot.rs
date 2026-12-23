@@ -309,6 +309,10 @@ fn arm_cli_recording(request: Option<Res<OfflineRecordingRequest>>, mut commands
         output_dir: request.output_dir.to_string_lossy().into_owned(),
         fps: request.fps.max(1),
     });
+    if !request.times.is_empty() {
+        commands.insert_resource(OfflineRecordLimit(request.times.len() as u64));
+        commands.insert_resource(OfflineRecordTimes(request.times.clone()));
+    }
     commands.remove_resource::<OfflineRecordingRequest>();
 }
 
@@ -368,7 +372,8 @@ fn on_capture_camera_feed(
         .and_then(|p| (p.correlation_id != 0).then_some(p.correlation_id));
     let result = (|| {
         if diagnostics.findings.iter().any(|finding| {
-            finding.producer == "render-recovery" && finding.code != "graphics-settings"
+            finding.producer == lunco_render::RENDER_RECOVERY_DIAGNOSTIC_PRODUCER
+                && finding.code != "graphics-settings"
         }) {
             return Err(
                 "Camera capture is unavailable while presentation reports a rendering failure"
@@ -1308,6 +1313,8 @@ pub struct OfflineRecordingState {
     pub clock_held: bool,
     /// Frames granted to the recording clock since this recorder held it.
     pub clock_grants: u64,
+    /// The picture whose listed simulation time the clock was advanced to.
+    sought_picture: Option<u64>,
     /// Encode straight to a video file via a spawned `ffmpeg` instead of a PNG
     /// sequence (destination named a video file — see [`output_is_video`]).
     /// Demoted back to a PNG sequence at activation if `ffmpeg` is not
@@ -1384,6 +1391,38 @@ pub struct OfflineRecordingRequest {
     pub output_dir: std::path::PathBuf,
     /// Output frame rate.
     pub fps: u32,
+    /// Simulation times to take the pictures at, instead of one every `1/fps`;
+    /// see [`OfflineRecordTimes`]. Empty: every frame.
+    pub times: Vec<f64>,
+}
+
+/// The simulation times a take's pictures are taken at, in seconds since the
+/// scene's mission start (`world_sim_s` of a script's clock), ascending. Picture
+/// `n` shows the last completed step at or before time `n`. The take ends after
+/// the last one.
+#[derive(Resource, Debug, Clone, PartialEq)]
+pub struct OfflineRecordTimes(pub Vec<f64>);
+
+impl OfflineRecordTimes {
+    /// Parse `0,30,72.5`: finite, not negative, each later than the one before.
+    pub fn parse(list: &str) -> Result<Self, String> {
+        let mut times = Vec::new();
+        for part in list.split(',') {
+            let time = part
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|time| time.is_finite() && *time >= 0.0)
+                .ok_or_else(|| format!("`{part}` is not a time in seconds of 0 or more"))?;
+            if times.last().is_some_and(|last| time <= *last) {
+                return Err(format!(
+                    "the time {time} is not later than the one before it"
+                ));
+            }
+            times.push(time);
+        }
+        Ok(Self(times))
+    }
 }
 
 /// Command to stop frame-by-frame recording.
@@ -1777,6 +1816,7 @@ fn hold_recording_clock(state: &mut OfflineRecordingState, commands: &mut Comman
     if !state.clock_held {
         state.clock_held = true;
         state.clock_grants = 0;
+        state.sought_picture = None;
         commands.trigger(lunco_time::HoldRecordingClock { held: true });
     }
 }
@@ -2196,6 +2236,9 @@ fn drive_offline_clock(
     ui_presentation: Option<Res<crate::presentation::CaptureUiPresentation>>,
     mut sampling: ResMut<lunco_render::OfflineImageSampling>,
     renderer: Option<Res<lunco_render::RendererStatus>>,
+    times: Option<Res<OfflineRecordTimes>>,
+    mission: Option<Res<lunco_time::MissionClock>>,
+    timeline: Option<Res<lunco_core_runtime::SimulationTimeline>>,
     mut commands: Commands,
 ) {
     // PHASE 0 — armed, waiting for the scene. A CLI request can arrive before
@@ -2260,11 +2303,49 @@ fn drive_offline_clock(
         state.frame_just_captured = false;
         state.sampling_started = false;
         sampling.clear();
-        state.clock_grants += 1;
-        commands.trigger(lunco_time::AdvanceRecordingClock {
-            seconds: 1.0 / state.fps as f64,
-        });
-        return;
+        if times.is_none() {
+            state.clock_grants += 1;
+            commands.trigger(lunco_time::AdvanceRecordingClock {
+                seconds: 1.0 / state.fps as f64,
+            });
+            return;
+        }
+    }
+    // Pictures at listed simulation times: advance once to the next time, then
+    // take the picture of the step the clock settled on.
+    if let Some(times) = &times
+        && state.sought_picture != Some(state.frame_index)
+    {
+        let Some(&target) = times.0.get(state.frame_index as usize) else {
+            // The last picture is taken; the frame limit stops the take.
+            return;
+        };
+        let (Some(mission), Some(timeline)) = (&mission, &timeline) else {
+            fail_recording(
+                &mut commands,
+                "pictures at simulation times need the simulation clock, which this host does not have"
+                    .to_owned(),
+            );
+            return;
+        };
+        let now = mission.sim_secs(clock.tick, timeline);
+        if now > target + 1.0e-9 && state.frame_index == 0 {
+            fail_recording(
+                &mut commands,
+                format!(
+                    "the first picture is asked for at {target} s of simulation time, but the scene was at {now:.3} s when it was ready to be drawn"
+                ),
+            );
+            return;
+        }
+        state.sought_picture = Some(state.frame_index);
+        if target > now {
+            state.clock_grants += 1;
+            commands.trigger(lunco_time::AdvanceRecordingClock {
+                seconds: target - now,
+            });
+            return;
+        }
     }
     // This World presents the settled tick: in a presentation World, the
     // snapshot of that tick has been taken.

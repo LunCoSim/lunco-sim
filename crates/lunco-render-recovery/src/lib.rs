@@ -400,7 +400,7 @@ fn publish_render_diagnostics(
         Some(lunco_core::RuntimeDiagnostic {
             code: "presentation-stopped".into(),
             severity: lunco_core::DiagnosticSeverity::Error,
-            producer: "render-recovery".into(),
+            producer: lunco_render::RENDER_RECOVERY_DIAGNOSTIC_PRODUCER.into(),
             subject: "renderer".into(),
             message: gave_up.reason.clone(),
         })
@@ -422,7 +422,7 @@ fn publish_render_diagnostics(
             lunco_core::RuntimeDiagnostic {
                 code: code.into(),
                 severity,
-                producer: "render-recovery".into(),
+                producer: lunco_render::RENDER_RECOVERY_DIAGNOSTIC_PRODUCER.into(),
                 subject: "renderer".into(),
                 message: warning.message.clone(),
             }
@@ -443,11 +443,37 @@ fn publish_render_diagnostics(
             );
         }
     }
-    diagnostics.replace_producer("render-recovery", finding);
+    diagnostics.replace_producer(lunco_render::RENDER_RECOVERY_DIAGNOSTIC_PRODUCER, finding);
+}
+
+/// A renderer that gave up is a presentation fault for as long as it lasts, so
+/// readiness, scripts and recordings answer with it. Scene teardown clears the
+/// scene's faults; a lost device outlives the scene, and so does this one.
+fn hold_presentation_fault(
+    gave_up: Res<RenderGaveUp>,
+    mut faults: ResMut<lunco_core::PresentationFaults>,
+) {
+    if !faults.active() {
+        faults.raise(
+            "presentation-stopped",
+            None,
+            "renderer",
+            gave_up.reason.clone(),
+        );
+    }
 }
 
 fn register_render_diagnostics(app: &mut App) {
-    use bevy::ecs::schedule::common_conditions::{resource_added, resource_changed_or_removed};
+    use bevy::ecs::schedule::common_conditions::{
+        resource_added, resource_changed_or_removed, resource_exists,
+    };
+    app.add_systems(
+        PostUpdate,
+        hold_presentation_fault
+            .in_set(lunco_core::RuntimeCycleSet::Presentation)
+            .run_if(resource_exists::<RenderGaveUp>)
+            .run_if(resource_exists::<lunco_core::PresentationFaults>),
+    );
     app.add_systems(
         PostUpdate,
         publish_render_diagnostics
@@ -1719,6 +1745,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<lunco_core::RuntimeDiagnostics>();
         app.init_resource::<lunco_core::RuntimeFaults>();
+        app.init_resource::<lunco_core::PresentationFaults>();
         app.init_resource::<lunco_status_core::status_bus::StatusBus>();
         register_render_diagnostics(&mut app);
         app.world_mut()
@@ -1769,6 +1796,10 @@ mod tests {
                 && finding.message == "the GPU device was lost"
         }));
         assert!(!app.world().resource::<lunco_core::RuntimeFaults>().active());
+        let fault = app.world().resource::<lunco_core::PresentationFaults>();
+        let fault = fault.first.as_ref().expect("a stopped renderer is a fault");
+        assert_eq!(fault.kind, "presentation-stopped");
+        assert_eq!(fault.detail, "the GPU device was lost");
         assert!(
             app.world()
                 .resource::<lunco_status_core::status_bus::StatusBus>()
@@ -1789,6 +1820,17 @@ mod tests {
         let diagnostics = app.world().resource::<lunco_core::RuntimeDiagnostics>();
         assert_eq!(diagnostics.findings.len(), 1);
         assert_eq!(diagnostics.findings[0].code, "presentation-stopped");
+
+        // The scene's faults are cleared with it; the lost device is still lost.
+        app.world_mut()
+            .resource_mut::<lunco_core::PresentationFaults>()
+            .clear();
+        app.update();
+        assert!(
+            app.world()
+                .resource::<lunco_core::PresentationFaults>()
+                .active()
+        );
 
         app.world_mut().remove_resource::<RenderGaveUp>();
         app.world_mut().remove_resource::<RenderWarning>();

@@ -103,6 +103,7 @@ luncosim --api 4101 --offscreen --render-quality high \
 | `--record-offline <dir\|out.mp4>` | Arm recording; destination picks PNG sequence vs video (§3). |
 | `--record-fps N` | Output frame rate (default 60). |
 | `--record-frames N` | Stop automatically after N frames. |
+| `--record-at T1,T2,...` | Take one picture at each of these simulation times instead of one every `1/fps`, then stop. Seconds since the scene's mission start, the `world_sim_s` a script reads; ascending. Nothing is drawn in between, so ten pictures of a ten-minute flight cost ten pictures. Picture `n` shows the last completed step at or before time `n`. The take fails if the first time has already passed when the scene is ready, or if a model compresses time inside itself: the engine sees scene seconds only. |
 | `--offscreen` | Windowless GPU mode. The scene renders into an offscreen target image; the process exits when the recording drains. Also usable with `--api` for a windowless interactive instance (API `CaptureScreenshot` reads the offscreen target). |
 | `--record-size WxH` | Offscreen target resolution (default 1280x720 — the windowed default, so offscreen takes match windowed ones). |
 | `--render-quality <low\|balanced\|high>` | Explicit renderer quality for this process. `high` is the highest shipped preset and raises shadow, sky-cubemap, lunar-terrain, LOD, and tessellation budgets. It does not replace shader sources authored by the USD scene. |

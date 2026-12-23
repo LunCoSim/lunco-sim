@@ -378,6 +378,7 @@ fn window_producers() -> impl Iterator<Item = &'static str> {
         RUNTIME_UI_DIAGNOSTIC_PRODUCER,
         GUIDED_HUD_DIAGNOSTIC_PRODUCER,
         lunco_materials::SHADER_DIAGNOSTIC_PRODUCER,
+        lunco_render::RENDER_RECOVERY_DIAGNOSTIC_PRODUCER,
     ]
     .into_iter()
     .chain(CAMERA_RIG_DIAGNOSTIC_PRODUCERS.iter().copied())
