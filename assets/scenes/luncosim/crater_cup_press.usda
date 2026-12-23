@@ -8,6 +8,7 @@
 
 def Xform "World" (
     prepend references = @lunco://scenes/luncosim/crater_cup.usda@</World>
+    doc = "Polar Works dressed for photographs: low polar sunlight, rising ground with craters, loose rocks and outlying structures. The mission plays as in Crater Cup."
 )
 {
     over "Sun"
