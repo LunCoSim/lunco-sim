@@ -60,6 +60,27 @@ fn t_max(v, limit, what) {
 /// that went wrong, not as the thing being checked.
 fn t_true(cond, what) { if cond { "" } else { what } }
 
+/// Follow work that runs on worker threads (terrain, shaders, assets).
+///
+/// Simulated seconds and a fixed number of real seconds both measure how busy
+/// the computer is, not whether the work arrives. Keep the returned map on
+/// `this`, pass it back on every callback with the state being waited for, and
+/// fail when `stalled_s` (real seconds without any change) is too long:
+///
+///     this.wait = t_progress(this.wait, #{ ready: s.ready, pending: s.pending });
+///     if this.wait.stalled_s > STALL_S { fails.push("stopped at " + this.wait.state); }
+///
+/// `state` holds only what moves towards the result; a counter that always
+/// changes would hide a stall.
+fn t_progress(previous, state) {
+    let now = clock_snapshot().wall_elapsed_s;
+    let text = state.to_string();
+    if previous == () || previous.state != text {
+        return #{ state: text, since: now, stalled_s: 0.0 };
+    }
+    #{ state: text, since: previous.since, stalled_s: now - previous.since }
+}
+
 /// A value must have been measured at all.
 ///
 /// The dead-test guard: `()` means a read returned nothing, and every

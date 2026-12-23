@@ -353,7 +353,9 @@ sequence, put a cheap state guard in `reactive_seq` and let a failed `check`
 cancel its running child; event handlers can update that guard's state, which
 the task kernel observes on its next deterministic pass. Keep test-only
 `on_tick` for a bounded fixed-step watchdog that reports the exact condition
-that timed out. Do not add a separate Rust timer callback or phase runner: task
+that timed out. When the wait is for worker threads (terrain, shaders, assets),
+a fixed time measures how busy the computer is: use `t_progress` and fail only
+after real time without any change. Do not add a separate Rust timer callback or phase runner: task
 progression already owns deterministic waits and callback cadence. Any future
 task deadline must specify its clock and cancellation/failure result as part of
 the task contract. The shared `auto_tests.rhai` prelude already owns assertions

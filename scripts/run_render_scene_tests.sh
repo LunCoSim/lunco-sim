@@ -32,7 +32,8 @@ export LUNCOSIM_EPHEMERAL_SETTINGS=1
 export LUNCOSIM_ISOLATED_RUN=1
 
 BIN="${LUNCOSIM_BIN:-target/debug/luncosim}"
-RENDER_TIMEOUT="${RENDER_TIMEOUT:-120}"
+# Ends a hung process. A test that waits for loading reports its own stall.
+RENDER_TIMEOUT="${RENDER_TIMEOUT:-900}"
 RENDER_FRAMES="${RENDER_FRAMES:-3}"
 RENDER_SIZE="${RENDER_SIZE:-320x180}"
 RENDER_QUALITY="${RENDER_QUALITY:-high}"
