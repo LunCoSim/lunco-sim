@@ -817,17 +817,23 @@ implement an ad-hoc Rhai cache that outlives one evaluation.
 One command answers pass or fail for a whole Twin:
 
 ```bash
-"$LUNCOSIM_BIN" test-twin --twin /work/rover-twin [--max-ticks N] [--readiness-timeout SECS]
+"$LUNCOSIM_BIN" test-twin --twin /work/rover-twin [--case TEXT]... [--jobs N] \
+    [--case-timeout SECS] [--logs DIR] [--max-ticks N] [--readiness-timeout SECS]
 ```
 
 It runs the `ValidateTwin` preflight (namespaces and every loadable scene),
 then each `[verification]` case in its own headless `luncosim test --scene
 <scene> --verification <name>` process, and prints one line per case:
-`PASS`, `FAIL` or `NO-VERDICT`, followed by the case's verdict and detail
-lines. The header names the engine version and build. The LunCo Modelica
+`PASS`, `FAIL`, `NO-VERDICT` or `TIMEOUT`, with its wall time and the path of
+its log, followed by the case's verdict and detail lines. `--case TEXT` runs
+only the cases whose name contains TEXT, `--jobs N` runs N cases side by side
+(the lines still come in the manifest's order), `--case-timeout SECS` stops a
+case that runs longer, and `--logs DIR` chooses where each case's whole output
+is kept. The header names the engine version and build. The LunCo Modelica
 library ships inside the engine, so the engine version is also the library
 version. The exit code is 0 only when the preflight passed and every case
-passed; it is 1 otherwise, and 2 for bad arguments or a Twin with no case. The
+passed; it is 1 otherwise, and 2 for bad arguments, a Twin with no case, or a
+`--case` that selects none. The
 diagnostic flags are forwarded to each case. `run_scene_tests.sh` checks the
 contract on `assets/scenes/fixtures/twin_verification_suite`, which has one
 passing and one failing case.

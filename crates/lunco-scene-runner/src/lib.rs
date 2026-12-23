@@ -1063,7 +1063,8 @@ USAGE:
                [--threads N] [--jitter FRAC] [--seed U64] [--readiness-timeout SECS]
                [--datasets]
     luncosim test --list
-    luncosim test-twin --twin <PATH>   (preflight plus every [verification] case; see `test-twin --help`)
+    luncosim test-twin --twin <PATH> [--case TEXT] [--jobs N] [--case-timeout SECS]
+               (preflight plus every [verification] case; see `test-twin --help`)
 
     --list                   Print the execution kind and every discovered test scene,
                              using the test Rhai program's literal TEST_KIND declaration.

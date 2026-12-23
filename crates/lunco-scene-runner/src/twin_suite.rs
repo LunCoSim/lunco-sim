@@ -3,11 +3,16 @@
 //! The suite runs the `ValidateTwin` preflight, then every `[verification]`
 //! case of the Twin manifest. Each case runs in its own `luncosim test --scene
 //! <scene> --verification <name>` process, so a case gets the exact production
-//! scene-test path and cannot leak state into the next one. The summary names
-//! the engine build that produced it.
+//! scene-test path and cannot leak state into the next one. Cases may run side
+//! by side (`--jobs`); each writes its whole output to its own log file, and the
+//! results are printed in the manifest's order. The summary names the engine
+//! build that produced it.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 /// Flags forwarded unchanged to every case process.
 const FORWARDED: &[&str] = &[
@@ -28,6 +33,8 @@ enum CaseVerdict {
     Pass,
     Fail,
     NoVerdict,
+    /// The case was stopped at `--case-timeout`.
+    Timeout,
 }
 
 impl CaseVerdict {
@@ -44,6 +51,7 @@ impl CaseVerdict {
             Self::Pass => "PASS",
             Self::Fail => "FAIL",
             Self::NoVerdict => "NO-VERDICT",
+            Self::Timeout => "TIMEOUT",
         }
     }
 }
@@ -53,27 +61,53 @@ fn usage() -> &'static str {
 luncosim test-twin — run a Twin's preflight and every [verification] case.
 
 USAGE:
-    luncosim test-twin --twin <PATH> [--max-ticks N] [--tick-hz HZ] [--threads N]
+    luncosim test-twin --twin <PATH> [--case TEXT]... [--jobs N] [--case-timeout SECS]
+               [--logs DIR] [--max-ticks N] [--tick-hz HZ] [--threads N]
                [--jitter FRAC] [--seed U64] [--readiness-timeout SECS]
                [--datasets]
 
-    --twin PATH   REQUIRED. Twin folder whose twin.toml declares [verification] cases.
+    --twin PATH          REQUIRED. Twin folder whose twin.toml declares [verification] cases.
+    --case TEXT          Run only the cases whose name contains TEXT. May be repeated.
+    --jobs N             Run N cases side by side (default 1).
+    --case-timeout SECS  Stop a case that is still running after SECS seconds of
+                         wall time and count it as TIMEOUT (default: no limit).
+    --logs DIR           Folder for one log file per case (default: a new folder
+                         in the system's temporary directory).
     Other flags are forwarded to each `luncosim test` case process.
 
 EXIT CODES:
-    0  the preflight passed and every case emitted PASS
-    1  the preflight or any case failed, or a case gave no verdict
-    2  bad arguments, or the Twin declares no verification case"
+    0  the preflight passed and every selected case emitted PASS
+    1  the preflight or any case failed, gave no verdict, or timed out
+    2  bad arguments, the Twin declares no verification case, or --case selects none"
 }
 
 struct SuiteArgs {
     twin: PathBuf,
     forwarded: Vec<String>,
+    /// Name parts; a case runs when its name contains any of them. Empty: all.
+    cases: Vec<String>,
+    jobs: usize,
+    case_timeout: Option<Duration>,
+    logs: Option<PathBuf>,
+}
+
+impl SuiteArgs {
+    fn selects(&self, case: &lunco_twin::VerificationCase) -> bool {
+        self.cases.is_empty()
+            || self
+                .cases
+                .iter()
+                .any(|part| case.name.contains(part.as_str()))
+    }
 }
 
 fn parse(args: &[String]) -> Result<SuiteArgs, String> {
     let mut twin = None;
     let mut forwarded = Vec::new();
+    let mut cases = Vec::new();
+    let mut jobs = 1;
+    let mut case_timeout = None;
+    let mut logs = None;
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
@@ -90,6 +124,33 @@ fn parse(args: &[String]) -> Result<SuiteArgs, String> {
             }
             "--twin" => {
                 twin = Some(PathBuf::from(value()?));
+                i += 2;
+            }
+            "--case" => {
+                cases.push(value()?);
+                i += 2;
+            }
+            "--jobs" => {
+                jobs = value()?
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|jobs| *jobs > 0)
+                    .ok_or("--jobs needs a whole number of 1 or more")?;
+                i += 2;
+            }
+            "--case-timeout" => {
+                case_timeout = Some(
+                    value()?
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+                        .map(Duration::from_secs_f64)
+                        .ok_or("--case-timeout needs a number of seconds above 0")?,
+                );
+                i += 2;
+            }
+            "--logs" => {
+                logs = Some(PathBuf::from(value()?));
                 i += 2;
             }
             _ if FORWARDED.contains(&flag) => {
@@ -111,6 +172,10 @@ fn parse(args: &[String]) -> Result<SuiteArgs, String> {
     Ok(SuiteArgs {
         twin: twin.ok_or_else(|| format!("test-twin requires --twin <PATH>\n\n{}", usage()))?,
         forwarded,
+        cases,
+        jobs,
+        case_timeout,
+        logs,
     })
 }
 
@@ -149,12 +214,37 @@ pub(crate) fn run() -> u8 {
             return 2;
         }
     };
-    let cases = twin.verification_cases().to_vec();
-    if cases.is_empty() {
+    let declared = twin.verification_cases();
+    if declared.is_empty() {
         eprintln!(
             "Twin `{}` declares no [verification] case; nothing to run",
             twin.display_name()
         );
+        return 2;
+    }
+    let cases: Vec<_> = declared
+        .iter()
+        .filter(|case| suite.selects(case))
+        .cloned()
+        .collect();
+    if cases.is_empty() {
+        eprintln!(
+            "--case selects none of the {} cases of Twin `{}`: {}",
+            declared.len(),
+            twin.display_name(),
+            declared
+                .iter()
+                .map(|case| case.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        return 2;
+    }
+    let logs = suite.logs.clone().unwrap_or_else(|| {
+        std::env::temp_dir().join(format!("luncosim-test-twin-{}", std::process::id()))
+    });
+    if let Err(error) = std::fs::create_dir_all(&logs) {
+        eprintln!("cannot create the log folder `{}`: {error}", logs.display());
         return 2;
     }
     let executable = match std::env::current_exe() {
@@ -197,66 +287,161 @@ pub(crate) fn run() -> u8 {
         println!("      error: {error}");
     }
 
+    let started = Instant::now();
     let mut failed = !preflight.ok;
     let mut passed = 0;
-    for case in &cases {
-        let verdict = run_case(&executable, &twin.root, case, &suite.forwarded);
-        failed |= verdict != CaseVerdict::Pass;
-        passed += usize::from(verdict == CaseVerdict::Pass);
-    }
+    let next = AtomicUsize::new(0);
+    let (done, results) = mpsc::channel();
+    std::thread::scope(|workers| {
+        for _ in 0..suite.jobs.min(cases.len()) {
+            let done = done.clone();
+            let (next, cases, suite, logs) = (&next, &cases, &suite, &logs);
+            let (executable, root) = (&executable, &twin.root);
+            workers.spawn(move || {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(case) = cases.get(index) else { break };
+                    let result = run_case(executable, root, case, suite, logs);
+                    if done.send((index, result)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(done);
+        // Print in the manifest's order, each case as soon as it and every
+        // case before it has finished.
+        let mut finished: Vec<Option<CaseResult>> = cases.iter().map(|_| None).collect();
+        let mut printed = 0;
+        for (index, result) in results {
+            finished[index] = Some(result);
+            while let Some(result) = finished.get(printed).and_then(Option::as_ref) {
+                result.print(&cases[printed]);
+                failed |= result.verdict != CaseVerdict::Pass;
+                passed += usize::from(result.verdict == CaseVerdict::Pass);
+                printed += 1;
+            }
+        }
+    });
     println!(
-        "luncosim test-twin {}  {} of {} cases passed{}",
+        "luncosim test-twin {}  {} of {} cases passed in {:.0} s{}  logs={}",
         if failed { "FAIL" } else { "PASS" },
         passed,
         cases.len(),
+        started.elapsed().as_secs_f64(),
         if preflight.ok {
             ""
         } else {
             "; preflight failed"
-        }
+        },
+        logs.display()
     );
     u8::from(failed)
+}
+
+/// What one case process did.
+struct CaseResult {
+    verdict: CaseVerdict,
+    wall: Duration,
+    log: PathBuf,
+    /// Why there is no verdict from the process itself.
+    note: Option<String>,
+}
+
+impl CaseResult {
+    fn print(&self, case: &lunco_twin::VerificationCase) {
+        println!(
+            "  {}  {}  ({})  {:.1} s  log={}",
+            self.verdict.as_str(),
+            case.name,
+            case.scene.display(),
+            self.wall.as_secs_f64(),
+            self.log.display()
+        );
+        if let Some(note) = &self.note {
+            println!("      {note}");
+        }
+        let output = std::fs::read(&self.log).unwrap_or_default();
+        for line in verdict_lines(&String::from_utf8_lossy(&output)) {
+            println!("      {}", line.trim());
+        }
+    }
+}
+
+/// A file name for a case's log: its name with every character that is not a
+/// letter, a digit, `-` or `.` replaced.
+fn log_name(case: &str) -> String {
+    let name: String = case
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("{name}.log")
 }
 
 fn run_case(
     executable: &Path,
     root: &Path,
     case: &lunco_twin::VerificationCase,
-    forwarded: &[String],
-) -> CaseVerdict {
-    let scene = root.join(&case.scene);
-    let output = Command::new(executable)
+    suite: &SuiteArgs,
+    logs: &Path,
+) -> CaseResult {
+    let started = Instant::now();
+    let log = logs.join(log_name(&case.name));
+    let no_verdict = |note: String| CaseResult {
+        verdict: CaseVerdict::NoVerdict,
+        wall: started.elapsed(),
+        log: log.clone(),
+        note: Some(note),
+    };
+    let output = match std::fs::File::create(&log).and_then(|out| Ok((out.try_clone()?, out))) {
+        Ok(output) => output,
+        Err(error) => return no_verdict(format!("could not write the log: {error}")),
+    };
+    let child = Command::new(executable)
         .arg("test")
         .arg("--scene")
-        .arg(&scene)
+        .arg(root.join(&case.scene))
         .arg("--verification")
         .arg(&case.name)
-        .args(forwarded)
+        .args(&suite.forwarded)
         .stdin(Stdio::null())
-        .output();
-    let output = match output {
-        Ok(output) => output,
-        Err(error) => {
-            println!("  NO-VERDICT  {}  could not start: {error}", case.name);
-            return CaseVerdict::NoVerdict;
+        .stdout(output.0)
+        .stderr(output.1)
+        .spawn();
+    let mut child = match child {
+        Ok(child) => child,
+        Err(error) => return no_verdict(format!("could not start: {error}")),
+    };
+    let deadline = suite.case_timeout.map(|limit| started + limit);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if deadline.is_some_and(|deadline| Instant::now() >= deadline) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return CaseResult {
+                    verdict: CaseVerdict::Timeout,
+                    wall: started.elapsed(),
+                    log,
+                    note: Some("stopped at --case-timeout".to_owned()),
+                };
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(error) => return no_verdict(format!("could not wait for the case: {error}")),
         }
     };
-    let verdict = CaseVerdict::of(output.status.code());
-    println!(
-        "  {}  {}  ({})",
-        verdict.as_str(),
-        case.name,
-        case.scene.display()
-    );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    for line in verdict_lines(&stdout)
-        .into_iter()
-        .chain(verdict_lines(&stderr))
-    {
-        println!("      {}", line.trim());
+    CaseResult {
+        verdict: CaseVerdict::of(status.code()),
+        wall: started.elapsed(),
+        log,
+        note: None,
     }
-    verdict
 }
 
 #[cfg(test)]
@@ -274,6 +459,37 @@ mod tests {
         assert_eq!(parsed.forwarded, ["--datasets"]);
         assert!(parse(&args(&["test-twin"])).is_err());
         assert!(parse(&args(&["test-twin", "--twin", "t", "--scene", "x"])).is_err());
+    }
+
+    #[test]
+    fn suite_options_select_cases_and_bound_them() {
+        let args = |list: &[&str]| list.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+        let parsed = parse(&args(&[
+            "test-twin",
+            "--twin",
+            "t",
+            "--case",
+            "Orbit",
+            "--jobs",
+            "6",
+            "--case-timeout",
+            "90",
+            "--logs",
+            "out",
+        ]))
+        .unwrap();
+        assert_eq!(parsed.cases, ["Orbit"]);
+        assert_eq!(parsed.jobs, 6);
+        assert_eq!(parsed.case_timeout, Some(Duration::from_secs(90)));
+        assert_eq!(parsed.logs, Some(PathBuf::from("out")));
+        assert!(parsed.forwarded.is_empty());
+        for bad in [["--jobs", "0"], ["--jobs", "x"], ["--case-timeout", "0"]] {
+            assert!(parse(&args(&["test-twin", "--twin", "t", bad[0], bad[1]])).is_err());
+        }
+        assert_eq!(
+            log_name("Starship::OrbitReached"),
+            "Starship__OrbitReached.log"
+        );
     }
 
     #[test]
