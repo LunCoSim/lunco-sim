@@ -344,6 +344,17 @@ pub struct ReadinessState {
     pub world_hold: bool,
     /// Entities that at least one pending item asked to freeze individually.
     pub held_entities: Vec<Entity>,
+    /// At least one entity is held by a wait that can still end. A hold by a
+    /// [`kinds::PROGRAM_FAILED`] item alone does not end.
+    pub entity_waits: bool,
+}
+
+impl ReadinessState {
+    /// Whether the scene as a whole must still wait. A failed program freezes
+    /// its own subject and leaves the rest of the scene to run.
+    pub fn holds_scene(&self) -> bool {
+        self.world_hold || self.entity_waits
+    }
 }
 
 /// Marks an entity frozen because something it needs is not ready.
@@ -490,6 +501,7 @@ pub fn evaluate_readiness(
     };
     let mut world_hold = false;
     let mut held: Vec<Entity> = Vec::new();
+    let mut entity_waits = false;
 
     // A despawned subject can never report ready, so its waits die with it.
     // Doing this here rather than asking producers to clean up on despawn is
@@ -545,7 +557,10 @@ pub fn evaluate_readiness(
             // A world-subject item cannot freeze "just itself" — there is no
             // object to freeze — so the request escalates rather than evaporating.
             (Action::HoldEntity, Subject::World) => world_hold = true,
-            (Action::HoldEntity, Subject::Entity(e)) => held.push(e),
+            (Action::HoldEntity, Subject::Entity(e)) => {
+                held.push(e);
+                entity_waits |= can_leak;
+            }
             (Action::Proceed, _) => {}
         }
     }
@@ -556,6 +571,7 @@ pub fn evaluate_readiness(
     let next = ReadinessState {
         world_hold,
         held_entities: held,
+        entity_waits,
     };
     if *state != next {
         *state = next;

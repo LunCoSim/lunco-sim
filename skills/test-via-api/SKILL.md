@@ -479,6 +479,10 @@ never by pixel coordinates:
 test: it types, chooses an option, checks every refusal and sweeps 1280x720,
 1366x768, 1920x1080 and 2560x1440.
 
+The editor runner starts a scene's test once the scene has finished loading. A
+scene with a failed program never reports `ready: true`, but its test still
+runs; `assets/scenarios/tests/failed_program.rhai` is the example.
+
 ## Session lifecycle
 
 Each agent doing runtime work owns a luncosim session on a distinct explicit free

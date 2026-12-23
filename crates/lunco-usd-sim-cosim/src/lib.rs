@@ -243,20 +243,9 @@ fn reset_usd_telemetry_projection_index(mut index: ResMut<UsdTelemetryProjection
     index.dirty = true;
 }
 
-/// Telemetry event published when a USD-declared model could not be handed to
-/// the solver at all — the worker channel was closed, so the compile that
-/// `SimStatus::Compiling` is waiting for will never be attempted.
-///
-/// Published at [`lunco_telemetry_core::Severity::Error`] so the workbench status bar's
-/// error-telemetry observer surfaces it. A scene whose models silently
-/// never step is indistinguishable from a scene that is merely still compiling;
-/// the difference has to reach the UI, not just the log.
-pub const MODEL_DISPATCH_FAILED: &str = "MODEL_DISPATCH_FAILED";
-
-/// Telemetry event for a USD program whose authored execution policy is
-/// invalid. It is distinct from a worker dispatch failure: the source was
-/// never admitted because the scene configuration itself is not executable.
-pub const MODEL_CONFIGURATION_INVALID: &str = "MODEL_CONFIGURATION_INVALID";
+/// Telemetry event for a Python program this binary cannot run. The program is
+/// skipped, not failed; failures are [`readiness::PROGRAM_FAILED_EVENT`].
+pub const PYTHON_UNAVAILABLE: &str = "PYTHON_UNAVAILABLE";
 
 /// Scene-scoped diagnostics for Python programs that are authored in USD but
 /// cannot run in this binary. The prim itself carries the durable `Error`
@@ -1848,15 +1837,6 @@ fn process_usd_cosim_prim_read(
         ));
         wiring_dirty.0 = true;
         warn!("[usd-cosim] {reason}");
-        commands.trigger(lunco_telemetry_core::TelemetryEvent {
-            name: MODEL_CONFIGURATION_INVALID.into(),
-            source: 0,
-            severity: lunco_telemetry_core::Severity::Error,
-            data: lunco_telemetry_core::TelemetryValue::String(reason),
-            timestamp: 0.0,
-            sim_secs: 0.0,
-            sim_tick: 0,
-        });
         return;
     }
 
@@ -1920,15 +1900,6 @@ fn process_usd_cosim_prim_read(
             ));
             wiring_dirty.0 = true;
             error!("[usd-cosim] {reason}");
-            commands.trigger(lunco_telemetry_core::TelemetryEvent {
-                name: MODEL_CONFIGURATION_INVALID.into(),
-                source: 0,
-                severity: lunco_telemetry_core::Severity::Error,
-                data: lunco_telemetry_core::TelemetryValue::String(reason),
-                timestamp: 0.0,
-                sim_secs: 0.0,
-                sim_tick: 0,
-            });
             return;
         }
     };
@@ -1969,7 +1940,7 @@ fn process_usd_cosim_prim_read(
                 prim_path.path
             );
             commands.trigger(lunco_telemetry_core::TelemetryEvent {
-                name: MODEL_DISPATCH_FAILED.into(),
+                name: PYTHON_UNAVAILABLE.into(),
                 source: 0,
                 severity: lunco_telemetry_core::Severity::Error,
                 data: lunco_telemetry_core::TelemetryValue::String(reason),
@@ -2297,15 +2268,6 @@ fn reject_modelica_source(
         level: lunco_modelica_runtime::NoticeLevel::Error,
         text: format!("[{}] {error}", component.model_name),
     });
-    commands.trigger(lunco_telemetry_core::TelemetryEvent {
-        name: MODEL_CONFIGURATION_INVALID.into(),
-        source: 0,
-        severity: lunco_telemetry_core::Severity::Error,
-        data: lunco_telemetry_core::TelemetryValue::String(error),
-        timestamp: 0.0,
-        sim_secs: 0.0,
-        sim_tick: 0,
-    });
 }
 
 fn dispatch_admitted_modelica_sources(
@@ -2533,15 +2495,6 @@ fn dispatch_admitted_modelica_sources(
             // Immediate verdict for this tick; `modelica_status` keeps it from
             // the following one.
             component.status = SimStatus::Error(error.clone());
-            commands.trigger(lunco_telemetry_core::TelemetryEvent {
-                name: MODEL_DISPATCH_FAILED.into(),
-                source: 0,
-                severity: lunco_telemetry_core::Severity::Error,
-                data: lunco_telemetry_core::TelemetryValue::String(error),
-                timestamp: 0.0,
-                sim_secs: 0.0,
-                sim_tick: 0,
-            });
         }
 
         commands
@@ -2590,15 +2543,6 @@ pub fn dispatch_loaded_python_sources(
             notices.write(lunco_modelica_runtime::ModelicaNotice {
                 level: lunco_modelica_runtime::NoticeLevel::Error,
                 text: format!("[{model_name}] Asset load error: {error}"),
-            });
-            commands.trigger(lunco_telemetry_core::TelemetryEvent {
-                name: MODEL_DISPATCH_FAILED.into(),
-                source: 0,
-                severity: lunco_telemetry_core::Severity::Error,
-                data: lunco_telemetry_core::TelemetryValue::String(error),
-                timestamp: 0.0,
-                sim_secs: 0.0,
-                sim_tick: 0,
             });
             commands.entity(entity).try_remove::<PendingPythonSource>();
             continue;
