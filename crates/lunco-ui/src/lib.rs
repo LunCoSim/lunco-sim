@@ -41,6 +41,7 @@ pub mod egui_images;
 mod forms;
 mod huds;
 mod input_regions;
+mod lazy_rows;
 pub mod log;
 mod manifest;
 mod manifest_state;
@@ -75,6 +76,7 @@ pub use diagnostics::{RuntimeUiDiagnostic, RuntimeUiDiagnosticKind, RuntimeUiDia
 pub use forms::*;
 pub use huds::*;
 pub use input_regions::*;
+use lazy_rows::*;
 pub use manifest::*;
 pub use manifest_state::*;
 pub use placement::*;
@@ -339,6 +341,7 @@ impl Plugin for RuntimeUiPlugin {
                         .after(apply_runtime_ui_exposures)
                         .after(bevy_hui::HuiSystems::Build)
                         .before(bevy_hui::HuiSystems::Style),
+                    build_rows_near_view.before(bevy_hui::HuiSystems::Build),
                     resolve_runtime_ui_html_input_attributes
                         .after(apply_runtime_ui_exposures)
                         .after(reconcile_runtime_ui_collections)

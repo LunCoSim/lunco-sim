@@ -351,6 +351,10 @@ pub struct RuntimeUiCollectionDefinition {
     /// Optional authored vertical scrollbar track id, sharing this collection's scroll position.
     #[serde(default)]
     pub scrollbar: Option<String>,
+    /// Usual height of a row in logical pixels. Given, only the rows near the
+    /// view of the enclosing scroll area are built.
+    #[serde(default)]
+    pub row_height: Option<f32>,
 }
 
 impl RuntimeUiCollectionDefinition {
@@ -361,6 +365,15 @@ impl RuntimeUiCollectionDefinition {
 
     fn check_templates(&self) -> Result<(), String> {
         require_asset_path("collection template", &self.template)?;
+        if self
+            .row_height
+            .is_some_and(|height| !height.is_finite() || height <= 0.0)
+        {
+            return Err(format!(
+                "collection `{}` needs a `row_height` above zero",
+                self.source
+            ));
+        }
         for (value, template) in &self.row_templates {
             require_non_empty("collection row_templates value", value)?;
             require_asset_path("collection row template", template)?;

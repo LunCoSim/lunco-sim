@@ -36,6 +36,17 @@ pub struct PressRuntimeUiNode {
     pub label: String,
 }
 
+/// Scroll the row `key` of a keyed collection into view. A list with a
+/// `row_height` builds only the rows near the view, so the controls of another
+/// row can be inspected and pressed only after this. `surface` names the list's
+/// surface and `source` its data source.
+#[lunco_core::Command(default, window)]
+pub struct RevealRuntimeUiRow {
+    pub surface: String,
+    pub source: String,
+    pub key: String,
+}
+
 /// Click a text input by element `id` or exact `label` and type `text` into
 /// it, one native key press per character. The text is appended.
 #[lunco_core::Command(default, window)]
@@ -570,6 +581,42 @@ fn on_press_runtime_ui_node(
     ))
 }
 
+#[lunco_core::on_command(RevealRuntimeUiRow)]
+fn on_reveal_runtime_ui_row(
+    trigger: On<RevealRuntimeUiRow>,
+    roots: Query<(Entity, &RuntimeUiSurface)>,
+    rows: Query<(Entity, &RuntimeUiCollectionRow)>,
+    ids: Query<&UiId>,
+    parents: Query<&ChildOf>,
+    mut commands: Commands,
+) -> Result<Ack, String> {
+    let request = trigger.event();
+    let row = rows.iter().find(|(entity, row)| {
+        row.key == request.key
+            && runtime_ui_surface_ancestor(*entity, &roots, &parents)
+                .and_then(|root| roots.get(root).ok())
+                .is_some_and(|(_, surface)| {
+                    surface.layout_id == request.surface
+                        && surface.collections.iter().any(|collection| {
+                            collection.source == request.source
+                                && ids
+                                    .get(row.host)
+                                    .is_ok_and(|id| id.id() == &collection.container)
+                        })
+                })
+    });
+    let Some((entity, row)) = row else {
+        return Err(format!(
+            "not-found: `{}` shows no row `{}` of `{}`",
+            request.surface, request.key, request.source
+        ));
+    };
+    commands
+        .entity(row.host)
+        .insert(RuntimeUiScrollIntoViewPending::new(entity));
+    Ok(Ack::new(OpId::new()))
+}
+
 #[lunco_core::on_command(TypeRuntimeUiNode)]
 fn on_type_runtime_ui_node(
     trigger: On<TypeRuntimeUiNode>,
@@ -617,6 +664,7 @@ pub(super) fn deliver_probe_input(mut queue: ResMut<RuntimeUiProbeInput>, mut co
 lunco_core::register_commands!(
     on_inspect_runtime_ui_nodes,
     on_press_runtime_ui_node,
+    on_reveal_runtime_ui_row,
     on_type_runtime_ui_node,
 );
 

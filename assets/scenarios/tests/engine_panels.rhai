@@ -7,9 +7,11 @@
 // its control, the findings of a new Modelica model, the jump from a finding
 // to the source, and clearing both logs. In Environment it types a light value,
 // stops and rewinds the animation, arms the terrain diagnostic and changes the
-// obstacle field; each value read back is the engine's, not the typed one.
+// obstacle field; each value read back is the engine's, not the typed one. The
+// rover's long Inspector list builds only the rows near the view; the test reveals
+// a row at each end.
 // Negative cases: an unusable obstacle setting is refused, a part without joints
-// or inputs offers no control request, and a finding that does not exist is
+// or inputs offers no control request, an unknown row is not revealed, and a finding that does not exist is
 // rejected. Screenshots are saved under target/scene-tests/.
 const TEST_KIND = "editor";
 
@@ -18,6 +20,7 @@ const DECK = "command_deck";
 const CONSOLE = "modelica_console";
 const DIAGNOSTICS = "modelica_diagnostics";
 const ENVIRONMENT = "sandbox_environment";
+const INSPECTOR = "sandbox_inspector";
 const ROVER = "/PhysicalRoverControls/SkidPhysical";
 const PART = "/PhysicalRoverControls/Ground";
 // Answers of the window, not ticks.
@@ -77,6 +80,48 @@ fn table(surface, accept, what) {
             if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
             this.shown = shown;
             this.checks.push(t_true(ok, what + ": " + shown));
+            true
+        }),
+    ])
+}
+
+// Reveal the Inspector row whose key ends in `name`, and wait until its input
+// `label` lies within the panel. It must not be built before.
+fn reveals(name, label) {
+    seq([
+        wait_until(|m| {
+            let form = this.window_command("keys", "InspectRuntimeUiForm", #{ form_id: INSPECTOR });
+            if form == () || form.ok != true { return false; }
+            for key in form.data.fields.keys() {
+                if key.ends_with(name) { this.row_key = key; }
+            }
+            "row_key" in this && this.row_key.ends_with(name)
+        }),
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let view = this.window_command("far", "InspectRuntimeUiNodes", #{ surface: INSPECTOR });
+            if view == () || view.ok != true { return false; }
+            this.answers += 1;
+            let built = view.data.nodes.some(|node| node.label == label);
+            if built && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(!built, "the row " + label + " is out of view and not built"));
+            true
+        }),
+        wait_until(|m| {
+            let revealed = this.window_command("reveal", "RevealRuntimeUiRow", #{ surface: INSPECTOR, source: "rows", key: this.row_key });
+            if revealed == () { return false; }
+            this.checks.push(t_true(revealed.ok == true, label + " is revealed: " + revealed));
+            true
+        }),
+        // The rows around it are built and the view settles.
+        answers(60),
+        wait_until(|m| {
+            let view = this.window_command("near", "InspectRuntimeUiNodes", #{ surface: INSPECTOR });
+            if view == () || view.ok != true { return false; }
+            let window = view.data.window;
+            let shown = view.data.nodes.filter(|node| node.role == "input" && node.label == label && node.visible);
+            let ok = shown.len() == 1 && shown[0].rect[1] >= 60.0 && shown[0].rect[1] + shown[0].rect[3] <= window[1];
+            this.checks.push(t_true(ok, "and " + label + " is in view: " + shown));
             true
         }),
     ])
@@ -186,6 +231,12 @@ fn task(me, ctx) {
         shows(DECK, ["Controlled by you", "Release control"], ["Request control"], "the pressed request takes control"),
         press(DECK, "Release control"),
         shows(DECK, ["Request control"], ["Controlled by you", "Release control"], "the pressed release gives it back"),
+
+        act("FocusPanel", #{ id: INSPECTOR }),
+        reveals("/joint/setpoint", "Setpoint"),
+        reveals("/position/xyz", "Position X"),
+        refused("RevealRuntimeUiRow", #{ surface: INSPECTOR, source: "rows", key: "no/such/row" }, "no row"),
+        act("FocusPanel", #{ id: DECK }),
 
         select(PART),
         shows(DECK, ["No live writable control endpoint"], ["Release control"], "a part without inputs has no control endpoint"),

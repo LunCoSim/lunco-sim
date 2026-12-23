@@ -465,6 +465,10 @@ never by pixel coordinates:
   through `InjectWindowInput`, so picking, focus and callbacks run exactly as
   for a user. Assert the effect afterwards (`InspectRuntimeUiForm`, the node's
   `text`), not the acknowledgement.
+- `RevealRuntimeUiRow { surface, source, key }` scrolls a row of a keyed
+  collection into view. A collection with a `row_height`, such as the Inspector,
+  builds only the rows near the view, so reveal a far row before you inspect or
+  press its controls. A text is not proven absent until its row is in view.
 - A control that cannot be used fails with a reason prefix: `not-found`,
   `ambiguous` (two visible controls share the label; name it by id),
   `hidden` (not shown, including `display: none` or not yet laid out),

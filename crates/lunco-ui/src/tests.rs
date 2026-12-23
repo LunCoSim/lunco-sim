@@ -2307,7 +2307,7 @@ fn new_collection_row_scrolls_its_outer_form_without_a_host_scroll_area() {
         .id();
     app.world_mut()
         .entity_mut(host)
-        .insert(RuntimeUiScrollIntoViewPending { target: row });
+        .insert(RuntimeUiScrollIntoViewPending::new(row));
 
     app.update();
 

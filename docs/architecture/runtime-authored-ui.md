@@ -795,9 +795,9 @@ remains the owner of focus, queued rich-dialog outcomes, and typed
 Put `tag:ui_scroll_area="vertical"`, `"horizontal"`, or `"both"` on a
 scrollable `<node>`. A horizontal-only area maps an ordinary vertical mouse
 wheel to horizontal movement; trackpad and Shift-wheel horizontal deltas retain
-their native direction. Rows out of view are not drawn, so a long list costs a frame
-little more than its visible part. They stay reachable by keyboard, assistive
-technology and `InspectRuntimeUiNodes`.
+their native direction. Nodes out of view are not drawn, but they are laid out and
+stay reachable by keyboard, assistive technology and `InspectRuntimeUiNodes`; a long
+collection also saves their layout with a `row_height`.
 
 ### Keyed HUI collections
 
@@ -834,6 +834,14 @@ replaced, the others stay:
   "template": "ui/text_row.html", "template_field": "kind",
   "row_templates": { "group": "ui/group_row.html", "flag": "ui/flag_row.html" } }
 ```
+
+A long list gives the usual height of its rows as `"row_height"`, in logical
+pixels. Only the rows within half a view of the visible part, and the one with the
+keyboard focus, are then built; an empty node of the same height stands for each of
+the others, so the scroll position stays right and the cost of a frame follows what
+is shown. Tab reaches the rows that are built and scrolls more into range.
+`RevealRuntimeUiRow` scrolls a row into view by its key, for tests and automation
+that need the controls of a row far away.
 
 ### Native searchable dropdowns
 

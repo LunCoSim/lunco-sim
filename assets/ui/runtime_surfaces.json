@@ -687,6 +687,7 @@
           "source": "rows",
           "container": "inspector-rows",
           "key": "key",
+          "row_height": 26,
           "template": "ui/inspector_value.html",
           "template_field": "kind",
           "row_templates": {

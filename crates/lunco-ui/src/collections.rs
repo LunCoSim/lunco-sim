@@ -30,6 +30,7 @@ pub(crate) fn load_runtime_ui_collections(
                 key: collection.key.clone(),
                 css: collection.css.clone(),
                 scrollbar: collection.scrollbar.clone(),
+                row_height: collection.row_height,
             })
         })
         .collect()
@@ -45,6 +46,7 @@ pub(crate) struct RuntimeUiCollection {
     pub(crate) key: String,
     pub(crate) css: Vec<String>,
     pub(crate) scrollbar: Option<String>,
+    pub(crate) row_height: Option<f32>,
 }
 
 impl RuntimeUiCollection {
@@ -99,7 +101,11 @@ pub(crate) fn reconcile_runtime_ui_collections(
     parents: Query<&ChildOf>,
     rows: Query<(Entity, &RuntimeUiCollectionRow)>,
     hosts: Query<(Entity, Option<&RuntimeUiCollectionShown>), With<RuntimeUiCollectionHost>>,
-    initial_snapshots: Query<(), With<RuntimeUiCollectionInitialSnapshotApplied>>,
+    (initial_snapshots, lazy_hosts, placeholders): (
+        Query<(), With<RuntimeUiCollectionInitialSnapshotApplied>>,
+        Query<&LazyRows>,
+        Query<(), With<RowPlaceholder>>,
+    ),
     mut properties: Query<&mut TemplateProperties>,
     styles: Query<&InlineStyle>,
     scrollbars: Query<(), With<bevy_ui_widgets::Scrollbar>>,
@@ -165,6 +171,9 @@ pub(crate) fn reconcile_runtime_ui_collections(
                 commands
                     .entity(host)
                     .insert((RuntimeUiCollectionHost, Pickable::default()));
+                if collection.row_height.is_some() {
+                    commands.entity(host).insert(LazyRows::default());
+                }
             }
 
             if let Some(track_id) = &collection.scrollbar {
@@ -250,6 +259,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
                 }
             }
 
+            let mut builder = RowBuilder::new(collection.row_height, lazy_hosts.get(host).ok());
             let mut ordered = Vec::with_capacity(values.len());
             let mut seen = HashSet::new();
             // Whether the list kept a row, and whether its last row is a new one.
@@ -293,6 +303,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
                 }
 
                 let template = collection.template_for(&fields);
+                let placeholder = builder.placeholder(&key);
                 // A row drawn by another template is replaced with those left over.
                 let drawn = existing.get(&key).copied().filter(|entity| {
                     rows.get(*entity)
@@ -320,7 +331,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
                                 changed = true;
                             }
                         }
-                        if changed {
+                        if changed && !placeholders.contains(entity) {
                             commands.queue(move |world: &mut World| {
                                 compile_runtime_ui_context(world, entity)
                             });
@@ -344,22 +355,20 @@ pub(crate) fn reconcile_runtime_ui_collections(
                     for (name, value) in &fields {
                         state.set(name, value);
                     }
-                    commands
-                        .spawn((
-                            Node::default(),
-                            HtmlNode(template.clone()),
-                            state,
-                            RuntimeUiCollectionRow {
-                                host,
-                                key: key.clone(),
-                                template: template.clone(),
-                                property_names: fields
-                                    .iter()
-                                    .map(|(name, _)| name.clone())
-                                    .collect(),
-                            },
-                        ))
-                        .id()
+                    let mut row = commands.spawn((
+                        state,
+                        RuntimeUiCollectionRow {
+                            host,
+                            key: key.clone(),
+                            template: template.clone(),
+                            property_names: fields.iter().map(|(name, _)| name.clone()).collect(),
+                        },
+                    ));
+                    match placeholder {
+                        Some(height) => row.insert((placeholder_node(height), RowPlaceholder)),
+                        None => row.insert((Node::default(), HtmlNode(template.clone()))),
+                    };
+                    row.id()
                 };
                 let mut style = styles.get(entity).cloned().unwrap_or_default();
                 let mut style_changed = false;
@@ -423,7 +432,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
             {
                 commands
                     .entity(host)
-                    .try_insert(RuntimeUiScrollIntoViewPending { target });
+                    .try_insert(RuntimeUiScrollIntoViewPending::new(target));
             }
 
             for (_, entity) in existing {

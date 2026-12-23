@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**394 commands** across **63** crates. All documented.
+**395 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -52,7 +52,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Workbench UI & panels**
 
-- [`lunco-ui`](#lunco-ui) (16 commands)
+- [`lunco-ui`](#lunco-ui) (17 commands)
 - [`lunco-workbench`](#lunco-workbench) (14 commands)
 
 **Scripting & scenarios**
@@ -1403,6 +1403,21 @@ actually call, with the fields the deserializer actually accepts. See the
 | `surface` | `String` |   |
 | `id` | `String` |   |
 | `label` | `String` |   |
+
+#### `RevealRuntimeUiRow`
+
+ Scroll the row `key` of a keyed collection into view. A list with a
+ `row_height` builds only the rows near the view, so the controls of another
+ row can be inspected and pressed only after this. `surface` names the list's
+ surface and `source` its data source.
+
+- *defined in:* `crates/lunco-ui/src/ui_probe.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+| `source` | `String` |   |
+| `key` | `String` |   |
 
 #### `SetRuntimeHudVisibility`
 
