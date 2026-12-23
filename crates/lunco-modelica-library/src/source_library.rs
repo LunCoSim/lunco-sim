@@ -1139,6 +1139,7 @@ mod tests {
         let document = lunco_modelica_ast::rumoca_adapter::SourceFileParser::default()
             .parse("Probe.mo", source)
             .expect("source parses");
+        let definition = document.definition.clone();
         let bytes = bincode::serde::encode_to_vec(vec![document], bincode::config::standard())
             .expect("source document encodes");
         let documents = deserialize_parsed_bundle(&bytes).expect("source document decodes");
@@ -1148,22 +1149,34 @@ mod tests {
         assert!(deserialize_parsed_bundle(&trailing).is_err());
         assert_eq!(documents[0].source, source);
         assert!(documents[0].definition.classes.contains_key("Probe"));
+        assert!(
+            documents[0].definition == definition,
+            "the decoded definition keeps every source coordinate"
+        );
+        // The compiler admits a source with its text, which its spans refer to.
+        let documents = documents
+            .into_iter()
+            .map(|document| {
+                rumoca_compile::compile::ParsedSourceDocument::parse(
+                    document.source_uri,
+                    document.source,
+                )
+                .expect("decoded source parses")
+            })
+            .collect();
         let mut session = rumoca_compile::Session::default();
         assert_eq!(
-            session.replace_parsed_source_set(
+            session.replace_in_memory_source_set(
                 "library",
                 rumoca_compile::compile::SourceRootKind::DurableExternal,
-                documents
-                    .into_iter()
-                    .map(|document| (document.source_uri, document.definition))
-                    .collect(),
+                documents,
                 None
             ),
             1
         );
         session
             .compile_model_dae_strict_reachable_uncached_with_recovery("Probe")
-            .expect("decoded source spans construct a checked DAE");
+            .expect("the decoded source compiles");
     }
 
     #[test]
