@@ -90,8 +90,32 @@ _L['__extra__']=scenery.lander()
 overs=emit(tree,4)
 
 matdefs=[]
+def hull(name,root,col,panel=1.1,wear=0.14,dust=0.4,accent=(0.86,0.36,0.06)):
+    """Painted panels with seams, fasteners, chipped edges and dust settling at the foot."""
+    return f'''        def Material "{name}"
+        {{
+            token outputs:surface
+            token outputs:surface.connect = <{root}/{name}/Shader.outputs:surface>
+            def Shader "Shader"
+            {{
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/rover_hull.wesl@
+                color3f inputs:display_color = ({col[0]:.3f}, {col[1]:.3f}, {col[2]:.3f})
+                color3f inputs:accent_color = ({accent[0]}, {accent[1]}, {accent[2]})
+                color3f inputs:dust_color = (0.36, 0.35, 0.33)
+                float inputs:panel_scale = {panel}
+                float inputs:panel_line = 0.018
+                float inputs:rivet_density = 0.6
+                float inputs:wear = {wear}
+                float inputs:dust_height = 0.3
+                float inputs:dust_amount = {dust}
+                token outputs:surface
+            }}
+        }}'''
 for k,name in mats.items():
     col,rough,metal=finish(k)
+    if metal<0.1 and col[0]>0.6:
+        matdefs.append(hull(name,'/World/PressFinishes',col)); continue
     matdefs.append(f'''        def Material "{name}"
         {{
             token outputs:surface

@@ -663,6 +663,64 @@ def ground():
             color3f[] primvars:displayColor = [(0.3, 0.29, 0.27)]
             rel material:binding = </World/Regolith>
         }}'''
+def earth(c=(-3300.0,760.0,-2100.0),r=150.0,nu=64,nv=32):
+    """Earth above the far rim: a sphere lit by the scene's own sun, so its phase is right.
+    Drawn about twice as large than it would be seen from the Moon."""
+    R="/World/Scenery/EarthInSky"; P=[];N=[];ST=[];I=[]
+    for j in range(nv+1):
+        th=math.pi*j/nv
+        for i in range(nu+1):
+            ph=2*math.pi*i/nu
+            n=(math.sin(th)*math.cos(ph),math.cos(th),math.sin(th)*math.sin(ph))
+            P.append(tuple(c[k]+r*n[k] for k in range(3))); N.append(n); ST.append((1-i/nu,1-j/nv))
+    for j in range(nv):
+        for i in range(nu):
+            a=j*(nu+1)+i; I+= [a,a+1,a+nu+2,a+nu+1]
+    return f'''        def Xform "EarthInSky"
+        {{
+            def Material "EarthLook"
+            {{
+                token outputs:surface.connect = <{R}/EarthLook/Surface.outputs:surface>
+                def Shader "Surface"
+                {{
+                    uniform token info:id = "UsdPreviewSurface"
+                    color3f inputs:diffuseColor.connect = <{R}/EarthLook/Map.outputs:rgb>
+                    float inputs:roughness = 0.9
+                    float inputs:metallic = 0.0
+                    token outputs:surface
+                }}
+                def Shader "Map"
+                {{
+                    uniform token info:id = "UsdUVTexture"
+                    asset inputs:file = @lunco://textures/earth_blue_marble_2k.jpg@
+                    float2 inputs:st.connect = <{R}/EarthLook/St.outputs:result>
+                    float3 outputs:rgb
+                }}
+                def Shader "St"
+                {{
+                    uniform token info:id = "UsdPrimvarReader_float2"
+                    string inputs:varname = "st"
+                    float2 outputs:result
+                }}
+            }}
+            def Mesh "Globe" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {{
+                point3f[] points = [{", ".join("(%.1f, %.1f, %.1f)"%q for q in P)}]
+                normal3f[] normals = [{", ".join("(%.3f, %.3f, %.3f)"%q for q in N)}] (
+                    interpolation = "vertex"
+                )
+                texCoord2f[] primvars:st = [{", ".join("(%.4f, %.4f)"%q for q in ST)}] (
+                    interpolation = "vertex"
+                )
+                int[] faceVertexIndices = [{", ".join(map(str,I))}]
+                int[] faceVertexCounts = [{", ".join(["4"]*(len(I)//4))}]
+                uniform token subdivisionScheme = "none"
+                uniform bool doubleSided = true
+                rel material:binding = <{R}/EarthLook>
+            }}
+        }}'''
 def scenery():
     t,nv=terrain(); r,nr=rocks()
     return f'''    def Scope "Scenery" (
@@ -680,4 +738,5 @@ def scenery():
 {detail()}
 {plant()}
 {dish()}
+{earth()}
     }}''', nv, nr
