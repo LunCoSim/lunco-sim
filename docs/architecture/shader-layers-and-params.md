@@ -159,11 +159,19 @@ retires pending Twin work on `TwinClosed`. Explicit reload, replacement and dele
 source edit. Persisted shader creation uses the native asset loader.
 
 The shared WESL frontend parses material structs and stage declarations without
-`bevy_render` or a GPU. `ValidateAsset` checks source syntax and material facts;
-its success is preflight evidence. Bevy's native shader cache owns linking and
-pipeline specialization, and the renderer owns GPU validation. Graphics gates
-must reject shader compilation errors in the process log as well as domain
-runtime diagnostics.
+`bevy_render` or a GPU. The live `ValidateAsset` query checks source syntax and
+material facts. `luncosim --validate` also compiles every shader that the scene
+names in `info:wesl:sourceAsset` or `info:wesl:vertexAsset`, without a window or
+a GPU: `lunco-render-bevy`'s `shader_compile` links it with Bevy's own modules
+and the definitions of a lit mesh, and checks the result with `naga`. A build
+without the `ui` feature has no renderer and checks syntax only. Another
+pipeline variant can still fail when it is drawn.
+
+At run time Bevy's shader cache owns linking and pipeline specialization. When a
+pipeline fails, `failed_pipelines` compiles its shader again through
+`shader_compile` to find the source line, and reports the material once as
+`shader-render` / `render-shader-stage` with file, line and reason. An offline
+recording ends with that error.
 
 Stage selection is a positive contract, not a blacklist. A source asset used as
 `sourceAsset` must declare a callable `@fragment` entry point; an optional
@@ -171,8 +179,9 @@ Stage selection is a positive contract, not a blacklist. A source asset used as
 declare both stages and is valid for either role. The render binder validates
 the requested stage after the asset is loaded. If
 the contract is invalid, the owning material is rejected and a structured
-`RuntimeDiagnostics` error is published; Rust does not substitute a
-`StandardMaterial`, a guessed terrain shader, or another guessed source. An
+`RuntimeDiagnostics` error is published. A rejected mesh is drawn in unlit
+magenta, so that the fault shows in the picture too, until its shader is valid;
+Rust does not guess another shader or source. An
 authored Rhai policy may observe that diagnostic and explicitly author a
 replacement or stop the scenario, so recovery remains visible and easy to
 override rather than hidden in the renderer.

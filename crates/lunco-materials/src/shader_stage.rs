@@ -34,28 +34,44 @@ impl ShaderStage {
 
 /// A source-level stage contract failure.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShaderStageError {
-    pub stage: ShaderStage,
-    pub reason: String,
+pub enum ShaderStageError {
+    /// The source does not parse; the text names the line.
+    Syntax(String),
+    /// The module has no entry point for the stage.
+    MissingEntryPoint(ShaderStage),
 }
 
 /// Parse authored WESL without a renderer, GPU, or pipeline specialization.
 pub fn validate_shader_syntax(source: &str) -> Result<(), String> {
+    parse(source).map(|_| ())
+}
+
+fn parse(source: &str) -> Result<wesl::syntax::TranslationUnit, String> {
     source
         .parse::<wesl::syntax::TranslationUnit>()
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+        .map_err(|error| {
+            let line = source_line(source, error.span.start);
+            format!("line {line}: {}", error.error)
+        })
+}
+
+/// Line of a byte of a source text, counted from 1.
+pub fn source_line(source: &str, offset: usize) -> usize {
+    let before = &source.as_bytes()[..offset.min(source.len())];
+    before.iter().filter(|byte| **byte == b'\n').count() + 1
 }
 
 impl fmt::Display for ShaderStageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} stage does not declare a callable {} entry point ({})",
-            self.stage.label(),
-            self.stage.attribute(),
-            self.reason,
-        )
+        match self {
+            Self::Syntax(reason) => f.write_str(reason),
+            Self::MissingEntryPoint(stage) => write!(
+                f,
+                "{} stage does not declare a callable {} entry point",
+                stage.label(),
+                stage.attribute(),
+            ),
+        }
     }
 }
 
@@ -65,14 +81,9 @@ impl fmt::Display for ShaderStageError {
 /// is valid for either use, and a module may contain helper text mentioning an
 /// entry-point attribute in comments without satisfying the contract.
 pub fn validate_shader_stage(source: &str, stage: ShaderStage) -> Result<(), ShaderStageError> {
-    use wesl::syntax::{Attribute, GlobalDeclaration, TranslationUnit};
+    use wesl::syntax::{Attribute, GlobalDeclaration};
 
-    let module = source
-        .parse::<TranslationUnit>()
-        .map_err(|error| ShaderStageError {
-            stage,
-            reason: error.to_string(),
-        })?;
+    let module = parse(source).map_err(ShaderStageError::Syntax)?;
     let found = module.global_declarations.iter().any(|declaration| {
         let GlobalDeclaration::Function(function) = &**declaration else {
             return false;
@@ -88,10 +99,7 @@ pub fn validate_shader_stage(source: &str, stage: ShaderStage) -> Result<(), Sha
     if found {
         Ok(())
     } else {
-        Err(ShaderStageError {
-            stage,
-            reason: "required entry-point function is absent".to_owned(),
-        })
+        Err(ShaderStageError::MissingEntryPoint(stage))
     }
 }
 
@@ -104,6 +112,13 @@ mod tests {
         let source = "@vertex fn vertex() {}\n@fragment fn fragment() {}";
         assert!(validate_shader_stage(source, ShaderStage::Vertex).is_ok());
         assert!(validate_shader_stage(source, ShaderStage::Fragment).is_ok());
+    }
+
+    #[test]
+    fn a_syntax_error_names_its_line() {
+        let source = "@fragment\nfn fragment() {\n    let patch = 1.0;\n}\n";
+        let error = validate_shader_stage(source, ShaderStage::Fragment).unwrap_err();
+        assert_eq!(error.to_string(), "line 3: use of a reserved word `patch`");
     }
 
     #[test]

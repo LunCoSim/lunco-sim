@@ -16,6 +16,7 @@ mod annotations;
 mod backend;
 mod camera_image;
 mod data_texture;
+mod failed_pipelines;
 mod gpu_culling;
 mod gpu_memory;
 pub mod horizon_shade;
@@ -31,6 +32,7 @@ mod scene_camera;
 mod scene_depth;
 mod scene_view_shadows;
 mod sensor_beams;
+pub mod shader_compile;
 mod shader_look;
 pub mod shader_material;
 mod shadow_range_fit;
@@ -134,6 +136,7 @@ pub struct LuncoRenderPlugin;
 impl Plugin for LuncoRenderPlugin {
     fn build(&self, app: &mut App) {
         camera_image::build(app);
+        failed_pipelines::build(app);
         gpu_memory::install(app);
         if !app.is_plugin_added::<lunco_materials::LuncoImagePlugin>() {
             app.add_plugins(lunco_materials::LuncoImagePlugin);

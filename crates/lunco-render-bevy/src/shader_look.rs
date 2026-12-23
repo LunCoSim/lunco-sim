@@ -267,6 +267,17 @@ pub(crate) struct ShaderSourceCache {
     stage_failures: HashMap<(AssetId<Shader>, ShaderStage), Option<String>>,
     schemas: HashMap<AssetId<Shader>, Option<Arc<ParamSchema>>>,
     interfaces: HashMap<AssetId<Shader>, ShaderLookSourceInterface>,
+    /// Shaders whose pipeline failed, until one of their modules changes.
+    compile_failures: HashMap<AssetId<Shader>, CompileFailure>,
+    /// Shaders whose looks must be checked again without an own asset event.
+    revalidate: HashSet<AssetId<Shader>>,
+    /// Rejections already in the log, by the path of the shader.
+    logged: HashMap<String, String>,
+}
+
+struct CompileFailure {
+    detail: String,
+    modules: HashSet<AssetId<Shader>>,
 }
 
 impl ShaderSourceCache {
@@ -289,6 +300,9 @@ impl ShaderSourceCache {
         stage: ShaderStage,
         source: &str,
     ) -> Option<String> {
+        if let Some(failure) = self.compile_failures.get(&id) {
+            return Some(failure.detail.clone());
+        }
         self.stage_failures
             .entry((id, stage))
             .or_insert_with(|| {
@@ -358,7 +372,46 @@ impl ShaderSourceCache {
         interface
     }
 
+    /// Reject a shader whose pipeline does not compile.
+    pub(crate) fn fail_compile(
+        &mut self,
+        id: AssetId<Shader>,
+        detail: String,
+        modules: HashSet<AssetId<Shader>>,
+    ) {
+        self.interfaces.remove(&id);
+        self.revalidate.insert(id);
+        self.compile_failures
+            .insert(id, CompileFailure { detail, modules });
+    }
+
+    pub(crate) fn compile_failed(&self, id: AssetId<Shader>) -> bool {
+        self.compile_failures.contains_key(&id)
+    }
+
+    /// The message of a rejection, written to the log once until the shader is
+    /// valid again, however many objects use it.
+    fn log_rejection(&mut self, look: &ShaderLook, stage: ShaderStage, detail: &str) -> String {
+        let message = rejection_message(look, stage, detail);
+        let path = stage_path(look, stage);
+        if self.logged.get(path) != Some(&message) {
+            error!("[shader-render] {message}");
+            self.logged.insert(path.to_owned(), message.clone());
+        }
+        message
+    }
+
     fn invalidate(&mut self, id: AssetId<Shader>) {
+        let revalidate = &mut self.revalidate;
+        let interfaces = &mut self.interfaces;
+        self.compile_failures.retain(|failed, failure| {
+            let keep = *failed != id && !failure.modules.contains(&id);
+            if !keep {
+                revalidate.insert(*failed);
+                interfaces.remove(failed);
+            }
+            keep
+        });
         self.ids_by_path.retain(|_, cached| *cached != id);
         self.stage_failures.retain(|(cached, _), _| *cached != id);
         self.schemas.remove(&id);
@@ -411,34 +464,105 @@ fn clear_shader_render_components(commands: &mut Commands, entity: Entity) {
         .try_remove::<MeshMaterial3d<StandardMaterial>>()
         .try_remove::<ShaderLookBound>()
         .try_remove::<ShaderLookReady>()
+        .try_remove::<ShaderLookRejected>()
         .try_remove::<crate::procedural_sky::ProceduralSkyboxMaterial>();
 }
 
-fn record_loaded_shader_stage_failure(
-    diagnostics: &mut lunco_core::RuntimeDiagnostics,
+/// Colour of a surface whose shader is rejected.
+const REJECTED_SHADER_COLOR: Color = Color::srgb(1.0, 0.0, 1.0);
+
+/// The shader of this object is rejected.
+#[derive(Component)]
+struct ShaderLookRejected;
+
+fn reject_shader_look(commands: &mut Commands, entity: Entity) {
+    clear_shader_render_components(commands, entity);
+    commands.entity(entity).try_insert(ShaderLookRejected);
+}
+
+/// Draw rejected surfaces in the error colour, also when their mesh arrives
+/// after the rejection. A sky has no surface to colour.
+fn colour_rejected_shader_looks(
+    rejected: Query<
+        Entity,
+        (
+            With<ShaderLookRejected>,
+            With<Mesh3d>,
+            Without<ProceduralSkybox>,
+            Without<MeshMaterial3d<StandardMaterial>>,
+        ),
+    >,
+    materials: Option<ResMut<Assets<StandardMaterial>>>,
+    mut material: Local<Option<Handle<StandardMaterial>>>,
+    mut commands: Commands,
+) {
+    let Some(mut materials) = materials.filter(|_| !rejected.is_empty()) else {
+        return;
+    };
+    let material = material.get_or_insert_with(|| {
+        materials.add(StandardMaterial {
+            base_color: REJECTED_SHADER_COLOR,
+            unlit: true,
+            ..default()
+        })
+    });
+    for entity in &rejected {
+        commands
+            .entity(entity)
+            .try_insert(MeshMaterial3d(material.clone()));
+    }
+}
+
+fn shader_rejection(entity: Entity, message: String) -> lunco_core::RuntimeDiagnostic {
+    lunco_core::RuntimeDiagnostic {
+        code: "render-shader-stage".to_owned(),
+        severity: lunco_core::DiagnosticSeverity::Error,
+        producer: lunco_materials::SHADER_DIAGNOSTIC_PRODUCER.to_owned(),
+        subject: format!("entity {entity:?}"),
+        message,
+    }
+}
+
+fn stage_path(look: &ShaderLook, stage: ShaderStage) -> &str {
+    match stage {
+        ShaderStage::Fragment => &look.shader,
+        ShaderStage::Vertex => look.vertex_shader.as_deref().unwrap_or(&look.shader),
+    }
+}
+
+fn rejection_message(look: &ShaderLook, stage: ShaderStage, detail: &str) -> String {
+    let path = stage_path(look, stage);
+    let stage = match stage {
+        ShaderStage::Fragment => "fragment",
+        ShaderStage::Vertex => "vertex",
+    };
+    // A compile error already starts with the file it is in.
+    if detail.starts_with(path) {
+        format!("{stage} shader is invalid: {detail}")
+    } else {
+        format!("{stage} shader `{path}` is invalid: {detail}")
+    }
+}
+
+/// Reject one look: error colour, one log line, and its finding.
+fn reject_loaded_shader_look(
+    commands: &mut Commands,
+    cache: &mut ShaderSourceCache,
+    diagnostics: Option<&mut lunco_core::RuntimeDiagnostics>,
     entity: Entity,
     look: &ShaderLook,
     stage: ShaderStage,
-    detail: String,
+    detail: &str,
 ) {
-    let subject = format!("entity {entity:?}");
-    diagnostics
-        .findings
-        .retain(|finding| !(finding.producer == "shader-render" && finding.subject == subject));
-    diagnostics.findings.push(lunco_core::RuntimeDiagnostic {
-        code: "render-shader-stage".to_string(),
-        severity: lunco_core::DiagnosticSeverity::Error,
-        producer: "shader-render".to_string(),
-        subject,
-        message: format!(
-            "{} shader asset for `{}` is invalid: {detail}",
-            match stage {
-                ShaderStage::Fragment => "fragment",
-                ShaderStage::Vertex => "vertex",
-            },
-            look.shader
-        ),
-    });
+    reject_shader_look(commands, entity);
+    let message = cache.log_rejection(look, stage, detail);
+    if let Some(diagnostics) = diagnostics {
+        let finding = shader_rejection(entity, message);
+        diagnostics.findings.retain(|known| {
+            !(known.producer == finding.producer && known.subject == finding.subject)
+        });
+        diagnostics.findings.push(finding);
+    }
 }
 
 /// Resolve a look to a handle. Sharing + the `unshared` bypass are
@@ -489,7 +613,7 @@ fn bind_shader_render_components(
     };
     let shader = material.shader.clone();
     let mut entity_commands = commands.entity(entity);
-    entity_commands.try_remove::<MeshMaterial3d<StandardMaterial>>();
+    entity_commands.try_remove::<(MeshMaterial3d<StandardMaterial>, ShaderLookRejected)>();
     if skybox {
         entity_commands.try_remove::<MeshMaterial3d<ShaderMaterial>>();
         entity_commands.try_insert((
@@ -584,10 +708,15 @@ fn bind_shader_look(
     if let Some((stage, detail)) =
         loaded_shader_stage_failure(look, shaders.as_deref(), &asset_server, &mut shader_cache)
     {
-        clear_shader_render_components(&mut commands, e);
-        if let Some(diagnostics) = diagnostics.as_deref_mut() {
-            record_loaded_shader_stage_failure(diagnostics, e, look, stage, detail);
-        }
+        reject_loaded_shader_look(
+            &mut commands,
+            &mut shader_cache,
+            diagnostics.as_deref_mut(),
+            e,
+            look,
+            stage,
+            &detail,
+        );
         return;
     }
     let handle = match material_for(
@@ -604,11 +733,15 @@ fn bind_shader_look(
             return;
         }
         Err((stage, detail)) => {
-            clear_shader_render_components(&mut commands, e);
-            error!("shader asset admission failed: {detail}");
-            if let Some(diagnostics) = diagnostics.as_deref_mut() {
-                record_loaded_shader_stage_failure(diagnostics, e, look, stage, detail);
-            }
+            reject_loaded_shader_look(
+                &mut commands,
+                &mut shader_cache,
+                diagnostics.as_deref_mut(),
+                e,
+                look,
+                stage,
+                &detail,
+            );
             return;
         }
     };
@@ -643,10 +776,15 @@ fn bind_added_skybox_shader_look(
     if let Some((stage, detail)) =
         loaded_shader_stage_failure(look, shaders.as_deref(), &asset_server, &mut shader_cache)
     {
-        clear_shader_render_components(&mut commands, e);
-        if let Some(diagnostics) = diagnostics.as_deref_mut() {
-            record_loaded_shader_stage_failure(diagnostics, e, look, stage, detail);
-        }
+        reject_loaded_shader_look(
+            &mut commands,
+            &mut shader_cache,
+            diagnostics.as_deref_mut(),
+            e,
+            look,
+            stage,
+            &detail,
+        );
         return;
     }
     let handle = match material_for(
@@ -663,11 +801,15 @@ fn bind_added_skybox_shader_look(
             return;
         }
         Err((stage, detail)) => {
-            clear_shader_render_components(&mut commands, e);
-            error!("shader asset admission failed: {detail}");
-            if let Some(diagnostics) = diagnostics.as_deref_mut() {
-                record_loaded_shader_stage_failure(diagnostics, e, look, stage, detail);
-            }
+            reject_loaded_shader_look(
+                &mut commands,
+                &mut shader_cache,
+                diagnostics.as_deref_mut(),
+                e,
+                look,
+                stage,
+                &detail,
+            );
             return;
         }
     };
@@ -741,10 +883,15 @@ fn rebind_changed_shader_look(
         if let Some((stage, detail)) =
             loaded_shader_stage_failure(look, shaders.as_deref(), &asset_server, &mut shader_cache)
         {
-            clear_shader_render_components(&mut commands, e);
-            if let Some(diagnostics) = diagnostics.as_deref_mut() {
-                record_loaded_shader_stage_failure(diagnostics, e, look, stage, detail);
-            }
+            reject_loaded_shader_look(
+                &mut commands,
+                &mut shader_cache,
+                diagnostics.as_deref_mut(),
+                e,
+                look,
+                stage,
+                &detail,
+            );
             continue;
         }
         apply_shadow_intent(&mut commands, e, look);
@@ -759,17 +906,15 @@ fn rebind_changed_shader_look(
                 let want_shader_id = match shader_cache.shader_id(&look.shader, &asset_server) {
                     Ok(id) => id,
                     Err(detail) => {
-                        clear_shader_render_components(&mut commands, e);
-                        error!("shader asset admission failed: {detail}");
-                        if let Some(diagnostics) = diagnostics.as_deref_mut() {
-                            record_loaded_shader_stage_failure(
-                                diagnostics,
-                                e,
-                                look,
-                                ShaderStage::Fragment,
-                                detail,
-                            );
-                        }
+                        reject_loaded_shader_look(
+                            &mut commands,
+                            &mut shader_cache,
+                            diagnostics.as_deref_mut(),
+                            e,
+                            look,
+                            ShaderStage::Fragment,
+                            &detail,
+                        );
                         continue;
                     }
                 };
@@ -781,17 +926,15 @@ fn rebind_changed_shader_look(
                 {
                     Ok(id) => id,
                     Err(detail) => {
-                        clear_shader_render_components(&mut commands, e);
-                        error!("shader asset admission failed: {detail}");
-                        if let Some(diagnostics) = diagnostics.as_deref_mut() {
-                            record_loaded_shader_stage_failure(
-                                diagnostics,
-                                e,
-                                look,
-                                ShaderStage::Vertex,
-                                detail,
-                            );
-                        }
+                        reject_loaded_shader_look(
+                            &mut commands,
+                            &mut shader_cache,
+                            diagnostics.as_deref_mut(),
+                            e,
+                            look,
+                            ShaderStage::Vertex,
+                            &detail,
+                        );
                         continue;
                     }
                 };
@@ -802,17 +945,15 @@ fn rebind_changed_shader_look(
                     let handles = match shader_load_handles(look, &asset_server) {
                         Ok(handles) => handles,
                         Err((stage, detail)) => {
-                            clear_shader_render_components(&mut commands, e);
-                            error!("shader asset admission failed: {detail}");
-                            if let Some(diagnostics) = diagnostics.as_deref_mut() {
-                                record_loaded_shader_stage_failure(
-                                    diagnostics,
-                                    e,
-                                    look,
-                                    stage,
-                                    detail,
-                                );
-                            }
+                            reject_loaded_shader_look(
+                                &mut commands,
+                                &mut shader_cache,
+                                diagnostics.as_deref_mut(),
+                                e,
+                                look,
+                                stage,
+                                &detail,
+                            );
                             continue;
                         }
                     };
@@ -870,11 +1011,15 @@ fn rebind_changed_shader_look(
                 continue;
             }
             Err((stage, detail)) => {
-                clear_shader_render_components(&mut commands, e);
-                error!("shader asset admission failed: {detail}");
-                if let Some(diagnostics) = diagnostics.as_deref_mut() {
-                    record_loaded_shader_stage_failure(diagnostics, e, look, stage, detail);
-                }
+                reject_loaded_shader_look(
+                    &mut commands,
+                    &mut shader_cache,
+                    diagnostics.as_deref_mut(),
+                    e,
+                    look,
+                    stage,
+                    &detail,
+                );
                 continue;
             }
         };
@@ -914,10 +1059,8 @@ fn rebind_changed_shader_look(
 
 /// Validate loaded shader stages on the asset event that changed them.
 ///
-/// This is deliberately event-driven. A shader failure removes the concrete
-/// material instead of substituting `StandardMaterial`, which keeps an authored
-/// error visible to the runtime diagnostic surface and prevents an invalid
-/// pipeline from being submitted every frame. A corrected asset is rebound by
+/// This is deliberately event-driven. A rejected surface gets the error colour
+/// and a finding, and its invalid pipeline is not submitted every frame. A corrected asset is rebound by
 /// the same owner, so an authored USD/Rhai edit can repair the scene without a
 /// process restart.
 fn validate_shader_assets_on_change(
@@ -953,6 +1096,7 @@ fn validate_shader_assets_on_change(
             }
         }
     }
+    changed.extend(shader_cache.revalidate.drain());
     if changed.is_empty() {
         return;
     }
@@ -968,14 +1112,8 @@ fn validate_shader_assets_on_change(
         let handles = match shader_load_handles(look, &asset_server) {
             Ok(handles) => handles,
             Err((stage, detail)) => {
-                error!("shader asset admission failed: {detail}");
-                findings.push(lunco_core::RuntimeDiagnostic {
-                    code: "render-shader-stage".to_owned(),
-                    severity: lunco_core::DiagnosticSeverity::Error,
-                    producer: "shader-render".to_owned(),
-                    subject: format!("entity {entity:?}"),
-                    message: format!("{stage:?} shader admission failed: {detail}"),
-                });
+                let message = shader_cache.log_rejection(look, stage, &detail);
+                findings.push(shader_rejection(entity, message));
                 rejections.push(entity);
                 continue;
             }
@@ -1032,31 +1170,26 @@ fn validate_shader_assets_on_change(
         }
 
         if let Some((stage, detail)) = failure {
-            let message = format!(
-                "{} shader asset for `{}` is invalid: {detail}",
-                match stage {
-                    ShaderStage::Fragment => "fragment",
-                    ShaderStage::Vertex => "vertex",
-                },
-                look.shader
-            );
-            findings.push(lunco_core::RuntimeDiagnostic {
-                code: "render-shader-stage".to_string(),
-                severity: lunco_core::DiagnosticSeverity::Error,
-                producer: "shader-render".to_string(),
-                subject: format!("entity {entity:?}"),
-                message,
-            });
+            let message = shader_cache.log_rejection(look, stage, &detail);
+            findings.push(shader_rejection(entity, message));
             if affected {
                 rejections.push(entity);
             }
-        } else if affected && current.is_none() && fragment_loaded && vertex_loaded {
-            repairs.push((entity, skybox));
+            continue;
+        }
+        if affected {
+            shader_cache.logged.remove(&look.shader);
+            if let Some(vertex) = &look.vertex_shader {
+                shader_cache.logged.remove(vertex);
+            }
+            if current.is_none() && fragment_loaded && vertex_loaded {
+                repairs.push((entity, skybox));
+            }
         }
     }
 
     for entity in rejections {
-        clear_shader_render_components(&mut commands, entity);
+        reject_shader_look(&mut commands, entity);
     }
     for (entity, skybox) in repairs {
         let Ok((_, look, _, _)) = looks.get(entity) else {
@@ -1076,15 +1209,9 @@ fn validate_shader_assets_on_change(
                 continue;
             }
             Err((stage, detail)) => {
-                error!("shader asset admission failed: {detail}");
-                clear_shader_render_components(&mut commands, entity);
-                findings.push(lunco_core::RuntimeDiagnostic {
-                    code: "render-shader-stage".to_owned(),
-                    severity: lunco_core::DiagnosticSeverity::Error,
-                    producer: "shader-render".to_owned(),
-                    subject: format!("entity {entity:?}"),
-                    message: format!("{stage:?} shader admission failed: {detail}"),
-                });
+                reject_shader_look(&mut commands, entity);
+                let message = shader_cache.log_rejection(look, stage, &detail);
+                findings.push(shader_rejection(entity, message));
                 continue;
             }
         };
@@ -1092,7 +1219,7 @@ fn validate_shader_assets_on_change(
         apply_shadow_intent(&mut commands, entity, look);
     }
     if let Some(mut diagnostics) = diagnostics {
-        diagnostics.replace_producer("shader-render", findings);
+        diagnostics.replace_producer(lunco_materials::SHADER_DIAGNOSTIC_PRODUCER, findings);
     }
 }
 
@@ -1144,10 +1271,15 @@ pub(crate) fn build(app: &mut App) {
                 refresh_prepared_shader_looks.before(rebind_changed_shader_look),
                 rebind_changed_shader_look.in_set(lunco_materials::ShaderLookApplySet),
                 invalidate_shader_look_ready,
+                crate::failed_pipelines::explain_failed_pipelines
+                    .before(validate_shader_assets_on_change),
                 mark_shader_look_ready
                     .after(crate::reflect_shader_schemas)
                     .after(invalidate_shader_look_ready),
                 validate_shader_assets_on_change.after(crate::reflect_shader_schemas),
+                colour_rejected_shader_looks
+                    .run_if(any_with_component::<ShaderLookRejected>)
+                    .after(validate_shader_assets_on_change),
                 sweep_look_cache::<ShaderLook>,
             ),
         );

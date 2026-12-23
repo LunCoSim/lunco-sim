@@ -21,7 +21,8 @@ dev-only `bevy_pbr`), reporting a regression that is not one.
 
 `naga` remains through `bevy_shader`, which owns WESL linking and shader-cache
 preparation without a GPU. The headless asset plugin installs the native
-`ShaderLoader`; `ValidateAsset` uses the shared WESL syntax frontend. Source edits
+`ShaderLoader`; `ValidateAsset` uses the shared WESL syntax frontend. The windowed
+application passes its shader compiler to `luncosim --validate`. Source edits
 retain native dependency handles before publication. GPU compilation and pipeline
 validation remain render-owned.
 

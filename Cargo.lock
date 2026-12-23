@@ -9420,6 +9420,7 @@ dependencies = [
  "lunco-luncosim-core",
  "lunco-luncosim-services",
  "lunco-luncosim-simulation",
+ "lunco-materials",
  "lunco-mobility",
  "lunco-modelica-runtime",
  "lunco-networking-sync",
@@ -10485,6 +10486,8 @@ dependencies = [
  "lunco-time",
  "lunco-usd-bevy-scene",
  "lunco-viewport-core",
+ "naga",
+ "wesl",
 ]
 
 [[package]]
