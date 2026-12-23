@@ -263,10 +263,14 @@ fn derive_doc_title(
         if cache.0.get(&doc_id) == Some(&generation) {
             continue;
         }
+        // Not in the workspace yet — retry next frame; don't cache, or we'd
+        // never set the title once it appears. The lookup is read-only: a
+        // mutable one marks the workspace changed on every frame of the wait.
+        if ws.document(doc_id).is_none() {
+            continue;
+        }
         let derived = derive_title_from_doc(document);
         let Some(entry) = ws.document_mut(doc_id) else {
-            // Not in the workspace yet — retry next frame; don't cache,
-            // or we'd never set the title once it appears.
             continue;
         };
         if entry.title != derived {
@@ -1279,6 +1283,37 @@ fn fan_status_bus_to_console(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Everything built from the workspace is rebuilt when it changes, so a
+    /// document that never joins it must not mark it changed on every frame.
+    #[test]
+    fn waiting_for_a_document_leaves_the_workspace_unchanged() {
+        #[derive(Resource, Default)]
+        struct Changes(usize);
+        let mut app = App::new();
+        app.init_resource::<ModelicaDocuments>()
+            .init_resource::<DocTitleGenCache>()
+            .init_resource::<Changes>()
+            .insert_resource(lunco_workspace::WorkspaceResource::new())
+            .add_systems(
+                Update,
+                (
+                    derive_doc_title,
+                    |ws: Res<lunco_workspace::WorkspaceResource>, mut changes: ResMut<Changes>| {
+                        changes.0 += usize::from(ws.is_changed());
+                    },
+                )
+                    .chain(),
+            );
+        app.world_mut()
+            .resource_mut::<ModelicaDocuments>()
+            .allocate_untitled("model M end M;".into());
+        for _ in 0..3 {
+            app.update();
+        }
+        // The first update sees the inserted resource.
+        assert_eq!(app.world().resource::<Changes>().0, 1);
+    }
 
     /// THE DATA-LOSS REGRESSION. A despawn must not destroy the document.
     ///
