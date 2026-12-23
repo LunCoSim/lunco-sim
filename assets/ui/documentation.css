@@ -1,0 +1,29 @@
+@import "form_controls.css";
+
+.doc-page { display: flex; flex-direction: column; width: 100%; max-width: 760px; margin: 0px auto; padding: var(--space-panel) 0px; }
+.doc-row { display: flex; width: 100%; flex-shrink: 0; margin: 0px 0px var(--space-item) 0px; }
+.doc-indented { padding: 0px 0px 0px var(--ui-indent); }
+.doc-title { font-size: 24px; color: var(--accent-color); }
+.doc-heading { margin: var(--space-item) 0px 0px 0px; font-size: 20px; color: var(--text-color); }
+.doc-subheading { margin: var(--space-item) 0px 0px 0px; font-size: var(--font-section); color: var(--text-color); }
+.doc-text { font-size: var(--font-body); color: var(--text-color); -bevy-line-break: word-or-character; }
+.doc-note { font-size: var(--font-body); color: var(--muted-color); -bevy-line-break: word-or-character; }
+.doc-code { width: 100%; padding: var(--space-item); background-color: var(--panel-inner); font-size: var(--font-body); color: var(--text-color); }
+.doc-column { font-size: var(--font-body); color: var(--accent-color); -bevy-line-break: word-or-character; }
+.doc-rule { width: 100%; height: 1px; background-color: var(--panel-border); }
+.doc-image { flex-direction: column; align-items: center; }
+.doc-picture { width: var(--ui-width); max-width: 100%; }
+.doc-table { margin: 0px; border-width: 0px 0px 1px 0px; border-color: var(--panel-border); }
+.doc-cell { flex-grow: 1; flex-basis: 0px; min-width: 0px; padding: 2px var(--space-item); }
+.doc-cell-0 { display: var(--ui-display-0); }
+.doc-cell-1 { display: var(--ui-display-1); }
+.doc-cell-2 { display: var(--ui-display-2); }
+.doc-cell-3 { display: var(--ui-display-3); }
+.doc-cell-4 { display: var(--ui-display-4); }
+.doc-cell-5 { display: var(--ui-display-5); }
+
+/* The bundled font has one weight, so colour carries the emphasis. */
+.rich-strong { color: var(--accent-color); }
+.rich-emphasis { color: var(--muted-color); }
+.rich-code { color: var(--caution-color); }
+.rich-link { color: var(--accent-color); }

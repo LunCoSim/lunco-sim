@@ -25,7 +25,7 @@ The shipped contract deliberately uses the smallest stable subset:
 
 | Capability | Runtime contract |
 |---|---|
-| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, `<checkbox>`, `<slider>`, `<number>`, `<vector>`, `<color>`, data-source `<select>`, `<choice>` and `<menu>`, `tag:ui_tooltip` on any element, signal `<chart>`, data-source `<table>`, and authored row templates |
+| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, `<checkbox>`, `<slider>`, `<number>`, `<vector>`, `<color>`, data-source `<select>`, `<choice>` and `<menu>`, `tag:ui_tooltip` on any element, `tag:ui_rich_text` on a `<text>`, signal `<chart>`, data-source `<table>`, and authored row templates |
 | HUI events | semantic `on_press` callbacks, including Rhai-authored `tag:action` values and typed `tag:*` parameters; `on_enter`, `on_exit`, `on_spawn`, and `on_change` remain available for a tested surface-specific need |
 | Flair styling | authored `#id` selectors, flex/limited grid layout, overflow clipping, custom properties, transitions, animations, media queries, and bundled font imports where supported by the current Bevy style components |
 | LunCo bridge | revision-gated typed exposures, Rhai-owned view models, keyed collections, retained scrolling, explicit placement, and typed command/event dispatch |
@@ -380,6 +380,7 @@ contract; the others that `InspectWorkbench` lists may change.
 | Component Properties | `modelica_diagram_inspector` |
 | Model State | `modelica_inspector` |
 | Experiments | `modelica_experiments` |
+| Model documentation (inside a model tab) | `modelica_documentation` |
 | Twin settings | `lunco.workbench.twin_settings` |
 | Keybindings | `input_keybindings` |
 
@@ -950,6 +951,25 @@ edit it makes. `EditPropertyRow` carries an answer back by the panel and the row
 key and refuses an
 unknown row, text the row cannot hold and a number outside its limits. A pressed
 section title closes or opens the section; a closed one publishes no rows.
+
+A dock panel with an HTML body cannot be dragged out into its own window: the
+body lies behind egui, and the fill of a dock window would hide it.
+
+### Emphasis, code and links in a text
+
+`<text tag:ui_rich_text="{text}"></text>` shows markup limited to `<b>`, `<i>`,
+`<code>` and `<a href="…">`. Its parts take the classes `rich-strong`,
+`rich-emphasis`, `rich-code` and `rich-link`. A pressed link goes to the owner of
+its scheme through `UriRegistry` and `UriClicked`, or to the browser when no owner
+has it. Text that is not markup must pass `lunco_ui::escape_rich_text`.
+
+### Images that the owner loads
+
+`<image tag:ui_image="{address}" />` shows an image an application panel asked for
+with `RuntimeUiImages::request`, which reads and decodes it off the main thread
+within a byte budget and reports a failure as text. The owner resolves addresses
+of its own scheme, such as `modelica://`, and calls `retain` with those it still
+shows.
 
 ### Recording a key
 

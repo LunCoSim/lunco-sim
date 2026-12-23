@@ -103,9 +103,10 @@ LunCoSim installs `ModelicaCorePlugin` and `ModelicaExecutionPlugin` in
 `ModelicaPlugin` and `ModelicaWorkbenchPlugin` add presentation to that existing
 engine. The standalone `lunica` application likewise installs one engine before
 choosing its workbench or headless runner.
-HTML documentation rendering is isolated in
-[`lunco-modelica-docs-ui`](../../crates/lunco-modelica-docs-ui/); the Modelica
-view supplies only the selected class's documentation fragments.
+In its Docs mode a model tab leaves its body to the HTML surface
+`modelica_documentation`. `panels/documentation.rs` turns the `info` and
+`revisions` annotations of the shown class into rows of headings, paragraphs,
+code, tables and images.
 
 The transport-free Modelica API surface is a separate production capability
 in [`lunco-modelica-api`](../../crates/lunco-modelica-api/). API-enabled hosts

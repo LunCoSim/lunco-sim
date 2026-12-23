@@ -524,12 +524,26 @@ impl<'a> TabViewer for PanelTabViewer<'a> {
                     is_main_scene,
                 )
             }
-            TabId::Instance { kind, .. } => {
+            TabId::Instance { kind, instance } => {
                 let Some(panel) = self.instance_panels.get(&kind) else {
                     return true;
                 };
+                if panel.shows_retained_body(self.world, instance) {
+                    return false;
+                }
                 !panel_body_is_transparent(self.world, panel.transparent_background(), false)
             }
+        }
+    }
+
+    /// A retained body lies behind egui, where the fill of a dock window hides it.
+    fn allowed_in_windows(&self, tab: &mut Self::Tab) -> bool {
+        match *tab {
+            TabId::Singleton(id) => self.panels.get(&id).is_none_or(|panel| panel.can_float()),
+            TabId::Instance { kind, instance } => self
+                .instance_panels
+                .get(&kind)
+                .is_none_or(|panel| !panel.shows_retained_body(self.world, instance)),
         }
     }
 

@@ -68,6 +68,10 @@ impl Panel for AuthoredPanelHost {
         let Some(panels) = ctx.resource::<AuthoredPanels>() else {
             return;
         };
+        if ui.layer_id().order != egui::Order::Background {
+            ui.weak("Dock this panel to show it.");
+            return;
+        }
         let tokens = ctx
             .resource::<lunco_theme::Theme>()
             .map(|theme| &theme.tokens);

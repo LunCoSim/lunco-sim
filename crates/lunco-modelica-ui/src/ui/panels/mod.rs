@@ -65,6 +65,7 @@ pub mod code_editor;
 pub mod console;
 pub mod csv_export;
 pub mod diagnostics;
+pub(crate) mod documentation;
 pub(crate) mod experiment_setup;
 pub mod experiments;
 pub mod graphs;

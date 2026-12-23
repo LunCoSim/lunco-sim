@@ -500,6 +500,7 @@ impl Plugin for ModelicaUiPlugin {
         panels::inspector::install(app);
         panels::telemetry::install(app);
         panels::experiment_setup::install(app);
+        panels::documentation::install(app);
         app.init_resource::<WorkbenchState>()
             .init_resource::<lunco_modelica_runner::ExperimentDrafts>()
             .init_resource::<ModelicaDocuments>()

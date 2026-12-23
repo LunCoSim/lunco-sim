@@ -171,6 +171,13 @@ impl InstancePanel for ModelViewPanel {
         PanelScrollPolicy::SelfManaged
     }
 
+    fn shows_retained_body(&self, world: &World, instance: u64) -> bool {
+        world
+            .get_resource::<ModelTabs>()
+            .and_then(|tabs| tabs.get(instance))
+            .is_some_and(|tab| tab.view_mode == ModelViewMode::Docs)
+    }
+
     fn title(&self, world: &World, instance: u64) -> String {
         let (doc, drilled) = resolve_tab_target(world, instance);
         let (base, dirty, read_only) = resolve_tab_title(world, doc, drilled.as_deref());
@@ -245,6 +252,7 @@ impl InstancePanel for ModelViewPanel {
             .map(|s| s.view_mode)
             .unwrap_or_default();
 
+        let backdrop = crate::ui::panels::documentation::reserve_backdrop(ui);
         let new_view_mode = render_unified_toolbar(doc, drilled.as_deref(), view_mode, ui, ctx);
         if new_view_mode != view_mode {
             if view_mode == ModelViewMode::Text {
@@ -328,7 +336,9 @@ impl InstancePanel for ModelViewPanel {
             ModelViewMode::Text => self.code.render(ui, ctx),
             ModelViewMode::Canvas => self.canvas.render(ui, ctx),
             ModelViewMode::Icon => render_icon_view(ui, ctx),
-            ModelViewMode::Docs => render_docs_view(ui, ctx),
+            ModelViewMode::Docs => {
+                crate::ui::panels::documentation::render_docs_view(ui, ctx, backdrop);
+            }
         }
         ctx.resource_scope::<TabRenderContext, _>(|_ctx, trc| {
             *trc = restore_ctx.clone();
@@ -912,73 +922,6 @@ fn render_unified_toolbar(
         });
     }
     new_view_mode
-}
-
-fn render_docs_view(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-    let doc_id = ctx
-        .resource::<lunco_workspace::WorkspaceResource>()
-        .and_then(|ws| ws.active_document);
-    let Some(doc) = doc_id else {
-        crate::ui::panels::no_model_open(
-            ui,
-            ctx,
-            "Open or create a model to read its documentation.",
-        );
-        return;
-    };
-
-    // Single lookup point — `resolve_metadata_for_doc` owns the
-    // within-prefix fallback chain so the docs view doesn't have to
-    // re-derive it (and drift from the badge / inspector lookups).
-    let (class_name, class_description, info, revisions) = {
-        let drilled = crate::ui::context::drilled_class_for_doc(ctx, doc);
-        crate::ui::context::resolve_metadata_for_doc(ctx, doc, drilled.as_deref())
-            .map(|m| {
-                let (info, revs) = m.documentation;
-                (
-                    Some(m.qualified),
-                    (!m.description.is_empty()).then_some(m.description),
-                    info,
-                    revs,
-                )
-            })
-            .unwrap_or((None, None, None, None))
-    };
-
-    egui::ScrollArea::vertical()
-        .auto_shrink([false; 2])
-        .show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                if let Some(name) = &class_name {
-                    ui.label(
-                        egui::RichText::new(name)
-                            .text_style(lunco_theme::TypographyRole::Title.text_style())
-                            .strong(),
-                    );
-                    if let Some(desc) = &class_description {
-                        ui.label(egui::RichText::new(desc).italics());
-                    }
-                    ui.add_space(12.0);
-                }
-                if let Some(html) = info.as_deref().filter(|s| !s.trim().is_empty()) {
-                    lunco_modelica_docs_ui::render_html_as_markdown(ui, ctx, 760.0, html);
-                } else {
-                    ui.label(egui::RichText::new("(no documentation)").italics().weak());
-                }
-                if let Some(revs) = revisions.as_deref().filter(|s| !s.trim().is_empty()) {
-                    ui.add_space(24.0);
-                    ui.separator();
-                    ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new("Revisions")
-                            .strong()
-                            .text_style(lunco_theme::TypographyRole::Section.text_style()),
-                    );
-                    ui.add_space(6.0);
-                    lunco_modelica_docs_ui::render_html_as_markdown(ui, ctx, 760.0, revs);
-                }
-            });
-        });
 }
 
 fn render_icon_view(ui: &mut egui::Ui, ctx: &mut PanelCtx) {

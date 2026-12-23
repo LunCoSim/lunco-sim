@@ -322,7 +322,7 @@ pub trait Panel: Send + Sync + 'static {
     fn transparent_background(&self) -> bool {
         false
     }
-    /// Whether a perspective may host the panel in a borderless floating frame.
+    /// Whether the panel may leave the dock for a floating frame or a dock window.
     fn can_float(&self) -> bool {
         self.scene_target().is_none()
     }
@@ -374,6 +374,12 @@ pub trait InstancePanel: Send + Sync + 'static {
     }
     /// Whether the tab body is transparent.
     fn transparent_background(&self) -> bool {
+        false
+    }
+    /// Whether a retained surface behind egui draws a part of the instance's body
+    /// right now. The shell then leaves the body unpainted, and the panel paints
+    /// what surrounds the surface.
+    fn shows_retained_body(&self, _world: &World, _instance: u64) -> bool {
         false
     }
     /// Scrolling policy.

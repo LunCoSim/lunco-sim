@@ -142,6 +142,7 @@ struct ProbeView<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     parents: Query<'w, 's, &'static ChildOf>,
     texts: Query<'w, 's, &'static Text>,
+    spans: Query<'w, 's, &'static TextSpan>,
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     focus: Res<'w, bevy::input_focus::InputFocus>,
 }
@@ -199,7 +200,7 @@ impl ProbeView<'_, '_> {
                     Role::Input
                 } else if pressable || option {
                     Role::Button
-                } else if text.is_some_and(|text| !text.0.trim().is_empty()) {
+                } else if text.is_some() && !self.whole_text(entity).trim().is_empty() {
                     Role::Text
                 } else if part.is_some() {
                     Role::Slider
@@ -220,7 +221,7 @@ impl ProbeView<'_, '_> {
                         .map(|control| control.text.clone())
                         .unwrap_or_default(),
                     Role::Input => editable.map(|e| e.value().to_string()).unwrap_or_default(),
-                    Role::Text => text.map(|text| text.0.clone()).unwrap_or_default(),
+                    Role::Text => self.whole_text(entity),
                     _ => accessibility::control_label(entity, None, &self.children, &self.texts),
                 };
                 let label = if let Some(control) = control {
@@ -261,6 +262,16 @@ impl ProbeView<'_, '_> {
             }
         }
         out
+    }
+
+    /// The text of an element with the spans that continue it.
+    fn whole_text(&self, entity: Entity) -> String {
+        let own = self.texts.get(entity).map(|text| text.0.as_str());
+        let spans = self.children.iter_descendants(entity);
+        let spans = spans.filter_map(|span| self.spans.get(span).ok());
+        own.into_iter()
+            .chain(spans.map(|span| span.0.as_str()))
+            .collect()
     }
 
     fn inside_control(&self, entity: Entity, root: Entity) -> bool {

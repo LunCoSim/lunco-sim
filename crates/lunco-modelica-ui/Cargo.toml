@@ -30,7 +30,7 @@ ui = [
     "dep:lunco-viz", "dep:lunco-canvas",
     "dep:arboard",
     "dep:lunco-modelica-icon-ui",
-    "dep:lunco-modelica-docs-ui",
+    "dep:htmd", "dep:pulldown-cmark",
     "dep:lunco-modelica-library",
     "dep:lunco-modelica-source-roots",
     "dep:lunco-modelica-api",
@@ -111,7 +111,8 @@ lunco-modelica-index = { path = "../lunco-modelica-index" }
 lunco-modelica-library = { path = "../lunco-modelica-library", optional = true }
 lunco-modelica-source-roots = { path = "../lunco-modelica-source-roots", optional = true }
 lunco-modelica-icon-ui = { path = "../lunco-modelica-icon-ui", optional = true }
-lunco-modelica-docs-ui = { path = "../lunco-modelica-docs-ui", optional = true }
+htmd = { version = "0.5", optional = true }
+pulldown-cmark = { version = "0.13", default-features = false, optional = true }
 lunco-modelica-api = { path = "../lunco-modelica-api", default-features = false, optional = true }
 lunco-modelica-runtime = { path = "../lunco-modelica-runtime" }
 lunco-modelica-ui-core = { path = "../lunco-modelica-ui-core" }

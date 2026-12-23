@@ -8,8 +8,6 @@ execution. Hosts install both before adding these UI plugins. LunCoSim does so
 in its shared simulation composition; `lunica` does so for both modes.
 The reusable Modelica
 graphics renderer lives in [`lunco-modelica-icon-ui`](../lunco-modelica-icon-ui/).
-The reusable HTML documentation renderer lives in
-[`lunco-modelica-docs-ui`](../lunco-modelica-docs-ui/).
 The shared render-independent experiment plot state and trajectory cache live
 in [`lunco-experiments-ui`](../lunco-experiments-ui/).
 This package adds the egui/workbench presentation. The standalone application

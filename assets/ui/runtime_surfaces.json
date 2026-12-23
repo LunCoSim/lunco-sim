@@ -985,6 +985,40 @@
       "placement": { "mode": "panel", "slot": "bottom", "group": "lunica" }
     },
     {
+      "id": "modelica_documentation",
+      "requires": "modelica",
+      "owner": "application",
+      "namespace": "modelica_documentation",
+      "template": "ui/documentation.html",
+      "stylesheet": "ui/documentation.css",
+      "interactive": true,
+      "collections": [
+        {
+          "source": "rows",
+          "container": "documentation-rows",
+          "key": "key",
+          "row_height": 28,
+          "template": "ui/documentation_paragraph.html",
+          "template_field": "kind",
+          "row_templates": {
+            "title": "ui/documentation_title.html",
+            "heading": "ui/documentation_heading.html",
+            "subheading": "ui/documentation_subheading.html",
+            "paragraph": "ui/documentation_paragraph.html",
+            "note": "ui/documentation_note.html",
+            "quote": "ui/documentation_quote.html",
+            "code": "ui/documentation_code.html",
+            "rule": "ui/documentation_rule.html",
+            "image": "ui/documentation_image.html",
+            "table": "ui/documentation_table.html",
+            "table_head": "ui/documentation_table_head.html"
+          },
+          "css": ["indent", "width", "display_0", "display_1", "display_2", "display_3", "display_4", "display_5"]
+        }
+      ],
+      "placement": { "mode": "dock_panel", "panel": "modelica_documentation" }
+    },
+    {
       "id": "sandbox_environment",
       "requires": "scene-editor",
       "title": "Environment",

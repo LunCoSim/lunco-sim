@@ -28,12 +28,26 @@ const COMPONENTS = "modelica_component_palette";
 const PROPERTIES = "modelica_diagram_inspector";
 const STATE = "modelica_inspector";
 const EXPERIMENTS = "modelica_experiments";
+const DOCUMENTATION = "modelica_documentation";
 const ENVIRONMENT = "sandbox_environment";
 const INSPECTOR = "sandbox_inspector";
 const ROVER = "/PhysicalRoverControls/SkidPhysical";
 const PART = "/PhysicalRoverControls/Ground";
 // Answers of the window, not ticks.
 const TIMEOUT_ANSWERS = 400;
+const PAGE = `model Page "A documented model"
+  Real x(start = 1);
+equation
+  der(x) = -x;
+  annotation(Documentation(info = "<html>
+<p><a href='modelica://LunCo.Mobility.RoverDrivetrain'>Open the rover drivetrain</a></p>
+<p>Heat flows by <b>Fourier's law</b> &amp; more.</p>
+<ul><li>one<ol><li>deep</li></ol></li></ul>
+<table><tr><th>name</th><th>unit</th></tr><tr><td>G</td><td>W/K</td></tr></table>
+<pre>der(x) = -x;</pre>
+<p><img src='modelica://LunCo/no_such_picture.png'/></p>
+</html>", revisions = "<html><p>First version</p></html>"));
+end Page;`;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
@@ -249,14 +263,14 @@ fn bring(id) {
     ])
 }
 
-// Turn the wheel over a property panel, up for positive `lines`. Rows far out of
+// Turn the wheel over a panel of rows, up for positive `lines`. Rows far out of
 // view are not built.
 fn scroll_rows(surface, lines) {
     seq([
         wait_until(|m| {
             let view = this.window_command("rows", "InspectRuntimeUiNodes", #{ surface: surface });
             if view == () || view.ok != true { return false; }
-            for node in view.data.nodes { if node.id == "property-panel" { this.panel = node.rect; } }
+            for node in view.data.nodes { if node.id == "property-panel" || node.id == "documentation" { this.panel = node.rect; } }
             true
         }),
         wait_until(|m| {
@@ -267,6 +281,31 @@ fn scroll_rows(surface, lines) {
         wait_until(|m| this.window_command("scroll", "InjectWindowInput", #{ event: #{ Scroll: #{ x: 0.0, y: lines } } }) != ()),
         answers(20),
     ])
+}
+
+// Click the first letters of a text, as a reader follows a link.
+fn click_text(surface, text) {
+    seq([
+        once(|m| { this.row = (); }),
+        wait_until(|m| {
+            let view = this.window_command("rows", "InspectRuntimeUiNodes", #{ surface: surface });
+            if view == () || view.ok != true { return false; }
+            for node in view.data.nodes { if node.visible && node.text == text { this.row = node.rect; } }
+            this.row != ()
+        }),
+        wait_until(|m| this.window_command("point", "InjectWindowInput", #{ event: #{ PointerMove: this.at_row() } }) != ()),
+        answers(5),
+        wait_until(|m| this.window_command("press", "InjectWindowInput", #{ event: #{ PointerButton: this.button_at_row("Pressed") } }) != ()),
+        answers(2),
+        wait_until(|m| this.window_command("release", "InjectWindowInput", #{ event: #{ PointerButton: this.button_at_row("Released") } }) != ()),
+    ])
+}
+fn at_row() { #{ x: this.row[0] + 12.0, y: this.row[1] + this.row[3] / 2.0 } }
+fn button_at_row(state) {
+    let event = this.at_row();
+    event.button = "Primary";
+    event.state = state;
+    event
 }
 
 fn press_id(id) { seq([bring(id), act("PressRuntimeUiNode", #{ surface: ENVIRONMENT, id: id })]) }
@@ -443,6 +482,19 @@ fn task(me, ctx) {
         table(HISTORY, |shown| shown.row_count == 1, "the pressed New Model opens another model with its own history"),
         act("ShowActiveModel", #{}),
         refused("AddLibraryComponent", #{ class: "No.Such.Part" }, "have no component"),
+
+        act("CreateNewScratchModel", #{ name: "Page", source: PAGE }),
+        answers(40),
+        act("SetViewMode", #{ doc_id: 0, mode: "docs" }),
+        shows(DOCUMENTATION, ["Page", "A documented model", "Heat flows by Fourier's law & more.", "• one", "1. deep"],
+            ["(no documentation)"], "the documentation shows the class and its text"),
+        scroll_rows(DOCUMENTATION, -20.0),
+        shows(DOCUMENTATION, ["unit", "W/K", "der(x) = -x;", "Revisions", "First version"], [], "tables, code and revisions follow"),
+        shows(DOCUMENTATION, [], ["Loading image…"], "an image that cannot be read says why"),
+        shot("documentation"),
+        scroll_rows(DOCUMENTATION, 20.0),
+        click_text(DOCUMENTATION, "Open the rover drivetrain"),
+        shows(DOCUMENTATION, [], ["Open the rover drivetrain"], "a pressed link opens its class"),
 
         act("FocusPanel", #{ id: CONSOLE }),
         table(CONSOLE, |shown| shown.visible_rows.len() > 0 && shown.headings == ["time", "level", "message"]
