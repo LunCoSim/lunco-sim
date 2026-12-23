@@ -8,7 +8,7 @@
 
 use bevy_egui::egui;
 
-use super::edge::PortDir;
+use lunco_canvas::PortDir;
 
 /// Serialise a [`PortKind`](lunco_modelica_index::visual_diagram::PortKind) into the
 /// short string used in edge JSON data, so the factory can round-trip

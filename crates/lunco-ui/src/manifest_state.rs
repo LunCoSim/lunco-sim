@@ -322,6 +322,16 @@ pub(crate) fn admit_runtime_ui_manifest(
                         format!("{}{}", scope.asset_root_uri, collection.template);
                 }
             }
+            for template in surface
+                .diagrams
+                .iter_mut()
+                .flat_map(|diagram| diagram.kinds.values_mut())
+                .filter_map(|kind| kind.template.as_mut())
+            {
+                if !template.contains("://") {
+                    *template = format!("{}{template}", scope.asset_root_uri);
+                }
+            }
             if let Some(workspace) = &mut surface.workspace {
                 for page in &mut workspace.pages {
                     for path in [&mut page.template, &mut page.stylesheet] {

@@ -17,9 +17,10 @@ use lunco_status_core::status_bus::BusyHandle;
 
 use lunco_modelica_index::visual_diagram::{DiagramNodeId, VisualDiagram};
 
-use super::edge::{ConnectionEdgeData, PortDir, port_edge_dir};
+use super::edge::ConnectionEdgeData;
 use super::node::IconNodeData;
 use super::port::{port_fallback_offset_for_size, port_kind_str, resolve_port_icons};
+use lunco_canvas::{PortDir, port_edge_dir};
 
 /// Resolve a drilled class's unique owning instance from Rumoca declarations.
 pub(super) fn target_unit_instance(

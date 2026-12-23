@@ -118,6 +118,10 @@ pub struct RuntimeUiSurfaceDefinition {
     /// element draws each one.
     #[serde(default)]
     pub tables: Vec<RuntimeUiTableDefinition>,
+    /// Node-and-wire diagrams over the surface's data sources; a
+    /// `<diagram tag:ui_diagram="id">` element draws each one.
+    #[serde(default)]
+    pub diagrams: Vec<RuntimeUiDiagramDefinition>,
     /// Compose one authored page at a time inside this stable surface root.
     /// The shell template owns the tab controls and must include a node with
     /// `id` equal to `workspace.host`; each page remains a separate Twin HTML
@@ -426,6 +430,102 @@ pub struct RuntimeUiTableColumn {
     pub align: Option<String>,
 }
 
+/// A node-and-wire diagram, drawn by `<diagram tag:ui_diagram="id">`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiDiagramDefinition {
+    pub id: String,
+    /// The data source of the nodes. A row has `kind`, `x` and `y` (the
+    /// node's top left corner) and the fields its kind's template shows.
+    pub nodes: String,
+    /// The data source of the wires. A row has `from` and `to`, each
+    /// `<node key>.<port id>`, and may have a `color`.
+    pub wires: String,
+    /// The kinds of node, by the name a node row's `kind` gives.
+    pub kinds: BTreeMap<String, RuntimeUiDiagramKind>,
+    /// Action emitted when the user moves nodes, connects ports or deletes the
+    /// selection. Without it the diagram is read-only.
+    #[serde(default)]
+    pub edit_action: Option<String>,
+    /// Action emitted when the selection changes.
+    #[serde(default)]
+    pub select_action: Option<String>,
+    #[serde(default)]
+    pub menu: Option<RuntimeUiDiagramMenu>,
+}
+
+/// How the nodes of one kind look, in diagram units: logical pixels at zoom 1,
+/// from the node's top left corner.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiDiagramKind {
+    pub width: f64,
+    pub height: f64,
+    /// HTML shown inside the node, with the row's fields as properties.
+    #[serde(default)]
+    pub template: Option<String>,
+    /// Vector shapes drawn over the HTML, in order.
+    #[serde(default)]
+    pub icon: Vec<RuntimeUiDiagramShape>,
+    #[serde(default)]
+    pub ports: Vec<RuntimeUiDiagramPort>,
+}
+
+/// A point of a node where wires connect.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiDiagramPort {
+    pub id: String,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// One vector shape of an icon. Colours are theme colours: `accent`, `ok`,
+/// `caution`, `danger`, `text` or `muted`; an omitted colour is not drawn.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiDiagramShape {
+    pub outline: RuntimeUiDiagramOutline,
+    #[serde(default)]
+    pub fill: Option<String>,
+    #[serde(default)]
+    pub stroke: Option<String>,
+    #[serde(default = "default_diagram_stroke_width")]
+    pub stroke_width: f64,
+}
+
+fn default_diagram_stroke_width() -> f64 {
+    1.0
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum RuntimeUiDiagramOutline {
+    /// An open line through the points.
+    Line(Vec<[f64; 2]>),
+    /// A closed polygon.
+    Polygon(Vec<[f64; 2]>),
+    /// `[x, y, width, height]`.
+    Box([f64; 4]),
+    /// The box around it: `[x, y, width, height]`.
+    Ellipse([f64; 4]),
+}
+
+/// The context menus of a diagram: a data source of `key` and `label` rows for
+/// each thing the user can open one on. Without a source there is no menu.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiDiagramMenu {
+    /// Action emitted when an item is chosen.
+    pub action: String,
+    #[serde(default)]
+    pub node: Option<String>,
+    #[serde(default)]
+    pub wire: Option<String>,
+    #[serde(default)]
+    pub canvas: Option<String>,
+}
+
 /// A labelled horizontal reference line.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -659,9 +759,10 @@ impl RuntimeUiManifest {
                     || !surface.dropdowns.is_empty()
                     || !surface.charts.is_empty()
                     || !surface.tables.is_empty()
+                    || !surface.diagrams.is_empty()
                 {
                     return Err(format!(
-                        "workspace `{}` must declare bindings, collections, data sources, and dropdowns on its pages; charts and tables belong to a surface without a workspace",
+                        "workspace `{}` must declare bindings, collections, data sources, and dropdowns on its pages; charts, tables and diagrams belong to a surface without a workspace",
                         surface.id
                     ));
                 }
@@ -985,6 +1086,7 @@ impl RuntimeUiManifest {
             }
             chart::validate_charts(&surface.id, surface.interactive, &surface.charts)?;
             table::validate_tables(surface)?;
+            diagram::validate_diagrams(surface)?;
             let mut dropdown_ids = HashSet::new();
             let mut dropdown_sources = HashSet::new();
             for dropdown in &surface.dropdowns {

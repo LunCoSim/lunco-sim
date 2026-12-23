@@ -34,6 +34,8 @@ mod collections;
 mod color;
 mod controls;
 mod diagnostics;
+mod diagram;
+mod diagram_draw;
 mod dock_panels;
 pub mod egui_images;
 mod forms;
@@ -217,6 +219,7 @@ impl Plugin for RuntimeUiPlugin {
         ui_probe::install(app);
         values::install(app);
         chart::install(app);
+        diagram::install(app);
         table::install(app);
         app.init_resource::<RemSize>()
             .add_systems(Update, sync_runtime_rem_size);

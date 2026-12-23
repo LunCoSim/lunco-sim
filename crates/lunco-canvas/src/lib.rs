@@ -63,6 +63,7 @@ pub mod geometry;
 pub mod layer;
 #[cfg(feature = "ui")]
 pub mod overlay;
+pub mod route;
 pub mod scene;
 pub mod selection;
 pub mod text;
@@ -78,6 +79,7 @@ pub use event::{ContextTarget, InputEvent, Modifiers, MouseButton, SceneEvent};
 pub use layer::{EdgesLayer, GridLayer, Layer, NodesLayer, SelectionLayer, ToolPreviewLayer};
 #[cfg(feature = "ui")]
 pub use overlay::{Anchor, NavBarOverlay, Overlay, OverlayCtx};
+pub use route::{PortDir, port_edge_dir, route_orthogonal};
 pub use scene::{
     Edge, EdgeHitKind, EdgeId, Node, NodeData, NodeHitKind, NodeId, Port, PortId, PortRef, Pos,
     Rect, Scene, empty_node_data,

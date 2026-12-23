@@ -43,7 +43,7 @@ use std::collections::BTreeSet;
 pub(super) const MAX_SERIES: usize = 8;
 const MAX_MARKERS_DRAWN: usize = 16;
 const SHADER: &str = "shaders/runtime_ui_chart.wesl";
-const COLOR_NAMES: [&str; 6] = ["accent", "ok", "caution", "danger", "text", "muted"];
+pub(super) const COLOR_NAMES: [&str; 6] = ["accent", "ok", "caution", "danger", "text", "muted"];
 
 /// Normalized chart data for the shader. Points are `(x, y, valid, 0)` with
 /// `x` across the window and `y` up the axis, both in `0..=1`.

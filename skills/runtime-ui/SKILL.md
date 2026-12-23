@@ -140,6 +140,7 @@ simulation. Choose the owner by what the value is:
 | What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm`; pick with `<select>` (a list) or `<choice>` (inline options: segmented control, or a toggle over two rows) over a data source; `<checkbox>` for on/off and `<slider>` for a number in a range; `<number>` for an exact number with a unit, `<vector>` for two to four of them, `<color>` for a colour |
 | A list of commands behind one button | Twin data source | `<menu tag:ui_source="id" tag:ui_action="id">`; the action carries the row's `key` |
 | Option lists and rows | Twin data source | `SetRuntimeUiDataSource`; show rows with a manifest table and `<table tag:ui_table="id">` |
+| Nodes and wires the user arranges and connects | Twin data sources; the Twin answers every edit by publishing again | `diagrams` + `<diagram tag:ui_diagram="id">`, `InspectRuntimeUiDiagrams` |
 | A preference that should persist, a workspace page | Twin setting | `set_twin_setting`, `selection_setting` |
 | A simulated quantity | Its port or exposure | a `port` binding, or a projection policy |
 | Recent history of a recorded signal | A manifest chart | `charts` + `<chart tag:ui_chart="id">`, `InspectRuntimeUiCharts` |

@@ -940,6 +940,79 @@ declares no tables. The editor scene test
 rows, scrolling, the row action from pointer and keyboard, and the rejected
 publication.
 
+### Diagrams
+
+`<diagram tag:ui_diagram="id">` shows nodes and wires the user can select,
+move, connect and delete. The surface manifest declares each one under
+`diagrams`:
+
+```json
+{ "id": "cooling", "nodes": "parts", "wires": "pipes",
+  "edit_action": "cooling.edit", "select_action": "cooling.select",
+  "menu": { "action": "cooling.menu", "node": "part_commands", "canvas": "canvas_commands" },
+  "kinds": {
+    "pump": {
+      "template": "ui/part.html", "width": 150, "height": 90,
+      "ports": [ { "id": "in", "x": 0, "y": 45 }, { "id": "out", "x": 150, "y": 45 } ],
+      "icon": [
+        { "outline": { "ellipse": [98, 27, 36, 36] }, "stroke": "text", "stroke_width": 2 },
+        { "outline": { "polygon": [[108, 34], [132, 45], [108, 56]] }, "fill": "ok" } ] } } }
+```
+
+`nodes` and `wires` name two of the surface's `data_sources`, whose rows the
+Twin publishes with `SetRuntimeUiDataSource`. A node row has `kind`, `x` and
+`y` (its top left corner) and the fields its kind shows; a wire row has `from`
+and `to`, each `<node key>.<port id>`, and may have a `color`. One diagram unit
+is one logical pixel at zoom 1. A kind gives:
+
+- `width` and `height`, and `ports` measured from the top left corner;
+- `template`, HTML filled with the row's fields as properties. It may hold a
+  `<chart>` of the surface;
+- `icon`, vector shapes drawn over the HTML in order: `line` and `polygon` list
+  points, `box` and `ellipse` are `[x, y, width, height]`. Colours are the
+  chart colours: `accent`, `ok`, `caution`, `danger`, `text` and `muted`.
+
+The stylesheet sizes the element with `overflow: clip` and styles
+`diagram-node` and `diagram-node-<kind>`, the box behind a node's HTML.
+
+The rows belong to the Twin. The left button selects, moves nodes, draws a wire
+from port to port and spans a selection box; Delete removes the selection. An
+edit emits `edit_action` with `diagram` and:
+
+| `edit` | Parameters |
+|---|---|
+| `move` | `nodes`: a list of `key`, `x`, `y` |
+| `connect` | `from`, `to`: `<node key>.<port id>` |
+| `delete` | `nodes` and `wires`: lists of keys |
+
+A move or deletion shows at once and a connection only when its wire is
+published. The Twin answers by publishing the source again: with the change to
+confirm it, or with the rows as they were to refuse it. Without `edit_action`
+the diagram is read-only. `select_action` reports the selected `nodes` and
+`wires` whenever they change. A right click opens the menu for a node, a wire or
+the empty canvas; its rows have `key` and `label`, and choosing one emits the
+menu's `action` with `key`, `diagram`, the `node` or `wire`, and the place as
+the texts `x` and `y`. The wheel zooms, the middle or right button pans and
+Home fits the diagram. Publishing rows keeps the view and the selection, and
+waits for a gesture to end.
+
+A row of an unknown kind, without a finite place, or with an end that is no
+port raises a `value-dropped` diagnostic that names it; the other rows are
+drawn. Publish new nodes before their wires, and remove wires before their
+nodes. The data source limits apply, so a diagram has at most 128 nodes and 128
+wires.
+
+Icons, wires and text are drawn at their size on screen; borders and charts in a
+node are scaled and soften at a high zoom. Text is drawn above every node, so
+overlapping nodes both show theirs. A surface with a workspace declares no
+diagrams. `InspectRuntimeUiDiagrams` reports the places of nodes, ports and
+wires in window pixels, the zoom, the selection and the text sizes. The element
+is `crates/lunco-ui/src/diagram.rs` with its drawing in `diagram_draw.rs`; it
+uses the scene, viewport and tools of `lunco-canvas` and knows no document type.
+The editor scene test `scenes/tests/runtime_ui_diagram/runner.usda`
+(`assets/scenarios/tests/runtime_ui_diagram.rhai`) drives every gesture with the
+pointer and keyboard, a refused move and a row of an unknown kind.
+
 ### Twin-authored tabbed workspaces
 
 Use a manifest `workspace` on one runtime surface when several page templates

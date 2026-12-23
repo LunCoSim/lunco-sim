@@ -9,6 +9,7 @@ description = "The general LunCoSim UI: HTML surfaces, styling, input and shared
 chrono = { workspace = true }
 accesskit = { workspace = true }
 bevy_ui_widgets = { workspace = true }
+lunco-canvas = { path = "../lunco-canvas" }
 lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-assets-path = { path = "../lunco-assets-path" }
 lunco-assets-core = { path = "../lunco-assets-core" }

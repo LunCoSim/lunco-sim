@@ -131,7 +131,7 @@ fn draw_menus(
 }
 
 /// Open and close the menu as its button, popup and items ask.
-fn drive_menu(
+pub(super) fn drive_menu(
     mut event: On<MenuEvent>,
     mut commands: Commands,
     menus: Query<&Tags, With<RuntimeUiHtmlMenu>>,

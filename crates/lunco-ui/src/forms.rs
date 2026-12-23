@@ -10,6 +10,8 @@ pub struct RuntimeUiForms {
     pub(crate) owner_twin_id: Option<u64>,
     pub(crate) forms: BTreeMap<String, RuntimeUiFormState>,
     pub(crate) published_data_sources: HashMap<(String, String), Vec<ExposureValue>>,
+    /// How often each data source was published, equal rows included.
+    pub(crate) data_source_revisions: HashMap<(String, String), u64>,
 }
 
 impl RuntimeUiForms {
@@ -19,6 +21,14 @@ impl RuntimeUiForms {
         self.published_data_sources
             .get(&(namespace.to_owned(), source.to_owned()))
             .map(Vec::as_slice)
+    }
+
+    /// Counts the publications of a data source; zero before the first.
+    pub(crate) fn data_source_revision(&self, namespace: &str, source: &str) -> u64 {
+        self.data_source_revisions
+            .get(&(namespace.to_owned(), source.to_owned()))
+            .copied()
+            .unwrap_or_default()
     }
 }
 
@@ -230,6 +240,10 @@ pub(crate) fn publish_runtime_ui_data_source(
     forms
         .published_data_sources
         .insert((namespace.to_owned(), source.to_owned()), rows);
+    *forms
+        .data_source_revisions
+        .entry((namespace.to_owned(), source.to_owned()))
+        .or_default() += 1;
     Ok(Ack::new(OpId::new()))
 }
 
@@ -296,6 +310,9 @@ pub(crate) fn clear_runtime_ui_data_sources(
     forms: &mut RuntimeUiForms,
     exposures: Option<&mut EngineExposures>,
 ) {
+    for revision in forms.data_source_revisions.values_mut() {
+        *revision += 1;
+    }
     let Some(exposures) = exposures else {
         forms.published_data_sources.clear();
         return;
