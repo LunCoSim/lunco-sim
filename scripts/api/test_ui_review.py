@@ -17,8 +17,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--compact", action="store_true")
-    parser.add_argument("--sysml-source-only", action="store_true",
-                        help="Exercise only requirement source controls and scrolling")
+    parser.add_argument("--sysml-only", action="store_true",
+                        help="Exercise only the SysML panels and scrolling")
     args = parser.parse_args()
     area = ROOT / "target" / ("ui-review-" + uuid.uuid4().hex)
     config = area / "config"
@@ -79,7 +79,7 @@ def main():
             rect = panel("rhai_editor")
             click(rect["left"] + 30, rect["top"] + 10)
 
-        if not args.sysml_source_only:
+        if not args.sysml_only:
             command("ActivatePerspective", id="editor")
             command("ResetWorkspaceLayout")
             for name in ("sysml_requirements", "sysml_requirement_details"):
@@ -198,26 +198,8 @@ def main():
             gate(f'ui_panel_visible("{name}");')
         time.sleep(8)
         session.capture_screenshot(area / "requirements.png")
-        # The source action is in the fixed first detail block; constrain its
-        # pointer to this panel so the same gesture works at both widths.
-        details = panel("sysml_requirement_details")
-        click(details["left"] + (75 if args.compact else 205), details["top"] + (230 if args.compact else 170))
-        wait_for(session, lambda: any(document["kind"] == "sysml" for document in command("ListOpenDocuments")["open_documents"]), "requirement source document")
-        gate("ui_sysml_source_open();")
-        time.sleep(.4)  # Capture the fully opened source window after egui fade-in.
-        session.capture_screenshot(area / "requirement-source.png")
-        click(width * .14 + 80, height * .14 + 100)
-        key("KeyX", text="UI_SOURCE_DRAFT"); key("KeyX", "Released")
-        time.sleep(.2)
-        session.capture_screenshot(area / "requirement-source-dirty.png")
-        command("Exit")
-        session.capture_screenshot(area / "sysml-close-blocked.png")
-        if "SysML source has unsaved draft edits" not in log.read_text():
-            raise RuntimeError("typing did not establish a protected SysML source draft")
-        click(width * .14 + 425, height * .14 + 53)
-        session.capture_screenshot(area / "requirement-source-close-disabled.png")
         (area / "requirements-layout.json").write_text(json.dumps(command("InspectWorkbench"), indent=2))
-        # A large source set exercises virtualized cards and actual wheel overflow.
+        # A large source set exercises the table and actual wheel overflow.
         # SysML is plain text; authored USD is always written through document APIs.
         bulk = area / "bulk"
         bulk.mkdir()

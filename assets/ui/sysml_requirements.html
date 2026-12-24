@@ -1,0 +1,40 @@
+<template>
+  <property name="message">—</property>
+  <property name="count">0 of 0</property>
+  <property name="progress">—</property>
+  <property name="report">—</property>
+  <property name="run_chosen">Run its tests</property>
+  <property name="run_all">Run all tests</property>
+  <property name="run_failed">Run the failed again</property>
+
+  <node id="sysml-requirements" tag:class="panel">
+    <node id="requirements-empty" tag:ui_show="state!=ready" tag:class="panel-empty">
+      <text tag:class="panel-note">{message}</text>
+      <button id="requirements-open-twin" tag:ui_show="state=none" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="twin.choose"><text>Open Twin…</text></button>
+    </node>
+    <node id="requirements-list" tag:ui_show="state=ready">
+      <node tag:class="form-row">
+        <input type="text" id="requirements-search" tag:class="form-input" tag:ui_form="sysml_requirements" tag:ui_field="search" tag:ui_table_keys="requirements" tag:aria_label="Search requirements" />
+        <checkbox id="requirements-definitions" tag:ui_form="sysml_requirements" tag:ui_field="definitions" tag:ui_label="Definitions" tag:ui_tooltip="List the definitions that requirements use too" />
+      </node>
+      <node tag:class="form-row">
+        <select id="requirements-filter" tag:ui_form="sysml_requirements" tag:ui_field="filter" tag:ui_source="filters" tag:aria_label="Which requirements" />
+        <select id="requirements-order" tag:ui_form="sysml_requirements" tag:ui_field="order" tag:ui_source="orders" tag:aria_label="Order" />
+        <text tag:class="panel-note">{count}</text>
+      </node>
+      <node tag:class="form-row">
+        <button id="requirements-run-chosen" tag:ui_show="can_run_chosen" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="sysml.run" tag:tests="chosen" tag:ui_tooltip="Run the tests of the requirement in Requirement Details"><text>{run_chosen}</text></button>
+        <button id="requirements-run-all" tag:ui_show="can_run_all" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="sysml.run" tag:tests="all" tag:ui_tooltip="Run each test that twin.toml maps to a verification, one after another"><text>{run_all}</text></button>
+        <button id="requirements-run-failed" tag:ui_show="can_run_failed" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="sysml.run" tag:tests="failed"><text>{run_failed}</text></button>
+        <button id="requirements-stop" tag:ui_show="running" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="sysml.stop"><text>Stop</text></button>
+        <text id="requirements-progress" tag:ui_show="running" tag:class="panel-note">{progress}</text>
+        <text id="requirements-blocked" tag:ui_show="blocked" tag:class="form-warning">{progress}</text>
+      </node>
+      <text id="requirements-report" tag:ui_show="has_report" tag:class="panel-note">{report}</text>
+      <node id="requirements-problems" tag:ui_show="has_problems">
+        <table tag:ui_table="problems" tag:class="panel-table" />
+      </node>
+      <table tag:ui_table="requirements" tag:class="panel-table" />
+    </node>
+  </node>
+</template>

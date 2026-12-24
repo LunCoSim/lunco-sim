@@ -633,6 +633,7 @@ fn on_usd_document_ready(
                     relative_path: relative.to_string_lossy().into_owned(),
                     pinned: false,
                     focus: Some(false),
+                    line: None,
                 });
             }
         }

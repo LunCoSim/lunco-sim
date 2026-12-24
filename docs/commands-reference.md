@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**442 commands** across **63** crates. All documented.
+**446 commands** across **64** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -120,6 +120,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-scripting-rhai-runtime`](#lunco-scripting-rhai-runtime) (12 commands)
 - [`lunco-scripting-rhai-world`](#lunco-scripting-rhai-world) (2 commands)
 - [`lunco-sysml`](#lunco-sysml) (3 commands)
+- [`lunco-sysml-ui`](#lunco-sysml-ui) (4 commands)
 - [`lunco-telemetry`](#lunco-telemetry) (1 command)
 - [`lunco-usd-bevy-camera`](#lunco-usd-bevy-camera) (5 commands)
 - [`lunco-usd-bevy-runtime-core`](#lunco-usd-bevy-runtime-core) (6 commands)
@@ -4997,6 +4998,47 @@ actually call, with the fields the deserializer actually accepts. See the
 | `twin_id` | `u64` |  Workspace identity of the mounted Twin. |
 | `relative_paths` | `Vec < String >` |  Complete ordered source selection from the Twin loading policy. |
 
+### `lunco-sysml-ui` <a id="lunco-sysml-ui"></a>
+
+#### `OpenSysmlProblem`
+
+ Open the source of a problem that the SysML Requirements panel lists.
+
+- *defined in:* `crates/lunco-sysml-ui/src/requirements.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `problem` | `u64` |  Which one, counted from 0. |
+
+#### `RunSysmlTests`
+
+ Run tests that the active Twin's twin.toml maps to its SysML verifications, one
+ after another, each in a scene run without a window. Their verdicts and evidence
+ show in the SysML panels.
+
+- *defined in:* `crates/lunco-sysml-ui/src/requirements.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `tests` | `String` |  `chosen` for the tests of the requirement in Requirement Details, `failed`  for those that failed in the last run, `all` for every mapped test. |
+
+#### `SelectSysmlRequirement`
+
+ Show a requirement of the active Twin in the Requirement Details panel.
+
+- *defined in:* `crates/lunco-sysml-ui/src/requirements.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `requirement` | `String` |  Qualified name of the requirement, such as `Rover::powerBudget`. |
+
+#### `StopSysmlTests`
+
+ Stop the SysML tests that run or wait.
+
+- *defined in:* `crates/lunco-sysml-ui/src/requirements.rs`
+- *fields:* none — call with `StopSysmlTests` (no params)
+
 ### `lunco-telemetry` <a id="lunco-telemetry"></a>
 
 #### `ControlTelemetry`
@@ -5858,6 +5900,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `relative_path` | `String` |  File path relative to that root. |
 | `pinned` | `bool` |  Keep the file open when another preview is selected. |
 | `focus` | `Option < bool >` |  Whether opening the source should focus its tab. |
+| `line` | `Option < u32 >` |  The line to go to, counted from 1; none leaves the caret where it is. |
 
 #### `OpenWebUrl`
 

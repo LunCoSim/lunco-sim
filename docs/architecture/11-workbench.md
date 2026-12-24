@@ -854,7 +854,7 @@ A panel's default slot derives from its `default_slot()` (and `id` substring con
 |----------|--------------|----------|
 | Navigation | Left side | Twin browser |
 | Inspector | Right side | Properties, Modelica Inspector, Component Palette |
-| Detail | Lower-right pane | Requirement details |
+| Detail | Lower-right pane | Requirement Details |
 | Tool | Bottom | Diagram Editor |
 | Output | Bottom | Console, Plots, Telemetry, Diagnostics |
 
@@ -903,7 +903,7 @@ endpoint along that boundary. Captions appear only when the actual row spacing
 permits readable text; the inspector retains all original endpoint identities.
 Parallel feedback bindings share geometric lanes by node pair and wire kind;
 the graph and inspector retain each original edge and port identity.
-SysML Requirements and Requirement details share the upper-right tab group
+SysML Requirements and Requirement Details share the upper-right tab group
 with Inspector; details follows the selected requirement. Change History
 occupies the lower-right pane.
 When a lower-right panel is present, the default split gives it about 62% of
@@ -1884,22 +1884,11 @@ existing owners. Native acceptance is in `scripts/api/test_ui_review.py`;
 
 SysML source navigation matches analysis facts using the stable logical Twin
 source identity. The analysis owner resolves the current lease from that identity; UI code does
-not receive the temporary mount token. Requirements keeps search visible and moves secondary
-filters/columns into an explicit expandable section, with active narrowing shown
-in its title. Coverage summary and source navigation remain separate tasks.
+not receive the temporary mount token.
 
-Requirements uses virtualized selectable cards when its compact dock cannot fit useful table
-columns. Cards show bounded statement previews; details retain the complete text. Search stays visible; All columns restores the detailed resizable table.
-The details panel keeps source actions and the complete evidence/test breakdown.
-
-SysML source actions open the canonical document editor in a large resizable
-window. The editor retains one buffer and the existing typed SysML apply/save
-commands; it reserves space for save/revert controls and supports horizontal
-source scrolling. `SysmlRequirementsState` owns retained browser/draft state.
-Its `TwinClosed` observer retires closed-Twin drafts even while the panel is hidden.
-
-Close editor is disabled while a local draft needs saving or discarding, with
-an explanation on the disabled control.
+Its sources open in the shared source editor, at the line of the declaration. That
+editor publishes the files with unsaved text as `UnsavedSources`, which holds back
+SysML test runs and closing the application.
 
 The live Connections scenario-access overlay uses the typed
 `SetConnectionRuntimeInteractions { view_id, enabled }` command from both its

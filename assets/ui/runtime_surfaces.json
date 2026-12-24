@@ -1091,6 +1091,86 @@
       "placement": { "mode": "panel", "slot": "bottom", "group": "lunica" }
     },
     {
+      "id": "sysml_requirements",
+      "requires": "sysml",
+      "title": "SysML Requirements",
+      "owner": "application",
+      "namespace": "sysml_requirements",
+      "template": "ui/sysml_requirements.html",
+      "stylesheet": "ui/sysml_requirements.css",
+      "interactive": true,
+      "data_sources": [
+        { "source": "rows", "key": "key" },
+        { "source": "problems", "key": "key" },
+        { "source": "filters", "key": "key" },
+        { "source": "orders", "key": "key" }
+      ],
+      "tables": [
+        {
+          "id": "requirements",
+          "source": "rows",
+          "empty": "No requirement matches.",
+          "row_class": "class",
+          "row_action": "sysml.select",
+          "columns": [
+            { "field": "name", "header": "requirement" },
+            { "field": "status", "header": "status", "width": "5.5rem" },
+            { "field": "tests", "header": "tests", "width": "5.5rem" }
+          ]
+        },
+        {
+          "id": "problems",
+          "source": "problems",
+          "empty": "No problems",
+          "row_action": "sysml.problem",
+          "columns": [
+            { "field": "at", "header": "problem", "width": "8rem" },
+            { "field": "text", "header": "message", "width": "fit" }
+          ]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "left", "group": "editor" }
+    },
+    {
+      "id": "sysml_requirement_details",
+      "requires": "sysml",
+      "title": "Requirement Details",
+      "owner": "application",
+      "namespace": "sysml_requirement_details",
+      "template": "ui/property_panel.html",
+      "stylesheet": "ui/property_panel.css",
+      "interactive": true,
+      "data_sources": [{ "source": "choices", "key": "key" }],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "property-rows",
+          "key": "key",
+          "row_height": 26,
+          "template": "ui/property_value.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
+            "heading": "ui/property_heading.html",
+            "note": "ui/property_note.html",
+            "problem": "ui/property_problem.html",
+            "number": "ui/property_number.html",
+            "slider": "ui/property_slider.html",
+            "vector": "ui/property_vector.html",
+            "color": "ui/property_color.html",
+            "flag": "ui/property_flag.html",
+            "choice": "ui/property_choice.html",
+            "text": "ui/property_text.html",
+            "search": "ui/property_search.html",
+            "action": "ui/property_action.html"
+          },
+          "css": ["mark"]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "right", "group": "editor" }
+    },
+    {
       "id": "modelica_documentation",
       "requires": "modelica",
       "owner": "application",

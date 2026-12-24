@@ -72,6 +72,10 @@ fn on_action(ctx) {
     if action == "welcome.press" { return cmd("PressWelcomeRow", #{ row: parameters.row }); }
     if action == "welcome.folder" { return cmd("ShowOpenFolderPicker", #{}); }
     if action == "row.toggle" { return cmd("ToggleRuntimeUiRow", #{ list: parameters.list, row: parameters.row }); }
+    if action == "sysml.select" { return cmd("SelectSysmlRequirement", #{ requirement: parameters.key }); }
+    if action == "sysml.run" { return cmd("RunSysmlTests", #{ tests: parameters.tests }); }
+    if action == "sysml.stop" { return cmd("StopSysmlTests", #{}); }
+    if action == "sysml.problem" { return cmd("OpenSysmlProblem", #{ problem: parse_int(parameters.key) }); }
     if action == "twin.choose" { return cmd("OpenTwin", #{ path: "" }); }
     if action == "twin.view" { return cmd("SetBrowserSection", #{ id: parameters.key }); }
     if action == "twin.menu" {

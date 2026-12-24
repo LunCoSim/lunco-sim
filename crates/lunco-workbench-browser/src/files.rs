@@ -251,6 +251,7 @@ pub(crate) fn open_file(world: &mut World, root: &Path, relative: &Path, pinned:
             relative_path: relative.to_string_lossy().into_owned(),
             pinned,
             focus: None,
+            line: None,
         },
         lunco_core::CommandOrigin::LocalUser {
             session_id: lunco_command_contracts::SessionId::LOCAL,

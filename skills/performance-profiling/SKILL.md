@@ -1039,7 +1039,7 @@ USD authored/composed text painting borrows `UsdViewportState` and its cached
 source strings. Check `usd_preview_render_layer_propagation` when diagnosing
 preview invalidation; report traversal cost separately from frame time. Opening
 several previews must not add bodies, colliders, or joints to the mounted scene.
-For SysML requirements rebuilds, inspect `sysml_requirements_rebuild` input
+For rebuilds of the SysML panels' view model, inspect `sysml_requirements_rebuild` input
 flags. Domain notification publishers check `has_pending_events` before
 mutably draining their registry; an empty queue must not invalidate readers.
 Workspace document focus and USD editor open/close are not SysML inputs. The

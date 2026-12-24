@@ -833,6 +833,8 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             lunco_luncosim_runtime::mirror_documents_to_presentation::<
                 lunco_usd_document::document::UsdDocument,
             >(app);
+            #[cfg(feature = "sysml")]
+            mirror_sysml_to_presentation(app);
             // Save outcomes release the window's dirty markers and close flows.
             lunco_luncosim_runtime::forward_event_to_presentation::<lunco_doc_bevy::DocumentSaved>(
                 app,
@@ -1221,6 +1223,23 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
     } else {
         simulation
     }
+}
+
+/// Feed the window's SysML panels from the simulation, which analyses the sources
+/// of a Twin, holds their documents and runs the checks of a scene.
+#[cfg(all(feature = "sysml", not(target_family = "wasm")))]
+fn mirror_sysml_to_presentation(app: &mut App) {
+    use lunco_telemetry_core::{StampedTelemetryEvent, TelemetryEvent};
+    lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_sysml::TwinSysmlAnalyses>(app);
+    lunco_luncosim_runtime::mirror_documents_to_presentation::<lunco_sysml::SysmlDocument>(app);
+    lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+        StampedTelemetryEvent,
+        TelemetryEvent,
+    >(
+        app,
+        |event, _| lunco_sysml_ui::is_verification_evidence(event).then(|| (**event).clone()),
+        |world, event| lunco_sysml_ui::record_verification_evidence(world, &event),
+    );
 }
 
 /// Feed the window's Modelica workbench from the simulation's engine: its

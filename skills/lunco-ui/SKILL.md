@@ -1182,12 +1182,9 @@ and inspect labels, hidden/disabled admission, focus outline and scene retiremen
 Keep source identity separate from asset-loading lifetime: use
 `AssetFile.source_uri` for catalog IDs, authored program/shader references and
 persisted source tabs; use its `asset_path` only for native loading/cache leases.
-Narrow Requirements docks use readable selectable cards; All columns exposes the
-full table. Verify the source action opens the indexed SysML document.
-
-SysML source navigation reuses its canonical editor in a resizable window. Keep
-retained source drafts in `SysmlRequirementsState` and retire them on `TwinClosed`,
-including hidden panels. Preserve the canonical typed apply/save path.
+To show where something is declared, trigger `OpenTwinSource` with `line`: the
+shared source editor opens the file there. Work that reads saved files checks
+`lunco_workbench_core::source::UnsavedSources` first and says which file to save.
 
 Shader Create/Import returns a terminal result with a stable `source_uri`; use
 that result before applying it. Existing shader files reject creation/import

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
 use lunco_assets_core::twin_source::twin_uri;
-use lunco_doc::{Document, FileBacked};
+use lunco_doc::FileBacked;
 use lunco_doc_bevy::DocumentRegistry;
 use lunco_scene_runner::SceneTestRunReport;
 use lunco_sysml::{SysmlDocument, TwinSysmlAnalyses, TwinSysmlAnalysisState};
@@ -12,14 +12,12 @@ use lunco_sysml_ast::{
     SysmlRequirementConstraintKind, SysmlRequirementRecord, SysmlValue,
 };
 use lunco_sysml_ir::VerificationVerdict;
-use lunco_telemetry_core::TelemetryValue;
+use lunco_telemetry_core::{StampedTelemetryEvent, TelemetryEvent, TelemetryValue};
 use lunco_twin::{FileEntry, Twin, TwinManifest};
-use lunco_workspace::{TwinClosed, TwinId, WorkspaceResource};
-
-use crate::panel::DocumentView;
+use lunco_workspace::{TwinId, WorkspaceResource};
 
 /// Bounds retained check detail while aggregate verdict counts remain exact.
-const MAX_EVIDENCE_DETAILS_PER_REQUIREMENT: usize = 64;
+pub(crate) const MAX_EVIDENCE_DETAILS_PER_REQUIREMENT: usize = 64;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum AnalysisState {
@@ -36,7 +34,6 @@ pub(crate) struct SourceFileView {
     pub logical_uri: String,
     pub relative_path: PathBuf,
     pub absolute_path: PathBuf,
-    pub document_id: Option<lunco_doc::DocumentId>,
 }
 
 #[derive(Clone, Debug)]
@@ -74,7 +71,6 @@ pub(crate) struct ModelElementView {
     pub display_name: String,
     pub qualified_name: String,
     pub kind: String,
-    pub logical_uri: String,
     pub relative_path: Option<PathBuf>,
     pub line: usize,
 }
@@ -103,7 +99,6 @@ pub(crate) enum RequirementRole {
 pub(crate) struct VerificationCaseView {
     pub name: String,
     pub scene: PathBuf,
-    pub verdict_channel: Option<String>,
     pub source_element: Option<ModelElementView>,
 }
 
@@ -167,16 +162,21 @@ impl SysmlVerificationEvidence {
     fn for_twin(&self, twin: TwinId) -> Option<&TwinVerificationSnapshot> {
         self.by_twin.get(&twin.raw())
     }
+
+    pub(crate) fn retire(&mut self, twin: TwinId) {
+        self.by_twin.remove(&twin.raw());
+    }
 }
 
-/// Presentation model built from the active Twin's existing SysML analysis,
-/// open-document registry, and structured verification telemetry.
+/// Presentation model built from the active Twin's existing SysML analysis and
+/// structured verification telemetry.
 #[derive(Resource, Default)]
-pub struct SysmlRequirementsViewModel {
+pub(crate) struct SysmlRequirementsViewModel {
     pub(crate) state: AnalysisState,
     pub(crate) twin_id: Option<TwinId>,
-    pub(crate) twin_name: Option<String>,
     pub(crate) twin_root: Option<PathBuf>,
+    /// Whether the Twin has a twin.toml.
+    pub(crate) has_manifest: bool,
     pub(crate) source_revision: Option<u64>,
     pub(crate) source_files: Vec<SourceFileView>,
     pub(crate) requirements: Vec<RequirementView>,
@@ -187,10 +187,43 @@ pub struct SysmlRequirementsViewModel {
     pub(crate) verification_setup_errors: Vec<String>,
     pub(crate) parser_diagnostics: Vec<ParserDiagnosticView>,
     pub(crate) analysis_has_errors: bool,
-    pub(crate) verification_revision: Option<u64>,
     pub(crate) verification_channel: Option<String>,
     pub(crate) verification_sim_tick: Option<u64>,
     pub(crate) stale_verification: bool,
+}
+
+impl SysmlRequirementsViewModel {
+    pub(crate) fn requirement(&self, qualified_name: &str) -> Option<&RequirementView> {
+        let mut requirements = self.requirements.iter();
+        requirements.find(|requirement| requirement.qualified_name == qualified_name)
+    }
+
+    /// The first element of that name.
+    pub(crate) fn element(&self, qualified_name: &str) -> Option<&ModelElementView> {
+        let elements = &self.model_elements;
+        let first =
+            elements.partition_point(|element| element.qualified_name.as_str() < qualified_name);
+        elements
+            .get(first)
+            .filter(|element| element.qualified_name == qualified_name)
+    }
+
+    /// What the structure has inside the element.
+    pub(crate) fn structure(&self, element: SysmlElementHandle) -> &[ModelStructureNodeView] {
+        fn inside(
+            nodes: &[ModelStructureNodeView],
+            element: SysmlElementHandle,
+        ) -> Option<&[ModelStructureNodeView]> {
+            nodes.iter().find_map(|node| {
+                if node.element.handle == element {
+                    Some(node.children.as_slice())
+                } else {
+                    inside(&node.children, element)
+                }
+            })
+        }
+        inside(&self.model_structure, element).unwrap_or_default()
+    }
 }
 
 /// Workspace facts consumed by this projection, excluding document focus and
@@ -234,7 +267,6 @@ impl SysmlWorkspaceInputs {
 pub(crate) fn produce_sysml_requirements_view_model(
     workspace: Option<Res<WorkspaceResource>>,
     analyses: Option<Res<TwinSysmlAnalyses>>,
-    documents: Option<Res<DocumentRegistry<SysmlDocument>>>,
     evidence: Option<Res<SysmlVerificationEvidence>>,
     mut view_model: ResMut<SysmlRequirementsViewModel>,
     mut initialized: Local<bool>,
@@ -247,7 +279,6 @@ pub(crate) fn produce_sysml_requirements_view_model(
     let changed = first
         || workspace_changed
         || analyses.as_ref().is_some_and(Res::is_changed)
-        || documents.as_ref().is_some_and(Res::is_changed)
         || evidence.as_ref().is_some_and(Res::is_changed);
     if !changed {
         return;
@@ -260,7 +291,6 @@ pub(crate) fn produce_sysml_requirements_view_model(
         "sysml_requirements_rebuild",
         workspace = workspace_changed,
         analyses = analyses.as_ref().is_some_and(Res::is_changed),
-        documents = documents.as_ref().is_some_and(Res::is_changed),
         evidence = evidence.as_ref().is_some_and(Res::is_changed),
     )
     .entered();
@@ -268,7 +298,6 @@ pub(crate) fn produce_sysml_requirements_view_model(
     let next = build_view_model(
         workspace.as_deref(),
         analyses.as_deref(),
-        documents.as_deref(),
         evidence.as_deref(),
     );
     *view_model = next;
@@ -277,7 +306,6 @@ pub(crate) fn produce_sysml_requirements_view_model(
 fn build_view_model(
     workspace: Option<&WorkspaceResource>,
     analyses: Option<&TwinSysmlAnalyses>,
-    documents: Option<&DocumentRegistry<SysmlDocument>>,
     evidence: Option<&SysmlVerificationEvidence>,
 ) -> SysmlRequirementsViewModel {
     let Some(workspace) = workspace else {
@@ -304,7 +332,6 @@ fn build_view_model(
         return SysmlRequirementsViewModel {
             state: AnalysisState::NoSources,
             twin_id: Some(twin_id),
-            twin_name: Some(twin_display_name(twin)),
             ..Default::default()
         };
     }
@@ -312,7 +339,6 @@ fn build_view_model(
         return SysmlRequirementsViewModel {
             state: AnalysisState::Waiting,
             twin_id: Some(twin_id),
-            twin_name: Some(twin_display_name(twin)),
             ..Default::default()
         };
     };
@@ -321,7 +347,6 @@ fn build_view_model(
         return SysmlRequirementsViewModel {
             state: AnalysisState::Waiting,
             twin_id: Some(twin_id),
-            twin_name: Some(twin_display_name(twin)),
             ..Default::default()
         };
     };
@@ -330,7 +355,6 @@ fn build_view_model(
             return SysmlRequirementsViewModel {
                 state: AnalysisState::Waiting,
                 twin_id: Some(twin_id),
-                twin_name: Some(twin_display_name(twin)),
                 ..Default::default()
             };
         }
@@ -338,7 +362,6 @@ fn build_view_model(
             return SysmlRequirementsViewModel {
                 state: AnalysisState::Failed(errors),
                 twin_id: Some(twin_id),
-                twin_name: Some(twin_display_name(twin)),
                 ..Default::default()
             };
         }
@@ -348,13 +371,12 @@ fn build_view_model(
         return SysmlRequirementsViewModel {
             state: AnalysisState::NoSources,
             twin_id: Some(twin_id),
-            twin_name: Some(twin_display_name(twin)),
             source_revision: Some(analysis.source_revision()),
             ..Default::default()
         };
     }
 
-    let source_files = build_source_file_views(twin, &source_identity, &analysis, documents);
+    let source_files = build_source_file_views(twin, &source_identity, &analysis);
     let model_elements = build_model_element_views(&analysis, &source_files);
     let model_structure = build_model_structure(&model_elements);
     let requirements = build_requirement_views(&analysis, &source_files, &model_elements);
@@ -364,7 +386,6 @@ fn build_view_model(
         .map(|case| VerificationCaseView {
             name: case.name.clone(),
             scene: case.scene.clone(),
-            verdict_channel: case.verdict_channel.clone(),
             source_element: model_elements
                 .iter()
                 .find(|element| element.qualified_name == case.name)
@@ -386,8 +407,8 @@ fn build_view_model(
     SysmlRequirementsViewModel {
         state: AnalysisState::Ready,
         twin_id: Some(twin_id),
-        twin_name: Some(twin_display_name(twin)),
-        twin_root: twin.manifest.as_ref().map(|_| twin.root.clone()),
+        twin_root: Some(twin.root.clone()),
+        has_manifest: twin.manifest.is_some(),
         source_revision: Some(analysis.source_revision()),
         source_files,
         requirements,
@@ -414,7 +435,6 @@ fn build_view_model(
             })
             .collect(),
         analysis_has_errors: analysis.has_errors(),
-        verification_revision,
         verification_channel: snapshot.map(|snapshot| snapshot.latest_channel.clone()),
         verification_sim_tick: snapshot.map(|snapshot| snapshot.latest_sim_tick),
         stale_verification,
@@ -459,18 +479,6 @@ fn requirement_evidence_for(
     evidence
 }
 
-fn twin_display_name(twin: &Twin) -> String {
-    twin.manifest
-        .as_ref()
-        .map(|manifest| manifest.name.clone())
-        .or_else(|| {
-            twin.root
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-        })
-        .unwrap_or_else(|| "Twin".to_owned())
-}
-
 fn is_sysml_path(path: &Path) -> bool {
     matches!(
         path.extension()
@@ -485,7 +493,6 @@ fn build_source_file_views(
     twin: &Twin,
     source_identity: &str,
     analysis: &SysmlAnalysis,
-    documents: Option<&DocumentRegistry<SysmlDocument>>,
 ) -> Vec<SourceFileView> {
     let mut files = analysis
         .files()
@@ -496,12 +503,10 @@ fn build_source_file_views(
                     && twin_uri(source_identity, &entry.relative_path) == file.name
             })?;
             let absolute_path = twin.root.join(&indexed.relative_path);
-            let document_id = documents.and_then(|registry| registry.doc_for_file(&absolute_path));
             Some(SourceFileView {
                 logical_uri: file.name.clone(),
                 relative_path: indexed.relative_path.clone(),
                 absolute_path,
-                document_id,
             })
         })
         .collect::<Vec<_>>();
@@ -787,7 +792,6 @@ fn model_element_view(
         }),
         qualified_name: element.qualified_name.clone(),
         kind: element.kind.clone(),
-        logical_uri: element.file.clone(),
         relative_path: source_paths
             .get(element.file.as_str())
             .map(|path| path.to_path_buf()),
@@ -1042,20 +1046,41 @@ fn line_for_offset(source: &str, offset: u32) -> usize {
         .unwrap_or(1)
 }
 
-/// Captures inline and streamed structured checks for the active Twin.
+/// Whether a telemetry event reports the checks of a verification.
+pub fn is_verification_evidence(event: &TelemetryEvent) -> bool {
+    event.name.ends_with("_EVIDENCE") || event.name.ends_with("_EVIDENCE_RESULT")
+}
+
+/// Keep the checks that `event` reports for the active Twin. An application whose
+/// simulation runs in a World of its own calls this in the World of its window.
+pub fn record_verification_evidence(world: &mut World, event: &TelemetryEvent) {
+    let active = world
+        .get_resource::<WorkspaceResource>()
+        .and_then(|workspace| workspace.active_twin);
+    if let Some(mut evidence) = world.get_resource_mut::<SysmlVerificationEvidence>() {
+        record(event, active, &mut evidence);
+    }
+}
+
+/// Keeps the checks reported in this World.
 pub(crate) fn capture_verification_evidence(
-    trigger: On<lunco_telemetry_core::StampedTelemetryEvent>,
+    trigger: On<StampedTelemetryEvent>,
     workspace: Option<Res<WorkspaceResource>>,
     mut evidence: ResMut<SysmlVerificationEvidence>,
 ) {
     let event = trigger.event();
-    if !event.name.ends_with("_EVIDENCE") && !event.name.ends_with("_EVIDENCE_RESULT") {
-        return;
+    if is_verification_evidence(event) {
+        let active = workspace.and_then(|workspace| workspace.active_twin);
+        record(event, active, &mut evidence);
     }
-    let Some(twin_id) = workspace
-        .as_deref()
-        .and_then(|workspace| workspace.active_twin)
-    else {
+}
+
+fn record(
+    event: &TelemetryEvent,
+    active: Option<TwinId>,
+    evidence: &mut SysmlVerificationEvidence,
+) {
+    let Some(twin_id) = active.filter(|_| is_verification_evidence(event)) else {
         return;
     };
     let TelemetryValue::Map(payload) = &event.data else {
@@ -1573,13 +1598,6 @@ fn evidence_verdict(result: &BTreeMap<String, TelemetryValue>) -> VerificationVe
     }
 }
 
-pub(crate) fn clear_verification_evidence_on_twin_closed(
-    trigger: On<TwinClosed>,
-    mut evidence: ResMut<SysmlVerificationEvidence>,
-) {
-    evidence.by_twin.remove(&trigger.event().twin.raw());
-}
-
 fn telemetry_unsigned(value: Option<&TelemetryValue>) -> Option<u64> {
     match value? {
         TelemetryValue::U64(value) => Some(*value),
@@ -1623,19 +1641,15 @@ fn telemetry_value_label(value: &TelemetryValue) -> String {
 }
 
 impl SourceFileView {
-    pub(crate) fn document_view(
+    /// Whether the open document of the file has changes that were not saved.
+    pub(crate) fn has_unsaved_document(
         &self,
-        registry: Option<&DocumentRegistry<SysmlDocument>>,
-    ) -> Option<DocumentView> {
-        let doc_id = self.document_id?;
-        let host = registry?.host(doc_id)?;
-        let document = host.document();
-        Some(DocumentView {
-            id: doc_id,
-            generation: document.generation(),
-            source: document.source().to_owned(),
-            dirty: document.is_dirty(),
-            writable: document.origin().is_writable(),
+        documents: Option<&DocumentRegistry<SysmlDocument>>,
+    ) -> bool {
+        documents.is_some_and(|documents| {
+            let open = documents.doc_for_file(&self.absolute_path);
+            open.and_then(|open| documents.host(open))
+                .is_some_and(|host| host.document().is_dirty())
         })
     }
 }

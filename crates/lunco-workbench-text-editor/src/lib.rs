@@ -14,9 +14,11 @@ use lunco_doc_bevy::OpenFile;
 use lunco_exposure_core::EngineExposures;
 use lunco_ui::{CodeOptions, RuntimeUiCodeText, RuntimeUiCodeTexts, tab_page};
 
+use lunco_workbench_core::app_close::{AppCloseBlocker, AppCloseGuards};
 use lunco_workbench_core::commands::{CloseTab, OpenTab, OpenTabPreserveFocus};
 use lunco_workbench_core::source::{
-    OpenEphemeralSource, OpenSourceView, OpenTwinSource, SaveSourceText, is_source_only_text_path,
+    OpenEphemeralSource, OpenSourceView, OpenTwinSource, SaveSourceText, UnsavedSources,
+    is_source_only_text_path,
 };
 use lunco_workbench_core::tabs::{EditorTabId, EditorTabs, PendingTabCloses};
 use lunco_workbench_core::{
@@ -165,6 +167,53 @@ fn sync_texts(mut tabs: ResMut<EditorTabs<SourceTabState>>, mut texts: ResMut<Ru
     }
 }
 
+/// Put the caret of each tab on the line it was opened at.
+fn go_to_lines(
+    mut tabs: ResMut<EditorTabs<SourceTabState>>,
+    mut texts: ResMut<RuntimeUiCodeTexts>,
+) {
+    let asked: Vec<(EditorTabId, u32)> = tabs
+        .iter()
+        .filter_map(|(tab, editor)| Some((tab, editor.state.line?)))
+        .collect();
+    for (tab, line) in asked {
+        let Some(text) = texts.get_mut(&text_name(tab)) else {
+            continue;
+        };
+        let place = text.place(line, 1);
+        text.select(place, place);
+        text.request_focus();
+        if let Some(editor) = tabs.get_mut(tab) {
+            editor.state.line = None;
+        }
+    }
+}
+
+/// Tell others which files have changes that were not saved.
+fn note_unsaved(tabs: Res<EditorTabs<SourceTabState>>, mut unsaved: ResMut<UnsavedSources>) {
+    let changed = tabs.iter().filter(|(_, tab)| tab.state.dirty);
+    let paths = changed.map(|(_, tab)| tab.state.path.clone()).collect();
+    unsaved.set_if_neq(UnsavedSources(paths));
+}
+
+/// Leaving the application would lose what was typed and not saved.
+fn close_guard(world: &World) -> Option<AppCloseBlocker> {
+    let path = world.resource::<UnsavedSources>().0.first()?;
+    Some(AppCloseBlocker {
+        message: format!(
+            "{} has changes that are not saved. Save the file before closing.",
+            path.display()
+        ),
+        reveal: |world| {
+            let tabs = world.resource::<EditorTabs<SourceTabState>>();
+            let unsaved = tabs.iter().find(|(_, tab)| tab.state.dirty);
+            if let Some((tab, _)) = unsaved {
+                open_source_tab(world, tab, true);
+            }
+        },
+    })
+}
+
 /// Say which file the page shows and what can be done with it.
 fn publish_source(world: &mut World) {
     let Some(shown) = tab_page::shown(world, SOURCE_EDITOR) else {
@@ -261,6 +310,8 @@ struct SourceTabState {
     saving: bool,
     error: Option<String>,
     request: u64,
+    /// The line to go to as soon as there is text, counted from 1.
+    line: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -287,6 +338,7 @@ enum SourceOpenRequest {
         relative: PathBuf,
         pinned: bool,
         focus: bool,
+        line: Option<u32>,
     },
 }
 
@@ -357,6 +409,7 @@ fn on_open_twin_source(trigger: On<OpenTwinSource>, mut pending: ResMut<PendingS
         relative: PathBuf::from(&trigger.event().relative_path),
         pinned: trigger.event().pinned,
         focus: trigger.event().focus.unwrap_or(true),
+        line: trigger.event().line,
     });
 }
 
@@ -442,6 +495,7 @@ fn drain_pending_source_requests(world: &mut World) {
                 relative,
                 pinned,
                 focus,
+                line,
             } => {
                 let Some((root, relative, path)) = resolve_twin_file(world, &root, &relative)
                 else {
@@ -451,7 +505,7 @@ fn drain_pending_source_requests(world: &mut World) {
                     );
                     continue;
                 };
-                open_path(
+                let tab = open_path(
                     world,
                     path,
                     Some(TwinSourceOrigin {
@@ -462,6 +516,12 @@ fn drain_pending_source_requests(world: &mut World) {
                     pinned,
                     focus,
                 );
+                let mut tabs = world.resource_mut::<EditorTabs<SourceTabState>>();
+                if let Some(tab) = tabs.get_mut(tab)
+                    && line.is_some()
+                {
+                    tab.state.line = line;
+                }
             }
         }
     }
@@ -542,6 +602,7 @@ fn open_inline(world: &mut World, uri: String, text: String) {
         saving: false,
         error: None,
         request: 0,
+        line: None,
     };
     let tab = existing.unwrap_or_else(|| {
         world
@@ -562,7 +623,7 @@ fn open_path(
     asset: Option<lunco_assets_runtime::discovery::AssetFile>,
     pinned: bool,
     focus: bool,
-) {
+) -> EditorTabId {
     let existing = world
         .resource::<EditorTabs<SourceTabState>>()
         .find(|state| state.path == path);
@@ -571,7 +632,7 @@ fn open_path(
             world.resource_mut::<EditorTabs<SourceTabState>>().pin(tab);
         }
         open_source_tab(world, tab, focus);
-        return;
+        return tab;
     }
 
     let state = || SourceTabState {
@@ -587,6 +648,7 @@ fn open_path(
         saving: false,
         error: None,
         request: 0,
+        line: None,
     };
     let (tab, evicted) = if pinned {
         (
@@ -611,6 +673,7 @@ fn open_path(
     }
     start_read(world, tab, path, asset);
     open_source_tab(world, tab, focus);
+    tab
 }
 
 fn open_source_tab(world: &mut World, tab: EditorTabId, focus: bool) {
@@ -933,6 +996,8 @@ impl Plugin for TextEditorPlugin {
             .init_resource::<PendingSourceRequests>()
             .init_resource::<PendingSourceReads>()
             .init_resource::<PendingSourceWrites>()
+            .init_resource::<UnsavedSources>()
+            .init_resource::<AppCloseGuards>()
             .add_observer(close_source_state_on_twin_closed)
             .add_systems(
                 Update,
@@ -942,10 +1007,15 @@ impl Plugin for TextEditorPlugin {
                     drain_pending_source_writes,
                     drain_source_tab_closes,
                     sync_texts,
+                    go_to_lines,
+                    note_unsaved,
                     publish_source,
                 )
                     .chain(),
             );
+        app.world_mut()
+            .resource_mut::<AppCloseGuards>()
+            .register("source-editor", close_guard);
         app.register_instance_panel(SourceEditorPanel);
     }
 }
@@ -996,6 +1066,7 @@ mod tests {
             saving: false,
             error: None,
             request: 0,
+            line: None,
         };
         let path_opened = SourceTabState {
             origin: None,

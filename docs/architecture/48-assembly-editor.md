@@ -35,7 +35,7 @@ parts. The Editor layout does not expose the live Entity list or spawn palette,
 so a mounted scene entity cannot be mistaken for the document being authored.
 
 The default left column has full-height Prims and Twin tabs. Inspector and
-Requirement details share the upper-right tab group; Change history occupies
+Requirement Details share the upper-right tab group; Change history occupies
 the lower-right group and reads the active document's existing shared journal.
 The preview toolbar wraps to the available pane width.
 
