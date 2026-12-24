@@ -591,11 +591,16 @@ about a quarter of that. Refresh and pointer passes stay near the median.
 An egui panel costs time only in a pass, about 30 times a second while live. An
 HTML panel costs time in every frame: Joint State with live joints adds 0.3 ms
 to a frame. As an egui panel it cost 0.28 ms per pass, 0.06 ms averaged over
-every frame. A diagram adds 0.3 ms whether it shows 35 cards or 2,000 of
-them zoomed out, and about 0.7 ms close to cards full of ports. That holds
-because a card is HTML only while it is readable and near the view (`far` in
-the manifest). Two rules keep an idle HTML panel cheap:
+every frame. A diagram adds 0.1 to 0.2 ms, whether it shows 35 cards or 2,000
+of them, zoomed out or close to cards full of ports. That holds because a card
+is HTML only while it is laid out, and then only when it is readable and near
+the view (`far` in the manifest); its boxes and texts are drawn together with
+those of the other cards. These rules keep an idle HTML panel cheap:
 
+- **Keep few elements.** Bevy visits every interface element in every frame,
+  whether it changed or not.
+- **Do not walk all rows to find out that none changed.** Let what changes a row
+  leave a mark, and return when there is none.
 - **Write a component only when its value differs.** A write to `Node` or
   `ClassList` starts a style or layout pass even when the value is the same.
 - **Do not borrow a resource mutably to find out that there is nothing to do.**

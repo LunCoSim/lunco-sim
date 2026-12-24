@@ -1,28 +1,27 @@
-//! Draws a [`Diagram`](super::diagram::Diagram): icons and wires from their
-//! geometry by one shader, and the text of the nodes' HTML.
+//! Draws a [`Diagram`](super::diagram::Diagram): boxes, icons and wires from
+//! their geometry by one shader.
 //!
 //! Two layers follow the view. `pictures` is scaled with the zoom and holds
-//! wires, node HTML and icons; `labels` is only moved and holds the text, so
-//! panning and zooming rebuild nothing. Text inside node HTML is laid out
-//! there, hidden, and shown by a copy in `labels` whose font is rasterized at
-//! its size on screen once the zoom rests.
+//! the shapes and the HTML that stays mounted; the other is only moved and holds
+//! the text, so panning and zooming rebuild nothing. The shapes of neighbours
+//! share a sheet, which is one element of the interface and is made again only
+//! when one of its pictures changes or moves.
 
 use super::diagram::{DETAIL_ZOOM, Diagram, ShownLink};
+use super::diagram_text::Texts;
 use super::*;
 use bevy::ecs::system::SystemParam;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
-use bevy::text::{FontSize, RemSize};
-use bevy::ui::{ComputedUiRenderTargetInfo, LayoutConfig, UiGlobalTransform, UiTransform, Val2};
+use bevy::ui::{ComputedUiRenderTargetInfo, LayoutConfig, UiTransform, Val2};
 use bevy::ui_render::prelude::{MaterialNode, UiMaterial, UiMaterialPlugin};
 use lunco_canvas::{
-    Edge, EdgeId, HIDE_LABEL_BELOW_PX, MIN_LEGIBLE_TEXT_PX, NodeId, Pos, Rect as WorldRect, Scene,
-    SelectItem, Tool, tool::ToolPreview,
+    Edge, EdgeId, NodeId, Pos, Rect as WorldRect, Scene, SelectItem, Tool, tool::ToolPreview,
 };
 use std::sync::Arc;
 
 const SHADER: &str = "shaders/runtime_ui_diagram.wesl";
-const MAX_SHAPES: usize = 32;
+const MAX_SHAPES: usize = 64;
 pub(super) const MAX_POINTS: usize = 256;
 /// Corner radius of the plain box of a node, in diagram units.
 const BOX_RADIUS: f32 = 6.0;
@@ -32,8 +31,6 @@ const MARGIN_PX: f32 = 4.0;
 const ZOOM_REST_S: f32 = 0.12;
 /// Zoom change beyond which text and margins follow at once.
 const ZOOM_DRIFT: f32 = 1.5;
-/// Largest rasterized font size; bigger text is scaled up.
-const MAX_FONT_PX: f32 = 160.0;
 const FIT_MARGIN_PX: f32 = 30.0;
 const WIRE_PX: f32 = 2.0;
 const SELECTED_WIRE_PX: f32 = 3.0;
@@ -47,8 +44,18 @@ const LINK_DASH: Vec2 = vec2(8.0, 6.0);
 const LINK_LANE: f32 = 4.0;
 /// Radius of the ring around a port that a new wire may end at.
 const MATCH_RADIUS: f32 = 8.0;
-/// Zoom below which the texts on wires are not shown.
-const WIRE_LABEL_ZOOM: f32 = 0.35;
+
+/// The order in which a diagram is drawn. Sheets of a layer are numbered on.
+const SHEETS: i32 = 100_000;
+const Z_PLAIN: i32 = 0;
+const Z_BEHIND: i32 = SHEETS;
+pub(super) const Z_BODY_BEHIND: i32 = 2 * SHEETS;
+const Z_BEHIND_ICONS: i32 = 3 * SHEETS;
+const Z_WIRES: i32 = 4 * SHEETS;
+const Z_NODES: i32 = 5 * SHEETS;
+pub(super) const Z_BODY: i32 = 6 * SHEETS;
+const Z_ICONS: i32 = 7 * SHEETS;
+const Z_MARKS: i32 = 8 * SHEETS;
 
 /// What a shape's points outline.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -86,6 +93,18 @@ pub struct DiagramShape {
 }
 
 impl DiagramShape {
+    fn moved(&self, by: Vec2) -> Self {
+        let mut shape = self.clone();
+        let places = match shape.outline {
+            DiagramOutline::Line | DiagramOutline::Polygon => shape.points.len(),
+            DiagramOutline::Box | DiagramOutline::Ellipse => 1,
+        };
+        for point in &mut shape.points[..places] {
+            *point += by;
+        }
+        shape
+    }
+
     fn bounds(&self) -> Rect {
         match self.outline {
             DiagramOutline::Line | DiagramOutline::Polygon => self
@@ -197,19 +216,7 @@ fn pack(picture: &[DiagramShape]) -> Option<Vec<(Rect, PictureUniform)>> {
     Some(packed)
 }
 
-/// One drawn material: a quad over `area`, moved by the node's corner.
-pub(super) struct Quad {
-    entity: Entity,
-    area: Rect,
-}
-
 type Made = (Rect, Handle<DiagramMaterial>);
-
-struct Icon {
-    corner: Vec2,
-    picture: Arc<DiagramPicture>,
-    quads: Vec<Quad>,
-}
 
 #[derive(Clone, Copy, PartialEq)]
 struct WireLook {
@@ -219,34 +226,51 @@ struct WireLook {
     dash: Option<Vec2>,
 }
 
+/// A wire's path, look and picture.
 struct Wire {
     points: Vec<Vec2>,
     look: WireLook,
-    quads: Vec<Quad>,
+    picture: Arc<DiagramPicture>,
+    /// It is on screen or close to it.
+    near: bool,
 }
 
-/// The text on a wire.
-struct WireLabel {
-    /// A point in the layer, with the text centred on it.
-    anchor: Entity,
-    text: Entity,
-    shown: (String, Color, bool),
+impl Wire {
+    fn new(points: Vec<Vec2>, look: WireLook) -> Self {
+        let picture = Arc::new(wire_picture(&points, look));
+        Self {
+            points,
+            look,
+            picture,
+            near: false,
+        }
+    }
+
+    fn placed(&self) -> Placed {
+        Placed {
+            picture: self.picture.clone(),
+            corner: Vec2::ZERO,
+        }
+    }
 }
 
-/// The copy of one text inside a node's HTML.
-struct Label {
-    entity: Entity,
-    node: NodeId,
-    /// Rasterized font size.
-    font_px: f32,
-    /// Size on screen relative to the rasterized one.
-    scale: f32,
+/// A picture somewhere in the diagram.
+#[derive(Clone)]
+struct Placed {
+    picture: Arc<DiagramPicture>,
+    corner: Vec2,
 }
 
-/// Shapes of many nodes or wires drawn by a few entities.
+impl PartialEq for Placed {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.picture, &other.picture) && self.corner == other.corner
+    }
+}
+
+/// Pictures of neighbours drawn together, in their order.
 struct Sheet {
-    shapes: DiagramPicture,
-    quads: Vec<Quad>,
+    parts: Vec<Placed>,
+    quads: Vec<Entity>,
 }
 
 /// What a diagram has drawn.
@@ -255,21 +279,17 @@ pub(super) struct Drawing {
     pub(super) pictures: Entity,
     /// Layer only moved.
     labels: Entity,
+    pub(super) texts: Texts,
     band: Entity,
-    icons: HashMap<NodeId, Icon>,
     wires: HashMap<EdgeId, Wire>,
     links: Vec<Wire>,
-    /// The plain boxes of nodes, and the wires while zoomed out far.
-    boxes: Vec<Sheet>,
-    far_wires: Vec<Sheet>,
-    /// The nodes with a plain box, neighbours together. Empty when to be found.
-    pub(super) box_order: Vec<NodeId>,
-    wire_labels: HashMap<String, WireLabel>,
-    ghost: Vec<Quad>,
+    /// The sheets of each layer, by its place in the drawing order.
+    sheets: BTreeMap<i32, Vec<Sheet>>,
+    /// The nodes, neighbours together. Empty when to be found.
+    pub(super) order: Vec<NodeId>,
+    ghost: Vec<Entity>,
     /// Frames around the selected nodes.
     marks: Vec<(Entity, WorldRect, f32)>,
-    /// Labels by the text they copy.
-    texts: HashMap<Entity, Label>,
     pub(super) size: Vec2,
     pixel_ratio: f32,
     /// The zoom that text sizes and margins were made for.
@@ -279,11 +299,10 @@ pub(super) struct Drawing {
     fitted: bool,
     /// Something other than the view changed.
     pub(super) stale: bool,
-    /// Texts on wires changed, or where they are.
-    pub(super) labels_stale: bool,
-    /// Runs left of the pass that copies the nodes' texts. A new copy is placed
-    /// one run after its layout.
-    texts_due: u8,
+    /// Nodes wait for their HTML to be mounted.
+    pub(super) mounting: bool,
+    /// Nodes have elements.
+    pub(super) mounted: bool,
 }
 
 impl Drawing {
@@ -323,17 +342,14 @@ impl Drawing {
         Self {
             pictures,
             labels,
+            texts: Texts::new(labels),
             band,
-            icons: default(),
             wires: default(),
             links: default(),
-            boxes: default(),
-            far_wires: default(),
-            box_order: default(),
-            wire_labels: default(),
+            sheets: default(),
+            order: default(),
             ghost: default(),
             marks: default(),
-            texts: default(),
             size: Vec2::ZERO,
             pixel_ratio: 1.0,
             zoom_made: 0.0,
@@ -341,8 +357,8 @@ impl Drawing {
             zoom_rest: 0.0,
             fitted: false,
             stale: true,
-            labels_stale: true,
-            texts_due: 0,
+            mounting: false,
+            mounted: false,
         }
     }
 
@@ -356,24 +372,14 @@ impl Drawing {
         self.fitted && self.size.min_element() > 0.0
     }
 
-    /// Every text in the nodes: its label, node, rasterized font size and
-    /// remaining scale.
-    pub(super) fn labels(&self) -> impl Iterator<Item = (Entity, NodeId, f32, f32)> {
-        self.texts
-            .values()
-            .map(|label| (label.entity, label.node, label.font_px, label.scale))
+    /// The zoom that texts are rasterized for.
+    pub(super) fn zoom_made(&self) -> f32 {
+        self.zoom_made
     }
-}
 
-fn quad_node(quad: &Quad, corner: Vec2) -> Node {
-    let (min, size) = (quad.area.min + corner, quad.area.size());
-    Node {
-        position_type: PositionType::Absolute,
-        left: px(min.x),
-        top: px(min.y),
-        width: px(size.x),
-        height: px(size.y),
-        ..default()
+    /// Physical pixels per logical pixel.
+    pub(super) fn pixel_ratio(&self) -> f32 {
+        self.pixel_ratio
     }
 }
 
@@ -384,32 +390,31 @@ pub(super) struct DiagramPainter<'w, 's> {
 }
 
 impl DiagramPainter<'_, '_> {
-    fn spawn(&mut self, packed: &[Made], corner: Vec2, parent: Entity, order: i32) -> Vec<Quad> {
-        packed
-            .iter()
-            .map(|(area, material)| {
-                let mut quad = Quad {
-                    entity: Entity::PLACEHOLDER,
-                    area: *area,
-                };
-                quad.entity = self
-                    .commands
-                    .spawn((
-                        quad_node(&quad, corner),
-                        MaterialNode(material.clone()),
-                        ZIndex(order),
-                        Pickable::IGNORE,
-                        ChildOf(parent),
-                    ))
-                    .id();
-                quad
-            })
-            .collect()
+    fn spawn(&mut self, packed: &[Made], parent: Entity, order: i32) -> Vec<Entity> {
+        let quads = packed.iter().map(|(area, material)| {
+            let node = Node {
+                position_type: PositionType::Absolute,
+                left: px(area.min.x),
+                top: px(area.min.y),
+                width: px(area.width()),
+                height: px(area.height()),
+                ..default()
+            };
+            let quad = self.commands.spawn((
+                node,
+                MaterialNode(material.clone()),
+                ZIndex(order),
+                Pickable::IGNORE,
+                ChildOf(parent),
+            ));
+            quad.id()
+        });
+        quads.collect()
     }
 
-    fn clear(&mut self, quads: impl IntoIterator<Item = Quad>) {
+    fn clear(&mut self, quads: impl IntoIterator<Item = Entity>) {
         for quad in quads {
-            self.commands.entity(quad.entity).try_despawn();
+            self.commands.entity(quad).try_despawn();
         }
     }
 
@@ -430,31 +435,31 @@ impl DiagramPainter<'_, '_> {
             .collect()
     }
 
-    /// Draw the shapes in sheets, making only those anew that differ.
+    /// Draw the pictures in sheets, making only those anew that differ.
     fn sheets(
         &mut self,
         sheets: &mut Vec<Sheet>,
-        shapes: DiagramPicture,
+        parts: &[Placed],
         margin: f32,
         pixel_ratio: f32,
         parent: Entity,
         order: i32,
     ) {
-        let count = shapes.len().div_ceil(MAX_SHAPES);
-        for sheet in sheets.drain(count.min(sheets.len())..) {
-            self.clear(sheet.quads);
-        }
-        for (index, shapes) in shapes.chunks(MAX_SHAPES).enumerate() {
-            if sheets
-                .get(index)
-                .is_some_and(|sheet| sheet.shapes == shapes)
-            {
+        let mut count = 0;
+        for parts in sheet_parts(parts) {
+            let index = count;
+            count += 1;
+            if sheets.get(index).is_some_and(|sheet| sheet.parts == parts) {
                 continue;
             }
-            let made = self.make(shapes, margin, pixel_ratio);
+            let shapes: DiagramPicture = parts
+                .iter()
+                .flat_map(|part| part.picture.iter().map(|shape| shape.moved(part.corner)))
+                .collect();
+            let made = self.make(&shapes, margin, pixel_ratio);
             let sheet = Sheet {
-                shapes: shapes.to_vec(),
-                quads: self.spawn(&made, Vec2::ZERO, parent, order),
+                parts: parts.to_vec(),
+                quads: self.spawn(&made, parent, order + index as i32),
             };
             match sheets.get_mut(index) {
                 Some(known) => {
@@ -464,31 +469,35 @@ impl DiagramPainter<'_, '_> {
                 None => sheets.push(sheet),
             }
         }
-    }
-
-    /// The wire along these points, drawn anew only when it looks different.
-    fn wire(
-        &mut self,
-        kept: Option<Wire>,
-        points: Vec<Vec2>,
-        look: WireLook,
-        margin: f32,
-        pixel_ratio: f32,
-        parent: Entity,
-    ) -> Wire {
-        match kept {
-            Some(wire) if wire.points == points && wire.look == look => wire,
-            replaced => {
-                self.clear(replaced.into_iter().flat_map(|wire| wire.quads));
-                let made = self.make(&wire_picture(&points, look), margin, pixel_ratio);
-                Wire {
-                    points,
-                    look,
-                    quads: self.spawn(&made, Vec2::ZERO, parent, 1),
-                }
-            }
+        for sheet in sheets.drain(count.min(sheets.len())..) {
+            self.clear(sheet.quads);
         }
     }
+}
+
+/// Split pictures into runs that fit one material each. A picture stays whole,
+/// so what it covers is drawn before it.
+fn sheet_parts(parts: &[Placed]) -> Vec<&[Placed]> {
+    let mut sheets = Vec::new();
+    let (mut start, mut shapes, mut points) = (0, 0, 0);
+    for (index, part) in parts.iter().enumerate() {
+        let more = part
+            .picture
+            .iter()
+            .map(|shape| shape.points.len())
+            .sum::<usize>();
+        if index > start && (shapes + part.picture.len() > MAX_SHAPES || points + more > MAX_POINTS)
+        {
+            sheets.push(&parts[start..index]);
+            (start, shapes, points) = (index, 0, 0);
+        }
+        shapes += part.picture.len();
+        points += more;
+    }
+    if start < parts.len() {
+        sheets.push(&parts[start..]);
+    }
+    sheets
 }
 
 /// Whether something is on screen or close to it. What is `kept` stays longer,
@@ -524,6 +533,18 @@ fn neighbours_together<T>(things: Vec<(Vec2, T)>) -> Vec<T> {
         .collect();
     things.sort_by_key(|(key, _)| *key);
     things.into_iter().map(|(_, thing)| thing).collect()
+}
+
+/// The box that stands for a node of this size.
+pub(super) fn plain_box(size: Vec2, color: Color) -> DiagramPicture {
+    vec![DiagramShape {
+        outline: DiagramOutline::Box,
+        points: vec![size * 0.5, size * 0.5, Vec2::X, Vec2::splat(BOX_RADIUS)],
+        fill: color,
+        stroke: Color::NONE,
+        width: DiagramStroke::World(0.0),
+        dash: None,
+    }]
 }
 
 fn wire_picture(points: &[Vec2], look: WireLook) -> DiagramPicture {
@@ -628,8 +649,6 @@ pub(super) fn draw_diagrams(
         let diagram = &mut *diagram;
         diagram.drawing.size = size;
         diagram.drawing.stale = false;
-        diagram.drawing.labels_stale = true;
-        diagram.drawing.texts_due = 2;
         let screen = diagram.screen();
         if !diagram.drawing.fitted
             && let Some(bounds) = diagram.scene.bounds()
@@ -659,91 +678,59 @@ pub(super) fn draw_diagrams(
         {
             // The margins no longer fit the strokes.
             (drawing.zoom_made, drawing.pixel_ratio) = (zoom, ratio);
-            painter.clear(drawing.icons.drain().flat_map(|(_, icon)| icon.quads));
-            painter.clear(drawing.wires.drain().flat_map(|(_, wire)| wire.quads));
-            painter.clear(drawing.links.drain(..).flat_map(|wire| wire.quads));
-            painter.clear(drawing.boxes.drain(..).flat_map(|sheet| sheet.quads));
-            painter.clear(drawing.far_wires.drain(..).flat_map(|sheet| sheet.quads));
+            let sheets = std::mem::take(&mut drawing.sheets).into_values().flatten();
+            painter.clear(sheets.flat_map(|sheet| sheet.quads));
         }
         let margin = MARGIN_PX * ZOOM_DRIFT / drawing.zoom_made;
 
-        let mut shared: HashMap<*const DiagramPicture, Vec<Made>> = default();
-        let mut icons = std::mem::take(&mut drawing.icons);
-        for (id, node) in diagram.scene.nodes() {
-            let corner = vec(node.rect.min);
-            let Some(shown) = diagram.nodes.get(id).filter(|shown| shown.built) else {
+        let mut layers: BTreeMap<i32, Vec<Placed>> = default();
+        if drawing.order.is_empty() {
+            let placed = diagram.scene.nodes();
+            let placed = placed.map(|(id, node)| (vec(node.rect.center()), *id));
+            drawing.order = neighbours_together(placed.collect());
+        }
+        for id in &drawing.order {
+            let (Some(rect), Some(shown)) = (
+                diagram.scene.node(*id).map(|node| node.rect),
+                diagram.nodes.get_mut(id),
+            ) else {
                 continue;
             };
-            let kept = icons.remove(id);
-            let moved = kept.as_ref().is_none_or(|icon| icon.corner != corner);
-            if moved
-                && let Some(body) = shown.body
-                && let Ok(mut node) = nodes.get_mut(body)
-            {
-                (node.left, node.top) = (px(corner.x), px(corner.y));
+            let corner = vec(rect.min);
+            if shown.corner != corner {
+                shown.corner = corner;
+                drawing.texts.stale = true;
+                if let Some(body) = shown.html.body
+                    && let Ok(mut node) = nodes.get_mut(body)
+                {
+                    (node.left, node.top) = (px(corner.x), px(corner.y));
+                }
             }
-            let icon = match kept {
-                Some(mut icon) if Arc::ptr_eq(&icon.picture, &shown.icon) => {
-                    if moved {
-                        icon.corner = corner;
-                        for quad in &icon.quads {
-                            if let Ok(mut node) = nodes.get_mut(quad.entity) {
-                                *node = quad_node(quad, corner);
-                            }
-                        }
-                    }
-                    icon
-                }
-                replaced => {
-                    painter.clear(replaced.into_iter().flat_map(|icon| icon.quads));
-                    let made = shared
-                        .entry(Arc::as_ptr(&shown.icon))
-                        .or_insert_with(|| painter.make(&shown.icon, margin, ratio));
-                    Icon {
-                        corner,
-                        picture: shown.icon.clone(),
-                        quads: painter.spawn(
-                            made,
-                            corner,
-                            drawing.pictures,
-                            if shown.behind { 0 } else { 3 },
-                        ),
-                    }
-                }
+            shown.near = near(shown.html.around(rect), view, shown.near);
+            if !shown.near {
+                continue;
+            }
+            let mut place = |layer: i32, picture: &Arc<DiagramPicture>| {
+                let picture = picture.clone();
+                layers
+                    .entry(layer)
+                    .or_default()
+                    .push(Placed { picture, corner });
             };
-            drawing.icons.insert(*id, icon);
+            if let Some(plain) = &shown.plain {
+                place(Z_PLAIN, plain);
+            }
+            if !shown.html.ready {
+                continue;
+            }
+            let layer = match (shown.behind, shown.html.live) {
+                (true, false) => Z_BEHIND,
+                (true, true) => Z_BEHIND_ICONS,
+                (false, false) => Z_NODES,
+                (false, true) => Z_ICONS,
+            };
+            place(layer, shown.picture());
         }
-        painter.clear(icons.into_values().flat_map(|icon| icon.quads));
-
-        let plain =
-            |id: &NodeId| Some((diagram.scene.node(*id)?.rect, diagram.nodes.get(id)?.far?));
-        if drawing.box_order.is_empty() {
-            let ids = diagram.nodes.keys();
-            let placed = ids.filter_map(|id| Some((vec(plain(id)?.0.center()), *id)));
-            drawing.box_order = neighbours_together(placed.collect());
-        }
-        let boxes = drawing.box_order.iter().filter_map(plain);
-        let boxes = boxes.map(|(rect, color)| DiagramShape {
-            outline: DiagramOutline::Box,
-            points: vec![
-                vec(rect.center()),
-                vec2(rect.width(), rect.height()) * 0.5,
-                Vec2::X,
-                Vec2::splat(BOX_RADIUS),
-            ],
-            fill: color,
-            stroke: Color::NONE,
-            width: DiagramStroke::World(0.0),
-            dash: None,
-        });
-        painter.sheets(
-            &mut drawing.boxes,
-            boxes.collect(),
-            margin,
-            ratio,
-            drawing.pictures,
-            0,
-        );
 
         let tracing = diagram
             .definition
@@ -770,11 +757,10 @@ pub(super) fn draw_diagrams(
             arrow,
             dash,
         };
-        let layer = drawing.pictures;
-        let mut kept = std::mem::take(&mut drawing.wires);
-        let mut wires = HashMap::default();
+        let mut known = std::mem::take(&mut drawing.wires);
+        let mut placed = Vec::new();
+        let mut on_top = Vec::new();
         let far = zoom < DETAIL_ZOOM && diagram.scene.edge_count() > MAX_SHAPES;
-        let mut far_wires = Vec::new();
         for (id, edge) in diagram.scene.edges() {
             let (Some(shown), Some(points)) =
                 (diagram.wires.get(id), edge_points(&diagram.scene, edge))
@@ -783,45 +769,63 @@ pub(super) fn draw_diagrams(
             };
             let emphasized =
                 diagram.selection.contains(SelectItem::Edge(*id)) || (tracing && traced(edge));
-            let look = look(shown.color, emphasized, shown.arrow, None);
+            let look = look(shown.color, emphasized, shown.arrow && !far, None);
             let points: Vec<_> = points.into_iter().map(vec).collect();
-            if far && !emphasized {
-                let middle = points.iter().sum::<Vec2>() / points.len() as f32;
-                far_wires.push((middle, line(points, look.color, look.width_px).remove(0)));
-                continue;
-            }
-            let known = kept.remove(id);
-            let around = Rect::from_corners(points[0], points[0]);
-            let around = points
+            let mut wire = match known.remove(id) {
+                Some(wire) if wire.points == points && wire.look == look => wire,
+                old => {
+                    drawing.texts.wires_stale |= old.is_none_or(|old| old.points != points);
+                    Wire::new(points, look)
+                }
+            };
+            let around = Rect::from_corners(wire.points[0], wire.points[0]);
+            let around = wire
+                .points
                 .iter()
                 .fold(around, |all, point| all.union_point(*point));
             let around = WorldRect::from_min_max(
                 Pos::new(around.min.x, around.min.y),
                 Pos::new(around.max.x, around.max.y),
             );
-            if !near(around, view, known.is_some()) {
-                painter.clear(known.into_iter().flat_map(|wire| wire.quads));
-                continue;
+            wire.near = near(around, view, wire.near);
+            if wire.near && emphasized {
+                on_top.push(wire.placed());
+            } else if wire.near {
+                let middle = wire.points.iter().sum::<Vec2>() / wire.points.len() as f32;
+                placed.push((middle, wire.placed()));
             }
-            let wire = painter.wire(known, points, look, margin, ratio, layer);
-            wires.insert(*id, wire);
+            drawing.wires.insert(*id, wire);
         }
-        painter.clear(kept.into_values().flat_map(|wire| wire.quads));
-        drawing.wires = wires;
-        let far_wires = neighbours_together(far_wires);
-        painter.sheets(&mut drawing.far_wires, far_wires, margin, ratio, layer, 1);
+        drawing.texts.wires_stale |= !known.is_empty();
+        let mut wires = neighbours_together(placed);
+        wires.extend(on_top);
 
-        let mut kept = std::mem::take(&mut drawing.links).into_iter();
+        let mut known = std::mem::take(&mut drawing.links).into_iter();
         for link in &diagram.links {
             let Some(points) = link_points(&diagram.scene, link) else {
                 continue;
             };
             let look = look(link.color, false, link.arrow, Some(LINK_DASH));
             let points = points.map(vec).to_vec();
-            let wire = painter.wire(kept.next(), points, look, margin, ratio, layer);
+            let wire = match known.next() {
+                Some(wire) if wire.points == points && wire.look == look => wire,
+                _ => {
+                    drawing.texts.wires_stale = true;
+                    Wire::new(points, look)
+                }
+            };
+            wires.push(wire.placed());
             drawing.links.push(wire);
         }
-        painter.clear(kept.flat_map(|wire| wire.quads));
+        drawing.texts.wires_stale |= known.next().is_some();
+        layers.insert(Z_WIRES, wires);
+        for layer in drawing.sheets.keys() {
+            layers.entry(*layer).or_default();
+        }
+        for (layer, parts) in &layers {
+            let sheets = drawing.sheets.entry(*layer).or_default();
+            painter.sheets(sheets, parts, margin, ratio, drawing.pictures, *layer);
+        }
 
         // The wire being drawn, selection frames and the rubber band.
         painter.clear(drawing.ghost.drain(..));
@@ -839,7 +843,7 @@ pub(super) fn draw_diagrams(
                 .map(vec)
                 .collect();
             let made = painter.make(&line(points, highlight, WIRE_PX), margin, ratio);
-            drawing.ghost = painter.spawn(&made, Vec2::ZERO, drawing.pictures, 4);
+            drawing.ghost = painter.spawn(&made, drawing.pictures, Z_MARKS);
         }
         if let Some(matching) = matching {
             let rings: DiagramPicture = matching
@@ -854,7 +858,7 @@ pub(super) fn draw_diagrams(
                 })
                 .collect();
             let made = painter.make(&rings, margin, ratio);
-            let rings = painter.spawn(&made, Vec2::ZERO, drawing.pictures, 4);
+            let rings = painter.spawn(&made, drawing.pictures, Z_MARKS);
             drawing.ghost.extend(rings);
         }
         let mut marks = std::mem::take(&mut drawing.marks);
@@ -877,7 +881,7 @@ pub(super) fn draw_diagrams(
                         ..default()
                     },
                     BorderColor::all(highlight),
-                    ZIndex(4),
+                    ZIndex(Z_MARKS),
                     Pickable::IGNORE,
                     ChildOf(drawing.pictures),
                 ));
@@ -927,276 +931,8 @@ pub(super) fn draw_diagrams(
     }
 }
 
-fn snap(at: Vec2, ratio: f32) -> Vec2 {
+pub(super) fn snap(at: Vec2, ratio: f32) -> Vec2 {
     (at * ratio).round() / ratio
-}
-
-#[derive(SystemParam)]
-pub(super) struct NodeTexts<'w, 's> {
-    children: Query<'w, 's, &'static Children>,
-    boxes: Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform)>,
-    texts: Query<
-        'w,
-        's,
-        (
-            Ref<'static, Text>,
-            Ref<'static, TextFont>,
-            Ref<'static, TextColor>,
-            Ref<'static, TextLayout>,
-        ),
-    >,
-}
-
-/// What decides how a text in a node looks and where it is.
-type ChangedNodeText = Or<(
-    Changed<Text>,
-    Changed<TextFont>,
-    Changed<TextColor>,
-    Changed<TextLayout>,
-    Changed<ComputedNode>,
-)>;
-
-/// Put the texts on the wires.
-pub(super) fn draw_wire_labels(
-    mut commands: Commands,
-    mut diagrams: Query<&mut Diagram>,
-    mut transforms: Query<&mut UiTransform>,
-) {
-    for mut diagram in &mut diagrams {
-        if !diagram.drawing.labels_stale {
-            continue;
-        }
-        let diagram = diagram.bypass_change_detection();
-        diagram.drawing.labels_stale = false;
-        let zoom = diagram.viewport.zoom;
-        let wanted = if zoom >= WIRE_LABEL_ZOOM {
-            diagram.wire_labels()
-        } else {
-            Vec::new()
-        };
-        let mut known = std::mem::take(&mut diagram.drawing.wire_labels);
-        for (key, at, color, text, active) in wanted {
-            let place = UiTransform::from_translation(Val2::px(at.x * zoom, at.y * zoom));
-            let shown = (text, color, active);
-            let label = match known.remove(&key) {
-                Some(mut label) => {
-                    if let Ok(mut transform) = transforms.get_mut(label.anchor) {
-                        transform.set_if_neq(place);
-                    }
-                    let mut entity = commands.entity(label.text);
-                    if label.shown.0 != shown.0 {
-                        entity.insert(Text::new(shown.0.clone()));
-                    }
-                    if (label.shown.1, label.shown.2) != (shown.1, shown.2) {
-                        entity.insert(wire_label_look(shown.1, shown.2));
-                    }
-                    label.shown = shown;
-                    label
-                }
-                None => {
-                    let anchor = commands
-                        .spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                width: px(0.0),
-                                height: px(0.0),
-                                align_items: AlignItems::Center,
-                                justify_content: JustifyContent::Center,
-                                ..default()
-                            },
-                            place,
-                            ZIndex(1),
-                            Pickable::IGNORE,
-                            ChildOf(diagram.drawing.labels),
-                        ))
-                        .id();
-                    let text = commands
-                        .spawn((
-                            Node {
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                            Text::new(shown.0.clone()),
-                            TextLayout::no_wrap(),
-                            wire_label_look(shown.1, shown.2),
-                            Pickable::IGNORE,
-                            ChildOf(anchor),
-                        ))
-                        .id();
-                    WireLabel {
-                        anchor,
-                        text,
-                        shown,
-                    }
-                }
-            };
-            diagram.drawing.wire_labels.insert(key, label);
-        }
-        for label in known.into_values() {
-            commands.entity(label.anchor).try_despawn();
-        }
-    }
-}
-
-fn wire_label_look(color: Color, active: bool) -> impl Bundle {
-    let color = color.to_srgba().to_u8_array();
-    let mut style = InlineStyle::default();
-    let color = egui::Color32::from_rgba_unmultiplied(color[0], color[1], color[2], color[3]);
-    style.set("--ui-color".to_owned(), css_color(color));
-    let active = if active { " active" } else { "" };
-    let classes = ClassList::new(&format!("diagram-wire-label{active}"));
-    (style, classes)
-}
-
-/// Show the text of the nodes' HTML through labels.
-pub(super) fn copy_node_texts(
-    mut commands: Commands,
-    mut diagrams: Query<(&mut Diagram, &ComputedUiRenderTargetInfo)>,
-    source: NodeTexts,
-    rem: Res<RemSize>,
-    mut visibilities: Query<&mut Visibility>,
-    mut nodes: Query<&mut Node>,
-    mut transforms: Query<&mut UiTransform>,
-    changed: Query<Entity, ChangedNodeText>,
-    parents: Query<&ChildOf>,
-) {
-    let mut due = HashSet::new();
-    for entity in &changed {
-        // The layers of pictures above a node that changed.
-        due.extend(parents.iter_ancestors(entity));
-    }
-    for (mut diagram, target) in &mut diagrams {
-        // Copying does not change the diagram, so it must not wake its readers.
-        let diagram = diagram.bypass_change_detection();
-        if due.contains(&diagram.drawing.pictures) {
-            diagram.drawing.texts_due = 2;
-        }
-        if diagram.drawing.texts_due == 0 {
-            continue;
-        }
-        diagram.drawing.texts_due -= 1;
-        let screen = diagram.screen();
-        let view = WorldRect::from_min_max(
-            diagram.viewport.screen_to_world(screen.min, screen),
-            diagram.viewport.screen_to_world(screen.max, screen),
-        );
-        let (zoom, ratio) = (diagram.viewport.zoom, target.scale_factor());
-        let mut known = std::mem::take(&mut diagram.drawing.texts);
-        for (id, shown) in &diagram.nodes {
-            let (Some(body), Some(node)) = (shown.body, diagram.scene.node(*id)) else {
-                continue;
-            };
-            let Ok((_, body_at)) = source.boxes.get(body) else {
-                continue;
-            };
-            let to_body = body_at.affine().inverse();
-            let in_view = node.rect.max.x >= view.min.x
-                && node.rect.min.x <= view.max.x
-                && node.rect.max.y >= view.min.y
-                && node.rect.min.y <= view.max.y;
-            for entity in source.children.iter_descendants(body) {
-                let (Ok((text, font, color, layout)), Ok((computed, at))) =
-                    (source.texts.get(entity), source.boxes.get(entity))
-                else {
-                    continue;
-                };
-                let content = computed.content_box();
-                let source_px = font.font_size.eval(target.logical_size(), *rem);
-                if content.size().min_element() <= 0.0 || source_px <= 0.0 {
-                    continue;
-                }
-                if let Ok(mut visibility) = visibilities.get_mut(entity) {
-                    visibility.set_if_neq(Visibility::Hidden);
-                }
-                let wanted = source_px * zoom;
-                let font_px = (source_px * diagram.drawing.zoom_made * ratio)
-                    .round()
-                    .clamp(1.0, MAX_FONT_PX)
-                    / ratio;
-                // Whole physical pixels: a slightly wider box keeps the breaks.
-                let size = content.size() / ratio * font_px / source_px;
-                let width = px(((size.x * ratio).ceil() + 1.0) / ratio);
-                let label = known.remove(&entity);
-                let fresh = label.is_none();
-                let mut label = label.unwrap_or_else(|| Label {
-                    entity: commands
-                        .spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                width,
-                                ..default()
-                            },
-                            UiTransform::IDENTITY,
-                            Visibility::Hidden,
-                            Pickable::IGNORE,
-                            // Its look is a copy; the page's font must not replace it.
-                            Styled::Block,
-                            ChildOf(diagram.drawing.labels),
-                        ))
-                        .id(),
-                    node: *id,
-                    font_px,
-                    scale: 1.0,
-                });
-                let mut copy = commands.entity(label.entity);
-                if fresh || text.is_changed() {
-                    copy.insert(Text::new(text.0.clone()));
-                }
-                if fresh || color.is_changed() {
-                    copy.insert(*color);
-                }
-                if fresh || layout.is_changed() {
-                    copy.insert(*layout);
-                }
-                if fresh || font.is_changed() || label.font_px != font_px {
-                    copy.insert(TextFont {
-                        font_size: FontSize::Px(font_px),
-                        ..(*font).clone()
-                    });
-                }
-                label.font_px = font_px;
-                // At rest the text is drawn at the size it was rasterized for.
-                let resting = zoom == diagram.drawing.zoom_made && font_px * ratio < MAX_FONT_PX;
-                label.scale = if resting { 1.0 } else { wanted / font_px };
-                if fresh {
-                    diagram.drawing.texts_due = 2;
-                } else {
-                    let offset =
-                        to_body.transform_point2(at.transform_point2(content.center())) / ratio;
-                    let center = (vec(node.rect.center()) + offset) * zoom;
-                    let corner = snap(center - size * 0.5, ratio);
-                    if let Ok(mut node) = nodes.get_mut(label.entity)
-                        && node.width != width
-                    {
-                        node.width = width;
-                    }
-                    if let Ok(mut transform) = transforms.get_mut(label.entity) {
-                        transform.set_if_neq(UiTransform {
-                            translation: Val2::px(corner.x, corner.y),
-                            scale: Vec2::splat(label.scale),
-                            rotation: Rot2::IDENTITY,
-                        });
-                    }
-                    if let Ok(mut visibility) = visibilities.get_mut(label.entity) {
-                        let least = if shown.port_labels.contains(&entity) {
-                            MIN_LEGIBLE_TEXT_PX
-                        } else {
-                            HIDE_LABEL_BELOW_PX
-                        };
-                        visibility.set_if_neq(if in_view && wanted >= least {
-                            Visibility::Inherited
-                        } else {
-                            Visibility::Hidden
-                        });
-                    }
-                }
-                diagram.drawing.texts.insert(entity, label);
-            }
-        }
-        for label in known.into_values() {
-            commands.entity(label.entity).try_despawn();
-        }
-    }
 }
 
 pub(super) fn install(app: &mut App) {
@@ -1225,6 +961,24 @@ mod tests {
             "the two at one corner: {order:?}"
         );
         assert!(neighbours_together::<u8>(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn a_sheet_holds_whole_pictures() {
+        let shape = line(vec![vec2(0.0, 0.0), vec2(10.0, 0.0)], Color::WHITE, 1.0).remove(0);
+        let part = |shapes: usize| Placed {
+            picture: Arc::new(vec![shape.clone(); shapes]),
+            corner: vec2(5.0, 0.0),
+        };
+        let parts = [part(40), part(20), part(10), part(MAX_SHAPES + 1), part(1)];
+        let sheets = sheet_parts(&parts);
+        let counts: Vec<usize> = sheets.iter().map(|sheet| sheet.len()).collect();
+        assert_eq!(counts, [2, 1, 1, 1]);
+        assert!(sheet_parts(&[]).is_empty());
+        assert_eq!(
+            shape.moved(vec2(5.0, 1.0)).points,
+            [vec2(5.0, 1.0), vec2(15.0, 1.0)]
+        );
     }
 
     #[test]

@@ -25,7 +25,7 @@ struct Picture {
     // Shape count, physical pixels per logical pixel.
     header: vec4<f32>,
     area: vec4<f32>,
-    shapes: array<Shape, 32>,
+    shapes: array<Shape, 64>,
     points: array<vec4<f32>, 128>,
 };
 

@@ -34,9 +34,11 @@ use super::chart::{COLOR_NAMES, theme_color};
 use super::diagram_draw::{
     self as draw, DiagramOutline, DiagramPicture, DiagramShape, DiagramStroke, Drawing,
 };
+use super::diagram_html::{self as html, NodeHtml, body_place};
 use super::diagram_owner::{
     RuntimeUiDiagramRequest, RuntimeUiDiagramView, RuntimeUiDiagrams, RuntimeUiPictures,
 };
+use super::diagram_text::{self as writing, DrawnText};
 use super::menu::{RuntimeUiHtmlMenu, drive_menu};
 use super::*;
 use bevy::a11y::AccessibilityNode;
@@ -45,7 +47,7 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::input_focus::tab_navigation::{NavAction, TabIndex};
 use bevy::input_focus::{FocusCause, FocusedInput, InputFocus};
-use bevy::ui::{ComputedUiRenderTargetInfo, UiGlobalTransform, UiTransform, Val2};
+use bevy::ui::UiGlobalTransform;
 use bevy_ui_widgets::{MenuAction, MenuEvent};
 use lunco_canvas::{
     CanvasOps, DefaultTool, Edge, EdgeId, InputEvent, Modifiers, MouseButton, Node as CanvasNode,
@@ -61,11 +63,9 @@ const PIXELS_PER_LINE: f32 = 40.0;
 const WIRE_STUB: f32 = 18.0;
 const PORT_RADIUS: f32 = 4.0;
 /// From a port to its label, in diagram units.
-const PORT_LABEL_GAP: f32 = 9.0;
+pub(super) const PORT_LABEL_GAP: f32 = 9.0;
 /// Below this zoom nothing in a node with a plain box can be read.
 pub(super) const DETAIL_ZOOM: f32 = 0.28;
-/// Below this zoom a port's name is too small to read at any usual font size.
-const PORT_NAME_ZOOM: f32 = 0.5;
 /// Reach of a right click around a port, in diagram units, and a wire, in
 /// logical pixels.
 const PORT_REACH: f32 = 6.0;
@@ -79,9 +79,9 @@ const MENU_DELAY: u8 = 2;
 struct DiagramElement;
 
 /// A kind of node with its colours and assets resolved.
-struct Look {
+pub(super) struct Look {
     icon: Arc<DiagramPicture>,
-    template: Option<Handle<HtmlTemplate>>,
+    pub(super) template: Option<Handle<HtmlTemplate>>,
 }
 
 /// The words of a port: what it gives, and what it takes.
@@ -89,21 +89,46 @@ type PortWords = [Vec<String>; 2];
 
 pub(super) struct ShownNode {
     key: String,
-    kind: String,
-    pub(super) icon: Arc<DiagramPicture>,
-    /// The box holding the node's HTML, and the HTML itself.
-    pub(super) body: Option<Entity>,
-    content: Option<Entity>,
-    fields: Row,
-    /// The node's own port rows, and the texts naming them while these are readable.
-    ports: Vec<Row>,
-    pub(super) port_labels: Vec<Entity>,
-    names_ports: bool,
+    pub(super) kind: String,
+    icon: Arc<DiagramPicture>,
+    pub(super) html: NodeHtml,
+    /// The boxes of its HTML with the icon over them, once put together.
+    picture: Option<Arc<DiagramPicture>>,
+    /// Where it was last drawn, and whether that is on screen or close to it.
+    pub(super) corner: Vec2,
+    pub(super) near: bool,
+    pub(super) fields: Row,
+    /// The node's own port rows, and their names.
+    pub(super) ports: Vec<Row>,
+    pub(super) names: Vec<DrawnText>,
+    pub(super) names_due: bool,
     /// Whether the node has its HTML and icon, not only its plain box.
     pub(super) built: bool,
-    pub(super) far: Option<Color>,
+    /// The box that stands for the node while it cannot be read.
+    pub(super) plain: Option<Arc<DiagramPicture>>,
     words: HashMap<PortId, PortWords>,
     pub(super) behind: bool,
+}
+
+impl ShownNode {
+    /// Its HTML or icon looks different.
+    pub(super) fn redraw(&mut self) {
+        self.picture = None;
+    }
+
+    pub(super) fn picture(&mut self) -> &Arc<DiagramPicture> {
+        self.picture.get_or_insert_with(|| {
+            if self.html.boxes.is_empty() {
+                return self.icon.clone();
+            }
+            let shapes = self.html.boxes.iter().chain(self.icon.iter());
+            Arc::new(shapes.cloned().collect())
+        })
+    }
+
+    fn texts(&self) -> impl Iterator<Item = &DrawnText> {
+        self.html.texts.iter().chain(&self.names)
+    }
 }
 
 pub(super) struct ShownWire {
@@ -134,7 +159,7 @@ enum Editing {
     All,
 }
 
-type Row = BTreeMap<String, String>;
+pub(super) type Row = BTreeMap<String, String>;
 
 /// Rows of one source by key.
 type Rows = Vec<(String, Row)>;
@@ -166,7 +191,7 @@ pub(super) struct Diagram {
     /// The id of the surface it is on.
     pub(super) surface: String,
     editing: Editing,
-    looks: HashMap<String, Look>,
+    pub(super) looks: HashMap<String, Look>,
     /// Publications of the node, wire, port and label sources: newest, and shown.
     newest: [u64; 4],
     shown: Option<[u64; 4]>,
@@ -463,12 +488,12 @@ fn attach_diagrams(
     }
 }
 
-fn number(row: &Row, field: &str) -> Option<f32> {
+pub(super) fn number(row: &Row, field: &str) -> Option<f32> {
     let value: f64 = row.get(field)?.trim().parse().ok()?;
     value.is_finite().then_some(value as f32)
 }
 
-fn text<'a>(row: &'a Row, field: &str) -> &'a str {
+pub(super) fn text<'a>(row: &'a Row, field: &str) -> &'a str {
     row.get(field).map(String::as_str).unwrap_or_default()
 }
 
@@ -662,28 +687,34 @@ impl Diagram {
                 key: key.clone(),
                 kind: String::new(),
                 icon: default(),
-                body: None,
-                content: None,
+                html: default(),
+                picture: None,
+                corner: Vec2::NAN,
+                near: false,
                 fields: default(),
                 ports: default(),
-                port_labels: default(),
-                names_ports: false,
+                names: default(),
+                names_due: true,
                 built: false,
-                far: None,
+                plain: None,
                 words: default(),
                 behind: false,
             });
             // The same picture is not made again.
             if *shown.icon != *icon {
                 shown.icon = icon;
+                shown.redraw();
             }
             shown.kind = kind.to_owned();
             shown.words = words;
             shown.behind = shape.behind;
             let far = shape.far.as_ref().and_then(|field| row.get(field));
-            shown.far = far
+            let plain = far
                 .and_then(|color| Srgba::hex(color).ok())
-                .map(Color::from);
+                .map(|color| draw::plain_box(Vec2::from(size), color.into()));
+            if shown.plain.as_deref() != plain.as_ref() {
+                shown.plain = plain.map(Arc::new);
+            }
         }
         for key in graph.ports.keys().filter(|key| !ids.contains_key(*key)) {
             if !self.held.contains_key(&(Source::Nodes, key.clone())) {
@@ -1261,10 +1292,8 @@ fn sync_diagrams(
         }
         if redefined {
             diagram.definition = Some(declared.clone());
-            for (_, node) in diagram.nodes.drain() {
-                if let Some(body) = node.body {
-                    commands.entity(body).try_despawn();
-                }
+            for (_, mut node) in diagram.nodes.drain() {
+                node.html.clear(&mut commands);
             }
             diagram.tool.cancel_in_flight();
         }
@@ -1283,7 +1312,7 @@ fn sync_diagrams(
                     (key, (text(&row, "text").to_owned(), active))
                 })
                 .collect();
-            diagram.drawing.labels_stale = true;
+            diagram.drawing.texts.wires_stale = true;
         }
         if shown.is_some_and(|shown| shown[..3] == newest[..3]) {
             continue;
@@ -1300,13 +1329,16 @@ fn sync_diagrams(
             }
         }
         let problems = diagram.apply(&graph, &feeds.pictures, theme);
-        diagram.drawing.box_order.clear();
+        diagram.drawing.order.clear();
+        // The words of a wire are part of its row.
+        diagram.drawing.texts.wires_stale = true;
 
         let scene = &diagram.scene;
         diagram.nodes.retain(|id, node| {
             let stays = scene.node(*id).is_some();
-            if !stays && let Some(body) = node.body {
-                commands.entity(body).try_despawn();
+            if !stays {
+                node.html.clear(&mut commands);
+                diagram.drawing.texts.stale = true;
             }
             stays
         });
@@ -1320,36 +1352,32 @@ fn sync_diagrams(
                 continue;
             };
             let ports = graph.ports.remove(&key).unwrap_or_default();
-            let Some((corner, size)) = diagram
-                .scene
-                .node(id)
-                .map(|node| (node.rect.min, [node.rect.width(), node.rect.height()]))
-            else {
+            let (Some(rect), Some(node)) = (
+                diagram.scene.node(id).map(|node| node.rect),
+                diagram.nodes.get_mut(&id),
+            ) else {
                 continue;
             };
-            let Some(node) = diagram.nodes.get_mut(&id) else {
-                continue;
-            };
-            if node.fields == row && node.ports == ports {
+            let differs = |name: &str| node.fields.get(name) != row.get(name);
+            let resized = differs("width") || differs("height");
+            let same_kind = !differs("kind");
+            node.names_due |= node.ports != ports || resized || !same_kind;
+            diagram.drawing.texts.names_due |= node.names_due;
+            node.ports = ports;
+            if node.fields == row {
                 continue;
             }
-            let place = Node {
-                position_type: PositionType::Absolute,
-                left: px(corner.x),
-                top: px(corner.y),
-                width: px(size[0]),
-                height: px(size[1]),
-                ..default()
-            };
-            let same_kind = node.fields.get("kind") == row.get("kind");
-            let resized = ["width", "height"].map(|side| node.fields.get(side) != row.get(side));
-            if same_kind
-                && resized != [false; 2]
-                && let Some(body) = node.body
+            // Its elements follow a move themselves.
+            let moved_only = node.fields.len() == row.len()
+                && row.iter().all(|(name, value)| {
+                    matches!(name.as_str(), "x" | "y") || node.fields.get(name) == Some(value)
+                });
+            if let (true, Some(body), Some(content)) =
+                (same_kind, node.html.body, node.html.content)
             {
-                commands.entity(body).try_insert(place.clone());
-            }
-            if same_kind && let Some(content) = node.content {
+                if resized {
+                    commands.entity(body).try_insert(body_place(rect));
+                }
                 if let Ok(mut state) = properties.get_mut(content) {
                     for name in node.fields.keys().filter(|name| !row.contains_key(*name)) {
                         state.remove(name);
@@ -1361,22 +1389,6 @@ fn sync_diagrams(
                         compile_runtime_ui_context(world, content);
                     });
                 }
-            } else {
-                if let Some(body) = node.body.take() {
-                    commands.entity(body).try_despawn();
-                }
-                node.content = None;
-                node.port_labels.clear();
-                node.names_ports = false;
-                node.built = false;
-            }
-            if let Some(body) = node.body {
-                if node.ports != ports || resized[0] {
-                    for label in node.port_labels.drain(..) {
-                        commands.entity(label).try_despawn();
-                    }
-                    node.names_ports = false;
-                }
                 let css = declared.kinds.get(&node.kind).map(|kind| &kind.css);
                 let field = |name: &str| row.get(name).map(String::as_str);
                 if let Some(css) = css
@@ -1384,8 +1396,12 @@ fn sync_diagrams(
                 {
                     commands.entity(body).try_insert(style);
                 }
+            } else if node.built && !moved_only {
+                node.html.renew(&mut commands);
             }
-            node.ports = ports;
+            if !moved_only {
+                node.html.changed();
+            }
             node.fields = row;
         }
 
@@ -1406,121 +1422,6 @@ fn sync_diagrams(
             });
         }
     }
-}
-
-/// Build the HTML of the nodes, and the names of their ports. A system has
-/// hundreds of both, and an unseen text costs as much as a seen one: what a kind
-/// lets go is built only near the view and while it can be read.
-fn build_nodes(mut commands: Commands, mut diagrams: Query<&mut Diagram>) {
-    for mut diagram in &mut diagrams {
-        // Its readers see the HTML change, not the diagram.
-        let diagram = diagram.bypass_change_detection();
-        let zoom = diagram.viewport.zoom;
-        let view = diagram.view_rect();
-        let kinds = diagram.definition.as_ref().map(|shown| &shown.kinds);
-        for (id, node) in &mut diagram.nodes {
-            let Some(rect) = diagram.scene.node(*id).map(|node| node.rect) else {
-                continue;
-            };
-            let near = |kept: bool| draw::near(rect, view, kept);
-            let wanted = node.far.is_none() || (zoom >= DETAIL_ZOOM && near(node.built));
-            if wanted != node.built {
-                node.built = wanted;
-                diagram.drawing.stale = true;
-                if let Some(body) = node.body.take() {
-                    commands.entity(body).try_despawn();
-                }
-                node.content = None;
-                node.port_labels.clear();
-                node.names_ports = false;
-                let css = kinds
-                    .and_then(|kinds| kinds.get(&node.kind))
-                    .map(|kind| &kind.css);
-                let look = diagram.looks.get(&node.kind);
-                let template = look.and_then(|look| look.template.clone());
-                let named = || {
-                    node.ports
-                        .iter()
-                        .any(|port| !text(port, "label").is_empty())
-                };
-                if wanted && (template.is_some() || named()) {
-                    let mut body = commands.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: px(rect.min.x),
-                            top: px(rect.min.y),
-                            width: px(rect.width()),
-                            height: px(rect.height()),
-                            ..default()
-                        },
-                        ClassList::new(&format!("diagram-node diagram-node-{}", node.kind)),
-                        ZIndex(if node.behind { 0 } else { 2 }),
-                        Pickable::IGNORE,
-                        ChildOf(diagram.drawing.pictures),
-                    ));
-                    let field = |name: &str| node.fields.get(name).map(String::as_str);
-                    if let Some(style) = css.and_then(|css| row_style(None, css, field)) {
-                        body.insert(style);
-                    }
-                    let body = body.id();
-                    node.body = Some(body);
-                    node.content = template.map(|template| {
-                        let mut state = TemplateProperties::default();
-                        for (name, value) in &node.fields {
-                            state.set(name, value);
-                        }
-                        commands
-                            .spawn((Node::default(), HtmlNode(template), state, ChildOf(body)))
-                            .id()
-                    });
-                }
-            }
-            let Some(body) = node.body else {
-                continue;
-            };
-            let wanted = zoom >= PORT_NAME_ZOOM && near(node.names_ports);
-            if wanted == node.names_ports {
-                continue;
-            }
-            node.names_ports = wanted;
-            for label in node.port_labels.drain(..) {
-                commands.entity(label).try_despawn();
-            }
-            if wanted {
-                node.port_labels
-                    .extend(node.ports.iter().filter_map(|port| {
-                        let label = port_label(port, rect.width())?;
-                        Some(commands.spawn((label, ChildOf(body))).id())
-                    }));
-            }
-        }
-    }
-}
-
-/// The text naming a port, inside the node beside it.
-fn port_label(port: &Row, width: f32) -> Option<impl Bundle> {
-    let label = text(port, "label");
-    let (x, y) = (number(port, "x")?, number(port, "y")?);
-    let mut node = Node {
-        position_type: PositionType::Absolute,
-        top: px(y),
-        ..default()
-    };
-    if x < width * 0.5 {
-        node.left = px(x + PORT_LABEL_GAP);
-    } else {
-        node.right = px(width - x + PORT_LABEL_GAP);
-    }
-    (!label.is_empty()).then(|| {
-        (
-            node,
-            UiTransform::from_translation(Val2::percent(0.0, -50.0)),
-            Text::new(label),
-            TextLayout::no_wrap(),
-            ClassList::new("diagram-port-label"),
-            Pickable::IGNORE,
-        )
-    })
 }
 
 /// Do what the owners of application panels asked their diagrams for, once these
@@ -1924,7 +1825,6 @@ fn on_inspect_runtime_ui_diagrams(
     diagrams: Query<(Entity, &Diagram, &ComputedNode, &UiGlobalTransform)>,
     roots: Query<(Entity, &RuntimeUiSurface)>,
     parents: Query<&ChildOf>,
-    labels: Query<&Text>,
 ) -> Result<Ack, String> {
     let wanted = &trigger.event().surface;
     let mut out = Vec::new();
@@ -1976,21 +1876,17 @@ fn on_inspect_runtime_ui_diagrams(
             .map(|link| HookValue::str(link.key.clone()));
         let on_wires = diagram.wire_labels().into_iter();
         let on_wires = on_wires.map(|(key, _, _, text, _)| (key, HookValue::str(text)));
-        let texts = diagram.drawing.labels().map(|(label, id, font_px, scale)| {
+        let drawing = &diagram.drawing;
+        let drift = diagram.viewport.zoom / drawing.zoom_made();
+        let read = diagram.nodes.values().filter(|node| node.html.ready);
+        let texts = read.flat_map(|node| node.texts().map(move |text| (node, text)));
+        let texts = texts.map(|(node, text)| {
+            let (font_px, scale) = text.raster(drawing.zoom_made(), drawing.pixel_ratio());
             HookValue::map([
-                (
-                    "node",
-                    diagram
-                        .nodes
-                        .get(&id)
-                        .map_or(HookValue::Unit, |node| HookValue::str(node.key.clone())),
-                ),
-                (
-                    "text",
-                    HookValue::str(labels.get(label).map_or("", |text| text.0.as_str())),
-                ),
+                ("node", HookValue::str(node.key.clone())),
+                ("text", HookValue::str(text.text.clone())),
                 ("font_px", HookValue::Float(f64::from(font_px))),
-                ("scale", HookValue::Float(f64::from(scale))),
+                ("scale", HookValue::Float(f64::from(scale * drift))),
             ])
         });
         let selected = diagram.selected();
@@ -2041,12 +1937,13 @@ pub(super) fn install(app: &mut App) {
             attach_diagrams.after(resolve_runtime_ui_html_input_attributes),
             sync_diagrams,
             serve_diagrams,
-            build_nodes,
+            html::renew_nodes,
+            html::settle_nodes,
+            html::mount_nodes,
             report_diagrams,
             draw::draw_diagrams,
-            draw::draw_wire_labels,
             publish_views,
-            draw::copy_node_texts,
+            writing::write_texts,
         )
             .chain()
             .before(bevy_hui::HuiSystems::Style),

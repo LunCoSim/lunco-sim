@@ -420,7 +420,9 @@ Collapsed port captions resolve their original endpoints; generated group keys a
 display labels. Repeated port names retain the member label for disambiguation.
 System framing includes routed feedback wires as well as node rectangles.
 Give a node kind that can appear by the hundred the manifest field `far`: its
-HTML is then built only near the view.
+HTML is then built only near the view. Keep a node's template to boxes and texts:
+these are drawn together and cost almost nothing, while a chart, image, control,
+gradient or shadow keeps the node's elements and costs time in every frame.
 The diagram element refreshes generated bends on each changed drag position and
 when Escape restores the starting positions. Verify them while the pointer is
 held through `InspectRuntimeUiDiagrams` and a native screenshot. Moving cards is

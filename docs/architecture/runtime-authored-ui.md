@@ -1268,6 +1268,14 @@ is one logical pixel at zoom 1. A kind gives:
   while it is outside the view or too small to read. Its HTML and icon exist only
   near the view, so a diagram of thousands of nodes stays affordable.
 
+A node's HTML is mounted only to lay it out. Its boxes and texts are then drawn
+together with those of the other nodes, and its elements are removed; they are
+mounted again when the row, the template or the stylesheet changes. This needs
+nothing from the author. An element that is more than a box or a text stays
+mounted with its whole node and costs time in every frame: a `<chart>`, an
+image, a control, a gradient or shadow, corners of different radii, and any
+element with a tag besides `class`.
+
 The stylesheet sizes the element with `overflow: clip` and styles
 `diagram-node` and `diagram-node-<kind>`, the box behind a node's HTML.
 
@@ -1311,12 +1319,13 @@ drawn. Publish new nodes before their wires, and remove wires before their
 nodes. The data source limits apply, so a diagram has at most 128 nodes and 128
 wires.
 
-Icons, wires and text are drawn at their size on screen; borders and charts in a
-node are scaled and soften at a high zoom. Text is drawn above every node, so
+Boxes, icons, wires and text are drawn at their size on screen; what stays
+mounted in a node is scaled and softens at a high zoom. Text is drawn above every node, so
 overlapping nodes both show theirs. A surface with a workspace declares no
 diagrams. `InspectRuntimeUiDiagrams` reports the places of nodes, ports and
 wires in window pixels, the zoom, the selection and the text sizes. The element
-is `crates/lunco-ui/src/diagram.rs` with its drawing in `diagram_draw.rs`; it
+is `crates/lunco-ui/src/diagram.rs`, with its shapes in `diagram_draw.rs`, the
+nodes' HTML in `diagram_html.rs` and all text in `diagram_text.rs`; it
 uses the scene, viewport and tools of `lunco-canvas` and knows no document type.
 An application panel publishes its rows as facts instead. It asks its diagram
 through `RuntimeUiDiagrams` to fit, show a node, restore a view or select, reads
