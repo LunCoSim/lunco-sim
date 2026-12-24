@@ -68,6 +68,7 @@ fn make_app() -> App {
     ));
     app.init_asset::<Mesh>();
     app.insert_resource(lunco_time::MissionClock::anchored(2451545.0, 0))
+        .init_resource::<lunco_core_runtime::SimulationTimeline>()
         .init_resource::<lunco_core_runtime::SimTick>()
         .init_resource::<lunco_time::SimulationPresentationTime>()
         .init_resource::<lunco_physics::PhysicsHolds>()

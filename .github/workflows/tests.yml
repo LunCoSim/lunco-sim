@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [no_bare_spawn, disabled_reasons, ui_boundary, render_decoupling]
+        check: [no_bare_spawn, disabled_reasons, ui_boundary, render_decoupling, ui_actions]
     steps:
       - uses: actions/checkout@v4
       - name: Install the toolchain of rust-toolchain.toml

@@ -723,7 +723,9 @@ mod ground_collider_gate_tests {
             })
             .id();
 
+        // `PreUpdate` records the terrain work; the next `First` applies it to the clock.
         app.world_mut().run_schedule(PreUpdate);
+        app.world_mut().run_schedule(First);
         assert!(app.world().resource::<Time<Virtual>>().is_paused());
         app.world_mut().run_schedule(FixedUpdate);
         assert_eq!(app.world().resource::<lunco_core_runtime::SimTick>().0, 0);
@@ -732,6 +734,7 @@ mod ground_collider_gate_tests {
             .entity_mut(terrain)
             .remove::<lunco_terrain_surface::DemTerrainRequest>();
         app.world_mut().run_schedule(PreUpdate);
+        app.world_mut().run_schedule(First);
         assert!(!app.world().resource::<Time<Virtual>>().is_paused());
         app.world_mut().run_schedule(FixedUpdate);
         assert_eq!(app.world().resource::<lunco_core_runtime::SimTick>().0, 1);

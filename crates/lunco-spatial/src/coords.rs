@@ -526,7 +526,9 @@ mod active_frame_pose_tests {
             unit_direction_between_frames(direction, active, target, &parents, &grids, &spatial)
                 .expect("target is in the active BigSpace frame");
 
-        let expected = target_rotation.inverse() * direction.components();
+        // A `Transform` keeps its rotation in f32; the conversion adds no error to it.
+        let stored_rotation = target_rotation.as_quat().as_dquat().normalize();
+        let expected = stored_rotation.inverse() * direction.components();
         assert!((converted.components() - expected).length() < 1.0e-10);
         assert!((converted.components().length() - 1.0).abs() < 1.0e-10);
         assert!(UnitDirection3::from_unit(DVec3::ZERO).is_none());
