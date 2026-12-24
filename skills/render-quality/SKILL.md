@@ -360,7 +360,11 @@ finding of `RuntimeDiagnostics`. Acceptance still needs the rendered fixture.
    Physical rows report the authored lattice and readiness; they do not require
    render tiles. Compare native wheel contacts and source/visual height error at
    triangle interiors, rims and seams against the scene's declared tolerance.
-   Camera detail comes from the consumed output's pose, projection and pixels.
+   Camera detail comes from the consumed output's pose, projection and pixels,
+   and from its motion: `camera_cover[].approach_local_m` is where the camera is
+   expected to be after `TerrainSettings.visual_lead_time_s`. When detail arrives
+   late, check that value first, then `mesh_cached_bytes` against
+   `mesh_byte_limit`, then the frame time. Run `terrain_look_ahead` after a change.
    Exercise the main avatar view, selected mounted rover camera and a visible rover
    feed simultaneously. Inactive cameras must withdraw demand. A distant main view
    keeps its own cover while the feed resolves nearby crater relief.

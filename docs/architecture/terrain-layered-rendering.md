@@ -141,6 +141,18 @@ of the two tiles and a coarser neighbour requires full stitching. The terrain
 vertex stage, overlay, diagnostic shader and presented-surface query consume
 the same weight. `TerrainLodStatus` exposes it on the draw cover for each view.
 
+Because detail fades in one level at a time, the streamer prepares it before a
+camera arrives. `collect_terrain_detail_demands` averages the velocity of every
+camera that draws terrain, in each terrain's frame, and predicts its movement for
+the next `TerrainSettings.visual_lead_time_s` seconds (2.5 by default, zero turns
+it off). The cover is then judged from the eye and from points along that path.
+Near the ground the path receives the finest whole pieces that fit in half the
+tile budget, the nearest first. The tile budget and the fade do not change. A
+camera at rest, a cut to another place and an offline recording have no path.
+`TerrainLodStatus.camera_cover[].approach_local_m` reports the predicted
+displacement, or null at rest. The `terrain_look_ahead` editor gate flies a
+drone camera that is neither the viewport camera nor an avatar.
+
 The CPU tile bake evaluates morph targets on the parent's indexed triangles,
 including the diagonal shared by each pair. The same barycentric weights select
 the target height and normal. A fully morphed child therefore covers the parent

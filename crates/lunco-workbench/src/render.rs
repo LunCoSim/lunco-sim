@@ -3648,6 +3648,15 @@ pub(crate) fn register_graphics_settings_menu(world: &mut World) {
              camera moves away, preventing fine-to-coarse-to-fine flicker. \
              Persisted to the shared LunCoSim settings file.",
         );
+        ui.add(
+            egui::Slider::new(&mut settings.visual_lead_time_s, 0.0..=10.0)
+                .text("Prepare ahead of moving cameras (s)"),
+        )
+        .on_hover_text(
+            "How far ahead of a moving camera terrain detail is prepared, in \
+             seconds of its present motion. Zero prepares only around the camera. \
+             Persisted to the shared LunCoSim settings file.",
+        );
         ui.checkbox(&mut settings.show_streaming_events, "Record terrain streaming in Recent Events")
             .on_hover_text("Record completed terrain streaming updates in Recent Events. Live progress and warnings remain visible.");
         if settings != original {
