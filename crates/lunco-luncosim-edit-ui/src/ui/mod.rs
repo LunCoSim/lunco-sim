@@ -523,7 +523,6 @@ impl Plugin for SceneEditUiPlugin {
             .register_panel(ports::PortPanel::default())
             .register_panel(terrain_tools::ToolsPanel)
             .register_panel(cinematic::CinematicPanel)
-            .register_panel(connection_canvas::UsdCanvasPanel)
             .register_panel(authoring_review::AuthoringReviewPanel)
             .register_panel(ViewportPanel)
             // Task descriptions come from Rhai; domains supply control references.
@@ -797,6 +796,8 @@ impl Plugin for SceneEditUiPlugin {
             (
                 command_deck::publish_command_deck.run_if(command_deck::command_deck_visible),
                 joint_state::publish_joint_state.run_if(joint_state::joint_state_visible),
+                connection_canvas::publish_connections
+                    .run_if(connection_canvas::connections_visible),
             )
                 .in_set(ViewModelSet)
                 .after(lunco_workbench_core::WorkbenchSnapshotPublishSet)
@@ -835,6 +836,13 @@ impl Plugin for SceneEditUiPlugin {
                 scene_context_menu::draw_scene_context_menu
                     .after(lunco_theme::ThemeApplySet)
                     .before(lunco_workbench_core::WorkbenchRenderSet),
+            )
+            // The browsers still drag in egui, whose pass has the payload.
+            .add_systems(
+                bevy_egui::EguiPrimaryContextPass,
+                connection_canvas::receive_drops
+                    .run_if(connection_canvas::connections_visible)
+                    .after(lunco_workbench_core::WorkbenchRenderSet),
             )
             .init_resource::<billboard_overlay::BillboardOcclusion>()
             .add_systems(

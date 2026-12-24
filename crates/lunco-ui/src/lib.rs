@@ -36,6 +36,7 @@ mod controls;
 mod diagnostics;
 mod diagram;
 mod diagram_draw;
+mod diagram_owner;
 mod dock_panels;
 pub mod egui_images;
 mod forms;
@@ -78,6 +79,11 @@ pub use actions::*;
 pub use capture::*;
 pub use collections::*;
 pub use diagnostics::{RuntimeUiDiagnostic, RuntimeUiDiagnosticKind, RuntimeUiDiagnostics};
+pub use diagram_draw::{DiagramOutline, DiagramShape, DiagramStroke};
+pub use diagram_owner::{
+    RuntimeUiDiagramRequest, RuntimeUiDiagramView, RuntimeUiDiagrams, RuntimeUiPicture,
+    RuntimeUiPictures,
+};
 pub use forms::*;
 pub use huds::*;
 pub use images::{RuntimeUiImageState, RuntimeUiImages};
@@ -116,7 +122,7 @@ use bevy_egui::{PrimaryEguiContext, egui};
 use bevy_flair::prelude::{ClassList, InlineStyle, StyleSheet, Styled};
 use bevy_hui::prelude::{
     CompileContextEvent, CompileNodeEvent, FunctionBindings, HtmlFunctions, HtmlNode, HtmlStyle,
-    HtmlTemplate, OnUiPress, Tags, TemplateProperties, UiId,
+    HtmlTemplate, OnUiPress, Tags, TemplateProperties, TemplateScope, UiId,
 };
 use lunco_assets_runtime::JsonAssetScopeChanged;
 use lunco_command_contracts::{Ack, OpId};

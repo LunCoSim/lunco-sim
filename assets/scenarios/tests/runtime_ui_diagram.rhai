@@ -30,7 +30,7 @@ fn check(passed, text) { this.checks.push(t_true(passed, text)); }
 fn next(stage) { this.stage = stage; this.since = this.waited; this.sent = 0; }
 
 fn part(key, kind, name, value, x, y) {
-    #{ key: key, kind: kind, name: name, value: value, x: x.to_string(), y: y.to_string() }
+    #{ far_color: "#445566", key: key, kind: kind, name: name, value: value, x: x.to_string(), y: y.to_string() }
 }
 
 fn pointer(at) { cmd("InjectWindowInput", #{ event: #{ PointerMove: #{ x: at[0], y: at[1] } } }); }
@@ -86,6 +86,7 @@ fn on_start(me, ctx) {
     this.edits = [];
     this.selections = [];
     this.chosen = [];
+    this.opened = [];
     this.done = false;
     this.view = ();
     this.kept = ();
@@ -107,6 +108,7 @@ fn on_event(me, evt, ctx) {
     if evt.value.action == "cooling.edit" { this.edits.push(parameters); }
     if evt.value.action == "cooling.select" { this.selections.push(parameters); }
     if evt.value.action == "cooling.menu" { this.chosen.push(parameters); }
+    if evt.value.action == "cooling.open" { this.opened.push(parameters); }
 }
 
 fn finish(failure) {
@@ -198,6 +200,32 @@ fn on_tick(me, ctx) {
     }
     if this.stage == "good kinds" {
         if this.publish("parts", this.parts) { this.next("withdrawn"); }
+        return;
+    }
+    // Ports of one node, a wire at one of them, a link between two nodes and
+    // the texts on both.
+    if this.stage == "own ports" {
+        let rows = [
+            #{ key: "tank drain", node: "tank", port: "drain.valve", x: "150", y: "75", label: "drain", color: "output", shape: "diamond" },
+            #{ key: "nobody", node: "absent", port: "in", x: "0", y: "0" }
+        ];
+        if this.publish("part_ports", rows) { this.next("own wires"); }
+        return;
+    }
+    if this.stage == "own wires" {
+        let rows = this.pipes + [
+            #{ key: "drain", from: "tank.drain.valve", to: "spare.in", color: "signal", arrow: "true" },
+            #{ key: "watches", from: "pump", to: "tank", label: "2 reads" }
+        ];
+        if this.publish("pipes", rows) { this.next("texts"); }
+        return;
+    }
+    if this.stage == "texts" {
+        if this.publish("pipe_values", [#{ key: "drain", text: "3 l/min", active: "true" }]) { this.next("shown"); }
+        return;
+    }
+    if this.stage == "shot ports" {
+        if this.shoot("ports") { this.next("open"); }
         return;
     }
 
@@ -376,6 +404,51 @@ fn on_tick(me, ctx) {
     if this.stage == "withdrawn" {
         if this.waited < this.since + 30 { return; }
         this.check(dropped() == (), "a good publication withdraws the finding: " + dropped());
+        this.next("own ports");
+        return;
+    }
+    if this.stage == "shown" {
+        if view.labels.len() < 2 || view.wires.len() != 3 || this.waited < this.since + 20 { return; }
+        this.check("drain.valve" in nodes.tank.ports, "a node has a port of its own: " + nodes.tank.ports);
+        this.check(view.links == ["watches"], "a wire between two nodes is a link: " + view.links);
+        this.check(view.labels.drain == "3 l/min" && view.labels.watches == "2 reads", "wires show their texts: " + view.labels);
+        let finding = dropped();
+        this.check(finding != () && finding.message.contains("`absent`"), "ports of an unknown node are named: " + finding);
+        this.next("shot ports");
+        return;
+    }
+    if this.stage == "open" {
+        // The view is still zoomed in on the pump.
+        let at = nodes.pump.center;
+        if this.waited < this.since + 20 { return; }
+        if this.sent == 0 {
+            pointer(at);
+            for click in 0..2 { button("Primary", "Pressed", at); button("Primary", "Released", at); }
+            this.sent = 1;
+        }
+        if this.opened.is_empty() { return; }
+        this.check(this.opened.len() == 1 && this.opened[0].node == "pump", "a double click opens the node: " + this.opened);
+        this.next("far");
+        return;
+    }
+    if this.stage == "far" || this.stage == "back" {
+        // Only the pump's kind names a plain colour for when it is unreadable.
+        let far = this.stage == "far";
+        if this.sent < 40 {
+            cmd("InjectWindowInput", #{ event: #{ Scroll: #{ x: 0.0, y: if far { -1.0 } else { 1.0 } } } });
+            this.sent += 1;
+            this.since = this.waited;
+            return;
+        }
+        if this.waited < this.since + 60 { return; }
+        let pump = text_of(view, "pump", "55 %") != ();
+        if far {
+            this.check(view.zoom < 0.2 && !pump && "pump" in nodes, "zoomed out far, the pump is a plain box: " + view.zoom);
+            this.check(view.texts.some(|shown| shown.node == "tank"), "and the tank keeps its HTML: " + view.texts);
+            this.next("back");
+            return;
+        }
+        this.check(view.zoom > 1.0 && pump, "zoomed in again, the pump has its HTML: " + view.zoom);
         this.finish("");
     }
 }

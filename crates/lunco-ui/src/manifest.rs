@@ -504,11 +504,28 @@ pub struct RuntimeUiTableColumn {
 pub struct RuntimeUiDiagramDefinition {
     pub id: String,
     /// The data source of the nodes. A row has `kind`, `x` and `y` (the
-    /// node's top left corner) and the fields its kind's template shows.
+    /// node's top left corner) and the fields its kind's template shows. It may
+    /// have its own `width` and `height`, the name of a `picture`, and the key
+    /// of another node that moves it along as `carried_by`.
     pub nodes: String,
     /// The data source of the wires. A row has `from` and `to`, each
-    /// `<node key>.<port id>`, and may have a `color`.
+    /// `<node key>.<port id>`, and may have a `color`, `arrow` = `true`,
+    /// `route` = `direct` and a `label`. Between two node keys it is a dashed
+    /// link that cannot be selected.
     pub wires: String,
+    /// The data source of ports that belong to one node, in addition to its
+    /// kind's. A row has `node`, `port` (unique in the node), `x` and `y` from
+    /// the node's corner, and may have a `label`, a `color` and a `shape`:
+    /// `dot`, `diamond` or `none`. While a wire is drawn, the ports marked are
+    /// those that share a word between `gives` of one end and `takes` of the
+    /// other.
+    #[serde(default)]
+    pub ports: Option<String>,
+    /// The data source of texts on wires, by the wire's key: `text`, and
+    /// `active` = `true` for the class `active`. It replaces the wire's
+    /// `label` and may change often without the diagram being laid out again.
+    #[serde(default)]
+    pub labels: Option<String>,
     /// The kinds of node, by the name a node row's `kind` gives.
     pub kinds: BTreeMap<String, RuntimeUiDiagramKind>,
     /// Action emitted when the user moves nodes, connects ports or deletes the
@@ -518,8 +535,18 @@ pub struct RuntimeUiDiagramDefinition {
     /// Action emitted when the selection changes.
     #[serde(default)]
     pub select_action: Option<String>,
+    /// Action emitted for a double click on a node.
+    #[serde(default)]
+    pub open_action: Option<String>,
     #[serde(default)]
     pub menu: Option<RuntimeUiDiagramMenu>,
+    /// Emphasize the wires at the selected node or port.
+    #[serde(default)]
+    pub trace: bool,
+    /// The wires run left to right, and those that run back pass above the
+    /// nodes.
+    #[serde(default)]
+    pub feedback_over_nodes: bool,
 }
 
 /// How the nodes of one kind look, in diagram units: logical pixels at zoom 1,
@@ -537,6 +564,21 @@ pub struct RuntimeUiDiagramKind {
     pub icon: Vec<RuntimeUiDiagramShape>,
     #[serde(default)]
     pub ports: Vec<RuntimeUiDiagramPort>,
+    /// Where the picture a row names is drawn: `[x, y, width, height]`. The
+    /// application's owners provide the pictures.
+    #[serde(default)]
+    pub picture: Option<[f64; 4]>,
+    /// Row fields the stylesheet reads as `var(--ui-<field>)`.
+    #[serde(default)]
+    pub css: Vec<String>,
+    /// Row field with the colour, as `#rrggbb`, of the plain box that stands for
+    /// the node where its HTML and icon could not be read. These are then built
+    /// only near the view, which a kind with hundreds of nodes needs.
+    #[serde(default)]
+    pub far: Option<String>,
+    /// Draw the node under the wires, as a frame around others.
+    #[serde(default)]
+    pub behind: bool,
 }
 
 /// A point of a node where wires connect.
@@ -549,7 +591,8 @@ pub struct RuntimeUiDiagramPort {
 }
 
 /// One vector shape of an icon. Colours are theme colours: `accent`, `ok`,
-/// `caution`, `danger`, `text` or `muted`; an omitted colour is not drawn.
+/// `caution`, `danger`, `text`, `muted`, `input`, `output`, `signal`, `physical`
+/// or `mechanical`; an omitted colour is not drawn.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeUiDiagramShape {

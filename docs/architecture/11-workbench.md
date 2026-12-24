@@ -321,7 +321,7 @@ the workbench's menu, status, inspector, and window-control boundaries without
 inventing per-window screen offsets. Non-interactive overlays do not become
 input owners; modal behavior belongs to the shared modal host.
 
-Connections' scene browser has a **Scenario access** overlay. It draws dashed,
+Connections shows **Scenario access** of the active scene as dashed links:
 color-distinguished declared reads toward each controller and writes toward its
 targets, with separate directional lanes. The snapshot borrows committed plans
 from `SimulationBarrierParticipants`; it rebuilds on plan revision, structural

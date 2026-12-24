@@ -18,6 +18,7 @@ fn on_action(ctx) {
         if result.ok == false { throw result.error; }
         return result;
     }
+    if action.starts_with("connections.") { return connections_action(action.sub_string(12), parameters); }
     if action == "request" {
         return assets::request(parameters.id);
     }
@@ -128,4 +129,41 @@ fn environment_action(action, parameters) {
         return cmd("EditObstacleField", #{ field: parameters.setting, value: parameters.fields[parameters.setting] });
     }
     throw "Unknown Environment panel action: " + action;
+}
+
+// The Connections panel. Its diagram and buttons carry the id of the view they
+// belong to, so an action of a view that is gone is refused by its command.
+fn connections_action(action, parameters) {
+    if action == "source" { return cmd("SetConnectionSource", #{ active_scene: parameters.source == "scene" }); }
+    if action == "properties" { return cmd("FocusPanel", #{ id: "sandbox_inspector" }); }
+    if action == "save" { return cmd("SaveDocument", #{ doc_id: parse_int(parameters.document) }); }
+    if action == "undo" { return cmd("UndoDocument", #{ doc_id: parse_int(parameters.document) }); }
+    if action == "redo" { return cmd("RedoDocument", #{ doc_id: parse_int(parameters.document) }); }
+    if action == "edit_source" {
+        cmd("OpenUsdSourceDocument", #{ source: parameters.uri });
+        return cmd("SetConnectionSource", #{ active_scene: false });
+    }
+    let view_id = parse_int(parameters.view_id);
+    if action == "mode" { return cmd("SetConnectionWorkspace", #{ view_id: view_id, presentation: parameters.mode }); }
+    if action == "inspector" { return cmd("SetConnectionWorkspace", #{ view_id: view_id, inspector: parameters.open == "true" }); }
+    if action == "arrange" { return cmd("ArrangeConnectionDiagram", #{ view_id: view_id }); }
+    if action == "enter" { return cmd("NavigateConnectionDiagram", #{ view_id: view_id, scope: parameters.scope, back: false }); }
+    if action == "open" { return cmd("OpenConnectionNode", #{ view_id: view_id, key: parameters.node }); }
+    if action == "select" {
+        let request = #{ view_id: view_id, nodes: parameters.nodes, wires: parameters.wires };
+        if parameters.port != () { request.port = parameters.port; }
+        return cmd("SelectConnectionElements", request);
+    }
+    if action == "change" {
+        if parameters.edit == "move" { return cmd("MoveConnectionNodes", #{ view_id: view_id, nodes: parameters.nodes }); }
+        if parameters.edit == "connect" { return cmd("ConnectConnectionPorts", #{ view_id: view_id, from: parameters.from, to: parameters.to }); }
+        return cmd("DeleteConnectionElements", #{ view_id: view_id, nodes: parameters.nodes, wires: parameters.wires });
+    }
+    // The buttons and the context menus share these.
+    let chosen = if action == "menu" { parameters.key } else { action };
+    if chosen == "fit" { return cmd("FrameConnectionDiagram", #{ view_id: view_id }); }
+    if chosen == "back" { return cmd("NavigateConnectionDiagram", #{ view_id: view_id, back: true }); }
+    if chosen == "focus" { return cmd("FrameConnectionDiagram", #{ view_id: view_id, key: parameters.node }); }
+    if chosen == "open" { return cmd("OpenConnectionNode", #{ view_id: view_id, key: parameters.node }); }
+    throw "unknown Connections action `" + action + "`";
 }

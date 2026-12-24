@@ -1174,6 +1174,18 @@ fn collection_template_inputs_resolve_dynamic_tags_and_form_values() {
             .get::<bevy_ui_widgets::TextInput>(input)
             .is_some()
     );
+
+    // A later value of the row reaches the mounted input too.
+    let row = **app.world().get::<TemplateScope>(input).unwrap();
+    let mut properties = app.world_mut().get_mut::<TemplateProperties>(row).unwrap();
+    properties.set("field", "ingredient_2");
+    compile_runtime_ui_context(app.world_mut(), row);
+    app.update();
+    let tags = app.world().get::<Tags>(input).unwrap();
+    assert_eq!(
+        tags.tags().get("ui_field").map(String::as_str),
+        Some("ingredient_2")
+    );
 }
 
 #[test]

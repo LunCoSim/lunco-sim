@@ -298,8 +298,11 @@ The bundled-library browser consumes the asset manifest's revision, not a
 per-frame hash of all paths. The normal sample path reads live values
 through the registry rather than rerunning backend list/metadata callbacks.
 
-Connections offers **Topology**, **Interface** and **Bindings** over the same
-source graph. Select the scene/document with `SetConnectionSource`.
+Connections is the HTML surface `assets/ui/connections.html`; its adapter
+`crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/` publishes rows and
+handles commands, and `connections_action` in
+`assets/scripting/tools/runtime_ui.rhai` maps gestures and buttons to them. It
+offers **Topology**, **Interface** and **Bindings** over the same source graph. Select the scene/document with `SetConnectionSource`.
 Use `SetConnectionWorkspace` for mode, local-wire disclosure and
 live-value/highlight controls. Prefer the independent input/output lists and
 the local-binding table when examining one model; their rows do not imply
@@ -328,7 +331,7 @@ wiring, preview isolation, icon, view, journal and runtime evidence; its verdict
 are in `assets/scripting/tests/test_connection_workspace.rhai`.
 
 For USD topology, extend the existing Connections projector in
-`crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/`. Default to the active
+`connection_canvas`. Default to the active
 `SceneMountState` mount; Editor document focus is an explicit alternate source.
 Read composed USD, including prims without ECS projections, independently of
 Modelica compilation. Cache facts and consume stage deltas, never traverse in
@@ -416,10 +419,12 @@ for a full workspace Connections canvas; the Editor also exposes the same panel.
 Collapsed port captions resolve their original endpoints; generated group keys are never
 display labels. Repeated port names retain the member label for disambiguation.
 System framing includes routed feedback wires as well as node rectangles.
-Connections refreshes generated bends before drawing each changed drag
-position and when Escape restores the starting positions. Verify the route
-while the pointer is held through `InspectConnectionDiagram.connections[].route`
-and a native screenshot. A position commit remains a view-document edit.
+Give a node kind that can appear by the hundred the manifest field `far`: its
+HTML is then built only near the view.
+The diagram element refreshes generated bends on each changed drag position and
+when Escape restores the starting positions. Verify them while the pointer is
+held through `InspectRuntimeUiDiagrams` and a native screenshot. Moving cards is
+the view-document edit `MoveConnectionNodes`.
 Ordinary and summary card widths are computed from endpoint captions at the
 renderer owner; right-side port anchors use the resulting card width. Summary
 geometry is passed as `summary_width` / `summary_height` in each layout group fact. The policy
@@ -435,7 +440,7 @@ and automatic layout. Different sources or unsupported versions use the loaded
 USD automatic view; duplicate file owners and stale loads reject.
 Mouse port connections use journaled `ApplyUsdOps`, retain declared types and
 unrelated links, and Save/Undo stay source-document-owned. Layout Undo/Redo
-belongs to the view document. `Canvas.movable_layout` permits node arrangement
+belongs to the view document. `tag:ui_editing="layout"` permits node arrangement
 in read-only scene views. Consume `InspectConnectionDiagram` for exact source,
 view IDs, layouts, rendered ports, and logical screen coordinates. Card
 positions and screen coordinates are provisional while `layout_pending` is
@@ -467,8 +472,7 @@ missing-target rejection in an owned document preview.
 The contextual Connections inspector opens exact program facets with
 `OpenConnectionNode.program_path`; an omitted program path retains normal
 policy-driven double-click navigation. Show USD path/type, ports, peers and
-Modelica/Rhai sources together beside the graph, using a floating panel on
-compact widths. `SelectConnectionElement` validates exact cards/ports and
+Modelica/Rhai sources together beside the graph. `SelectConnectionElement` validates exact cards/ports and
 shares source-scoped scene/document selection. Selected nodes emphasize
 incident links; selected ports emphasize exact endpoint matches, and unrelated
 wires use shared disabled opacity. Use cached graph adjacency for peer rows.
@@ -482,8 +486,8 @@ under View, variants under Details, and gestures under Help. Show USD dirty
 state independently from view dirty state. Port dragging, click-to-connect
 and the inspector Connect to picker must share endpoint/type validation; valid
 targets show rings and invalid targets explain rejection before release. The
-shared canvas validator rejects before EdgeCreated; ApplyUsdOps owns admission
-and journaling. Distinct same-prim ports may author valid feedback.
+diagram checks a port's `gives` and `takes`, `ConnectConnectionPorts` the exact
+endpoints; ApplyUsdOps owns admission and journaling. Distinct same-prim ports may author valid feedback.
 Composed edits preserve the viewport through asynchronous layout. Verify native
 dragging, undo and rejected directions with `connection_diagram_gestures.rhai`
 in a visible Connections document. Supply `doc_id`, exact `source`/`sink` view

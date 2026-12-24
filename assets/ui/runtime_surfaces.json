@@ -1019,6 +1019,271 @@
       "placement": { "mode": "dock_panel", "panel": "modelica_documentation" }
     },
     {
+      "id": "usd_connection_canvas",
+      "requires": "scene-editor",
+      "title": "Connections",
+      "owner": "application",
+      "namespace": "usd_connection_canvas",
+      "template": "ui/connections.html",
+      "stylesheet": "ui/connections.css",
+      "interactive": true,
+      "bindings": {
+        "view_id": {
+          "source": "view_id"
+        },
+        "document": {
+          "source": "document"
+        },
+        "document_state": {
+          "source": "document_state"
+        },
+        "message": {
+          "source": "message"
+        },
+        "editing": {
+          "source": "editing"
+        }, "source_uri": { "source": "source_uri" }, "open_inspector": { "source": "open_inspector" },
+        "scene_fill": {
+          "source": "source",
+          "css": true,
+          "map": {
+            "scene": "var(--highlight-color)",
+            "document": "var(--button-background)"
+          }
+        },
+        "document_fill": {
+          "source": "source",
+          "css": true,
+          "map": {
+            "scene": "var(--button-background)",
+            "document": "var(--highlight-color)"
+          }
+        },
+        "topology_fill": {
+          "source": "mode",
+          "css": true,
+          "map": {
+            "topology": "var(--highlight-color)",
+            "interface": "var(--button-background)",
+            "bindings": "var(--button-background)"
+          }
+        },
+        "interface_fill": {
+          "source": "mode",
+          "css": true,
+          "map": {
+            "topology": "var(--button-background)",
+            "interface": "var(--highlight-color)",
+            "bindings": "var(--button-background)"
+          }
+        },
+        "bindings_fill": {
+          "source": "mode",
+          "css": true,
+          "map": {
+            "topology": "var(--button-background)",
+            "interface": "var(--button-background)",
+            "bindings": "var(--highlight-color)"
+          }
+        },
+        "inspector_fill": {
+          "source": "side",
+          "css": true,
+          "map": {
+            "none": "var(--button-background)",
+            "beside": "var(--highlight-color)",
+            "wide": "var(--button-background)"
+          }
+        },
+        "view_display": {
+          "source": "has_view",
+          "css": true,
+          "map": {
+            "true": "flex",
+            "false": "none"
+          }
+        },
+        "scene_display": {
+          "source": "is_scene",
+          "css": true,
+          "map": {
+            "true": "flex",
+            "false": "none"
+          }
+        },
+        "document_display": {
+          "source": "is_document",
+          "css": true,
+          "map": {
+            "true": "flex",
+            "false": "none"
+          }
+        },
+        "back_display": {
+          "source": "has_history",
+          "css": true,
+          "map": {
+            "true": "flex",
+            "false": "none"
+          }
+        },
+        "message_display": {
+          "source": "has_message",
+          "css": true,
+          "map": {
+            "true": "flex",
+            "false": "none"
+          }
+        },
+        "diagram_display": {
+          "source": "shows_diagram",
+          "css": true,
+          "map": {
+            "true": "flex",
+            "false": "none"
+          }
+        },
+        "side_display": {
+          "source": "side",
+          "css": true,
+          "map": {
+            "none": "none",
+            "beside": "flex",
+            "wide": "flex"
+          }
+        },
+        "side_width": {
+          "source": "side",
+          "css": true,
+          "map": {
+            "none": "0px",
+            "beside": "24rem",
+            "wide": "100%"
+          }
+        }
+      },
+      "data_sources": [
+        {
+          "source": "choices",
+          "key": "key"
+        },
+        {
+          "source": "nodes",
+          "key": "key"
+        },
+        {
+          "source": "ports",
+          "key": "key"
+        },
+        {
+          "source": "wires",
+          "key": "key"
+        },
+        {
+          "source": "wire_values",
+          "key": "key"
+        },
+        {
+          "source": "node_menu",
+          "key": "key"
+        },
+        {
+          "source": "canvas_menu",
+          "key": "key"
+        }
+      ],
+      "collections": [
+        {
+          "source": "path",
+          "container": "connections-path",
+          "key": "key",
+          "template": "ui/connections_path.html"
+        },
+        {
+          "source": "rows",
+          "container": "property-rows",
+          "key": "key",
+          "row_height": 26,
+          "template": "ui/property_value.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
+            "heading": "ui/property_heading.html",
+            "note": "ui/property_note.html",
+            "problem": "ui/property_problem.html",
+            "number": "ui/property_number.html",
+            "slider": "ui/property_slider.html",
+            "vector": "ui/property_vector.html",
+            "color": "ui/property_color.html",
+            "flag": "ui/property_flag.html",
+            "choice": "ui/property_choice.html",
+            "text": "ui/property_text.html",
+            "search": "ui/property_search.html",
+            "action": "ui/property_action.html"
+          },
+          "css": [
+            "mark"
+          ]
+        }
+      ],
+      "diagrams": [
+        {
+          "id": "connections",
+          "nodes": "nodes",
+          "wires": "wires",
+          "ports": "ports",
+          "labels": "wire_values",
+          "trace": true,
+          "feedback_over_nodes": true,
+          "edit_action": "connections.change",
+          "select_action": "connections.select",
+          "open_action": "connections.open",
+          "menu": {
+            "action": "connections.menu",
+            "node": "node_menu",
+            "canvas": "canvas_menu"
+          },
+          "kinds": {
+            "card": {
+              "template": "ui/connections_card.html", "far": "fill",
+              "width": 250,
+              "height": 96,
+              "picture": [
+                6,
+                6,
+                36,
+                36
+              ],
+              "css": [
+                "fill",
+                "accent",
+                "tint",
+                "inset",
+                "badge_color",
+                "left_color",
+                "right_color"
+              ]
+            },
+            "frame": {
+              "template": "ui/connections_frame.html",
+              "width": 250,
+              "height": 48,
+              "behind": true,
+              "css": [
+                "frame_height", "tint"
+              ]
+            }
+          }
+        }
+      ],
+      "placement": {
+        "mode": "panel",
+        "slot": "center",
+        "group": "editor"
+      }
+    },
+    {
       "id": "sandbox_environment",
       "requires": "scene-editor",
       "title": "Environment",

@@ -9,7 +9,7 @@ use lunco_hooks::{
 use lunco_usd_bevy_stage::{UsdStageAsset, canonical::CanonicalStages};
 
 const OPEN_HOOK: &str = "diagram.open.plan";
-/// Pending framing resolves against the current graph at the rendering boundary.
+/// Pending framing resolves against the current graph once the diagram's size is known.
 pub(super) enum FrameTarget {
     System,
     Node(String),
@@ -26,6 +26,20 @@ pub(super) struct NavigationEntry {
 }
 
 impl super::UsdCanvasSessionState {
+    /// The area of a card, or of the members of an expanded group.
+    pub(super) fn bounds_of(&self, key: &str) -> Option<lunco_canvas::Rect> {
+        let mut nodes = self.canvas.scene.nodes();
+        nodes
+            .find(|(_, node)| super::projection::diagram_key(node) == Some(key))
+            .map(|(_, node)| node.rect)
+            .or_else(|| {
+                self.group_plan
+                    .iter()
+                    .find(|group| group.key() == key)?
+                    .rect
+            })
+    }
+
     pub(super) fn navigate(&mut self, scope: String) {
         if self.diagram_root == scope {
             return;
@@ -96,16 +110,7 @@ fn select_element(
     mut commands: Commands,
 ) -> Result<Ack, String> {
     let cmd = trigger.event();
-    let preview = views
-        .sessions
-        .iter()
-        .find(|(_, state)| {
-            state.view_document.as_ref().is_some_and(|host| {
-                use lunco_doc::Document;
-                host.document().id().raw() == cmd.view_id
-            })
-        })
-        .map(|(preview, _)| *preview);
+    let preview = views.preview_of(cmd.view_id);
     let state = state_for(&mut views, cmd.view_id)?;
     if cmd.reveal {
         if let Some(id) = state
@@ -171,24 +176,27 @@ fn select_element(
             .set(lunco_canvas::SelectItem::Node(id));
     }
     if let Some(path) = origin {
-        if let Some(preview) = preview {
-            commands.trigger(crate::selection::SelectUsdPrim {
-                preview,
-                path,
-                extend: false,
-                toggle: false,
-            });
-        } else if let Some(target) = state.entities.get(&path) {
-            commands.trigger(lunco_scene_selection::SelectEntityTarget {
-                target: *target,
-                intent: lunco_scene_selection::SelectionIntent::Replace,
-            });
-        }
+        state.select_prim(preview, path, &mut commands);
     }
     if cmd.reveal {
         state.frame_request = Some(FrameTarget::Node(cmd.key.clone()));
     }
     state.last_error = None;
+    Ok(Ack::new(OpId::new()))
+}
+
+/// Lay the current system out again by policy; saved positions stay.
+#[Command(default, window)]
+pub struct ArrangeConnectionDiagram {
+    pub view_id: u64,
+}
+
+#[on_command(ArrangeConnectionDiagram)]
+fn arrange_diagram(
+    trigger: On<ArrangeConnectionDiagram>,
+    mut views: ResMut<UsdCanvasState>,
+) -> Result<Ack, String> {
+    state_for(&mut views, trigger.view_id)?.rebuild_view();
     Ok(Ack::new(OpId::new()))
 }
 
@@ -208,12 +216,7 @@ fn frame_diagram(
     let cmd = trigger.event();
     let state = state_for(&mut views, cmd.view_id)?;
     if let Some(key) = &cmd.key {
-        if !state
-            .canvas
-            .scene
-            .nodes()
-            .any(|(_, node)| super::projection::diagram_key(node) == Some(key.as_str()))
-        {
+        if state.bounds_of(key).is_none() {
             let error = "Diagram card is absent from the current view";
             state.last_error = Some(error.into());
             return Err(error.into());
@@ -232,7 +235,8 @@ lunco_hooks::declare_hook! {
     signature: [facts: Map], output: Map, deterministic: true, required: false, installable: true,
 }
 
-/// Open a diagram card's USD internals or attached source according to authored policy.
+/// Open a diagram card's USD internals or attached source according to authored policy;
+/// a group's key expands the group, or folds it when it is expanded.
 #[Command(default, window)]
 pub struct OpenConnectionNode {
     pub view_id: u64,
@@ -255,14 +259,14 @@ fn open_node(
 ) -> Result<Ack, String> {
     let cmd = trigger.event();
     let state = state_for(&mut views, cmd.view_id)?;
-    if let Some(id) = state
-        .group_plan
-        .iter()
-        .find(|g| g.key() == cmd.key)
-        .map(|g| g.id.clone())
-    {
+    let group = state.group_plan.iter().find(|group| group.key() == cmd.key);
+    if let Some((id, collapsed)) = group.map(|group| (group.id.clone(), group.collapsed)) {
         return super::groups::edit(state, |view| {
-            view.collapsed_groups.remove(&id);
+            if collapsed {
+                view.collapsed_groups.remove(&id);
+            } else {
+                view.collapsed_groups.insert(id);
+            }
             Ok(())
         });
     }
@@ -297,11 +301,7 @@ fn open_node(
             .filter(|program| program.path == selected_path)
             .cloned()
             .collect();
-        let has_children = state.source_nodes.iter().any(|node| {
-            node.path
-                .strip_prefix(&path)
-                .is_some_and(|tail| tail.starts_with('/'))
-        });
+        let has_children = state.has_children(&path);
         let facts = HookValue::map([
             (
                 "intent",
@@ -412,7 +412,13 @@ fn open_node(
     }
     result
 }
-register_commands!(open_node, frame_diagram, navigate_diagram, select_element);
+register_commands!(
+    open_node,
+    frame_diagram,
+    arrange_diagram,
+    navigate_diagram,
+    select_element
+);
 pub(super) fn init(app: &mut App) {
     register_all_commands(app);
 }

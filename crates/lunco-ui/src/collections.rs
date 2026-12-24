@@ -139,7 +139,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
             let revision = if cached_values.is_some() {
                 2 * forms.data_source_revision(&surface.namespace, &collection.source) + 1
             } else {
-                2 * exposures.namespace_revision(&surface.namespace)
+                2 * exposures.property_revision(&surface.namespace, &collection.source)
             };
             let known = hosts
                 .iter()
@@ -370,26 +370,11 @@ pub(crate) fn reconcile_runtime_ui_collections(
                     };
                     row.id()
                 };
-                let mut style = styles.get(entity).cloned().unwrap_or_default();
-                let mut style_changed = false;
-                for name in &collection.css {
-                    let css_name = format!("--ui-{}", name.replace('_', "-"));
-                    match fields.iter().find(|(field, _)| field == name) {
-                        Some((_, value)) if !value.trim().is_empty() => {
-                            if style.get(&css_name) != Some(value.as_str()) {
-                                style.set(css_name, value.clone());
-                                style_changed = true;
-                            }
-                        }
-                        _ => {
-                            if style.get(&css_name).is_some() {
-                                style.remove(&css_name);
-                                style_changed = true;
-                            }
-                        }
-                    }
-                }
-                if style_changed {
+                let field = |name: &str| {
+                    let (_, value) = fields.iter().find(|(field, _)| field == name)?;
+                    Some(value.as_str())
+                };
+                if let Some(style) = row_style(styles.get(entity).ok(), &collection.css, field) {
                     commands.entity(entity).try_insert(style);
                 }
                 ordered.push(entity);
@@ -477,4 +462,30 @@ pub fn collection_item_fields(
         .iter()
         .any(|(name, value)| name == key && !value.is_empty())
         .then_some(fields)
+}
+
+/// The style of a row with its `css` fields as `--ui-<field>` variables, or
+/// `None` while `current` has them already.
+pub(crate) fn row_style<'a>(
+    current: Option<&InlineStyle>,
+    css: &[String],
+    field: impl Fn(&str) -> Option<&'a str>,
+) -> Option<InlineStyle> {
+    let mut style = current.cloned().unwrap_or_default();
+    let mut changed = false;
+    for name in css {
+        let variable = format!("--ui-{}", name.replace('_', "-"));
+        match field(name).filter(|value| !value.trim().is_empty()) {
+            Some(value) if style.get(&variable) != Some(value) => {
+                style.set(variable, value.to_owned());
+                changed = true;
+            }
+            None if style.get(&variable).is_some() => {
+                style.remove(&variable);
+                changed = true;
+            }
+            _ => {}
+        }
+    }
+    changed.then_some(style)
 }

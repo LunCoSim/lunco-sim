@@ -210,121 +210,119 @@ fn set_scene_view_object(world: &mut World, command: &SetSceneViewObject) -> Res
         left: PointerInteraction::PassThrough,
         right,
     };
-    let (root_transform, subject, mesh, look, child_transform, pointer) = match command
-        .shape
-        .clone()
-    {
-        SceneViewShape::Curve {
-            anchor,
-            emissive,
-            opacity,
-            context_on_secondary,
-        } => {
-            let anchor = DVec3::from_array(anchor).as_vec3();
-            if !anchor.is_finite()
-                || emissive.iter().any(|c| !c.is_finite() || *c < 0.)
-                || !(0.0..=1.0).contains(&opacity)
-            {
-                return Err("Invalid scene curve anchor or material".into());
+    let (root_transform, subject, mesh, look, child_transform, pointer) =
+        match command.shape.clone() {
+            SceneViewShape::Curve {
+                anchor,
+                emissive,
+                opacity,
+                context_on_secondary,
+            } => {
+                let anchor = DVec3::from_array(anchor).as_vec3();
+                if !anchor.is_finite()
+                    || emissive.iter().any(|c| !c.is_finite() || *c < 0.)
+                    || !(0.0..=1.0).contains(&opacity)
+                {
+                    return Err("Invalid scene curve anchor or material".into());
+                }
+                let pointer = policy(if context_on_secondary {
+                    PointerInteraction::Context
+                } else {
+                    PointerInteraction::PassThrough
+                });
+                let look = PbrLook {
+                    base_color: LinearRgba::new(0., 0., 0., opacity),
+                    emissive: LinearRgba::new(emissive[0], emissive[1], emissive[2], 1.),
+                    double_sided: true,
+                    no_shadow_cast: true,
+                    unshared: true,
+                    alpha: SurfaceAlpha::Add,
+                    ..default()
+                };
+                if let Some(entity) = existing {
+                    if world.get::<UsdCurveMesh>(entity).is_none() {
+                        return Err("Scene view key already denotes a mesh preview".into());
+                    }
+                    if world.get::<PbrLook>(entity) != Some(&look) {
+                        world.entity_mut(entity).insert(look);
+                    }
+                    if world.get::<ScenePointerPolicy>(entity) != Some(&pointer) {
+                        world.entity_mut(entity).insert(pointer);
+                    }
+                    return Ok(Ack::default());
+                }
+                let mesh = world
+                    .get_resource::<Assets<Mesh>>()
+                    .ok_or("Mesh assets are unavailable")?
+                    .reserve_handle();
+                (
+                    Transform::from_translation(anchor),
+                    None,
+                    Mesh3d(mesh),
+                    look,
+                    None,
+                    pointer,
+                )
             }
-            let pointer = policy(if context_on_secondary {
-                PointerInteraction::Context
-            } else {
-                PointerInteraction::PassThrough
-            });
-            let look = PbrLook {
-                base_color: LinearRgba::new(0., 0., 0., opacity),
-                emissive: LinearRgba::new(emissive[0], emissive[1], emissive[2], 1.),
-                double_sided: true,
-                no_shadow_cast: true,
-                unshared: true,
-                alpha: SurfaceAlpha::Add,
-                ..default()
-            };
-            if let Some(entity) = existing {
-                if world.get::<UsdCurveMesh>(entity).is_none() {
-                    return Err("Scene view key already denotes a mesh preview".into());
-                }
-                if world.get::<PbrLook>(entity) != Some(&look) {
-                    world.entity_mut(entity).insert(look);
-                }
-                if world.get::<ScenePointerPolicy>(entity) != Some(&pointer) {
-                    world.entity_mut(entity).insert(pointer);
-                }
-                return Ok(Ack::default());
-            }
-            let mesh = world
-                .get_resource::<Assets<Mesh>>()
-                .ok_or("Mesh assets are unavailable")?
-                .reserve_handle();
-            (
-                Transform::from_translation(anchor),
-                None,
-                Mesh3d(mesh),
-                look,
-                None,
-                pointer,
-            )
-        }
-        SceneViewShape::MeshPreview {
-            subject_id,
-            mesh_id,
-            color,
-        } => {
-            let subject = resolve(world, subject_id)?;
-            let source = resolve(world, mesh_id)?;
-            if existing.is_some()
-                || world.get::<ChildOf>(subject).map(ChildOf::parent) != Some(parent)
-                || world.get::<ChildOf>(source).map(ChildOf::parent) != Some(subject)
-            {
-                return Err(
+            SceneViewShape::MeshPreview {
+                subject_id,
+                mesh_id,
+                color,
+            } => {
+                let subject = resolve(world, subject_id)?;
+                let source = resolve(world, mesh_id)?;
+                if existing.is_some()
+                    || world.get::<ChildOf>(subject).map(ChildOf::parent) != Some(parent)
+                    || world.get::<ChildOf>(source).map(ChildOf::parent) != Some(subject)
+                {
+                    return Err(
                     "Mesh preview requires a vacant key and its owner's direct subject and mesh"
                         .into(),
                 );
+                }
+                if color
+                    .iter()
+                    .any(|c| !c.is_finite() || !(0.0..=1.0).contains(c))
+                {
+                    return Err("Invalid mesh preview color".into());
+                }
+                let transform = *world
+                    .get::<Transform>(subject)
+                    .ok_or("Mesh preview subject has no transform")?;
+                let mut child = *world
+                    .get::<Transform>(source)
+                    .ok_or("Mesh preview source has no transform")?;
+                let drawn = world
+                    .get::<lunco_usd_bevy_scene::UsdVisualMeshTarget>(source)
+                    .map_or(source, |target| target.0);
+                if drawn != source {
+                    child = child
+                        * *world
+                            .get::<Transform>(drawn)
+                            .ok_or("Mesh preview mount has no transform")?;
+                }
+                let mesh = world
+                    .get::<Mesh3d>(drawn)
+                    .ok_or("Mesh preview source has no geometry")?
+                    .clone();
+                let look = PbrLook {
+                    base_color: LinearRgba::new(color[0], color[1], color[2], color[3]),
+                    unlit: true,
+                    no_shadow_cast: true,
+                    alpha: SurfaceAlpha::Blend,
+                    ..default()
+                };
+                (
+                    transform,
+                    Some(subject),
+                    mesh,
+                    look,
+                    Some(child),
+                    policy(PointerInteraction::PassThrough),
+                )
             }
-            if color
-                .iter()
-                .any(|c| !c.is_finite() || !(0.0..=1.0).contains(c))
-            {
-                return Err("Invalid mesh preview color".into());
-            }
-            let transform = *world
-                .get::<Transform>(subject)
-                .ok_or("Mesh preview subject has no transform")?;
-            let mut child = *world
-                .get::<Transform>(source)
-                .ok_or("Mesh preview source has no transform")?;
-            let drawn = world
-                .get::<lunco_usd_bevy_scene::UsdVisualMeshTarget>(source)
-                .map_or(source, |target| target.0);
-            if drawn != source {
-                child = child
-                    * *world
-                        .get::<Transform>(drawn)
-                        .ok_or("Mesh preview mount has no transform")?;
-            }
-            let mesh = world
-                .get::<Mesh3d>(drawn)
-                .ok_or("Mesh preview source has no geometry")?
-                .clone();
-            let look = PbrLook {
-                base_color: LinearRgba::new(color[0], color[1], color[2], color[3]),
-                unlit: true,
-                no_shadow_cast: true,
-                alpha: SurfaceAlpha::Blend,
-                ..default()
-            };
-            (
-                transform,
-                Some(subject),
-                mesh,
-                look,
-                Some(child),
-                policy(PointerInteraction::PassThrough),
-            )
-        }
-        SceneViewShape::Clear => unreachable!(),
-    };
+            SceneViewShape::Clear => unreachable!(),
+        };
     // The identity derives from the owner and key, so every World names
     // this view object alike, including one that mints no identities.
     let provenance = lunco_core::Provenance::Derived {

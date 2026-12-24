@@ -244,6 +244,18 @@ pub(crate) fn compile_runtime_ui_context(world: &mut World, root: Entity) {
     }
     world.trigger(CompileContextEvent { entity: root });
     world.flush();
+    for entity in &nodes {
+        // One that is not compiled yet is when it mounts.
+        if world
+            .get::<RuntimeUiHtmlInputAttributesCompiled>(*entity)
+            .is_some()
+            && world
+                .get::<TemplateScope>(*entity)
+                .is_some_and(|scope| **scope == root)
+        {
+            compile_html_input(world, *entity);
+        }
+    }
     for entity in nodes {
         if let Some(style) = world.get::<HtmlStyle>(entity).cloned() {
             world

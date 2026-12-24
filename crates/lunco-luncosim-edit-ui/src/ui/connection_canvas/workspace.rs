@@ -2,10 +2,11 @@
 use super::authoring::{ApplyConnectionBinding, BindingEndpoint, BindingPair};
 use super::{UsdCanvasSessionState, UsdCanvasState, UsdPrimNodeData, navigation, projection};
 use bevy::prelude::*;
-use bevy_egui::egui;
 use lunco_canvas::{EdgeId, NodeId, PortId, PortRef, Scene, SceneEvent};
 use lunco_core::{Command, on_command, register_commands};
-use lunco_doc::{Ack, Document, OpId};
+use lunco_doc::{Ack, OpId};
+use lunco_ui::property_panel::Rows;
+use lunco_workbench_core::PanelCtx;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -14,6 +15,13 @@ pub(super) enum Presentation {
     Topology,
     Interface,
     Bindings,
+}
+impl Workspace {
+    /// Limit the binding list to property mappings within one prim.
+    pub(super) fn show_only_local(&mut self) {
+        self.filter.clear();
+        self.local_only = true;
+    }
 }
 impl Presentation {
     pub(super) fn name(self) -> &'static str {
@@ -33,30 +41,6 @@ impl Presentation {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum InterfaceTab {
-    #[default]
-    Inputs,
-    Outputs,
-    Physical,
-}
-impl InterfaceTab {
-    fn kind(self) -> &'static str {
-        match self {
-            Self::Inputs => "input",
-            Self::Outputs => "output",
-            Self::Physical => "acausal",
-        }
-    }
-    fn title(self) -> &'static str {
-        match self {
-            Self::Inputs => "Inputs",
-            Self::Outputs => "Outputs",
-            Self::Physical => "Physical connectors",
-        }
-    }
-}
-
 /// Presentation preferences belong to the exact source lease, never to USD.
 #[derive(Default)]
 pub(super) struct Workspace {
@@ -70,13 +54,10 @@ pub(super) struct Workspace {
     ports: Vec<InterfacePort>,
     model_ports: BTreeMap<String, Vec<usize>>,
     peers: HashMap<(NodeId, PortId), Vec<usize>>,
-    filtered_rows: Vec<usize>,
-    filter_key: Option<(String, bool)>,
     model: String,
     filter: String,
     local_only: bool,
     draft: Option<BindingDraft>,
-    interface_tab: InterfaceTab,
 }
 
 struct BindingDraft {
@@ -219,6 +200,8 @@ pub struct SetConnectionWorkspace {
     pub live_values: Option<bool>,
     /// Highlight observed value changes while the simulation advances.
     pub animate_changes: Option<bool>,
+    /// Show the selection, search, views, groups and help beside the topology.
+    pub inspector: Option<bool>,
 }
 #[on_command(SetConnectionWorkspace)]
 fn configure(
@@ -234,6 +217,9 @@ fn configure(
     let state = super::view_files::state_for(&mut views, request.view_id)?;
     if let Some(mode) = mode {
         state.workspace.mode = mode;
+    }
+    if let Some(open) = request.inspector {
+        state.details_open = open;
     }
     if let Some(value) = request.live_values {
         state.workspace.live_values = value;
@@ -351,7 +337,6 @@ pub(super) fn refresh(state: &mut UsdCanvasSessionState) {
                 .push(index);
         }
     }
-    state.workspace.filter_key = None;
     for id in hidden {
         state.canvas.scene.remove_edge(id);
         state
@@ -361,704 +346,466 @@ pub(super) fn refresh(state: &mut UsdCanvasSessionState) {
     }
 }
 
-pub(super) fn controls(
-    ui: &mut egui::Ui,
-    ctx: &mut lunco_workbench_core::PanelCtx,
-    state: &mut UsdCanvasSessionState,
-) {
-    let Some(host) = &state.view_document else {
-        return;
-    };
-    let view_id = host.document().id().raw();
-    ui.horizontal_wrapped(|ui| {
-        for (mode, label) in [(Presentation::Topology,"Topology"),(Presentation::Interface,"Interface"),(Presentation::Bindings,"Bindings")] {
-            if ui.selectable_label(state.workspace.mode == mode, label).clicked() {
-                ctx.trigger(SetConnectionWorkspace { view_id, presentation: Some(mode.name().into()), ..default() });
-            }
-        }
-        ui.separator();
-        if ui.button(format!("{} local bindings", state.workspace.local_count)).on_hover_text("Inspect same-prim property mappings without routing loops around model cards").clicked() {
-            state.workspace.local_only = true;
-            ctx.trigger(SetConnectionWorkspace { view_id, presentation: Some("bindings".into()), ..default() });
-        }
-        let mut live = state.workspace.live_values;
-        if ui.add_enabled(state.doc.is_none(), egui::Checkbox::new(&mut live, "Live values")).on_disabled_hover_text("Document previews are inert. Switch to Scene · Browse for runtime samples.").changed() {
-            ctx.trigger(SetConnectionWorkspace { view_id, live_values: Some(live), ..default() });
-        }
-        if state.workspace.live_values && state.doc.is_none() {
-            let mut animate = state.workspace.animate_changes;
-            if ui.checkbox(&mut animate, "Highlight changes").on_hover_text("Briefly highlights observed source-value changes; does not represent physical flow or packet traffic").changed() {
-                ctx.trigger(SetConnectionWorkspace { view_id, animate_changes: Some(animate), ..default() });
-            }
-            ui.label(if state.activity.running { "Running" } else { "Paused / held" });
-        }
-        if state.workspace.mode == Presentation::Topology {
-            let mut show = state.workspace.show_local_wires;
-            if ui.checkbox(&mut show, "Local wires").changed() { ctx.trigger(SetConnectionWorkspace { view_id, show_local_wires: Some(show), ..default() }); }
-        }
-    });
-}
+/// Most bindings of one list; a longer one asks for a closer text.
+const LISTED: usize = 200;
 
-fn select(
-    ui: &mut egui::Ui,
-    ctx: &mut lunco_workbench_core::PanelCtx,
-    state: &UsdCanvasSessionState,
-    port: &InterfacePort,
-) {
-    let caption = super::visuals::endpoint_caption(&port.name, None);
-    let caption = middle_elide(
-        ui,
-        &caption,
-        ui.available_width() - ui.spacing().button_padding.x * 2.0,
-    );
-    if ui
-        .add(
-            egui::Button::selectable(
-                state.canvas.selection.port() == Some(&port.endpoint),
-                caption,
-            )
-            .truncate(),
-        )
-        .on_hover_text(format!("{}.{}", port.path, port.name))
-        .clicked()
-    {
-        if let Some(host) = &state.view_document {
-            ctx.trigger(navigation::SelectConnectionElement {
-                view_id: host.document().id().raw(),
-                key: port.key.clone(),
-                port: Some(port.name.clone()),
-                reveal: false,
-            });
-        }
-    }
-}
-
-fn model_header(
-    ui: &mut egui::Ui,
-    ctx: &mut lunco_workbench_core::PanelCtx,
-    state: &mut UsdCanvasSessionState,
-) {
-    let selected_path = super::inspection::selected_node(state)
+/// Show the model of the selected node, or else the one shown before.
+pub(super) fn settle_model(state: &mut UsdCanvasSessionState) {
+    let selected = super::inspection::selected_node(state)
         .and_then(|id| state.canvas.scene.node(id))
         .and_then(|node| node.origin.clone());
-    if let Some(path) = selected_path {
-        state.workspace.model = path;
+    let models = &state.workspace.model_ports;
+    let known = |path: &String| models.contains_key(path);
+    let model = selected
+        .filter(known)
+        .or_else(|| Some(state.workspace.model.clone()).filter(known))
+        .or_else(|| Some(state.diagram_root.clone()).filter(known))
+        .or_else(|| models.keys().next().cloned());
+    state.workspace.model = model.unwrap_or_default();
+}
+
+/// The ports of one model with their values and connections.
+pub(super) fn interface_rows(
+    rows: &mut Rows,
+    state: &UsdCanvasSessionState,
+    view_id: u64,
+    wanted: &mut Vec<String>,
+) {
+    let workspace = &state.workspace;
+    if !rows.section("model", "Model", true) {
+        return;
     }
-    if !state
-        .workspace
+    if workspace.model_ports.is_empty() {
+        rows.note("No prim of this system has ports.");
+        return;
+    }
+    let first_key = |ports: &Vec<usize>| {
+        ports
+            .first()
+            .map(|index| workspace.ports[*index].key.clone())
+    };
+    let keys: BTreeMap<String, String> = workspace
         .model_ports
-        .contains_key(&state.workspace.model)
-    {
-        state.workspace.model = if state
-            .workspace
-            .model_ports
-            .contains_key(&state.diagram_root)
-        {
-            state.diagram_root.clone()
-        } else {
-            state
-                .workspace
-                .model_ports
-                .keys()
-                .next()
-                .cloned()
-                .unwrap_or_default()
-        };
-    }
-    let before = state.workspace.model.clone();
-    egui::ComboBox::from_id_salt("connection_interface_model")
-        .selected_text(&state.workspace.model)
-        .width(ui.available_width().min(500.0))
-        .truncate()
-        .show_ui(ui, |ui| {
-            for path in state.workspace.model_ports.keys() {
-                ui.selectable_value(&mut state.workspace.model, path.clone(), path);
-            }
-        });
-    if before != state.workspace.model {
-        state.canvas.selection.clear();
-        if let Some(port) = state
-            .workspace
-            .model_ports
-            .get(&state.workspace.model)
-            .and_then(|indices| indices.first())
-            .map(|index| &state.workspace.ports[*index])
-        {
-            if let Some(host) = &state.view_document {
+        .iter()
+        .filter_map(|(path, ports)| Some((path.clone(), first_key(ports)?)))
+        .collect();
+    let paths: Vec<_> = keys
+        .keys()
+        .map(|path| (path.clone(), path.clone()))
+        .collect();
+    rows.choice(
+        "model",
+        "Model",
+        &workspace.model,
+        paths,
+        move |ctx, path| {
+            super::edit_state(ctx, view_id, |state| {
+                state.canvas.selection.clear();
+                state.workspace.model = path.to_owned();
+            });
+            if let Some(key) = keys.get(path).cloned() {
                 ctx.trigger(navigation::SelectConnectionElement {
-                    view_id: host.document().id().raw(),
-                    key: port.key.clone(),
+                    view_id,
+                    key,
                     port: None,
                     reveal: true,
                 });
             }
-        }
-    }
-    if let Some(node) = full_scene(state)
-        .nodes()
-        .map(|(_, node)| node)
-        .find(|node| {
-            node.origin.as_deref() == Some(state.workspace.model.as_str())
-                && node
-                    .data
-                    .downcast_ref::<UsdPrimNodeData>()
-                    .is_some_and(|data| !data.programs.is_empty())
-        })
-    {
-        if let Some(data) = node.data.downcast_ref::<UsdPrimNodeData>() {
-            let icon_size = (ui.available_height() * 0.25).clamp(32.0, 88.0);
-            ui.horizontal(|ui| {
-                if let Some(icon) = &data.modelica_icon {
-                    let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(icon_size, icon_size),
-                        egui::Sense::hover(),
-                    );
-                    super::visuals::paint_modelica_icon(ui.painter(), rect, icon, &node.label);
-                }
-                ui.vertical(|ui| {
-                    ui.strong(&node.label);
-                    ui.horizontal_wrapped(|ui| {
-                        for program in &data.programs {
-                            if ui
-                                .add_enabled(
-                                    program.issue.is_none(),
-                                    egui::Button::new(format!("Edit {} model", program.backend)),
-                                )
-                                .on_hover_text(&program.source)
-                                .on_disabled_hover_text(
-                                    program.issue.as_deref().unwrap_or_default(),
-                                )
-                                .clicked()
-                            {
-                                if let Some(host) = &state.view_document {
-                                    ctx.trigger(navigation::OpenConnectionNode {
-                                        view_id: host.document().id().raw(),
-                                        key: data.view_key.clone(),
-                                        program_path: Some(program.path.clone()),
-                                    });
-                                }
-                            }
-                        }
-                    });
-                });
-            });
-        }
-    }
-}
-
-fn port_column(
-    ui: &mut egui::Ui,
-    ctx: &mut lunco_workbench_core::PanelCtx,
-    state: &mut UsdCanvasSessionState,
-    kind: &str,
-    title: &str,
-) {
-    if !title.is_empty() {
-        ui.strong(title);
-    }
-    let ports: Vec<_> = state
-        .workspace
-        .model_ports
-        .get(&state.workspace.model)
-        .into_iter()
-        .flatten()
-        .copied()
-        .filter(|index| state.workspace.ports[*index].kind == kind)
-        .collect();
-    if ports.is_empty() {
-        ui.weak("None in this scope");
-    }
-    let height =
-        ui.text_style_height(&egui::TextStyle::Body) * 6.0 + ui.spacing().item_spacing.y * 7.0;
-    egui::ScrollArea::vertical()
-        .id_salt(("interface_ports", kind))
-        .max_height(ui.available_height().max(1.0))
-        .show_rows(ui, height, ports.len(), |ui, range| {
-            for index in &ports[range] {
-                let row_top = ui.cursor().top();
-                let port = state.workspace.ports[*index].clone();
-                ui.separator();
-                select(ui, ctx, state, &port);
-                if let Some(usd_type) = &port.usd_type {
-                    ui.weak(usd_type);
-                }
-                if state.workspace.live_values {
-                    state
-                        .activity
-                        .requested
-                        .insert(format!("{}.{}", port.path, port.name));
-                }
-                if let Some(sample) = state
-                    .activity
-                    .ports
-                    .get(&format!("{}.{}", port.path, port.name))
-                {
-                    ui.label(sample.display());
-                }
-                let peers = state
-                    .workspace
-                    .peers
-                    .get(&(port.endpoint.node, port.endpoint.port.clone()))
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
-                if peers.is_empty() {
-                    ui.weak(if kind == "input" {
-                        "No authored connection"
-                    } else {
-                        "No authored consumer"
-                    });
-                }
-                if let Some(index) = peers.first() {
-                    let row = &state.workspace.rows[*index];
-                    let label = if row.from == port.endpoint {
-                        format!("→ {}", row.target)
-                    } else {
-                        format!("← {}", row.source)
-                    };
-                    endpoint_label(ui, &label);
-                    ui.weak(format!(
-                        "{} {}{}",
-                        peers.len(),
-                        if peers.len() == 1 {
-                            "binding"
-                        } else {
-                            "bindings"
-                        },
-                        if row.local { " · same prim" } else { "" }
-                    ));
-                }
-                let has_peers = !peers.is_empty();
-                ui.horizontal_wrapped(|ui| {
-                    if has_peers && ui.small_button("Inspect bindings").clicked() {
-                        state.workspace.filter = format!("{}.{}", port.path, port.name);
-                        state.workspace.local_only = false;
-                        state.workspace.mode = Presentation::Bindings;
-                    }
-                    if state.doc.is_some() && ui.small_button("Connect…").clicked() {
-                        state.workspace.draft = Some(BindingDraft {
-                            from: Some(port.binding_endpoint()),
-                            ..BindingDraft::new(state.generation)
-                        });
-                        state.workspace.filter = format!("{}.{}", port.path, port.name);
-                        state.workspace.local_only = false;
-                        state.workspace.mode = Presentation::Bindings;
-                    }
-                });
-                ui.add_space(
-                    (height + ui.spacing().item_spacing.y - (ui.cursor().top() - row_top)).max(0.0),
-                );
-            }
-        });
-}
-
-fn editor(
-    ui: &mut egui::Ui,
-    ctx: &mut lunco_workbench_core::PanelCtx,
-    state: &mut UsdCanvasSessionState,
-    draft: &mut BindingDraft,
-) -> bool {
-    // Keep the original document generation even when the projection is rebuilt.
-    if draft.generation != state.generation {
-        ui.label("The USD source changed. Start a new binding edit to use the current source.");
-        return ui.small_button("Dismiss").clicked();
-    }
-    let scene = full_scene(state);
-    let caption = |value: &Option<BindingEndpoint>| {
-        let Some(endpoint) = value else {
-            return "Choose port…".into();
-        };
-        let path = state
-            .workspace
-            .ports
-            .iter()
-            .find(|port| port.key == endpoint.key && port.name == endpoint.port)
-            .map_or(endpoint.key.as_str(), |port| port.path.as_str());
-        format!("{path} · {}", endpoint.port)
-    };
-    let from_caption = caption(&draft.from);
-    let to_caption = caption(&draft.to);
-    ui.columns(2, |columns| {
-        columns[0].label("Port");
-        egui::ComboBox::from_id_salt("binding_source")
-            .selected_text(&from_caption)
-            .width(columns[0].available_width())
-            .truncate()
-            .show_ui(&mut columns[0], |ui| {
-                for port in &state.workspace.ports {
-                    if ui
-                        .selectable_value(
-                            &mut draft.from,
-                            Some(port.binding_endpoint()),
-                            format!("{} · {}", port.path, port.name),
-                        )
-                        .changed()
-                    {
-                        draft.to = None;
-                    }
-                }
-            })
-            .response
-            .on_hover_text(&from_caption);
-        let source = draft
-            .from
-            .as_ref()
-            .and_then(|endpoint| endpoint.resolve(scene).ok());
-        columns[1].label("Connect to");
-        egui::ComboBox::from_id_salt("binding_target")
-            .selected_text(&to_caption)
-            .width(columns[1].available_width())
-            .truncate()
-            .show_ui(&mut columns[1], |ui| {
-                for port in &state.workspace.ports {
-                    if source.as_ref().is_some_and(|from| {
-                        super::validate_connection(scene, from, &port.endpoint).is_ok()
-                    }) {
-                        ui.selectable_value(
-                            &mut draft.to,
-                            Some(port.binding_endpoint()),
-                            format!("{} · {}", port.path, port.name),
-                        );
-                    }
-                }
-            })
-            .response
-            .on_hover_text(&to_caption);
+        },
+    );
+    let shown = full_scene(state).nodes().find_map(|(_, node)| {
+        let data = node.data.downcast_ref::<UsdPrimNodeData>()?;
+        (node.origin.as_deref() == Some(workspace.model.as_str()) && !data.programs.is_empty())
+            .then_some((node, data))
     });
-    let validation = draft
-        .from
-        .as_ref()
-        .zip(draft.to.as_ref())
-        .map(|(from, to)| {
-            super::validate_connection(scene, &from.resolve(scene)?, &to.resolve(scene)?)
-        });
-    ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut draft.replace_sources, "Replace existing sources");
-        let apply = ui
-            .add_enabled(
-                validation.as_ref().is_some_and(Result::is_ok),
-                egui::Button::new(if draft.previous.is_some() {
-                    "Apply edit"
-                } else {
-                    "Connect"
-                }),
-            )
-            .on_disabled_hover_text(match &validation {
-                Some(Err(reason)) => reason.as_str(),
-                _ => "Choose both a source and a target port",
-            })
-            .clicked();
-        if apply
-            && let (Some(from), Some(to), Some(host)) =
-                (&draft.from, &draft.to, &state.view_document)
-        {
-            ctx.trigger(ApplyConnectionBinding {
-                view_id: host.document().id().raw(),
-                parent_gen: draft.generation,
-                from: from.clone(),
-                to: to.clone(),
-                previous: draft.previous.clone(),
-                replace_sources: draft.replace_sources,
-            });
-            return true;
+    if let Some((node, data)) = shown {
+        rows.heading(&node.label);
+        for program in &data.programs {
+            if let Some(issue) = &program.issue {
+                rows.problem(format!("{}: {issue}", program.backend));
+                continue;
+            }
+            let (key, program_path) = (data.view_key.clone(), program.path.clone());
+            rows.hint(&program.source).action(
+                &format!("edit {}", program.path),
+                &format!("Edit {} model", program.backend),
+                move |ctx| {
+                    ctx.trigger(navigation::OpenConnectionNode {
+                        view_id,
+                        key: key.clone(),
+                        program_path: Some(program_path.clone()),
+                    });
+                },
+            );
         }
-        if let Some(Err(error)) = validation {
-            ui.colored_label(lunco_theme::active(ui.ctx()).tokens.warning, error);
+    }
+    for (kind, title) in [
+        ("input", "Inputs"),
+        ("output", "Outputs"),
+        ("acausal", "Physical connectors"),
+    ] {
+        let ports = workspace
+            .model_ports
+            .get(&workspace.model)
+            .into_iter()
+            .flatten();
+        let ports: Vec<_> = ports
+            .map(|index| &workspace.ports[*index])
+            .filter(|port| port.kind == kind)
+            .collect();
+        if ports.is_empty() && kind == "acausal" {
+            continue;
         }
-        ui.small_button("Cancel").clicked()
-    })
-    .inner
-}
-
-/// Keep both the owner prefix and the distinguishing property suffix in view.
-/// Full canonical identities remain available for copying in the tooltip.
-fn endpoint_label(ui: &mut egui::Ui, identity: &str) {
-    let label = middle_elide(ui, identity, ui.available_width());
-    ui.add(egui::Label::new(label).truncate())
-        .on_hover_ui(|ui| {
-            ui.label(identity);
-            if ui.small_button("Copy endpoint").clicked() {
-                ui.ctx().copy_text(identity.into());
-            }
-        });
-}
-
-fn middle_elide(ui: &egui::Ui, identity: &str, available: f32) -> String {
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let full =
-        ui.painter()
-            .layout_no_wrap(identity.into(), font.clone(), ui.visuals().text_color());
-    if full.size().x <= available {
-        identity.to_owned()
-    } else {
-        ui.fonts_mut(|fonts| {
-            let half = ((available - fonts.glyph_width(&font, '…')) * 0.5).max(0.0);
-            let mut prefix = String::new();
-            let mut suffix = Vec::new();
-            let mut width = 0.0;
-            for ch in identity.chars() {
-                width += fonts.glyph_width(&font, ch);
-                if width > half {
-                    break;
-                }
-                prefix.push(ch);
-            }
-            width = 0.0;
-            for ch in identity.chars().rev() {
-                width += fonts.glyph_width(&font, ch);
-                if width > half {
-                    break;
-                }
-                suffix.push(ch);
-            }
-            format!("{prefix}…{}", suffix.into_iter().rev().collect::<String>())
-        })
+        if !rows.section(kind, &format!("{title} ({})", ports.len()), true) {
+            continue;
+        }
+        if ports.is_empty() {
+            rows.note("None in this scope");
+        }
+        for port in ports {
+            port_rows(rows, state, view_id, port, wanted);
+        }
     }
 }
 
-fn bindings(
-    ui: &mut egui::Ui,
-    ctx: &mut lunco_workbench_core::PanelCtx,
-    state: &mut UsdCanvasSessionState,
+fn port_rows(
+    rows: &mut Rows,
+    state: &UsdCanvasSessionState,
+    view_id: u64,
+    port: &InterfacePort,
+    wanted: &mut Vec<String>,
 ) {
-    if state.doc.is_some() {
-        let mut open = state.workspace.draft.is_some();
-        let label = if state
-            .workspace
-            .draft
-            .as_ref()
-            .is_some_and(|draft| draft.previous.is_some())
-        {
+    let name = &port.name;
+    let identity = format!("{}.{name}", port.path);
+    rows.heading(super::captions::endpoint(name, None));
+    if let Some(usd_type) = &port.usd_type {
+        rows.value(&format!("type {name}"), "USD type", usd_type);
+    }
+    if state.workspace.live_values {
+        wanted.push(identity.clone());
+    }
+    if let Some(sample) = state.activity.ports.get(&identity) {
+        rows.value(&format!("value {name}"), "Value", sample.display());
+    }
+    let peers = state
+        .workspace
+        .peers
+        .get(&(port.endpoint.node, port.endpoint.port.clone()));
+    let peers = peers.map(Vec::as_slice).unwrap_or_default();
+    let Some(row) = peers.first().map(|index| &state.workspace.rows[*index]) else {
+        rows.note(if port.kind == "input" {
+            "No authored connection"
+        } else {
+            "No authored consumer"
+        });
+        return connect_row(rows, state, view_id, port, identity);
+    };
+    let (label, peer) = if row.from == port.endpoint {
+        ("To", &row.target)
+    } else {
+        ("From", &row.source)
+    };
+    let more = match peers.len() {
+        1 => String::new(),
+        count => format!(" and {} more", count - 1),
+    };
+    let local = if row.local { " · same prim" } else { "" };
+    rows.value(
+        &format!("peer {name}"),
+        label,
+        format!("{peer}{more}{local}"),
+    );
+    let filter = identity.clone();
+    rows.action(&format!("inspect {name}"), "Inspect bindings", move |ctx| {
+        show_bindings(ctx, view_id, &filter, None);
+    });
+    connect_row(rows, state, view_id, port, identity);
+}
+
+fn connect_row(
+    rows: &mut Rows,
+    state: &UsdCanvasSessionState,
+    view_id: u64,
+    port: &InterfacePort,
+    identity: String,
+) {
+    if state.doc.is_none() {
+        return;
+    }
+    let from = port.binding_endpoint();
+    rows.action(&format!("connect {}", port.name), "Connect…", move |ctx| {
+        show_bindings(ctx, view_id, &identity, Some(from.clone()));
+    });
+}
+
+/// Open the bindings of one port, and a new one that starts there.
+fn show_bindings(ctx: &mut PanelCtx, view_id: u64, filter: &str, from: Option<BindingEndpoint>) {
+    super::edit_state(ctx, view_id, |state| {
+        if from.is_some() {
+            state.workspace.draft = Some(BindingDraft {
+                from,
+                ..BindingDraft::new(state.generation)
+            });
+        }
+        state.workspace.filter = filter.to_owned();
+        state.workspace.local_only = false;
+        state.workspace.mode = Presentation::Bindings;
+    });
+}
+
+/// The binding that is being made or changed.
+fn draft_rows(rows: &mut Rows, state: &UsdCanvasSessionState, view_id: u64) {
+    let editing = state
+        .workspace
+        .draft
+        .as_ref()
+        .is_some_and(|draft| draft.previous.is_some());
+    if !rows.section(
+        "draft",
+        if editing {
             "Edit binding"
         } else {
             "Connect ports"
-        };
-        if ui.toggle_value(&mut open, label).changed() {
-            state.workspace.draft = open.then(|| BindingDraft::new(state.generation));
+        },
+        true,
+    ) {
+        return;
+    }
+    if state.doc.is_none() {
+        rows.note("Use Edit connections to author this source document.");
+        return;
+    }
+    let edit = move |change: fn(&mut BindingDraft, &str, &[InterfacePort])| {
+        move |ctx: &mut PanelCtx, value: &str| {
+            super::edit_state(ctx, view_id, |state| {
+                let workspace = &mut state.workspace;
+                if let Some(draft) = &mut workspace.draft {
+                    change(draft, value, &workspace.ports);
+                }
+            });
         }
-        if let Some(mut draft) = state.workspace.draft.take() {
-            if !editor(ui, ctx, state, &mut draft) {
-                state.workspace.draft = Some(draft);
+    };
+    let close = move |ctx: &mut PanelCtx| {
+        super::edit_state(ctx, view_id, |state| state.workspace.draft = None);
+    };
+    let Some(draft) = &state.workspace.draft else {
+        rows.action("new", "New connection", move |ctx| {
+            super::edit_state(ctx, view_id, |state| {
+                state.workspace.draft = Some(BindingDraft::new(state.generation));
+            });
+        });
+        return;
+    };
+    // The draft keeps the generation it was started on.
+    if draft.generation != state.generation {
+        rows.problem("The USD source changed. Start a new binding edit to use the current source.");
+        rows.action("dismiss", "Dismiss", close);
+        return;
+    }
+    let scene = full_scene(state);
+    let key = |endpoint: &BindingEndpoint| format!("{}.{}", endpoint.key, endpoint.port);
+    let option = |port: &InterfacePort| {
+        (
+            key(&port.binding_endpoint()),
+            format!("{} · {}", port.path, port.name),
+        )
+    };
+    rows.choice(
+        "from",
+        "Port",
+        &draft.from.as_ref().map(key).unwrap_or_default(),
+        state.workspace.ports.iter().map(option),
+        edit(|draft, value, ports| {
+            draft.from = endpoint_named(ports, value);
+            draft.to = None;
+        }),
+    );
+    let source = draft
+        .from
+        .as_ref()
+        .and_then(|from| from.resolve(scene).ok());
+    if let Some(source) = &source {
+        let fits = |port: &&InterfacePort| {
+            super::validate_connection(scene, source, &port.endpoint).is_ok()
+        };
+        rows.choice(
+            "to",
+            "Connect to",
+            &draft.to.as_ref().map(key).unwrap_or_default(),
+            state.workspace.ports.iter().filter(fits).map(option),
+            edit(|draft, value, ports| draft.to = endpoint_named(ports, value)),
+        );
+    }
+    rows.flag(
+        "replace",
+        "Replace existing sources",
+        draft.replace_sources,
+        move |ctx, value| {
+            super::edit_state(ctx, view_id, |state| {
+                if let Some(draft) = &mut state.workspace.draft {
+                    draft.replace_sources = value;
+                }
+            });
+        },
+    );
+    match (&draft.from, &draft.to) {
+        (Some(from), Some(to)) => {
+            let valid = from
+                .resolve(scene)
+                .and_then(|from| super::validate_connection(scene, &from, &to.resolve(scene)?));
+            if let Err(error) = valid {
+                rows.problem(error);
+            } else {
+                let (from, to) = (from.clone(), to.clone());
+                let (parent_gen, previous) = (draft.generation, draft.previous.clone());
+                let replace_sources = draft.replace_sources;
+                let label = if editing { "Apply edit" } else { "Connect" };
+                rows.action("apply", label, move |ctx| {
+                    ctx.trigger(ApplyConnectionBinding {
+                        view_id,
+                        parent_gen,
+                        from: from.clone(),
+                        to: to.clone(),
+                        previous: previous.clone(),
+                        replace_sources,
+                    });
+                    close(ctx);
+                });
             }
         }
-    } else {
-        ui.weak("Use Edit connections to author this source document.");
+        _ => rows.note("Choose both ports."),
     }
-    ui.separator();
-    ui.horizontal_wrapped(|ui| {
-        ui.add(
-            lunco_workbench_widgets::text_editor::singleline(&mut state.workspace.filter)
-                .hint_text("Find endpoint"),
-        );
-        ui.checkbox(&mut state.workspace.local_only, "Same prim only");
-    });
-    let needle = state.workspace.filter.to_lowercase();
-    let filter_key = (needle.clone(), state.workspace.local_only);
-    if state.workspace.filter_key.as_ref() != Some(&filter_key) {
-        state.workspace.filtered_rows = state
-            .workspace
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| {
-                (!state.workspace.local_only || row.local)
-                    && (needle.is_empty()
-                        || row.source.to_lowercase().contains(&needle)
-                        || row.target.to_lowercase().contains(&needle))
-            })
-            .map(|(index, _)| index)
-            .collect();
-        state.workspace.filter_key = Some(filter_key);
-    }
-    let failures = state.workspace.filtered_rows.iter().any(|index| {
-        state
-            .activity
-            .failure(&state.workspace.rows[*index])
-            .is_some()
-    });
-    let extra_lines = usize::from(state.workspace.live_values) + usize::from(failures);
-    let body = ui.text_style_height(&egui::TextStyle::Body);
-    let row_height = ui.spacing().interact_size.y.max(body)
-        + body * (2 + extra_lines) as f32
-        + ui.spacing().item_spacing.y * (5 + extra_lines) as f32;
-    let now = ctx
-        .resource::<Time<Real>>()
-        .map(|time| time.elapsed_secs_f64())
-        .unwrap_or_default();
-    egui::ScrollArea::vertical()
-        .id_salt("connection_bindings")
-        .show_rows(
-            ui,
-            row_height,
-            state.workspace.filtered_rows.len(),
-            |ui, range| {
-                let indices = state.workspace.filtered_rows[range].to_vec();
-                for index in indices {
-                    let row_top = ui.cursor().top();
-                    let row = state.workspace.rows[index].clone();
-                    let row = &row;
-                    ui.push_id(row.id, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.strong(if row.local {
-                                "Same prim"
-                            } else {
-                                match row.kind {
-                                    projection::WireKind::Dataflow => "Signal",
-                                    projection::WireKind::Acausal => "Acausal",
-                                    projection::WireKind::Joint => "Joint",
-                                }
-                            });
-                            let status = state.activity.status(state.doc.is_some(), row);
-                            ui.label(lunco_core::humanize_identifier(status));
-                            if state.doc.is_some() && row.kind != projection::WireKind::Joint {
-                                if ui.small_button("Edit").clicked() {
-                                    match super::authoring::BindingPair::capture(
-                                        full_scene(state),
-                                        &row.from,
-                                        &row.to,
-                                    ) {
-                                        Ok(pair) => {
-                                            state.workspace.draft =
-                                                Some(BindingDraft::edit(state.generation, pair));
-                                        }
-                                        Err(error) => state.last_error = Some(error),
-                                    }
-                                }
-                                if ui.small_button("Disconnect").clicked() {
-                                    if let (Some(doc_id), Some(target), Some(sink)) = (
-                                        state.doc,
-                                        state.edit_target.as_ref(),
-                                        super::edge_sink(full_scene(state), row.id),
-                                    ) {
-                                        let sinks = [(row.id, sink)].into();
-                                        match super::build_ops(
-                                            full_scene(state),
-                                            &Default::default(),
-                                            &sinks,
-                                            &[SceneEvent::EdgeDeleted { id: row.id }],
-                                            target,
-                                        ) {
-                                            Ok(ops) => {
-                                                ctx.trigger(lunco_usd_core::commands::ApplyUsdOps {
-                                                    doc_id,
-                                                    parent_gen: Some(state.generation),
-                                                    label: "Disconnect USD ports".into(),
-                                                    ops,
-                                                })
-                                            }
-                                            Err(error) => state.last_error = Some(error),
-                                        }
-                                    }
-                                }
-                            }
-                        });
-                        endpoint_label(ui, &row.source);
-                        endpoint_label(ui, &row.target);
-                        if let Some(failure) = state.activity.failure(row) {
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(failure)
-                                        .color(lunco_theme::active(ui.ctx()).tokens.warning),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(failure);
-                        }
-                        if state.workspace.live_values {
-                            state.activity.requested.insert(row.source.clone());
-                            state.activity.requested.insert(row.target.clone());
-                            let source = state
-                                .activity
-                                .ports
-                                .get(&row.source)
-                                .map(|sample| sample.display())
-                                .unwrap_or_else(|| "No sample".into());
-                            let target = state
-                                .activity
-                                .ports
-                                .get(&row.target)
-                                .map(|sample| sample.display())
-                                .unwrap_or_else(|| "No sample".into());
-                            let value = format!("{source} → {target}");
-                            if state
-                                .activity
-                                .animating(row, now, state.workspace.animate_changes)
-                            {
-                                ui.colored_label(
-                                    lunco_theme::active(ui.ctx()).tokens.port_output,
-                                    value,
-                                );
-                            } else {
-                                ui.label(value);
-                            }
-                        }
-                        ui.separator();
-                    });
-                    ui.add_space(
-                        (row_height + ui.spacing().item_spacing.y - (ui.cursor().top() - row_top))
-                            .max(0.0),
-                    );
-                }
-            },
-        );
+    rows.action("cancel", "Cancel", close);
 }
 
-pub(super) fn render(
-    ui: &mut egui::Ui,
-    ctx: &mut lunco_workbench_core::PanelCtx,
-    state: &mut UsdCanvasSessionState,
+fn endpoint_named(ports: &[InterfacePort], value: &str) -> Option<BindingEndpoint> {
+    let mut ports = ports.iter().map(InterfacePort::binding_endpoint);
+    ports.find(|end| format!("{}.{}", end.key, end.port) == value)
+}
+
+pub(super) fn binding_rows(
+    rows: &mut Rows,
+    state: &UsdCanvasSessionState,
+    view_id: u64,
+    now: f64,
+    wanted: &mut Vec<String>,
 ) {
-    match state.workspace.mode {
-        Presentation::Topology => {}
-        Presentation::Interface => {
-            model_header(ui, ctx, state);
-            ui.separator();
-            let physical = state
-                .workspace
-                .model_ports
-                .get(&state.workspace.model)
-                .into_iter()
-                .flatten()
-                .any(|index| state.workspace.ports[*index].kind == "acausal");
-            let sections = if physical {
-                vec![
-                    InterfaceTab::Inputs,
-                    InterfaceTab::Outputs,
-                    InterfaceTab::Physical,
-                ]
-            } else {
-                vec![InterfaceTab::Inputs, InterfaceTab::Outputs]
-            };
-            if !sections.contains(&state.workspace.interface_tab) {
-                state.workspace.interface_tab = InterfaceTab::Inputs;
-            }
-            if ui.available_width() > ui.spacing().interact_size.x * 8.0 * sections.len() as f32 {
-                ui.columns(sections.len(), |columns| {
-                    for (column, section) in columns.iter_mut().zip(&sections) {
-                        port_column(column, ctx, state, section.kind(), section.title());
-                    }
-                });
-            } else {
-                ui.horizontal_wrapped(|ui| {
-                    for section in &sections {
-                        let count = state
-                            .workspace
-                            .model_ports
-                            .get(&state.workspace.model)
-                            .into_iter()
-                            .flatten()
-                            .filter(|index| state.workspace.ports[**index].kind == section.kind())
-                            .count();
-                        ui.selectable_value(
-                            &mut state.workspace.interface_tab,
-                            *section,
-                            format!("{} ({count})", section.title()),
-                        );
-                    }
-                });
-                let section = state.workspace.interface_tab;
-                port_column(ui, ctx, state, section.kind(), "");
-            }
-        }
-        Presentation::Bindings => bindings(ui, ctx, state),
+    draft_rows(rows, state, view_id);
+    if !rows.section("bindings", "Bindings", true) {
+        return;
     }
+    let workspace = &state.workspace;
+    rows.text(
+        "filter",
+        "Find endpoint",
+        &workspace.filter,
+        move |ctx, text| {
+            super::edit_state(ctx, view_id, |state| {
+                state.workspace.filter = text.to_owned()
+            });
+        },
+    );
+    rows.flag(
+        "local",
+        "Same prim only",
+        workspace.local_only,
+        move |ctx, value| {
+            super::edit_state(ctx, view_id, |state| state.workspace.local_only = value);
+        },
+    );
+    let needle = workspace.filter.to_lowercase();
+    let listed: Vec<_> = workspace
+        .rows
+        .iter()
+        .filter(|row| !workspace.local_only || row.local)
+        .filter(|row| {
+            needle.is_empty()
+                || row.source.to_lowercase().contains(&needle)
+                || row.target.to_lowercase().contains(&needle)
+        })
+        .collect();
+    if listed.is_empty() {
+        rows.note("No binding matches");
+    }
+    if listed.len() > LISTED {
+        rows.note(format!(
+            "The first {LISTED} of {}. Type more of the name.",
+            listed.len()
+        ));
+    }
+    let mut seen = HashMap::<(&str, &str), usize>::new();
+    for row in listed.into_iter().take(LISTED) {
+        let repeated = seen.entry((&row.source, &row.target)).or_default();
+        *repeated += 1;
+        let id = format!("{} > {} #{repeated}", row.source, row.target);
+        let status = state.activity.status(state.doc.is_some(), row);
+        let kind = match row.kind {
+            _ if row.local => "Same prim",
+            projection::WireKind::Dataflow => "Signal",
+            projection::WireKind::Acausal => "Acausal",
+            projection::WireKind::Joint => "Joint",
+        };
+        let failure = state.activity.failure(row);
+        let title = format!("{} → {}", row.source, row.target);
+        if !rows.section(&id, &title, failure.is_some()) {
+            continue;
+        }
+        rows.value("kind", kind, lunco_core::humanize_identifier(status));
+        if let Some(failure) = failure {
+            rows.problem(failure);
+        }
+        if workspace.live_values && state.doc.is_none() {
+            wanted.extend([row.source.clone(), row.target.clone()]);
+            let shown = |key| {
+                let sample = state.activity.ports.get(key);
+                sample.map_or_else(|| "No sample".to_owned(), |sample| sample.display())
+            };
+            let changing = state
+                .activity
+                .animating(row, now, workspace.animate_changes);
+            rows.value(
+                "live",
+                if changing {
+                    "Value (changing)"
+                } else {
+                    "Value"
+                },
+                format!("{} → {}", shown(&row.source), shown(&row.target)),
+            );
+        }
+        if state.doc.is_some() && row.kind != projection::WireKind::Joint {
+            edit_rows(rows, view_id, row.id);
+        }
+    }
+}
+
+fn edit_rows(rows: &mut Rows, view_id: u64, id: EdgeId) {
+    rows.action("edit", "Edit", move |ctx| {
+        super::edit_state(ctx, view_id, |state| {
+            let scene = full_scene(state);
+            let pair = scene
+                .edge(id)
+                .ok_or_else(|| "The binding is no longer present".to_owned())
+                .and_then(|edge| BindingPair::capture(scene, &edge.from, &edge.to));
+            match pair {
+                Ok(pair) => {
+                    state.workspace.draft = Some(BindingDraft::edit(state.generation, pair));
+                }
+                Err(error) => state.last_error = Some(error),
+            }
+        });
+    });
+    rows.action("disconnect", "Disconnect", move |ctx| {
+        let mut planned = None;
+        super::edit_state(ctx, view_id, |state| {
+            let events = |_: &Scene| Ok(vec![SceneEvent::EdgeDeleted { id }]);
+            match super::edits::plan(state, full_scene(state), "Disconnect USD ports", events) {
+                Ok(edit) => planned = Some(edit),
+                Err(error) => state.last_error = Some(error),
+            }
+        });
+        if let Some(edit) = planned {
+            ctx.trigger(edit);
+        }
+    });
 }

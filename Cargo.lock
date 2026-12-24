@@ -9895,9 +9895,11 @@ dependencies = [
 name = "lunco-modelica-icon-ui"
 version = "0.1.0"
 dependencies = [
+ "bevy",
  "egui",
  "lunco-modelica-ast",
  "lunco-theme",
+ "lunco-ui",
  "lyon_geom",
  "lyon_path",
  "lyon_tessellation",

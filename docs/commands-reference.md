@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**401 commands** across **62** crates. All documented.
+**405 commands** across **62** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -24,7 +24,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Scene editing & authoring**
 
 - [`lunco-luncosim-edit-core`](#lunco-luncosim-edit-core) (1 command)
-- [`lunco-luncosim-edit-ui`](#lunco-luncosim-edit-ui) (32 commands)
+- [`lunco-luncosim-edit-ui`](#lunco-luncosim-edit-ui) (36 commands)
 - [`lunco-scene-commands`](#lunco-scene-commands) (4 commands)
 
 **USD / scenes**
@@ -196,6 +196,16 @@ actually call, with the fields the deserializer actually accepts. See the
 | `previous` | `Option < BindingPair >` |  Existing binding to remove atomically before installing the new endpoints. |
 | `replace_sources` | `bool` |  Explicitly replace every other source on the new sink. |
 
+#### `ArrangeConnectionDiagram`
+
+ Lay the current system out again by policy; saved positions stay.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/navigation.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+
 #### `ClearScenePointerMoveHook`
 
  End the active scene-pointer movement subscription for one document.
@@ -206,6 +216,18 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `doc_id` | `u64` |  USD document whose pointer movement should stop reaching a hook. |
 | `interaction_id` | `String` |  Identity supplied when the active interaction subscribed. |
+
+#### `ConnectConnectionPorts`
+
+ Connect two ports of the diagram in the edited USD document.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `from` | `String` |  `<node key>.<port name>`; the USD validator resolves the direction. |
+| `to` | `String` |   |
 
 #### `ConnectionViewFile`
 
@@ -232,6 +254,18 @@ actually call, with the fields the deserializer actually accepts. See the
 | `view_id` | `u64` |   |
 | `name` | `String` |   |
 | `scope` | `String` |   |
+
+#### `DeleteConnectionElements`
+
+ Remove connections, and prims with what feeds them, from the edited USD document.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `nodes` | `Vec < String >` |  Node keys returned by InspectConnectionDiagram. |
+| `wires` | `Vec < String >` |  Connections as `<source key>.<port> > <target key>.<port>`. |
 
 #### `DropConnectionAsset`
 
@@ -285,19 +319,16 @@ actually call, with the fields the deserializer actually accepts. See the
 | `dx` | `f64` |   |
 | `dy` | `f64` |   |
 
-#### `MoveConnectionViewNode`
+#### `MoveConnectionNodes`
 
- Place a diagram card by its stable view key without modifying USD.
+ Move cards and groups of the selected named view in one layout undo step.
 
-- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/view_files.rs`
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/edits.rs`
 
 | Field | Type | Description |
 |---|---|---|
-| `view_id` | `u64` |   |
-| `view` | `String` |   |
-| `path` | `String` |  InspectConnectionDiagram node key; boundary keys include their interface role. |
-| `x` | `f64` |   |
-| `y` | `f64` |   |
+| `view_id` | `u64` |  Exact view identity returned by InspectConnectionDiagram. |
+| `nodes` | `Vec < MovedConnectionNode >` |  A group takes its members along; they need no entry of their own. |
 
 #### `NavigateConnectionDiagram`
 
@@ -313,7 +344,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `OpenConnectionNode`
 
- Open a diagram card's USD internals or attached source according to authored policy.
+ Open a diagram card's USD internals or attached source according to authored policy;
+ a group's key expands the group, or folds it when it is expanded.
 
 - *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/navigation.rs`
 
@@ -356,6 +388,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | `key` | `String` |   |
 | `port` | `Option < String >` |   |
 | `reveal` | `bool` |   |
+
+#### `SelectConnectionElements`
+
+ Select cards, connections or one port of the diagram, and nothing else.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `nodes` | `Vec < String >` |   |
+| `wires` | `Vec < String >` |  Connections as `<source key>.<port> > <target key>.<port>`. |
+| `port` | `Option < String >` |  `<node key>.<port name>`. |
 
 #### `SelectUsdPrim`
 
@@ -446,6 +491,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `show_local_wires` | `Option < bool >` |  Reveal same-prim causal wires in the topology presentation. |
 | `live_values` | `Option < bool >` |  Request live port values in a scene view; document previews remain inert. |
 | `animate_changes` | `Option < bool >` |  Highlight observed value changes while the simulation advances. |
+| `inspector` | `Option < bool >` |  Show the selection, search, views, groups and help beside the topology. |
 
 #### `SetDiagnosticLayers`
 

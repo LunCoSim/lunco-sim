@@ -247,69 +247,46 @@ pub(crate) fn keep_retained_ui_keys_from_egui(
 /// HUI 0.8 compiles template properties on custom nodes but leaves dynamic
 /// `tag:*` attributes unresolved. Standard HTML `<input>` is a custom node in
 /// HUI, so collection-backed field names and tab indices would otherwise stay
-/// literal and never become editable form controls. Re-run HUI's normal node
-/// compiler when an input mounts or its owning collection row changes.
+/// literal and never become editable form controls. Run HUI's normal node
+/// compiler when such a node mounts; `compile_runtime_ui_context` runs it again
+/// when a property of its template changes.
 pub(crate) fn resolve_runtime_ui_html_input_attributes(
     mut commands: Commands,
-    inputs: Query<Entity, With<RuntimeUiHtmlInput>>,
-    uncompiled_inputs: Query<
+    uncompiled: Query<
         Entity,
         (
             With<RuntimeUiHtmlInput>,
             Without<RuntimeUiHtmlInputAttributesCompiled>,
         ),
     >,
-    changed_rows: Query<
-        Entity,
-        (
-            With<RuntimeUiCollectionRow>,
-            Or<(Added<TemplateProperties>, Changed<TemplateProperties>)>,
-        ),
-    >,
-    row_entities: Query<Entity, With<RuntimeUiCollectionRow>>,
-    parents: Query<&ChildOf>,
 ) {
-    let changed_rows = changed_rows.iter().collect::<HashSet<_>>();
-    let mut targets = uncompiled_inputs.iter().collect::<HashSet<_>>();
-    if !changed_rows.is_empty() {
-        for input in &inputs {
-            let mut current = input;
-            while let Ok(parent) = parents.get(current) {
-                current = parent.parent();
-                if row_entities.get(current).is_ok() {
-                    if changed_rows.contains(&current) {
-                        targets.insert(input);
-                    }
-                    break;
-                }
-            }
-        }
+    for entity in &uncompiled {
+        commands.queue(move |world: &mut World| compile_html_input(world, entity));
     }
+}
 
-    for entity in targets {
-        commands.queue(move |world: &mut World| {
-            if let Some(style) = world
-                .get::<RuntimeUiTemplateStyle>(entity)
-                .map(|style| style.0.clone())
-            {
-                world
-                    .entity_mut(entity)
-                    .insert(style)
-                    .remove::<RuntimeUiTemplateStyle>();
-            }
-            // HUI gives each custom `<input>` an isolated property map that
-            // contains its own static attributes (such as `type`). Dynamic
-            // field tags belong to the collection row's context, so compile
-            // them against that scope and then restore the input's attributes.
-            let own_properties = world.get::<TemplateProperties>(entity).cloned();
-            world.entity_mut(entity).remove::<TemplateProperties>();
-            world.trigger(CompileNodeEvent { entity });
-            if let Some(own_properties) = own_properties {
-                world.entity_mut(entity).insert(own_properties);
-            }
-            world
-                .entity_mut(entity)
-                .insert(RuntimeUiHtmlInputAttributesCompiled);
-        });
+/// Resolve the `{property}` attributes of one custom node.
+pub(crate) fn compile_html_input(world: &mut World, entity: Entity) {
+    if let Some(style) = world
+        .get::<RuntimeUiTemplateStyle>(entity)
+        .map(|style| style.0.clone())
+    {
+        world
+            .entity_mut(entity)
+            .insert(style)
+            .remove::<RuntimeUiTemplateStyle>();
     }
+    // HUI gives each custom node an isolated property map that contains its own
+    // static attributes (such as `type`). Dynamic tags belong to the surface or
+    // collection row the node is in, so compile them against that scope and
+    // then restore the node's attributes.
+    let own_properties = world.get::<TemplateProperties>(entity).cloned();
+    world.entity_mut(entity).remove::<TemplateProperties>();
+    world.trigger(CompileNodeEvent { entity });
+    if let Some(own_properties) = own_properties {
+        world.entity_mut(entity).insert(own_properties);
+    }
+    world
+        .entity_mut(entity)
+        .insert(RuntimeUiHtmlInputAttributesCompiled);
 }

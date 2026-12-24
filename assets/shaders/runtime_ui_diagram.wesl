@@ -15,6 +15,8 @@ struct Shape {
     // logical pixels.
     info: vec4<f32>,
     bounds: vec4<f32>,
+    // A line has no fill: length of its dashes and gaps in logical pixels, or
+    // zero for a whole line.
     fill: vec4<f32>,
     stroke: vec4<f32>,
 };
@@ -44,9 +46,12 @@ fn over(dst: vec4<f32>, src: vec4<f32>, coverage: f32) -> vec4<f32> {
     return vec4<f32>((src.rgb * a + dst.rgb * dst.a * (1.0 - a)) / out_a, out_a);
 }
 
-// Distance to the path; negative inside a polygon.
-fn path_distance(p: vec2<f32>, first: u32, count: u32, closed: bool) -> f32 {
+// Distance to the path, negative inside a polygon, and the length of the path up
+// to the nearest point.
+fn path_distance(p: vec2<f32>, first: u32, count: u32, closed: bool) -> vec2<f32> {
     var best = 1e30;
+    var along = 0.0;
+    var walked = 0.0;
     var inside = false;
     for (var i = 1u; i < count + select(0u, 1u, closed); i++) {
         let a = point(first + i - 1u);
@@ -55,13 +60,18 @@ fn path_distance(p: vec2<f32>, first: u32, count: u32, closed: bool) -> f32 {
         let ap = p - a;
         let t = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
         let away = ap - ab * t;
-        best = min(best, dot(away, away));
+        let piece = length(ab);
+        if (dot(away, away) < best) {
+            best = dot(away, away);
+            along = walked + t * piece;
+        }
+        walked += piece;
         if ((a.y > p.y) != (b.y > p.y) && p.x < ab.x * (p.y - a.y) / ab.y + a.x) {
             inside = !inside;
         }
     }
     let distance = sqrt(best);
-    return select(distance, -distance, closed && inside);
+    return vec2<f32>(select(distance, -distance, closed && inside), along);
 }
 
 @fragment
@@ -84,7 +94,13 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
         }
         var d = 0.0;
         if (kind < BOX) {
-            d = path_distance(p, first, u32(shape.info.z), kind == POLYGON);
+            let path = path_distance(p, first, u32(shape.info.z), kind == POLYGON);
+            d = path.x;
+            let dash = shape.fill.x * picture.header.y * pixel;
+            let period = dash + shape.fill.y * picture.header.y * pixel;
+            if (kind == 0u && dash > 0.0 && path.y % period > dash) {
+                continue;
+            }
         } else {
             // Points: centre, half size, direction of the first axis, radius.
             let axis = point(first + 2u);

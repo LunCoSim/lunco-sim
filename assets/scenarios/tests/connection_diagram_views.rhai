@@ -78,7 +78,7 @@ fn view_selected(me) { this.poll_diagram() && this.d.view == VIEW }
 
 fn move_node(me) {
     this.waiting_for = "the stored placement";
-    cmd("MoveConnectionViewNode", #{ view_id: this.id, view: VIEW, path: this.path, x: 10.0, y: 20.0 });
+    cmd("MoveConnectionNodes", #{ view_id: this.id, nodes: [#{ key: this.path, x: 10.0, y: 20.0 }] });
 }
 
 fn placement_count(d) { definition(d, VIEW).positions.len() }
@@ -91,7 +91,7 @@ fn verify_placement_and_move_absent(me) {
     this.checks.push(t_true(node != () && node.x == 10.0 && node.y == 20.0, "typed placement updates the displayed node"));
     this.checks.push(t_true(definition(d, "Overview").positions.len() == 0, "other named view retains independent automatic layout"));
     this.waiting_for = "the missing-node rejection";
-    this.result = cmd("MoveConnectionViewNode", #{ view_id: this.id, view: VIEW, path: "/AbsentDiagramPrim", x: 1.0, y: 2.0 });
+    this.result = cmd("MoveConnectionNodes", #{ view_id: this.id, nodes: [#{ key: "/AbsentDiagramPrim", x: 1.0, y: 2.0 }] });
 }
 
 fn command_settled_diagram(me) { (rejected(this.result) || command_result(this.result.id).status != "pending") && this.poll_diagram() }

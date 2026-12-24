@@ -591,7 +591,10 @@ about a quarter of that. Refresh and pointer passes stay near the median.
 An egui panel costs time only in a pass, about 30 times a second while live. An
 HTML panel costs time in every frame: Joint State with live joints adds 0.3 ms
 to a frame. As an egui panel it cost 0.28 ms per pass, 0.06 ms averaged over
-every frame. Two rules keep an idle HTML panel cheap:
+every frame. A diagram adds 0.3 ms whether it shows 35 cards or 2,000 of
+them zoomed out, and about 0.7 ms close to cards full of ports. That holds
+because a card is HTML only while it is readable and near the view (`far` in
+the manifest). Two rules keep an idle HTML panel cheap:
 
 - **Write a component only when its value differs.** A write to `Node` or
   `ClassList` starts a style or layout pass even when the value is the same.

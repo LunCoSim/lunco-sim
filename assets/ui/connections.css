@@ -1,0 +1,115 @@
+@import "property_panel.css";
+
+:root {
+  --ui-document-fill: var(--button-background);
+  --ui-topology-fill: var(--button-background);
+  --ui-interface-fill: var(--button-background);
+  --ui-bindings-fill: var(--button-background);
+  --ui-inspector-fill: var(--button-background);
+  --ui-scene-fill: var(--button-background);
+  --ui-view-display: none;
+  --ui-scene-display: none;
+  --ui-document-display: none;
+  --ui-back-display: none;
+  --ui-message-display: none;
+  --ui-diagram-display: none;
+  --ui-side-display: none;
+  --ui-side-width: 0px;
+}
+
+.connections-bar { flex-wrap: wrap; row-gap: var(--space-item); }
+#connections-scene { background-color: var(--ui-scene-fill); }
+#connections-document { background-color: var(--ui-document-fill); }
+#connections-topology { background-color: var(--ui-topology-fill); }
+#connections-interface { background-color: var(--ui-interface-fill); }
+#connections-bindings { background-color: var(--ui-bindings-fill); }
+#connections-inspector { background-color: var(--ui-inspector-fill); }
+#connections-view-tools { display: var(--ui-view-display); }
+#connections-edit { display: var(--ui-scene-display); }
+#connections-document-tools { display: var(--ui-document-display); }
+#connections-path-bar { display: var(--ui-view-display); }
+#connections-back { display: var(--ui-back-display); }
+.connections-level { border-color: transparent; background-color: transparent; }
+.connections-level:hover { border-color: var(--accent-color); }
+#connections-message { display: var(--ui-message-display); }
+
+#connections-body {
+  display: flex;
+  flex-grow: 1;
+  min-height: 0px;
+  column-gap: var(--space-item);
+}
+#connections-graph {
+  display: var(--ui-diagram-display);
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-width: 0px;
+}
+#connections-diagram { width: 100%; height: 100%; overflow: clip; }
+#connections-side {
+  display: var(--ui-side-display);
+  flex-direction: column;
+  flex-grow: 0;
+  flex-shrink: 0;
+  flex-basis: auto;
+  width: var(--ui-side-width);
+  height: 100%;
+}
+
+/* Cards are in diagram units, which are pixels at zoom 1. */
+.diagram-node-card {
+  border-width: 1px;
+  border-radius: 6px;
+  border-color: var(--panel-border);
+  background-color: var(--ui-fill);
+}
+.diagram-port-label { font-size: var(--font-dense); color: var(--muted-color); }
+.diagram-wire-label { font-size: var(--font-dense); color: var(--text-color); }
+.diagram-wire-label.active { color: var(--ok-color); }
+
+.card { flex-direction: column; align-items: center; width: 100%; height: 100%; }
+.card-line {
+  position: absolute;
+  left: 0px;
+  top: -1px;
+  width: 100%;
+  height: 2px;
+  background-color: var(--ui-accent);
+}
+.card-title {
+  margin: 6px 6px 4px var(--ui-inset);
+  font-size: var(--font-label);
+  color: var(--text-color);
+  -bevy-line-break: no-wrap;
+}
+.card-badge {
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: var(--font-caption);
+  color: var(--ui-badge-color);
+  background-color: var(--ui-tint);
+  -bevy-line-break: no-wrap;
+}
+.card-left { position: absolute; left: 9px; top: 29px; font-size: var(--font-caption); color: var(--ui-left-color); }
+.card-right { position: absolute; right: 9px; top: 29px; font-size: var(--font-caption); color: var(--ui-right-color); }
+/* Between the two columns of ports, which reach down to the same line. */
+.card-bindings {
+  bottom: 5px;
+  position: absolute;
+  font-size: var(--font-caption);
+  color: var(--muted-color);
+}
+
+.group-frame {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 100%;
+  height: var(--ui-frame-height);
+  padding: 0px 6px;
+  border-width: 1px;
+  border-color: var(--accent-color);
+  border-radius: var(--radius-panel);
+  background-color: var(--ui-tint);
+}
+.group-title { position: absolute; left: 6px; top: 14px; font-size: var(--font-label); color: var(--text-color); -bevy-line-break: no-wrap; }

@@ -43,7 +43,7 @@ impl SurfaceRows<'_> {
         if self.forms.published_rows(namespace, source).is_some() {
             2 * self.forms.data_source_revision(namespace, source) + 1
         } else {
-            2 * self.exposures.namespace_revision(namespace)
+            2 * self.exposures.property_revision(namespace, source)
         }
     }
 }
