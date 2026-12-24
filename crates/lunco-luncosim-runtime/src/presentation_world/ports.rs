@@ -12,7 +12,6 @@
 //! endpoints and terminal failure. Writes are not replicated: panels send
 //! commands to the simulation.
 
-use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -26,7 +25,7 @@ use lunco_cosim_core::{
     BrokenConnection, ConnectionBinding, CosimDiagnostics, PortHolds, SimConnection,
 };
 use lunco_port_core::ports::{
-    PortBackend, PortDirection, PortMetadata, PortRegistry, PortTopologyRevision,
+    PortBackend, PortContract, PortDirection, PortHandle, PortRegistry, PortTopologyRevision,
 };
 use lunco_usd_sim_core::UsdWiredConnection;
 
@@ -42,45 +41,69 @@ pub(super) fn port_demand_cell() -> PortDemandCell {
     Arc::new(ArrayQueue::new(1))
 }
 
-/// One declared port as the window holds it.
-#[derive(Clone, PartialEq)]
-struct PortRow {
-    name: String,
-    direction: PortDirection,
-    metadata: PortMetadata,
+/// The declared ports of one simulation entity. They never change: another
+/// declaration has another `key`.
+struct PortDeclarations {
+    ports: Vec<PortContract>,
+    key: u64,
+}
+
+/// The live state of one declared port.
+#[derive(Clone, Copy, Default)]
+struct PortSample {
     value: Option<f64>,
     held: Option<f64>,
+}
+
+impl PartialEq for PortSample {
+    /// Bitwise, so a port that stays at NaN is unchanged.
+    fn eq(&self, other: &Self) -> bool {
+        self.value.map(f64::to_bits) == other.value.map(f64::to_bits)
+            && self.held.map(f64::to_bits) == other.held.map(f64::to_bits)
+    }
+}
+
+/// One entity's ports as they cross to the window. Both parts are shared, so
+/// sending and applying new samples copies no declaration.
+#[derive(Clone)]
+struct PortReplica {
+    declared: Arc<PortDeclarations>,
+    /// One sample per declared port; empty while the entity is not demanded.
+    samples: Arc<[PortSample]>,
 }
 
 /// The replica of one simulation entity's ports.
 #[derive(Component)]
 struct PresentedPorts {
-    rows: Vec<PortRow>,
-    /// Identity of the declarations, without the samples.
-    key: u64,
+    replica: PortReplica,
     /// A consumer read a value since the last demand pass.
     read: AtomicBool,
 }
 
-fn declaration_key(rows: &[PortRow]) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    for row in rows {
-        (&row.name, row.direction).hash(&mut hasher);
-        format!("{:?}", row.metadata).hash(&mut hasher);
+impl PresentedPorts {
+    fn ports(&self) -> &[PortContract] {
+        &self.replica.declared.ports
     }
-    hasher.finish()
+
+    fn sample(&self, index: usize) -> Option<f64> {
+        self.read.store(true, Ordering::Relaxed);
+        self.replica.samples.get(index)?.value
+    }
 }
 
 fn read_replica(world: &World, entity: Entity, name: &str, side: PortDirection) -> Option<f64> {
     let ports = world.get::<PresentedPorts>(entity)?;
-    ports.read.store(true, Ordering::Relaxed);
-    ports
-        .rows
-        .iter()
-        .find(|row| {
-            row.name == name && (row.direction == side || row.direction == PortDirection::InOut)
-        })?
-        .value
+    let index = ports.ports().iter().position(|port| {
+        port.name == name && (port.direction == side || port.direction == PortDirection::InOut)
+    });
+    // Reading an undeclared port still demands the entity.
+    ports.sample(index.unwrap_or(usize::MAX))
+}
+
+fn read_replica_slot(world: &World, entity: Entity, slot: u64) -> Option<f64> {
+    world
+        .get::<PresentedPorts>(entity)?
+        .sample(usize::try_from(slot).ok()?)
 }
 
 const PRESENTED_PORTS_BACKEND: PortBackend = PortBackend {
@@ -94,33 +117,27 @@ const PRESENTED_PORTS_BACKEND: PortBackend = PortBackend {
     topology_key: |world, entity| {
         world
             .get::<PresentedPorts>(entity)
-            .map_or(0, |ports| ports.key)
+            .map_or(0, |ports| ports.replica.declared.key)
     },
     declare_ports: |world, entity, out| {
         if let Some(ports) = world.get::<PresentedPorts>(entity) {
-            for row in &ports.rows {
-                out.declare(&row.name, row.direction, None);
+            for (slot, port) in (0..).zip(ports.ports()) {
+                out.declare(&port.name, port.direction, Some(slot));
             }
         }
     },
-    metadata: |world, entity, name, direction, _| {
+    metadata: |world, entity, _, _, slot| {
         world
             .get::<PresentedPorts>(entity)
-            .and_then(|ports| {
-                ports
-                    .rows
-                    .iter()
-                    .find(|row| row.name == name && row.direction == direction)
-                    .or_else(|| ports.rows.iter().find(|row| row.name == name))
-            })
-            .map(|row| row.metadata.clone())
+            .and_then(|ports| ports.ports().get(usize::try_from(slot?).ok()?))
+            .map(|port| port.metadata.clone())
             .expect("the registry asks metadata only of a declared port")
     },
     read_output: |world, entity, name| read_replica(world, entity, name, PortDirection::Out),
     read_input: |world, entity, name| read_replica(world, entity, name, PortDirection::In),
     initial_expression: None,
-    read_slot: None,
-    read_input_slot: None,
+    read_slot: Some(read_replica_slot),
+    read_input_slot: Some(read_replica_slot),
     write_slot: None,
 };
 
@@ -172,35 +189,45 @@ fn publish_port_demand(
     }
 }
 
-fn apply_ports(entity: &mut EntityWorldMut, rows: Option<Vec<PortRow>>) {
+fn has_holds(replica: Option<&PortReplica>) -> bool {
+    replica.is_some_and(|replica| replica.samples.iter().any(|sample| sample.held.is_some()))
+}
+
+fn apply_ports(entity: &mut EntityWorldMut, replica: Option<PortReplica>) {
     let id = entity.id();
-    let held = rows.clone().unwrap_or_default();
-    entity.world_scope(|world| {
-        let mut holds = world.get_resource_or_init::<PortHolds>();
-        holds.clear_entity(id);
-        for row in held {
-            if let Some(value) = row.held {
-                holds.hold_program(id, row.name, value);
+    let previous = entity.get::<PresentedPorts>().map(|ports| &ports.replica);
+    let declared = replica.as_ref().map(|replica| replica.declared.key);
+    let redeclared = previous.map(|replica| replica.declared.key) != declared;
+    if has_holds(previous) || has_holds(replica.as_ref()) {
+        let next = replica.clone();
+        entity.world_scope(|world| {
+            let mut holds = world.get_resource_or_init::<PortHolds>();
+            holds.clear_entity(id);
+            let Some(next) = next else { return };
+            for (port, sample) in next.declared.ports.iter().zip(&*next.samples) {
+                if let Some(value) = sample.held {
+                    holds.hold_program(id, port.name.clone(), value);
+                }
+            }
+        });
+    }
+    match replica {
+        Some(replica) => {
+            // New samples keep the read flag a consumer may just have set.
+            if let Some(mut ports) = entity.get_mut::<PresentedPorts>() {
+                ports.replica = replica;
+            } else {
+                entity.insert(PresentedPorts {
+                    replica,
+                    read: AtomicBool::new(false),
+                });
             }
         }
-    });
-    let changed = match rows {
-        Some(rows) => {
-            let key = declaration_key(&rows);
-            let previous = entity.get::<PresentedPorts>();
-            let changed = previous.is_none_or(|ports| ports.key != key);
-            // A sample update keeps the read flag a consumer may just have set.
-            let read = previous.is_some_and(|ports| ports.read.load(Ordering::Relaxed));
-            entity.insert(PresentedPorts {
-                rows,
-                key,
-                read: AtomicBool::new(read),
-            });
-            changed
+        None => {
+            entity.remove::<PresentedPorts>();
         }
-        None => entity.take::<PresentedPorts>().is_some(),
-    };
-    if changed {
+    }
+    if redeclared {
         entity.world_scope(|world| {
             world.get_resource_or_init::<PortTopologyRevision>().bump();
         });
@@ -215,31 +242,118 @@ pub fn mirror_ports_to_presentation(app: &mut App) {
     );
 }
 
+/// What the window last received for one entity.
+struct SentEntity {
+    id: GlobalEntityId,
+    /// The registry's port-identity key these declarations were read at.
+    topology_key: u64,
+    /// The owner of each declared port, which samples are read through.
+    handles: Vec<PortHandle>,
+    replica: PortReplica,
+}
+
 #[derive(Default)]
 struct SentPorts {
     revision: Option<u64>,
-    rows: HashMap<Entity, (GlobalEntityId, Vec<PortRow>)>,
+    entities: HashMap<Entity, SentEntity>,
     demanded: HashSet<GlobalEntityId>,
+    /// Key of the newest [`PortDeclarations`].
+    last_key: u64,
 }
 
-fn port_rows(
-    registry: &PortRegistry,
-    world: &World,
-    entity: Entity,
-    demanded: bool,
-) -> Vec<PortRow> {
-    let holds = world.get_resource::<PortHolds>().filter(|_| demanded);
-    registry
-        .entity_port_infos(world, entity)
-        .into_iter()
-        .map(|info| PortRow {
-            held: holds.and_then(|holds| holds.get(entity, &info.name)),
-            value: info.value.filter(|_| demanded),
-            name: info.name,
-            direction: info.direction,
-            metadata: info.metadata,
-        })
-        .collect()
+impl SentPorts {
+    /// Read the declarations that are new or changed and drop the entities that
+    /// no longer have ports. Returns the entities the window must hear about.
+    fn catalogue(
+        &mut self,
+        registry: &PortRegistry,
+        world: &mut World,
+    ) -> (HashSet<Entity>, Vec<(GlobalEntityId, bool)>) {
+        let live: HashMap<Entity, (GlobalEntityId, u64)> = registry
+            .port_entities_with_topology_keys(world)
+            .into_iter()
+            .filter_map(|(entity, key)| {
+                Some((entity, (*world.get::<GlobalEntityId>(entity)?, key)))
+            })
+            .collect();
+        let mut retired = Vec::new();
+        self.entities.retain(|entity, sent| {
+            let keep = live.get(entity).is_some_and(|(id, _)| *id == sent.id);
+            if !keep {
+                retired.push((sent.id, world.get_entity(*entity).is_ok()));
+            }
+            keep
+        });
+        let mut changed = HashSet::new();
+        for (entity, (id, topology_key)) in live {
+            let sent = self.entities.get_mut(&entity);
+            if sent
+                .as_ref()
+                .is_some_and(|sent| sent.topology_key == topology_key)
+            {
+                continue;
+            }
+            let (handles, ports): (Vec<_>, Vec<_>) = registry
+                .entity_port_contracts(world, entity)
+                .into_iter()
+                .unzip();
+            if let Some(sent) = sent {
+                sent.topology_key = topology_key;
+                sent.handles = handles;
+                if sent.replica.declared.ports == ports {
+                    continue;
+                }
+                self.last_key += 1;
+                sent.replica = PortReplica {
+                    declared: Arc::new(PortDeclarations {
+                        ports,
+                        key: self.last_key,
+                    }),
+                    samples: Arc::from([]),
+                };
+            } else {
+                self.last_key += 1;
+                let replica = PortReplica {
+                    declared: Arc::new(PortDeclarations {
+                        ports,
+                        key: self.last_key,
+                    }),
+                    samples: Arc::from([]),
+                };
+                self.entities.insert(
+                    entity,
+                    SentEntity {
+                        id,
+                        topology_key,
+                        handles,
+                        replica,
+                    },
+                );
+            }
+            changed.insert(entity);
+        }
+        (changed, retired)
+    }
+}
+
+impl SentEntity {
+    fn sample(&self, registry: &PortRegistry, world: &World, entity: Entity) -> Vec<PortSample> {
+        let holds = world.get_resource::<PortHolds>();
+        self.handles
+            .iter()
+            .zip(&self.replica.declared.ports)
+            .map(|(handle, port)| PortSample {
+                value: registry.read_port_for_handle(
+                    world,
+                    *handle,
+                    entity,
+                    &port.name,
+                    port.direction,
+                ),
+                held: holds.and_then(|holds| holds.get(entity, &port.name)),
+            })
+            .collect()
+    }
 }
 
 fn send_mirrored_ports(
@@ -254,52 +368,37 @@ fn send_mirrored_ports(
     let revision = world
         .get_resource::<PortTopologyRevision>()
         .map(|revision| revision.0);
-    let catalogue = sent.revision != revision || identified.iter(world).next().is_some();
+    let recatalogue = sent.revision != revision || identified.iter(world).next().is_some();
     sent.revision = revision;
-
-    // Entities to sample now: the demanded ones, and those just released,
-    // whose replicas drop their samples.
-    let previous = sent.demanded.clone();
     if let Some(demand) = demand {
         sent.demanded = demand.iter().copied().collect();
     }
-    let targets: Vec<(Entity, GlobalEntityId)> = if catalogue {
-        registry
-            .port_entities(world)
-            .into_iter()
-            .filter_map(|entity| Some((entity, *world.get::<GlobalEntityId>(entity)?)))
-            .collect()
+    let (changed, retired) = if recatalogue {
+        sent.catalogue(&registry, world)
     } else {
-        sent.rows
-            .iter()
-            .filter(|(_, (id, _))| sent.demanded.contains(id) || previous.contains(id))
-            .map(|(entity, (id, _))| (*entity, *id))
-            .collect()
+        default()
     };
 
-    let mut rows = Vec::new();
-    if catalogue {
-        let live: HashSet<Entity> = targets.iter().map(|(entity, _)| *entity).collect();
-        sent.rows.retain(|entity, (id, _)| {
-            let keep = live.contains(entity);
-            if !keep {
-                let lives = world.get_entity(*entity).is_ok();
-                rows.push((*id, MirroredRow::removed(lives)));
-            }
-            keep
-        });
-    }
-    for (entity, id) in targets {
-        let next = port_rows(&registry, world, entity, sent.demanded.contains(&id));
-        if sent
-            .rows
-            .get(&entity)
-            .is_some_and(|(sent_id, sent_rows)| *sent_id == id && *sent_rows == next)
-        {
+    let mut rows: Vec<(GlobalEntityId, MirroredRow<PortReplica>)> = retired
+        .into_iter()
+        .map(|(id, lives)| (id, MirroredRow::removed(lives)))
+        .collect();
+    let SentPorts {
+        entities, demanded, ..
+    } = &mut *sent;
+    for (entity, sent) in entities {
+        // A released entity drops its samples.
+        let samples = if demanded.contains(&sent.id) {
+            sent.sample(&registry, world, *entity)
+        } else {
+            Vec::new()
+        };
+        if *sent.replica.samples != *samples {
+            sent.replica.samples = samples.into();
+        } else if !changed.contains(entity) {
             continue;
         }
-        sent.rows.insert(entity, (id, next.clone()));
-        rows.push((id, MirroredRow::Present(next)));
+        rows.push((sent.id, MirroredRow::Present(sent.replica.clone())));
     }
     if rows.is_empty() {
         return;
@@ -663,5 +762,84 @@ mod tests {
             assert_eq!([connection.start_element, connection.end_element], ends);
             assert_eq!(connection.scale, 2.0);
         }
+    }
+
+    #[test]
+    fn new_samples_cross_without_redeclaring_the_ports() {
+        let (end, link) = super::super::presentation_channel();
+        let mut simulation = App::new();
+        simulation
+            .insert_resource(end.feed)
+            .insert_resource(PortRegistry::default())
+            .init_resource::<PortTopologyRevision>()
+            .add_systems(Update, send_mirrored_ports);
+        let mut window = App::new();
+        window.add_plugins(lunco_api::ApiEntityRegistryPlugin);
+        window.init_resource::<Time<Real>>();
+        install_port_replicas(&mut window, Arc::clone(&link.port_demand));
+        let source = simulation
+            .world_mut()
+            .spawn((
+                GlobalEntityId::from_raw(1),
+                InputPorts::with_defaults([("throttle".to_owned(), 0.25)]),
+            ))
+            .id();
+        let replica = window.world_mut().spawn(GlobalEntityId::from_raw(1)).id();
+        window.world_mut().flush();
+
+        // Returns the number of port updates the window received.
+        let step = |simulation: &mut App, window: &mut App| {
+            simulation.update();
+            let mut received = 0;
+            while let Ok(message) = link.receiver.try_recv() {
+                if let FeedMessage::Apply(apply) = message {
+                    (apply.0)(window.world_mut());
+                    received += 1;
+                }
+            }
+            let world = window.world();
+            let value = world
+                .resource::<PortRegistry>()
+                .read_input_port(world, replica, "throttle");
+            window.update();
+            (received, value)
+        };
+        let declared = |window: &App| {
+            let world = window.world();
+            (
+                Arc::as_ptr(
+                    &world
+                        .get::<PresentedPorts>(replica)
+                        .unwrap()
+                        .replica
+                        .declared,
+                ),
+                world.resource::<PortTopologyRevision>().0,
+            )
+        };
+        step(&mut simulation, &mut window);
+        assert_eq!(step(&mut simulation, &mut window), (1, Some(0.25)));
+        let before = declared(&window);
+
+        assert_eq!(
+            step(&mut simulation, &mut window),
+            (0, Some(0.25)),
+            "an unchanged value is not sent"
+        );
+        simulation
+            .world_mut()
+            .get_mut::<InputPorts>(source)
+            .unwrap()
+            .values
+            .set("throttle", f64::NAN);
+        let (received, value) = step(&mut simulation, &mut window);
+        assert_eq!(received, 1);
+        assert!(value.unwrap().is_nan());
+        assert_eq!(
+            step(&mut simulation, &mut window).0,
+            0,
+            "a port that stays at NaN is unchanged"
+        );
+        assert_eq!(declared(&window), before, "samples redeclare no port");
     }
 }

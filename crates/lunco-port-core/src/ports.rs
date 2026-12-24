@@ -1040,6 +1040,18 @@ impl fmt::Display for PortMetadataError {
 
 impl std::error::Error for PortMetadataError {}
 
+/// What an owner declares about a port, independent of its live value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PortContract {
+    /// Port name — the key in the owning backend, or the canonical name for a
+    /// single-value backend.
+    pub name: String,
+    /// Causality.
+    pub direction: PortDirection,
+    /// Owner-provided type, unit, validation, source, and authority.
+    pub metadata: PortMetadata,
+}
+
 /// A discovered port with its live value and owner-provided metadata.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PortInfo {
@@ -2192,6 +2204,41 @@ impl PortRegistry {
         entity: Entity,
         requested_names: Option<&HashSet<&str>>,
     ) -> Vec<(PortHandle, PortInfo)> {
+        self.entity_port_contracts_matching(world, entity, requested_names)
+            .into_iter()
+            .map(|(handle, port)| {
+                let value =
+                    self.read_port_for_handle(world, handle, entity, &port.name, port.direction);
+                (
+                    handle,
+                    PortInfo {
+                        name: port.name,
+                        direction: port.direction,
+                        value,
+                        metadata: port.metadata,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// Enumerate every exposed port with its owning backend handle, without
+    /// reading a value. Read samples later through the handle with
+    /// [`read_port_for_handle`](Self::read_port_for_handle).
+    pub fn entity_port_contracts(
+        &self,
+        world: &World,
+        entity: Entity,
+    ) -> Vec<(PortHandle, PortContract)> {
+        self.entity_port_contracts_matching(world, entity, None)
+    }
+
+    fn entity_port_contracts_matching(
+        &self,
+        world: &World,
+        entity: Entity,
+        requested_names: Option<&HashSet<&str>>,
+    ) -> Vec<(PortHandle, PortContract)> {
         let mut out = Vec::new();
         for (backend_index, backend) in self.backends.iter().enumerate() {
             let mut ports = Vec::new();
@@ -2215,11 +2262,9 @@ impl PortRegistry {
                     slot,
                     reader,
                 };
-                let value =
-                    self.read_port_for_handle(world, handle, entity, &port.name, port.direction);
                 out.push((
                     handle,
-                    PortInfo {
+                    PortContract {
                         metadata: (backend.metadata)(
                             world,
                             entity,
@@ -2229,7 +2274,6 @@ impl PortRegistry {
                         ),
                         name: port.name,
                         direction: port.direction,
-                        value,
                     },
                 ));
             }

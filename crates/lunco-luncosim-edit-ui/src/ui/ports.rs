@@ -318,16 +318,24 @@ impl Decorations {
     }
 }
 
+/// The declared ports of an entity, without samples: reading a value makes the
+/// simulation publish that entity's ports, so only shown entities are read, by
+/// [`refresh_values`].
 fn read_ports(registry: &PortRegistry, world: &World, entity: Entity) -> Vec<PortRow> {
     let mut ports: Vec<_> = registry
-        .entity_port_infos_with_handles(world, entity)
+        .entity_port_contracts(world, entity)
         .into_iter()
-        .map(|(owner, info)| PortRow {
-            display_name: lunco_core::humanize_identifier(&info.name),
+        .map(|(owner, port)| PortRow {
+            display_name: lunco_core::humanize_identifier(&port.name),
             owner,
             wired: false,
             held: None,
-            info,
+            info: PortInfo {
+                name: port.name,
+                direction: port.direction,
+                value: None,
+                metadata: port.metadata,
+            },
         })
         .collect();
     ports.sort_by(|a, b| a.info.name.cmp(&b.info.name));
@@ -895,7 +903,10 @@ mod tests {
         );
         let decorations = Decorations::read(&mut world);
         refresh_values(&world, &mut view, &decorations, &HashSet::new());
-        assert_eq!(view.entities[0].ports[0].info.value, Some(0.0));
+        assert_eq!(
+            view.entities[0].ports[0].info.value, None,
+            "a port nobody looks at is not read"
+        );
         refresh_values(&world, &mut view, &decorations, &HashSet::from([first]));
         assert_eq!(view.entities[0].ports[0].info.value, Some(0.75));
 
