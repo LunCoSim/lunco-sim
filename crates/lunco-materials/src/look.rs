@@ -87,7 +87,7 @@ pub enum TextureLayer {
     Normal,
     /// Camera-local, georeferenced terrain relief, derived from the height oracle.
     TerrainRelief,
-    /// Pre-baked sun visibility (R8Unorm), so the fragment shader samples once
+    /// Sun visibility drawn over the terrain footprint (R8Unorm), so the fragment shader samples once
     /// instead of running the configured horizon march.
     ShadowCache,
     /// Site-local albedo supplied to a lunar-surface continuation shader while

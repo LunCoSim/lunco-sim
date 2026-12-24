@@ -792,14 +792,11 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
         } else {
             None
         };
-        let shadow_caches = QueryState::<(Entity, &lunco_environment::HorizonShadowCache, Has<lunco_environment::horizon::ShadowCacheBakeTask>, Option<&crate::stream_viz::TileShadowCache>)>::try_new(world)
-            .map(|mut query| query.iter(world).map(|(entity, cache, pending, bound)| {
-                let stats = world.get_resource::<lunco_render::data_texture::DataTextureUpdates>()
-                    .and_then(|updates| updates.uploaded.get(&cache.image.id()));
+        let shadow_caches = QueryState::<(Entity, &lunco_environment::HorizonShadowCache, Option<&crate::stream_viz::TileShadowCache>)>::try_new(world)
+            .map(|mut query| query.iter(world).map(|(entity, cache, bound)| {
                 api_value!({ "source": entity.to_bits(), "image": format!("{:?}", cache.image.id()),
-                    "sampled_sun_local": cache.sampled_sun_local().to_array(), "pending": pending, "bound": bound.map(|cache| cache.on),
-                    "uploads": stats.map(|stats| api_value!({ "batches": stats.batches, "bytes": stats.bytes,
-                        "sequence": stats.sequence, "texture_allocations": stats.texture_allocations })) })
+                    "sampled_sun_local": cache.sampled_sun_local().to_array(), "bound": bound.map(|cache| cache.on),
+                    "requested": cache.revision(), "drawn": cache.drawn_revision() })
             }).collect::<Vec<_>>());
         let camera_cover =
             QueryState::<(Entity, &DemHeightField, &crate::stream_viz::LodTiles)>::try_new(world)

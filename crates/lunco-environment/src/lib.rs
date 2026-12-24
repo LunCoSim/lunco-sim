@@ -92,8 +92,9 @@ pub struct ProbeOccluderPaths(pub Vec<String>);
 /// `lunco-render-bevy::horizon_shade`. See the module docs.
 pub mod horizon;
 pub use horizon::{
-    HeightField, HorizonMap, HorizonShadowCache, HorizonShadowCacheConfig, HorizonShadowPlugin,
-    SunQuery, authored_angular_diameter_deg, disc_fraction_above_edge, horizon_march_parameters,
+    HeightField, HorizonMap, HorizonShadowCache, HorizonShadowCacheConfig,
+    HorizonShadowCacheRenderer, HorizonShadowCacheSet, HorizonShadowPlugin, SunQuery,
+    authored_angular_diameter_deg, disc_fraction_above_edge, horizon_march_parameters,
     install_horizon_map_from_field, pick_sun,
 };
 

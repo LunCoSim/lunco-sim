@@ -340,9 +340,8 @@ independent curve mesh is hidden on terrain. Pointer context resolves the
 annotation identity only on a foreground terrain hit, preserving occlusion by
 vehicles/props and the curve's authored pointer policy.
 
-The same typed upload owner accepts complete R8Unorm horizon visibility updates.
-Equal-size shadow bakes keep both the Image handle and GPU texture allocation;
-the CPU recovery bytes update without emitting an asset modification. The render
+Sparse updates keep both the Image handle and GPU texture allocation; the CPU
+recovery bytes update without emitting an asset modification. The render
 adapter acknowledges bytes, batches, sequence and observed texture allocations.
 Format/extent violations are reported at that boundary.
 

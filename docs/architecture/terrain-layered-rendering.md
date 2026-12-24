@@ -428,8 +428,8 @@ feed. Daytime angular drift is coalesced, but a change across local `sun_dir.y =
 always reaches the material because it changes the shader's night branch.
 Authored angular-radius changes compare exact GPU values, including zero.
 
-The visibility cache stores an endpoint-inclusive nodal grid, matching the CPU
-bake's `i / (resolution - 1)` footprint coordinates. Its shader maps those nodes
+The visibility cache stores an endpoint-inclusive nodal grid: node `i` lies at
+`i / (resolution - 1)` of the footprint. Its shader maps those nodes
 to texel centres before bilinear sampling and clamps at the footprint boundary;
 raw normalized UVs would shift shadow edges by up to half a cache texel. The
 `shadow_cache_sampling` graphics fixture checks nodes, fractional interpolation,
@@ -439,19 +439,52 @@ The cache binding stays resident across the local horizon. A shared shader gate
 checks the current Sun direction before sampling: at or below the DEM's horizontal
 plane, visibility is zero even inside native cascade range. This finite-site
 point-source gate is separate from whole-body occlusion and from sky visibility.
-Sunrise uses the same angular replacement scheduler as daytime; small direction
-changes use chord distance so f32 cosine rounding cannot suppress a refresh.
+Sunrise asks for a drawing in the same way as daytime; small direction changes
+use chord distance so f32 cosine rounding cannot suppress one.
 The shared light projector compares its rendered quaternion directly, preserving
 small direction changes through the horizon without an angular dead zone.
-One native worker per terrain retains the last completed angular presentation
-sample until the next bake finishes. It does not delay physics or claim that
-old pixels represent the current Sun exactly. Completed results are fenced by
-heightfield identity and sampling quality. Equal-size R8 updates use the shared
-`lunco-render::data_texture` queue, preserving GPU allocation and material binding. Uploads run strictly
-before the render submission set because the GPU queue uses interior mutability.
-`TerrainLodStatus.shadow_caches` exposes sampled direction, pending work, binding,
-and acknowledged upload/allocation counts. The `sunrise_shadow_cache` editor
-fixture exercises repeated crossings and fixed physics cadence.
+
+#### The moving Sun: owners and what is shared
+
+At 100,000 times the normal rate the Sun crosses the lunar sky at about 14 degrees
+per second, so a shadow image that takes a second to prepare shows as a jump. The
+image is therefore drawn on the GPU, in the frame that shows it.
+
+| Owner | What it holds |
+|---|---|
+| Celestial clock and ephemeris, or the authored `UsdLuxDistantLight` | The Sun's direction and angular size. This is the only source; everything below reads it. |
+| `lunco-environment::horizon` | Which Sun a terrain's shadow image is for. It asks for a drawing when the Sun has turned by the Graphics threshold, crossed the horizon, or changed size, and when the heightfield or quality changed. |
+| `lunco-render-bevy::horizon_cache` | The drawing: one pass over the terrain's height texture with the `sun_visibility` march of `heightfield_sun.wesl`, before the cameras of the same frame. |
+| `lunco-terrain-surface::solar_visibility` | The light on panels and probes, per fixed tick, from the f64 terrain. |
+
+Drawing and physics share the Sun and the terrain, and nothing else. The image is
+never read back, so the frame rate, the graphics settings and a missing GPU cannot
+change the power of a panel. The image and the fragment march share one WESL
+function, so near and far ground follow one law.
+
+Each drawing replaces the whole image, and the texture and its material binding
+stay the same. The `lunco_horizon_cache` GPU span measures it: about 0.5 ms for
+512 by 512 nodes and 0.02 ms of CPU time. A Sun that stands still, or is down,
+draws nothing. Without a renderer nobody asks for a drawing.
+`TerrainLodStatus.shadow_caches` reports the Sun of the latest request, the
+`requested` and `drawn` counts, and the binding.
+
+A probe point needs the height of the skyline under the Sun's disc. All rays of
+one vertical plane cross the same ground, so `SurfaceOracle::skyline_slope` walks
+it once, keeps the steepest certified slope, and refines only the ground that
+could still rise above it. The result and its cost depend on the terrain, the
+point and the Sun only, never on earlier ticks. Work stays far below the tick
+quota with the Sun on the horizon, where separate rays would each refine the same
+grazing ground. A quota that does run out stops the simulation with
+`solar-sample-unavailable`; no light value is guessed.
+
+The `accelerated_sun_shadows` editor fixture runs the sky at 100,000 times through
+two lunar days. It checks the turn of the Sun per drawing, that a still Sun draws
+nothing, and every fully lit or fully dark panel reading against the public
+terrain ray query. `sunrise_shadow_cache` covers repeated horizon crossings and
+the fixed physics cadence.
+
+#### Sun disc
 
 Procedural sky disc radius and heightfield penumbra use the same authored
 `UsdLuxDistantLight.inputs:angle`. Opaque scene depth clips the disc from the
@@ -472,8 +505,9 @@ the probe's explicitly authored sampling points, capped by what natural bodies
 leave clear ([`23-domain-environment.md`](23-domain-environment.md)). The disc size is the target's
 resolved apparent angular radius: `asin(R/d)` from its real radius and live
 distance, or the angle a directional light authored. For each point the sampler
-tests the lower and upper limbs, then bisects ray elevation across the disc in
-the target's vertical plane to locate the occluding edge, and converts it with
+finds the terrain skyline in the target's vertical plane with one walk
+(`SurfaceOracle::skyline_slope`), bisects ray elevation across the disc for the
+optical proxies and the far skyline above it, and converts the occluding edge with
 the shared `disc_fraction_above_edge` circle-segment law that the rendered
 horizon also uses. The edge is treated as horizontal across the disc: exact for
 a heightfield skyline, an approximation for an optical proxy that clips the disc

@@ -13,10 +13,10 @@ lunco-core-runtime = { path = "../lunco-core-runtime" }
 # gives `RenderLayers` + `Exposure`; `bevy_mesh` + `bevy_image` give the horizon
 # bake its `Mesh3d` input and its `Image` output. NONE of them depends on
 # `bevy_render`, so gravity, the earthshine fill, universal direction-to-cosim
-# projection AND the heightfield-shadow bakes all build and run without wgpu.
+# projection AND the heightfield bake all build and run without wgpu.
 #
 # The environment publishes camera bloom intent. The render binder applies it
-# and feeds the terrain shader from the horizon bakes.
+# draws the terrain shadow image and feeds the terrain shader.
 #
 # `zstd_rust`: `bevy_image` refuses to build without a zstd backend chosen; name it
 # here so a per-crate `cargo check/test -p lunco-environment` stands alone.

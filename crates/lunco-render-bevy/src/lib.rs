@@ -20,6 +20,7 @@ mod draw_order;
 mod failed_pipelines;
 mod gpu_culling;
 mod gpu_memory;
+mod horizon_cache;
 pub mod horizon_shade;
 mod light_transform_safety;
 pub mod link_beams;
@@ -227,6 +228,7 @@ impl Plugin for LuncoRenderPlugin {
         scene_depth::build(app);
         gpu_culling::build(app);
         data_texture::build(app);
+        horizon_cache::build(app);
         draw_order::build(app);
         light_transform_safety::build(app);
         local_light_shadow_relevance::build(app);

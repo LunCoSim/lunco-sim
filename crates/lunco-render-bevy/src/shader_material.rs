@@ -47,7 +47,7 @@
 //! ```wgsl
 //! @group(constants::MATERIAL_BIND_GROUP) @binding(1) var height_map: texture_2d<f32>;
 //! ```
-//! and optionally the pre-baked horizon shadow cache (filterable `R8Unorm`,
+//! and optionally the horizon shadow cache (filterable `R8Unorm`,
 //! sampled with `textureSampleLevel` using the shadow sampler):
 //! ```wgsl
 //! @group(constants::MATERIAL_BIND_GROUP) @binding(10) var shadow_cache: texture_2d<f32>;
@@ -127,10 +127,10 @@ pub struct ShaderMaterial {
     /// basis or a global/render-world coordinate frame.
     pub normal_map: Option<Handle<Image>>,
     /// **Horizon shadow cache** (terrain shaders, `lunco-environment`'s horizon
-    /// system). A filterable `R8Unorm` texture whose texels carry the pre-baked
+    /// system). A filterable `R8Unorm` texture whose texels carry the
     /// sun-visibility (0..1) from the SAME ray-march as
-    /// `horizon_march.wesl::sun_visibility`, computed once per sun-direction
-    /// change instead of per pixel. The terrain fragment shader does a single
+    /// `heightfield_sun.wesl::sun_visibility`, drawn once per sun-direction
+    /// change by `horizon_cache` instead of per pixel. The terrain fragment shader does a single
     /// `textureSampleLevel` of this (guarded by the `shadow_cache_on` uniform)
     /// instead of the configured march loop. `None` binds Bevy's neutral image binding;
     /// shaders that don't declare the binding are unaffected (same contract as

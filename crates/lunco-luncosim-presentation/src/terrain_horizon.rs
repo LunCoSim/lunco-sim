@@ -1,7 +1,7 @@
 //! Far-field terrain self-shadow for STREAMED terrains — the app glue between
 //! `lunco-environment`'s horizon system and `lunco-terrain-surface`'s LOD tiles.
 //!
-//! The horizon pipeline (heightfield → R8 sun-visibility cache → material
+//! The horizon pipeline (heightfield → R8 sun-visibility image → material
 //! wiring) was built for the static single-mesh terrain: its bake rasterizes
 //! `Mesh3d` triangles and its wiring touches the terrain entity's own
 //! material. A streamed terrain has neither — its ground truth is the analytic
@@ -13,7 +13,7 @@
 //! - [`start_streamed_horizon_bakes`] / [`finish_streamed_horizon_bakes`]:
 //!   sample the oracle into a `HeightField` off-thread and install the
 //!   `HorizonMap` via the mesh-less path — from there the environment's own
-//!   shadow-cache systems take over unchanged (sun-threshold re-bakes etc.).
+//!   shadow-cache systems take over unchanged.
 //! - [`reconcile_streamed_horizon_configuration`]: an exact source or mode
 //!   change retires the owned map and cache before a replacement is admitted.
 //! - [`wire_tile_shadow_cache`]: mirror the environment's per-terrain
@@ -370,7 +370,7 @@ fn wire_tile_shadow_cache(
         let (image, on) = match cache {
             Some(c) => (
                 Some(c.image.clone()),
-                f32::from(enabled && cache_quality_valid && cfg.enabled),
+                f32::from(enabled && cache_quality_valid && cfg.enabled && c.is_drawn()),
             ),
             None => (wired.map(|w| w.image.clone()), 0.0),
         };
@@ -408,6 +408,7 @@ pub(crate) fn register(app: &mut App) {
         wire_tile_shadow_cache
             .after(big_space::prelude::BigSpaceSystems::PropagateLowPrecision)
             .after(lunco_environment::finalize_sun_render_state)
+            .after(lunco_environment::HorizonShadowCacheSet)
             .before(lunco_terrain_surface::TerrainSurfaceSet::RenderShadowBinding)
             .in_set(lunco_core::RuntimeCycleSet::Visualization),
     );
