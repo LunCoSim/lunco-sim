@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**435 commands** across **63** crates. All documented.
+**437 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -34,7 +34,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Modelica modeling & simulation**
 
 - [`lunco-modelica-core`](#lunco-modelica-core) (1 command)
-- [`lunco-modelica-ui`](#lunco-modelica-ui) (44 commands)
+- [`lunco-modelica-ui`](#lunco-modelica-ui) (45 commands)
 
 **Co-simulation**
 
@@ -51,7 +51,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Workbench UI & panels**
 
-- [`lunco-ui`](#lunco-ui) (22 commands)
+- [`lunco-ui`](#lunco-ui) (23 commands)
 - [`lunco-workbench`](#lunco-workbench) (14 commands)
 
 **Scripting & scenarios**
@@ -958,23 +958,16 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `ConfirmClassPicker`
 
- Confirm (or dismiss) the "Which class should Compile/Fast Run …?" picker
- modal that appears when a package has more than one runnable model. This is
- the headless/API equivalent of clicking the dialog's button: it mirrors the
- confirm path in [`render_compile_class_picker`] exactly — pin the chosen
- class as the doc's drilled-in class (so resolution skips the picker), close
- the dialog, and re-dispatch the original Compile / Fast Run for the pick.
-
- - `qualified` `None` → use the dialog's pre-selected candidate.
- - `qualified` set    → pick that class (must be one of the candidates).
- - `cancel` `true`    → just close the dialog without running.
+ Answer the class picker that opens when a package has more than one runnable
+ model: pin the class and carry on with what the picker was opened for, or close
+ it. A class that is not offered is refused and the picker stays open.
 
 - *defined in:* `crates/lunco-modelica-ui/src/ui/commands/compile.rs`
 
 | Field | Type | Description |
 |---|---|---|
-| `qualified` | `Option < String >` |  Class to pick. `None` = the dialog's pre-selected candidate. |
-| `cancel` | `bool` |  Dismiss the picker without running (same as the Cancel button). |
+| `qualified` | `Option < String >` |  Class to pick. `None` = the class the dialog shows as picked. |
+| `cancel` | `bool` |  Close the picker without running, as its Cancel button does. |
 
 #### `ConnectModelicaDiagramPorts`
 
@@ -1183,6 +1176,18 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `uri` | `String` |   |
+
+#### `OpenFastRunSetup`
+
+ Ask for the setup of the next Fast Run in a dialog, and run it when confirmed.
+ The dialog changes the same setup as the Experiments panel; Cancel returns to
+ what it was.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/compile.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `DocumentId` |  Document to run. Unassigned means the active document. |
 
 #### `OpenInNewView`
 
@@ -1593,6 +1598,16 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ### `lunco-ui` <a id="lunco-ui"></a>
 
+#### `AnswerModal`
+
+ Press a button of the open dialog by its label.
+
+- *defined in:* `crates/lunco-ui/src/modal/mod.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `button` | `String` |  Label of the button, such as `Save`. |
+
 #### `ClearRuntimeUiValues`
 
  Remove screen values from a namespace; empty `names` removes all of them.
@@ -1606,11 +1621,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `CloseModal`
 
- Dismiss the currently displayed modal without closing the application.
-
- This is intentionally separate from CloseWindow: external API/Rhai
- callers must be able to release a UI consent dialog while the simulation,
- network API, and download tasks continue running.
+ Close the open dialog as if its Cancel button was pressed.
 
 - *defined in:* `crates/lunco-ui/src/modal/mod.rs`
 - *fields:* none — call with `CloseModal` (no params)
@@ -6140,11 +6151,14 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `OpenPerspectiveHelp`
 
- Open the help popup for the active perspective. Bound to the
- `workbench.help` shortcut and the View → Perspectives help action.
+ Explain a perspective. Bound to the `workbench.help` shortcut and sent by the
+ Help and View menus.
 
 - *defined in:* `crates/lunco-workbench-help-ui/src/lib.rs`
-- *fields:* none — call with `OpenPerspectiveHelp` (no params)
+
+| Field | Type | Description |
+|---|---|---|
+| `perspective` | `String` |  Id of the perspective; empty for the active one. |
 
 ### `lunco-workbench-perf-ui` <a id="lunco-workbench-perf-ui"></a>
 

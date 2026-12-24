@@ -656,7 +656,7 @@ whose dependency closure can express the contract:
 | `lunco-luncosim` | process/CLI dispatch | simulation rules or renderer/window composition |
 | `lunco-luncosim-ui` | window/render composition, input-focus plugins, and interactive shell assembly | headless simulation rules, application presentation bridges, or a second runtime loop |
 | `lunco-luncosim-presentation` | application-edge status, environment, camera/light, terrain-horizon, capture, and scene presentation bridges | headless simulation rules or reusable shell contracts |
-| `lunco-updater` | optional native update startup and update presentation | ordinary UI builds, headless runtime, or update policy in simulation core |
+| `lunco-updater` | optional native update startup, checks and installation | presentation, ordinary UI builds, headless runtime, or update policy in simulation core |
 | `lunco-scripting-bridge-core` | interpreter-free language-neutral world bridge mechanism | authored policy, language runtimes, or render/UI dependencies |
 | `lunco-scripting-bridge-spatial` | active-frame pose, navigation, geolocation, and entity projections | generic reflection, language runtime, or render/UI policy |
 | `lunco-scripting-bridge-time` | deterministic simulation-clock and clock-domain projections | spatial pose, authored policy, language runtime, or render/UI dependencies |

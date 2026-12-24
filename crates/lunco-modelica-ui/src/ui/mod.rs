@@ -91,7 +91,6 @@ pub use commands::{CompileModel, CreateNewScratchModel, ModelicaCommandsPlugin};
 pub mod context;
 pub(crate) mod document_context;
 pub mod panels;
-pub mod solver_picker;
 pub mod text_node;
 pub mod theme;
 pub mod uri_handler;
@@ -435,14 +434,6 @@ impl Plugin for ModelicaUiPlugin {
             app.add_plugins(lunco_modelica_core::modelica_lint::ModelicaLintPlugin);
         }
 
-        // ModalQueue + modal host live in lunco-ui. `render_close_dialogs`
-        // (added below by ModelicaCommandsPlugin) consumes ModalQueue, so
-        // ModalPlugin must be present whenever Modelica UI is mounted —
-        // not just in the 3D `lunco-luncosim` binary that originally added it.
-        if !app.is_plugin_added::<lunco_ui::modal::ModalPlugin>() {
-            app.add_plugins(lunco_ui::modal::ModalPlugin);
-        }
-
         // Twin-level change journal subscribes to the generic document
         // lifecycle events this plugin fires. The journal is now CORE substrate
         // (added by the simulation composition plugin so the headless server + clients journal
@@ -518,7 +509,6 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(panels::experiments::on_set_experiment_run_target_requested)
             .add_observer(panels::graphs::on_export_graph_requested)
             .add_observer(panels::model_view::on_sync_model_tab_requested)
-            .add_observer(panels::model_view::on_fast_run_setup_requested)
             .add_observer(clear_modelica_selection_on_twin_closed)
             .init_resource::<LogBuffer>()
             // Journal panel reads directly from the canonical

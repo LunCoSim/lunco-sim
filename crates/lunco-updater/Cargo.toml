@@ -3,18 +3,13 @@ name = "lunco-updater"
 version = "0.1.0-dev"
 edition = "2024"
 license.workspace = true
-description = "Native Velopack update surface for the LunCoSim application"
+description = "Native Velopack updates for the LunCoSim application"
 
 [dependencies]
 bevy = { workspace = true }
-bevy_egui = { workspace = true, features = ["render"] }
 lunco-assets-transport = { path = "../lunco-assets-transport" }
-lunco-core = { path = "../lunco-core" }
 lunco-settings = { path = "../lunco-settings" }
 lunco-status-core = { path = "../lunco-status-core" }
-lunco-theme = { path = "../lunco-theme" }
-lunco-workbench-core = { path = "../lunco-workbench-core" }
-lunco-workbench-widgets = { path = "../lunco-workbench-widgets" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 ureq = { workspace = true, features = ["rustls", "gzip"] }

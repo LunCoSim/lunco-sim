@@ -968,9 +968,11 @@ kinds](../../docs/architecture/runtime-authored-ui.md)). The
 manifest controls the retained surface's outer rectangle: the runtime pins its
 minimum and maximum size to the resolved placement and clips overflow, while
 the authored CSS/profile must fit its contents inside that boundary. The
-`lunco-ui::modal` host is the canonical owner of queued modal outcomes,
-scrim, focus, Esc dismissal, and typed `CloseModal` dispatch. Base HUI does not
-provide those dialog semantics. The separate `bevy_hui_widgets 0.6.0` crate
+`lunco_ui::modal::ModalQueue` is the canonical owner of dialogs: request a title, a
+text or property rows, and buttons, then poll the outcome; `AnswerModal` and
+`CloseModal` answer from a script. The host draws the `dialog` system surface, so a
+new dialog needs no HTML and never an egui window. Base HUI does not provide those
+dialog semantics. The separate `bevy_hui_widgets 0.6.0` crate
 offers primitive input, slider, and select mechanics, but it is not included in
 LunCoSim and does not define clipboard, validation, keyboard-navigation,
 accessibility, or modal semantics; do not route a rich editor through it

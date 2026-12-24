@@ -5,6 +5,7 @@
 //! of the model toolbar reads too. Each run has a checkbox that shows it in the plot
 //! used last, or in the plot Model State names.
 
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use lunco_doc::DocumentId;
 use lunco_experiments::{
@@ -32,10 +33,13 @@ const EXPERIMENTS: &str = "modelica_experiments";
 /// The choice that leaves the solver to the resolver.
 const AUTO_SOLVER: &str = "auto";
 
-/// The declarations of the class the setup shows. A compile can hold the engine for
-/// seconds; the rows and what is typed in them stay meanwhile.
+/// The setup in the Fast Run dialog, as a key of [`SetupMembers`].
+const FAST_RUN: &str = "fast_run";
+
+/// The declarations of the class each setup shows. A compile can hold the engine
+/// for seconds; the rows and what is typed in them stay meanwhile.
 #[derive(Resource, Default)]
-struct SetupMembers(Option<(DocumentId, String, Vec<InheritedMember>)>);
+struct SetupMembers(HashMap<&'static str, (DocumentId, String, Vec<InheritedMember>)>);
 
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<SetupMembers>().add_systems(
@@ -50,7 +54,7 @@ fn publish_experiments(world: &mut World) {
     let doc = resolved_experiments_doc(world);
     let class = doc.and_then(|doc| {
         let class = context::default_simulation_class(&PanelCtx::new(world), doc)?;
-        read_members(world, doc, &class);
+        read_members(world, EXPERIMENTS, doc, &class);
         Some(class)
     });
     let subject = doc.map_or("none".to_owned(), |doc| doc.raw().to_string());
@@ -63,37 +67,63 @@ fn publish_experiments(world: &mut World) {
             );
             return;
         };
-        match class {
-            Some(class) => setup_rows(rows, ctx, doc, ModelRef(class)),
-            None => rows.note(
-                "This document has no model to run yet. Add one in the Text view, \
-                 such as `model Foo … end Foo;`.",
-            ),
-        }
+        next_run_rows(rows, ctx, EXPERIMENTS, doc, class);
         run_rows(rows, ctx, doc);
     });
 }
 
-fn read_members(world: &mut World, doc: DocumentId, class: &str) {
+/// Read what [`run_setup_rows`] shows of the class that `doc` runs.
+pub(crate) fn read_run_setup_members(world: &mut World, doc: DocumentId) {
+    if let Some(class) = context::default_simulation_class(&PanelCtx::new(world), doc) {
+        read_members(world, FAST_RUN, doc, &class);
+    }
+}
+
+/// The setup of the next run of `doc`, for the Fast Run dialog.
+pub(crate) fn run_setup_rows(rows: &mut Rows, ctx: &PanelCtx, doc: DocumentId) {
+    let class = context::default_simulation_class(ctx, doc);
+    next_run_rows(rows, ctx, FAST_RUN, doc, class);
+}
+
+fn next_run_rows(
+    rows: &mut Rows,
+    ctx: &PanelCtx,
+    view: &str,
+    doc: DocumentId,
+    class: Option<String>,
+) {
+    match class {
+        Some(class) => setup_rows(rows, ctx, view, doc, ModelRef(class)),
+        None => rows.note(
+            "This document has no model to run yet. Add one in the Text view, \
+             such as `model Foo … end Foo;`.",
+        ),
+    }
+}
+
+fn read_members(world: &mut World, view: &'static str, doc: DocumentId, class: &str) {
     let members = world
         .get_resource::<lunco_modelica_core::engine_resource::ModelicaEngineHandle>()
         .and_then(|handle| handle.try_lock())
         .map(|mut engine| engine.inherited_members_typed(class));
     let mut shown = world.resource_mut::<SetupMembers>();
     match members {
-        Some(members) => {
-            shown.0 = members.map(|members| (doc, class.to_owned(), members));
+        Some(Some(members)) => {
+            shown.0.insert(view, (doc, class.to_owned(), members));
+        }
+        Some(None) => {
+            shown.0.remove(view);
         }
         // The engine is busy: keep the members of the same class.
         None => {
-            if !matches!(&shown.0, Some((of, name, _)) if *of == doc && name == class) {
-                shown.0 = None;
+            if !matches!(shown.0.get(view), Some((of, name, _)) if *of == doc && name == class) {
+                shown.0.remove(view);
             }
         }
     }
 }
 
-fn setup_rows(rows: &mut Rows, ctx: &PanelCtx, doc: DocumentId, model: ModelRef) {
+fn setup_rows(rows: &mut Rows, ctx: &PanelCtx, view: &str, doc: DocumentId, model: ModelRef) {
     if !rows.section("setup", "Setup of the next run", true) {
         return;
     }
@@ -128,7 +158,9 @@ fn setup_rows(rows: &mut Rows, ctx: &PanelCtx, doc: DocumentId, model: ModelRef)
         Err(error) => return rows.problem(error.to_string()),
     }
     queue_rows(rows, ctx);
-    if bounds.t_end > bounds.t_start {
+    if bounds.t_end <= bounds.t_start {
+        rows.problem("The end time must be greater than the start time.");
+    } else if view == EXPERIMENTS {
         let class = model.0.clone();
         rows.action("run", "Run", move |ctx| {
             ctx.trigger(crate::ui::commands::FastRunActiveModel {
@@ -142,13 +174,11 @@ fn setup_rows(rows: &mut Rows, ctx: &PanelCtx, doc: DocumentId, model: ModelRef)
                 h0: None,
             });
         });
-    } else {
-        rows.problem("The end time must be greater than the start time.");
     }
     bounds_rows(rows, doc, &model, &bounds);
     let Some((_, _, members)) = ctx
         .resource::<SetupMembers>()
-        .and_then(|members| members.0.as_ref())
+        .and_then(|members| members.0.get(view))
     else {
         rows.problem("The model's types are not resolved yet.");
         return;
@@ -271,6 +301,33 @@ fn bounds_rows(rows: &mut Rows, doc: DocumentId, model: &ModelRef, bounds: &RunB
         rows.number("interval", "Interval", step, limits, move |ctx, value| {
             edit_bounds(ctx, doc, &of, |bounds| bounds.dt = Some(value));
         });
+    }
+
+    let of = model.clone();
+    let tolerance = bounds.tolerance;
+    rows.hint("Relative and absolute tolerance of the solver. Off uses 1e-6")
+        .flag(
+            "own_tolerance",
+            "Set the tolerance",
+            tolerance.is_some(),
+            move |ctx, on| {
+                edit_bounds(ctx, doc, &of, |bounds| {
+                    bounds.tolerance = on.then_some(lunco_modelica_runner::DEFAULT_TOLERANCE);
+                });
+            },
+        );
+    if let Some(tolerance) = tolerance {
+        let of = model.clone();
+        let limits = Limits::free(1e-7).within(Some(1e-12), Some(1.0));
+        rows.number(
+            "tolerance",
+            "Tolerance",
+            tolerance,
+            limits,
+            move |ctx, value| {
+                edit_bounds(ctx, doc, &of, |bounds| bounds.tolerance = Some(value));
+            },
+        );
     }
 
     lunco_modelica_execution::ensure_builtin_solvers();

@@ -38,6 +38,8 @@ mod rhai_repl_panel;
 mod scene_presentation;
 /// Generic workbench host for application menus contributed by Rhai policies.
 mod scripted_menus;
+#[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+mod updates;
 /// Typed intent emitted by the authored terrain-progress surface.
 #[derive(Event, Clone, Debug)]
 struct DismissTerrainOverlay;
@@ -538,7 +540,7 @@ impl Plugin for LunCoSimUiPlugin {
             );
         }
         #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
-        app.add_plugins(lunco_updater::UpdatePlugin);
+        updates::install(app);
         if args.iter().any(|arg| arg == "--windowed-ui") {
             app.insert_resource(lunco_workbench::OfflineRecordingPresentation {
                 retain_workbench_chrome: true,

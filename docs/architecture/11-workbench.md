@@ -633,7 +633,8 @@ tasks. View → Perspectives and the compact title-bar picker share one renderer
 pinned tasks, then specialist presets, each with the first sentence of its
 description as a hint and an info button that opens its help. The
 `OpenPerspectiveHelp` command, bound to `workbench.help` (F1 by default),
-opens help for the active task. Every application perspective registers a
+opens help for the active task, or for the one named in `perspective`. Help is a
+dialog of the shared queue. Every application perspective registers a
 `PerspectiveHelp` control reference at the owner of its panels;
 `InspectWorkbench` reports `help` per perspective and `help_open`, and
 `scripts/api/test_perspective_help.py` runs the authored coverage gate. A Twin
@@ -1694,8 +1695,8 @@ dependency chain. In particular, `lunco-workbench-state` and
 - `lunco-workbench-browser` is the optional navigation feature — Twin browser
   selected views, browser state/actions, and the built-in generic sections.
 - `lunco-ui` is the general UI crate. It draws the HTML surfaces and dock
-  panels and owns their elements, styling and input. `ModalPlugin` installs the
-  shared dialog host. Domain panels own their data: Command Deck
+  panels, owns their elements, styling and input, and shows the queued
+  dialogs. Domain panels own their data: Command Deck
   publishes selected control authority to its HTML panel, Avatar presents local embodiment state,
   and the workbench toolbar consumes the shared time transport.
 - `lunco-ui` depends on no domain crate, and a domain crate names neither

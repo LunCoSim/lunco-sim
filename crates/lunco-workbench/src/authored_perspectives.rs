@@ -881,8 +881,8 @@ impl lunco_api::ApiQueryProvider for InspectWorkbench {
         values.push((
             "help_open".into(),
             world
-                .get_resource::<lunco_workbench_help_ui::HelpPopup>()
-                .and_then(|popup| popup.0.as_ref())
+                .get_resource::<lunco_workbench_help_ui::HelpDialog>()
+                .and_then(|help| help.perspective())
                 .map_or(HookValue::Unit, |id| HookValue::str(id.as_str())),
         ));
         values.push((

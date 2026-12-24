@@ -2063,7 +2063,6 @@ fn only_explicit_drag_handle_moves_its_draggable_surface_root() {
             RuntimeUiSurface {
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
-                twin_authored: false,
                 layout_id: "view-switcher".to_owned(),
                 title: None,
                 source: String::new(),
@@ -2175,7 +2174,6 @@ fn only_explicit_resize_handle_changes_resizable_surface_size() {
             RuntimeUiSurface {
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
-                twin_authored: false,
                 layout_id: "resizable-window".to_owned(),
                 title: None,
                 source: String::new(),
@@ -2390,7 +2388,6 @@ fn viewport_surface_does_not_blanket_scene_input() {
             RuntimeUiSurface {
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
-                twin_authored: false,
                 layout_id: "hud".to_owned(),
                 title: None,
                 source: String::new(),
@@ -2509,7 +2506,6 @@ fn non_recording_surface_does_not_wait_for_render_acknowledgement() {
             RuntimeUiSurface {
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
-                twin_authored: false,
                 layout_id: "control-hud".to_owned(),
                 title: None,
                 source: String::new(),
@@ -2607,7 +2603,6 @@ fn presentation_generation_tracks_visibility_lifecycle_not_value_updates() {
     let mut surface = RuntimeUiSurface {
         owner: RuntimeUiSurfaceOwner::Workspace,
         overlay: false,
-        twin_authored: false,
         layout_id: "recorded".to_owned(),
         title: None,
         source: String::new(),
@@ -2691,7 +2686,6 @@ fn mounted_surface_is_fully_despawned_when_exposure_or_user_visibility_turns_off
                 RuntimeUiSurface {
                     owner: RuntimeUiSurfaceOwner::Workspace,
                     overlay: false,
-                    twin_authored: false,
                     layout_id: "terrain-progress".to_owned(),
                     title: None,
                     source: String::new(),
@@ -2770,7 +2764,6 @@ fn retained_unmounted_surface_is_fully_despawned_when_exposure_turns_off() {
             RuntimeUiSurface {
                 owner: RuntimeUiSurfaceOwner::Workspace,
                 overlay: false,
-                twin_authored: false,
                 layout_id: "terrain-progress".to_owned(),
                 title: None,
                 source: String::new(),

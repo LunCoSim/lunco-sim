@@ -116,6 +116,7 @@ use rows::*;
 use scroll::*;
 use style::*;
 pub use surface::*;
+pub use system_layer::SystemLayerAction;
 use system_layer::emit_action;
 use text_input::*;
 pub use values::{
@@ -433,6 +434,7 @@ impl Plugin for RuntimeUiPlugin {
         install_runtime_ui_render_readiness(app);
         layout_gate::install(app);
         system_layer::install(app);
+        modal::install(app);
         offscreen::install(app);
         register_runtime_ui_form_commands(app);
     }

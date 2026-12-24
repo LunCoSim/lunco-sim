@@ -261,7 +261,8 @@ pub(crate) fn dispatch_runtime_ui_press(
 /// lifecycle decision. The system layer takes the key first, then an open menu.
 pub(crate) fn dismiss_runtime_ui(
     keys: Res<ButtonInput<KeyCode>>,
-    menus: Query<(), With<bevy_ui_widgets::MenuPopup>>,
+    menus: Query<Entity, With<bevy_ui_widgets::MenuPopup>>,
+    parents: Query<&ChildOf>,
     roots: Query<(Entity, &RuntimeUiSurface, &Visibility)>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     scene: Option<Res<lunco_core::SceneTransitionCoordinator>>,
@@ -276,8 +277,18 @@ pub(crate) fn dismiss_runtime_ui(
             surface.dismiss_action.is_some() && matches!(*visibility, Visibility::Visible)
         })
     };
-    let system =
-        dismissible().find(|(_, surface, _)| surface.owner == RuntimeUiSurfaceOwner::System);
+    // A dialog lies above the other system surfaces. Escape in a popup of the
+    // surface closes the popup only.
+    let system = dismissible()
+        .filter(|(_, surface, _)| surface.owner == RuntimeUiSurfaceOwner::System)
+        .max_by_key(|(_, surface, _)| surface.modal);
+    if system.is_some_and(|(root, ..)| {
+        menus
+            .iter()
+            .any(|menu| parents.iter_ancestors(menu).any(|parent| parent == root))
+    }) {
+        return;
+    }
     let Some((source, surface, _)) = system.or_else(|| dismissible().find(|_| menus.is_empty()))
     else {
         return;

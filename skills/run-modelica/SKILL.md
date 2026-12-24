@@ -1016,8 +1016,8 @@ Production regression: attach
 host. It checks rejected explicit and authored bounds leave no experiment
 rows, then requires a valid successor to complete.
 
-`FastRunActiveModel` is a window verb: it reads the class picker and the UI
-"Simulation Setup" draft and sends the same explicit `RunExperiment`. Prefer
+`FastRunActiveModel` is a window verb: it reads the class picker and the run setup
+of the Experiments panel, which `OpenFastRunSetup` also shows in a dialog, and sends the same explicit `RunExperiment`. Prefer
 `RunExperiment` for scripted/agent runs. Without `class`, `RunExperiment` runs the
 document's only runnable class and rejects a document with several.
 
@@ -1162,7 +1162,8 @@ curl -s -X POST $API -H "Content-Type: application/json" \
 | `RunExperiment` | `{doc, class?, overrides[], inputs[], t_start?, t_end?, dt?, n_intervals?, tolerance?, solver?, h0?, label?}` | dispatch a batch run; acknowledgement returns exact `experiment_id` |
 | `SetModelInput` | `{doc_id, target_gid?, name, value, producer_id?}` | select an editor model by `doc_id` or a live Twin participant by `target_gid`; live API, direct typed, and actorless Rhai callers need a stable nonzero `producer_id` |
 | `CompileFromView` | `{doc_id, class?, run}` | window gesture: the view's drill pin, the shared drilled class or the class picker, then `CompileModel`/`RunActiveModel`; automation sends those directly |
-| `ConfirmClassPicker` | `{qualified?, cancel?}` | only if a picker modal opened in the GUI |
+| `ConfirmClassPicker` | `{qualified?, cancel?}` | answers the open class picker; a class it does not offer is refused |
+| `OpenFastRunSetup` | `{doc_id}` | asks for the run setup in a dialog, then sends `FastRunActiveModel` |
 
 **Results & viz**
 | command | params | returns / effect |

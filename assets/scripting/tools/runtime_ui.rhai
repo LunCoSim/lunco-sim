@@ -121,6 +121,8 @@ fn on_action(ctx) {
     }
     if action.starts_with("environment.") { return environment_action(action, parameters); }
     // A row of the Inspector. The form's text keeps every digit.
+    if action == "dialog.answer" { return cmd("AnswerModal", #{ button: parameters.button }); }
+    if action == "dialog.dismiss" { return cmd("CloseModal", #{}); }
     if action == "property.edit" { return cmd("EditPropertyRow", #{ panel: parameters.panel, row: parameters.row, value: parameters.fields[parameters.row] }); }
     if action == "property.press" { return cmd("EditPropertyRow", #{ panel: parameters.panel, row: parameters.row, value: "" }); }
     if action == "keybindings.edit" { return cmd("EditKeybinding", #{ target: parameters.target }); }

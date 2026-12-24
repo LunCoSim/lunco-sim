@@ -183,7 +183,8 @@ pub(crate) fn publish_retained_ui_keyboard(
     system_layer: Res<system_layer::SystemLayer>,
     mut keyboard: ResMut<lunco_control_core::RetainedUiKeyboard>,
 ) {
-    let captured = system_layer.is_open() || retained_ui_has_keys(&focus, &visible, &key_owners);
+    let captured =
+        system_layer.holds_keyboard() || retained_ui_has_keys(&focus, &visible, &key_owners);
     keyboard.set_if_neq(lunco_control_core::RetainedUiKeyboard { captured });
 }
 
@@ -223,7 +224,7 @@ pub(crate) fn keep_retained_ui_keys_from_egui(
         With<PrimaryEguiContext>,
     >,
 ) {
-    let system = system_layer.is_open();
+    let system = system_layer.holds_keyboard();
     if !system && !retained_ui_has_keys(&focus, &visible, &key_owners) {
         return;
     }

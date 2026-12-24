@@ -1123,7 +1123,12 @@ pub(crate) fn render_help_menu(
     ui.menu_button("Perspective help", |ui| {
         for perspective in &layout.perspectives {
             if ui.button(perspective.title()).clicked() {
-                world.insert_resource(lunco_workbench_help_ui::HelpPopup(Some(perspective.id())));
+                trigger_or_defer(
+                    world,
+                    lunco_workbench_help_ui::OpenPerspectiveHelp {
+                        perspective: perspective.id().as_str().to_owned(),
+                    },
+                );
                 ui.close();
             }
         }
@@ -1543,7 +1548,12 @@ pub(crate) fn render_perspective_menu(
                     ui.close();
                 }
                 if help.clicked() {
-                    world.insert_resource(lunco_workbench_help_ui::HelpPopup(Some(id.clone())));
+                    trigger_or_defer(
+                        world,
+                        lunco_workbench_help_ui::OpenPerspectiveHelp {
+                            perspective: id.as_str().to_owned(),
+                        },
+                    );
                     ui.close();
                 }
             });
@@ -1568,7 +1578,10 @@ pub(crate) fn render_perspective_menu(
     )
     .clicked()
     {
-        trigger_or_defer(world, lunco_workbench_help_ui::OpenPerspectiveHelp {});
+        trigger_or_defer(
+            world,
+            lunco_workbench_help_ui::OpenPerspectiveHelp::default(),
+        );
         ui.close();
     }
 }

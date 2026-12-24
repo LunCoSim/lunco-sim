@@ -47,7 +47,6 @@ TOOLKIT_RE='^(lunco-ui|lunco-theme|lunco-workbench|lunco-workbench-widgets|egui|
 # This list only shrinks: an entry whose crate no longer needs it fails here.
 declare -A EXCEPTIONS=(
     [lunco-networking]="connection dialog and presence overlays; moves with the menus and dialogs"
-    [lunco-updater]="update dialog; moves with the menus and dialogs"
     [lunco-usd-viewport-runtime]="registers preview images with egui; moves with the USD viewport panel"
 )
 

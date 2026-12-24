@@ -9,18 +9,19 @@
 //! * `FastRunActiveModel` — compile + simulate end-to-end off-thread
 //!   (Web Worker on wasm, std::thread on native), result stored as an
 //!   Experiment in `lunco_experiments::ExperimentRegistry`.
-//! * Two egui modals: `render_compile_class_picker` (multi-class
-//!   package "which one to compile?" prompt) and `render_fast_run_setup`
-//!   (Simulation Setup dialog with editable input bounds).
+//! * Two dialogs: the class picker of a package with several models, and the Fast
+//!   Run setup, which shows the rows of the Experiments panel.
 //!
-//! The [`CompileCommandsPlugin`] registers all observers, modal
-//! resources, and the two egui systems in one shot — the parent
-//! `ModelicaCommandsPlugin` adds it via `add_plugins`.
+//! [`CompileCommandsPlugin`] registers them; the parent `ModelicaCommandsPlugin`
+//! adds it.
 
 use bevy::prelude::*;
-use bevy_egui::egui;
 use lunco_doc::DocumentId;
 use lunco_modelica_runner::resolve_setup_bounds;
+use lunco_ui::modal::{ModalBody, ModalButton, ModalId, ModalOutcome, ModalQueue, ModalRequest};
+use lunco_ui::property_panel::Rows;
+use lunco_workbench_core::PanelCtx;
+use std::sync::Arc;
 
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{Command, on_command, register_commands};
@@ -52,8 +53,10 @@ pub struct CompileClassPickerEntry {
     pub doc: DocumentId,
     /// Fully qualified class paths (e.g. `"AnnotatedRocketStage.RocketStage"`).
     pub candidates: Vec<String>,
-    /// Index into `candidates` the modal's radio group starts on.
-    pub preselected: usize,
+    /// Index into `candidates` of the picked class.
+    pub chosen: usize,
+    /// The dialog that asks, once it is requested.
+    dialog: Option<ModalId>,
     /// What to do once the user confirms a class. Lets the same
     /// picker serve both Compile and Fast Run without duplicating
     /// the modal UI.
@@ -70,482 +73,218 @@ pub enum PickerPurpose {
 
 /// Modal picker state for the "which class in this package to
 /// compile?" prompt. `None` = no picker open; `Some(entry)` = modal
-/// visible. See `render_compile_class_picker` in `ui/mod.rs`.
+/// visible. See [`resolve_compile_class_picker`].
 #[derive(Resource, Default)]
 pub struct CompileClassPickerState(pub Option<CompileClassPickerEntry>);
 
-/// Pre-flight dialog state for Fast Run. Mirrors Dymola's
-/// "Simulation Setup" modal: confirm bounds before kicking off the
-/// batch simulation. Populated by the Fast Run toolbar button;
-/// rendered by [`render_fast_run_setup`]; on confirm dispatches
-/// `FastRunActiveModel` (which re-reads bounds from the draft this
-/// dialog wrote into).
+/// The Fast Run dialog: the setup of the next run, as the Experiments panel shows
+/// it, with a button that starts the run.
 #[derive(Resource, Default)]
-pub struct FastRunSetupState(pub Option<FastRunSetupEntry>);
+pub struct FastRunSetupState(Option<FastRunSetup>);
 
-#[derive(Debug, Clone)]
-pub struct FastRunSetupEntry {
-    pub doc: DocumentId,
-    pub model_ref: lunco_experiments::ModelRef,
-    /// Tier-ranked simulatable classes for this doc. Drives the inline
-    /// class dropdown so a multi-model package picks its target here
-    /// instead of through the separate disambiguation modal.
-    pub candidates: Vec<String>,
-    pub bounds: lunco_experiments::RunBounds,
-    /// Set when overrides are non-empty so the dialog hint nudges
-    /// users toward the Experiments panel for full editing.
-    pub overrides_count: usize,
-    /// Resolved input declarations and their current draft values.
-    /// Empty text preserves the checked declaration default.
-    pub inputs: Vec<FastRunInput>,
+struct FastRunSetup {
+    doc: DocumentId,
+    dialog: ModalId,
+    /// The setup of the document when the dialog opened. Cancel returns to it.
+    before: lunco_modelica_runner::DocumentDrafts,
 }
 
-#[derive(Debug, Clone)]
-pub struct FastRunInput {
-    pub name: String,
-    pub type_name: String,
-    /// Supported scalar type resolved from the declaration's scoped type.
-    pub scalar_type: Option<lunco_modelica_ast::PredefinedComponentType>,
-    /// User input as text, parsed on Run. An empty field retains a checked
-    /// declaration default; an unbound input requires an explicit value.
-    pub value_text: String,
+const RUN_LABEL: &str = "Run";
+
+/// Ask for the setup of the next Fast Run in a dialog, and run it when confirmed.
+/// The dialog changes the same setup as the Experiments panel; Cancel returns to
+/// what it was.
+#[Command(default, window)]
+pub struct OpenFastRunSetup {
+    /// Document to run. Unassigned means the active document.
+    pub doc_id: DocumentId,
 }
 
-pub(crate) fn render_fast_run_setup(
-    mut egui_ctx: bevy_egui::EguiContexts,
+#[on_command(OpenFastRunSetup)]
+fn on_open_fast_run_setup(
+    trigger: On<OpenFastRunSetup>,
+    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+    documents: Res<ModelicaDocuments>,
+    drafts: Res<lunco_modelica_runner::ExperimentDrafts>,
     mut setup: ResMut<FastRunSetupState>,
-    mut drafts: ResMut<lunco_modelica_runner::ExperimentDrafts>,
-    mut run_targets: ResMut<crate::sim_default::RunTargetOverrides>,
-    mut commands: Commands,
-) {
-    let Ok(ctx) = egui_ctx.ctx_mut() else {
-        return;
+    mut dialogs: ResMut<ModalQueue>,
+) -> Result<Ack, String> {
+    let doc = if trigger.doc_id.is_unassigned() {
+        workspace
+            .and_then(|workspace| workspace.active_document)
+            .ok_or("No active Modelica document")?
+    } else {
+        trigger.doc_id
     };
-    let Some(entry) = setup.0.as_mut() else {
-        return;
-    };
-
-    let mut confirmed = false;
-    let mut cancelled = false;
-    // `egui::Modal` (not `egui::Window`) provides the scrim,
-    // pointer-event blocking, Esc-to-close, and focus trap that the
-    // prior `Window` rendering missed. Live-state form bodies stay
-    // in this system — `lunco_ui::modal::ModalQueue` is for
-    // outcome-based dialogs (request once, poll outcome), not
-    // forms that mutate a `ResMut` on every keystroke.
-    let modal_response = egui::Modal::new(egui::Id::new((
-        "fast_run_setup",
-        entry.doc.raw(),
-    )))
-    .show(ctx, |ui| {
-        ui.heading("Simulation Setup — Fast Run");
-        ui.separator();
-        // Scroll the setup body so the Run/Cancel row below stays pinned
-        // and reachable even when inputs/params make the form taller than
-        // the screen.
-        egui::ScrollArea::vertical()
-            .max_height(440.0)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-            // Class selector. Multi-model packages pick the run target
-            // here (parity with the Experiments Setup dropdown) instead of
-            // through the separate disambiguation modal. Switching records
-            // the explicit run-target override so every other surface
-            // re-resolves to it — the canvas view is left untouched.
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Class").strong());
-                if entry.candidates.len() > 1 {
-                    let mut pick: Option<String> = None;
-                    egui::ComboBox::from_id_salt("fastrun_setup_class")
-                        .selected_text(entry.model_ref.0.clone())
-                        .show_ui(ui, |ui| {
-                            for cand in &entry.candidates {
-                                if ui
-                                    .selectable_label(*cand == entry.model_ref.0, cand)
-                                    .clicked()
-                                    && *cand != entry.model_ref.0
-                                {
-                                    pick = Some(cand.clone());
-                                }
-                            }
-                        });
-                    if let Some(cls) = pick {
-                        entry.model_ref = lunco_experiments::ModelRef(cls.clone());
-                        run_targets.0.insert(entry.doc, cls);
-                    }
-                } else {
-                    ui.label(egui::RichText::new(&entry.model_ref.0).strong());
-                }
-            });
-            ui.add_space(6.0);
-            egui::Grid::new("fastrun_setup_grid")
-                .num_columns(2)
-                .show(ui, |ui| {
-                    ui.label("Start time");
-                    ui.add(
-                        egui::DragValue::new(&mut entry.bounds.t_start)
-                            .speed(0.1)
-                            .suffix(" s"),
-                    );
-                    ui.end_row();
-
-                    ui.label("Stop time");
-                    ui.add(
-                        egui::DragValue::new(&mut entry.bounds.t_end)
-                            .speed(0.1)
-                            .suffix(" s"),
-                    );
-                    ui.end_row();
-
-                    ui.label("Output").on_hover_text(
-                        "Output sampling density. Adaptive = runtime picks. \
-                         The two explicit options are the Modelica pair: \
-                         Interval (seconds between samples) or Number of \
-                         intervals (N → N+1 evenly-spaced points). Only one is \
-                         active at a time.",
-                    );
-                    ui.horizontal(|ui| {
-                        #[derive(PartialEq, Clone, Copy)]
-                        enum OutMode {
-                            Adaptive,
-                            Interval,
-                            Count,
-                        }
-                        let mut mode = if entry.bounds.n_intervals.is_some() {
-                            OutMode::Count
-                        } else if entry.bounds.dt.is_some() {
-                            OutMode::Interval
-                        } else {
-                            OutMode::Adaptive
-                        };
-                        let span =
-                            (entry.bounds.t_end - entry.bounds.t_start).max(0.0);
-                        let default_step = if span > 0.0 { span / 500.0 } else { 0.01 };
-                        let prev = mode;
-                        ui.selectable_value(&mut mode, OutMode::Adaptive, "Adaptive");
-                        ui.selectable_value(&mut mode, OutMode::Interval, "Interval");
-                        ui.selectable_value(&mut mode, OutMode::Count, "N intervals");
-                        // Switching mode resets to that mode's value and clears
-                        // the other knob (the two are mutually exclusive).
-                        if mode != prev {
-                            match mode {
-                                OutMode::Adaptive => {
-                                    entry.bounds.dt = None;
-                                    entry.bounds.n_intervals = None;
-                                }
-                                OutMode::Interval => {
-                                    entry.bounds.n_intervals = None;
-                                    entry.bounds.dt = Some(default_step);
-                                }
-                                OutMode::Count => {
-                                    entry.bounds.dt = None;
-                                    entry.bounds.n_intervals = Some(500);
-                                }
-                            }
-                        }
-                        // Value field for the active mode.
-                        match mode {
-                            OutMode::Adaptive => {}
-                            OutMode::Interval => {
-                                let mut v = entry.bounds.dt.unwrap_or(default_step);
-                                // No upper clamp BY DESIGN: an output interval has
-                                // no meaningful maximum. Speed scales with magnitude.
-                                let speed = (v.abs() * 0.01).max(1e-6);
-                                if ui
-                                    .add(
-                                        egui::DragValue::new(&mut v)
-                                            .speed(speed)
-                                            .range(1e-9..=f64::INFINITY)
-                                            .suffix(" s"),
-                                    )
-                                    .changed()
-                                {
-                                    entry.bounds.dt = Some(v);
-                                }
-                            }
-                            OutMode::Count => {
-                                let mut n = entry.bounds.n_intervals.unwrap_or(500);
-                                if ui
-                                    .add(
-                                        egui::DragValue::new(&mut n)
-                                            .speed(1.0)
-                                            .range(1..=10_000_000),
-                                    )
-                                    .changed()
-                                {
-                                    entry.bounds.n_intervals = Some(n);
-                                }
-                                ui.weak(format!("→ {} pts", n.saturating_add(1)));
-                            }
-                        }
-                    });
-                    ui.end_row();
-
-                    ui.label("Tolerance")
-                        .on_hover_text(
-                            "Solver rtol/atol. Default 1e-6 — the standard \
-                             Modelica tolerance (OMC/Dymola). Honoured by the \
-                             non-interactive batch runtime across stiff \
-                             long-horizon runs; override per-run here.",
-                        );
-                    let mut tol_on = entry.bounds.tolerance.is_some();
-                    let mut tol_v = entry
-                        .bounds
-                        .tolerance
-                        .unwrap_or(lunco_modelica_runner::DEFAULT_TOLERANCE);
-                    ui.horizontal(|ui| {
-                        if ui.checkbox(&mut tol_on, "set").changed() {
-                            entry.bounds.tolerance = if tol_on {
-                                Some(lunco_modelica_runner::DEFAULT_TOLERANCE)
-                            } else {
-                                None
-                            };
-                        }
-                        if tol_on
-                            && ui
-                                .add(
-                                    egui::DragValue::new(&mut tol_v)
-                                        .speed(1e-7)
-                                        .range(1e-12..=1.0),
-                                )
-                                .changed()
-                        {
-                            entry.bounds.tolerance = Some(tol_v);
-                        }
-                    });
-                    ui.end_row();
-
-                    // Solver picker — mirrors the Experiments-tab Setup so
-                    // both surfaces expose the same control. `None` = use
-                    // the annotation / backend default (BDF).
-                    ui.label("Solver")
-                        .on_hover_text(
-                            "Integration method. Auto picks the backend default \
-                             (BDF — recommended for stiff \
-                             multi-day horizons).",
-                        );
-                    crate::ui::solver_picker::solver_picker(
-                        ui,
-                        "fastrun_setup_solver",
-                        240.0,
-                        &mut entry.bounds.solver,
-                    );
-                    ui.end_row();
-                });
-
-            // Run inputs enter checked simulation preparation.
-            if !entry.inputs.is_empty() {
-                ui.add_space(8.0);
-                ui.label(egui::RichText::new("Inputs").strong());
-                egui::Grid::new("fastrun_setup_inputs")
-                    .num_columns(3)
-                    .show(ui, |ui| {
-                        ui.weak("Type");
-                        ui.weak("Name");
-                        ui.weak("Value");
-                        ui.end_row();
-                        for inp in entry.inputs.iter_mut() {
-                            ui.label(&inp.type_name);
-                            ui.label(&inp.name);
-                            ui.add_enabled(
-                                inp.scalar_type.is_some(),
-                                lunco_workbench_widgets::text_editor::singleline(&mut inp.value_text)
-                                    .desired_width(100.0),
-                            )
-                            .on_hover_text(
-                                "Empty text retains the checked declaration default. \
-                                 Overrides require numeric or Boolean scalars.",
-                            )
-                            .on_disabled_hover_text(
-                                "Only numeric or Boolean scalar inputs can be overridden",
-                            );
-                            ui.end_row();
-                        }
-                    });
-            }
-
-            ui.add_space(6.0);
-            if entry.overrides_count > 0 {
-                ui.colored_label(
-                    egui::Color32::from_rgb(180, 180, 100),
-                    format!(
-                        "{} parameter override(s) active — edit in the Experiments panel",
-                        entry.overrides_count
-                    ),
-                );
-            } else {
-                ui.weak("Tip: open the Experiments panel, then Overrides + Bounds to override parameters.");
-            }
-            }); // end scrollable setup body
-            ui.add_space(8.0);
-
-            // Validation
-            let valid = entry.bounds.t_end > entry.bounds.t_start;
-            ui.horizontal(|ui| {
-                let run = ui
-                    .add_enabled_ui(valid, |ui| {
-                        lunco_workbench_widgets::icon_text_button(
-                            ui,
-                            lunco_workbench_widgets::UiIcon::Play,
-                            "Run",
-                            "Run with these bounds",
-                        )
-                    })
-                    .inner;
-                if run.clicked() {
-                    confirmed = true;
-                }
-                if ui.button("Cancel").clicked() {
-                    cancelled = true;
-                }
-                if !valid {
-                    ui.colored_label(
-                        egui::Color32::LIGHT_RED,
-                        "Stop time must be greater than start time",
-                    );
-                }
-            });
-        });
-
-    // Esc / scrim click also dismisses with Cancel semantics.
-    if modal_response.should_close() {
-        cancelled = true;
+    let host = documents
+        .host(doc)
+        .ok_or_else(|| format!("Modelica document {doc} is not open"))?;
+    if host.document().index().simulation_candidates().is_empty() {
+        return Err(format!("Modelica document {doc} has no simulatable class"));
     }
-    if confirmed {
-        // Persist edited bounds + inputs into the draft so
-        // FastRunActiveModel picks them up. Overrides untouched.
-        // Validate every edited value before changing the draft.
-        let mut new_inputs: std::collections::BTreeMap<
-            lunco_experiments::ParamPath,
-            lunco_experiments::ParamValue,
-        > = std::collections::BTreeMap::new();
-        for inp in entry.inputs.iter() {
-            let txt = inp.value_text.trim();
-            if txt.is_empty() {
-                continue;
-            }
-            match lunco_modelica_runner::parse_scalar_run_value(inp.scalar_type, txt) {
-                Ok(Some(value)) => {
-                    new_inputs.insert(lunco_experiments::ParamPath(inp.name.clone()), value);
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    commands.trigger(lunco_core::RuntimeError {
-                        name: "experiment-admission-failed".to_owned(),
-                        message: format!("{}: {error}", inp.name),
-                    });
-                    return;
-                }
-            }
-        }
-        let draft = drafts.entry(entry.doc, entry.model_ref.clone());
-        draft.bounds_override = Some(entry.bounds.clone());
-        draft.inputs = new_inputs;
-        // Pass the chosen class explicitly so dispatch skips the
-        // disambiguation modal — the dropdown above already resolved it.
-        commands.trigger(FastRunActiveModel {
-            doc_id: entry.doc,
-            class: Some(entry.model_ref.0.clone()),
-            t_end: None,
-            dt: None,
-            n_intervals: None,
-            tolerance: None,
-            solver: None,
-            h0: None,
-        });
-        setup.0 = None;
-    } else if cancelled {
-        setup.0 = None;
+    if setup.0.is_some() {
+        return Err("the run setup is already open".to_owned());
+    }
+    setup.0 = Some(FastRunSetup {
+        doc,
+        dialog: dialogs.request(fast_run_dialog(doc)),
+        before: drafts.of_doc(doc),
+    });
+    Ok(Ack::new(OpId::new()))
+}
+
+fn fast_run_dialog(doc: DocumentId) -> ModalRequest {
+    ModalRequest {
+        title: "Set up the run".into(),
+        body: ModalBody::Rows(Arc::new(move |rows, ctx| {
+            crate::ui::panels::experiment_setup::run_setup_rows(rows, ctx, doc);
+        })),
+        buttons: vec![
+            ModalButton::Confirm(RUN_LABEL.into()),
+            ModalButton::Cancel("Cancel".into()),
+        ],
     }
 }
 
-/// Render the compile-class picker modal when
-/// [`CompileClassPickerState`] is populated. Confirming pins the chosen class
-/// as the drilled class of the document's tabs and dispatches the picker's
-/// purpose with that class. Cancel just clears the state.
-pub(crate) fn render_compile_class_picker(
-    mut egui_ctx: bevy_egui::EguiContexts,
-    mut picker: ResMut<CompileClassPickerState>,
-    mut tabs: ResMut<crate::model_tabs::ModelTabs>,
-    mut commands: Commands,
-) {
-    let Ok(ctx) = egui_ctx.ctx_mut() else {
+fn resolve_fast_run_setup(world: &mut World) {
+    let Some((doc, dialog)) = world
+        .resource::<FastRunSetupState>()
+        .0
+        .as_ref()
+        .map(|setup| (setup.doc, setup.dialog))
+    else {
         return;
     };
-    let Some(entry) = picker.0.as_mut() else {
+    if world.resource::<ModelicaDocuments>().host(doc).is_none() {
+        world.resource_mut::<ModalQueue>().cancel(dialog);
+        world.resource_mut::<FastRunSetupState>().0 = None;
         return;
-    };
-
-    let mut confirmed: Option<String> = None;
-    let mut cancelled = false;
-    let title = match entry.purpose {
-        PickerPurpose::Compile => "Which class should Compile run?",
-        PickerPurpose::Run => "Which class should Run simulate?",
-        PickerPurpose::FastRun => "Which class should Fast Run simulate?",
-    };
-    // Live-state radio-button list — body owns mutable
-    // `entry.preselected` across frames, so this dialog stays in
-    // its own system and uses `egui::Modal` directly for scrim /
-    // Esc / focus trap. (Stateful forms aren't a fit for the
-    // outcome-based `ModalQueue`.)
-    let modal_response = egui::Modal::new(egui::Id::new(("compile_class_picker", entry.doc.raw())))
-        .show(ctx, |ui| {
-            ui.heading(title);
-            ui.separator();
-            ui.label(egui::RichText::new(
-                "This file is a package with more than one model. Pick \
-                     the class you want to compile:",
-            ));
-            ui.add_space(8.0);
-            let mut selected = entry
-                .preselected
-                .min(entry.candidates.len().saturating_sub(1));
-            egui::ScrollArea::vertical()
-                .max_height(260.0)
-                .show(ui, |ui| {
-                    for (i, name) in entry.candidates.iter().enumerate() {
-                        ui.radio_value(&mut selected, i, name);
-                    }
-                });
-            entry.preselected = selected;
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                let ok_label = match entry.purpose {
-                    PickerPurpose::Compile => "Compile",
-                    PickerPurpose::Run => "Run",
-                    PickerPurpose::FastRun => "Fast Run",
-                };
-                let ok = ui.add(egui::Button::new(egui::RichText::new(ok_label).strong()));
-                if ok.clicked() {
-                    confirmed = entry.candidates.get(selected).cloned();
-                }
-                if ui.button("Cancel").clicked() {
-                    cancelled = true;
-                }
-                ui.add_space(10.0);
-                ui.colored_label(
-                    egui::Color32::from_rgb(160, 160, 180),
-                    "Tip: drill into a class (Canvas / Package Browser) \
-                     to skip this dialog next time.",
-                );
-            });
-        });
-    if modal_response.should_close() {
-        cancelled = true;
     }
-    if let Some(qualified) = confirmed {
-        let doc = entry.doc;
-        let purpose = entry.purpose;
-        // Pin the confirmed class on every tab viewing this doc so the
-        // shared drill pin reports the user's choice.
-        for (_, state) in tabs.iter_mut_for_doc(doc) {
-            state.drilled_class = Some(qualified.clone());
+    crate::ui::panels::experiment_setup::read_run_setup_members(world, doc);
+    let Some(outcome) = world.resource_mut::<ModalQueue>().poll(dialog) else {
+        return;
+    };
+    if !matches!(outcome, ModalOutcome::Confirmed(_)) {
+        if let Some(setup) = world.resource_mut::<FastRunSetupState>().0.take() {
+            world
+                .resource_mut::<lunco_modelica_runner::ExperimentDrafts>()
+                .restore_doc(doc, setup.before);
         }
-        picker.0 = None;
-        dispatch_class(&mut commands, doc, purpose, Some(qualified));
-    } else if cancelled {
-        picker.0 = None;
+        return;
     }
+    let class = crate::sim_default::default_simulation_class(world, doc);
+    let runnable = class.as_ref().is_some_and(|class| {
+        resolve_setup_bounds(world, doc, &lunco_experiments::ModelRef(class.clone()))
+            .is_ok_and(|bounds| bounds.t_end > bounds.t_start)
+    });
+    if !runnable {
+        // The rows say what is wrong; ask again so it can be corrected.
+        let dialog = world
+            .resource_mut::<ModalQueue>()
+            .request(fast_run_dialog(doc));
+        if let Some(setup) = &mut world.resource_mut::<FastRunSetupState>().0 {
+            setup.dialog = dialog;
+        }
+        return;
+    }
+    world.resource_mut::<FastRunSetupState>().0 = None;
+    // The class is explicit, so the run needs no class picker.
+    world.trigger(FastRunActiveModel {
+        doc_id: doc,
+        class,
+        t_end: None,
+        dt: None,
+        n_intervals: None,
+        tolerance: None,
+        solver: None,
+        h0: None,
+    });
+}
+
+/// Ask which class of a package to run, and send the picked one on.
+fn resolve_compile_class_picker(world: &mut World) {
+    let Some(entry) = world.resource::<CompileClassPickerState>().0.clone() else {
+        return;
+    };
+    let Some(dialog) = entry.dialog else {
+        let dialog = world
+            .resource_mut::<ModalQueue>()
+            .request(class_picker_dialog(&entry));
+        if let Some(entry) = &mut world.resource_mut::<CompileClassPickerState>().0 {
+            entry.dialog = Some(dialog);
+        }
+        return;
+    };
+    let Some(outcome) = world.resource_mut::<ModalQueue>().poll(dialog) else {
+        return;
+    };
+    world.resource_mut::<CompileClassPickerState>().0 = None;
+    if let (ModalOutcome::Confirmed(_), Some(class)) =
+        (outcome, entry.candidates.get(entry.chosen).cloned())
+    {
+        run_picked_class(world, &entry, class);
+    }
+}
+
+fn class_picker_dialog(entry: &CompileClassPickerEntry) -> ModalRequest {
+    let (title, confirm) = match entry.purpose {
+        PickerPurpose::Compile => ("Which class should Compile build?", "Compile"),
+        PickerPurpose::Run => ("Which class should Run simulate?", "Run"),
+        PickerPurpose::FastRun => ("Which class should Fast Run simulate?", "Fast Run"),
+    };
+    ModalRequest {
+        title: title.into(),
+        body: ModalBody::Rows(Arc::new(class_picker_rows)),
+        buttons: vec![
+            ModalButton::Confirm(confirm.into()),
+            ModalButton::Cancel("Cancel".into()),
+        ],
+    }
+}
+
+fn class_picker_rows(rows: &mut Rows, ctx: &mut PanelCtx) {
+    let Some(entry) = ctx
+        .resource::<CompileClassPickerState>()
+        .and_then(|picker| picker.0.as_ref())
+    else {
+        return;
+    };
+    let Some(chosen) = entry.candidates.get(entry.chosen) else {
+        return;
+    };
+    rows.choice(
+        "class",
+        "Class",
+        chosen,
+        entry
+            .candidates
+            .iter()
+            .map(|class| (class.clone(), class.clone())),
+        |ctx, class| {
+            ctx.resource_scope::<CompileClassPickerState, _>(|_, picker| {
+                if let Some(entry) = &mut picker.0
+                    && let Some(index) = entry.candidates.iter().position(|name| name == class)
+                {
+                    entry.chosen = index;
+                }
+            });
+        },
+    );
+    rows.note(
+        "This file holds several models. Open one in the Diagram or the Package \
+         Browser and this question is not asked for it.",
+    );
+}
+
+/// Pin the picked class on every tab of the document, so they agree with it, and
+/// do what the picker was opened for.
+fn run_picked_class(world: &mut World, entry: &CompileClassPickerEntry, class: String) {
+    if let Some(mut tabs) = world.get_resource_mut::<crate::model_tabs::ModelTabs>() {
+        for (_, state) in tabs.iter_mut_for_doc(entry.doc) {
+            state.drilled_class = Some(class.clone());
+        }
+    }
+    dispatch_class(&mut world.commands(), entry.doc, entry.purpose, Some(class));
 }
 
 // ─── View compile and run ──────────────────────────────────────────────────
@@ -608,7 +347,8 @@ fn on_compile_from_view(
                     picker.0 = Some(CompileClassPickerEntry {
                         doc,
                         candidates,
-                        preselected: 0,
+                        chosen: 0,
+                        dialog: None,
                         purpose,
                     });
                 }
@@ -741,7 +481,8 @@ fn compose_fast_run(
                     picker.0 = Some(CompileClassPickerEntry {
                         doc,
                         candidates,
-                        preselected: 0,
+                        chosen: 0,
+                        dialog: None,
                         purpose: PickerPurpose::FastRun,
                     });
                 }
@@ -810,78 +551,50 @@ fn compose_fast_run(
     }))
 }
 
-/// Confirm (or dismiss) the "Which class should Compile/Fast Run …?" picker
-/// modal that appears when a package has more than one runnable model. This is
-/// the headless/API equivalent of clicking the dialog's button: it mirrors the
-/// confirm path in [`render_compile_class_picker`] exactly — pin the chosen
-/// class as the doc's drilled-in class (so resolution skips the picker), close
-/// the dialog, and re-dispatch the original Compile / Fast Run for the pick.
-///
-/// - `qualified` `None` → use the dialog's pre-selected candidate.
-/// - `qualified` set    → pick that class (must be one of the candidates).
-/// - `cancel` `true`    → just close the dialog without running.
+/// Answer the class picker that opens when a package has more than one runnable
+/// model: pin the class and carry on with what the picker was opened for, or close
+/// it. A class that is not offered is refused and the picker stays open.
 #[Command(default, window)]
 pub struct ConfirmClassPicker {
-    /// Class to pick. `None` = the dialog's pre-selected candidate.
+    /// Class to pick. `None` = the class the dialog shows as picked.
     pub qualified: Option<String>,
-    /// Dismiss the picker without running (same as the Cancel button).
+    /// Close the picker without running, as its Cancel button does.
     pub cancel: bool,
 }
 
 #[on_command(ConfirmClassPicker)]
-pub fn on_confirm_class_picker(trigger: On<ConfirmClassPicker>, mut commands: Commands) {
-    let want = trigger.event().qualified.clone();
-    let cancel = trigger.event().cancel;
-    commands.queue(move |world: &mut World| {
-        // Take the pending picker entry (taking it closes the dialog).
-        let Some(entry) = world
-            .get_resource_mut::<CompileClassPickerState>()
-            .and_then(|mut p| p.0.take())
-        else {
-            warn!("[ConfirmClassPicker] no class picker is currently open");
-            return;
-        };
-        if cancel {
-            return; // entry consumed → dialog dismissed, nothing to run
-        }
-        // Resolve the chosen class: an explicit (valid) `qualified`, else the
-        // dialog's pre-selected candidate.
-        let chosen = match want {
-            Some(q) if entry.candidates.contains(&q) => q,
-            Some(q) => {
-                warn!(
-                    "[ConfirmClassPicker] `{q}` is not a candidate ({:?}); using pre-selected",
-                    entry.candidates
-                );
-                match entry.candidates.get(entry.preselected).cloned() {
-                    Some(c) => c,
-                    None => return,
-                }
-            }
-            None => match entry.candidates.get(entry.preselected).cloned() {
-                Some(c) => c,
-                None => {
-                    warn!("[ConfirmClassPicker] picker has no candidates");
-                    return;
-                }
-            },
-        };
-        let doc = entry.doc;
-        // Pin the drilled class so the re-dispatch resolves directly (mirrors
-        // `render_compile_class_picker`'s confirm branch).
-        if let Some(mut tabs) = world.get_resource_mut::<crate::model_tabs::ModelTabs>() {
-            for (_, state) in tabs.iter_mut_for_doc(doc) {
-                state.drilled_class = Some(chosen.clone());
-            }
-        }
-        dispatch_class(&mut world.commands(), doc, entry.purpose, Some(chosen));
-    });
+fn on_confirm_class_picker(
+    trigger: On<ConfirmClassPicker>,
+    mut picker: ResMut<CompileClassPickerState>,
+    mut dialogs: ResMut<ModalQueue>,
+    mut commands: Commands,
+) -> Result<Ack, String> {
+    let entry = picker.0.as_ref().ok_or("no class picker is open")?;
+    let class = trigger
+        .qualified
+        .as_ref()
+        .or(entry.candidates.get(entry.chosen))
+        .cloned()
+        .ok_or("the class picker offers no class")?;
+    if !trigger.cancel && !entry.candidates.contains(&class) {
+        return Err(format!(
+            "`{class}` is not offered; pick one of: {}",
+            entry.candidates.join(", ")
+        ));
+    }
+    if let Some(dialog) = entry.dialog {
+        dialogs.cancel(dialog);
+    }
+    let entry = picker.0.take();
+    if let Some(entry) = entry.filter(|_| !trigger.cancel) {
+        commands.queue(move |world: &mut World| run_picked_class(world, &entry, class));
+    }
+    Ok(Ack::new(OpId::new()))
 }
 
 // ─── Compile command plugin ────────────────────────────────────────────────
 
-/// Bundles all compile/run/fast-run observers + modal renderers +
-/// modal-state resources. Added by the parent `ModelicaCommandsPlugin`.
+/// Bundles the compile, run and Fast Run observers with their dialogs. Added by the parent `ModelicaCommandsPlugin`.
 pub(super) struct CompileCommandsPlugin;
 
 impl Plugin for CompileCommandsPlugin {
@@ -889,9 +602,8 @@ impl Plugin for CompileCommandsPlugin {
         app.init_resource::<CompileClassPickerState>()
             .init_resource::<FastRunSetupState>()
             .add_systems(
-                bevy_egui::EguiPrimaryContextPass,
-                (render_compile_class_picker, render_fast_run_setup)
-                    .in_set(lunco_workbench_core::ApplicationOverlayRenderSet),
+                Update,
+                (resolve_compile_class_picker, resolve_fast_run_setup),
             );
         register_all_commands(app);
     }
@@ -902,5 +614,6 @@ impl Plugin for CompileCommandsPlugin {
 register_commands!(
     on_compile_from_view,
     on_fast_run_active_model,
+    on_open_fast_run_setup,
     on_confirm_class_picker,
 );

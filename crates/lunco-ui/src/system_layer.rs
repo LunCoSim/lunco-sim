@@ -17,12 +17,11 @@ use lunco_workbench_core::DefaultInterface;
 
 const MENU: &str = "system-menu";
 const NOTICE: &str = "system-notice";
-/// Element the menu gives the keyboard to.
-const MENU_START: &str = "system-menu-resume";
 
-/// A press in a system surface whose meaning belongs to this module.
+/// A press in a system surface. `system.exit` and the like belong to this module;
+/// `system.<part>.<verb>` belongs to the part, which observes this event.
 #[derive(Event, Clone, Debug)]
-pub(crate) struct SystemLayerAction(pub(crate) String);
+pub struct SystemLayerAction(pub String);
 
 /// Prefix of the actions only a system surface can emit.
 const ACTION_PREFIX: &str = "system.";
@@ -30,6 +29,8 @@ const ACTION_PREFIX: &str = "system.";
 #[derive(Resource, Default)]
 pub(crate) struct SystemLayer {
     open: bool,
+    /// Whether an application dialog waits for an answer.
+    pub(crate) dialog: bool,
     /// The action that asked for a second press because it discards changes.
     confirm: Option<Discards>,
     problem: Option<Problem>,
@@ -52,6 +53,11 @@ struct Problem {
 impl SystemLayer {
     pub(crate) fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Whether the keyboard belongs to the system layer alone.
+    pub(crate) fn holds_keyboard(&self) -> bool {
+        self.open || self.dialog
     }
 
     fn show(&mut self, open: bool) {
@@ -168,6 +174,8 @@ fn on_system_layer_action(
                 });
             }
         }
+        // `system.update.install` and the like: the part they name answers them.
+        owned if owned.matches('.').count() > 1 => {}
         other => error!("[system-layer] `{other}` is not a system action"),
     }
 }
@@ -291,39 +299,46 @@ fn publish_system_layer(
     }
 }
 
-/// While the menu is open it has the keyboard: focus that lies elsewhere, or
-/// that something else takes, returns to its first button.
+/// While the menu or a dialog is open it has the keyboard: focus that lies
+/// elsewhere, or that something else takes, returns to the control its HTML marks
+/// with `tag:ui_focus_start="true"`. Controls mount in no particular order, so the
+/// first one present may be the wrong one to press.
 fn hold_keyboard_focus(
     layer: Res<SystemLayer>,
     mut held: Local<bool>,
     mut focus: ResMut<InputFocus>,
     roots: Query<(Entity, &RuntimeUiSurface)>,
     parents: Query<&ChildOf>,
-    ids: Query<(Entity, &UiId), With<bevy::input_focus::tab_navigation::TabIndex>>,
+    children: Query<&Children>,
+    controls: Query<&Tags, With<bevy::input_focus::tab_navigation::TabIndex>>,
 ) {
-    if !layer.open {
+    if !layer.holds_keyboard() {
         if std::mem::take(&mut *held) {
             focus.clear();
         }
         return;
     }
     *held = true;
-    let in_system_layer = focus
+    let holder = if layer.open { MENU } else { modal::DIALOG };
+    let root = roots
+        .iter()
+        .find(|(_, surface)| surface.layout_id == holder)
+        .map(|(root, _)| root);
+    let focused = focus
         .get()
-        .and_then(|entity| runtime_ui_surface_ancestor(entity, &roots, &parents))
-        .and_then(|root| roots.get(root).ok())
-        .is_some_and(|(_, surface)| surface.owner == RuntimeUiSurfaceOwner::System);
-    if in_system_layer {
+        .and_then(|entity| runtime_ui_surface_ancestor(entity, &roots, &parents));
+    if focused.is_some() && focused == root {
         return;
     }
-    let start = ids.iter().find(|(entity, id)| {
-        id.id() == MENU_START
-            && runtime_ui_surface_ancestor(*entity, &roots, &parents)
-                .and_then(|root| roots.get(root).ok())
-                .is_some_and(|(_, surface)| surface.layout_id == MENU)
+    let start = root.and_then(|root| {
+        children.iter_descendants_depth_first(root).find(|entity| {
+            controls.get(*entity).is_ok_and(|tags| {
+                tags.tags().get("ui_focus_start").map(String::as_str) == Some("true")
+            })
+        })
     });
     match start {
-        Some((entity, _)) => focus.set(entity, FocusCause::Navigated),
+        Some(entity) => focus.set(entity, FocusCause::Navigated),
         None if focus.get().is_some() => focus.clear(),
         None => {}
     }

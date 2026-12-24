@@ -25,7 +25,7 @@ pub mod util;
 // Re-export Command structs for easy access
 pub use compile::{
     CompileClassPickerEntry, CompileClassPickerState, CompileFromView, FastRunActiveModel,
-    FastRunInput, FastRunSetupEntry, FastRunSetupState, PickerPurpose,
+    FastRunSetupState, OpenFastRunSetup, PickerPurpose,
 };
 pub use diagram::{AddCanvasPlot, MoveComponent};
 pub use inspect::InspectActiveDoc;
@@ -85,11 +85,7 @@ impl Plugin for ModelicaCommandsPlugin {
                     lifecycle::drain_file_diagnostics,
                 ),
             )
-            .add_systems(
-                bevy_egui::EguiPrimaryContextPass,
-                lifecycle::render_close_dialogs
-                    .in_set(lunco_workbench_core::ApplicationOverlayRenderSet),
-            );
+            .add_systems(Update, lifecycle::resolve_close_dialogs);
         app.world_mut()
             .resource_mut::<lunco_workbench_core::app_close::AppCloseGuards>()
             .register("workspace-documents", lifecycle::workspace_close_guard);

@@ -16,7 +16,6 @@ use crate::ui::panels::code_editor;
 use crate::ui::panels::{canvas_diagram, documentation, icon_view, tab_page};
 use lunco_doc::CompileState;
 use lunco_doc_bevy::DocumentDiagnostics;
-use lunco_modelica_runner::resolve_setup_bounds;
 use lunco_workbench_widgets::UiIcon;
 
 #[derive(Default)]
@@ -35,106 +34,6 @@ pub(crate) fn on_sync_model_tab_requested(
     let doc = trigger.doc;
     commands.queue(move |world: &mut World| {
         sync_active_tab_to_doc(world, doc);
-    });
-}
-
-/// Prepare the fast-run setup modal from the authoritative document state.
-#[derive(Event, Clone, Copy)]
-pub(crate) struct FastRunSetupRequested {
-    pub(crate) doc: DocumentId,
-}
-
-pub(crate) fn on_fast_run_setup_requested(
-    trigger: On<FastRunSetupRequested>,
-    mut commands: Commands,
-) {
-    let doc = trigger.doc;
-    commands.queue(move |world: &mut World| {
-        let model_ref = crate::sim_default::default_simulation_class(world, doc)
-            .map(lunco_experiments::ModelRef);
-        if let Some(model_ref) = model_ref {
-            let bounds = match resolve_setup_bounds(world, doc, &model_ref) {
-                Ok(bounds) => bounds,
-                Err(error) => {
-                    bevy::log::warn!("[FastRun] {error}");
-                    world.commands().trigger(lunco_core::RuntimeError {
-                        name: "experiment-admission-failed".to_owned(),
-                        message: error.to_string(),
-                    });
-                    return;
-                }
-            };
-            let overrides_count = world
-                .get_resource::<lunco_modelica_runner::ExperimentDrafts>()
-                .and_then(|d| d.get(doc, &model_ref).map(|dr| dr.overrides.len()))
-                .unwrap_or(0);
-            let Some(members) = world
-                .get_resource::<lunco_modelica_core::engine_resource::ModelicaEngineHandle>()
-                .and_then(|handle| handle.try_lock())
-                .and_then(|mut engine| engine.inherited_members_typed(&model_ref.0))
-            else {
-                world.trigger(lunco_core::RuntimeError {
-                    name: "experiment-admission-failed".to_owned(),
-                    message: "Class type metadata is not resolved".to_owned(),
-                });
-                return;
-            };
-            let detected = lunco_modelica_runner::input_rows(&members);
-            let prefilled = world
-                .get_resource::<lunco_modelica_runner::ExperimentDrafts>()
-                .and_then(|d| d.get(doc, &model_ref).map(|dr| dr.inputs.clone()))
-                .unwrap_or_default();
-            let inputs = detected
-                .into_iter()
-                .map(|d| {
-                    let value_text = prefilled
-                        .get(&lunco_experiments::ParamPath(d.name.clone()))
-                        .map(|v| match v {
-                            lunco_experiments::ParamValue::Real(x) => format!("{x}"),
-                            lunco_experiments::ParamValue::Int(x) => format!("{x}"),
-                            lunco_experiments::ParamValue::Bool(b) => b.to_string(),
-                            lunco_experiments::ParamValue::String(s)
-                            | lunco_experiments::ParamValue::Enum(s) => s.clone(),
-                            lunco_experiments::ParamValue::RealArray(_) => "(array)".into(),
-                        })
-                        .unwrap_or_default();
-                    crate::ui::commands::FastRunInput {
-                        name: d.name,
-                        type_name: d.type_name,
-                        scalar_type: d.scalar_type,
-                        value_text,
-                    }
-                })
-                .collect();
-            let candidates = world
-                .get_resource::<ModelicaDocuments>()
-                .and_then(|r| r.host(doc))
-                .map(|h| h.document().index().simulation_candidates())
-                .unwrap_or_default();
-            if let Some(mut setup) =
-                world.get_resource_mut::<crate::ui::commands::FastRunSetupState>()
-            {
-                setup.0 = Some(crate::ui::commands::FastRunSetupEntry {
-                    doc,
-                    model_ref,
-                    candidates,
-                    bounds,
-                    overrides_count,
-                    inputs,
-                });
-            }
-        } else {
-            world.trigger(crate::ui::commands::FastRunActiveModel {
-                doc_id: doc,
-                class: None,
-                t_end: None,
-                dt: None,
-                n_intervals: None,
-                tolerance: None,
-                solver: None,
-                h0: None,
-            });
-        }
     });
 }
 
@@ -881,7 +780,7 @@ fn render_unified_toolbar(
     if fast_run_clicked {
         // The whole setup-resolution path is owned by the typed observer and
         // only fires on a click.
-        ctx.trigger(FastRunSetupRequested { doc });
+        ctx.trigger(crate::ui::commands::OpenFastRunSetup { doc_id: doc });
     }
     if graphs_clicked {
         ctx.trigger(OpenTab {

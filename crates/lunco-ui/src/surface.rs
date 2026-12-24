@@ -20,7 +20,6 @@ pub struct RuntimeUiSurface {
     pub(crate) owner: RuntimeUiSurfaceOwner,
     pub(crate) overlay: bool,
     /// Declared by the active Twin's manifest.
-    pub(crate) twin_authored: bool,
     pub(crate) template: Handle<HtmlTemplate>,
     pub(crate) stylesheet: Handle<StyleSheet>,
     pub(crate) bindings: HashMap<String, RuntimeUiBindingDefinition>,
@@ -174,7 +173,6 @@ impl RuntimeUiSurface {
             workspace: workspace_runtime.take(),
             owner: definition.owner,
             overlay: definition.overlay || definition.owner == RuntimeUiSurfaceOwner::System,
-            twin_authored: definition.twin_authored,
             template,
             stylesheet,
             bindings: initial_bindings.unwrap_or_else(|| definition.bindings.clone()),
@@ -556,7 +554,6 @@ pub(crate) fn apply_runtime_ui_exposures(
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<UiScale>>,
     theme: SurfaceTheme,
-    dialogs: Option<Res<modal::ModalQueue>>,
     mut diagnostics: ResMut<RuntimeUiDiagnostics>,
     mut roots: Query<(
         Entity,
@@ -586,7 +583,6 @@ pub(crate) fn apply_runtime_ui_exposures(
     let theme_changed = theme.is_changed();
     let window = windows.iter().next();
     let ui_scale = live_ui_scale(ui_scale.as_deref());
-    let dialog_open = dialogs.is_some_and(|dialogs| dialogs.is_open());
 
     for (entity, mut surface, mut node, mut visibility, properties, existing_style, target) in
         &mut roots
@@ -611,10 +607,7 @@ pub(crate) fn apply_runtime_ui_exposures(
             ),
             available: exposure.is_some_and(|exposure| exposure.visible)
                 && runtime_ui_is_allowed(&surface, layout.as_deref(), gates.as_deref())
-                && placement.is_some()
-                // An application dialog, such as the save prompt, lies beneath
-                // the overlays; a Twin's make way for it.
-                && !(dialog_open && surface.overlay && surface.twin_authored),
+                && placement.is_some(),
         };
         let should_be_visible = visibility_state.visible();
         // Only recording surfaces need to wait for the cross-world render

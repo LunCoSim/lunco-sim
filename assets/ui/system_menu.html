@@ -11,7 +11,7 @@
       <text id="system-menu-title">LunCoSim</text>
       <text id="system-menu-twin">{twin}</text>
       <text id="system-menu-fault" tag:ui_show="has_fault">{fault}</text>
-      <button id="system-menu-resume" on_press="runtime_ui_authored_action" tag:action="system.close" tag:class="system-button"><text>Back to the interface</text></button>
+      <button id="system-menu-resume" tag:ui_focus_start="true" on_press="runtime_ui_authored_action" tag:action="system.close" tag:class="system-button"><text>Back to the interface</text></button>
       <button id="system-menu-interface" tag:ui_show="twin_open" on_press="runtime_ui_authored_action" tag:action="system.interface" tag:class="system-button"><text>{interface_label}</text></button>
       <button id="system-menu-close-twin" tag:ui_show="twin_open" on_press="runtime_ui_authored_action" tag:action="system.close_twin" tag:class="system-button"><text>{close_twin_label}</text></button>
       <button id="system-menu-exit" on_press="runtime_ui_authored_action" tag:action="system.exit" tag:class="system-button"><text>{exit_label}</text></button>

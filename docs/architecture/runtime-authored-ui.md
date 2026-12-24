@@ -41,8 +41,8 @@ attached. This completes HUI 0.8's custom-element attribute path for standard
 `<input>` without requiring a browser DOM. The form contract remains small:
 browser placeholder behavior, sliders, automatic validation messages,
 and form submission are not provided. Simple authored viewport modals use the generic
-`modal`/`dismiss_action` surface fields; rich source editing and dialogs remain
-owned by the existing egui workbench.
+`modal`/`dismiss_action` surface fields; the application's own dialogs go through
+[one queue](#application-dialogs).
 
 ## The boundary
 
@@ -339,17 +339,35 @@ Twin cannot supply its own.
 |---|---|
 | Drawing | Surfaces with `"owner": "system"` use their own camera, above the one for other overlays, and the bundled theme instead of the live one |
 | F10 | `lunco_ui` reads it from the keyboard. An input profile, a binding command or a shortcut recorder that names it is refused (`lunco_input_core::SYSTEM_KEY`) |
-| Keyboard | While the menu is open it holds the focus, and no key reaches the scene or the rest of the interface. Escape closes the menu first |
-| Actions | `system.*` actions mean something only from a system surface, and no command opens the menu or chooses the interface |
+| Keyboard | While the menu or a dialog is open it holds the focus, and no key reaches the scene or the rest of the interface. Escape closes the menu first |
+| Actions | `system.*` actions mean something only from a system surface, and no command opens the menu or chooses the interface. `system.update.install` and the like go to the part they name, which observes `SystemLayerAction` |
 | Files | Relative paths in the application's manifest; another scheme is refused |
 | Default interface | `DefaultInterface` sets the active Twin's surfaces, layouts and theme aside. Data the Twin publishes is still accepted |
-| Application dialogs | A Twin's overlays are hidden while a dialog such as the save prompt is open. These dialogs are drawn by egui and follow the live theme, so a Twin can still make one unreadable; the system menu does not depend on them |
+| Application dialogs | The `dialog` surface belongs to this layer, so it lies above a Twin's overlays, uses the bundled theme and holds the keyboard. The system menu covers it |
 
 Close Twin and Exit ask for a second press when documents have unsaved changes.
 The second press always works: it does not depend on a dialog or on the close flow
 of the window, which may refuse. A scene
 fault or a refused interface shows the `system-notice` surface with a way to the
 menu.
+
+#### Application dialogs
+
+A dialog is a `ModalRequest` in `lunco_ui::modal::ModalQueue`: a title, a body and
+buttons. The owner keeps the `ModalId` and polls the queue for the outcome, then
+sends its own command. The `dialog` surface shows one request at a time.
+
+- A `ModalBody::Text` is a message. A `ModalBody::Rows` describes the same rows as a
+  [property panel](#property-panels), which change the owner's state while the dialog
+  is open. The Fast Run setup shows the Experiments panel's rows this way.
+- `Confirm`, `Cancel` and `Destructive` are the kinds of button. A destructive button
+  comes last, and the keyboard never starts on it: `tag:ui_focus_start="true"` in a
+  system surface names the control that takes the focus.
+- Escape and the `CloseModal` command answer as Cancel does. `AnswerModal { button }`
+  presses a button by its label and refuses one that is not there.
+- An owner that finds the answer unusable asks again, with a row that says why.
+
+New dialogs need no HTML and no egui.
 
 The layer protects the interface. It does not limit what a Twin's scripts may do:
 a script can issue any command, including `Exit` and simulated input.
@@ -829,11 +847,10 @@ There is no DOM query, JavaScript execution, direct resource mutation, or
 widget-specific Rust callback in an authored template. Standard text and
 number inputs, Twin-scoped forms, editable text, keyed collections, current
 value/status labels, and vertical scrolling are part of the runtime contract.
-Rich modal queue/outcome integration is not provided; keyboard and assistive
+Keyboard and assistive
 access covers authored press controls. A visible authored modal blocks the shared scene-pick gate and Escape
-emits its declared semantic dismiss action. The shared `lunco-ui::modal` host
-remains the owner of focus, queued rich-dialog outcomes, and typed
-`CloseModal` dispatch.
+emits its declared semantic dismiss action. The application's dialogs, with their
+queue and outcomes, are [described above](#application-dialogs).
 
 Put `tag:ui_scroll_area="vertical"`, `"horizontal"`, or `"both"` on a
 scrollable `<node>`. A horizontal-only area maps an ordinary vertical mouse

@@ -24,6 +24,21 @@
       "placement": { "mode": "window", "anchor": "top_center", "offset": [0, 48], "width": 520, "height": 170 }
     },
     {
+      "id": "update-notice",
+      "title": "LunCoSim update",
+      "owner": "system",
+      "template": "ui/update_notice.html",
+      "stylesheet": "ui/update_notice.css",
+      "namespace": "update-notice",
+      "bindings": {
+        "text": { "source": "text" },
+        "error": { "source": "error" },
+        "progress_width": { "source": "progress_width", "css": true }
+      },
+      "interactive": true,
+      "placement": { "mode": "window", "anchor": "bottom_right", "offset": [-16, -40], "width": 420, "height": 180 }
+    },
+    {
       "id": "notifications",
       "title": "Notifications",
       "owner": "application",
@@ -403,6 +418,55 @@
         }
       ],
       "interactive": true,
+      "placement": { "mode": "viewport" }
+    },
+    {
+      "id": "dialog",
+      "title": "Dialog",
+      "owner": "system",
+      "namespace": "dialog",
+      "template": "ui/dialog.html",
+      "stylesheet": "ui/dialog.css",
+      "interactive": true,
+      "modal": true,
+      "dismiss_action": "dialog.dismiss",
+      "user_dismissible": false,
+      "data_sources": [{ "source": "choices", "key": "key" }],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "dialog-rows",
+          "key": "key",
+          "row_height": 26,
+          "template": "ui/property_value.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
+            "heading": "ui/property_heading.html",
+            "note": "ui/property_note.html",
+            "problem": "ui/property_problem.html",
+            "number": "ui/property_number.html",
+            "slider": "ui/property_slider.html",
+            "vector": "ui/property_vector.html",
+            "color": "ui/property_color.html",
+            "flag": "ui/property_flag.html",
+            "choice": "ui/property_choice.html",
+            "text": "ui/property_text.html",
+            "search": "ui/property_search.html",
+            "action": "ui/property_action.html"
+          },
+          "css": ["mark"]
+        },
+        {
+          "source": "buttons",
+          "container": "dialog-buttons",
+          "key": "key",
+          "template": "ui/dialog_button.html",
+          "template_field": "kind",
+          "row_templates": { "destructive": "ui/dialog_button_destructive.html" }
+        }
+      ],
       "placement": { "mode": "viewport" }
     },
     {
