@@ -1,6 +1,6 @@
 # Feature Specification: 013-sysml-integration
 
-**Status**: Not implemented (roadmap)
+**Status**: Partial — SysML v2 parsing, requirements with verification links, reports and constraint lowering to Modelica built; scenes are not built from SysML; overlaps 017 (interop/model mapping).
 
 ## Problem Statement
 The LunCoSim environment needs to be driven by formalized engineering models. We need to integrate a SysML v2 parser so that the `.sysml` files act as our **Static Architect & Master Specification**. SysML defines the "Signal Wiring Diagram" for our Bevy physical plants and the Stoichiometric Recipes for our factories. **SysML does not simulate; it instantiates.**

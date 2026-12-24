@@ -1889,7 +1889,7 @@ finishing the acausal-connector visuals.
 - [`../../crates/lunco-modelica-api/`](../../crates/lunco-modelica-api/) — transport-free Modelica queries and document edit commands
 - [`../../crates/lunco-modelica-ast/`](../../crates/lunco-modelica-ast/) — normalized Rumoca parse boundary, AST projections, and Modelica lint facts
 - [`../../crates/lunco-modelica-document/src/document/core.rs`](../../crates/lunco-modelica-document/src/document/core.rs) — `ModelicaDocument`, op set, apply pipeline, span-based patch helpers, qualified-path `resolve_class`
-- [`../../crates/lunco-modelica-core/src/pretty.rs`](../../crates/lunco-modelica-core/src/pretty.rs) — subset pretty-printer, `PrettyOptions`
+- [`../../crates/lunco-modelica-ast/src/pretty.rs`](../../crates/lunco-modelica-ast/src/pretty.rs) — subset pretty-printer, `PrettyOptions`
 - [`../../crates/lunco-modelica-ui/src/ui/panels/canvas_projection.rs`](../../crates/lunco-modelica-ui/src/ui/panels/canvas_projection.rs) — diagram projection, sync-from-document, wire/position diffing, scope-aware type lookup
 - [`../../crates/lunco-modelica-ui/src/ui/panels/code_editor.rs`](../../crates/lunco-modelica-ui/src/ui/panels/code_editor.rs) — data of the code editor: the text of each document, debounced commit (`COMMIT_AFTER`), marks
 

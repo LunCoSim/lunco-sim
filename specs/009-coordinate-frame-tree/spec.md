@@ -2,7 +2,7 @@
 
 **Feature Branch**: `009-coordinate-frame-tree`
 **Created**: 2026-03-29
-**Status**: Partial — `big_space` floating-origin built; named TF-tree types absent.
+**Status**: Partial — `big_space` floating origin and a celestial `FrameTree` built; no joint-level TF tree.
 **Input**: f64/f32 precision split, planetary-scale coordinates, robotic joint hierarchies.
 
 ## Problem Statement

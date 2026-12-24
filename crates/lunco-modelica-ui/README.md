@@ -110,8 +110,8 @@ Op set: `ReplaceSource`, `EditText`, `AddComponent`,
 ones — is applied as a span-located text patch, so comments and
 formatting outside the edited range stay intact.
 
-See [`src/document/core.rs`](src/document/core.rs) for the full op surface and
-[`src/pretty.rs`](src/pretty.rs) for the subset pretty-printer used
+See [`lunco-modelica-document/src/document/core.rs`](../lunco-modelica-document/src/document/core.rs) for the full op surface and
+[`lunco-modelica-ast/src/pretty.rs`](../lunco-modelica-ast/src/pretty.rs) for the subset pretty-printer used
 when emitting new nodes.
 
 ### Entity viewer pattern

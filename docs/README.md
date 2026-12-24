@@ -3,7 +3,8 @@
 The authoritative home for LunCoSim architecture, design, and reference docs.
 
 **Looking for something specific?** Jump to [I want to…](#i-want-to) below.
-**New to the project?** Follow the [reading order](#reading-order-for-newcomers).
+**New to LunCoSim?** Install it and take the first drive: [Try it](../README.md#try-it).
+**Going to change its code?** Follow the [reading order](#reading-order-for-newcomers).
 **An AI agent?** Read [`../AGENTS.md`](../AGENTS.md), then follow the
 [skill router](../skills/START-HERE.md) and the [full skill catalogue](../skills/README.md).
 
@@ -34,7 +35,7 @@ The authoritative home for LunCoSim architecture, design, and reference docs.
 ## Applications
 
 Every runnable binary is indexed in [`apps/README.md`](apps/README.md). The
-primary four:
+main ones:
 
 | App | Purpose |
 |---|---|
