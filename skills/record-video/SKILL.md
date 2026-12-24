@@ -73,7 +73,9 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
   to the scene's length.
 - **Several takes at once.** Independent takes can run side by side, each on its
   own cores (`taskset -c 0-5`, `6-11`, ...) and, with `--api`, its own port.
-  Watch the machine's temperature; three lanes were fine on a 32-core laptop.
+  Count memory first: one 1920x1080 take of a planet-scale scene held about
+  4 GB, and three of them made a 15 GB laptop swap until recording all but
+  stopped. The lanes share one GPU, so two give well under twice the speed.
 - **Output goes under `~/.cache/...`**, never `/tmp` (root partition) and never
   the repo.
 
