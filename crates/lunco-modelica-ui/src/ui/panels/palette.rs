@@ -10,7 +10,7 @@
 //! [`DragLibraryComponent`] hands it to the diagram, which inserts it where the
 //! pointer is released.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use bevy::prelude::*;
 use lunco_command_contracts::{Ack, OpId};
@@ -20,7 +20,7 @@ use lunco_modelica_index::index::ClassEntry;
 use lunco_modelica_index::visual_diagram::{
     library_class_by_path, library_class_library, library_index_available,
 };
-use lunco_ui::RuntimeUiForms;
+use lunco_ui::{RuntimeUiFolds, RuntimeUiForms};
 use lunco_workbench_core::{PanelId, WorkbenchSnapshot};
 
 use crate::ui::document_context::ModelicaDocuments;
@@ -66,17 +66,6 @@ fn end_component_drag(
     *released = idle;
 }
 
-/// The groups the user opened.
-#[derive(Resource, Default)]
-struct PaletteGroups(HashSet<String>);
-
-/// Open or close a group of the Component Library panel.
-#[Command(default, window)]
-pub struct TogglePaletteGroup {
-    /// The group's row `key`.
-    pub group: String,
-}
-
 /// Show all components in the Component Library panel again.
 #[Command(default, window)]
 pub struct ClearPaletteFilter {}
@@ -95,14 +84,6 @@ pub struct AddLibraryComponent {
 pub struct DragLibraryComponent {
     /// Fully-qualified name of the component's class.
     pub class: String,
-}
-
-#[on_command(TogglePaletteGroup)]
-fn on_toggle_palette_group(trigger: On<TogglePaletteGroup>, mut groups: ResMut<PaletteGroups>) {
-    let group = &trigger.event().group;
-    if !groups.0.remove(group) {
-        groups.0.insert(group.clone());
-    }
 }
 
 #[on_command(ClearPaletteFilter)]
@@ -143,7 +124,6 @@ fn on_drag_library_component(
 }
 
 register_commands!(
-    on_toggle_palette_group,
     on_clear_palette_filter,
     on_add_library_component,
     on_drag_library_component
@@ -361,7 +341,7 @@ impl PaletteFilter {
 fn publish_palette(
     mut exposures: ResMut<EngineExposures>,
     mut forms: ResMut<RuntimeUiForms>,
-    groups: Res<PaletteGroups>,
+    folds: Res<RuntimeUiFolds>,
     workspace: Res<lunco_workspace::WorkspaceResource>,
     documents: Res<ModelicaDocuments>,
     mut shown: Local<Option<(PaletteFilter, InsertTarget, bool)>>,
@@ -383,13 +363,18 @@ fn publish_palette(
     }
     let target = InsertTarget::of(&workspace, &documents);
     let state = (filter, target, library_index_available());
-    if shown.as_ref() == Some(&state) && !groups.is_changed() {
+    if shown.as_ref() == Some(&state) && !folds.is_changed() {
         return;
     }
     let (filter, target, indexed) = &state;
 
-    let list = palette_list(catalog, filter, &groups.0, *indexed);
-    let option = |key: &str, label: String| row(key, &[("label", &label)]);
+    let list = palette_list(
+        catalog,
+        filter,
+        &|group| folds.is_open(PALETTE, group, false),
+        *indexed,
+    );
+    let option = |key: &str, label: String| ExposureValue::row(key, &[("label", &label)]);
     let libraries = std::iter::once(option(ALL, format!("All libraries ({})", list.matches)))
         .chain(catalog.libraries.iter().map(|library| {
             let count = list.library_counts.get(library).copied().unwrap_or(0);
@@ -448,8 +433,7 @@ fn publish_palette(
 
 pub(crate) fn install(app: &mut App) {
     register_all_commands(app);
-    app.init_resource::<PaletteGroups>()
-        .init_resource::<ComponentDragPayload>()
+    app.init_resource::<ComponentDragPayload>()
         .add_observer(on_clear_component_drag_payload)
         .add_systems(Last, end_component_drag)
         .add_systems(
@@ -474,7 +458,7 @@ struct PaletteList {
 fn palette_list(
     catalog: &PaletteCatalog,
     filter: &PaletteFilter,
-    open: &HashSet<String>,
+    open: &dyn Fn(&str) -> bool,
     indexed: bool,
 ) -> PaletteList {
     let mut list = PaletteList {
@@ -563,17 +547,11 @@ fn palette_list(
     list
 }
 
-fn row(key: &str, fields: &[(&str, &str)]) -> ExposureValue {
-    ExposureValue::Map(
-        std::iter::once(&("key", key))
-            .chain(fields)
-            .map(|(name, value)| ((*name).to_owned(), ExposureValue::from((*value).to_owned())))
-            .collect(),
-    )
-}
-
 fn note(rows: &mut Vec<ExposureValue>, text: &str) {
-    rows.push(row("note", &[("kind", "note"), ("text", text)]));
+    rows.push(ExposureValue::row(
+        "note",
+        &[("kind", "note"), ("text", text)],
+    ));
 }
 
 /// Add a group's heading, and tell whether the group is open.
@@ -582,14 +560,15 @@ fn group_row(
     key: &str,
     name: &str,
     count: usize,
-    open: &HashSet<String>,
+    open: &dyn Fn(&str) -> bool,
     indent: &str,
 ) -> bool {
-    let open = open.contains(key);
-    rows.push(row(
+    let open = open(key);
+    rows.push(ExposureValue::row(
         key,
         &[
             ("kind", "group"),
+            ("list", PALETTE),
             ("title", &format!("{name} ({count})")),
             ("sign", if open { "−" } else { "+" }),
             ("indent", indent),
@@ -604,7 +583,7 @@ fn component_row(class: &ClassEntry, indent: &str) -> ExposureValue {
     } else {
         format!("{}: {}", class.name, class.description)
     };
-    row(
+    ExposureValue::row(
         &class.name,
         &[
             ("kind", "component"),
@@ -786,11 +765,10 @@ mod tests {
     fn groups_open_down_to_their_components() {
         let catalog = catalog();
         let list = |open: &[&str]| {
-            let open = open.iter().map(|key| (*key).to_owned()).collect();
             keys(&palette_list(
                 &catalog,
                 &filter("", None, None),
-                &open,
+                &|key| open.contains(&key),
                 true,
             ))
         };
@@ -805,20 +783,20 @@ mod tests {
     #[test]
     fn a_search_ranks_names_first_and_counts_within_the_filters() {
         let catalog = catalog();
-        let found = palette_list(&catalog, &filter("heat", None, None), &HashSet::new(), true);
+        let found = palette_list(&catalog, &filter("heat", None, None), &|_| false, true);
         assert_eq!(keys(&found)[0], "Lib.Heat.Heater");
         assert_eq!((found.matches, found.selected), (3, 3));
 
         let found = palette_list(
             &catalog,
             &filter("heat", Some("Lib"), Some("Flow")),
-            &HashSet::new(),
+            &|_| false,
             true,
         );
         assert_eq!(keys(&found), ["Lib.Flow.Pipe"]);
         assert_eq!((found.matches, found.selected), (3, 1));
 
-        let none = palette_list(&catalog, &filter("zzz", None, None), &HashSet::new(), true);
+        let none = palette_list(&catalog, &filter("zzz", None, None), &|_| false, true);
         assert_eq!(keys(&none), ["note"]);
     }
 }

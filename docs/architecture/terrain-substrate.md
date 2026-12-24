@@ -635,7 +635,7 @@ carried to its conclusion.
 ## Dynamic modification: editing terrain with tools
 
 Live tool edits are built: brush raise/dig (`BrushTerrain`) and flatten
-(`FlattenTerrain`) — armed from the Tools palette, applied by scene click, or
+(`FlattenTerrain`) — armed from the Tools panel or `SetTerrainBrush`, applied by scene click, or
 driven over rhai/HTTP/MCP — author edit records through the document, project
 into the composed `EditsLayer` modifier, and re-bake **only the tiles whose
 region the edit touches** (`TerrainDirty`). Doc-backed terrains carry

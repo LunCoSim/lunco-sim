@@ -1,10 +1,11 @@
 <template>
   <property name="key">—</property>
+  <property name="list">—</property>
   <property name="title">—</property>
   <property name="sign">—</property>
 
   <node tag:class="palette-row">
-    <button tag:class="palette-group" on_press="runtime_ui_authored_action" tag:action="palette.toggle" tag:group="{key}" tag:aria_label="{title}">
+    <button tag:class="palette-group" on_press="runtime_ui_authored_action" tag:action="row.toggle" tag:list="{list}" tag:row="{key}" tag:aria_label="{title}">
       <text tag:class="palette-sign">{sign}</text>
       <text tag:class="palette-group-title">{title}</text>
     </button>

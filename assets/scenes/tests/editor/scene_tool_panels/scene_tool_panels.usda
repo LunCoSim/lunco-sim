@@ -1,0 +1,80 @@
+#usda 1.0
+(
+    defaultPrim = "SceneToolPanels"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "SceneToolPanels" (
+    prepend apiSchemas = ["LunCoCatalogAPI"]
+    doc = "Editor test scene with one keyed camera path for the Spawn, Tools and Cinematic panels."
+)
+{
+    uniform bool lunco:spawnable = false
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 10000
+        double3 xformOp:rotateXYZ = (-35, 40, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def Cube "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1
+        double3 xformOp:translate = (0, -0.5, 0)
+        double3 xformOp:scale = (100, 1, 100)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+    def Camera "Camera" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        uniform token lunco:cameraRole = "viewport"
+        uniform token lunco:cameraPose = "authored"
+        double3 lunco:cameraLookAt = (0, 1, 0)
+        double3 xformOp:translate = (0, 8, 25)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float2 clippingRange = (0.1, 1000)
+    }
+    def Camera "ShotCamera" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (-10, 5, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def BasisCurves "ShotPath" (
+        prepend apiSchemas = ["LunCoCameraPathAPI"]
+    )
+    {
+        uniform token type = "cubic"
+        uniform token basis = "catmullRom"
+        uniform token wrap = "nonperiodic"
+        int[] curveVertexCounts = [4]
+        point3f[] points = [(-10, 5, 0), (-3, 6, 5), (3, 6, 5), (10, 5, 0)]
+        float[] widths = [0.02] (
+            interpolation = "constant"
+        )
+        rel lunco:path:camera = </SceneToolPanels/ShotCamera>
+        rel lunco:path:lookAt = </SceneToolPanels/Ground>
+        double lunco:path:duration = 20
+        token lunco:path:clock = "real"
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0: "Camera",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/scene_tool_panels.rhai@
+    }
+}

@@ -1,0 +1,16 @@
+<template>
+  <property name="key">—</property>
+  <property name="title">—</property>
+  <property name="text">—</property>
+  <property name="hint">—</property>
+  <property name="chosen">false</property>
+
+  <node tag:class="palette-row">
+    <button tag:class="placeable" on_press="runtime_ui_authored_action" tag:action="spawn.choose" tag:ui_drag_action="spawn.drag"
+            tag:entry="{key}" tag:chosen="{chosen}" tag:aria_label="{title}" tag:ui_tooltip="{hint}">
+      <text tag:class="palette-name">{title}</text>
+      <text tag:class="panel-note">{text}</text>
+      <text tag:class="placing-text" tag:ui_show="chosen">placing</text>
+    </button>
+  </node>
+</template>

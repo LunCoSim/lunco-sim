@@ -1742,7 +1742,7 @@ The two workbench binaries share the shell; the server binary reuses the same
 simulation composition without linking the GUI:
 
 ```
-luncosim       = workbench + SpawnPalette + SceneTree + Inspector +
+luncosim       = workbench + Spawn + SceneTree + Inspector +
                         ModelicaInspector + 3D viewport
                         (ground-physics simulator)
 

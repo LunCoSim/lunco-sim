@@ -360,11 +360,9 @@ package — none of these belong on the UI thread every frame. Patterns:
   Borrow selected-entity state during paint and retain an owned selection
   snapshot only when it changes; compare egui temporary values through borrowed
   type-map access instead of cloning a cached vector every frame.
-- **Spawn palette**: `SpawnCatalog` owns a sorted category-to-entry-index map
-  and advances its revision when catalog contents change. The palette borrows
-  category labels and entry rows through that index, then keeps formatted row
-  labels only until the catalog revision changes. Opening a category does not
-  scan all catalog entries or copy entry records.
+- **Spawn panel**: `SpawnCatalog` owns a sorted category-to-entry-index map. The
+  publisher builds the rows only when the catalog, the search, the chosen object
+  or an open category changes, and never while the panel is hidden.
 - **Builder Ports tree**: retain expanded and collapsed entity row indexes by
   port topology revision, filter text, and expansion set. Reuse the vectors and
   expansion scratch set between repaints. Publish the expanded-entity sample

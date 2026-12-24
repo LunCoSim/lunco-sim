@@ -63,6 +63,13 @@ pub(crate) struct EditorSessionSelection {
     realized: LiveSceneSelection,
 }
 
+/// When a panel's values are due for publication.
+fn publication_due() -> impl FnMut(Res<Time<Real>>) -> bool + Clone {
+    bevy::time::common_conditions::on_real_timer(std::time::Duration::from_secs_f32(
+        1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ,
+    ))
+}
+
 /// Session-owned editor selection. `SelectedEntities` remains the shared ECS
 /// highlight/gizmo projection, while this resource owns which preview lease
 /// that projection belongs to and restores it after focus changes.
@@ -463,8 +470,9 @@ impl Plugin for SceneEditUiPlugin {
                 .after(bevy::picking::PickingSystems::Last)
                 .before(lunco_core::RuntimeCycleSet::Ui),
         );
-        app.add_observer(spawn_palette::on_spawn_state_requested);
-        app.add_observer(terrain_tools::on_terrain_ui_action);
+        spawn_palette::install(app);
+        terrain_tools::install(app);
+        cinematic::install(app);
         lunco_api::add_plugin_once(app, lunco_scene_commands::commands::SceneSelectionPlugin);
         app.add_observer(crate::selection::on_select_entity_target);
         app.add_systems(Update, crate::selection::handle_deselect_keys);
@@ -518,11 +526,8 @@ impl Plugin for SceneEditUiPlugin {
         // then an early return — an O(1) live readout, the sanctioned
         // `every_frame` shape.
         app.add_view_model_every_frame(refresh_view_help_controls);
-        app.register_panel(spawn_palette::SpawnPalette::default())
-            .register_panel(entity_list::EntityList::default())
+        app.register_panel(entity_list::EntityList::default())
             .register_panel(ports::PortPanel::default())
-            .register_panel(terrain_tools::ToolsPanel)
-            .register_panel(cinematic::CinematicPanel)
             .register_panel(authoring_review::AuthoringReviewPanel)
             .register_panel(ViewportPanel)
             // Task descriptions come from Rhai; domains supply control references.
@@ -854,7 +859,6 @@ impl Plugin for SceneEditUiPlugin {
                 )
                     .chain(),
             );
-        cinematic::register_all_commands(app);
     }
 }
 

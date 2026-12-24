@@ -286,6 +286,7 @@ pub(super) fn install(app: &mut App) {
     popup::install(app);
     shortcut::install(app);
     tooltip::install(app);
+    folds::install(app);
 }
 
 /// Bind `tag` to a control element whose tags compile the way inputs do.

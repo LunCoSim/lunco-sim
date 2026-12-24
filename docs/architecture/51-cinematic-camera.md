@@ -63,10 +63,11 @@ hierarchy) retry between those invalidations. This keeps unrelated `BasisCurves`
 out of the per-frame USD read path while preserving live relationship authoring
 and asynchronous scene admission.
 
-`CameraPathTransport` is the explicit typed command for `Play`, `Pause`, and
-`Rewind`. It is available through the HTTP/API/MCP command surface and Rhai. `Play`
-releases the gate; `Pause` changes user playback state; `Rewind` seeks to the
-authored range start. Do not use `Playback.mode` as an implicit startup gate.
+`CameraPathTransport` is the explicit typed command that plays and pauses a path, seeks
+in it, and sets its speed and loop. It is available through the HTTP/API/MCP command
+surface and Rhai, and an empty `path` means the scene has only one. `playing: true`
+releases the gate; `seek_secs` moves the playhead. Do not use `Playback.mode` as an
+implicit startup gate.
 
 The applied camera-path schema supplies its omitted clock opinion through native
 USD composition. Curve type, basis, wrap and orientation follow the same native
@@ -129,7 +130,8 @@ The current editor supports the low-friction capture workflow:
    and its transform as one `ApplyUsdOps` undo unit in the root layer, so the
    edit is saved and journaled rather than being an ECS-only spawn.
 
-The docked Cinematic panel also exposes path visibility and transport controls.
+The Cinematic panel also shows or hides the paths (`ShowCameraPaths`) and plays the
+scene's only camera path (`CameraPathTransport`).
 The trajectory overlay samples the same evaluator as the runtime driver, draws
 control points and aim arrows, and shows the current playhead. It hides a path
 when the user is looking through that path's own camera because the trajectory is

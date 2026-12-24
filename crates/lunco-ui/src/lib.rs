@@ -48,6 +48,7 @@ mod diagram_owner;
 mod diagram_text;
 mod dock_panels;
 pub mod egui_images;
+mod folds;
 mod forms;
 mod huds;
 mod images;
@@ -101,6 +102,7 @@ pub use diagram_owner::{
     RuntimeUiDiagramRequest, RuntimeUiDiagramView, RuntimeUiDiagrams, RuntimeUiPicture,
     RuntimeUiPictureImage, RuntimeUiPictureText, RuntimeUiPictures,
 };
+pub use folds::{RuntimeUiFolds, ToggleRuntimeUiRow};
 pub use forms::*;
 pub use huds::*;
 pub use images::{RuntimeUiImageState, RuntimeUiImages};

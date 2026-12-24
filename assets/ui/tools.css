@@ -1,0 +1,4 @@
+@import "form_controls.css";
+
+.tools-label { width: 5rem; flex-shrink: 0; font-size: var(--font-body); color: var(--text-color); }
+.tools-armed { color: var(--ok-color); font-size: var(--font-caption); }

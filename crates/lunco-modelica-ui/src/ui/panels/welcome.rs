@@ -400,7 +400,7 @@ fn publish_welcome(
             format!("{} ({count})", package.replace('/', " · ")),
         )
     }))
-    .map(|(key, label)| row(&key, &[("label", &label)]))
+    .map(|(key, label)| ExposureValue::row(&key, &[("label", &label)]))
     .collect();
 
     exposures.retain_across_scenes(WELCOME);
@@ -430,15 +430,6 @@ pub(crate) fn install(app: &mut App) {
         );
 }
 
-fn row(key: &str, fields: &[(&str, &str)]) -> ExposureValue {
-    ExposureValue::Map(
-        std::iter::once(&("key", key))
-            .chain(fields)
-            .map(|(name, value)| ((*name).to_owned(), ExposureValue::from((*value).to_owned())))
-            .collect(),
-    )
-}
-
 fn sign(open: bool) -> &'static str {
     if open { "−" } else { "+" }
 }
@@ -459,7 +450,7 @@ fn mark(opened: bool) -> [(&'static str, &'static str); 2] {
 }
 
 fn note(rows: &mut Vec<ExposureValue>, key: &str, text: &str) {
-    rows.push(row(key, &[("kind", "note"), ("text", text)]));
+    rows.push(ExposureValue::row(key, &[("kind", "note"), ("text", text)]));
 }
 
 fn demo_rows(rows: &mut Vec<ExposureValue>, open: bool) {
@@ -467,12 +458,15 @@ fn demo_rows(rows: &mut Vec<ExposureValue>, open: bool) {
         Ok(models) => models,
         Err(error) => {
             let text = format!("LunCoSim demos unavailable: {error}");
-            rows.push(row("demos", &[("kind", "problem"), ("text", &text)]));
+            rows.push(ExposureValue::row(
+                "demos",
+                &[("kind", "problem"), ("text", &text)],
+            ));
             return;
         }
     };
     let title = format!("LunCoSim demos ({} bundled)", models.len());
-    rows.push(row(
+    rows.push(ExposureValue::row(
         "section/demos",
         &[("kind", "section"), ("title", &title), ("sign", sign(open))],
     ));
@@ -486,7 +480,7 @@ fn demo_rows(rows: &mut Vec<ExposureValue>, open: bool) {
     );
     for model in models {
         let name = demo_name(&model.filename);
-        rows.push(row(
+        rows.push(ExposureValue::row(
             &format!("demo/{name}"),
             &[
                 ("kind", "model"),
@@ -532,7 +526,7 @@ fn path_rows(
     } else {
         String::new()
     };
-    rows.push(row(
+    rows.push(ExposureValue::row(
         "paths",
         &[
             ("kind", "heading"),
@@ -546,7 +540,10 @@ fn path_rows(
         }
         ExamplePathCatalogState::Failed(error) => {
             let text = format!("Learning paths: {error}");
-            rows.push(row("paths/about", &[("kind", "problem"), ("text", &text)]));
+            rows.push(ExposureValue::row(
+                "paths/about",
+                &[("kind", "problem"), ("text", &text)],
+            ));
         }
         ExamplePathCatalogState::Ready => note(
             rows,
@@ -563,7 +560,7 @@ fn path_rows(
     for (index, path) in paths {
         let open = open_path == Some(index);
         let count = format!("{} of {} opened", opened(path), path.steps.len());
-        rows.push(row(
+        rows.push(ExposureValue::row(
             &format!("path/{index}"),
             &[
                 ("kind", "path"),
@@ -589,7 +586,7 @@ fn path_rows(
                 opens => format!("opened {opens} times"),
             };
             let [border, fill] = mark(opens > 0);
-            rows.push(row(
+            rows.push(ExposureValue::row(
                 &format!("class/{index}/{}", step.qualified),
                 &[
                     ("kind", "model"),
@@ -616,7 +613,7 @@ fn example_rows(
         "Installed library examples ({} available)",
         catalog.examples.len()
     );
-    rows.push(row(
+    rows.push(ExposureValue::row(
         "section/examples",
         &[("kind", "section"), ("title", &title), ("sign", sign(open))],
     ));
@@ -635,7 +632,7 @@ fn example_rows(
         );
         return;
     }
-    rows.push(row("examples/filter", &[("kind", "filter")]));
+    rows.push(ExposureValue::row("examples/filter", &[("kind", "filter")]));
     let before = rows.len();
     let matches = |class: &lunco_modelica_index::index::ClassEntry| {
         (package == ALL_PACKAGES || library_domain(&class.name) == *package)
@@ -653,7 +650,7 @@ fn example_rows(
             text.push('…');
         }
         let [border, fill] = mark(progress.is_opened(&class.name));
-        rows.push(row(
+        rows.push(ExposureValue::row(
             &format!("class/{}", class.name),
             &[
                 ("kind", "model"),

@@ -27,9 +27,9 @@ mod celestial_time;
 mod code_panel;
 /// Generic consent window for missing Twin datasets.
 mod dataset_provisioning;
-mod models_palette;
 /// Which floating viewport overlays are shown (persisted, off by default).
 mod overlays;
+mod programs;
 /// Rhai behaviour editor — edit + save + hot-reload the script on the selected
 /// prim, with a diagnostics list. The writable counterpart of `code_panel`.
 mod rhai_editor_panel;
@@ -572,7 +572,6 @@ impl Plugin for LunCoSimUiPlugin {
             // second one panics ("plugin already added"). So all app-level panel
             // registration goes here.
             .add_plugins(|app: &mut App| {
-                use lunco_workbench_core::WorkbenchPanelAppExt;
                 install_viewport_placeholder_actions(app.world_mut());
                 app.init_resource::<PlaceholderTwinMounts>()
                     .init_resource::<LastSceneCatalogFacts>()
@@ -598,35 +597,8 @@ impl Plugin for LunCoSimUiPlugin {
                     .add_observer(scripted_menus::clear_scripted_menus_on_twin_closed);
                 code_panel::install(app);
                 rhai_editor_panel::install(app);
-                // The attach-a-model click flow.
-                app.register_panel(models_palette::ModelsPalette::default());
-                app.init_resource::<models_palette::ProgramCatalog>();
-                app.add_systems(
-                    Update,
-                    models_palette::drain_program_catalog
-                        .after(lunco_scene_catalog::catalog::drain_catalog_listing),
-                );
-                app.add_systems(
-                    Update,
-                    models_palette::sync_program_contracts
-                        .after(models_palette::drain_program_catalog),
-                );
-                app.add_observer(models_palette::clear_program_catalog_on_twin_closed);
+                programs::install(app);
                 rhai_repl_panel::install(app);
-                app.init_resource::<models_palette::AttachState>();
-                // Disarm on scene teardown — see `AttachState`.
-                app.add_systems(
-                    lunco_core::SceneTeardown,
-                    |mut attach: ResMut<models_palette::AttachState>| {
-                        if *attach != models_palette::AttachState::Idle {
-                            *attach = models_palette::AttachState::Idle;
-                        }
-                    },
-                );
-                // Attach is bevy_picking-driven (observes the same `PointerClick`
-                // as selection; egui occlusion handled by the framework).
-                app.add_observer(models_palette::on_scene_click_attach);
-                app.add_systems(Update, models_palette::attach_escape_system);
             })
             .add_systems(
                 Startup,

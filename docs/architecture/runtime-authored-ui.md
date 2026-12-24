@@ -366,6 +366,10 @@ contract; the others that `InspectWorkbench` lists may change.
 | Entities | `entity_list` |
 | Inspector | `sandbox_inspector` |
 | Environment | `sandbox_environment` |
+| Spawn | `spawn_palette` |
+| Tools | `tools_palette` |
+| Programs | `rover_models` |
+| Cinematic | `cinematic_tools` |
 | Ports | `port_inspector` |
 | Telemetry | `telemetry_browser` |
 | Graphs (an instance kind) | `modelica_plot` |
@@ -911,6 +915,12 @@ the others, so the scroll position stays right and the cost of a frame follows w
 is shown. Tab reaches the rows that are built and scrolls more into range.
 `RevealRuntimeUiRow` scrolls a row into view by its key, for tests and automation
 that need the controls of a row far away.
+
+`RuntimeUiFolds` remembers which rows of a list are open. A heading row carries its
+list's name and sends `ToggleRuntimeUiRow { list, row }`; `ui/list_group.html` is
+such a row with the shared action `row.toggle`. The list's publisher asks
+`is_open(list, row, first)`, where `first` is how the row starts, and publishes
+the rows below an open one.
 
 ### Native searchable dropdowns
 
@@ -1756,9 +1766,10 @@ retires the panels of that Twin.
 #### Moving an egui panel to HTML
 
 Joint State, Command Deck, Console, Diagnostics, Change history, Modelica
-Workspace, Welcome and Component Library are the reference. Their
-files are `assets/ui/{joint_state,command_deck,console,diagnostics,journal,modelica_workspace,welcome,component_palette}.html` with
-their stylesheets, and `scenes/tests/engine_panels.usda` tests them.
+Workspace, Welcome, Component Library, Spawn, Tools, Cinematic
+and Programs are the reference. Their files are `assets/ui/{joint_state,command_deck,console,diagnostics,journal,modelica_workspace,welcome,component_palette,spawn,tools,cinematic,programs}.html`
+with their stylesheets. `scenes/tests/engine_panels.usda` and
+`scenes/tests/editor/scene_tool_panels/scene_tool_panels.usda` test them.
 
 1. **Publish the data.** In the domain crate, replace the `Panel` with one
    system that writes the panel's facts to `EngineExposures`: texts, a `state`

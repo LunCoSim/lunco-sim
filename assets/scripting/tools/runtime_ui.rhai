@@ -71,7 +71,35 @@ fn on_action(ctx) {
     if action == "modelica_workspace.learn" { return cmd("FocusPanel", #{ id: "modelica_welcome" }); }
     if action == "welcome.press" { return cmd("PressWelcomeRow", #{ row: parameters.row }); }
     if action == "welcome.folder" { return cmd("ShowOpenFolderPicker", #{}); }
-    if action == "palette.toggle" { return cmd("TogglePaletteGroup", #{ group: parameters.group }); }
+    if action == "row.toggle" { return cmd("ToggleRuntimeUiRow", #{ list: parameters.list, row: parameters.row }); }
+    if action == "spawn.choose" {
+        // A press on the chosen object stops placing it.
+        return cmd("ChooseSpawnable", #{ entry: if parameters.chosen == "true" { "" } else { parameters.entry } });
+    }
+    if action == "spawn.drag" { return cmd("ChooseSpawnable", #{ entry: parameters.entry }); }
+    if action == "spawn.cancel" { return cmd("ChooseSpawnable", #{ entry: "" }); }
+    if action == "programs.choose" {
+        // A press on the chosen program stops attaching it.
+        return cmd("ChooseProgram", #{ source: if parameters.chosen == "true" { "" } else { parameters.source } });
+    }
+    if action == "programs.drag" { return cmd("DragProgram", #{ source: parameters.source }); }
+    if action == "programs.cancel" { return cmd("ChooseProgram", #{ source: "" }); }
+    if action == "tools.brush" { return cmd("SetTerrainBrush", #{ tool: parameters.key }); }
+    if action == "tools.size" {
+        let size = #{};
+        size[parameters.setting] = parameters.value;
+        return cmd("SetTerrainBrush", size);
+    }
+    if action == "tools.script" { return cmd("ArmScriptTool", #{ tool: parameters.key }); }
+    if action == "cinematic.add_camera" { return cmd("AddCameraHere", #{}); }
+    if action == "cinematic.paths" { return cmd("ShowCameraPaths", #{ show: parameters.value }); }
+    if action == "cinematic.play" { return cmd("CameraPathTransport", #{ playing: parameters.playing != "true" }); }
+    if action == "cinematic.restart" { return cmd("CameraPathTransport", #{ playing: true, seek_secs: parse_float(parameters.start) }); }
+    if action == "cinematic.edit" {
+        let edit = #{};
+        edit[parameters.setting] = parameters.value;
+        return cmd("CameraPathTransport", edit);
+    }
     if action == "palette.clear" { return cmd("ClearPaletteFilter", #{}); }
     if action == "palette.add" { return cmd("AddLibraryComponent", #{ class: parameters.component }); }
     if action == "palette.drag" { return cmd("DragLibraryComponent", #{ class: parameters.component }); }

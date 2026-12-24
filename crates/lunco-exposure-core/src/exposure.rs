@@ -27,6 +27,16 @@ pub enum ExposureValue {
 }
 
 impl ExposureValue {
+    /// One row of a list: its `key` and its text fields.
+    pub fn row(key: &str, fields: &[(&str, &str)]) -> Self {
+        Self::Map(
+            std::iter::once(&("key", key))
+                .chain(fields)
+                .map(|(name, value)| ((*name).to_owned(), Self::Text((*value).to_owned())))
+                .collect(),
+        )
+    }
+
     /// Render one scalar value for a template property or CSS custom property.
     /// Structured values are intentionally not coerced into display text.
     pub fn render(&self) -> String {

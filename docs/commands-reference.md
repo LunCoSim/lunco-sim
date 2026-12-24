@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**428 commands** across **63** crates. All documented.
+**435 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -24,7 +24,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Scene editing & authoring**
 
 - [`lunco-luncosim-edit-core`](#lunco-luncosim-edit-core) (1 command)
-- [`lunco-luncosim-edit-ui`](#lunco-luncosim-edit-ui) (36 commands)
+- [`lunco-luncosim-edit-ui`](#lunco-luncosim-edit-ui) (40 commands)
 - [`lunco-scene-commands`](#lunco-scene-commands) (4 commands)
 
 **USD / scenes**
@@ -34,7 +34,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Modelica modeling & simulation**
 
 - [`lunco-modelica-core`](#lunco-modelica-core) (1 command)
-- [`lunco-modelica-ui`](#lunco-modelica-ui) (45 commands)
+- [`lunco-modelica-ui`](#lunco-modelica-ui) (44 commands)
 
 **Co-simulation**
 
@@ -51,7 +51,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Workbench UI & panels**
 
-- [`lunco-ui`](#lunco-ui) (21 commands)
+- [`lunco-ui`](#lunco-ui) (22 commands)
 - [`lunco-workbench`](#lunco-workbench) (14 commands)
 
 **Scripting & scenarios**
@@ -104,7 +104,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
 - [`lunco-luncosim-runtime`](#lunco-luncosim-runtime) (3 commands)
 - [`lunco-luncosim-services`](#lunco-luncosim-services) (2 commands)
-- [`lunco-luncosim-ui`](#lunco-luncosim-ui) (14 commands)
+- [`lunco-luncosim-ui`](#lunco-luncosim-ui) (16 commands)
 - [`lunco-modelica-api`](#lunco-modelica-api) (11 commands)
 - [`lunco-modelica-runtime`](#lunco-modelica-runtime) (1 command)
 - [`lunco-modelica-source-roots`](#lunco-modelica-source-roots) (1 command)
@@ -123,7 +123,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-telemetry`](#lunco-telemetry) (1 command)
 - [`lunco-usd-bevy-camera`](#lunco-usd-bevy-camera) (5 commands)
 - [`lunco-usd-bevy-runtime-core`](#lunco-usd-bevy-runtime-core) (6 commands)
-- [`lunco-usd-core`](#lunco-usd-core) (10 commands)
+- [`lunco-usd-core`](#lunco-usd-core) (11 commands)
 - [`lunco-usd-viewport-core`](#lunco-usd-viewport-core) (18 commands)
 - [`lunco-viz`](#lunco-viz) (7 commands)
 - [`lunco-workbench-browser`](#lunco-workbench-browser) (2 commands)
@@ -197,6 +197,16 @@ actually call, with the fields the deserializer actually accepts. See the
 | `previous` | `Option < BindingPair >` |  Existing binding to remove atomically before installing the new endpoints. |
 | `replace_sources` | `bool` |  Explicitly replace every other source on the new sink. |
 
+#### `ArmScriptTool`
+
+ Arm a script tool: the next clicks on scene objects run its `on_click`.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/terrain_tools.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `tool` | `String` |  The tool's name. Empty or `off` disarms. |
+
 #### `ArrangeConnectionDiagram`
 
  Lay the current system out again by policy; saved positions stay.
@@ -206,6 +216,16 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `view_id` | `u64` |   |
+
+#### `ChooseSpawnable`
+
+ Choose the object that the next click in the scene places.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/spawn_palette.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `entry` | `String` |  Id of the catalog entry. Empty stops placing. |
 
 #### `ClearScenePointerMoveHook`
 
@@ -559,6 +579,18 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `show` | `bool` |  Whether asset consumers include test content in their listings. |
 
+#### `SetTerrainBrush`
+
+ Arm a terrain brush or change its size. Omitted fields stay as they are.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/terrain_tools.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `tool` | `Option < String >` |  `sculpt`, `flatten`, `crater`, `rock` or `off`. |
+| `radius` | `Option < f64 >` |  Radius in metres, 0.5 to 200. |
+| `strength` | `Option < f64 >` |  Height change of one click in metres, 0.05 to 50. |
+
 #### `SetViewportRect`
 
  Draw or clear a screen-space rectangle over the main 3D view.
@@ -569,6 +601,16 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `key` | `String` |  Caller-chosen key; one rectangle per key. |
 | `rect` | `Vec < f64 >` |  `[min_x, min_y, max_x, max_y]` in the same logical viewport  coordinates as Rhai `viewport_position(id)` and the drag hook. Empty  clears the rectangle. |
+
+#### `ShowCameraPaths`
+
+ Draw the scene's camera paths while editing, or stop drawing them.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/cinematic.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `show` | `bool` |  Whether the paths are drawn. |
 
 #### `UndoConnectionView`
 
@@ -1309,16 +1351,6 @@ actually call, with the fields the deserializer actually accepts. See the
 | `thickness` | `Option < f64 >` |  0.05 to 2; 0.25 is the usual one. |
 | `smooth` | `Option < bool >` |   |
 
-#### `TogglePaletteGroup`
-
- Open or close a group of the Component Library panel.
-
-- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/palette.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `group` | `String` |  The group's row `key`. |
-
 ## Co-simulation
 
 ### `lunco-cosim` <a id="lunco-cosim"></a>
@@ -1814,6 +1846,17 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `namespace` | `String` |   |
 | `values` | `BTreeMap < String, RuntimeUiValue >` |   |
+
+#### `ToggleRuntimeUiRow`
+
+ Open a closed row of a list or tree, or close an open one.
+
+- *defined in:* `crates/lunco-ui/src/folds.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `list` | `String` |  The list's name, usually its panel id. |
+| `row` | `String` |  The row's `key`. |
 
 #### `TypeRuntimeUiNode`
 
@@ -3535,6 +3578,16 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `doc_id` | `u64` |  Script document to apply; 0 for the selected one. |
 
+#### `ChooseProgram`
+
+ Choose the program that the next click on a USD body attaches.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/programs.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `source` | `String` |  Asset path of the program. Empty stops attaching. |
+
 #### `ClearRhaiConsole`
 
  Remove the scripts and answers that the Rhai Console shows. Scripts that
@@ -3553,6 +3606,17 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `scope` | `String` |   |
+
+#### `DragProgram`
+
+ Drag a program from the Programs panel. The Connections view attaches it to the
+ prim it is dropped on.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/programs.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `source` | `String` |  Asset path of the program. |
 
 #### `InspectCameraHudWindows`
 
@@ -4931,8 +4995,9 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `CameraPathTransport`
 
- **Transport verb for an authored camera path** — play / pause / rewind, addressed
- by the path prim's USD path (full path or its leaf, like [`SetActiveCamera`]).
+ **Transport verb for an authored camera path** — play, pause, seek, speed and
+ loop, addressed by the path prim's USD path (full path or its leaf, like
+ [`SetActiveCamera`]). An omitted field stays as it is.
 
  Exists because path release is otherwise owned entirely by the offline recorder
  (`start_camera_paths_when_recording_starts` in `lunco-luncosim`), and in an
@@ -4944,7 +5009,7 @@ actually call, with the fields the deserializer actually accepts. See the
  introduced to kill; adding a fallback here would reintroduce it.
 
  Typed [`Command`], so it is reachable everywhere with no per-language binding:
- rhai `cmd("CameraPathTransport", #{ path: "/World/Shot01", action: "Play" })`,
+ rhai `cmd("CameraPathTransport", #{ path: "/World/Shot01", playing: true })`,
  the HTTP API, and MCP.
 
  # Per-shot camera paths are now viable
@@ -4964,8 +5029,11 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `path` | `String` |  The path prim's USD path (e.g. `/World/Shots/Shot01`), or just its leaf  (`Shot01`). |
-| `action` | `CameraPathAction` |  Play, pause, or rewind. |
+| `path` | `String` |  The path prim's USD path (e.g. `/World/Shots/Shot01`), or just its leaf  (`Shot01`). Empty means the scene's only path. |
+| `playing` | `Option < bool >` |  Play or pause. Playing also starts a path the engine still holds. |
+| `seek_secs` | `Option < f64 >` |  Go to this time of the path, in seconds. |
+| `rate` | `Option < f64 >` |  Speed, where 1 is real time. |
+| `looping` | `Option < bool >` |  Start again at the end. |
 
 #### `ObserveAvatar`
 
@@ -5233,6 +5301,25 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `source` | `String` |  Exact registered asset URI or native file path. |
+
+#### `RestoreUsdDocument`
+
+ Bring back a document of an earlier session from its saved buffer under the
+ identity `doc`, admitted under `owner`. `dirty` records unsaved edits.
+
+ A document that already has the file open under `doc` takes the buffer
+ unless it has unsaved edits of its own. The file being open under another
+ identity is an error.
+
+- *defined in:* `crates/lunco-usd-core/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc` | `DocumentId` |   |
+| `source` | `String` |   |
+| `origin` | `RestoredOrigin` |   |
+| `owner` | `RestoredOwner` |   |
+| `dirty` | `bool` |   |
 
 #### `ReviewUsdProposal`
 

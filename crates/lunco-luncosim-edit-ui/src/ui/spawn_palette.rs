@@ -1,222 +1,171 @@
-//! Spawn palette panel — `lunco-workbench::Panel` implementation.
+//! Data and command of the Spawn panel: the catalog's objects by category.
 //!
-//! Migrates the old standalone egui window to use bevy_workbench docking.
-//! The panel lists spawnable objects by category and supports click/drag to select.
+//! The panel is `assets/ui/spawn.html`; [`publish_spawn`] fills its
+//! `spawn_palette` namespace. [`ChooseSpawnable`] picks the object that the next
+//! click in the scene places.
 
 use bevy::prelude::*;
-use bevy_egui::egui;
-use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
-use std::collections::HashMap;
-
+use lunco_command_contracts::{Ack, OpId};
+use lunco_core::{Command, on_command, register_commands};
+use lunco_exposure_core::{EngineExposures, ExposureValue};
 use lunco_luncosim_edit_core::SpawnState;
 use lunco_scene_catalog::catalog::{AssetMetaStore, SpawnCatalog, SpawnSource};
+use lunco_ui::{RuntimeUiFolds, RuntimeUiForms};
+use lunco_workbench_core::{PanelId, WorkbenchSnapshot};
 
-/// Replace the spawn-palette state after the panel's paint pass.
-#[derive(Event)]
-pub(crate) struct SpawnStateRequested(pub(crate) SpawnState);
+use super::asset_visibility::AssetVisibilitySettings;
 
-pub(crate) fn on_spawn_state_requested(
-    trigger: On<SpawnStateRequested>,
+/// Panel id, exposure namespace, form id and list name.
+const SPAWN: &str = "spawn_palette";
+
+/// Choose the object that the next click in the scene places.
+#[Command(default, window)]
+pub struct ChooseSpawnable {
+    /// Id of the catalog entry. Empty stops placing.
+    pub entry: String,
+}
+
+#[on_command(ChooseSpawnable)]
+fn on_choose_spawnable(
+    trigger: On<ChooseSpawnable>,
+    catalog: Option<Res<SpawnCatalog>>,
     mut state: ResMut<SpawnState>,
+) -> Result<Ack, String> {
+    let entry = &trigger.event().entry;
+    *state = if entry.is_empty() {
+        SpawnState::Idle
+    } else if catalog.is_some_and(|catalog| catalog.get(entry).is_some()) {
+        SpawnState::Selecting {
+            entry_id: entry.clone(),
+        }
+    } else {
+        return Err(format!("the catalog has no object `{entry}`"));
+    };
+    Ok(Ack::new(OpId::new()))
+}
+
+register_commands!(on_choose_spawnable);
+
+fn spawn_visible(workbench: Option<Res<WorkbenchSnapshot>>) -> bool {
+    workbench.is_some_and(|snapshot| snapshot.is_panel_visible(PanelId(SPAWN)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn publish_spawn(
+    mut exposures: ResMut<EngineExposures>,
+    mut forms: ResMut<RuntimeUiForms>,
+    folds: Res<RuntimeUiFolds>,
+    state: Res<SpawnState>,
+    catalog: Option<Res<SpawnCatalog>>,
+    metadata: Option<Res<AssetMetaStore>>,
+    settings: Option<Res<AssetVisibilitySettings>>,
+    mut shown: Local<Option<(String, String)>>,
 ) {
-    *state = trigger.0.clone();
-}
-
-/// Spawn palette panel — lists spawnable objects by category.
-#[derive(Default)]
-pub struct SpawnPalette {
-    filter: String,
-    catalog_revision: Option<u64>,
-    row_labels: HashMap<usize, String>,
-}
-
-impl Panel for SpawnPalette {
-    fn id(&self) -> PanelId {
-        PanelId("spawn_palette")
-    }
-    fn title(&self) -> String {
-        "Spawn".into()
-    }
-    fn default_slot(&self) -> PanelSlot {
-        PanelSlot::Bottom
-    }
-    fn menu_group(&self) -> lunco_workbench_core::PanelMenuGroup {
-        lunco_workbench_core::PanelMenuGroup::Builder
-    }
-    fn transparent_background(&self) -> bool {
-        true
-    }
-
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        let Some((success, success_subdued)) = ctx
-            .resource::<lunco_theme::Theme>()
-            .map(|theme| (theme.tokens.success, theme.tokens.success_subdued))
-        else {
-            return;
-        };
-        ctx.panel_content_frame().show(ui, |ui| {
-            spawn_palette_content(self, ui, ctx, success, success_subdued);
-        });
-    }
-}
-
-fn spawn_palette_content(
-    panel: &mut SpawnPalette,
-    ui: &mut egui::Ui,
-    ctx: &mut PanelCtx,
-    success: egui::Color32,
-    success_subdued: egui::Color32,
-) {
-    ui.heading("Spawn");
-    ui.add(
-        lunco_workbench_widgets::text_editor::singleline(&mut panel.filter)
-            .hint_text("Search components…"),
-    );
-    let search = panel.filter.trim().to_lowercase();
-
-    // Keep the selection borrowed during paint; own an id only when an action
-    // is dispatched.
-    let selecting_id = ctx.resource::<SpawnState>().and_then(|state| match state {
-        SpawnState::Selecting { entry_id } => Some(entry_id.as_str()),
-        _ => None,
-    });
-    let is_selecting = selecting_id.is_some();
-    let mut requested_states = Vec::new();
-
-    if is_selecting {
-        if let Some(id) = selecting_id {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Placing:").color(success));
-                ui.label(id);
-                if ui.button("Cancel").clicked() {
-                    requested_states.push(SpawnStateRequested(SpawnState::Idle));
-                }
-            });
-            ui.separator();
+    let forms = forms.bypass_change_detection();
+    let search = match forms.application_value(SPAWN, "search") {
+        Some(text) => text.trim().to_lowercase(),
+        None => {
+            forms.publish_application(SPAWN, [("search", String::new())]);
+            String::new()
         }
-    }
-
-    // Keep authored categories dynamic while avoiding a cloned catalog
-    // snapshot on every Builder frame. Entry rows are borrowed only when their
-    // category is expanded.
-    let metadata = ctx.resource::<AssetMetaStore>();
-    // Test fixtures stay spawnable by id; the palette lists them only when the
-    // user shows test assets, like the other asset browsers.
-    let show_test_assets = ctx
-        .resource::<crate::ui::asset_visibility::AssetVisibilitySettings>()
-        .is_some_and(|settings| settings.show_test_assets);
-    let mut shown_any = false;
-    if let Some(catalog) = ctx.resource::<SpawnCatalog>() {
-        if panel.catalog_revision != Some(catalog.revision()) {
-            panel.catalog_revision = Some(catalog.revision());
-            panel.row_labels.clear();
-        }
-        for (category, entry_indices) in catalog.category_groups() {
-            let matches = |entry_index: &usize| {
-                catalog.entry_at(*entry_index).is_some_and(|entry| {
-                    (show_test_assets || !entry.is_test)
-                        && (search.is_empty()
-                            || format!("{category} {} {}", entry.display_name, entry.id)
-                                .to_lowercase()
-                                .contains(&search))
-                })
-            };
-            if !entry_indices.iter().any(matches) {
-                continue;
-            }
-            shown_any = true;
-            egui::CollapsingHeader::new(category)
-                .open((!search.is_empty()).then_some(true))
-                .show(ui, |ui| {
-                    for &entry_index in entry_indices {
-                        if !matches(&entry_index) {
-                            continue;
-                        }
-                        let entry = catalog
-                            .entry_at(entry_index)
-                            .expect("spawn category index points to a catalog entry");
-                        let selected = selecting_id.as_deref() == Some(entry.id.as_str());
-
-                        let btn_text = panel.row_labels.entry(entry_index).or_insert_with(|| {
-                            format!("{} · {}", entry.display_name, entry.origin.label())
-                        });
-
-                        let btn = egui::Button::new(btn_text.as_str());
-                        let btn = if selected {
-                            btn.fill(success_subdued)
-                        } else {
-                            btn
-                        };
-
-                        let response = ui.add(btn);
-                        // The catalog and tooltip share the same async USD metadata
-                        // store. Show a hint only when the authored default prim has
-                        // a non-empty standard USD `doc` field; absent metadata stays
-                        // quiet instead of inventing a description or placeholder.
-                        let response = if let Some(description) = metadata
-                            .and_then(|store| match &entry.source {
-                                SpawnSource::UsdFile {
-                                    load_address: path, ..
-                                } => store.description(path),
-                            })
-                            .filter(|description| !description.trim().is_empty())
-                        {
-                            response.on_hover_text(description)
-                        } else {
-                            response
-                        };
-
-                        if response.clicked() {
-                            let entry_id = entry.id.clone();
-                            requested_states.push(SpawnStateRequested(if selected {
-                                SpawnState::Idle
-                            } else {
-                                SpawnState::Selecting { entry_id }
-                            }));
-                        }
-
-                        if response.drag_started() {
-                            let entry_id = entry.id.clone();
-                            requested_states
-                                .push(SpawnStateRequested(SpawnState::Selecting { entry_id }));
-                        }
-                    }
-                });
-        }
-    }
-    for requested_state in requested_states {
-        ctx.trigger(requested_state);
-    }
-
-    if !shown_any {
-        use lunco_workbench_widgets::{EmptyAction, UiIcon, empty_state};
-        if search.is_empty() {
-            empty_state(
-                ui,
-                UiIcon::Info,
-                "No components to place",
-                "Open a Twin whose library includes USD components.",
-                &[],
-            );
-        } else if empty_state(
-            ui,
-            UiIcon::Info,
-            "No matching components",
-            "No component name or category matches the search.",
-            &[EmptyAction::new(
-                "Clear search",
-                "Show every component again",
-            )],
-        )
-        .is_some()
-        {
-            panel.filter.clear();
-        }
+    };
+    let chosen = match state.as_ref() {
+        SpawnState::Selecting { entry_id } => entry_id.clone(),
+        SpawnState::Idle => String::new(),
+    };
+    let current = Some((search, chosen));
+    let changed = catalog.as_ref().is_some_and(Res::is_changed)
+        || metadata.as_ref().is_some_and(Res::is_changed)
+        || settings.as_ref().is_some_and(Res::is_changed)
+        || folds.is_changed();
+    if *shown == current && !changed {
         return;
     }
+    *shown = current;
+    let Some((search, chosen)) = shown.as_ref() else {
+        return;
+    };
 
-    ui.separator();
-    ui.label("Click an item, then click in scene to place.");
-    ui.label("Or drag an item from here, then click in scene to place.");
-    ui.label("Use Cancel to back out (Escape / Backspace by default).");
+    // Test fixtures stay spawnable by id; the list has them only when the user
+    // shows test assets, like the other asset browsers.
+    let show_tests = settings.is_some_and(|settings| settings.show_test_assets);
+    let mut rows = Vec::new();
+    for (category, indices) in catalog.iter().flat_map(|catalog| catalog.category_groups()) {
+        let entries: Vec<_> = indices
+            .iter()
+            .filter_map(|index| catalog.as_ref()?.entry_at(*index))
+            .filter(|entry| show_tests || !entry.is_test)
+            .filter(|entry| {
+                search.is_empty()
+                    || format!("{category} {} {}", entry.display_name, entry.id)
+                        .to_lowercase()
+                        .contains(search)
+            })
+            .collect();
+        if entries.is_empty() {
+            continue;
+        }
+        let key = format!("group/{category}");
+        // A search shows everything it finds.
+        let open = !search.is_empty() || folds.is_open(SPAWN, &key, false);
+        rows.push(ExposureValue::row(
+            &key,
+            &[
+                ("kind", "group"),
+                ("list", SPAWN),
+                ("title", &format!("{category} ({})", entries.len())),
+                ("sign", if open { "−" } else { "+" }),
+                ("indent", "0px"),
+            ],
+        ));
+        if !open {
+            continue;
+        }
+        for entry in entries {
+            let SpawnSource::UsdFile { load_address, .. } = &entry.source;
+            let hint = metadata
+                .as_ref()
+                .and_then(|store| store.description(load_address))
+                .filter(|text| !text.trim().is_empty())
+                .unwrap_or("Click, then click in the scene to place it");
+            rows.push(ExposureValue::row(
+                &entry.id,
+                &[
+                    ("kind", "entry"),
+                    ("title", &entry.display_name),
+                    ("text", &entry.origin.label()),
+                    ("hint", hint),
+                    ("chosen", if entry.id == *chosen { "true" } else { "false" }),
+                    ("indent", "12px"),
+                ],
+            ));
+        }
+    }
+
+    exposures.retain_across_scenes(SPAWN);
+    let mut surface = exposures.writer(SPAWN);
+    surface.property(
+        "state",
+        match (rows.is_empty(), search.is_empty()) {
+            (false, _) => "listed",
+            (true, true) => "empty",
+            (true, false) => "no_match",
+        },
+    );
+    surface.property("placing", !chosen.is_empty());
+    surface.property("chosen", chosen.clone());
+    surface.property("rows", ExposureValue::Array(rows));
+    surface.visible(true);
+}
+
+pub(super) fn install(app: &mut App) {
+    register_all_commands(app);
+    app.add_systems(
+        Update,
+        publish_spawn
+            .in_set(lunco_workbench_core::view_model::ViewModelSet)
+            .after(lunco_workbench_core::WorkbenchSnapshotPublishSet)
+            .run_if(spawn_visible)
+            .run_if(super::publication_due()),
+    );
 }

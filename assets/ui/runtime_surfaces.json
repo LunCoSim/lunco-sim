@@ -655,7 +655,7 @@
           "row_height": 34,
           "template": "ui/palette_component.html",
           "template_field": "kind",
-          "row_templates": { "group": "ui/palette_group.html", "note": "ui/palette_note.html" },
+          "row_templates": { "group": "ui/list_group.html", "note": "ui/palette_note.html" },
           "css": ["indent"]
         }
       ],
@@ -1344,6 +1344,78 @@
       },
       "data_sources": [{ "source": "pattern_options", "key": "key" }],
       "placement": { "mode": "panel", "slot": "right", "group": "builder" }
+    },
+    {
+      "id": "spawn_palette",
+      "requires": "scene-editor",
+      "title": "Spawn",
+      "owner": "application",
+      "namespace": "spawn_palette",
+      "template": "ui/spawn.html",
+      "stylesheet": "ui/placeables.css",
+      "interactive": true,
+      "collections": [
+        {
+          "source": "rows",
+          "container": "spawn-rows",
+          "key": "key",
+          "row_height": 28,
+          "template": "ui/spawn_entry.html",
+          "template_field": "kind",
+          "row_templates": { "group": "ui/list_group.html" },
+          "css": ["indent"]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "bottom", "group": "builder" }
+    },
+    {
+      "id": "tools_palette",
+      "requires": "scene-editor",
+      "title": "Tools",
+      "owner": "application",
+      "namespace": "tools_palette",
+      "template": "ui/tools.html",
+      "stylesheet": "ui/tools.css",
+      "interactive": true,
+      "data_sources": [{ "source": "brushes", "key": "key" }, { "source": "script_tools", "key": "key" }],
+      "placement": { "mode": "panel", "slot": "left", "group": "builder" }
+    },
+    {
+      "id": "cinematic_tools",
+      "requires": "scene-editor",
+      "title": "Cinematic",
+      "owner": "application",
+      "namespace": "cinematic_tools",
+      "template": "ui/cinematic.html",
+      "stylesheet": "ui/cinematic.css",
+      "interactive": true,
+      "bindings": {
+        "playing": { "source": "playing" },
+        "play_label": { "source": "playing", "map": { "true": "Pause", "false": "Play" } },
+        "time_start": { "source": "time_start" },
+        "time_end": { "source": "time_end" }
+      },
+      "placement": { "mode": "panel", "slot": "left", "group": "builder" }
+    },
+    {
+      "id": "rover_models",
+      "requires": "simulator",
+      "title": "Programs",
+      "owner": "application",
+      "namespace": "rover_models",
+      "template": "ui/programs.html",
+      "stylesheet": "ui/placeables.css",
+      "interactive": true,
+      "collections": [
+        {
+          "source": "rows",
+          "container": "programs-rows",
+          "key": "key",
+          "row_height": 28,
+          "template": "ui/program_entry.html"
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "left", "group": "builder" }
     },
     {
       "id": "input_keybindings",

@@ -1,0 +1,19 @@
+@import "component_palette.css";
+
+:root { --ui-indent: 0px; }
+
+#spawn-search, #programs-search { flex-grow: 1; width: 8rem; }
+.placeable {
+  display: flex;
+  flex-grow: 1;
+  flex-basis: 0px;
+  align-items: center;
+  column-gap: var(--space-item);
+  padding: 0px 0px 0px var(--ui-indent);
+  border-width: 1px;
+  border-color: transparent;
+  background-color: transparent;
+}
+.placeable:hover { background-color: var(--highlight-color); }
+.placeable:focus { border-color: var(--accent-color); }
+.placing-text { color: var(--ok-color); font-size: var(--font-body); }

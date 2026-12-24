@@ -1,221 +1,191 @@
-//! Tools palette panel — `lunco-workbench::Panel` implementation.
+//! Data and commands of the Tools panel: the terrain brushes and the script
+//! tools that act on a click in the scene.
 //!
-//! A dockable "🛠 Tools" view holding the in-scene editing tools. Today it hosts
-//! the terrain-sculpt brushes; new tools slot in as further sections. Pure
-//! presentation: it reads/writes [`TerrainToolState`] (UI-local tool state) and
-//! never mutates domain data directly — the actual edits are emitted by the
-//! scene-click observer.
+//! The panel is `assets/ui/tools.html`; [`publish_tools`] fills its
+//! `tools_palette` namespace. A script tool is a `.rhai` with `on_click/1` in
+//! `assets/scripting/tools/`: adding or deleting the file adds or removes its
+//! option, and nothing here knows what it does.
 
 use bevy::prelude::*;
-use bevy_egui::egui;
-use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
-
+use lunco_command_contracts::{Ack, OpId};
+use lunco_core::{Command, on_command, register_commands};
+use lunco_exposure_core::{EngineExposures, ExposureValue};
+use lunco_interaction_core::ArmedScriptTool;
 use lunco_luncosim_edit_core::terrain_tools::{TerrainTool, TerrainToolState};
+use lunco_tools::ToolRegistry;
+use lunco_ui::RuntimeUiForms;
+use lunco_workbench_core::{PanelId, WorkbenchSnapshot};
 
-/// Typed UI intent for the editor-owned terrain/script tool resources.
-#[derive(Event)]
-pub(crate) enum TerrainUiAction {
-    /// Update the brush selection and numeric parameters.
-    SetTerrain {
-        tool: TerrainTool,
-        radius: f32,
-        strength: f32,
-    },
-    /// Arm or disarm a named script tool.
-    SetScriptTool(Option<String>),
+/// Panel id, exposure namespace and form id.
+const TOOLS: &str = "tools_palette";
+
+/// The option that arms nothing.
+const OFF: &str = "off";
+
+/// The brushes with their names and what a click does.
+const BRUSHES: [(TerrainTool, &str, &str, &str); 5] = [
+    (
+        TerrainTool::None,
+        OFF,
+        "Off",
+        "Pick a brush, then click the terrain.",
+    ),
+    (
+        TerrainTool::Sculpt,
+        "sculpt",
+        "Sculpt",
+        "Click raises, Alt+click digs, Ctrl+click flattens.",
+    ),
+    (
+        TerrainTool::Flatten,
+        "flatten",
+        "Flatten",
+        "Click levels the surface to the clicked height.",
+    ),
+    (
+        TerrainTool::Crater,
+        "crater",
+        "Crater",
+        "Click stamps one crater whose rim has the brush radius.",
+    ),
+    (
+        TerrainTool::Rock,
+        "rock",
+        "Rock",
+        "Click places one boulder with the brush radius.",
+    ),
+];
+
+/// Arm a terrain brush or change its size. Omitted fields stay as they are.
+#[Command(default, window)]
+pub struct SetTerrainBrush {
+    /// `sculpt`, `flatten`, `crater`, `rock` or `off`.
+    pub tool: Option<String>,
+    /// Radius in metres, 0.5 to 200.
+    pub radius: Option<f64>,
+    /// Height change of one click in metres, 0.05 to 50.
+    pub strength: Option<f64>,
 }
 
-pub(crate) fn on_terrain_ui_action(
-    trigger: On<TerrainUiAction>,
-    mut terrain: ResMut<TerrainToolState>,
-    mut script: ResMut<lunco_interaction_core::ArmedScriptTool>,
-) {
-    match &trigger.event() {
-        TerrainUiAction::SetTerrain {
-            tool,
-            radius,
-            strength,
-        } => {
-            terrain.tool = *tool;
-            terrain.radius = *radius;
-            terrain.strength = *strength;
-        }
-        TerrainUiAction::SetScriptTool(name) => script.0 = name.clone(),
-    }
-}
-
-/// Tools palette — arms terrain brushes and sizes them.
-pub struct ToolsPanel;
-
-impl Panel for ToolsPanel {
-    fn id(&self) -> PanelId {
-        PanelId("tools_palette")
-    }
-    fn title(&self) -> String {
-        "Tools".into()
-    }
-    fn default_slot(&self) -> PanelSlot {
-        PanelSlot::SideBrowser
-    }
-    fn menu_group(&self) -> lunco_workbench_core::PanelMenuGroup {
-        lunco_workbench_core::PanelMenuGroup::Builder
-    }
-    fn transparent_background(&self) -> bool {
-        true
-    }
-
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        let Some(tokens) = ctx
-            .resource::<lunco_theme::Theme>()
-            .map(|theme| theme.tokens.clone())
-        else {
-            return;
-        };
-        ctx.panel_content_frame().show(ui, |ui| {
-            terrain_section(ui, ctx, &tokens);
-            ui.add_space(10.0);
-            script_tools_section(ui, ctx, &tokens);
-        });
-    }
-}
-
-fn terrain_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, tokens: &lunco_theme::DesignTokens) {
-    ui.heading("Terrain");
-
-    // Snapshot current state; writes are emitted as typed UI actions.
-    let (tool, mut radius, mut strength) = ctx
-        .resource::<TerrainToolState>()
-        .map(|s| (s.tool, s.radius, s.strength))
-        .unwrap_or((TerrainTool::None, 5.0, 0.5));
-
-    ui.horizontal(|ui| {
-        tool_button(ui, ctx, tokens, "Sculpt", TerrainTool::Sculpt, tool)
-            .on_hover_text("Left-click raises · Alt+click digs · Ctrl+click flattens");
-        tool_button(ui, ctx, tokens, "Flatten", TerrainTool::Flatten, tool)
-            .on_hover_text("Left-click levels the surface to the clicked height");
-        tool_button(ui, ctx, tokens, "Crater", TerrainTool::Crater, tool)
-            .on_hover_text("Left-click stamps one impact crater (rim radius = brush radius)");
-        tool_button(ui, ctx, tokens, "Rock", TerrainTool::Rock, tool)
-            .on_hover_text("Left-click places one boulder (radius = brush radius)");
-        if tool != TerrainTool::None && ui.button("Off").clicked() {
-            set_tool(ctx, TerrainTool::None);
-        }
-    });
-
-    ui.add_space(4.0);
-
-    // Brush parameters — mutated locally, then deferred back if changed.
-    let r0 = radius;
-    ui.add(
-        egui::Slider::new(&mut radius, 0.5..=200.0)
-            .text("Radius (m)")
-            .logarithmic(true),
-    );
-    if (radius - r0).abs() > f32::EPSILON {
-        ctx.trigger(TerrainUiAction::SetTerrain {
-            tool,
-            radius,
-            strength,
-        });
-    }
-    let s0 = strength;
-    ui.add(
-        egui::Slider::new(&mut strength, 0.05..=50.0)
-            .text("Strength (m)")
-            .logarithmic(true),
-    );
-    if (strength - s0).abs() > f32::EPSILON {
-        ctx.trigger(TerrainUiAction::SetTerrain {
-            tool,
-            radius,
-            strength,
-        });
-    }
-
-    ui.separator();
-    if tool == TerrainTool::None {
-        ui.label("Pick a brush, then click the terrain to sculpt it.");
-    } else {
-        ui.label(egui::RichText::new("Brush armed — click the terrain.").color(tokens.success));
-    }
-    ui.label("Shift + ↑/↓ or Shift+scroll — brush radius");
-    ui.label("Alt + ↑/↓ or Alt+scroll — brush strength");
-    ui.label("Alt+click — dig · Ctrl+click — flatten · Esc — off");
-}
-
-/// SCRIPT-AUTHORED tools — one button per registered tool exposing
-/// `on_click/1`, straight from the [`lunco_tools`] registry.
-///
-/// Nothing here knows what any of them do. A `.rhai` dropped into
-/// `assets/scripting/tools/` with an `on_click(context)` appears as a button; delete
-/// the file and the button goes. That is the whole contract, and it is why this
-/// section has no per-tool code the way the terrain brushes above do.
-///
-/// Labels come from the tool itself when it says so. `ui_label/0` and
-/// `ui_hint/0` are rhai functions, and calling them needs the script runtime
-/// (which the panel does not have — it paints), so the button falls back to the
-/// tool's own name, Title-cased. Reading those two is worth doing once the
-/// palette can hold a script result; the arming contract does not change.
-fn script_tools_section(ui: &mut egui::Ui, ctx: &mut PanelCtx, tokens: &lunco_theme::DesignTokens) {
-    let Some(tools) = ctx
-        .resource::<lunco_tools::ToolRegistry>()
-        .map(lunco_tools::ToolRegistry::ui_click_tools)
-    else {
-        return;
-    };
-    if tools.is_empty() {
-        return;
-    }
-    ui.heading("Tools");
-
-    let armed = ctx
-        .resource::<lunco_interaction_core::ArmedScriptTool>()
-        .and_then(|a| a.0.clone());
-
-    ui.horizontal_wrapped(|ui| {
-        for tool in &tools {
-            let is_armed = armed.as_deref() == Some(tool.name.as_str());
-            let label = title_case(&tool.name);
-            let text = label;
-            let btn = egui::Button::new(text);
-            let btn = if is_armed {
-                btn.fill(tokens.success_subdued)
-            } else {
-                btn
-            };
-            let name = tool.name.clone();
-            if ui
-                .add(btn)
-                .on_hover_text(format!("{}::on_click — click a scene object", tool.name))
-                .clicked()
-            {
-                ctx.trigger(TerrainUiAction::SetScriptTool(if is_armed {
-                    None
-                } else {
-                    Some(name)
-                }));
-            }
-        }
-    });
-
-    ui.add_space(4.0);
-    match armed {
+#[on_command(SetTerrainBrush)]
+fn on_set_terrain_brush(
+    trigger: On<SetTerrainBrush>,
+    mut state: ResMut<TerrainToolState>,
+) -> Result<Ack, String> {
+    let request = trigger.event();
+    let tool = match &request.tool {
+        None => state.tool,
         Some(name) => {
-            ui.label(
-                egui::RichText::new(format!("{name} armed — click an object."))
-                    .color(tokens.success),
-            );
+            BRUSHES
+                .iter()
+                .find(|brush| brush.1 == name)
+                .ok_or_else(|| format!("there is no terrain brush `{name}`"))?
+                .0
         }
-        None => {
-            ui.label("Script-authored — each is a .rhai in assets/scripting/tools/.");
-        }
-    }
-    ui.label("Esc — off");
+    };
+    let (radius, strength) = TerrainToolState::sizes(
+        request.radius.unwrap_or(f64::from(state.radius)),
+        request.strength.unwrap_or(f64::from(state.strength)),
+    )?;
+    *state = TerrainToolState {
+        tool,
+        radius,
+        strength,
+    };
+    Ok(Ack::new(OpId::new()))
 }
 
-/// `"recover"` → `"Recover"`. Tool names are file stems, so this is the whole
-/// of the display transform until a tool declares its own `ui_label`.
+/// Arm a script tool: the next clicks on scene objects run its `on_click`.
+#[Command(default, window)]
+pub struct ArmScriptTool {
+    /// The tool's name. Empty or `off` disarms.
+    pub tool: String,
+}
+
+#[on_command(ArmScriptTool)]
+fn on_arm_script_tool(
+    trigger: On<ArmScriptTool>,
+    tools: Option<Res<ToolRegistry>>,
+    mut armed: ResMut<ArmedScriptTool>,
+) -> Result<Ack, String> {
+    let name = &trigger.event().tool;
+    armed.0 = if name.is_empty() || name == OFF {
+        None
+    } else if tools.is_some_and(|tools| tools.ui_click_tools().iter().any(|t| t.name == *name)) {
+        Some(name.clone())
+    } else {
+        return Err(format!("there is no script tool `{name}` with `on_click`"));
+    };
+    Ok(Ack::new(OpId::new()))
+}
+
+register_commands!(on_set_terrain_brush, on_arm_script_tool);
+
+fn tools_visible(workbench: Option<Res<WorkbenchSnapshot>>) -> bool {
+    workbench.is_some_and(|snapshot| snapshot.is_panel_visible(PanelId(TOOLS)))
+}
+
+fn option(key: &str, label: &str) -> ExposureValue {
+    ExposureValue::Map(vec![
+        ("key".to_owned(), key.into()),
+        ("label".to_owned(), label.into()),
+    ])
+}
+
+fn publish_tools(
+    mut exposures: ResMut<EngineExposures>,
+    mut forms: ResMut<RuntimeUiForms>,
+    brush: Res<TerrainToolState>,
+    tools: Option<Res<ToolRegistry>>,
+    armed: Res<ArmedScriptTool>,
+) {
+    let (_, name, _, hint) = BRUSHES
+        .into_iter()
+        .find(|entry| entry.0 == brush.tool)
+        .unwrap_or(BRUSHES[0]);
+    let script_tools = tools
+        .map(|tools| tools.ui_click_tools())
+        .unwrap_or_default();
+
+    exposures.retain_across_scenes(TOOLS);
+    let mut surface = exposures.writer(TOOLS);
+    surface.property(
+        "brushes",
+        ExposureValue::Array(BRUSHES.iter().map(|b| option(b.1, b.2)).collect()),
+    );
+    surface.property("brush_hint", hint);
+    surface.property("has_script_tools", !script_tools.is_empty());
+    surface.property(
+        "script_tools",
+        ExposureValue::Array(
+            std::iter::once(option(OFF, "Off"))
+                .chain(
+                    script_tools
+                        .iter()
+                        .map(|tool| option(&tool.name, &title_case(&tool.name))),
+                )
+                .collect(),
+        ),
+    );
+    surface.property("script_armed", armed.armed());
+    surface.visible(true);
+    forms.bypass_change_detection().follow_application(
+        TOOLS,
+        [
+            ("brush", name.to_owned()),
+            ("radius", brush.radius.to_string()),
+            ("strength", brush.strength.to_string()),
+            (
+                "script_tool",
+                armed.0.clone().unwrap_or_else(|| OFF.to_owned()),
+            ),
+        ],
+    );
+}
+
+/// `waypoint_editor` as `Waypoint editor`: a tool's name is the stem of its file.
 fn title_case(name: &str) -> String {
+    let name = name.replace('_', " ");
     let mut chars = name.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
@@ -223,39 +193,14 @@ fn title_case(name: &str) -> String {
     }
 }
 
-/// A toggle-style tool button; highlights when it's the armed tool.
-fn tool_button(
-    ui: &mut egui::Ui,
-    ctx: &mut PanelCtx,
-    tokens: &lunco_theme::DesignTokens,
-    label: &str,
-    which: TerrainTool,
-    current: TerrainTool,
-) -> egui::Response {
-    let selected = current == which;
-    let text = label.to_string();
-    let btn = egui::Button::new(text);
-    let btn = if selected {
-        btn.fill(tokens.success_subdued)
-    } else {
-        btn
-    };
-    let resp = ui.add(btn);
-    if resp.clicked() {
-        // Toggle: clicking the armed tool disarms it.
-        set_tool(ctx, if selected { TerrainTool::None } else { which });
-    }
-    resp
-}
-
-fn set_tool(ctx: &mut PanelCtx, tool: TerrainTool) {
-    let (radius, strength) = ctx
-        .resource::<TerrainToolState>()
-        .map(|s| (s.radius, s.strength))
-        .unwrap_or((5.0, 0.5));
-    ctx.trigger(TerrainUiAction::SetTerrain {
-        tool,
-        radius,
-        strength,
-    });
+pub(super) fn install(app: &mut App) {
+    register_all_commands(app);
+    app.add_systems(
+        Update,
+        publish_tools
+            .in_set(lunco_workbench_core::view_model::ViewModelSet)
+            .after(lunco_workbench_core::WorkbenchSnapshotPublishSet)
+            .run_if(tools_visible)
+            .run_if(super::publication_due()),
+    );
 }

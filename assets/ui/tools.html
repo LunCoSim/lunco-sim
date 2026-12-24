@@ -1,0 +1,28 @@
+<template>
+  <property name="brush_hint">—</property>
+
+  <node id="tools" tag:class="panel">
+    <node tag:class="form-scroll" tag:ui_scroll_area="vertical">
+      <text tag:class="panel-heading">Terrain</text>
+      <choice id="tools-brush" tag:ui_form="tools_palette" tag:ui_field="brush" tag:ui_source="brushes" tag:aria_label="Brush" tag:ui_action="tools.brush" />
+      <text id="tools-brush-hint" tag:class="panel-note">{brush_hint}</text>
+      <node tag:class="form-row">
+        <text tag:class="tools-label">Radius</text>
+        <slider id="tools-radius-slider" tag:ui_form="tools_palette" tag:ui_field="radius" tag:aria_label="Radius" tag:ui_action="tools.size" tag:setting="radius" tag:ui_min="0.5" tag:ui_max="200" tag:ui_step="0.5" />
+        <number id="tools-radius" tag:ui_form="tools_palette" tag:ui_field="radius" tag:aria_label="Radius" tag:ui_action="tools.size" tag:setting="radius" tag:ui_min="0.5" tag:ui_max="200" tag:ui_step="0.5" tag:ui_unit="m" />
+      </node>
+      <node tag:class="form-row">
+        <text tag:class="tools-label">Strength</text>
+        <slider id="tools-strength-slider" tag:ui_form="tools_palette" tag:ui_field="strength" tag:aria_label="Strength" tag:ui_action="tools.size" tag:setting="strength" tag:ui_min="0.05" tag:ui_max="50" tag:ui_step="0.05" />
+        <number id="tools-strength" tag:ui_form="tools_palette" tag:ui_field="strength" tag:aria_label="Strength" tag:ui_action="tools.size" tag:setting="strength" tag:ui_min="0.05" tag:ui_max="50" tag:ui_step="0.05" tag:ui_unit="m" />
+      </node>
+      <text tag:class="panel-note">Shift+scroll or Shift+↑/↓ changes the radius, Alt the strength. Escape turns the brush off.</text>
+      <node id="tools-scripts" tag:class="form-rows" tag:ui_show="has_script_tools">
+        <text tag:class="panel-heading">Script tools</text>
+        <choice id="tools-script" tag:ui_form="tools_palette" tag:ui_field="script_tool" tag:ui_source="script_tools" tag:aria_label="Script tool" tag:ui_action="tools.script" />
+        <text tag:class="tools-armed" tag:ui_show="script_armed">Click an object in the scene. Escape turns the tool off.</text>
+        <text tag:class="panel-note" tag:ui_show="!script_armed">Each is a .rhai file in assets/scripting/tools with on_click.</text>
+      </node>
+    </node>
+  </node>
+</template>

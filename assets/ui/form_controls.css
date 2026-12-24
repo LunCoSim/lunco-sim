@@ -105,3 +105,15 @@
   background-color: var(--panel-inner);
 }
 .code:focus { border-color: var(--accent-color); }
+
+.choice { display: flex; flex-wrap: wrap; column-gap: 4px; row-gap: 4px; }
+.choice-option {
+  padding: var(--button-padding-y) var(--button-padding-x);
+  border-width: 1px;
+  border-color: var(--button-border);
+  border-radius: var(--radius-button);
+  background-color: var(--button-background);
+}
+.choice-option:hover, .choice-option:focus { border-color: var(--accent-color); }
+.choice-option.selected { background-color: var(--highlight-color); border-color: var(--accent-color); }
+.choice-option-label { font-size: var(--font-button); color: var(--text-color); }

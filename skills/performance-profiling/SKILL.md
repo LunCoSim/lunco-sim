@@ -1299,11 +1299,9 @@ Gate panel-owned view models with `WorkbenchSnapshot::is_panel_visible`, and
 order their systems after `WorkbenchSnapshotPublishSet`. Hidden dock tabs have
 no reader and should not rebuild view data each frame; keep separate cleanup
 work transition-driven when a panel closes.
-In the Builder Spawn palette, use the catalog owner's revisioned
-category-to-entry index. Borrow category labels and spawn entries, and retain
-formatted display labels only until that revision changes. Do not rescan all
-entries for each open category or build cloned entry groups before egui
-determines which categories have a reader.
+The Builder Spawn panel publishes its rows through the catalog owner's
+category-to-entry index, and only after the catalog, the search, the chosen
+object or an open category changed.
 For Builder Ports, retain matching and expanded/collapsed entity indexes by
 topology revision, filter, and expansion state; update the sampling request
 only when the expanded entity set changes.
