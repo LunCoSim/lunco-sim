@@ -476,11 +476,21 @@ mod tests {
 
     #[test]
     fn scope_uses_authored_usd_arcs_for_source_and_instance_override_policy() {
-        let document = UsdDocument::new(
-            DocumentId::new(2),
-            "#usda 1.0\ndef Xform \"Assembly\" (\n    references = @asset.usda@\n) {}\n",
-        );
+        let assembly =
+            "#usda 1.0\ndef Xform \"Assembly\" (\n    references = @./asset.usda@</Asset>\n) {}\n";
+        let asset = "#usda 1.0\ndef Xform \"Asset\" { def Xform \"Chassis\" {} }\n";
+        let mut document = UsdDocument::new(DocumentId::new(2), assembly);
         assert!(document.parse_error().is_none());
+        document.set_authoring_recipe(
+            None,
+            Some(lunco_usd_compose::recipe::StageRecipe::new(
+                "assembly.usda",
+                HashMap::from([
+                    ("assembly.usda".to_owned(), assembly.as_bytes().to_vec()),
+                    ("asset.usda".to_owned(), asset.as_bytes().to_vec()),
+                ]),
+            )),
+        );
 
         let instance_override = UsdOp::SetAttribute {
             edit_target: LayerId::root(),

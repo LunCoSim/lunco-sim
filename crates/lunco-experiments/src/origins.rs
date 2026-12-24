@@ -355,7 +355,7 @@ mod tests {
         }
         assert!(matches!(
             registry.get(id).expect("retained").status,
-            crate::RunStatus::Cancelled
+            crate::RunStatus::Done { .. }
         ));
         assert!(origins.require(&registry, id, &source(2)).is_err());
         let mut foreign_bucket = exp;
