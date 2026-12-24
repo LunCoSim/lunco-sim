@@ -1,0 +1,18 @@
+#usda 1.0
+(
+    defaultPrim = "TerrainStartGateFailure"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Negative case of terrain_start_gate.usda: opens terrain whose DEM source does not exist and expects its fault."
+)
+
+def Xform "TerrainStartGateFailure"
+{
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/terrain_start_gate.rhai@
+    }
+}
