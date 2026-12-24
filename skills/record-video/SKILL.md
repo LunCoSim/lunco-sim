@@ -62,6 +62,18 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
   directory explicitly for frame sequences.
 - `--record-size WxH` sets the offscreen resolution (default 1280x720, the
   windowed default). `--scene PATH` picks the scene, as usual.
+- **Record fast by default.** Leave `--record-preset` out: the default
+  (`ultrafast`) streams frames into `ffmpeg` with the cheapest H.264 settings.
+  A take is working material, and the edit encodes it again, so a slower preset
+  buys nothing there. On one 1920x1080 film `--record-preset medium` on six
+  cores held a take to about 10 frames a second; pass `veryfast` or `medium`
+  only for a file that is itself the delivered video.
+- **Record only what the edit uses.** A take renders every frame from the
+  scene's start, so set `--record-frames` to the last second the cut needs, not
+  to the scene's length.
+- **Several takes at once.** Independent takes can run side by side, each on its
+  own cores (`taskset -c 0-5`, `6-11`, ...) and, with `--api`, its own port.
+  Watch the machine's temperature; three lanes were fine on a 32-core laptop.
 - **Output goes under `~/.cache/...`**, never `/tmp` (root partition) and never
   the repo.
 
