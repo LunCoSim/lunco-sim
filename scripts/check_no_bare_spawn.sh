@@ -26,8 +26,6 @@ cd "$(dirname "$0")/.."
 ACCEPTED=$(cat <<'EOF'
 # The tracked primitives themselves.
 crates/lunco-status-core/src/tracked_task.rs 3
-# The panel lists each submitted script as "Running…" until it answers.
-crates/lunco-luncosim-ui/src/ui/rhai_repl_panel.rs 1
 # Background refinement of terrain shading; no panel waits for it.
 crates/lunco-luncosim-presentation/src/terrain_horizon.rs 1
 # The diagram query publishes `layout_pending`; the cards stay drawn meanwhile.
