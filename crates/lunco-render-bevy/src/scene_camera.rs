@@ -512,13 +512,26 @@ fn msaa_of(m: MsaaLevel) -> Msaa {
     }
 }
 
+/// Samples and HDR of the image a camera with this look draws into.
+///
+/// Every camera that shares the window's image needs the same values, and each
+/// combination has its own render pipelines.
+pub fn scene_camera_format(cam: &SceneCamera, profile: RenderProfile) -> (Msaa, bool) {
+    if profile.is_fast() {
+        (Msaa::Off, false)
+    } else {
+        (msaa_of(cam.msaa), cam.hdr)
+    }
+}
+
 /// Attach the pipeline components a `SceneCamera` describes.
 fn apply(commands: &mut Commands, e: Entity, cam: &SceneCamera, profile: RenderProfile) {
     let mut ec = commands.entity(e);
-    let (tonemapping, msaa) = if profile.is_fast() {
-        (Tonemapping::Linear, Msaa::Off)
+    let (msaa, hdr) = scene_camera_format(cam, profile);
+    let tonemapping = if profile.is_fast() {
+        Tonemapping::Linear
     } else {
-        (tonemapping_of(cam.tone_map), msaa_of(cam.msaa))
+        tonemapping_of(cam.tone_map)
     };
     ec.try_insert((Camera3d::default(), tonemapping, msaa));
 
@@ -533,7 +546,7 @@ fn apply(commands: &mut Commands, e: Entity, cam: &SceneCamera, profile: RenderP
     //
     // `Hdr` is a marker component in `bevy_camera` — render-FREE. So "this camera is
     // HDR" is expressible headless too; only the pipeline that acts on it is not.
-    if cam.hdr && !profile.is_fast() {
+    if hdr {
         ec.try_insert(Hdr);
     } else {
         ec.try_remove::<Hdr>();
@@ -1304,6 +1317,36 @@ mod tests {
         assert_eq!(entity.get::<Tonemapping>(), Some(&Tonemapping::Linear));
         assert!(!entity.contains::<Hdr>());
         assert!(!entity.contains::<Bloom>());
+    }
+
+    /// The interface takes this format before the first scene camera exists.
+    #[test]
+    fn the_format_of_a_look_is_the_format_its_camera_gets() {
+        for profile in [RenderProfile::Standard, RenderProfile::Fast] {
+            let mut a = app();
+            a.insert_resource(profile);
+            for bloom in [0.0, 0.15] {
+                let mut settings = *a
+                    .world()
+                    .resource::<lunco_render::RenderingQualitySettings>();
+                settings.camera_msaa = MsaaLevel::X2;
+                settings.camera_bloom_intensity = bloom;
+                a.insert_resource(settings);
+                let quality = settings.validated_profile().unwrap();
+                let (look, _) = lunco_render::scene_camera_look_with_profile(None, quality);
+                let camera = a
+                    .world_mut()
+                    .spawn((SceneCamera::default(), lunco_render::GraphicsCameraDefaults))
+                    .id();
+                a.update();
+                let camera = a.world().entity(camera);
+                assert_eq!(
+                    scene_camera_format(&look, profile),
+                    (*camera.get::<Msaa>().unwrap(), camera.contains::<Hdr>()),
+                    "{profile:?} with bloom {bloom}"
+                );
+            }
+        }
     }
 
     #[test]

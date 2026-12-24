@@ -39,6 +39,7 @@ mod shadow_view_schedule;
 
 mod world_label;
 
+pub use scene_camera::scene_camera_format;
 pub use shader_look::ShaderLookCache;
 // The concrete custom-shader material + its render pipeline. It lived in
 // `lunco-materials` until the render decoupling; that crate is now render-free and

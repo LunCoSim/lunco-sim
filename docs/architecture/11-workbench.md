@@ -305,6 +305,13 @@ storage-binding usage must reach the UI camera in that same render frame.
 An explicit viewport binding change also wakes synchronization, even if both
 cameras already exist and neither camera's components changed.
 
+Each MSAA and HDR combination has its own render pipelines, and egui draws
+nothing until its own is compiled. While no scene camera is bound, the desktop
+application therefore gives the workbench cameras the format that the Graphics
+settings give a scene camera (`lunco-luncosim-ui/src/interface_format.rs`), so
+the first camera of a load does not blank the interface. A scene whose own
+look differs from those settings still changes the format.
+
 When no window `Camera3d` is active at all (a central-content perspective, the
 Modelica workbench, or the short handoff while a selected camera is being
 activated), the scene-overlay camera, the lowest workbench camera on the
