@@ -21,7 +21,8 @@ use lunco_networking_scenario::{
 use lunco_networking_sync::scenario_sync::ScenarioManifestResource;
 use lunco_networking_sync::sync::{
     HandshakeMsg, MAX_SNAPSHOT_ENTRIES, NetworkConfig, OwnershipMsg, PeerInterest, ProfilesMsg,
-    ReplicationState, SnapshotMsg, SyncEnvelope, SyncInbox, SyncOutbox, ViewCenters,
+    ReplicationState, SnapshotMsg, SyncEnvelope, SyncInbox, SyncOutbox, TimeTransportMsg,
+    ViewCenters,
 };
 use lunco_workspace::{Twin, TwinAdded, WorkspaceResource};
 
@@ -525,6 +526,8 @@ pub(crate) fn setup_host(app: &mut App, prepared: PreparedHost) {
                 drive_scenario_manifest,
                 broadcast_ownership,
                 broadcast_profiles,
+                broadcast_time_transport
+                    .run_if(resource_exists_and_changed::<lunco_time::TimeTransport>),
                 broadcast_scenario_manifest,
                 host_send_outbox,
                 assemble_and_send_snapshots,
@@ -568,6 +571,26 @@ fn broadcast_ownership(
             entries: registry.snapshot(),
         }),
     ));
+}
+
+/// Broadcast the session's live transport to all clients whenever its play state
+/// or rate changes. Reliable channel. Host-only (registered in `setup_host`). A
+/// host composed without the time owner has no transport to report.
+fn broadcast_time_transport(
+    transport: Res<lunco_time::TimeTransport>,
+    mut outbox: ResMut<SyncOutbox>,
+    mut last: Local<Option<TimeTransportMsg>>,
+) {
+    let report = TimeTransportMsg::of(&transport);
+    if last.is_some_and(|sent| {
+        sent.playing == report.playing && sent.rate.to_bits() == report.rate.to_bits()
+    }) {
+        return;
+    }
+    *last = Some(report);
+    outbox
+        .0
+        .push((SyncChannel::CommandBus, SyncEnvelope::TimeTransport(report)));
 }
 
 /// Broadcast the authoritative session profile names map to all clients whenever
@@ -678,6 +701,8 @@ fn on_server_connected(
     journal: Option<Res<JournalResource>>,
     server: Single<&Endpoint, With<Server>>,
     tick: Res<SimTick>,
+    // Absent on a host composed without the time owner.
+    transport: Option<Res<lunco_time::TimeTransport>>,
     mut sender: ServerMultiMessageSender,
     mut rbac: ResMut<lunco_core_session::SessionRbac>,
     mut assigned: ResMut<AssignedSessions>,
@@ -743,6 +768,15 @@ fn on_server_connected(
                 scope: lunco_networking_sync::scope::wire_scope(scope),
                 entries: registry.snapshot(),
             }),
+        );
+    }
+    if let Some(transport) = transport {
+        server_send(
+            &mut sender,
+            server,
+            &target,
+            SyncChannel::CommandBus,
+            &SyncEnvelope::TimeTransport(TimeTransportMsg::of(&transport)),
         );
     }
     server_send(
@@ -1084,8 +1118,10 @@ fn host_send_outbox(
 ///
 /// The `(position_bits, rot_packed, last_input_seq)` key matches `gather_snapshot`'s own
 /// change test (velocity is intentionally excluded, so a body isn't re-sent for
-/// sub-quantum velocity wobble). Runs on the `Update` ferry but early-outs unless
-/// `ReplicationState.generation` advanced, so it diffs at most once per gather.
+/// sub-quantum velocity wobble). Runs on the `Update` ferry and diffs once per
+/// gather generation, or at the interest rate while the generation stands still.
+/// A body's unchanged pose is sent again after `NetworkConfig::snapshot_refresh_secs`,
+/// because the snapshot channel does not retransmit.
 /// Per-peer batches are chunked at `MAX_SNAPSHOT_ENTRIES` (single-fragment, L2).
 fn assemble_and_send_snapshots(
     facts: lunco_networking_sync::scope::SceneScopeFacts,
@@ -1096,16 +1132,18 @@ fn assemble_and_send_snapshots(
     q_client: Query<&RemoteId, With<ClientOf>>,
     server: Single<&Endpoint, With<Server>>,
     mut sender: ServerMultiMessageSender,
+    real: Res<Time<Real>>,
     mut last_gen: Local<u64>,
+    mut last_assembled: Local<f64>,
     mut last_scope: Local<Option<lunco_core_session::ReplicationScope>>,
-    // Per-session digest of the last pose ([`lunco_networking_sync::sync::PoseDigest`] —
-    // `(position_bits, rot_packed, last_input_seq)`) SENT to that peer per gid.
-    // Diffed each assemble to decide what to send; out-of-interest gids are
-    // evicted so a re-entry re-baselines.
+    // Per-session record of the last pose ([`lunco_networking_sync::sync::SentPose`] —
+    // `(position_bits, rot_packed, last_input_seq)` and its send time) SENT to that
+    // peer per gid. Diffed each assemble to decide what to send; out-of-interest
+    // gids are evicted so a re-entry re-baselines.
     mut sent_last: Local<
         std::collections::HashMap<
             SessionId,
-            std::collections::HashMap<u64, lunco_networking_sync::sync::PoseDigest>,
+            std::collections::HashMap<u64, lunco_networking_sync::sync::SentPose>,
         >,
     >,
     // Per-session set of gids the peer has been sent a `Spawn` for (scoped-spawn,
@@ -1125,12 +1163,17 @@ fn assemble_and_send_snapshots(
         *last_gen = 0;
         *last_scope = Some(scope);
     }
-    // Early-out: only diff once per gather generation (skip frames with no new pose).
-    // `0` is the never-gathered sentinel.
-    if repl.generation == 0 || repl.generation == *last_gen {
+    // Diff once per gather generation. While the generation stands still (a paused
+    // host gathers nothing), diff at the interest rate instead: a peer's set changes
+    // no faster, and that pass is what sends a joining peer its baseline. `0` is the
+    // never-gathered sentinel.
+    let now = real.elapsed_secs_f64();
+    let idle_pass_due = now - *last_assembled >= 1.0 / f64::from(config.interest_hz.max(1.0));
+    if repl.generation == 0 || (repl.generation == *last_gen && !idle_pass_due) {
         return;
     }
     *last_gen = repl.generation;
+    *last_assembled = now;
     let server = server.into_inner();
     let mut seen: std::collections::HashSet<SessionId> = std::collections::HashSet::new();
 
@@ -1173,7 +1216,13 @@ fn assemble_and_send_snapshots(
         known.retain(|gid| repl.entries.contains_key(gid));
 
         let digest = sent_last.entry(session).or_default();
-        let batch = lunco_networking_sync::sync::diff_peer_batch(set, &repl.entries, digest);
+        let batch = lunco_networking_sync::sync::diff_peer_batch(
+            set,
+            &repl.entries,
+            digest,
+            now,
+            f64::from(config.snapshot_refresh_secs),
+        );
 
         if batch.is_empty() {
             continue;

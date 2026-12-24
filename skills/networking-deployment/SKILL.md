@@ -43,8 +43,8 @@ replication runtime; the deployment guide owns service and TLS facts.
   delayed/invalid packet refusal, and replay preservation of authoritative state.
   The harness commits an empty scene through the shared Clear lifecycle before
   creating runtime fixtures, so session inputs have a real scene generation.
-- The current wire handshake and session-input archive are each version 7;
-  mismatched versions reject. Writes and releases use one per-vessel sequence.
+- The current wire handshake is version 8 and the session-input archive is
+  version 9; mismatched versions reject. Writes and releases use one per-vessel sequence.
   Incoming packets only buffer; the fixed co-simulation owner commits the earliest
   action once and acknowledges after success. Prediction and wire capture consume
   committed receipts. Replay requires the enrolled control surface to match and

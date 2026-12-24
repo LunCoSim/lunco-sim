@@ -2443,6 +2443,10 @@ actually call, with the fields the deserializer actually accepts. See the
  `pause()`/`play()`/`set_rate()`, so a cutscene or a "reload-then-pause"
  one-liner can freeze the world.
 
+ In a process that follows a session host ([`TransportAuthority`]) the command
+ is a request: it is validated here, the session layer carries it to the host,
+ and the transport changes when the host reports its decision.
+
 - *defined in:* `crates/lunco-time/src/domain.rs`
 
 | Field | Type | Description |

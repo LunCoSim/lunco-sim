@@ -2087,6 +2087,15 @@ pub fn physical_tick_len<'a>(frames: impl IntoIterator<Item = &'a InputFrame>) -
 impl BufferedClientInputs {
     /// Bound each vessel's queue without skipping authoritative input actions.
     pub const MAX_PENDING_PER_TARGET: usize = 256;
+    /// Waiting actions one target keeps between fixed ticks. Arrival jitter
+    /// stays below it; a host that ticks slower than its producer exceeds it and
+    /// consumes the excess in the same tick, so control lag stays at this bound.
+    pub const MAX_WAITING_PER_TARGET: usize = 12;
+
+    /// Waiting actions of one target.
+    pub fn waiting(&self, gid: u64) -> usize {
+        self.pending.get(&gid).map_or(0, |pending| pending.len())
+    }
 
     pub fn push(&mut self, gid: u64, frame: InputFrame) -> Result<(), String> {
         if self

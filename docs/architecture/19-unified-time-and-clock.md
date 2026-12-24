@@ -14,6 +14,14 @@ through `CelestialClock`.
 the single authority for play/pause and rate; UI, API, and input surfaces use
 `SetTimeTransport` rather than keeping another pause or rate state.
 
+`TransportAuthority` names who decides that transport. A process decides its own
+by default. A session client follows its host: the session layer installs the
+host state on joining and replaces it with each transport the host reports.
+`SetTimeTransport` issued there is validated and left to the session layer to
+carry to the host; `follow_host_transport` applies the reported transport, with
+the same lifecycle edges, once the local scene has installed its time. A scene
+that is still selecting its epoch keeps its own pause until then.
+
 `SimulationLifecycleChanged` is the discrete time-owner contract for Started,
 Paused, Unpaused and Stopped. The first admitted automatic fixed tick publishes
 Started; accepted mode changes publish Paused/Unpaused only for a simulation

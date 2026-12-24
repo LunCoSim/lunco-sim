@@ -6,10 +6,18 @@ not cover them yet: extend it with late packets of an earlier possession, a
 deleted endpoint with queued input, a takeover without an avatar `ControlLink`,
 and, with `LUNCO_ROLLBACK=1`, partial writes in one tick.
 
+The [live session delivery](../../crates/lunco-networking/SYNC_ARCHITECTURE.md#live-session-delivery)
+contract has unit tests in `lunco-time`, `lunco-networking-core` and
+`lunco-networking-sync`. The same gate needs its two-peer cases: a dropped final
+write that the client resends until acknowledged, a peer that joins a paused
+host and receives every resting body, a client pause and rate change that both
+peers follow, a host that ticks slower than its client, and an uncommittable
+action on one vessel while another keeps driving.
+
 - [ ] **SC45 — P2: record committed remote controls.**
-  `lunco-cosim/src/lib.rs:1410` and the fixed consumer in
-  `lunco-networking-core/src/prediction.rs:1043` bypass the session-input
-  recorder. A host capture completed with zero records while G2 moved to X=9.05
+  `lunco-cosim/src/lib.rs:1410` and the fixed consumer
+  (`commit_producer_tick` in `lunco-networking-core/src/prediction.rs`) bypass
+  the session-input recorder. A host capture completed with zero records while G2 moved to X=9.05
   and release was acknowledged. Feed successful commits into the existing typed
   ordered recorder. Acceptance: host capture contains remote writes/releases,
   reproduces their effect, and excludes rejected actions. Do not add a second
