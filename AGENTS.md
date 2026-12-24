@@ -474,3 +474,9 @@ package checks after changing skill metadata or packaging.
   checks, and relevant runtime tests. Fix warnings introduced by the change.
   Report exact tests, runtime/API checks, session/port state, and remaining
   blockers; never claim unobserved results.
+- A session ends with its finished work on `main`. Once a change is verified,
+  fetch `origin/main`, integrate it under the worktree integration rule, push
+  `main`, and delete the merged branch. A fix that exists only on a topic
+  branch or in a worktree is not delivered. When a change cannot land (failed
+  verification, an open blocker, or an explicit request to keep it separate),
+  the handoff names the branch, its head commit, and the reason.
