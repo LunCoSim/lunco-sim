@@ -37,6 +37,7 @@ use lunco_interaction_core::{SceneViewRecord, SceneViewRecords};
 use lunco_scene_selection::SelectedEntities;
 use lunco_settings::AppSettingsExt;
 use lunco_telemetry_core::{OrderedTelemetryEvent, Severity, TelemetryEvent, TelemetryValue};
+use lunco_workspace::open::PendingTwinOpens;
 use lunco_workspace::settings_check::TwinSettingDeclarations;
 
 use super::{FeedApply, FeedMessage, PresentationFeed};
@@ -70,9 +71,29 @@ pub(super) fn install_window_reports(app: &mut App, sender: Sender<FeedApply>) {
             ),
         )
         .init_resource::<SceneFrameWait>()
-        .add_systems(Last, (report_scene_frame, report_presentation_fault))
+        .init_resource::<InterfaceDrawn>()
+        .add_systems(
+            Last,
+            (
+                report_scene_frame,
+                report_presentation_fault,
+                report_interface_drawn.run_if(resource_changed::<InterfaceDrawn>),
+            ),
+        )
         .add_observer(report_ordered_event)
         .add_observer(report_event);
+}
+
+/// Whether the window has drawn its interface, or has none to draw. The host
+/// that draws it sets this once; the simulation commits no Twin before it, so
+/// a scene load finds a window that can show its progress.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct InterfaceDrawn(pub bool);
+
+fn report_interface_drawn(drawn: Res<InterfaceDrawn>, reports: Res<WindowReports>) {
+    if drawn.0 {
+        reports.send(|world| world.resource_mut::<PendingTwinOpens>().release_commits());
+    }
 }
 
 /// What the window still waits for before it shows the followed scene whole;
@@ -470,6 +491,9 @@ pub fn receive_window_reports(app: &mut App) {
         .add_observer(hold_until_presented)
         .add_observer(release_failed_scene)
         .follow_settings_section::<InputBindingsSettings>();
+    app.world_mut()
+        .get_resource_or_init::<PendingTwinOpens>()
+        .hold_commits();
     app.world_mut()
         .resource_mut::<ApiQueryRegistry>()
         .register(ReportedSceneViewObject);

@@ -12,6 +12,7 @@ mod debug_console;
 #[cfg(all(feature = "package-icons", any(target_os = "linux", test)))]
 mod desktop_launcher;
 mod frame_schedules;
+mod interface_format;
 mod interface_timings;
 #[cfg(feature = "api-transport")]
 mod offscreen;

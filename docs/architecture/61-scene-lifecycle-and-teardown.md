@@ -175,7 +175,12 @@ through the deferred workspace commit and Twin asset mount, until the active
 Twin loading policy successfully submits `OpenTwinScene` or `ClearScene`. This
 keeps readiness closed across the handoff from workspace ownership to scene
 admission, including when the scan task has completed but its deferred commit
-has not run. Additive workspace scans leave the active simulation ready. Once
+has not run. Additive workspace scans leave the active simulation ready. In an
+application with a window, a scanned Twin commits only after the window has
+drawn its interface once (`InterfaceDrawn`, `PendingTwinOpens::hold_commits`).
+Scene work fills the task pool that compiles render pipelines, so a load that
+started earlier would keep the window, and its loading notice, blank. A
+minimized or absent window releases the commit at once. Once
 the Twin loading policy submits `OpenTwinScene`, the USD owner holds
 `SimulationProgress` from the source request through document preparation and
 stage-input publication. A failed replacement scan or asset mount ends the
@@ -199,7 +204,8 @@ CPU mesh builds and other presentation streaming continue independently.
 projection.
 Visual-readiness consumers keep reading that source after scene admission, while
 the workbench treats terrain and scene-visual progress as a loading notice only
-for an admitted or active scene transition. The gate pauses `Time<Virtual>`;
+for an admitted or active scene transition or while the backdrop is up. The
+notice is shown for as long as the backdrop is, with or without a progress entry. The gate pauses `Time<Virtual>`;
 the outgoing scene's rate resets to 1× at teardown, and the replacement's
 play/pause intent is resolved by the scene-time owner. Physics readiness
 stays in its existing owner and continues to control physics admission; the

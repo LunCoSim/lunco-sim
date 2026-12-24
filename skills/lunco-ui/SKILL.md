@@ -634,10 +634,12 @@ from free-form text. Terrain tile
 streaming, optional terrain
 refinement, and post-projection scene geometry stay published for readiness
 consumers but drive the workbench loading notice only during an admitted or
-active scene transition. This prevents camera movement after scene load from
-reopening the loading notice. “Recent status details” opens the history popup,
+active scene transition or while the main view is covered. A covered view always
+shows the notice, even when no subsystem reports progress. This prevents camera
+movement after scene load from reopening the loading notice. “Recent status details” opens the history popup,
 which stays open when work completes. The compact notice disappears on
-completion; do not stack it with the history view or auto-close a history view
+completion; do not stack it with the history view, which carries the same summary
+above its list while the view is covered, or auto-close a history view
 the user expanded.
 
 Human-facing source text uses the mounted Twin's display name and relative path.

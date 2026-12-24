@@ -901,6 +901,7 @@ pub struct PendingTwinOpens {
     pub(crate) settings_revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
     replacement_generation: u64,
     replacement: Option<PendingWorkspaceReplacement>,
+    commits_held: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -911,6 +912,17 @@ struct PendingWorkspaceReplacement {
 }
 
 impl PendingTwinOpens {
+    /// Keep scanned Twins uncommitted until [`Self::release_commits`]. The
+    /// open stays pending, so the application reports it as loading.
+    pub fn hold_commits(&mut self) {
+        self.commits_held = true;
+    }
+
+    /// Let scanned Twins commit.
+    pub fn release_commits(&mut self) {
+        self.commits_held = false;
+    }
+
     /// Whether the workspace still owes an open request a terminal outcome.
     pub fn is_pending(&self) -> bool {
         !self.tasks.is_empty() || self.replacement.is_some()
@@ -1174,7 +1186,10 @@ pub fn drain_pending_twin_opens(
     mut commands: Commands,
 ) {
     use bevy::tasks::futures_lite::future;
-    if pending.tasks.is_empty() || writes.as_deref().is_some_and(|writes| writes.has_pending()) {
+    if pending.commits_held
+        || pending.tasks.is_empty()
+        || writes.as_deref().is_some_and(|writes| writes.has_pending())
+    {
         return;
     }
     let mut still_running = Vec::with_capacity(pending.tasks.len());
@@ -1599,6 +1614,53 @@ mod tests {
                 value: false,
                 source: lunco_settings::scoped::SettingScope::Twin,
             })
+        );
+    }
+
+    #[test]
+    fn a_held_twin_open_stays_pending_until_its_commit_is_released() {
+        let root = tempfile::tempdir().unwrap();
+        lunco_storage::write_file_sync(
+            &root.path().join(lunco_twin::MANIFEST_FILENAME),
+            b"name = \"held\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(crate::WorkspacePlugin);
+        let mut pending = app.world_mut().resource_mut::<PendingTwinOpens>();
+        pending.hold_commits();
+        spawn_twin_from_path(root.path(), &mut pending, "test", TwinOpenMode::Replace);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !app.world().resource::<PendingTwinOpens>().tasks[0]
+            .task
+            .is_finished()
+        {
+            assert!(std::time::Instant::now() < deadline, "scan timed out");
+            std::thread::yield_now();
+        }
+        app.update();
+        app.update();
+        assert!(
+            app.world()
+                .resource::<lunco_core::SceneReplacementPending>()
+                .0,
+            "a held open is reported as loading"
+        );
+        assert_eq!(
+            app.world().resource::<WorkspaceResource>().active_twin,
+            None
+        );
+
+        app.world_mut()
+            .resource_mut::<PendingTwinOpens>()
+            .release_commits();
+        app.update();
+        assert!(
+            app.world()
+                .resource::<WorkspaceResource>()
+                .active_twin
+                .is_some()
         );
     }
 

@@ -247,7 +247,8 @@ private dock layout.
    other progress uses the active StatusBus entry’s start. The timer ends with initial
    readiness or a fault. Determinate progress remains in the status strip without
    adding a redundant progress track to the card. “Recent status details” and the status
-   strip open the recent-history popup, which replaces the notice while it is open. History renders discrete events only; it
+   strip open the recent-history popup, which replaces the notice while it is open. While the main view
+   is covered, the popup carries the same progress summary above its list. The list renders discrete events only; it
    never inserts live progress rows. While history is open, the strip hides its entire
    event summary, including discrete-history fallback, so the event list stays stable;
    the empty strip area remains clickable to close the popup.
@@ -255,7 +256,9 @@ private dock layout.
    ownership; the enclosing layout response supplies the popup anchor.
    Terrain streaming, derived terrain, and post-projection scene-visual progress remain on StatusBus for
    visual-readiness consumers, but drive the loading notice only while a scene
-   transition is admitted or active. This prevents camera-driven terrain streaming from
+   transition is admitted or active or the main view is covered (`SceneViewport::loading_since`).
+   A covered view always has a notice: when no subsystem reports progress, as during a Twin scan,
+   the notice and the strip report the scene load itself. This prevents camera-driven terrain streaming from
    reopening the scene-loading notice after the scene has loaded. Completion removes the
    compact notice; an expanded history popup remains open until the user closes it.
    The persisted Terrain setting “Record terrain streaming in Recent Events” is off
@@ -301,6 +304,13 @@ binding and viewport reconciliation, before extraction. A ray-traced scene's
 storage-binding usage must reach the UI camera in that same render frame.
 An explicit viewport binding change also wakes synchronization, even if both
 cameras already exist and neither camera's components changed.
+
+Each MSAA and HDR combination has its own render pipelines, and egui draws
+nothing until its own is compiled. While no scene camera is bound, the desktop
+application therefore gives the workbench cameras the format that the Graphics
+settings give a scene camera (`lunco-luncosim-ui/src/interface_format.rs`), so
+the first camera of a load does not blank the interface. A scene whose own
+look differs from those settings still changes the format.
 
 When no window `Camera3d` is active at all (a central-content perspective, the
 Modelica workbench, or the short handoff while a selected camera is being
@@ -421,9 +431,11 @@ high-resolution sleep and a short final spin; a frame that overruns starts the
 next slot from its own end, so pacing never produces catch-up bursts. Pacing
 evens out frames that finish early and keeps sustained load below the
 processor's power limit; it cannot shorten a frame whose work exceeds the
-slot. Continuous pacing demand (offline recording, `--no-throttle`) and
-`SimulationExecutionMode::MaxSpeed` run unpaced, and unfocused windows keep
-the host's reactive update modes.
+slot. While a scene load covers the main view, the window draws only its
+interface at about 15 FPS, whatever the target, so the loading notice moves and
+the processor is left to the load. Continuous pacing demand (offline recording,
+`--no-throttle`) and `SimulationExecutionMode::MaxSpeed` run unpaced, and
+unfocused windows keep the host's reactive update modes.
 
 ### 3.2 Contract-only integrations
 

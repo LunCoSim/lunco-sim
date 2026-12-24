@@ -12,6 +12,9 @@
 //! frame that was already complete incomplete. While no 3D camera is active
 //! (a diagram or document perspective), no viewport is on screen and nothing
 //! is pending.
+//!
+//! The module also reports when the interface itself has first been drawn
+//! ([`InterfaceDrawn`]), which the first Twin commit waits for.
 
 use bevy::camera::visibility::VisibleEntities;
 use bevy::prelude::*;
@@ -20,7 +23,9 @@ use bevy::render::render_phase::{
     SortedRenderPhase, ViewBinnedRenderPhases, ViewSortedRenderPhases,
 };
 use bevy::render::render_resource::{CachedRenderPipelineId, PipelineCache};
-use lunco_luncosim_runtime::SceneFrameWait;
+use bevy::window::PrimaryWindow;
+use bevy_egui::render::systems::EguiPipelines;
+use lunco_luncosim_runtime::{InterfaceDrawn, SceneFrameWait};
 use lunco_readiness::presentation::{PresentationReadiness, kinds::FIRST_FRAME};
 use lunco_usd_bevy_camera::camera_switch::CameraContractStatus;
 use lunco_viewport_core::SceneViewport;
@@ -136,6 +141,9 @@ struct WindowRenderReceipt {
     items: usize,
     /// Every pipeline those items need is compiled.
     pipelines_ready: bool,
+    /// A frame has been rendered with the interface's pipeline compiled;
+    /// egui draws nothing before that.
+    interface_drawn: bool,
 }
 
 fn record_window_render_views(
@@ -145,6 +153,7 @@ fn record_window_render_views(
 ) {
     let mut next = WindowRenderReceipt {
         pipelines_ready: true,
+        interface_drawn: receipt.interface_drawn,
         ..default()
     };
     for view in &views {
@@ -154,6 +163,33 @@ fn record_window_render_views(
         next.pipelines_ready &= view.pipelines_ready;
     }
     *receipt = next;
+}
+
+fn record_interface_drawn(
+    interface: Option<Res<EguiPipelines>>,
+    cache: Res<PipelineCache>,
+    mut receipt: ResMut<WindowRenderReceipt>,
+) {
+    receipt.interface_drawn |= interface.is_some_and(|interface| {
+        interface
+            .0
+            .values()
+            .any(|id| cache.get_render_pipeline(*id).is_some())
+    });
+}
+
+/// A minimized or absent window draws no interface to wait for.
+fn report_interface_drawn(
+    receipt: Res<WindowRenderReceipt>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut drawn: ResMut<InterfaceDrawn>,
+) {
+    let on_screen = windows
+        .iter()
+        .any(|window| window.physical_width() > 0 && window.physical_height() > 0);
+    drawn.set_if_neq(InterfaceDrawn(
+        drawn.0 || receipt.interface_drawn || !on_screen,
+    ));
 }
 
 /// One-frame handoff of the render receipt to the main world.
@@ -267,14 +303,17 @@ pub(crate) fn install(app: &mut App) {
     use lunco_core::AppSceneExt;
     app.init_resource::<WindowRenderReceipt>()
         .init_scene_resource::<FirstFramePresented>()
-        .add_systems(PostUpdate, report_first_frame);
+        .add_systems(PostUpdate, (report_first_frame, report_interface_drawn));
     if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
         render_app
             .init_resource::<WindowRenderReceipt>()
             .add_systems(bevy::render::ExtractSchedule, copy_window_render_receipt)
             .add_systems(
                 bevy::render::Render,
-                record_window_render_views.in_set(bevy::render::RenderSystems::Prepare),
+                (
+                    record_window_render_views.in_set(bevy::render::RenderSystems::Prepare),
+                    record_interface_drawn.in_set(bevy::render::RenderSystems::Cleanup),
+                ),
             );
     }
 }

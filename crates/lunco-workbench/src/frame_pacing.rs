@@ -13,13 +13,16 @@
 //! the next slot from its own end; pacing never runs frames back-to-back to
 //! catch up. Explicit max-speed work — continuous pacing demand (offline
 //! recording, `--no-throttle`) or `SimulationExecutionMode::MaxSpeed` — runs
-//! unpaced. Unfocused windows keep the reactive update modes chosen by the
+//! unpaced. While the main view is covered by the loading backdrop, the window
+//! draws only its interface, at [`COVERED_FRAME_INTERVAL`], and leaves the
+//! processor to the scene load. Unfocused windows keep the reactive update modes chosen by the
 //! host's pacing owner.
 
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use bevy_egui::egui;
+use lunco_viewport_core::SceneViewport;
 use serde::{Deserialize, Serialize};
 
 /// Frame-rate targets offered in the Settings menu; `None` is uncapped.
@@ -31,6 +34,10 @@ pub const FRAME_RATE_RANGE: std::ops::RangeInclusive<u16> = 15..=500;
 /// Final part of a wait spent spinning; sleeping wakes up too coarsely to
 /// land on the slot.
 const SPIN_MARGIN: Duration = Duration::from_micros(800);
+
+/// Frame interval while a scene load covers the main view: enough for the
+/// loading notice to move.
+const COVERED_FRAME_INTERVAL: Duration = Duration::from_millis(66);
 
 /// Persisted frame pacing. Stored under `"frame_pacing"`.
 #[derive(Resource, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -104,6 +111,21 @@ fn pacing_applies(world: &World) -> bool {
     !max_speed && !continuous
 }
 
+/// Interval of the current frame: the user's target, held down while the main
+/// view is covered and not drawing behind the cover.
+fn frame_interval(target: Option<Duration>, viewport: Option<&SceneViewport>) -> Option<Duration> {
+    let covered = viewport.is_some_and(|viewport| {
+        viewport.visible && viewport.is_loading() && !viewport.rendering_behind_cover
+    });
+    if covered {
+        Some(target.map_or(COVERED_FRAME_INTERVAL, |target| {
+            target.max(COVERED_FRAME_INTERVAL)
+        }))
+    } else {
+        target
+    }
+}
+
 /// Next slot after a frame that ended at `now`, given the previous frame end.
 fn next_slot(previous_end: Option<Instant>, interval: Duration, now: Instant) -> Option<Instant> {
     let target = previous_end? + interval;
@@ -114,7 +136,10 @@ fn next_slot(previous_end: Option<Instant>, interval: Duration, now: Instant) ->
 fn pace_frame(world: &mut World) {
     // Marks the end of every frame's work, paced or not.
     let _span = info_span!("frame_pacing").entered();
-    let interval = world.resource::<FramePacingSettings>().interval();
+    let interval = frame_interval(
+        world.resource::<FramePacingSettings>().interval(),
+        world.get_resource::<SceneViewport>(),
+    );
     let now = Instant::now();
     let Some(interval) = interval.filter(|_| pacing_applies(world)) else {
         world.resource_mut::<FrameSlot>().last_end = None;
@@ -194,6 +219,32 @@ mod tests {
             next_slot(Some(start), interval, start + Duration::from_millis(11)),
             None,
             "an overrun is not followed by a catch-up burst"
+        );
+    }
+
+    #[test]
+    fn a_covered_view_is_paced_down_until_it_draws() {
+        let target = Some(Duration::from_millis(8));
+        let mut viewport = SceneViewport {
+            visible: true,
+            ..Default::default()
+        };
+        assert_eq!(frame_interval(target, Some(&viewport)), target);
+        viewport.loading_since = Some(bevy::platform::time::Instant::now());
+        for user_target in [target, None] {
+            assert_eq!(
+                frame_interval(user_target, Some(&viewport)),
+                Some(COVERED_FRAME_INTERVAL)
+            );
+        }
+        viewport.rendering_behind_cover = true;
+        assert_eq!(frame_interval(target, Some(&viewport)), target);
+        viewport.rendering_behind_cover = false;
+        viewport.visible = false;
+        assert_eq!(
+            frame_interval(target, Some(&viewport)),
+            target,
+            "another panel is in use while the hidden view loads"
         );
     }
 

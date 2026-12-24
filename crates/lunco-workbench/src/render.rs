@@ -1615,10 +1615,13 @@ pub(crate) fn render_status_bar_inner(
             )
         });
 
-    let scene_loading_elapsed = world
+    let viewport_loading = world
         .get_resource::<lunco_viewport_core::SceneViewport>()
-        .and_then(|viewport| viewport.loading_since)
-        .map(|started| started.elapsed());
+        .and_then(viewport_loading_event);
+    let scene_loading_elapsed = viewport_loading.as_ref().map(|event| event.at.elapsed());
+    // The covered main view is loading from the request to its first frame,
+    // which starts before the scene transition and ends after it.
+    let scene_loading = scene_transition_active || viewport_loading.is_some();
 
     // Snapshot the compact status strip before painting. The event history is
     // collected only after the popup is known to be open below.
@@ -1628,19 +1631,17 @@ pub(crate) fn render_status_bar_inner(
         let notification = status_bar_notification_snapshot(
             bus,
             history_surface_open,
-            scene_transition_active,
+            scene_loading,
             faulted,
+            viewport_loading.as_ref(),
         );
         let primary_progress = bus
             .active_progress()
             .filter(|event| {
-                status_progress_visible_for_scene_lifecycle(
-                    *event,
-                    scene_transition_active,
-                    faulted,
-                )
+                status_progress_visible_for_scene_lifecycle(*event, scene_loading, faulted)
             })
             .min_by_key(|event| event.at)
+            .or(viewport_loading.as_ref().filter(|_| !faulted))
             .cloned();
         (notification, primary_progress)
     };
@@ -2058,6 +2059,24 @@ pub(crate) fn render_status_bar_inner(
                 ui.set_min_width(popup_width);
                 ui.set_max_width(popup_width);
                 ui.set_max_height(360.0);
+                // The open history covers the notice's place, so it carries
+                // the notice for as long as the main view is covered.
+                if let Some(progress) = primary_progress
+                    .as_ref()
+                    .filter(|_| scene_loading_elapsed.is_some())
+                {
+                    render_status_progress_summary(
+                        ui,
+                        progress,
+                        primary_progress_message
+                            .as_deref()
+                            .unwrap_or(&progress.message),
+                        theme,
+                        scene_transition_is_clearing,
+                        scene_loading_elapsed,
+                    );
+                    ui.separator();
+                }
                 let history_text = status_history_copy_text(&history);
                 ui.horizontal(|ui| {
                     ui.heading("Recent events");
@@ -2144,6 +2163,29 @@ pub(crate) fn render_status_bar_inner(
     }
 }
 
+/// The loading state of a covered main view, shown while no subsystem reports
+/// more specific progress. `None` once the view is exposed.
+fn viewport_loading_event(
+    viewport: &lunco_viewport_core::SceneViewport,
+) -> Option<lunco_status_core::status_bus::StatusEvent> {
+    use lunco_status_core::status_bus::{BusyScope, SCENE_SOURCE, StatusEvent, StatusLevel};
+    Some(StatusEvent {
+        scope: BusyScope::Global,
+        source: SCENE_SOURCE,
+        level: StatusLevel::Progress,
+        message: if viewport.rendering_behind_cover {
+            "drawing the first frame"
+        } else {
+            "preparing the scene"
+        }
+        .to_owned(),
+        progress: Some((0, 0)),
+        at: viewport.loading_since?,
+        busy_id: None,
+        cancel: None,
+    })
+}
+
 /// Render the compact active-progress notice above the status strip.
 fn render_status_progress_notice(
     ui: &mut egui::Ui,
@@ -2154,6 +2196,26 @@ fn render_status_progress_notice(
     scene_loading_elapsed: Option<std::time::Duration>,
 ) -> bool {
     ui.spacing_mut().item_spacing.y = theme.spacing.item_spacing;
+    render_status_progress_summary(
+        ui,
+        event,
+        display_message,
+        theme,
+        scene_transition_is_clearing,
+        scene_loading_elapsed,
+    );
+    ui.link("Recent status details").clicked()
+}
+
+/// Source, message and elapsed time of one active progress entry.
+fn render_status_progress_summary(
+    ui: &mut egui::Ui,
+    event: &lunco_status_core::status_bus::StatusEvent,
+    display_message: &str,
+    theme: &lunco_theme::Theme,
+    scene_transition_is_clearing: bool,
+    scene_loading_elapsed: Option<std::time::Duration>,
+) {
     ui.horizontal(|ui| {
         ui.spinner();
         ui.vertical(|ui| {
@@ -2181,7 +2243,6 @@ fn render_status_progress_notice(
             );
         });
     });
-    ui.link("Recent status details").clicked()
 }
 
 fn display_status_message(world: &World, message: &str) -> String {
@@ -2328,42 +2389,52 @@ enum StatusBarNotificationSnapshot {
 fn status_bar_notification_snapshot(
     bus: &lunco_status_core::status_bus::StatusBus,
     history_surface_open: bool,
-    scene_transition_active: bool,
+    scene_loading: bool,
     runtime_faulted: bool,
+    viewport_loading: Option<&lunco_status_core::status_bus::StatusEvent>,
 ) -> StatusBarNotificationSnapshot {
     if history_surface_open {
         return StatusBarNotificationSnapshot::Hidden;
     }
 
-    bus.display_latest_with_progress_filter(|event| {
-        status_progress_visible_for_scene_lifecycle(event, scene_transition_active, runtime_faulted)
-    })
-    .map(|event| {
-        StatusBarNotificationSnapshot::Event(StatusBarEventSnapshot {
-            source: event.source,
-            message: event.message.clone(),
-            level: event.level,
-            progress_pct: event.progress_pct(),
+    let latest = bus.display_latest_with_progress_filter(|event| {
+        status_progress_visible_for_scene_lifecycle(event, scene_loading, runtime_faulted)
+    });
+    // A covered view is still loading: a routine past event or "ready" must
+    // not stand in for it. Warnings and errors keep the strip.
+    let loading = viewport_loading.filter(|_| {
+        !runtime_faulted
+            && latest
+                .is_none_or(|event| event.level == lunco_status_core::status_bus::StatusLevel::Info)
+    });
+    loading
+        .or(latest)
+        .map(|event| {
+            StatusBarNotificationSnapshot::Event(StatusBarEventSnapshot {
+                source: event.source,
+                message: event.message.clone(),
+                level: event.level,
+                progress_pct: event.progress_pct(),
+            })
         })
-    })
-    .unwrap_or(StatusBarNotificationSnapshot::Ready)
+        .unwrap_or(StatusBarNotificationSnapshot::Ready)
 }
 
-/// Scene streaming is useful as a load indicator only while the authoritative
-/// scene transaction is pending. Keep its live status in StatusBus for visual
-/// readiness consumers without presenting camera-driven terrain streaming as
-/// a new scene load after admission completes.
+/// Scene streaming is useful as a load indicator only while the scene loads:
+/// its transition is pending or the main view is still covered. Keep its live
+/// status in StatusBus for visual readiness consumers without presenting
+/// camera-driven terrain streaming as a new scene load afterwards.
 ///
 /// A runtime fault ends the scene: holds that were waiting on it never
 /// complete, so their progress must not keep presenting the scene as loading.
 /// The fault's own error event becomes the status instead.
 fn status_progress_visible_for_scene_lifecycle(
     event: &lunco_status_core::status_bus::StatusEvent,
-    scene_transition_active: bool,
+    scene_loading: bool,
     runtime_faulted: bool,
 ) -> bool {
     !runtime_faulted
-        && (scene_transition_active
+        && (scene_loading
             || ![
                 lunco_status_core::status_bus::TERRAIN_SOURCE,
                 lunco_status_core::status_bus::TERRAIN_DERIVED_SOURCE,
@@ -4274,11 +4345,11 @@ mod tests {
         );
 
         assert!(matches!(
-            status_bar_notification_snapshot(&bus, true, false, false),
+            status_bar_notification_snapshot(&bus, true, false, false, None),
             StatusBarNotificationSnapshot::Hidden
         ));
         assert!(matches!(
-            status_bar_notification_snapshot(&bus, false, false, false),
+            status_bar_notification_snapshot(&bus, false, false, false, None),
             StatusBarNotificationSnapshot::Event(_)
         ));
         assert!(matches!(
@@ -4287,9 +4358,43 @@ mod tests {
                 false,
                 false,
                 false,
+                None,
             ),
             StatusBarNotificationSnapshot::Ready
         ));
+    }
+
+    #[test]
+    fn a_covered_view_reports_loading_without_subsystem_progress() {
+        use lunco_status_core::status_bus::{SCENE_SOURCE, StatusBus, StatusLevel};
+        let mut viewport = lunco_viewport_core::SceneViewport::default();
+        assert!(viewport_loading_event(&viewport).is_none(), "exposed view");
+        viewport.loading_since = Some(bevy::platform::time::Instant::now());
+        let loading = viewport_loading_event(&viewport).expect("covered view");
+
+        let strip = |bus: &StatusBus, faulted: bool| {
+            let StatusBarNotificationSnapshot::Event(event) =
+                status_bar_notification_snapshot(bus, false, true, faulted, Some(&loading))
+            else {
+                return None;
+            };
+            Some((event.source, event.level))
+        };
+        let mut bus = StatusBus::default();
+        assert_eq!(
+            strip(&bus, false),
+            Some((SCENE_SOURCE, StatusLevel::Progress))
+        );
+        assert_eq!(strip(&bus, true), None, "a fault ends the load");
+        bus.push("modelica", StatusLevel::Info, "Compile finished");
+        assert_eq!(
+            strip(&bus, false),
+            Some((SCENE_SOURCE, StatusLevel::Progress))
+        );
+        bus.set_progress("terrain", "Preparing terrain visuals", 1, 2);
+        assert_eq!(strip(&bus, false), Some(("terrain", StatusLevel::Progress)));
+        bus.push("modelica", StatusLevel::Warn, "Slow compile");
+        assert_eq!(strip(&bus, false), Some(("modelica", StatusLevel::Warn)));
     }
 
     #[test]
@@ -4310,7 +4415,7 @@ mod tests {
             &progress, true, true
         ));
         let StatusBarNotificationSnapshot::Event(event) =
-            status_bar_notification_snapshot(&bus, false, true, true)
+            status_bar_notification_snapshot(&bus, false, true, true, None)
         else {
             panic!("a faulted scene must present its fault");
         };

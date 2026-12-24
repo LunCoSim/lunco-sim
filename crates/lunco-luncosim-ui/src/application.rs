@@ -671,6 +671,7 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
     );
 
     if !offscreen {
+        crate::interface_format::install(&mut app);
         crate::viewport_readiness::install(&mut app);
         #[cfg(feature = "package-icons")]
         app.insert_resource(crate::WindowIconBytes(crate::window_icon_bytes()));
@@ -1516,6 +1517,7 @@ fn build_split_window_app(
     // This World draws the view, so it owns the view's first complete frame,
     // which keeps the main view covered until it is drawn.
     app.add_plugins(lunco_readiness::presentation::PresentationReadinessPlugin);
+    crate::interface_format::install(&mut app);
     crate::viewport_readiness::install(&mut app);
     // This World renders the frames `EnginePerformance` reports.
     if !app.is_plugin_added::<bevy::diagnostic::FrameTimeDiagnosticsPlugin>() {
