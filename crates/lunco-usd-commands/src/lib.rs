@@ -3762,7 +3762,7 @@ fn on_attach_program(
 /// **This is the only way to change the environment at runtime.** It lowers to
 /// [`UsdOp`]s and goes through [`apply_ops_as_change_set_result`], so the edit saves,
 /// journals, undoes as ONE unit, and replicates — exactly like any other USD
-/// edit. Writing to the `Skybox`/`GeneratedEnvironmentMapLight` components
+/// edit. Writing to the `Skybox`/`EnvironmentMapLight` components
 /// directly would light the local viewport and be invisible to all four of
 /// those, which is the failure mode this command exists to prevent.
 ///

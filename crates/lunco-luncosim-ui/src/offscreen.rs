@@ -315,25 +315,28 @@ fn skybox_matches(left: &bevy::light::Skybox, right: &bevy::light::Skybox) -> bo
 }
 
 #[cfg(feature = "api-transport")]
-fn generated_environment_map_matches(
-    left: &bevy::light::GeneratedEnvironmentMapLight,
-    right: &bevy::light::GeneratedEnvironmentMapLight,
+fn environment_matches(
+    left: &bevy::light::EnvironmentMapLight,
+    right: &bevy::light::EnvironmentMapLight,
 ) -> bool {
-    left.environment_map == right.environment_map
+    left.diffuse_map == right.diffuse_map
+        && left.specular_map == right.specular_map
         && left.intensity == right.intensity
         && left.rotation == right.rotation
         && left.affects_lightmapped_mesh_diffuse == right.affects_lightmapped_mesh_diffuse
 }
 
+/// The capture camera shows the sky and takes the light of the camera whose
+/// pose it draws. The environment is the scene dome's filtered maps, which
+/// every camera only refers to, so copying it costs no card memory.
 #[cfg(feature = "api-transport")]
 fn sync_offscreen_environment(
     commands: &mut Commands,
     mirror_entity: Entity,
     source_skybox: Option<&bevy::light::Skybox>,
-    source_environment: Option<&bevy::light::GeneratedEnvironmentMapLight>,
+    source_environment: Option<&bevy::light::EnvironmentMapLight>,
     mirror_skybox: Option<&mut bevy::light::Skybox>,
-    mirror_environment: Option<&mut bevy::light::GeneratedEnvironmentMapLight>,
-    mirror_derived_environment: Option<&bevy::light::EnvironmentMapLight>,
+    mirror_environment: Option<&mut bevy::light::EnvironmentMapLight>,
 ) {
     let skybox_changed = match (source_skybox, mirror_skybox.as_deref()) {
         (Some(source), Some(mirror)) => !skybox_matches(source, mirror),
@@ -358,9 +361,9 @@ fn sync_offscreen_environment(
     }
 
     let environment_changed = match (source_environment, mirror_environment.as_deref()) {
-        (Some(source), Some(mirror)) => !generated_environment_map_matches(source, mirror),
+        (Some(source), Some(mirror)) => !environment_matches(source, mirror),
         (Some(_), None) | (None, Some(_)) => true,
-        (None, None) => mirror_derived_environment.is_some(),
+        (None, None) => false,
     };
     if environment_changed {
         match source_environment {
@@ -372,16 +375,10 @@ fn sync_offscreen_environment(
                 }
             }
             None => {
-                commands.entity(mirror_entity).remove::<(
-                    bevy::light::GeneratedEnvironmentMapLight,
-                    bevy::light::EnvironmentMapLight,
-                )>();
+                commands
+                    .entity(mirror_entity)
+                    .remove::<bevy::light::EnvironmentMapLight>();
             }
-        }
-        if mirror_derived_environment.is_some() {
-            commands
-                .entity(mirror_entity)
-                .remove::<bevy::light::EnvironmentMapLight>();
         }
     }
 }
@@ -403,7 +400,7 @@ fn maintain_offscreen_render_camera(
             Option<&ChildOf>,
             Option<&CellCoord>,
             Option<&bevy::light::Skybox>,
-            Option<&bevy::light::GeneratedEnvironmentMapLight>,
+            Option<&bevy::light::EnvironmentMapLight>,
             Option<&bevy::camera::visibility::RenderLayers>,
             Option<&lunco_render::camera::SceneViewLayers>,
             &lunco_usd_bevy_camera::camera_switch::OffscreenPoseOwner,
@@ -424,8 +421,7 @@ fn maintain_offscreen_render_camera(
         Option<&mut bevy::render::view::Msaa>,
         Option<&mut CellCoord>,
         Option<&mut bevy::light::Skybox>,
-        Option<&mut bevy::light::GeneratedEnvironmentMapLight>,
-        Option<&bevy::light::EnvironmentMapLight>,
+        Option<&mut bevy::light::EnvironmentMapLight>,
         Option<&bevy::camera::visibility::RenderLayers>,
         Option<&lunco_render::camera::SceneViewLayers>,
         (
@@ -497,7 +493,6 @@ fn maintain_offscreen_render_camera(
         mut mirror_cell,
         mut mirror_skybox,
         mut mirror_environment,
-        mirror_derived_environment,
         mirror_layers,
         mirror_view_layers,
         (mirror_demand, mirror_target, mirror_parent),
@@ -569,7 +564,6 @@ fn maintain_offscreen_render_camera(
             source_environment,
             mirror_skybox.as_deref_mut(),
             mirror_environment.as_deref_mut(),
-            mirror_derived_environment,
         );
         camera.is_active = true;
     }
