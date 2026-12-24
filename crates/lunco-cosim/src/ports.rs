@@ -736,6 +736,15 @@ const AVIAN_BACKEND: PortBackend = PortBackend {
 
     initial_expression: Some(|world, entity, name, direction| {
         use lunco_port_core::ports::{PortInitialExpression, PortInitialSource};
+        // A dynamic body is held kinematic, with zero velocity, until its
+        // authored start state is installed. That placeholder is not an
+        // initial condition: a participant initialized from it starts from
+        // rest and then fails certification against the real velocity.
+        if direction == PortDirection::Out
+            && world.get::<lunco_core::PhysicsStatePending>(entity).is_some()
+        {
+            return Ok(PortInitialSource::Pending);
+        }
         if name != "dynamic_joint_island_mass_kg" || direction != PortDirection::Out {
             return Ok(PortInitialSource::Sample);
         }
@@ -1848,6 +1857,28 @@ mod tests {
                 .iter()
                 .any(|port| port.name == "piloted")
         );
+    }
+
+    #[test]
+    fn a_body_awaiting_its_start_state_offers_no_initial_sample() {
+        use lunco_port_core::ports::PortInitialSource;
+        let initial = AVIAN_BACKEND
+            .initial_expression
+            .expect("the body backend states where its initial values come from");
+        let mut world = World::new();
+        let body = world.spawn(lunco_core::PhysicsStatePending).id();
+        // Held kinematic, the body's velocity reads the loader's zero.
+        assert!(matches!(
+            initial(&world, body, "velocity_x", PortDirection::Out),
+            Ok(PortInitialSource::Pending)
+        ));
+        world
+            .entity_mut(body)
+            .remove::<lunco_core::PhysicsStatePending>();
+        assert!(matches!(
+            initial(&world, body, "velocity_x", PortDirection::Out),
+            Ok(PortInitialSource::Sample)
+        ));
     }
 
     #[test]
