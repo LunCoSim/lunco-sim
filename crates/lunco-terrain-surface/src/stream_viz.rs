@@ -392,6 +392,9 @@ struct VisualDemand {
     source: Entity,
     terrain_poses: HashMap<Entity, (DVec3, DVec3)>,
     terrain_clips: HashMap<Entity, DMat4>,
+    /// Displacement expected within the lead time, in each terrain's frame.
+    /// A terrain the camera does not move over has no entry.
+    approaches: HashMap<Entity, DVec3>,
     preparation_corridors: HashMap<Entity, TerrainPreparationCorridor>,
     position: DVec3,
     forward: DVec3,
@@ -404,6 +407,65 @@ struct VisualDemand {
 
 /// Spatial resolution of camera-driven cover reselection in terrain metres.
 const TERRAIN_FOCUS_QUANT_M: f64 = 0.5;
+/// Resolution of the displacement ahead of a moving camera. Coarser than the
+/// focus, so a steady motion with uneven frames keeps one cover.
+const APPROACH_QUANT_M: f64 = 2.0;
+/// Averaging time of a camera's velocity.
+const MOTION_SMOOTHING_S: f64 = 0.4;
+/// Pieces of the path ahead that receive detail one after another.
+const APPROACH_PIECES: usize = 8;
+
+/// Velocity of one camera over one terrain, in the terrain's frame.
+#[derive(Clone, Copy, Debug, Default)]
+struct CameraMotion {
+    position: DVec3,
+    velocity: DVec3,
+    /// Velocity and duration of the last step. It counts once the next step
+    /// shows that it did not begin a cut.
+    last_step: Option<(DVec3, f64)>,
+    observed: bool,
+}
+
+impl CameraMotion {
+    /// Take the camera's position after `dt` seconds. A move of more than
+    /// `cut_m` at once is a new view, not a motion. The steps just before and
+    /// after it are not measured either: a drawn pose may reach the new place
+    /// over several frames.
+    fn observe(&mut self, position: DVec3, dt: f64, cut_m: f64) {
+        let step = position - self.position;
+        let cut = !position.is_finite() || (self.observed && step.length() > cut_m);
+        if cut || !self.observed {
+            *self = Self {
+                position,
+                velocity: DVec3::ZERO,
+                last_step: None,
+                observed: !cut,
+            };
+        } else if dt > 0.0 {
+            if let Some((velocity, dt)) = self.last_step.replace((step / dt, dt)) {
+                let weight = 1.0 - (-dt / MOTION_SMOOTHING_S).exp();
+                self.velocity = self.velocity.lerp(velocity, weight);
+            }
+            self.position = position;
+        }
+    }
+
+    /// The displacement of the next `lead_s` seconds, or `None` at rest.
+    fn approach(&self, lead_s: f64) -> Option<DVec3> {
+        let approach = (self.velocity * lead_s / APPROACH_QUANT_M).round() * APPROACH_QUANT_M;
+        (approach != DVec3::ZERO).then_some(approach)
+    }
+}
+
+/// Follows every camera that draws terrain. A view that ends or a terrain that
+/// closes drops its record in the same frame.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct CameraMotions<'w, 's> {
+    frame_driven: Option<Res<'w, TerrainStreamFrameDriven>>,
+    records: Local<'s, HashMap<(Entity, Entity), CameraMotion>>,
+    seen: Local<'s, HashMap<(Entity, Entity), CameraMotion>>,
+    last: Local<'s, Option<bevy::platform::time::Instant>>,
+}
 
 #[derive(Clone, Copy)]
 struct TerrainVisualDemand {
@@ -418,6 +480,33 @@ struct TerrainVisualDemand {
     required: bool,
     near_detail_radius_m: f64,
     near_detail_hysteresis_m: f64,
+    /// Displacement expected within the lead time; zero at rest.
+    approach: DVec3,
+}
+
+impl TerrainVisualDemand {
+    /// Eye positions from here to the end of the path ahead.
+    fn path(&self) -> impl Iterator<Item = DVec3> + '_ {
+        let pieces = if self.approach == DVec3::ZERO {
+            0
+        } else {
+            APPROACH_PIECES
+        };
+        let eye = DVec3::new(self.focus[0], self.camera_y, self.focus[1]);
+        (0..=pieces).map(move |piece| eye + self.approach * (piece as f64 / APPROACH_PIECES as f64))
+    }
+
+    /// Loading order of a square: its ground distance from the path, plus half
+    /// the way there. Ground that the camera reaches first loads first, and
+    /// ground ahead loads before ground equally far to the side.
+    fn loading_distance(&self, region: Square) -> f64 {
+        self.path()
+            .map(|eye| {
+                let [x, z] = [eye.x - self.focus[0], eye.z - self.focus[1]];
+                region.distance_to([eye.x, eye.z]) + 0.5 * x.hypot(z)
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -582,6 +671,17 @@ impl TerrainDetailDemands {
             .map(|demand| demand.entity)
     }
 
+    /// Where a camera is expected to move within the lead time, in the terrain's
+    /// frame, or `None` when it rests.
+    pub(crate) fn approach(&self, camera: Entity, terrain: Entity) -> Option<DVec3> {
+        self.visual
+            .iter()
+            .find(|demand| demand.entity == camera)?
+            .approaches
+            .get(&terrain)
+            .copied()
+    }
+
     pub(crate) fn terrain_pose_snapshot(
         &self,
         camera: Entity,
@@ -643,6 +743,7 @@ impl TerrainDetailDemands {
 pub(crate) fn collect_terrain_detail_demands(
     mut demands: ResMut<TerrainDetailDemands>,
     mut targets: ResMut<TerrainCameraTargets>,
+    mut motions: CameraMotions,
     terrain_settings: Option<Res<lunco_settings::TerrainSettings>>,
     cameras: Query<
         (
@@ -674,6 +775,22 @@ pub(crate) fn collect_terrain_detail_demands(
     mut stream_status: Option<ResMut<TerrainStreamStatus>>,
 ) {
     let defaults = terrain_settings.as_deref().cloned().unwrap_or_default();
+    let now = bevy::platform::time::Instant::now();
+    let elapsed_s = motions
+        .last
+        .replace(now)
+        .map_or(0.0, |last| now.duration_since(last).as_secs_f64());
+    // A recording waits for the complete cover of each frame. Its picture must
+    // not depend on how fast the computer produced the frames before.
+    let lead_s = if motions
+        .frame_driven
+        .as_deref()
+        .is_some_and(|driven| driven.0)
+    {
+        0.0
+    } else {
+        defaults.visual_lead_time_s.clamp(0.0, 10.0)
+    };
     demands.visual.clear();
     let frame = active_frame.as_deref().map(|frame| frame.0);
     let live_sources = frame.filter(|_| !targets.targets.is_empty()).map(|frame| {
@@ -816,7 +933,12 @@ pub(crate) fn collect_terrain_detail_demands(
             .copied()
             .unwrap_or_default();
         let mut terrain_clips = HashMap::new();
-        let terrain_poses = terrains
+        let near_detail_radius_m = policy
+            .near_detail_radius_m
+            .unwrap_or(defaults.visual_detail_radius_m)
+            .max(0.0);
+        let mut approaches = HashMap::new();
+        let terrain_poses: HashMap<_, _> = terrains
             .iter()
             .filter_map(|(terrain, terrain_layers, _)| {
                 if !layers
@@ -835,6 +957,20 @@ pub(crate) fn collect_terrain_detail_demands(
                 Some((terrain, (position, rotation * DVec3::NEG_Z)))
             })
             .collect();
+        for (&terrain, &(position, _)) in &terrain_poses {
+            let Ok((_, field)) = sources.get(terrain) else {
+                continue;
+            };
+            // High above the ground a camera covers more of it in one frame.
+            let clearance = (position.y - field.0.height_at(position.x, position.z)).abs();
+            let key = (entity, terrain);
+            let mut motion = motions.records.get(&key).copied().unwrap_or_default();
+            motion.observe(position, elapsed_s, near_detail_radius_m.max(clearance));
+            if let Some(approach) = motion.approach(lead_s) {
+                approaches.insert(terrain, approach);
+            }
+            motions.seen.insert(key, motion);
+        }
         let mut preparation_corridors = HashMap::new();
         if let Some(target) = requests
             .get(&entity)
@@ -886,15 +1022,13 @@ pub(crate) fn collect_terrain_detail_demands(
             render_layer: layers.layer,
             terrain_poses,
             terrain_clips,
+            approaches,
             preparation_corridors,
             position: position.0,
             forward: rotation.0 * DVec3::NEG_Z,
             screen_height_px,
             projection: metric,
-            near_detail_radius_m: policy
-                .near_detail_radius_m
-                .unwrap_or(defaults.visual_detail_radius_m)
-                .max(0.0),
+            near_detail_radius_m,
             near_detail_hysteresis_m: policy
                 .near_detail_hysteresis_m
                 .unwrap_or(defaults.visual_detail_hysteresis_m)
@@ -902,6 +1036,11 @@ pub(crate) fn collect_terrain_detail_demands(
         });
     }
     demands.visual.sort_by_key(|demand| demand.entity);
+    {
+        let CameraMotions { records, seen, .. } = &mut motions;
+        std::mem::swap(&mut **records, &mut **seen);
+        seen.clear();
+    }
     let mut selection_pending = 0;
     let mut presentation_pending = 0;
     for (terrain, field, mut tiles, frozen) in &mut terrain_views {
@@ -987,6 +1126,7 @@ fn terrain_visual_demand(
     terrain_local: DVec3,
     local_forward: DVec3,
     terrain_clip: DMat4,
+    approach: DVec3,
     pixel_error: f64,
 ) -> Option<TerrainVisualDemand> {
     if !terrain_local.is_finite() || !local_forward.is_finite() || !terrain_clip.is_finite() {
@@ -1028,6 +1168,7 @@ fn terrain_visual_demand(
         required: true,
         near_detail_radius_m: demand.near_detail_radius_m,
         near_detail_hysteresis_m: demand.near_detail_hysteresis_m,
+        approach,
     })
 }
 
@@ -1889,6 +2030,7 @@ impl LodView {
             position,
             forward,
             clip,
+            demand.approaches.get(&terrain).copied().unwrap_or_default(),
             profile.terrain_lod_pixel_error,
         ) else {
             return;
@@ -2449,12 +2591,15 @@ impl LodMeshCache {
         let now = self.tick();
         let entry = self.map.get_mut(key)?;
         entry.last_used = now;
-        if self.protected.insert(entry.mesh.id()) {
-            self.accounting.take();
+        if self.protected.insert(entry.mesh.id())
+            && let Some(accounting) = self.accounting.get_mut()
+        {
+            accounting.resident += entry.bytes as u64;
         }
         Some((entry.mesh.clone(), entry.origin_y, entry.draw_bounds))
     }
 
+    /// Add a mesh: one uploaded now, or one that a live tile already draws.
     fn insert(
         &mut self,
         key: MeshCacheKey,
@@ -2464,8 +2609,15 @@ impl LodMeshCache {
         bytes: usize,
     ) {
         let now = self.tick();
-        self.accounting.take();
-        self.protected.insert(mesh.id());
+        if !self.protected.insert(mesh.id()) {
+            // Its bytes may be counted already.
+            self.accounting.take();
+        } else if let Some(accounting) = self.accounting.get_mut() {
+            let bytes = bytes as u64;
+            accounting.total += bytes;
+            accounting.resident += bytes;
+            accounting.cached += bytes;
+        }
         if let Some(old) = self.map.insert(
             key,
             MeshCacheEntry {
@@ -2477,6 +2629,7 @@ impl LodMeshCache {
             },
         ) {
             self.retired.insert(old.mesh.id(), old.bytes);
+            self.accounting.take();
         }
     }
 
@@ -2581,26 +2734,32 @@ impl LodMeshCache {
         victims.sort_unstable_by_key(|&(stamp, _)| stamp);
         // Count shared handles once, then adjust a running total instead of
         // rebuilding the full accounting table for every evicted entry.
-        let mut accounted_bytes = self.accounted_bytes();
+        let mut totals = *self.accounting();
         let mut references = HashMap::<AssetId<Mesh>, usize>::new();
         for entry in self.map.values() {
             *references.entry(entry.mesh.id()).or_default() += 1;
         }
         for (_, key) in victims {
-            if self.map.len() <= entry_cap && accounted_bytes <= byte_cap {
+            if self.map.len() <= entry_cap && totals.total <= byte_cap {
                 break;
             }
             if let Some(entry) = self.map.remove(&key) {
                 let id = entry.mesh.id();
                 let count = references.get_mut(&id).expect("cache entry was counted");
                 *count -= 1;
-                if *count == 0 && !self.retired.contains_key(&id) {
-                    accounted_bytes = accounted_bytes.saturating_sub(entry.bytes as u64);
+                if *count == 0 {
+                    let bytes = entry.bytes as u64;
+                    totals.cached -= bytes;
+                    if self.retired.contains_key(&id) {
+                        totals.retired += bytes;
+                    } else {
+                        totals.total -= bytes;
+                    }
                 }
-                self.accounting.take();
                 debug_assert!(!self.protected.contains(&id));
             }
         }
+        self.accounting = totals.into();
     }
 
     /// Admission precedes upload. Lowering a limit can leave old residents
@@ -4779,6 +4938,9 @@ fn terrain_view_signatures(
         admission.write_u64(visual.near_detail_hysteresis_m.to_bits());
         if !frozen {
             visual.selection_clip.write_signature(&mut sig);
+            for value in visual.approach.to_array() {
+                sig.write_u64(value.to_bits());
+            }
         }
     }
     let preparation = demands.preparation_lease_signature(demand.entity, terrain);
@@ -4942,9 +5104,7 @@ fn camera_detail_zone(
     Some(nodes)
 }
 
-/// Cover a continuous swept footprint with finest nodes. Samples are at most
-/// half a finest-cell side apart; each disk includes half the sample spacing,
-/// enclosing the entire segment between samples. Capacity failure admits no
+/// Cover a navigation corridor with finest nodes. Capacity failure admits no
 /// truncated corridor and is reported as a refused preparation request.
 fn preparation_corridor_nodes(
     quadtree: &Quadtree,
@@ -4955,29 +5115,47 @@ fn preparation_corridor_nodes(
         || !corridor.end.is_finite()
         || !corridor.radius_m.is_finite()
         || corridor.radius_m <= 0.0
-        || capacity == 0
     {
         return Err(());
     }
-    let side = quadtree
-        .region(QuadCoord {
-            depth: quadtree.max_depth,
-            x: 0,
-            z: 0,
-        })
-        .side();
+    swept_nodes(
+        quadtree,
+        quadtree.max_depth,
+        [corridor.start.x, corridor.start.z],
+        [corridor.end.x, corridor.end.z],
+        corridor.radius_m,
+        capacity,
+    )
+}
+
+/// All nodes of one depth within `radius` of a segment. Samples are at most
+/// half a cell side apart; each disk includes half the sample spacing,
+/// enclosing the entire segment between samples. Returns an error instead of a
+/// part when the footprint does not fit the capacity.
+fn swept_nodes(
+    quadtree: &Quadtree,
+    depth: u8,
+    start: [f64; 2],
+    end: [f64; 2],
+    radius: f64,
+    capacity: usize,
+) -> Result<Vec<QuadCoord>, ()> {
+    if capacity == 0 {
+        return Err(());
+    }
+    let side = quadtree.region(QuadCoord { depth, x: 0, z: 0 }).side();
     if !side.is_finite() || side <= 0.0 {
         return Err(());
     }
-    let a = bevy::math::DVec2::new(corridor.start.x, corridor.start.z);
-    let b = bevy::math::DVec2::new(corridor.end.x, corridor.end.z);
+    let a = bevy::math::DVec2::from_array(start);
+    let b = bevy::math::DVec2::from_array(end);
     let length = a.distance(b);
     let intervals = (length / (side * 0.5)).ceil();
     if !intervals.is_finite() || intervals > capacity.saturating_mul(4) as f64 {
         return Err(());
     }
     let intervals = intervals as usize;
-    let reach = corridor.radius_m
+    let reach = radius
         + if intervals > 0 {
             length / intervals as f64 * 0.5
         } else {
@@ -4995,14 +5173,10 @@ fn preparation_corridor_nodes(
         if root.distance_to(point.to_array()) > reach {
             continue;
         }
-        let lo = quadtree.node_containing(
-            quadtree.max_depth,
-            (point - bevy::math::DVec2::splat(reach)).to_array(),
-        );
-        let hi = quadtree.node_containing(
-            quadtree.max_depth,
-            (point + bevy::math::DVec2::splat(reach)).to_array(),
-        );
+        let lo =
+            quadtree.node_containing(depth, (point - bevy::math::DVec2::splat(reach)).to_array());
+        let hi =
+            quadtree.node_containing(depth, (point + bevy::math::DVec2::splat(reach)).to_array());
         let count = u64::from(hi.x - lo.x + 1) * u64::from(hi.z - lo.z + 1);
         if count > capacity.saturating_mul(4) as u64 || count > remaining_work as u64 {
             return Err(());
@@ -5010,11 +5184,7 @@ fn preparation_corridor_nodes(
         remaining_work -= count as usize;
         for z in lo.z..=hi.z {
             for x in lo.x..=hi.x {
-                let coord = QuadCoord {
-                    depth: quadtree.max_depth,
-                    x,
-                    z,
-                };
+                let coord = QuadCoord { depth, x, z };
                 if quadtree.region(coord).distance_to(point.to_array()) <= reach {
                     nodes.insert(coord);
                     if nodes.len() > capacity {
@@ -5289,9 +5459,20 @@ fn prepare_terrain_cover(request: TerrainCoverRequest) -> PreparedTerrainCover {
             }
             geometric_error(coord, region)
         };
+        // Judge detail from the eye and from where it is heading, which is never
+        // under the ground.
         let focus_metric = demands
             .iter()
-            .map(|demand| (demand.focus, demand.camera_y))
+            .flat_map(|demand| {
+                demand.path().enumerate().map(|(piece, eye)| {
+                    let y = if piece == 0 {
+                        eye.y
+                    } else {
+                        eye.y.max(oracle.height_at(eye.x, eye.z))
+                    };
+                    ([eye.x, eye.z], y)
+                })
+            })
             .collect::<Vec<_>>();
         let mut admitted = Vec::new();
         let mut reserved = vec![quadtree.selected(QuadCoord::ROOT, f64::INFINITY)];
@@ -5321,6 +5502,51 @@ fn prepare_terrain_cover(request: TerrainCoverRequest) -> PreparedTerrainCover {
                     break;
                 };
                 candidate = parent;
+            }
+        }
+        // Detail fades in one level at a time, so ground that a camera reaches
+        // soon needs its levels now. Give the path ahead the finest whole pieces
+        // that fit in half the budget, the nearest piece first.
+        for camera in &camera_foci {
+            if !matches!(camera.projection, TerrainProjection::Perspective { .. }) {
+                continue;
+            }
+            let limit = tile_budget / 2;
+            let mut finest = max_depth;
+            let path: Vec<_> = camera.path().collect();
+            for ends in path.windows(2) {
+                let near_ground = ends.iter().any(|eye| {
+                    (eye.y - oracle.height_at(eye.x, eye.z)).abs() <= camera.near_detail_radius_m
+                });
+                if !near_ground {
+                    continue;
+                }
+                while finest > 0 && reserved.len() < limit {
+                    let side = quadtree
+                        .region(QuadCoord {
+                            depth: finest,
+                            x: 0,
+                            z: 0,
+                        })
+                        .side();
+                    if let Ok(piece) = swept_nodes(
+                        &quadtree,
+                        finest,
+                        [ends[0].x, ends[0].z],
+                        [ends[1].x, ends[1].z],
+                        side,
+                        limit,
+                    ) {
+                        let mut trial = reserved.clone();
+                        quadtree.constrain_selection(&mut trial, &piece, &geometric_error);
+                        if trial.len() <= limit {
+                            admitted.extend(piece);
+                            reserved = trial;
+                            break;
+                        }
+                    }
+                    finest -= 1;
+                }
             }
         }
         // Reserve whole camera-centred quality zones before discretionary
@@ -6125,6 +6351,7 @@ pub fn update_lod_tiles(
                         terrain_local,
                         local_forward,
                         clip,
+                        demand.approaches.get(&terrain).copied().unwrap_or_default(),
                         profile.terrain_lod_pixel_error,
                     ) {
                         tiles.retain_selection_clip(&mut visual_demand);
@@ -6555,12 +6782,12 @@ pub fn update_lod_tiles(
                     let distance = visual_foci
                         .iter()
                         .filter(|v| v.required)
-                        .map(|v| group.distance_to(v.focus))
+                        .map(|v| v.loading_distance(group))
                         .reduce(f64::min)
                         .unwrap_or(f64::INFINITY);
-                    let near = visual_foci.iter().any(|v| {
-                        v.required && group.distance_to(v.focus) <= v.near_detail_radius_m
-                    });
+                    let near = visual_foci
+                        .iter()
+                        .any(|v| v.required && v.loading_distance(group) <= v.near_detail_radius_m);
                     (
                         if near { 0 } else { 1 },
                         if near { distance } else { benefit(&s) },
@@ -6608,6 +6835,17 @@ pub fn update_lod_tiles(
                         upload_ranks.get(&coord).copied()
                     }
                 });
+                // Make room for the whole batch at once: an eviction visits every
+                // cached tile.
+                let batch_bytes = ready
+                    .iter()
+                    .map(|(_, baked)| baked.bytes as u64)
+                    .filter(|bytes| *bytes <= profile.terrain_mesh_cache_bytes)
+                    .sum();
+                mesh_cache.trim(
+                    usize::MAX,
+                    profile.terrain_mesh_cache_bytes.saturating_sub(batch_bytes),
+                );
                 for (coord, baked) in ready {
                     if refused_uploads.contains(&(terrain, coord, cur_gen)) {
                         pending.ready.push((coord, cur_gen, baked));
@@ -7682,6 +7920,7 @@ mod draw_partition_tests {
             required: true,
             near_detail_radius_m: 30.0,
             near_detail_hysteresis_m: 12.0,
+            approach: DVec3::ZERO,
         };
         let signature = 77;
         let mut view = LodView {
@@ -7806,6 +8045,7 @@ mod draw_partition_tests {
                 projection: test_perspective(1.0, DVec3::ZERO, DVec3::NEG_Z),
                 near_detail_radius_m: 30.0,
                 near_detail_hysteresis_m: 12.0,
+                approaches: HashMap::new(),
             }],
         };
         let mut demands = demands;
@@ -7865,6 +8105,7 @@ mod draw_partition_tests {
             position,
             forward,
             demand.terrain_clips[&terrain],
+            DVec3::ZERO,
             profile.terrain_lod_pixel_error,
         )
         .unwrap();
@@ -8290,6 +8531,7 @@ mod draw_partition_tests {
                 position,
                 forward,
                 demand.terrain_clips[&terrain],
+                DVec3::ZERO,
                 profile.terrain_lod_pixel_error,
             )
             .unwrap();
@@ -8703,6 +8945,7 @@ mod draw_partition_tests {
                 required: true,
                 near_detail_radius_m: 0.0,
                 near_detail_hysteresis_m: 0.0,
+                approach: DVec3::ZERO,
             }],
             camera_patches: CameraPatchRetention::default(),
             cover: HashSet::new(),
@@ -8794,6 +9037,36 @@ mod draw_partition_tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn camera_motion_predicts_steady_travel_and_ignores_cuts() {
+        let mut motion = CameraMotion::default();
+        for frame in 0..200 {
+            motion.observe(DVec3::X * f64::from(frame) * 0.5, 0.025, 60.0);
+        }
+        // 20 m/s for two seconds, on the approach grid.
+        assert_eq!(motion.approach(2.0), Some(DVec3::X * 40.0));
+        assert_eq!(motion.approach(0.0), None);
+
+        motion = CameraMotion::default();
+        for _ in 0..3 {
+            motion.observe(DVec3::ZERO, 0.025, 60.0);
+        }
+        motion.observe(DVec3::X * 40.0, 0.025, 60.0);
+        assert_eq!(motion.approach(2.0), None, "nor is the start of a cut");
+        motion.observe(DVec3::X * 5_000.0, 0.025, 60.0);
+        assert_eq!(motion.approach(2.0), None, "a cut is not a motion");
+        motion.observe(DVec3::X * 5_050.0, 0.025, 60.0);
+        assert_eq!(motion.approach(2.0), None, "nor is the end of the cut");
+
+        for frame in 0..200 {
+            motion.observe(DVec3::X * (5_000.0 + f64::from(frame) * 0.5), 0.025, 60.0);
+        }
+        for _ in 0..200 {
+            motion.observe(DVec3::X * 5_099.5, 0.025, 60.0);
+        }
+        assert_eq!(motion.approach(2.0), None, "a stopped camera rests");
     }
 
     #[test]
@@ -9067,6 +9340,7 @@ mod draw_partition_tests {
             required: true,
             near_detail_radius_m: 30.0,
             near_detail_hysteresis_m: 12.0,
+            approach: DVec3::ZERO,
         };
         assert!(demand.camera_y > demand.near_detail_radius_m);
         let floor = projected_posting_error_floor(
@@ -9182,6 +9456,7 @@ mod draw_partition_tests {
                 required: true,
                 near_detail_radius_m: 30.0,
                 near_detail_hysteresis_m: 12.0,
+                approach: DVec3::ZERO,
             };
             assert!(demand.camera_y > demand.near_detail_radius_m);
             let mut request = TerrainCoverRequest {
@@ -9334,6 +9609,7 @@ mod draw_partition_tests {
                 projection: test_perspective(1.0, DVec3::ZERO, DVec3::NEG_Z),
                 near_detail_radius_m: 30.0,
                 near_detail_hysteresis_m: 12.0,
+                approaches: HashMap::new(),
             }],
         };
         let clip = demands.visual[0].projection.clip_from_local()
@@ -9553,6 +9829,7 @@ mod draw_partition_tests {
                     required: true,
                     near_detail_radius_m: 30.0,
                     near_detail_hysteresis_m: 12.0,
+                    approach: DVec3::ZERO,
                 }],
                 camera_patches: CameraPatchRetention::default(),
                 cover,
@@ -10280,6 +10557,7 @@ mod draw_partition_tests {
             projection: test_perspective(std::f64::consts::FRAC_PI_4, DVec3::ZERO, DVec3::NEG_Z),
             near_detail_radius_m: 30.0,
             near_detail_hysteresis_m: 12.0,
+            approaches: HashMap::new(),
         };
 
         let visual = terrain_visual_demand(
@@ -10288,6 +10566,7 @@ mod draw_partition_tests {
             camera.forward,
             camera.projection.clip_from_local()
                 * look_to_mat4(camera.position, camera.forward, DVec3::Y),
+            DVec3::ZERO,
             2.0,
         )
         .expect("finite camera pose remains a valid visual demand");
@@ -10891,6 +11170,7 @@ mod draw_partition_tests {
                 required: true,
                 near_detail_radius_m: 30.0,
                 near_detail_hysteresis_m: 12.0,
+                approach: DVec3::ZERO,
             }],
             camera_patches,
             cover: HashSet::new(),
@@ -11085,6 +11365,7 @@ mod draw_partition_tests {
             required: true,
             near_detail_radius_m: 30.0,
             near_detail_hysteresis_m: 12.0,
+            approach: DVec3::ZERO,
         };
         let demands = [actual];
         let elevated = [TerrainVisualDemand {
@@ -11185,6 +11466,7 @@ mod draw_partition_tests {
             required: true,
             near_detail_radius_m: 30.0,
             near_detail_hysteresis_m: 12.0,
+            approach: DVec3::ZERO,
         };
         let missing = selected[0].coord;
 
@@ -11571,6 +11853,43 @@ mod draw_partition_tests {
             3 * mesh_cache_entry_cap(budget, 1),
             "cap scales with the live terrain count"
         );
+    }
+
+    #[test]
+    fn mesh_cache_byte_counts_follow_every_change() {
+        let mut meshes = Assets::<Mesh>::default();
+        let mut cache = LodMeshCache::default();
+        let terrain = Entity::from_bits(1);
+        let key = |x| (terrain, QuadCoord { depth: 4, x, z: 0 }, 65usize);
+        let mut handles = Vec::new();
+        let check = |cache: &mut LodMeshCache, step: &str| {
+            let kept = *cache.accounting();
+            cache.accounting.take();
+            let counted = *cache.accounting();
+            let fields = |a: MeshAccounting| [a.total, a.resident, a.cached, a.retired];
+            assert_eq!(fields(kept), fields(counted), "{step}");
+        };
+        check(&mut cache, "empty");
+        for x in 0..8 {
+            let handle = meshes.add(Mesh::new(
+                bevy::mesh::PrimitiveTopology::TriangleList,
+                Default::default(),
+            ));
+            handles.push(handle.clone());
+            cache.insert(key(x), handle, 0.0, None, 100 + x as usize);
+            check(&mut cache, "insert");
+        }
+        let mut live: HashSet<_> = handles[..2].iter().map(|mesh| mesh.id()).collect();
+        cache.begin_frame(&mut live);
+        check(&mut cache, "new frame");
+        assert!(cache.get(&key(5)).is_some());
+        check(&mut cache, "hit");
+        cache.trim(usize::MAX, 500);
+        check(&mut cache, "eviction");
+        assert!(cache.accounted_bytes() <= 500);
+        cache.retain_entries(|(_, coord, _)| coord.x != 0);
+        check(&mut cache, "invalidated");
+        assert_eq!(cache.accounting().retired, 100);
     }
 
     #[test]

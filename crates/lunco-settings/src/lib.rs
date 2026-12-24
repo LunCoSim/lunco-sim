@@ -757,11 +757,19 @@ pub struct TerrainSettings {
     #[serde(default = "TerrainSettings::default_visual_detail_hysteresis_m")]
     #[reflect(ignore)]
     pub visual_detail_hysteresis_m: f64,
+    /// How far ahead of a moving camera, in seconds of its present motion, the
+    /// terrain streamer prepares detail. Zero prepares only around the camera.
+    #[serde(default = "TerrainSettings::default_visual_lead_time_s")]
+    #[reflect(ignore)]
+    pub visual_lead_time_s: f64,
 }
 
 impl TerrainSettings {
     const DEFAULT_VISUAL_DETAIL_RADIUS_M: f64 = 60.0;
     const DEFAULT_VISUAL_DETAIL_HYSTERESIS_M: f64 = 45.0;
+    // Five levels fade in one after another in about 1.4 s; the rest is for
+    // choosing the cover and building its tiles.
+    const DEFAULT_VISUAL_LEAD_TIME_S: f64 = 2.5;
 
     fn default_visual_detail_radius_m() -> f64 {
         Self::DEFAULT_VISUAL_DETAIL_RADIUS_M
@@ -769,6 +777,10 @@ impl TerrainSettings {
 
     fn default_visual_detail_hysteresis_m() -> f64 {
         Self::DEFAULT_VISUAL_DETAIL_HYSTERESIS_M
+    }
+
+    fn default_visual_lead_time_s() -> f64 {
+        Self::DEFAULT_VISUAL_LEAD_TIME_S
     }
 }
 
@@ -778,6 +790,7 @@ impl Default for TerrainSettings {
             show_streaming_events: false,
             visual_detail_radius_m: Self::DEFAULT_VISUAL_DETAIL_RADIUS_M,
             visual_detail_hysteresis_m: Self::DEFAULT_VISUAL_DETAIL_HYSTERESIS_M,
+            visual_lead_time_s: Self::DEFAULT_VISUAL_LEAD_TIME_S,
         }
     }
 }

@@ -806,6 +806,7 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
                         for (raw, _, _, _, _) in demands.visual_focus_snapshot() {
                             let camera = Entity::from_bits(raw);
                             let Some((local, forward)) = demands.terrain_pose_snapshot(camera, terrain) else { continue; };
+                            let approach = demands.approach(camera, terrain);
                             let leaf = tiles.focus_tile(camera, [local.x, local.z]);
                             let Some(view) = tiles.view_status(camera) else { continue; };
                             let height = field.0.height_at(local.x, local.z);
@@ -851,6 +852,7 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
                             rows.push(api_value!({
                                 "source": terrain.to_bits(), "camera": raw,
                                 "position_local_m": local.to_array(), "forward_local": forward.to_array(), "clearance_m": local.y-height,
+                                "approach_local_m": approach.map(|approach| approach.to_array()),
                                 "draw_revision": tiles.draw_revision(camera),
                                 "depth": leaf.map(|leaf| leaf.0),
                                 "ready": view.ready,

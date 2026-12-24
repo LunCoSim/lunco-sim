@@ -1,0 +1,28 @@
+#usda 1.0
+(
+    defaultPrim = "TerrainLookAhead"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A drone camera that flies low over real lunar ground beside a camera that stands still, for terrain detail prepared ahead of every moving camera."
+)
+
+def Xform "TerrainLookAhead" (
+    prepend references = @lunco://scenes/tests/terrain_shader_appearance.usda@</TerrainShaderAppearance>
+)
+{
+    def Camera "Drone" (
+        prepend references = @lunco://components/cameras/lunar_surface_camera.usda@</LunarSurfaceCamera>
+    )
+    {
+        double3 xformOp:translate = (0.0, -1800.0, 0.0)
+        float focalLength = 24.0
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    over "Scenario"
+    {
+        over "Test"
+        {
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/terrain_look_ahead.rhai@
+        }
+    }
+}
