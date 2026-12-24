@@ -254,3 +254,15 @@ fn tabs_are_shown_as_spaces() {
         [0, 1, 1, 2, 2, 3]
     );
 }
+
+#[test]
+fn typing_replaces_the_query_a_search_starts_with() {
+    let mut code = text("one two one");
+    code.select(at(0, 0), at(0, 3));
+    code.open_search();
+    assert_eq!(code.found(), (1, 2));
+    code.search_for(|query| query.push('t'));
+    code.search_for(|query| query.push('w'));
+    let search = code.search.as_ref().map(|search| search.query.as_str());
+    assert_eq!((search, code.found()), (Some("tw"), (1, 1)));
+}

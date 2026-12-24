@@ -780,7 +780,7 @@ mod tests {
         );
 
         // While the search takes the typing, so does the input method.
-        text.search_for(|query| query.clear());
+        text.open_search();
         write_ime(&mut text, &commit("本"));
         assert_eq!(text.text(), "a日本b");
         assert_eq!(text.found().1, 1);

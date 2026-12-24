@@ -136,6 +136,8 @@ pub(super) struct Search {
     pub(super) query: String,
     /// Whether what is typed goes to the query.
     pub(super) typing: bool,
+    /// The query is only proposed; what is typed replaces it.
+    proposed: bool,
 }
 
 /// One text, with all that an editor of it needs to go on where it was.
@@ -985,14 +987,20 @@ impl RuntimeUiCodeText {
         } else {
             selected
         };
-        let typing = true;
-        self.search = Some(Search { query, typing });
+        self.search = Some(Search {
+            proposed: !query.is_empty(),
+            query,
+            typing: true,
+        });
         self.find(false, true);
     }
 
     /// Change the query and go to its first place from here on.
     pub(super) fn search_for(&mut self, change: impl FnOnce(&mut String)) {
         if let Some(search) = &mut self.search {
+            if std::mem::take(&mut search.proposed) {
+                search.query.clear();
+            }
             change(&mut search.query);
             self.find(false, true);
         }
