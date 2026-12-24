@@ -369,6 +369,8 @@ contract; the others that `InspectWorkbench` lists may change.
 | Spawn | `spawn_palette` |
 | Tools | `tools_palette` |
 | Programs | `rover_models` |
+| Authoring Review | `authoring_review` |
+| Camera & Control | `avatar_status` |
 | Cinematic | `cinematic_tools` |
 | Ports | `port_inspector` |
 | Telemetry | `telemetry_browser` |
@@ -978,8 +980,8 @@ engine panel is about to save.
 
 ### Property panels
 
-The Inspector (`sandbox_inspector`), Component Properties, Model State and Experiments have no
-markup for a particular property. They share `ui/property_panel.html`, and
+The Inspector (`sandbox_inspector`), Component Properties, Model State, Experiments,
+Authoring Review and Camera & Control have no markup for a particular property. They share `ui/property_panel.html`, and
 `lunco_ui::property_panel::publish_property_panel` shows the rows their Rust owners
 describe with `Rows::number`, `vector`, `flag`, `choice`, `color`, `text`, `search`
 and `action`. Each row's kind picks its `ui/property_<kind>.html` template, and

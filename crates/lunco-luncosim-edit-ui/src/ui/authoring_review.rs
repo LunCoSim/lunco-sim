@@ -8,20 +8,23 @@
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_egui::egui;
 use lunco_camera_core::{OrbitCamera, SpringArmCamera};
 use lunco_control_core::ControlLink;
 use lunco_core::{CatalogEntryId, GlobalEntityId, RuntimeDiagnostic, entity_display_name};
-use lunco_core::{RuntimeDiagnostics, RuntimeFaults, SceneMountState};
+use lunco_core::{RuntimeDiagnostics, RuntimeFaults};
 use lunco_embodiment_core::roles::{Embodiment, LocalEmbodiment, TheLocalEmbodiment};
 use lunco_render::SceneCamera;
 use lunco_scene_selection::SelectedEntities;
+use lunco_ui::property_panel::{Rows, publish_property_panel};
 use lunco_usd_bevy_scene::UsdPrimPath;
 use lunco_viewport_core::SceneViewport;
-use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelMenuGroup, PanelSlot};
+use lunco_workbench_core::{PanelCtx, PanelId, WorkbenchSnapshot};
 use std::collections::HashMap;
 
-use crate::diagnostic_visuals::{DiagnosticVisualKind, DiagnosticVisualStore};
+use crate::diagnostic_visuals::{
+    AcquireDiagnosticVisual, DiagnosticVisualKind, DiagnosticVisualStore, ReleaseDiagnosticVisual,
+    SetDiagnosticLayers,
+};
 
 /// One live diagnostic copied into a render-ready panel model.
 #[derive(Clone, Debug, Default)]
@@ -40,7 +43,7 @@ pub struct AuthoringReviewFinding {
     pub target_id: Option<u64>,
 }
 
-/// Change-independent read model consumed by [`AuthoringReviewPanel`].
+/// Change-independent read model consumed by [`publish_authoring_review`].
 #[derive(Resource, Clone, Debug, Default)]
 pub struct AuthoringReviewView {
     /// Current editor/live selection, kept separate from control authority.
@@ -446,6 +449,153 @@ pub(crate) fn populate_authoring_review_view(
     });
 }
 
+/// Panel id, exposure namespace and form id.
+const REVIEW: &str = "authoring_review";
+
+fn review_visible(workbench: Option<Res<WorkbenchSnapshot>>) -> bool {
+    workbench.is_some_and(|snapshot| snapshot.is_panel_visible(PanelId(REVIEW)))
+}
+
+/// Show the evidence as property rows in the `authoring_review` namespace.
+fn publish_authoring_review(world: &mut World) {
+    let view = world.resource::<AuthoringReviewView>().clone();
+    let subject = view
+        .selected
+        .map_or("none".to_owned(), |entity| entity.to_bits().to_string());
+    publish_property_panel(world, REVIEW, subject, |rows, ctx| {
+        if rows.section("targets", "Active target chain", true) {
+            target_rows(rows, &view);
+        }
+        if rows.section("layers", "Inspection layers", true) {
+            layer_rows(rows, ctx, view.selected);
+        }
+        let title = format!("Runtime diagnostics ({})", view.findings.len());
+        if rows.section("diagnostics", &title, true) {
+            finding_rows(rows, &view);
+        }
+    });
+}
+
+fn target_rows(rows: &mut Rows, view: &AuthoringReviewView) {
+    let mut target = |name: &str, title: &str, label: &str, path: &Option<String>| {
+        rows.hint(path.as_deref().unwrap_or_default())
+            .value(name, title, label);
+    };
+    let selected = if view.selected.is_some() {
+        view.selected_label.as_str()
+    } else {
+        "nothing"
+    };
+    target("selected", "Selected", selected, &view.selected_path);
+    target(
+        "controlled",
+        "Controlled",
+        &view.controlled_label,
+        &view.controlled_path,
+    );
+    let camera = if view.camera_target.is_some() {
+        format!("{} → {}", view.camera_mode, view.camera_target_label)
+    } else {
+        view.camera_mode.clone()
+    };
+    target("camera", "Camera", &camera, &view.camera_target_path);
+    rows.note("Selecting something neither controls it nor points the camera at it.");
+}
+
+fn layer_rows(rows: &mut Rows, ctx: &PanelCtx, selected: Option<Entity>) {
+    let Some(store) = ctx.resource::<DiagnosticVisualStore>() else {
+        return;
+    };
+    for (kind, label) in [
+        (DiagnosticVisualKind::Joints, "Joints"),
+        (DiagnosticVisualKind::PhysicsFrames, "Physics frames"),
+        (DiagnosticVisualKind::PhysicsMass, "Mass and inertia"),
+        (DiagnosticVisualKind::PhysicsForces, "Forces"),
+        (DiagnosticVisualKind::WheelForces, "Wheel forces"),
+    ] {
+        let layer = kind.as_str();
+        rows.flag(layer, label, store.builtin_enabled(kind), move |ctx, on| {
+            ctx.trigger(SetDiagnosticLayers {
+                enabled: on,
+                layers: vec![layer.to_owned()],
+            });
+        });
+    }
+    let Some(target) = selected else {
+        rows.note("Select a body in the scene to see its collision geometry.");
+        return;
+    };
+    let kind = DiagnosticVisualKind::Collider;
+    let lease = store.targeted_lease(target, kind);
+    rows.flag(
+        kind.as_str(),
+        "Collision geometry",
+        store.targeted_enabled(target, kind),
+        move |ctx, on| match (on, lease) {
+            (true, _) => ctx.trigger(AcquireDiagnosticVisual {
+                target,
+                kind: DiagnosticVisualKind::Collider.as_str().into(),
+                policy: "default".into(),
+            }),
+            (false, Some(lease)) => ctx.trigger(ReleaseDiagnosticVisual { lease }),
+            (false, None) => {}
+        },
+    );
+}
+
+fn finding_rows(rows: &mut Rows, view: &AuthoringReviewView) {
+    if let Some((kind, subject, detail)) = &view.fault {
+        rows.problem(format!("Fault: {kind}, {subject}. {detail}"));
+    }
+    if view.findings.is_empty() {
+        rows.note("No active runtime diagnostics");
+    }
+    for (index, finding) in view.findings.iter().enumerate() {
+        rows.heading(format!("{}: {}", finding.severity, finding.code));
+        if finding.severity == "error" {
+            rows.problem(&finding.message);
+        } else {
+            rows.note(&finding.message);
+        }
+        rows.value(
+            &format!("producer-{index}"),
+            "Reported by",
+            &finding.producer,
+        );
+        if !finding.subject.is_empty() {
+            rows.value(&format!("subject-{index}"), "Subject", &finding.subject);
+        }
+        if let Some(entity_id) = finding.target_id {
+            rows.action(&format!("select-{index}"), "Select subject", move |ctx| {
+                ctx.trigger(lunco_scene_commands::commands::SelectEntities {
+                    entity_ids: vec![entity_id],
+                    intent: lunco_scene_selection::SelectionIntent::Replace,
+                    gizmo: true,
+                });
+            });
+        }
+    }
+}
+
+pub(super) fn install(app: &mut App) {
+    use lunco_core::AppSceneExt;
+    app.init_scene_resource::<AuthoringReviewView>();
+    install_view_model_tracking(app);
+    app.add_systems(
+        Update,
+        (
+            // The gate ignores repeated writes that leave the facts unchanged.
+            populate_authoring_review_view.run_if(authoring_review_view_due),
+            publish_authoring_review
+                .run_if(review_visible)
+                .run_if(super::publication_due()),
+        )
+            .chain()
+            .in_set(lunco_workbench_core::view_model::ViewModelSet)
+            .after(lunco_workbench_core::WorkbenchSnapshotPublishSet),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -618,190 +768,5 @@ mod tests {
         assert_eq!(index.get("/Scene/Pending"), Some(&None));
         assert_eq!(index.get("/Scene/Repeated"), Some(&None));
         assert_eq!(index.get("/Scene/Missing"), None);
-    }
-}
-
-fn entity_row(ui: &mut egui::Ui, name: &str, label: &str, path: &Option<String>) {
-    ui.horizontal(|ui| {
-        ui.label(name);
-        ui.strong(label);
-    });
-    if let Some(path) = path {
-        ui.small(path);
-    }
-}
-
-fn toggle_builtin(
-    ui: &mut egui::Ui,
-    store: &mut DiagnosticVisualStore,
-    root: Option<Entity>,
-    kind: DiagnosticVisualKind,
-    label: &str,
-) {
-    let mut enabled = store.builtin_enabled(kind);
-    if ui.checkbox(&mut enabled, label).changed() {
-        store.set_builtin(kind, enabled, root);
-    }
-}
-
-/// One discoverable read-only evidence surface for Editor and Build users.
-pub struct AuthoringReviewPanel;
-
-impl Panel for AuthoringReviewPanel {
-    fn id(&self) -> PanelId {
-        PanelId("authoring_review")
-    }
-
-    fn title(&self) -> String {
-        "Authoring Review".into()
-    }
-
-    fn default_slot(&self) -> PanelSlot {
-        PanelSlot::RightInspector
-    }
-
-    fn menu_group(&self) -> PanelMenuGroup {
-        PanelMenuGroup::Editor
-    }
-
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        ui.heading("Authoring review");
-        ui.label("Selection, control authority, camera target, diagnostics, and inspection layers");
-        ui.separator();
-
-        let Some(view) = ctx.resource::<AuthoringReviewView>().cloned() else {
-            ui.weak("Review state is unavailable");
-            return;
-        };
-
-        ui.collapsing("Active target chain", |ui| {
-            entity_row(ui, "Selected", &view.selected_label, &view.selected_path);
-            entity_row(
-                ui,
-                "Controlled",
-                &view.controlled_label,
-                &view.controlled_path,
-            );
-            ui.horizontal(|ui| {
-                ui.label("Camera");
-                ui.strong(format!(
-                    "{} → {}",
-                    view.camera_mode, view.camera_target_label
-                ));
-            });
-            if let Some(path) = &view.camera_target_path {
-                ui.small(path);
-            }
-            ui.label(
-                "These are independent states; selection never implies control or camera focus.",
-            );
-        });
-
-        ui.collapsing("Inspection layers", |ui| {
-            let root = ctx
-                .resource::<SceneMountState>()
-                .and_then(SceneMountState::active_root);
-            let Some(mut store) = ctx.resource::<DiagnosticVisualStore>().cloned() else {
-                ui.weak("Diagnostic visual owner is unavailable");
-                return;
-            };
-            toggle_builtin(ui, &mut store, root, DiagnosticVisualKind::Joints, "Joints");
-            toggle_builtin(
-                ui,
-                &mut store,
-                root,
-                DiagnosticVisualKind::PhysicsFrames,
-                "Physics frames",
-            );
-            toggle_builtin(
-                ui,
-                &mut store,
-                root,
-                DiagnosticVisualKind::PhysicsMass,
-                "Mass / inertia",
-            );
-            toggle_builtin(
-                ui,
-                &mut store,
-                root,
-                DiagnosticVisualKind::PhysicsForces,
-                "Forces",
-            );
-            toggle_builtin(
-                ui,
-                &mut store,
-                root,
-                DiagnosticVisualKind::WheelForces,
-                "Wheel forces",
-            );
-
-            if let Some(target) = view.selected {
-                let mut collider = store.targeted_enabled(target, DiagnosticVisualKind::Collider);
-                if ui.checkbox(&mut collider, "Collision geometry").changed() {
-                    if collider {
-                        ctx.trigger(crate::diagnostic_visuals::AcquireDiagnosticVisual {
-                            target,
-                            kind: "collider".into(),
-                            policy: "default".into(),
-                        });
-                    } else if let Some(lease) =
-                        store.targeted_lease(target, DiagnosticVisualKind::Collider)
-                    {
-                        ctx.trigger(crate::diagnostic_visuals::ReleaseDiagnosticVisual { lease });
-                    }
-                }
-            } else {
-                ui.weak("Select a projected scene body to inspect its collision geometry");
-            }
-            ctx.set_resource(store);
-        });
-
-        ui.collapsing("Runtime diagnostics", |ui| {
-            if let Some((kind, subject, detail)) = &view.fault {
-                ui.colored_label(
-                    egui::Color32::LIGHT_RED,
-                    format!("FAULT · {kind} · {subject}"),
-                );
-                ui.label(detail);
-            }
-            if view.findings.is_empty() {
-                ui.weak("No active runtime diagnostics");
-                return;
-            }
-            let mut select = None;
-            for finding in &view.findings {
-                let color = match finding.severity.as_str() {
-                    "error" => egui::Color32::LIGHT_RED,
-                    "warning" => egui::Color32::YELLOW,
-                    _ => egui::Color32::LIGHT_BLUE,
-                };
-                ui.group(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.colored_label(color, finding.severity.to_uppercase());
-                        ui.strong(&finding.code);
-                        ui.weak(&finding.producer);
-                    });
-                    if !finding.subject.is_empty() {
-                        ui.small(&finding.subject);
-                    }
-                    ui.label(&finding.message);
-                    if let Some(target_id) = finding.target_id {
-                        if ui.small_button("Select subject").clicked() {
-                            select = Some(target_id);
-                        }
-                    }
-                });
-            }
-            if let Some(entity_id) = select {
-                ctx.trigger(lunco_scene_commands::commands::SelectEntities {
-                    entity_ids: vec![entity_id],
-                    intent: lunco_scene_selection::SelectionIntent::Replace,
-                    gizmo: true,
-                });
-            }
-        });
-
-        ui.separator();
-        ui.weak("Select a diagnostic to inspect its subject.");
     }
 }

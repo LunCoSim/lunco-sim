@@ -513,7 +513,7 @@ double-click command. Verify exact card centering, complete-system fit and
 missing-card rejection with `connection_diagram_focus.rhai`; inspect viewport
 and node dimensions through the existing diagram query.
 
-The Editor's `authoring_review` panel is the shared human-facing evidence
+The Editor's `authoring_review` panel, a property panel, is the shared human-facing evidence
 surface for authored/runtime inspection. Its target chain must keep `selected`,
 `controlled`, and the active camera target as separate rows; do not collapse
 them into a vehicle-specific status or infer control from selection. Render

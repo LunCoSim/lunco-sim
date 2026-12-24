@@ -528,7 +528,6 @@ impl Plugin for SceneEditUiPlugin {
         app.add_view_model_every_frame(refresh_view_help_controls);
         app.register_panel(entity_list::EntityList::default())
             .register_panel(ports::PortPanel::default())
-            .register_panel(authoring_review::AuthoringReviewPanel)
             .register_panel(ViewportPanel)
             // Task descriptions come from Rhai; domains supply control references.
             .register_perspective_help(
@@ -815,12 +814,7 @@ impl Plugin for SceneEditUiPlugin {
         // selection, possession, camera, runtime-diagnostic, and diagnostic
         // lease owners; it does not add a second policy or status store. Its
         // gate ignores repeated writes that leave diagnostic facts unchanged.
-        app.init_scene_resource::<authoring_review::AuthoringReviewView>();
-        authoring_review::install_view_model_tracking(app);
-        app.add_view_model(
-            authoring_review::populate_authoring_review_view,
-            authoring_review::authoring_review_view_due,
-        );
+        authoring_review::install(app);
 
         // Debug-viz settings menu rows (joint + wheel-force gizmos).
         app.add_systems(Startup, register_debug_viz_settings);

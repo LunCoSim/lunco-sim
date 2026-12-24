@@ -4,6 +4,8 @@
 // data the scene editor publishes. The test opens a category, chooses an object
 // and cancels it, arms a brush and types its size, arms a script tool, and plays
 // the scene's camera path. Each value read back is the editor's, not the pressed one.
+// Authoring Review and Camera & Control show property rows; the test switches an
+// inspection layer on and off again.
 // Negative cases: an unknown object, program, brush and tool are refused, a size out of
 // range changes nothing, and a search without a match says so.
 // Screenshots are saved under target/scene-tests/.
@@ -13,6 +15,8 @@ const SPAWN = "spawn_palette";
 const PROGRAMS = "rover_models";
 const TOOLS = "tools_palette";
 const CINEMATIC = "cinematic_tools";
+const REVIEW = "authoring_review";
+const STATUS = "avatar_status";
 // Answers of the window, not ticks.
 const TIMEOUT_ANSWERS = 400;
 
@@ -186,6 +190,19 @@ fn task(me, ctx) {
         shows(CINEMATIC, ["Pause"], ["Play"], "the pressed Play plays it"),
         press_id(CINEMATIC, "cinematic-paths"),
         form(CINEMATIC, |v| v.show_paths == "false", "the pressed check hides the paths"),
+
+        act("FocusPanel", #{ id: REVIEW }),
+        shows(REVIEW, ["Active target chain", "nothing", "Inspection layers", "Select a body in the scene"], ["Collision geometry"], "without a selection there is no body to inspect"),
+        form(REVIEW, |v| v["none/layers/joints"] == "false", "the joint layer is off"),
+        act("EditPropertyRow", #{ panel: REVIEW, row: "none/layers/joints", value: "true" }),
+        form(REVIEW, |v| v["none/layers/joints"] == "true", "the joint layer is switched on"),
+        act("SetDiagnosticLayers", #{ enabled: false, layers: ["joints"] }),
+        form(REVIEW, |v| v["none/layers/joints"] == "false", "and the panel follows a script that switches it off"),
+        refused("EditPropertyRow", #{ panel: REVIEW, row: "none/layers/no_such_layer", value: "true" }, "shows no editable row"),
+        shot("review"),
+        act("FocusPanel", #{ id: STATUS }),
+        shows(STATUS, ["Driving", "nothing, free flight", "Camera", "Controls"], ["Return to orbit"], "nothing is driven and no body is near"),
+        shot("status"),
 
         once(|m| report_verdict(this.checks, "SCENE TOOL PANELS", "SCENE_TOOL_PANELS")),
     ])
