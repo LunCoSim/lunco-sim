@@ -139,7 +139,7 @@ fn update_displaced_mesh_bounds(
 }
 
 #[derive(Component)]
-struct ShaderLookSourcePending {
+pub(crate) struct ShaderLookSourcePending {
     handle: Handle<Shader>,
     shader: String,
 }

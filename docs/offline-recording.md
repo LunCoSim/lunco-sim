@@ -33,7 +33,12 @@ supported sorted transparent materials, including custom jet effects, are
 composited by Bevy's native forward pass before early post-processing. They do
 not enter path accumulation or secondary-ray reflections. Opaque custom shaders,
 alpha-tested surfaces, order-independent transparency and active local lights
-block capture with an explicit error. Hidden or zero-intensity lights do not
+block capture with an explicit error. An error about a surface names its prim
+(`` `/World/Tower/Deck` has an opaque or alpha-tested custom shader surface ``).
+A material whose textures or shader source are still loading is waited for; one
+that failed to load ends the take with the failure's text. A triangle without
+area is not an error: no ray can hit it, and its corners get a stand-in normal
+in the ray-tracing copy of the mesh. Hidden or zero-intensity lights do not
 contribute to the selected scene view.
 
 After each logical image's fixed-step and participant barriers, the recorder
