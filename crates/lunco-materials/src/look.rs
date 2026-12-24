@@ -223,6 +223,10 @@ pub struct ShaderLook {
     /// the render pipeline the material binds, so two looks that differ here cannot
     /// share one material.
     pub alpha: SurfaceAlpha,
+    /// Place among the other see-through surfaces, as in
+    /// [`PbrLook`](lunco_render::PbrLook). It belongs to the entity and is not
+    /// in [`key`](Self::key).
+    pub draw_order: lunco_render::SurfaceDrawOrder,
     /// Render both faces (authored `doubleSided` on the gprim — the standard
     /// `UsdGeomGprim` attribute, the same one the PBR path maps to
     /// `cull_mode: None`).

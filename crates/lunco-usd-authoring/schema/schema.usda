@@ -1334,6 +1334,10 @@ class "LunCoSurfaceAPI" (
     bool lunco:surface:additive = false (
         doc = "Render this surface with ADDITIVE blending — a glow (engine\n        plume or other authored gprim) that brightens without occluding. Distinct from\n        `primvars:displayOpacity` blending, which still occludes."
     )
+    token lunco:surface:drawOrder = "normal" (
+        allowedTokens = ["behind", "normal", "front"]
+        doc = "Place of a see-through surface among the other see-through surfaces.\n        `normal` draws them back to front by the depth of their centres; `behind`\n        draws this one before them, `front` after them. A volume that surrounds\n        the camera or other volumes needs `behind`: its centre says nothing about\n        what is in front of it. Opaque surfaces hide it as usual."
+    )
 }
 
 class "LunCoDomainSynthesisAPI" (

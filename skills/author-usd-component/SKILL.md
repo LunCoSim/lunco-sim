@@ -434,6 +434,10 @@ Read: `diffuseColor`, `emissiveColor`, `metallic`, `roughness`, `normal`,
   `inputs:emissiveColor`; for one that must not emit light, keep that input black.
   `lunco:surface:additive` is reserved for authored additive glow surfaces and
   is not a substitute for unlit presentation.
+- Air, haze or another see-through volume round the camera or other volumes needs
+  `token lunco:surface:drawOrder = "behind"`; otherwise it can cover the flames
+  inside it. See
+  [Order of see-through surfaces](../../docs/architecture/50-usd-driven-visuals.md).
 - Textures: `UsdUVTexture` via `inputs:file`, `wrapS`/`wrapT`,
   `inputs:sourceColorSpace`. **There is no UV primvar reader** —
   `UsdPrimvarReader_float2`/`inputs:st` is inert; UVs come from the mesh's own

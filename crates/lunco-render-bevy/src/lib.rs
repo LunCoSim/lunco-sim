@@ -16,6 +16,7 @@ mod annotations;
 mod backend;
 mod camera_image;
 mod data_texture;
+mod draw_order;
 mod failed_pipelines;
 mod gpu_culling;
 mod gpu_memory;
@@ -226,6 +227,7 @@ impl Plugin for LuncoRenderPlugin {
         scene_depth::build(app);
         gpu_culling::build(app);
         data_texture::build(app);
+        draw_order::build(app);
         light_transform_safety::build(app);
         local_light_shadow_relevance::build(app);
         shadow_view_schedule::build(app);

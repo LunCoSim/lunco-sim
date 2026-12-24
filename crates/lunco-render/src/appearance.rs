@@ -55,6 +55,37 @@ pub enum SurfaceAlpha {
     Add,
 }
 
+/// Where a see-through surface is drawn among the other see-through surfaces.
+///
+/// They are drawn back to front by the view depth of their centres, which says
+/// nothing for a volume that surrounds the camera or other volumes. Opaque
+/// surfaces are not affected: they are drawn first and hide what is behind them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
+pub enum SurfaceDrawOrder {
+    /// Before the others, so they show on top of it.
+    Behind,
+    /// By the view depth of the centre.
+    #[default]
+    Normal,
+    /// After the others, so it shows on top of them.
+    Front,
+}
+
+impl SurfaceDrawOrder {
+    /// The USD property of `LunCoSurfaceAPI` that authors the order.
+    pub const PROPERTY: &str = "lunco:surface:drawOrder";
+
+    /// The order that a USD token names.
+    pub fn from_token(token: &str) -> Option<Self> {
+        match token {
+            "behind" => Some(Self::Behind),
+            "normal" => Some(Self::Normal),
+            "front" => Some(Self::Front),
+            _ => None,
+        }
+    }
+}
+
 /// Marks a scene entity as the procedural camera background.
 ///
 /// This is render intent rather than a shader-material concern. The render
@@ -158,6 +189,9 @@ pub struct PbrLook {
     pub emissive: LinearRgba,
     /// Transparency handling.
     pub alpha: SurfaceAlpha,
+    /// Place among the other see-through surfaces. Like the shadow flag it
+    /// belongs to the entity, not to the material, and is not in [`key`](Self::key).
+    pub draw_order: SurfaceDrawOrder,
     /// Texture channels (UsdPreviewSurface authors all five).
     pub textures: PbrTextures,
     /// Index of refraction — `UsdPreviewSurface`'s `inputs:ior`, default 1.5 (glass;
@@ -202,6 +236,7 @@ impl Default for PbrLook {
             no_shadow_cast: false,
             emissive: LinearRgba::BLACK,
             alpha: SurfaceAlpha::Opaque,
+            draw_order: SurfaceDrawOrder::Normal,
             textures: PbrTextures::default(),
             // `StandardMaterial`'s own defaults — do not drift from them. `ior` 1.5 is
             // also `UsdPreviewSurface`'s default, and maps to Bevy's `reflectance` 0.5.

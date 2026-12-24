@@ -29,7 +29,7 @@ pub use annotation::{FrameAxesLook, OrbitPathLook};
 pub use appearance::{
     FailedPbrLook, PbrLook, PbrLookKey, PbrTextures, PbrViewColor, PendingPbrLook,
     ProceduralSkybox, ScreenConstantMarker, ScreenConstantMarkerVisibility, SurfaceAlpha,
-    ViewColorChannel,
+    SurfaceDrawOrder, ViewColorChannel,
 };
 pub use backend::{
     OfflineImageSampling, RendererSettings, RendererStatus, RenderingBackend, TwinRendererOverride,
