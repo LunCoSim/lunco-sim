@@ -528,7 +528,7 @@ def lander():
             }}"""
     out.append('        def Scope "PressLooks"\n        {\n'+'\n'.join([
         look("White",(0.84,0.84,0.82),0.6,0.0), look("Engine",(0.17,0.14,0.13),0.32,0.9),
-        look("Dark",(0.05,0.05,0.06),0.7,0.2), look("Plume",(0.5,0.6,1.0),0.9,0.0,(2.2,2.8,5.0)).replace('custom float inputs:metallic = 0.0','custom float inputs:metallic = 0.0\n                    custom float inputs:opacity = 0.09'), look("Beacon",(1.0,0.95,0.85),0.4,0.0,(18,17,15))])+'\n        }')
+        look("Dark",(0.05,0.05,0.06),0.7,0.2), look("Beacon",(1.0,0.95,0.85),0.4,0.0,(18,17,15))])+'\n        }')
     S=0.70710678
     # bus: eight-sided, foil wrapped, with a white equipment ring and a metal deck
     out.append(_lathe_mesh("PressBus",[(0.0,-0.56),(0.78,-0.56),(0.9,-0.42),(0.9,0.36),(0.0,0.36)],(0,0,0),segs=8,mat=FOIL))
@@ -551,7 +551,6 @@ def lander():
     # engine: bell nozzle on a thrust cone, with four small attitude engines beside it
     bell=[(0.11,-0.56),(0.1,-0.6),(0.13,-0.66),(0.2,-0.74),(0.28,-0.83),(0.35,-0.92),(0.4,-1.0),(0.43,-1.08),(0.445,-1.08)]
     out.append(_lathe_mesh("PressNozzle",bell,(0,0,0),segs=36,mat=LK+"/Engine"))
-    out.append(_lathe_mesh("PressPlume",[(0.4,-1.06),(0.6,-1.5),(0.95,-2.2),(1.4,-3.1),(1.9,-4.1)],(0,0,0),segs=28,mat=LK+"/Plume"))
     out.append(_lathe_mesh("PressThrustCone",[(0.6,-0.56),(0.3,-0.63),(0.2,-0.63),(0.2,-0.56)],(0,0,0),segs=24,mat=MET))
     for k,(sx,sz) in enumerate(((1,0),(-1,0),(0,1),(0,-1))):
         out.append(_lathe_mesh(f"PressVernier{k}",[(0.035,-0.56),(0.03,-0.6),(0.07,-0.72),(0.078,-0.72)],(sx*0.62,0,sz*0.62),segs=14,mat=LK+"/Engine"))
@@ -560,8 +559,9 @@ def lander():
     for k,(sx,sz) in enumerate(((1,1),(1,-1),(-1,-1),(-1,1))):
         A=(sx*0.7,0.42,sz*0.7); F=(sx*1.45,-1.13,sz*1.45)
         K=tuple(A[i]+(F[i]-A[i])*0.58 for i in range(3))
-        _tube(WP,WI,[A,K],0.085,10); _tube(P,I,[K,F],0.05,8)
-        _tube(P,I,[tuple(A[i]+(F[i]-A[i])*0.56 for i in range(3)),K],0.095,10)       # collar
+        d=tuple(F[i]-A[i] for i in range(3)); Ln=math.sqrt(sum(q*q for q in d))
+        out.append(_lathe_mesh(f"PressLegUpper{k}",[(0.0,0.0),(0.085,0.0),(0.085,Ln*0.56),(0.1,Ln*0.56),(0.1,Ln*0.6),(0.0,Ln*0.6)],A,d,segs=20,mat=LK+"/White"))
+        out.append(_lathe_mesh(f"PressLegLower{k}",[(0.05,Ln*0.6),(0.05,Ln)],A,d,segs=16,mat=MET))
         for B in ((sx*0.88,-0.44,sz*0.2),(sx*0.2,-0.44,sz*0.88)):
             _tube(P,I,[B,K],0.034,6)
         _tube(P,I,[(sx*0.6,-0.5,sz*0.6),tuple(A[i]+(F[i]-A[i])*0.3 for i in range(3))],0.03,6)
@@ -571,7 +571,6 @@ def lander():
         _strut(P,I,(sx*0.66,0.5,sz*0.66),c,0.07); _box(P,I,c,(0.2,0.2,0.2),0.785)
         for q,axv in enumerate(((0,1,0),(0,-1,0),(sx*S,0,-sz*S),(-sx*S,0,sz*S))):
             out.append(_lathe_mesh(f"PressRcs{k}{q}",[(0.02,0.08),(0.055,0.2),(0.06,0.2)],c,axv,segs=10,mat=LK+"/Engine"))
-    out.append(_mesh("PressLegUpper",WP,WI,LK+"/White"))
     # deck equipment: avionics boxes, star trackers, omni antennas, landing radar
     BP=[];BI=[]
     for (x,z,a,b,c_,ry) in ((0.62,0.5,0.42,0.26,0.3,0.6),(-0.72,0.25,0.34,0.2,0.4,-0.3),(-0.3,-0.74,0.5,0.22,0.28,0.2)):
