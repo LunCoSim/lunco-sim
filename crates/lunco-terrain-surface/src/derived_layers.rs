@@ -1500,6 +1500,7 @@ fn update_derived_status(
     images: Option<Res<Assets<Image>>>,
     relief: Option<Res<crate::relief_pages::TerrainReliefPages>>,
     horizon_config: Option<Res<lunco_environment::HorizonShadowCacheConfig>>,
+    horizon_renderer: Option<Res<lunco_environment::HorizonShadowCacheRenderer>>,
     render_sun: Option<Res<lunco_environment::SunRenderState>>,
     sun: lunco_environment::SunQuery,
     quality: Res<lunco_render::RenderingQualitySettings>,
@@ -1577,6 +1578,7 @@ fn update_derived_status(
                 )
             });
         let cache_required = horizon_enabled
+            && horizon_renderer.is_some()
             && horizon_config.as_ref().zip(local_sun).is_some_and(
                 |(config, (direction, radius))| config.requires_sample(direction, radius),
             );
@@ -1584,7 +1586,8 @@ fn update_derived_status(
             || shadow.is_some_and(|cache| {
                 horizon_config.as_ref().zip(local_sun).is_some_and(
                     |(config, (direction, radius))| {
-                        cache.matches_quality(config, radius)
+                        cache.is_drawn()
+                            && cache.matches_quality(config, radius)
                             && cache.is_valid_for_sun(direction, config.sun_threshold_deg)
                     },
                 ) && (!streamed

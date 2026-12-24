@@ -509,6 +509,9 @@ class "LunCoSurfaceAPI"
 {
     bool lunco:surface:unlit = false
     bool lunco:surface:additive = false
+    token lunco:surface:drawOrder = "normal" (
+        allowedTokens = ["behind", "normal", "front"]
+    )
 }
 
 class "LunCoDomainSynthesisAPI"

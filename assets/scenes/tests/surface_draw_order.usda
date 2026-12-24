@@ -1,0 +1,138 @@
+#usda 1.0
+(
+    defaultPrim = "DrawOrder"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Glowing cubes ahead of, above and below the camera, inside a dark, nearly opaque ball of air whose centre is 30 m down. By the depth of the centres the air would cover the cubes ahead and above."
+)
+
+def Xform "DrawOrder" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/surface_draw_order.rhai@
+    }
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 0
+    }
+    def Scope "Looks"
+    {
+        def Material "Air"
+        {
+            token outputs:surface.connect = </DrawOrder/Looks/Air/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.0, 0.0, 0.02)
+                float inputs:opacity = 0.95
+                token outputs:surface
+            }
+        }
+        def Material "Flame"
+        {
+            token outputs:surface.connect = </DrawOrder/Looks/Flame/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/opaque_depth_probe.wesl@
+                color3f inputs:color = (2.0, 2.0, 2.0)
+                token outputs:surface
+            }
+        }
+    }
+    def Sphere "Air" (
+        prepend apiSchemas = ["MaterialBindingAPI", "LunCoSurfaceAPI"]
+    )
+    {
+        double radius = 100.0
+        double3 xformOp:translate = (0.0, -30.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform bool doubleSided = true
+        bool lunco:surface:unlit = true
+        token lunco:surface:drawOrder = "behind"
+        bool primvars:doNotCastShadows = true
+        rel material:binding = </DrawOrder/Looks/Air>
+    }
+    def Xform "Flames"
+    {
+        def Cube "Ahead" (
+            prepend apiSchemas = ["MaterialBindingAPI", "LunCoSurfaceAPI"]
+        )
+        {
+            double size = 1.0
+            double3 xformOp:translate = (0.0, 0.0, -5.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            bool lunco:surface:additive = true
+            bool primvars:doNotCastShadows = true
+            rel material:binding = </DrawOrder/Looks/Flame>
+        }
+        def Cube "Above" (
+            prepend apiSchemas = ["MaterialBindingAPI", "LunCoSurfaceAPI"]
+        )
+        {
+            double size = 1.0
+            double3 xformOp:translate = (0.0, 5.0, -0.01)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            bool lunco:surface:additive = true
+            bool primvars:doNotCastShadows = true
+            rel material:binding = </DrawOrder/Looks/Flame>
+        }
+        def Cube "Below" (
+            prepend apiSchemas = ["MaterialBindingAPI", "LunCoSurfaceAPI"]
+        )
+        {
+            double size = 1.0
+            double3 xformOp:translate = (0.0, -5.0, -0.01)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            bool lunco:surface:additive = true
+            bool primvars:doNotCastShadows = true
+            rel material:binding = </DrawOrder/Looks/Flame>
+        }
+    }
+    def Camera "Level" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, -5.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 1000)
+    }
+    def Camera "Up" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 5.0, -0.01)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 1000)
+    }
+    def Camera "Down" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, -5.0, -0.01)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 1000)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Level",
+        }
+    }
+}

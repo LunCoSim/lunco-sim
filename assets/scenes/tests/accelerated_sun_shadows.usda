@@ -1,0 +1,32 @@
+#usda 1.0
+(
+    defaultPrim = "AcceleratedSunShadows"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A solar panel on real lunar ground under a Sun from the ephemeris, for shadows and power while the sky runs faster than the ground."
+)
+
+def Xform "AcceleratedSunShadows" (
+    prepend references = @lunco://scenes/tests/terrain_solar_visibility.usda@</TerrainSolarVisibility>
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461302.91528
+    def Xform "SolarSystem" (
+        prepend references = @lunco://celestial/solar_system.usda@</SolarSystem>
+    )
+    {
+    }
+    over "Terrain"
+    {
+        bool lunco:terrain:horizonShadows = true
+        int lunco:terrain:horizonMapResolution = 128
+    }
+    over "Scenario"
+    {
+        over "Test"
+        {
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/accelerated_sun_shadows.rhai@
+        }
+    }
+}

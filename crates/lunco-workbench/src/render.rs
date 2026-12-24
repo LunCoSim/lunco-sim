@@ -3138,13 +3138,13 @@ pub(crate) fn register_graphics_settings_menu(world: &mut World) {
             ui.collapsing("Horizon terrain shadows", |ui| {
                 ui.checkbox(
                     &mut settings.horizon_shadow_cache_enabled,
-                    "Use pre-baked horizon shadow cache",
+                    "Draw terrain shadows into a shared image",
                 );
                 ui.add(
                     egui::DragValue::new(&mut settings.horizon_shadow_cache_sun_threshold_deg)
                         .speed(0.01)
                         .range(0.001..=179.0)
-                        .prefix("Cache refresh angle: ")
+                        .prefix("Redraw when the Sun has turned by: ")
                         .suffix("°"),
                 );
                 ui.add(
@@ -3161,7 +3161,7 @@ pub(crate) fn register_graphics_settings_menu(world: &mut World) {
                 );
                 ui.label(
                     egui::RichText::new(
-                        "These are explicit terrain-shadow quality controls. Cache use and bake sampling are never changed automatically by the platform or memory budget.",
+                        "These are explicit terrain-shadow quality controls. Image use and sampling are never changed automatically by the platform or memory budget.",
                     )
                     .weak()
                     .text_style(lunco_theme::TypographyRole::Body.text_style()),

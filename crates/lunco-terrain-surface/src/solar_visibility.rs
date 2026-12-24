@@ -4,10 +4,11 @@
 //! target's disc through admitted terrain and the parent probe's selected
 //! optical proxies, averaged over the probe's sampling points. The target's
 //! direction and apparent angular radius come from the environment owner's
-//! [`ResolvedSight`]. The occluding edge is located by bisecting ray elevation
-//! across the disc in the target's vertical plane and treated as horizontal
-//! across the disc, which is exact for a heightfield skyline; the shared
-//! circle-segment law converts it to a disc fraction. The environment owner has
+//! [`ResolvedSight`]. The terrain skyline in the target's vertical plane is found
+//! with one walk over the ground; bisecting ray elevation across the disc adds
+//! the optical proxies and the far skyline. The occluding edge is treated as
+//! horizontal across the disc, which is exact for a heightfield skyline; the
+//! shared circle-segment law converts it to a disc fraction. The environment owner has
 //! already resolved how much of the disc natural bodies cover; the published
 //! visibility is the smaller of the two, because both describe one sky. A probe's
 //! `sun_irradiance_w_m2` publishes the Sun's physical direct-normal irradiance.
@@ -38,8 +39,7 @@ use std::sync::Arc;
 /// Bisection steps locating an occluding edge across a target disc. After `n`
 /// halvings the edge lies within `1/2^n` disc radii, and the visible fraction
 /// changes at most `2/π` per radius of edge travel, so seven steps bound the
-/// fraction error at 0.5%. Each step is a grazing terrain ray, the most costly
-/// kind for the certified march, so the count stays at the stated tolerance.
+/// fraction error at 0.5%. The terrain skyline is found to half that distance.
 const DISC_EDGE_BISECTIONS: usize = 7;
 
 #[derive(Clone, PartialEq)]
@@ -339,6 +339,54 @@ fn probe_demand_by(
         }
     }
     demand
+}
+
+/// Height of a terrain's skyline above the centre of a target disc, in radians,
+/// in the vertical plane of the terrain-local direction `target`. Infinite when
+/// it covers the whole disc or none of it.
+fn terrain_edge(
+    surface: &crate::SurfaceOracle,
+    origin: DVec3,
+    target: DVec3,
+    angular_radius: f64,
+    budget: crate::SurfaceOcclusionBudget,
+    remaining: &mut usize,
+    cache: &mut crate::SurfaceOcclusionCache,
+) -> Result<f64, String> {
+    use std::f64::consts::FRAC_PI_2;
+    let elevation = target.y.clamp(-1.0, 1.0).asin();
+    // Straight overhead every heading is the target's own.
+    let heading = DVec3::new(target.x, 0.0, target.z)
+        .try_normalize()
+        .unwrap_or(DVec3::X);
+    let slope = |angle: f64| {
+        if angle >= FRAC_PI_2 {
+            f64::INFINITY
+        } else {
+            angle.max(-FRAC_PI_2 + 1.0e-9).tan()
+        }
+    };
+    let range = [
+        slope(elevation - angular_radius),
+        slope(elevation + angular_radius),
+    ];
+    // A slope changes fastest away from the horizontal: this is the least change
+    // that the angular tolerance makes anywhere on the disc.
+    let flattest = if range[0] <= 0.0 && range[1] >= 0.0 {
+        0.0
+    } else {
+        range[0].abs().min(range[1].abs())
+    };
+    let tolerance = angular_radius
+        * 0.5_f64.powi(DISC_EDGE_BISECTIONS as i32 + 1)
+        * (1.0 + flattest * flattest);
+    let skyline =
+        surface.skyline_slope(origin, heading, range, tolerance, budget, remaining, cache)?;
+    Ok(if skyline.is_finite() {
+        skyline.atan() - elevation
+    } else {
+        skyline
+    })
 }
 
 fn withdraw(sim: &mut Mut<SimComponent>, connector: &str) {
@@ -703,80 +751,125 @@ pub(crate) fn publish_probe_visibility(
                 let horizontal =
                     DVec3::new(physical_direction.x, 0.0, physical_direction.z).normalize_or_zero();
                 let at_elevation = |angle: f64| horizontal * angle.cos() + DVec3::Y * angle.sin();
-                let mut ray_clear =
-                    |point: usize, origin: DVec3, ray: DVec3| -> Result<bool, String> {
-                        if memo.geometry_index.occludes(origin, ray, &occluders)? {
+                let disc = angular_radius > 0.0 && horizontal != DVec3::ZERO;
+                let VisibilityMemo {
+                    geometry_index,
+                    terrain_bounds,
+                    ..
+                } = &mut *memo;
+                let mut visible = 0.0;
+                for (point, origin) in origins.iter().enumerate() {
+                    let local = |key: &SampleKey, ray: DVec3| -> Result<DVec3, String> {
+                        let inverse = terrain_inverse.get(&key.terrain).ok_or_else(|| {
+                            format!("terrain frame unavailable for {:?}", key.terrain)
+                        })?;
+                        Ok(
+                            lunco_spatial::coords::UnitDirection3::normalized(*inverse * ray)
+                                .ok_or_else(|| {
+                                    format!(
+                                        "target-to-terrain frame unavailable for {:?}",
+                                        key.terrain
+                                    )
+                                })?
+                                .components(),
+                        )
+                    };
+                    let here = || keys.iter().filter(|key| key.point == point);
+                    // Optical proxies and the far skyline are cheap lookups.
+                    let mut clear_beyond_terrain = |ray: DVec3| -> Result<bool, String> {
+                        if geometry_index.occludes(*origin, ray, &occluders)? {
                             return Ok(false);
                         }
-                        for key in keys.iter().filter(|key| key.point == point) {
-                            let (_, field, horizon) =
+                        for key in here() {
+                            let (_, _, horizon) =
                                 terrains.get(key.terrain).map_err(|e| e.to_string())?;
-                            let inverse = terrain_inverse.get(&key.terrain).ok_or_else(|| {
-                                format!("terrain frame unavailable for {:?}", key.terrain)
-                            })?;
-                            let local =
-                                lunco_spatial::coords::UnitDirection3::normalized(*inverse * ray)
-                                    .ok_or_else(|| {
-                                        format!(
-                                            "target-to-terrain frame unavailable for {:?}",
-                                            key.terrain
-                                        )
-                                    })?
-                                    .components();
-                            // The far skyline is a cheap lookup; test it before the march.
-                            if horizon.is_some_and(|profile| profile.blocks(local)) {
+                            if let Some(profile) = horizon
+                                && profile.blocks(local(key, ray)?)
+                            {
                                 return Ok(false);
                             }
-                            if field
-                            .0
-                            .occludes_ray(
-                                key.origin,
-                                local,
-                                *budget,
-                                &mut remaining_intervals,
-                                memo.terrain_bounds.entry(key.terrain).or_insert_with(|| {
-                                    let mut cache = crate::SurfaceOcclusionCache::default();
-                                    cache.begin_batch();
-                                    cache
-                                }),
-                            )
-                            .map_err(|reason| {
-                                format!(
-                                    "sample {point} on {:?}, origin {:?}, direction {:?}: {reason}",
-                                    key.terrain, key.origin, local
-                                )
-                            })?
-                        {
-                            return Ok(false);
-                        }
                         }
                         Ok(true)
                     };
-                let mut visible = 0.0;
-                for (point, origin) in origins.iter().enumerate() {
-                    visible += if angular_radius <= 0.0 || horizontal == DVec3::ZERO {
-                        if ray_clear(point, *origin, physical_direction)? {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    } else if ray_clear(point, *origin, at_elevation(elevation - angular_radius))? {
-                        1.0
-                    } else if !ray_clear(point, *origin, at_elevation(elevation + angular_radius))?
-                    {
-                        0.0
+                    let highest = if disc {
+                        at_elevation(elevation + angular_radius)
                     } else {
-                        let (mut low, mut high) =
-                            (elevation - angular_radius, elevation + angular_radius);
+                        physical_direction
+                    };
+                    if !clear_beyond_terrain(highest)? {
+                        continue;
+                    }
+                    // Height of the terrain skyline above the target's centre.
+                    let mut skyline = f64::NEG_INFINITY;
+                    for key in here() {
+                        let (_, field, _) = terrains.get(key.terrain).map_err(|e| e.to_string())?;
+                        let target = local(key, physical_direction)?;
+                        let cache = terrain_bounds.entry(key.terrain).or_insert_with(|| {
+                            let mut cache = crate::SurfaceOcclusionCache::default();
+                            cache.begin_batch();
+                            cache
+                        });
+                        let edge = if disc {
+                            terrain_edge(
+                                &field.0,
+                                key.origin,
+                                target,
+                                angular_radius,
+                                *budget,
+                                &mut remaining_intervals,
+                                cache,
+                            )
+                        } else {
+                            field
+                                .0
+                                .occludes_ray(
+                                    key.origin,
+                                    target,
+                                    *budget,
+                                    &mut remaining_intervals,
+                                    cache,
+                                )
+                                .map(|blocked| {
+                                    if blocked {
+                                        f64::INFINITY
+                                    } else {
+                                        f64::NEG_INFINITY
+                                    }
+                                })
+                        }
+                        .map_err(|reason| {
+                            format!(
+                                "sample {point} on {:?}, origin {:?}, direction {target:?}: {reason}",
+                                key.terrain, key.origin
+                            )
+                        })?;
+                        skyline = skyline.max(edge);
+                    }
+                    if skyline == f64::INFINITY {
+                        continue;
+                    }
+                    if !disc {
+                        visible += 1.0;
+                        continue;
+                    }
+                    // Height above the centre, from the lower limb to the upper.
+                    let clear = |offset: f64| -> Result<bool, String> {
+                        Ok(offset >= skyline
+                            && clear_beyond_terrain(at_elevation(elevation + offset))?)
+                    };
+                    visible += if clear(-angular_radius)? {
+                        1.0
+                    } else {
+                        let (mut low, mut high) = (-angular_radius, angular_radius);
                         for _ in 0..DISC_EDGE_BISECTIONS {
                             let middle = 0.5 * (low + high);
-                            if ray_clear(point, *origin, at_elevation(middle))? {
+                            if clear(middle)? {
                                 high = middle;
                             } else {
                                 low = middle;
                             }
                         }
-                        disc_fraction_above_edge((elevation - 0.5 * (low + high)) / angular_radius)
+                        disc_fraction_above_edge(-0.5 * (low + high) / angular_radius)
                     };
                 }
                 let visibility = visible / origins.len() as f64;

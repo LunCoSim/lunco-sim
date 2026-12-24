@@ -48,7 +48,9 @@ use big_space::prelude::{CellCoord, Grid};
 // `MeshMaterial3d`/`StandardMaterial` (they live in `bevy_pbr` → wgpu + naga).
 // `lunco-render-bevy` observes these and binds the real material.
 // See docs/architecture/render-decoupling.md.
-use lunco_render::{PbrLook, PbrTextures, ProceduralSkybox, SharedMeshAsset, SurfaceAlpha};
+use lunco_render::{
+    PbrLook, PbrTextures, ProceduralSkybox, SharedMeshAsset, SurfaceAlpha, SurfaceDrawOrder,
+};
 use openusd::sdf::Path as SdfPath;
 use openusd::sdf::Value;
 
@@ -3582,6 +3584,12 @@ fn read_standard_material(
     let no_shadow_cast =
         read_material_bool(reader, sdf_path, "primvars:doNotCastShadows")?.unwrap_or(false);
 
+    let draw_order = match read_material_token(reader, sdf_path, SurfaceDrawOrder::PROPERTY)? {
+        Some(token) => SurfaceDrawOrder::from_token(&token)
+            .ok_or_else(|| MaterialReadError::new(SurfaceDrawOrder::PROPERTY))?,
+        None => SurfaceDrawOrder::Normal,
+    };
+
     // An animated material channel means the sampler rewrites this look every
     // frame → it MUST NOT share a content-keyed material (that leaks one material
     // per distinct value, forever). `unshared` = a private material the binder
@@ -3613,6 +3621,7 @@ fn read_standard_material(
         clearcoat_perceptual_roughness: clearcoat_roughness,
         specular_tint,
         alpha: alpha_mode,
+        draw_order,
         textures: PbrTextures {
             base_color: base_color_texture,
             emissive: emissive_texture,

@@ -87,7 +87,7 @@ pub enum TextureLayer {
     Normal,
     /// Camera-local, georeferenced terrain relief, derived from the height oracle.
     TerrainRelief,
-    /// Pre-baked sun visibility (R8Unorm), so the fragment shader samples once
+    /// Sun visibility drawn over the terrain footprint (R8Unorm), so the fragment shader samples once
     /// instead of running the configured horizon march.
     ShadowCache,
     /// Site-local albedo supplied to a lunar-surface continuation shader while
@@ -223,6 +223,10 @@ pub struct ShaderLook {
     /// the render pipeline the material binds, so two looks that differ here cannot
     /// share one material.
     pub alpha: SurfaceAlpha,
+    /// Place among the other see-through surfaces, as in
+    /// [`PbrLook`](lunco_render::PbrLook). It belongs to the entity and is not
+    /// in [`key`](Self::key).
+    pub draw_order: lunco_render::SurfaceDrawOrder,
     /// Render both faces (authored `doubleSided` on the gprim — the standard
     /// `UsdGeomGprim` attribute, the same one the PBR path maps to
     /// `cull_mode: None`).

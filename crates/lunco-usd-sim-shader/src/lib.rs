@@ -36,7 +36,7 @@ use lunco_materials::engine_params::prim_color_value;
 use lunco_materials::{
     AttrRead, EngineSource, ParamValue, ShaderLook, TextureLayer, to_snake_case,
 };
-use lunco_render::{PbrLook, ProceduralSkybox, SurfaceAlpha};
+use lunco_render::{PbrLook, ProceduralSkybox, SurfaceAlpha, SurfaceDrawOrder};
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneProjected};
 use lunco_usd_bevy_scene::{UsdSceneProjectionReset, UsdVisualProjectionSet};
 use lunco_usd_bevy_stage::read::get_attribute_as_vec3;
@@ -465,6 +465,25 @@ fn apply_usd_shader_material_read(
             ));
         }
     };
+    // The place among the other see-through surfaces, for either blend mode.
+    let draw_order = match reader.attr_value(sdf_path, SurfaceDrawOrder::PROPERTY) {
+        None => Some(SurfaceDrawOrder::Normal),
+        Some(openusd::sdf::Value::Token(token)) => SurfaceDrawOrder::from_token(token.as_str()),
+        Some(_) => None,
+    };
+    let Some(draw_order) = draw_order else {
+        return Some(reject_shader_material(
+            commands,
+            entity,
+            visual_target,
+            prim_path,
+            "material-attribute",
+            format!(
+                "malformed authored material attribute `{}`",
+                SurfaceDrawOrder::PROPERTY
+            ),
+        ));
+    };
     let display_opacity = match read_primvar_f32_strict(reader, sdf_path, "primvars:displayOpacity")
     {
         Ok(Some(value)) if (0.0..=1.0).contains(&value) => Some(value),
@@ -526,6 +545,7 @@ fn apply_usd_shader_material_read(
     look.no_shadow_cast = no_shadow_cast;
     look.unshared = unshared;
     look.alpha = alpha;
+    look.draw_order = draw_order;
     look.double_sided = double_sided;
     // REMOVE the `PbrLook`, don't just overlay: an entity carrying both intents
     // gets two materials from the two binders and the mesh draws TWICE.

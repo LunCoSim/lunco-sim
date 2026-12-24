@@ -1,11 +1,10 @@
-//! Typed uploads for persistent scalar, RGBA float and mipped RGBA8 textures.
+//! Typed uploads for persistent RGBA float and mipped RGBA8 textures.
 
 use bevy::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 
 pub enum DataTextureTexels {
     Rgba32Float(BTreeMap<usize, [f32; 4]>),
-    R8Unorm(Vec<u8>),
     /// Ordered rectangular updates of an RGBA8 texture mip chain.
     Rgba8MipRegions(Vec<Rgba8MipRegion>),
 }
@@ -76,7 +75,6 @@ impl DataTextureUpdates {
     pub fn submit(&mut self, mut patch: DataTexturePatch) {
         if match &patch.texels {
             DataTextureTexels::Rgba32Float(t) => t.is_empty(),
-            DataTextureTexels::R8Unorm(t) => t.is_empty(),
             DataTextureTexels::Rgba8MipRegions(t) => t.is_empty(),
         } {
             return;
@@ -179,20 +177,6 @@ mod tests {
             panic!("expected sparse float texels");
         };
         assert_eq!(texels, &BTreeMap::from([(0, [3.0; 4]), (1, [2.0; 4])]));
-        for (sequence, bytes) in [(4, vec![0, 255]), (5, vec![64, 128])] {
-            updates.submit(DataTexturePatch {
-                image: image.clone(),
-                sequence,
-                size: UVec2::new(2, 1),
-                texels: DataTextureTexels::R8Unorm(bytes),
-            });
-        }
-        let patch = &updates.patches[&image.id()];
-        assert_eq!(patch.sequence, 5);
-        let DataTextureTexels::R8Unorm(bytes) = &patch.texels else {
-            panic!("expected scalar texels");
-        };
-        assert_eq!(bytes, &[64, 128]);
         updates.retire(image.id());
         assert!(updates.patches.is_empty());
         assert_eq!(updates.retired, vec![image.id()]);

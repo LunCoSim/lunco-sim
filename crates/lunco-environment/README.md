@@ -179,9 +179,11 @@ Physical lighting state of the lunar sky — the lighting analog of gravity. The
 
 ### `HorizonShadowPlugin` + `HorizonMap` (`render` feature)
 
-Baked horizon-map terrain self-shadowing — the long-range half of the two-system
+Horizon-map terrain self-shadowing — the long-range half of the two-system
 shadow design. Inert until a terrain carries the (USD-stamped)
-`HorizonShadowTerrain` marker.
+`HorizonShadowTerrain` marker. It bakes the height texture and decides which Sun
+each terrain's shadow image is for; the renderer that installs
+`HorizonShadowCacheRenderer` draws the image.
 
 ### `EnvironmentPlugin`
 

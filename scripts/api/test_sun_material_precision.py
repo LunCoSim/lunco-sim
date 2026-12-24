@@ -55,7 +55,7 @@ def main():
             while time.monotonic() < deadline:
                 status = execute(session, "TerrainLodStatus")
                 caches = status.get("shadow_caches") or []
-                if len(caches) == 1 and not caches[0]["pending"] and predicate(caches[0]):
+                if len(caches) == 1 and 0 < caches[0]["drawn"] == caches[0]["requested"] and predicate(caches[0]):
                     return caches[0]
                 time.sleep(.05)
             raise RuntimeError(f"cache did not settle: {status}")
@@ -160,7 +160,7 @@ def main():
         if not capture("night"):
             raise RuntimeError("night GPU control failed")
         execute(session, "SetEnvironmentLight", sun_pitch=-.00001)
-        wait_cache(lambda cache: abs(cache["sampled_sun_local"][1]) < .0001 and cache["uploads"])
+        wait_cache(lambda cache: abs(cache["sampled_sun_local"][1]) < .0001)
         capture("tiny-sunrise")
         for name, angle, sky_red in [("positive-angle", "0.000001", True), ("zero-angle", "0", False)]:
             execute(session, "ApplyUsdTransientOps", doc_id=doc, label="GPU angular-size boundary", ops=[{

@@ -3,19 +3,18 @@
 //!
 //! Native cascades render mesh and object shadows near the viewer. The shared
 //! heightfield march supplies distant terrain self-shadow, with penumbra width
-//! derived from the UsdLux light's `inputs:angle`. Native workers cache angular
-//! samples in an R8 visibility image, keeping the last completed presentation
-//! sample resident while a replacement is prepared. Physical solar queries use
-//! their independent f64 oracle.
+//! derived from the UsdLux light's `inputs:angle`. The render crate draws its
+//! result into an R8 visibility image whenever the Sun has moved. Physical solar
+//! queries use their independent f64 oracle.
 //!
 //! ## What lives here, and what does not
 //!
-//! **This module is render-free**: the heightfield, the bakes, the
-//! sun-visibility cache and the R32Float/R8Unorm `Image` uploads are all
-//! `bevy_mesh` / `bevy_image` / `bevy_light` — no `bevy_pbr`, no wgpu. It runs
-//! headless.
+//! **This module is render-free**: the heightfield, its bake, the R32Float
+//! `Image`, and the decision which Sun the visibility image must show are all
+//! `bevy_mesh` / `bevy_image` / `bevy_light` — no `bevy_pbr`, no wgpu.
 //!
-//! The half that writes those textures and uniforms INTO a concrete material —
+//! The half that draws the visibility image is `lunco-render-bevy::horizon_cache`.
+//! The half that writes textures and uniforms INTO a concrete material —
 //! `wire_terrain_materials` — lives in
 //! **`lunco-render-bevy::horizon_shade`**. It is a per-frame *uniform feed*,
 //! not appearance intent, so `PbrLook`/`ShaderLook` cannot express it; the
@@ -42,17 +41,15 @@
 //!    and contact shadows. The horizon takes over within the final tenth of forward cascade depth
 //!    (`csm_far` carries the CSM far bound), so its heightfield-texel-quantized
 //!    edges never show up close and near pixels skip the march entirely.
-//! 2b. **Shadow cache** (sun-driven, off-thread on native): the per-pixel
-//!     march is expensive — the configured number of steps × the configured cache
-//!     supersample count per fragment. Because the sun moves slowly (a lunar day ≈ 29.5 Earth
-//!     days), the march result is cached into an `R8Unorm` visibility
-//!     texture ([`HorizonShadowCache`]) baked from the SAME
-//!     [`HeightField::sun_visibility`] algorithm, refreshed only when the
-//!     sun's terrain-local direction rotates past
-//!     [`HorizonShadowCacheConfig::sun_threshold_deg`]. The fragment shader
-//!     then does a single `textureSampleLevel` (guarded by the
-//!     `shadow_cache_on` uniform) instead of the loop — dropping fragment
-//!     cost to near zero. See [`start_shadow_cache_bake`].
+//! 2b. **Shadow cache** (sun-driven, on the GPU): the per-pixel march is
+//!     expensive, so its result is drawn once per heightfield texel into an
+//!     `R8Unorm` visibility texture ([`HorizonShadowCache`]) that every terrain
+//!     fragment then reads with a single `textureSampleLevel` (guarded by the
+//!     `shadow_cache_on` uniform). [`refresh_shadow_caches`] asks for a new
+//!     drawing when the sun's terrain-local direction has rotated past
+//!     [`HorizonShadowCacheConfig::sun_threshold_deg`]. The drawing runs before
+//!     the cameras of the same frame, so shadows follow the Sun at every
+//!     celestial rate and a slow Sun costs nothing.
 //! 3. **Object shadows**: Bevy's native directional-light shadow pass handles
 //!    all dynamic PBR objects. Streamed terrain tiles are CSM receivers, so the
 //!    same Sun shadow map carries rover, rock, and equipment shadows onto the
@@ -62,12 +59,12 @@
 //!
 //! - Heights are sampled at the entity's ground cell; a hovering object
 //!   uses the ground-level result under it.
-//! - The requested bake resolution and sampling quality are used on every
-//!   target; wasm performs the explicit work inline because it has no worker
-//!   thread pool.
+//! - The requested heightfield resolution is used on every target; wasm bakes
+//!   the heightfield inline because it has no worker thread pool.
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::SunRenderState;
 use bevy::asset::RenderAssetUsages;
@@ -83,8 +80,7 @@ use lunco_core::{HorizonShadowTerrain, SunAngularDiameter};
 // The POD texture descriptors `bevy_image` itself takes from `wgpu-types`.
 // `bevy::render::render_resource` only RE-EXPORTS them, and importing THAT would
 // drag wgpu + naga into this crate. `wgpu-types` is not `wgpu`.
-use lunco_render::data_texture::{DataTexturePatch, DataTextureTexels, DataTextureUpdates};
-use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
+use wgpu_types::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 
 /// Tan of the sun's angular radius for a diameter given in degrees.
 fn tan_sun_radius(diameter_deg: f32) -> f32 {
@@ -110,8 +106,8 @@ pub fn authored_angular_diameter_deg(angle: Option<&SunAngularDiameter>) -> Opti
     }
 }
 
-/// The baked terrain heightfield. Cheap to clone (`Arc`) so bake tasks and
-/// CPU queries share it. The GPU sees the same data as an R32Float texture.
+/// The baked terrain heightfield. Cheap to clone (`Arc`). The GPU sees the same
+/// data as an R32Float texture.
 #[derive(Clone)]
 pub struct HeightField {
     resolution: u32,
@@ -138,47 +134,6 @@ impl HeightField {
         }
     }
 
-    /// Bilinear height at grid coords `g` (clamped to the grid).
-    fn height_at(&self, g: Vec2) -> f32 {
-        let r = self.resolution as usize;
-        let gx = g.x.clamp(0.0, (r - 1) as f32);
-        let gy = g.y.clamp(0.0, (r - 1) as f32);
-        let (x0, y0) = (gx as usize, gy as usize);
-        let (x1, y1) = ((x0 + 1).min(r - 1), (y0 + 1).min(r - 1));
-        let (fx, fy) = (gx.fract(), gy.fract());
-        let h = |x: usize, y: usize| self.heights[y * r + x];
-        let top = h(x0, y0) + (h(x1, y0) - h(x0, y0)) * fx;
-        let bot = h(x0, y1) + (h(x1, y1) - h(x0, y1)) * fx;
-        top + (bot - top) * fy
-    }
-
-    fn sun_visibility(&self, local_xz: Vec2, sun: &HorizonSun, march: Vec4) -> Option<f32> {
-        let p0 = local_xz - self.min;
-        if p0.min_element() < 0.0 || p0.x > self.size.x || p0.y > self.size.y {
-            return None;
-        }
-        if sun.upper <= 0.0 || sun.horizontal == Vec2::ZERO {
-            return Some(sun.visible_above(0.0));
-        }
-        let to_grid = (self.resolution - 1) as f32 / self.size;
-        let receiver = self.height_at(p0 * to_grid) + march.y;
-        let texel = self.size.min_element() / (self.resolution - 1) as f32;
-        let mut distance = texel;
-        let mut skyline = 0.0_f32;
-        for _ in 0..march.x as usize {
-            let p = p0 + sun.horizontal * distance;
-            if p.min_element() < 0.0 || p.x > self.size.x || p.y > self.size.y {
-                break;
-            }
-            skyline = skyline.max((self.height_at(p * to_grid) - receiver) / distance);
-            if skyline >= sun.upper {
-                return Some(0.0);
-            }
-            distance = distance * march.z + texel * march.w;
-        }
-        Some(sun.visible_above(skyline))
-    }
-
     /// Side length of the heightfield grid (texels per edge).
     pub fn resolution(&self) -> u32 {
         self.resolution
@@ -194,175 +149,28 @@ impl HeightField {
     pub fn min(&self) -> Vec2 {
         self.min
     }
-
-    /// Bakes the sun-visibility cache — a `target_res²` grid of `u8` values
-    /// (0..255 for the terrain transmission of the above-horizon disc) over the
-    /// heightfield footprint, for the given terrain-local sun direction.
-    ///
-    /// This is the CPU side of the **horizon shadow cache**: the result is
-    /// uploaded to an `R8Unorm` texture the terrain fragment shader samples
-    /// with a single `textureSampleLevel` instead of running the configured
-    /// horizon march per pixel. `target_res` may differ from the heightfield's
-    /// own resolution (a coarser cache on memory-constrained targets); each
-    /// cache texel maps to `min + (frac) * size` and marches against the
-    /// full-resolution heightfield. Cache resolution controls the distance between
-    /// stored samples.
-    ///
-    /// Uses the same skyline and solar-disc model as the live GPU march. Off-thread on
-    /// native (`AsyncComputeTaskPool`); inline on wasm (see
-    /// [`start_shadow_cache_bake`]).
-    ///
-    /// [`sun_visibility`]: HeightField::sun_visibility
-    pub fn bake_visibility_cache(
-        &self,
-        sun_local: Vec3,
-        tan_sun_r: f32,
-        target_res: u32,
-        march_steps: usize,
-        samples_per_axis: usize,
-    ) -> Vec<u8> {
-        self.bake_visibility_cache_until(
-            sun_local,
-            tan_sun_r,
-            target_res,
-            march_steps,
-            samples_per_axis,
-            || false,
-        )
-        .expect("a non-cancellable bake cannot be cancelled")
-    }
-
-    /// The same deterministic cache bake, allowing a retired work lease to
-    /// release its worker and admission permit at a row boundary.
-    fn bake_visibility_cache_until(
-        &self,
-        sun_local: Vec3,
-        tan_sun_r: f32,
-        target_res: u32,
-        march_steps: usize,
-        samples_per_axis: usize,
-        cancelled: impl Fn() -> bool,
-    ) -> Option<Vec<u8>> {
-        if cancelled() {
-            return None;
-        }
-        if target_res < 2 || march_steps == 0 || samples_per_axis == 0 {
-            return Some(Vec::new());
-        }
-        let res = target_res;
-        let mut bytes = vec![0u8; (res as usize) * (res as usize)];
-        let inv = 1.0 / (res - 1) as f32;
-        // The configured grid of sub-texel rays prevents a single sample from
-        // aliasing an elongated shadow edge. Native bakes run off-thread; wasm
-        // pays the explicitly requested cost on the main thread.
-        let sample_count = samples_per_axis.saturating_mul(samples_per_axis);
-        if sample_count == 0 {
-            return Some(Vec::new());
-        }
-        let max_g = (res - 1) as f32;
-        let sun = HorizonSun::new(sun_local, tan_sun_r);
-        let open = sun.visible_above(0.0);
-        if open <= 0.0 {
-            return Some(bytes);
-        }
-        let march = horizon_march_parameters(march_steps);
-        for y in 0..res {
-            if cancelled() {
-                return None;
-            }
-            for x in 0..res {
-                let mut vis = 0.0;
-                for sy in 0..samples_per_axis {
-                    for sx in 0..samples_per_axis {
-                        let offset = Vec2::new(
-                            (sx as f32 + 0.5) / samples_per_axis as f32 - 0.5,
-                            (sy as f32 + 0.5) / samples_per_axis as f32 - 0.5,
-                        );
-                        // Clamp the subsample back into the grid. This avoids inventing
-                        // fully-lit terrain beyond the border: a below-horizon sun must
-                        // not bake a lit rim, and a ridge shadow must not leak at the edge.
-                        let g = (Vec2::new(x as f32, y as f32) + offset)
-                            .clamp(Vec2::ZERO, Vec2::splat(max_g));
-                        let local_xz = self.min + g * inv * self.size;
-                        let Some(visibility) = self.sun_visibility(local_xz, &sun, march) else {
-                            return Some(Vec::new());
-                        };
-                        vis += visibility;
-                    }
-                }
-                bytes[(y as usize) * (res as usize) + (x as usize)] =
-                    (vis / (sample_count as f32 * open) * 255.0)
-                        .round()
-                        .clamp(0.0, 255.0) as u8;
-            }
-        }
-        Some(bytes)
-    }
 }
 
-/// Site march contract shared with the terrain shader: step count, receiver
+/// Site march contract of the terrain shaders and the cache pass: step count, receiver
 /// lift in metres, step growth, and additive advance in heightfield texels.
 pub fn horizon_march_parameters(steps: usize) -> Vec4 {
     Vec4::new(steps as f32, 0.35, 1.18, 0.5)
-}
-
-struct HorizonSun {
-    horizontal: Vec2,
-    elevation: f32,
-    radius: f32,
-    upper: f32,
-    lower: f32,
-}
-
-impl HorizonSun {
-    fn new(direction: Vec3, tan_radius: f32) -> Self {
-        let horizontal = Vec2::new(direction.x, direction.z);
-        let elevation = direction.y.atan2(horizontal.length());
-        let radius = tan_radius.atan();
-        let slope = |angle: f32| {
-            if angle >= std::f32::consts::FRAC_PI_2 {
-                f32::INFINITY
-            } else if angle <= -std::f32::consts::FRAC_PI_2 {
-                f32::NEG_INFINITY
-            } else {
-                angle.tan()
-            }
-        };
-        Self {
-            horizontal: horizontal.normalize_or_zero(),
-            elevation,
-            radius,
-            upper: slope(elevation + radius),
-            lower: slope(elevation - radius),
-        }
-    }
-    fn visible_above(&self, skyline: f32) -> f32 {
-        if skyline >= self.upper {
-            return 0.0;
-        }
-        if skyline <= self.lower {
-            return 1.0;
-        }
-        let x = (self.elevation - skyline.atan()) / self.radius;
-        // The baked cache stores u8 transmission; f32 is its GPU-side boundary.
-        disc_fraction_above_edge(f64::from(x)) as f32
-    }
 }
 
 /// Fraction of a uniform circular disc lying above a straight horizontal edge.
 ///
 /// `x` is the disc centre's height above the edge in units of the disc radius:
 /// `1` places the edge at the lower limb (whole disc visible), `-1` at the upper
-/// limb (none visible). Values outside that range clamp to the limbs. This is
-/// the one circle-segment law shared by the rendered horizon cache and the
-/// physical solar probe.
+/// limb (none visible). Values outside that range clamp to the limbs. The
+/// physical solar probe uses it; `solar_disc.wesl` states the same law for the
+/// rendered terrain.
 pub fn disc_fraction_above_edge(x: f64) -> f64 {
     let x = x.clamp(-1.0, 1.0);
     ((-x).acos() + x * (1.0 - x * x).max(0.0).sqrt()) / std::f64::consts::PI
 }
 
-/// Baked heightfield living on the terrain entity: CPU copy for entity
-/// shading + the GPU texture the terrain material binds.
+/// Baked heightfield living on the terrain entity, with the GPU texture that
+/// the shadow cache pass and the terrain material read.
 ///
 /// The R32Float `image` is uploaded here (render-free — an `Image` asset is
 /// `bevy_image`); it is *bound* into the terrain's `ShaderMaterial` by
@@ -434,47 +242,39 @@ fn reconcile_static_horizon_source(
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// 1b. Horizon shadow cache — pre-bake the ray-march into an R8Unorm texture
+// 1b. Horizon shadow cache — the ray-march drawn into an R8Unorm texture
 // ─────────────────────────────────────────────────────────────────────────
 
 /// Runtime-tunable knobs for the **horizon shadow cache** (see module docs §2b).
 /// The cache replaces the per-pixel configured heightfield ray-march in the
-/// terrain fragment shader with a single `textureSampleLevel` of a pre-baked
-/// `R8Unorm` visibility texture, refreshed only when the sun's terrain-local
-/// direction moves past [`sun_threshold_deg`](Self::sun_threshold_deg). Tune
-/// live through the Graphics settings.
+/// terrain fragment shader with a single `textureSampleLevel` of an `R8Unorm`
+/// visibility texture, drawn again only when the sun's terrain-local direction
+/// moves past [`sun_threshold_deg`](Self::sun_threshold_deg). Tune live through
+/// the Graphics settings.
 #[derive(Resource, Clone, Copy, Reflect)]
 #[reflect(Resource)]
 pub struct HorizonShadowCacheConfig {
-    /// Master switch. `false` → the fragment shader keeps ray-marching per
-    /// pixel. `true` → committed cache images are baked and sampled instead.
+    /// Master switch. `false` → the fragment shader ray-marches per pixel.
+    /// `true` → the cache image is drawn and sampled instead.
     pub enabled: bool,
-    /// Re-bake the cache when the sun's terrain-local direction has rotated
-    /// more than this many degrees from the direction it was last baked at.
-    /// Small → crisper shadows during a moving sun, more frequent bakes;
-    /// large → cheaper, shadows lag slightly behind the sun. A lunar day is
-    /// ~29.5 Earth days (~0.5°/h), so 0.05° re-bakes roughly every 6 minutes
-    /// of real time at 1× — and far less often when the sun is static.
+    /// Draw the cache again when the sun's terrain-local direction has rotated
+    /// more than this many degrees from the direction it shows. It is the size
+    /// of the step a slow shadow makes; a Sun that turns further than this in
+    /// one frame is drawn in every frame.
     pub sun_threshold_deg: f32,
-    /// Maximum iterations of the live CPU/GPU horizon ray march.
+    /// Maximum iterations of the horizon ray march.
     pub march_steps: usize,
-    /// Cache bake supersamples per axis.
+    /// Cache supersamples per axis.
     pub samples_per_axis: usize,
-    /// Minimum wall-clock interval between replacement requests for one
-    /// terrain cache. A committed cache remains usable while the replacement
-    /// is pending, so accelerated CelestialTime cannot turn every completed
-    /// bake into another immediate CPU/GPU workload.
-    pub min_refresh_interval_secs: f32,
 }
 
 impl Default for HorizonShadowCacheConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            sun_threshold_deg: 0.05,
+            sun_threshold_deg: 0.01,
             march_steps: 48,
             samples_per_axis: 2,
-            min_refresh_interval_secs: 0.25,
         }
     }
 }
@@ -487,68 +287,124 @@ impl HorizonShadowCacheConfig {
             && self.sun_threshold_deg < 180.0
             && self.march_steps > 0
             && self.samples_per_axis > 0
-            && self.min_refresh_interval_secs.is_finite()
-            && self.min_refresh_interval_secs >= 0.0
     }
     /// Whether this configured cache has a meaningful terrain visibility sample
     /// for the given terrain-local sun. A fully set disc needs no terrain map.
     pub fn requires_sample(&self, sun_local: Vec3, tan_radius: f32) -> bool {
         self.enabled
             && self.quality_is_valid()
-            && HorizonSun::new(sun_local, tan_radius).upper > 0.0
+            && sun_local.y.atan2(sun_local.xz().length()) + tan_radius.atan() > 0.0
     }
 }
 
-/// The baked sun-visibility cache on a terrain entity: an `R8Unorm` texture
-/// (0..1 visibility over the heightfield footprint) + the terrain-local sun
-/// direction it was baked at. The fragment shader samples this with a single
-/// `textureSampleLevel` (guarded by the `shadow_cache_on` uniform) instead of
-/// the configured ray-march. Refreshed by [`start_shadow_cache_bake`] when the
-/// sun moves past the configured threshold.
+/// Marks an app whose renderer draws [`HorizonShadowCache`] images. Without it
+/// no terrain gets a cache, and none waits for one.
+#[derive(Resource, Default)]
+pub struct HorizonShadowCacheRenderer;
+
+/// The sun-visibility cache of a terrain entity: an `R8Unorm` texture (0..1
+/// terrain transmission over the heightfield footprint) and the drawing it must
+/// show. [`refresh_shadow_caches`] writes the request, the render crate draws it
+/// before the cameras of the same frame and leaves the receipt. The terrain
+/// shader reads the image with one `textureSampleLevel`.
 #[derive(Component)]
 pub struct HorizonShadowCache {
-    /// The GPU visibility texture (binding 10). Equal-size bakes update resident
-    /// texels without an asset modification or material rebinding.
+    /// The GPU visibility texture (binding 10). It keeps its identity while the
+    /// heightfield lives, so no drawing rebinds a material.
     pub image: Handle<Image>,
-    /// Terrain-local to-sun direction the cache was baked for. The cache is
-    /// scheduled for replacement when the Sun moves beyond `sun_threshold_deg`.
-    last_sun_local: Vec3,
-    /// Wall-clock timestamp at which the current replacement was requested.
-    /// This is scheduling state, not a freshness claim; `last_sun_local` is
-    /// the authoritative angular sample represented by the image.
-    last_refresh: Instant,
-    quality: ShadowCacheQuality,
+    /// The heightfield it is drawn from.
+    pub height_map: Handle<Image>,
+    sample: ShadowCacheSample,
+    revision: u64,
+    drawn: Arc<AtomicU64>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-struct ShadowCacheQuality {
-    tan_radius: f32,
-    march_steps: usize,
-    samples_per_axis: usize,
+/// Everything a drawing depends on besides the heightfield.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowCacheSample {
+    /// Terrain-local to-sun direction.
+    pub sun_local: Vec3,
+    /// Tangent of the Sun's angular radius.
+    pub tan_radius: f32,
+    pub march_steps: usize,
+    pub samples_per_axis: usize,
+}
+
+/// One requested drawing, as the renderer takes it out of the main world.
+#[derive(Clone)]
+pub struct ShadowCacheDrawing {
+    pub image: AssetId<Image>,
+    pub height_map: AssetId<Image>,
+    pub sample: ShadowCacheSample,
+    pub revision: u64,
+    drawn: Arc<AtomicU64>,
+}
+
+impl ShadowCacheDrawing {
+    /// The renderer has submitted this drawing.
+    pub fn mark_drawn(&self) {
+        self.drawn.store(self.revision, Ordering::Release);
+    }
 }
 
 impl HorizonShadowCache {
-    /// Whether the committed texture uses the requested shadow-cache quality.
+    /// A cache that asks for its first drawing.
+    pub fn new(image: Handle<Image>, height_map: Handle<Image>, sample: ShadowCacheSample) -> Self {
+        Self {
+            image,
+            height_map,
+            sample,
+            revision: 1,
+            drawn: Arc::default(),
+        }
+    }
+
+    /// The drawing the image must show.
+    pub fn drawing(&self) -> ShadowCacheDrawing {
+        ShadowCacheDrawing {
+            image: self.image.id(),
+            height_map: self.height_map.id(),
+            sample: self.sample,
+            revision: self.revision,
+            drawn: self.drawn.clone(),
+        }
+    }
+
+    /// The number of the drawing that was asked for last.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The number of the last drawing the renderer submitted; zero before the
+    /// first one. The render world runs after the main world, so it trails
+    /// [`revision`](Self::revision) by a frame while the Sun moves.
+    pub fn drawn_revision(&self) -> u64 {
+        self.drawn.load(Ordering::Acquire)
+    }
+
+    /// Whether the image holds a drawing at all. Before that the terrain
+    /// shader marches live.
+    pub fn is_drawn(&self) -> bool {
+        self.drawn_revision() > 0
+    }
+
+    /// Whether the cache was asked for with the requested shadow quality.
     pub fn matches_quality(&self, config: &HorizonShadowCacheConfig, tan_radius: f32) -> bool {
-        self.quality
-            == ShadowCacheQuality {
+        self.sample
+            == ShadowCacheSample {
+                sun_local: self.sample.sun_local,
                 tan_radius,
                 march_steps: config.march_steps,
                 samples_per_axis: config.samples_per_axis,
             }
     }
 
-    /// Terrain-local angular sample represented by the committed visibility image.
+    /// Terrain-local direction to the Sun that the cache shows.
     pub fn sampled_sun_local(&self) -> Vec3 {
-        self.last_sun_local
+        self.sample.sun_local
     }
 
-    /// Whether the current Sun lies within the configured angular sample tolerance.
-    ///
-    /// The bake is an angular snapshot, not a generic terrain mask. The
-    /// committed image remains the last completed presentation sample while a replacement
-    /// is pending; this freshness decision belongs to the scheduler, not to
-    /// material binding.
+    /// Whether the current Sun lies within the configured angular tolerance.
     pub fn is_valid_for_sun(&self, sun_local: Vec3, threshold_deg: f32) -> bool {
         if !threshold_deg.is_finite() || threshold_deg <= 0.0 || threshold_deg >= 180.0 {
             return false;
@@ -557,7 +413,7 @@ impl HorizonShadowCache {
         // Chord length retains small angular differences without cos(theta)
         // rounding to one at the rendering precision boundary.
         let chord = 2.0 * (threshold_deg.to_radians() * 0.5).sin();
-        self.last_sun_local.distance_squared(sun_local) <= chord * chord
+        self.sample.sun_local.distance_squared(sun_local) <= chord * chord
     }
 }
 
@@ -628,32 +484,6 @@ impl TerrainSunProjectionCache {
     }
 }
 
-/// In-flight async visibility-cache bake for a terrain entity (native only).
-#[derive(Component)]
-pub struct ShadowCacheBakeTask {
-    task: Task<Option<ShadowCacheResult>>,
-    source_image: AssetId<Image>,
-    quality: ShadowCacheQuality,
-    cancelled: Arc<std::sync::atomic::AtomicBool>,
-}
-
-impl Drop for ShadowCacheBakeTask {
-    fn drop(&mut self) {
-        self.cancelled
-            .store(true, std::sync::atomic::Ordering::Release);
-    }
-}
-
-struct ShadowCacheResult {
-    bytes: Vec<u8>,
-    resolution: u32,
-    sun_local: Vec3,
-    requested_at: Instant,
-    millis: u128,
-    #[cfg(not(target_arch = "wasm32"))]
-    _permit: lunco_core_runtime::async_work::ExternalWorkPermit,
-}
-
 struct BakeResult {
     field: HeightField,
     millis: u128,
@@ -671,7 +501,6 @@ pub fn start_horizon_bakes(
     #[cfg(not(target_arch = "wasm32"))] meshes: Res<Assets<Mesh>>,
     #[cfg(target_arch = "wasm32")] mut meshes: ResMut<Assets<Mesh>>,
     #[cfg(target_arch = "wasm32")] mut images: ResMut<Assets<Image>>,
-    #[cfg(target_arch = "wasm32")] mut uploads: ResMut<DataTextureUpdates>,
     q: Query<
         (
             Entity,
@@ -965,8 +794,8 @@ fn install_horizon_map(
 }
 
 /// Retire a published heightfield only if the retiring producer still owns
-/// the current image at the command commit boundary. Its derived cache and
-/// pending visibility work belong to that same image.
+/// the current image at the command commit boundary. Its shadow cache belongs to
+/// that same image.
 pub fn retire_horizon_map(commands: &mut Commands, entity: Entity, image: AssetId<Image>) {
     commands.queue(move |world: &mut World| {
         if world
@@ -975,7 +804,7 @@ pub fn retire_horizon_map(commands: &mut Commands, entity: Entity, image: AssetI
         {
             world
                 .entity_mut(entity)
-                .remove::<(HorizonMap, HorizonShadowCache, ShadowCacheBakeTask)>();
+                .remove::<(HorizonMap, HorizonShadowCache)>();
         }
     });
 }
@@ -983,7 +812,7 @@ pub fn retire_horizon_map(commands: &mut Commands, entity: Entity, image: AssetI
 /// Mesh-less install: uploads the R32Float heightfield texture and inserts the
 /// `HorizonMap`, WITHOUT touching any mesh UVs. Public for the streamed-terrain
 /// path (LOD tiles already carry DEM-global planar UVs matching the field's
-/// `min`/`size` addressing) — the shadow-cache bake and entity shading then run
+/// `min`/`size` addressing) — the shadow cache then runs
 /// off this map exactly as they do for a static-mesh terrain.
 pub fn install_horizon_map_from_field(
     commands: &mut Commands,
@@ -1013,61 +842,45 @@ pub fn install_horizon_map_from_field(
     let id = image.id();
     commands
         .entity(entity)
-        .try_remove::<(HorizonShadowCache, ShadowCacheBakeTask)>()
+        .try_remove::<HorizonShadowCache>()
         .try_insert(HorizonMap { field, image });
     id
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// 2b. Shadow cache bake — pre-bake the ray-march into an R8Unorm texture
+// 2b. Shadow cache — which Sun the renderer must draw
 // ─────────────────────────────────────────────────────────────────────────
 
-/// Builds (or replaces) the `R8Unorm` visibility texture from baked bytes.
-/// Linear filtering so the fragment shader's `textureSampleLevel` bilinearly
-/// interpolates the cache (the visibility is smooth across penumbra, so this
-/// is visually lossless and avoids per-texel march edges).
-fn make_shadow_cache_image(bytes: Vec<u8>, res: u32) -> Image {
-    let mut image = Image::new(
+/// The `R8Unorm` texture the renderer draws into. Linear filtering, so the
+/// terrain shader interpolates between heightfield nodes.
+fn make_shadow_cache_image(res: u32) -> Image {
+    let mut image = Image::new_uninit(
         Extent3d {
             width: res,
             height: res,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        bytes,
         TextureFormat::R8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        RenderAssetUsages::RENDER_WORLD,
     );
+    image.texture_descriptor.usage =
+        TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
     image.sampler = ImageSampler::linear();
     image
 }
 
-/// Kicks off a visibility-cache (re)bake for every horizon terrain whose sun
-/// has rotated past the configured threshold since its last bake — the
-/// low-frequency update that makes the cache worthwhile (a lunar day is
-/// ~29.5 Earth days, so at 0.05° the cache re-bakes roughly every 6 minutes
-/// at 1×, and far less when the sun is static).
+/// Ask for a new drawing of every horizon terrain whose Sun has turned past the
+/// configured threshold, or whose shadow quality has changed.
 ///
-/// Debounced by `Without<ShadowCacheBakeTask>` and the configured wall-clock
-/// interval: while a bake is in flight the sun may keep moving, but no second
-/// bake starts. The committed cache stays bound as the presentation value and
-/// keeps its image identity; once the task lands, the completed pixels replace
-/// its resident texels in place. The next replacement is admitted only after the
-/// minimum refresh interval.
-///
-/// Below-horizon Sun needs no bake: the shader evaluates its current local
+/// Below-horizon Sun needs no drawing: the shader evaluates its current local
 /// direction before reading the cache and returns zero visibility. The cache
-/// stays bound overnight; sunrise schedules a replacement through the same
-/// angular threshold without changing the material workload.
-// `Instant` is bevy's portable clock (see `bake_heightfield`) — the
-// `disallowed_methods` hit is the documented native-only false positive.
-#[allow(clippy::type_complexity, clippy::disallowed_methods)]
-pub fn start_shadow_cache_bake(
+/// stays bound overnight.
+#[allow(clippy::type_complexity)]
+pub fn refresh_shadow_caches(
     mut commands: Commands,
-    #[cfg(target_arch = "wasm32")] mut images: ResMut<Assets<Image>>,
-    #[cfg(target_arch = "wasm32")] mut uploads: ResMut<DataTextureUpdates>,
+    mut images: ResMut<Assets<Image>>,
     cfg: Res<HorizonShadowCacheConfig>,
-    #[cfg(not(target_arch = "wasm32"))] admission: Res<lunco_core_runtime::AsyncWorkAdmission>,
     sun: SunQuery,
     render_sun: Option<Res<SunRenderState>>,
     terrains: Query<
@@ -1077,7 +890,7 @@ pub fn start_shadow_cache_bake(
             &HorizonMap,
             Option<&mut HorizonShadowCache>,
         ),
-        (Without<RenderLayers>, Without<ShadowCacheBakeTask>),
+        Without<RenderLayers>,
     >,
     mut sun_projection_cache: Local<TerrainSunProjectionCache>,
     mut removed_maps: RemovedComponents<HorizonMap>,
@@ -1090,278 +903,57 @@ pub fn start_shadow_cache_bake(
     }
     if !cfg.quality_is_valid() {
         warn!(
-            "[horizon] invalid cache quality settings: threshold_deg={}, march_steps={}, samples_per_axis={}; skipping cache bake",
+            "[horizon] invalid cache quality settings: threshold_deg={}, march_steps={}, samples_per_axis={}; the shadow cache is not drawn",
             cfg.sun_threshold_deg, cfg.march_steps, cfg.samples_per_axis
         );
         return;
     }
-    let Some((_, tan_r, _csm_far)) = pick_sun(&sun) else {
+    let Some((_, tan_radius, _csm_far)) = pick_sun(&sun) else {
         return;
     };
-    let Some(render_sun) = render_sun.as_deref() else {
+    let Some((to_sun_world, sun_revision)) = render_sun
+        .as_deref()
+        .and_then(|state| Some((state.direction_to_sun_world?, state.revision)))
+    else {
         return;
     };
-    let Some(to_sun_world) = render_sun.direction_to_sun_world else {
-        return;
-    };
-    let quality = ShadowCacheQuality {
-        tan_radius: tan_r,
-        march_steps: cfg.march_steps,
-        samples_per_axis: cfg.samples_per_axis,
-    };
-    let march_steps = cfg.march_steps;
-    let samples_per_axis = cfg.samples_per_axis;
-    let requested_at = Instant::now();
 
-    for (entity, terrain_gt, map, mut cache) in terrains {
+    for (entity, terrain_gt, map, cache) in terrains {
         if map.field.resolution() < 2 {
             warn!(
-                "[horizon] terrain {entity:?} has an invalid heightfield resolution; skipping shadow-cache bake"
+                "[horizon] terrain {entity:?} has an invalid heightfield resolution; it gets no shadow cache"
             );
             continue;
         }
-        let sun_local = sun_projection_cache.project_sun_local(
-            entity,
-            &terrain_gt,
-            to_sun_world,
-            render_sun.revision,
-        );
+        let sun_local =
+            sun_projection_cache.project_sun_local(entity, &terrain_gt, to_sun_world, sun_revision);
         // The shader resolves a fully set solar disc without a terrain sample.
-        if !cfg.requires_sample(sun_local, tan_r) {
+        if !cfg.requires_sample(sun_local, tan_radius) {
             continue;
         }
-        // Within the threshold of the last bake → cache still valid.
-        if let Some(c) = cache.as_deref() {
-            if c.matches_quality(&cfg, tan_r)
-                && c.is_valid_for_sun(sun_local, cfg.sun_threshold_deg)
-            {
-                continue;
-            }
-            if requested_at.duration_since(c.last_refresh).as_secs_f64()
-                < f64::from(cfg.min_refresh_interval_secs)
-            {
-                continue;
-            }
-        }
-
-        #[cfg(not(target_arch = "wasm32"))]
-        let permit = {
-            use lunco_core_runtime::{AsyncWorkKey, AsyncWorkKind, AsyncWorkPriority};
-            let key = AsyncWorkKey::new(
-                AsyncWorkKind::VisualizationPreparation,
-                0,
-                entity.to_bits() as u128,
-                render_sun.revision,
-                u64::MAX - 3,
-            );
-            let Ok(permit) = admission.admit_external(AsyncWorkPriority::Background, key) else {
-                continue;
-            };
-            permit
-        };
-        if let Some(c) = cache.as_deref_mut() {
-            c.last_refresh = requested_at;
-        }
-
-        let target_res = map.field.resolution();
-
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            // Off-thread: clone the HeightField (cheap — `Arc<Vec<f32>>`)
-            // and march every cache texel on a worker. The frame never blocks.
-            let field = map.field.clone();
-            let source_image = map.image.id();
-            let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let cancellation = cancelled.clone();
-            let task = AsyncComputeTaskPool::get().spawn(async move {
-                let start = Instant::now();
-                let bytes = field.bake_visibility_cache_until(
-                    sun_local,
-                    tan_r,
-                    target_res,
-                    march_steps,
-                    samples_per_axis,
-                    || cancellation.load(std::sync::atomic::Ordering::Acquire),
-                )?;
-                Some(ShadowCacheResult {
-                    bytes,
-                    resolution: target_res,
-                    sun_local,
-                    requested_at,
-                    millis: start.elapsed().as_millis(),
-                    _permit: permit,
-                })
-            });
-            commands.entity(entity).try_insert(ShadowCacheBakeTask {
-                task,
-                source_image,
-                quality,
-                cancelled,
-            });
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            // Inline (no worker threads on wasm): a one-time cost per sun
-            // threshold crossing at the explicitly requested cache resolution.
-            let start = Instant::now();
-            let bytes = map.field.bake_visibility_cache(
-                sun_local,
-                tan_r,
-                target_res,
-                march_steps,
-                samples_per_axis,
-            );
-            let millis = start.elapsed().as_millis();
-            install_shadow_cache(
-                &mut commands,
-                &mut images,
-                &mut uploads,
-                entity,
-                cache.as_deref().map(|cache| cache.image.clone()),
-                bytes,
-                target_res,
-                sun_local,
-                requested_at,
-                quality,
-                millis,
-            );
-        }
-    }
-}
-
-/// Collects finished off-thread visibility-cache bakes and installs them
-/// (native). The committed cache keeps one stable image handle for the
-/// terrain's lifetime; equal-size bakes queue pixels through DataTextureUpdates.
-/// That leaves every tile material binding and shadow-ownership decision
-/// unchanged while the renderer uploads the new pixels. While the bake ran the
-/// old cache stayed bound, so the renderer never enters the expensive live
-/// march merely because a replacement is pending.
-pub fn finish_shadow_cache_bake(
-    mut commands: Commands,
-    cfg: Res<HorizonShadowCacheConfig>,
-    sun: SunQuery,
-    mut images: ResMut<Assets<Image>>,
-    mut uploads: ResMut<DataTextureUpdates>,
-    mut q: Query<(
-        Entity,
-        &mut ShadowCacheBakeTask,
-        Option<&HorizonShadowCache>,
-        Option<&HorizonMap>,
-        Has<RenderLayers>,
-    )>,
-) {
-    use bevy::tasks::futures_lite::future;
-    let quality = (cfg.enabled && cfg.quality_is_valid())
-        .then(|| pick_sun(&sun))
-        .flatten()
-        .map(|(_, tan_radius, _)| ShadowCacheQuality {
+        let sample = ShadowCacheSample {
+            sun_local,
             tan_radius,
             march_steps: cfg.march_steps,
             samples_per_axis: cfg.samples_per_axis,
-        });
-    for (entity, mut task, cache, map, scoped) in &mut q {
-        // Validate the immutable source lease before polling, so obsolete work
-        // releases admission and cannot block a replacement through its bake.
-        if scoped
-            || map.is_none_or(|map| map.image.id() != task.source_image)
-            || quality != Some(task.quality)
-        {
-            commands.entity(entity).try_remove::<ShadowCacheBakeTask>();
-            continue;
-        }
-        let Some(result) = future::block_on(future::poll_once(&mut task.task)) else {
+        };
+        let Some(mut cache) = cache else {
+            let image = images.add(make_shadow_cache_image(map.field.resolution()));
+            commands.entity(entity).try_insert(HorizonShadowCache::new(
+                image,
+                map.image.clone(),
+                sample,
+            ));
             continue;
         };
-        let Some(result) = result else {
-            commands.entity(entity).try_remove::<ShadowCacheBakeTask>();
-            continue;
-        };
-        install_shadow_cache(
-            &mut commands,
-            &mut images,
-            &mut uploads,
-            entity,
-            cache.map(|cache| cache.image.clone()),
-            result.bytes,
-            result.resolution,
-            result.sun_local,
-            result.requested_at,
-            task.quality,
-            result.millis,
-        );
-    }
-}
-
-fn retire_shadow_cache_uploads(
-    event: On<Remove<HorizonShadowCache>>,
-    caches: Query<&HorizonShadowCache>,
-    mut uploads: ResMut<DataTextureUpdates>,
-) {
-    if let Ok(cache) = caches.get(event.entity) {
-        uploads.retire(cache.image.id());
-    }
-}
-
-/// Installs a finished visibility-cache bake on the terrain entity: uploads
-/// the `R8Unorm` texture and inserts/replaces [`HorizonShadowCache`]. An
-/// existing cache keeps its image handle and publishes the new pixels through
-/// the same asset identity, so material bind groups and tile ownership do not
-/// churn when a replacement completes. Shared by the native async finish and
-/// the wasm inline bake so the two paths cannot drift.
-fn install_shadow_cache(
-    commands: &mut Commands,
-    images: &mut Assets<Image>,
-    uploads: &mut DataTextureUpdates,
-    entity: Entity,
-    existing_image: Option<Handle<Image>>,
-    bytes: Vec<u8>,
-    resolution: u32,
-    sun_local: Vec3,
-    requested_at: Instant,
-    quality: ShadowCacheQuality,
-    millis: u128,
-) {
-    let image_handle = if let Some(existing_image) = existing_image {
-        let image = images
-            .get_mut_untracked(existing_image.id())
-            .expect("committed horizon cache image handle must remain valid");
-        if image.texture_descriptor.size.width == resolution
-            && image.texture_descriptor.size.height == resolution
+        if cache.matches_quality(&cfg, tan_radius)
+            && cache.is_valid_for_sun(sun_local, cfg.sun_threshold_deg)
         {
-            // Keep the CPU recovery copy and GPU texture on the same revision.
-            // Only the typed upload owner touches resident GPU texels; no asset
-            // Modified event invalidates materials or allocates another texture.
-            image.data = Some(bytes.clone());
-            let sequence = uploads.reserve_sequence();
-            uploads.submit(DataTexturePatch {
-                image: existing_image.clone(),
-                sequence,
-                size: UVec2::splat(resolution),
-                texels: DataTextureTexels::R8Unorm(bytes),
-            });
-        } else {
-            uploads.retire(existing_image.id());
-            images
-                .insert(
-                    existing_image.id(),
-                    make_shadow_cache_image(bytes, resolution),
-                )
-                .expect("committed horizon cache image handle must remain valid");
+            continue;
         }
-        existing_image
-    } else {
-        images.add(make_shadow_cache_image(bytes, resolution))
-    };
-    debug!("[horizon] shadow cache baked for {entity:?}: {resolution}² in {millis} ms");
-    commands
-        .entity(entity)
-        .remove::<ShadowCacheBakeTask>()
-        .try_insert(HorizonShadowCache {
-            image: image_handle,
-            last_sun_local: sun_local,
-            last_refresh: requested_at,
-            quality,
-        });
+        cache.sample = sample;
+        cache.revision += 1;
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -1448,16 +1040,16 @@ pub fn pick_sun(sun: &SunQuery) -> Option<(Entity, f32, f32)> {
 /// never reach a GPU material.
 pub struct HorizonShadowPlugin;
 
+/// The `PostUpdate` step that decides which Sun each shadow cache shows. The
+/// material feeds run after it, so image and uniforms describe one Sun.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HorizonShadowCacheSet;
+
 impl Plugin for HorizonShadowPlugin {
     fn build(&self, app: &mut App) {
-        if !app.is_plugin_added::<lunco_core_runtime::AsyncWorkAdmissionPlugin>() {
-            app.add_plugins(lunco_core_runtime::AsyncWorkAdmissionPlugin);
-        }
         app.register_type::<HorizonShadowTerrain>();
         app.register_type::<HorizonShadowCacheConfig>();
         app.init_resource::<HorizonShadowCacheConfig>();
-        app.init_resource::<DataTextureUpdates>();
-        app.add_observer(retire_shadow_cache_uploads);
         // Every system here needs the asset stores (`Assets<Mesh>`/`Assets<Image>`).
         // Gate the chain on those existing so an app with no AssetPlugin (cosim
         // integration tests) cleanly skips it instead of panicking on a missing
@@ -1468,21 +1060,23 @@ impl Plugin for HorizonShadowPlugin {
                 reconcile_static_horizon_source,
                 start_horizon_bakes,
                 finish_horizon_bakes,
-                finish_shadow_cache_bake,
             )
                 .chain()
                 .run_if(resource_exists::<Assets<Image>>.and_then(resource_exists::<Assets<Mesh>>)),
         );
         // The cache's sun direction is terrain-local, so its decision must use
         // the same finalized floating-origin transform that the renderer sees.
-        // BigSpace updates GlobalTransform in PostUpdate; starting this bake in
-        // Update would combine the current sun with the previous render frame.
+        // BigSpace updates GlobalTransform in PostUpdate.
         app.add_systems(
             PostUpdate,
-            start_shadow_cache_bake
+            refresh_shadow_caches
+                .in_set(HorizonShadowCacheSet)
                 .after(big_space::prelude::BigSpaceSystems::PropagateLowPrecision)
                 .after(crate::finalize_sun_render_state)
-                .run_if(resource_exists::<Assets<Image>>.and_then(resource_exists::<Assets<Mesh>>)),
+                .run_if(
+                    resource_exists::<Assets<Image>>
+                        .and_then(resource_exists::<HorizonShadowCacheRenderer>),
+                ),
         );
     }
 }
@@ -1629,56 +1223,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(target_arch = "wasm32"))]
-    fn invalid_shadow_work_is_retired_without_waiting_for_completion() {
-        let pool = bevy::tasks::TaskPool::new();
-        let mut app = App::new();
-        app.init_resource::<HorizonShadowCacheConfig>()
-            .init_resource::<Assets<Image>>()
-            .init_resource::<DataTextureUpdates>()
-            .add_systems(Update, finish_shadow_cache_bake);
-        app.world_mut()
-            .resource_mut::<HorizonShadowCacheConfig>()
-            .enabled = false;
-        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let entity = app
-            .world_mut()
-            .spawn(ShadowCacheBakeTask {
-                task: pool.spawn(std::future::pending()),
-                source_image: Handle::<Image>::default().id(),
-                quality: ShadowCacheQuality {
-                    tan_radius: 0.01,
-                    march_steps: 16,
-                    samples_per_axis: 1,
-                },
-                cancelled: cancelled.clone(),
-            })
-            .id();
-        app.update();
-        assert!(app.world().get::<ShadowCacheBakeTask>(entity).is_none());
-        assert!(cancelled.load(std::sync::atomic::Ordering::Acquire));
-    }
-
-    #[test]
-    fn visibility_bake_can_retire_at_a_row_boundary() {
-        let field = make_field(4, Vec2::ZERO, Vec2::ONE, vec![0.0; 16]);
-        let checks = std::cell::Cell::new(0);
-        let result = field.bake_visibility_cache_until(
-            Vec3::new(1.0, 1.0, 0.0).normalize(),
-            0.01,
-            4,
-            8,
-            1,
-            || {
-                checks.set(checks.get() + 1);
-                checks.get() == 3
-            },
-        );
-        assert!(result.is_none());
-        assert_eq!(checks.get(), 3);
-    }
-
-    #[test]
     fn sun_angle_uses_schema_default_only_when_omitted() {
         assert_eq!(
             authored_angular_diameter_deg(None),
@@ -1781,56 +1325,20 @@ mod tests {
     }
 
     #[test]
-    fn bake_cache_zenith_all_lit() {
-        let field = make_field(4, Vec2::ZERO, Vec2::splat(3.0), vec![0.0; 16]);
-        let bytes = field.bake_visibility_cache(Vec3::new(0.0, 1.0, 0.0), 0.0046, 4, 48, 2);
-        assert!(bytes.iter().all(|&b| b == 255), "zenith sun → all 255");
-    }
-
-    #[test]
-    fn bake_cache_below_horizon_all_shadow() {
-        let field = make_field(4, Vec2::ZERO, Vec2::splat(3.0), vec![0.0; 16]);
-        let bytes = field.bake_visibility_cache(Vec3::new(0.0, -1.0, 0.0), 0.0046, 4, 48, 2);
-        assert!(bytes.iter().all(|&b| b == 0), "below-horizon sun → all 0");
-    }
-
-    #[test]
-    fn sunrise_resolves_the_disc_and_point_source_limit() {
-        let field = make_field(4, Vec2::ZERO, Vec2::splat(3.0), vec![0.0; 16]);
-        for (elevation, radius, expected) in
-            [(0.0, 0.0046, 128u8), (0.0, 0.0, 0), (0.00001, 0.0, 255)]
-        {
-            let bytes =
-                field.bake_visibility_cache(Vec3::new(1.0, elevation, 0.0), radius, 4, 48, 2);
-            let open = HorizonSun::new(Vec3::new(1.0, elevation, 0.0), radius).visible_above(0.0);
-            assert!(
-                bytes
-                    .iter()
-                    .all(|&value| (f32::from(value) * open).round() as u8 == expected)
-            );
-        }
-    }
-
-    #[test]
-    fn bake_cache_flat_terrain_all_lit() {
-        let field = make_field(8, Vec2::ZERO, Vec2::splat(7.0), vec![1.5; 64]);
-        let sun = Vec3::new(1.0, 0.3, 0.2).normalize();
-        let bytes = field.bake_visibility_cache(sun, 0.0046, 8, 48, 2);
-        assert!(bytes.iter().all(|&b| b == 255), "flat terrain → all lit");
-    }
-
-    #[test]
     fn shadow_cache_reports_angular_freshness_for_scheduling() {
-        let cache = HorizonShadowCache {
-            image: Handle::default(),
-            last_sun_local: Vec3::Y,
-            last_refresh: Instant::now(),
-            quality: ShadowCacheQuality {
+        let cache = HorizonShadowCache::new(
+            Handle::default(),
+            Handle::default(),
+            ShadowCacheSample {
+                sun_local: Vec3::Y,
                 tan_radius: 0.0046,
                 march_steps: 48,
                 samples_per_axis: 2,
             },
-        };
+        );
+        assert!(!cache.is_drawn());
+        cache.drawing().mark_drawn();
+        assert!(cache.is_drawn());
 
         assert!(cache.is_valid_for_sun(Vec3::Y, 0.05));
         assert!(cache.is_valid_for_sun(
@@ -1856,89 +1364,5 @@ mod tests {
         cfg.march_steps = 48;
         cfg.sun_threshold_deg = f32::NAN;
         assert!(!cfg.quality_is_valid());
-    }
-
-    /// A ridge casts a shadow on the side away from the sun: texels beyond the
-    /// ridge (between the ridge and the anti-sun direction) bake to 0, while
-    /// texels on the sun-facing side stay lit. This is the core guarantee the
-    /// cache reproduces the per-pixel march.
-    #[test]
-    fn bake_cache_ridge_casts_shadow() {
-        // 8×8 grid, 7 m extent (1 m texels). A ridge runs along z at x=1..=2.
-        //
-        // TWO texels wide, deliberately. A one-texel spike is degenerate for ANY
-        // point-sampling march: the ray takes geometrically growing steps, so from a start
-        // that is not grid-aligned the samples straddle the crest (landing either side of
-        // it) and the occluder is stepped straight over. The old single-sample bake only
-        // passed because it started exactly on a grid column and a step happened to land on
-        // the peak — supersampling, which samples off-grid by design, exposed that. A ridge
-        // at least as wide as the march's step cannot be missed, and "a ridge shadows the
-        // ground beyond it" is the property actually under test.
-        let mut heights = vec![0.0f32; 64];
-        for y in 0..8 {
-            heights[y * 8 + 1] = 5.0;
-            heights[y * 8 + 2] = 5.0;
-        }
-        let field = make_field(8, Vec2::ZERO, Vec2::splat(7.0), heights);
-        // Sun toward -x (low): the march steps toward -x, so texels with x>1
-        // see the ridge as an occluder → shadowed; texels with x<=1 face the
-        // sun and stay lit.
-        let sun = Vec3::new(-1.0, 0.5, 0.0).normalize();
-        let bytes = field.bake_visibility_cache(sun, 0.0046, 8, 48, 2);
-        // Texel (3, 0) → world (3, 0): beyond the ridge → shadowed.
-        assert_eq!(bytes[3], 0, "texel beyond the ridge is shadowed");
-        // Texel (0, 0) → world (0, 0): sun-facing side → lit.
-        assert_eq!(bytes[0], 255, "sun-facing texel is lit");
-    }
-
-    /// The cache may be baked at a coarser resolution than the heightfield:
-    /// each cache texel still maps to the right world position and marches
-    /// against the full-resolution field, so a ridge shadow shows up at the
-    /// requested sampling rate too.
-    #[test]
-    fn bake_cache_coarser_resolution_still_shadows() {
-        // Two-texel ridge, for the reason spelled out in `bake_cache_ridge_casts_shadow`.
-        let mut heights = vec![0.0f32; 64];
-        for y in 0..8 {
-            heights[y * 8 + 1] = 5.0;
-            heights[y * 8 + 2] = 5.0;
-        }
-        let field = make_field(8, Vec2::ZERO, Vec2::splat(7.0), heights);
-        let sun = Vec3::new(-1.0, 0.5, 0.0).normalize();
-        // Bake at 4² (half the heightfield resolution).
-        let bytes = field.bake_visibility_cache(sun, 0.0046, 4, 48, 2);
-        assert_eq!(bytes.len(), 16);
-        // Cache texel (3, 0) → world (7, 0): beyond the ridge → shadowed.
-        assert_eq!(
-            bytes[3], 0,
-            "coarse-cache texel beyond the ridge is shadowed"
-        );
-        // Cache texel (0, 0) → world (0, 0): sun-facing → lit.
-        assert_eq!(bytes[0], 255, "coarse-cache sun-facing texel is lit");
-    }
-
-    #[test]
-    fn bake_cache_rejects_resolution_below_two() {
-        let field = make_field(2, Vec2::ZERO, Vec2::splat(1.0), vec![0.0; 4]);
-        assert!(
-            field
-                .bake_visibility_cache(Vec3::Y, 0.0046, 0, 48, 2)
-                .is_empty()
-        );
-        assert!(
-            field
-                .bake_visibility_cache(Vec3::Y, 0.0046, 1, 48, 2)
-                .is_empty()
-        );
-        assert!(
-            field
-                .bake_visibility_cache(Vec3::Y, 0.0046, 2, 0, 2)
-                .is_empty()
-        );
-        assert!(
-            field
-                .bake_visibility_cache(Vec3::Y, 0.0046, 2, 48, 0)
-                .is_empty()
-        );
     }
 }
