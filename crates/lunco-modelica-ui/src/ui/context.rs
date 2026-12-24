@@ -1,7 +1,6 @@
 //! Workbench-context adapters for the headless Modelica core.
 //!
-//! `PanelCtx` and `BrowserCtx` are UI capabilities. Their implementations
-//! live here so `lunco-modelica-core` remains usable by servers, workers, and
+//! `PanelCtx` is a UI capability. Its implementation lives here so `lunco-modelica-core` remains usable by servers, workers, and
 //! USD simulation without depending on the workbench crates.
 
 use crate::ui::document_context::ModelicaDocuments;
@@ -17,14 +16,6 @@ use lunco_workbench_core::PanelCtx;
 struct PanelResources<'a, 'ctx>(&'a PanelCtx<'ctx>);
 
 impl<'a, 'ctx> ResourceRead for PanelResources<'a, 'ctx> {
-    fn read_resource<T: Resource>(&self) -> Option<&T> {
-        self.0.resource::<T>()
-    }
-}
-
-struct BrowserResources<'a, 'ctx, 'world>(&'a lunco_workbench_browser::BrowserCtx<'ctx, 'world>);
-
-impl<'a, 'ctx, 'world> ResourceRead for BrowserResources<'a, 'ctx, 'world> {
     fn read_resource<T: Resource>(&self) -> Option<&T> {
         self.0.resource::<T>()
     }
@@ -100,12 +91,4 @@ pub fn resolve_metadata_for_doc(
 ) -> Option<ClassMetadata> {
     let resources = PanelResources(ctx);
     class_metadata::resolve_metadata_for_doc_in(&resources, doc, drilled)
-}
-
-pub fn drilled_class_for_browser_doc(
-    ctx: &lunco_workbench_browser::BrowserCtx<'_, '_>,
-    doc: DocumentId,
-) -> Option<String> {
-    let resources = BrowserResources(ctx);
-    sim_default::drilled_class_for_doc_in(&resources, doc)
 }

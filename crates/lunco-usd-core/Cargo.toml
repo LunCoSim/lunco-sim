@@ -13,7 +13,7 @@ bevy = { workspace = true }
 lunco-core = { path = "../lunco-core" }
 lunco-doc = { path = "../lunco-doc" }
 lunco-workspace = { path = "../lunco-workspace" }
-lunco-twin = { path = "../lunco-twin" }
+lunco-twin = { path = "../lunco-twin", features = ["bevy"] }
 lunco-usd-compose = { path = "../lunco-usd-compose" }
 lunco-usd-document = { path = "../lunco-usd-document" }
 serde = { workspace = true }

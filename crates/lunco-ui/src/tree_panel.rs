@@ -164,10 +164,22 @@ impl TreePanels {
         self.0.get(panel).is_some_and(|tree| tree.shown)
     }
 
+    /// Give the rows other menus than those the panel was added with, for a panel
+    /// that shows different trees.
+    pub fn set_menus(&mut self, panel: &str, menus: &'static [TreeMenuItem]) {
+        if let Some(tree) = self.0.get_mut(panel)
+            && !std::ptr::eq(tree.menus, menus)
+        {
+            tree.menus = menus;
+            tree.stale = true;
+        }
+    }
+
     /// Show `rows`. A hidden panel takes none.
     pub fn show(&mut self, panel: &str, rows: Vec<TreeRow>, text: TreeText) {
         if let Some(tree) = self.0.get_mut(panel)
             && tree.shown
+            && (tree.rows.as_ref() != Some(&rows) || tree.text != text)
         {
             tree.rows = Some(rows);
             tree.text = text;

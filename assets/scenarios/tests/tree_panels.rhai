@@ -1,22 +1,25 @@
 // The panels that are one tree, as one windowed editor scene test.
 //
-// Entities and Prims hand their rows to `TreePanels`, which folds, searches and
+// Entities, Prims and Twin hand their rows to `TreePanels`, which folds, searches and
 // draws them. The test closes a branch and opens it again, selects a part in a row
 // and reads the selection back from the scene, opens the branch around a part
 // that another command selects, searches, and hides a prim from its menu.
-// Negative cases: an unknown row, an act and a menu item a row does not have are
+// The Twin panel shows the files, the library and the Modelica classes in turn: the
+// test finds a file in each, opens a library, and reveals a source.
+// Negative cases: an unknown view of the Twin panel, an unknown row, an act and a menu item a row does not have are
 // refused, and a search without a match shows no row.
 // Screenshots are saved under target/scene-tests/.
 const TEST_KIND = "editor";
 
 const ENTITIES = "entity_list";
 const PRIMS = "usd_prim_tree";
+const TWIN = "lunco.workbench.twin_browser";
 const PREVIEW = 15601;
 const TIMEOUT_ANSWERS = 200;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["GetReadiness", "ListOpenDocuments"], required_inputs: [] }
+       query_reads: ["GetReadiness", "ListOpenDocuments", "InspectWorkbenchNavigation"], required_inputs: [] }
 }
 
 fn act(name, params) {
@@ -134,6 +137,73 @@ fn common(panel) {
     ])
 }
 
+// The note of the shown row with this label.
+fn note(view, label) {
+    let at = view.visible_labels.index_of(label);
+    if at < 0 { "no such row" } else { view.visible_cells[at][1] }
+}
+fn show_view(id) { act("SetBrowserSection", #{ id: id }) }
+
+// Files, the library and Modelica in the Twin panel.
+fn twin() {
+    seq([
+        act("FocusPanel", #{ id: TWIN }),
+        show_view("lunco.workbench.files"),
+        search(TWIN, "tree_panels.usda"),
+        tree(TWIN, |view| ["open", "unsaved"].contains(note(view, "tree_panels.usda")), "Files finds the open scene file and says that it is open"),
+        shot("files"),
+        // A USD file opens as a USD document, not as text.
+        on_row(TWIN, "tree_panels.usda", "press", ""),
+        wait_until(|m| {
+            let shown = this.window_query("opened", "InspectWorkbenchNavigation", #{});
+            if shown == () || shown.source == () || !shown.source.ends_with("tree_panels.usda") { return false; }
+            this.checks.push(t_true(shown.mode.contains("USD preview"), "a pressed USD file opens as a preview: " + shown.mode));
+            true
+        }),
+        show_view("usd-scenes"),
+        tree(TWIN, |view| has(view, ["tree_panels", "Rover", "Base"]), "the open USD documents show their prims"),
+        show_view("lunco.workbench.files"),
+        search(TWIN, "tree_panels.usda"),
+        tree(TWIN, |view| chosen(view, "tree_panels.usda"), "Files selects the open file"),
+        refused(TWIN, "tree_panels.usda", "rename", "", "cannot be empty"),
+        refused(TWIN, "tree_panels.usda", "menu", "explode", "has no `explode`"),
+        show_view("lunco.workbench.library"),
+        tree(TWIN, |view| has(view, ["scenes"]) && !view.visible_labels.contains("tree_panels.usda"), "another view starts without the search"),
+        search(TWIN, "workbench_perspectives.rhai"),
+        tree(TWIN, |view| has(view, ["scripting", "policy", "workbench_perspectives.rhai"]), "the library shows a file in its folders"),
+        on_row(TWIN, "workbench_perspectives.rhai", "press", ""),
+        wait_until(|m| {
+            let shown = this.window_query("source", "InspectWorkbenchNavigation", #{});
+            if shown == () || shown.source == () { return false; }
+            this.source = shown.source;
+            this.source.contains("workbench_perspectives.rhai")
+        }),
+        show_view("lunco.modelica.classes"),
+        tree(TWIN, |view| has(view, ["LunCo Examples"]), "Modelica lists the bundled library"),
+        on_row(TWIN, "LunCo Examples", "press", ""),
+        tree(TWIN, |view| {
+            let at = view.visible_labels.index_of("LunCo Examples");
+            at >= 0 && at + 1 < view.visible_labels.len() && view.visible_labels[at + 1] != "Reading…"
+        }, "an opened library is read"),
+        shot("modelica"),
+        wait_until(|m| {
+            let result = this.window_command("view", "SetBrowserSection", #{ id: "no such view" });
+            if result == () { return false; }
+            this.checks.push(t_true(result.ok != true && result.to_string().contains("Unknown browser view"), "an unknown view is refused: " + result));
+            true
+        }),
+        tree(TWIN, |view| has(view, ["LunCo Examples"]), "and the view stays"),
+        wait_until(|m| {
+            let result = this.window_command("reveal", "RevealNavigationSource", #{ uri: this.source });
+            if result == () { return false; }
+            this.checks.push(t_true(result.ok == true, "a source can be revealed: " + result));
+            true
+        }),
+        tree(TWIN, |view| chosen(view, "workbench_perspectives.rhai"), "its row in the library is selected"),
+        show_view("lunco.workbench.files"),
+    ])
+}
+
 fn task(me, ctx) {
     seq([
         once(|m| { this.checks = []; }),
@@ -162,6 +232,7 @@ fn task(me, ctx) {
         on_row(PRIMS, "Lamp", "menu", "invisible"),
         tree(PRIMS, |view| view.visible_cells.contains(["Lamp", "hidden"]), "the menu hides a prim and the row says so"),
         shot("hidden"),
+        twin(),
         once(|m| { report_verdict(this.checks, "TREE PANELS", "TREE_PANELS"); }),
     ])
 }

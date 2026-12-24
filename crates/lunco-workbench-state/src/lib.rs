@@ -251,7 +251,7 @@ pub struct DocumentSnapshot {
 /// documents **without depending on the domain crate** (domains depend
 /// on the workbench, not the reverse). Each domain registers one impl
 /// via [`AppDocumentSessionExt::register_document_session_codec`];
-/// mirrors the `BrowserSectionRegistry` pattern (11-workbench §5a).
+/// mirrors the `BrowserSections` pattern (11-workbench §5a).
 pub trait DocumentSessionCodec: Send + Sync + 'static {
     /// Stable codec id, stored in [`DocumentSnapshot::kind`].
     fn kind(&self) -> &'static str;

@@ -22,7 +22,7 @@
 //!   registry directly.
 //!
 //! Registers the `usd` document kind in
-//! [`DocumentKindRegistry`] on build
+//! [`DocumentKindRegistry`](lunco_twin::DocumentKindRegistry) on build
 //! so File menus, picker dialogs, and `twin.toml` parsers see USD
 //! without any central edit.
 
@@ -53,7 +53,7 @@ use lunco_doc_bevy::{
     NewDocument, OpenFile, RedoDocument, SaveAsDocument, SaveDocument, UndoDocument,
 };
 use lunco_storage::Storage; // brings `write_sync` / `read_sync` into scope
-use lunco_twin::{DocumentKindId, DocumentKindMeta, DocumentKindRegistry};
+use lunco_twin::DocumentKindId;
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneRoot};
 use lunco_usd_bevy_stage::{StageView, UsdStageAsset};
 use lunco_usd_core::commands::{
@@ -297,24 +297,7 @@ impl Plugin for UsdCommandsPlugin {
         app.init_resource::<ActiveCommandId>()
             .init_resource::<CommandResults>();
         authoring_preparation::install(app);
-        // Self-register with the workbench's plugin-driven document
-        // kind registry. `init_resource` defends against the case where
-        // the workbench plugin hasn't been added yet — we still own
-        // our entry, the workbench picks it up when it boots.
-        app.init_resource::<DocumentKindRegistry>();
-        app.world_mut()
-            .resource_mut::<DocumentKindRegistry>()
-            .register(
-                DocumentKindId::new(USD_DOCUMENT_KIND),
-                DocumentKindMeta {
-                    display_name: "USD Stage".into(),
-                    extensions: vec!["usda", "usdc", "usd"],
-                    can_create_new: true,
-                    default_filename: Some("NewStage.usda"),
-                    uri_scheme: Some("usd"),
-                    manifest_section: Some("usd"),
-                },
-            );
+        lunco_usd_core::commands::register_usd_document_kind(app);
 
         // Document *open/load* pipeline (domain-layer, so it works in
         // headless / sandbox bins that don't add `UsdUiPlugin`). Reads

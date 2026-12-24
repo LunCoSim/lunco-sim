@@ -5718,7 +5718,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `SetBrowserSection`
 
- Select one registered browser view. View changes clear the local filter.
+ Show another view in the Twin panel, without a search. An unknown one is refused.
 
 - *defined in:* `crates/lunco-workbench-browser/src/navigation.rs`
 

@@ -73,6 +73,11 @@ fn on_action(ctx) {
     if action == "welcome.folder" { return cmd("ShowOpenFolderPicker", #{}); }
     if action == "row.toggle" { return cmd("ToggleRuntimeUiRow", #{ list: parameters.list, row: parameters.row }); }
     if action == "twin.choose" { return cmd("OpenTwin", #{ path: "" }); }
+    if action == "twin.view" { return cmd("SetBrowserSection", #{ id: parameters.key }); }
+    if action == "twin.menu" {
+        if parameters.key == "find" { return cmd("SearchNavigation", #{ query: "", category: "Twin" }); }
+        return cmd("OpenTwin", #{ path: if parameters.key == "open" { "" } else { parameters.key } });
+    }
     if action == "tree.act" {
         let value = switch parameters.act { "menu" => parameters.key, "rename" => parameters.value, _ => "" };
         return cmd("ActOnTreeRow", #{ tree: parameters.tree, row: parameters.row, act: parameters.act, value: value });

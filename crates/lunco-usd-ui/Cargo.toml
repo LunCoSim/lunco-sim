@@ -10,7 +10,7 @@ description = "LunCoSim's interactive USD browser and preview UI"
 # runtime. It names Bevy asset resources directly; render, camera, lighting,
 # and post-process features belong to `lunco-usd-viewport-runtime`.
 bevy = { workspace = true, features = ["bevy_asset"] }
-egui = { workspace = true }
+lunco-ui = { path = "../lunco-ui" }
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-assets-path = { path = "../lunco-assets-path" }
 lunco-command-contracts = { path = "../lunco-command-contracts" }
@@ -21,7 +21,6 @@ lunco-doc = { path = "../lunco-doc" }
 lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-status-core = { path = "../lunco-status-core" }
 lunco-storage = { path = "../lunco-storage" }
-lunco-theme = { path = "../lunco-theme" }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
 lunco-usd-bevy-twin = { path = "../lunco-usd-bevy-twin" }
 lunco-usd-core = { path = "../lunco-usd-core" }
@@ -33,7 +32,6 @@ lunco-workbench-state = { path = "../lunco-workbench-state" }
 lunco-workbench-browser = { path = "../lunco-workbench-browser" }
 lunco-workbench-core = { path = "../lunco-workbench-core" }
 lunco-workbench-file-dialog = { path = "../lunco-workbench-file-dialog" }
-lunco-workbench-widgets = { path = "../lunco-workbench-widgets" }
 lunco-workspace = { path = "../lunco-workspace" }
 openusd = { workspace = true }
 serde = { workspace = true }

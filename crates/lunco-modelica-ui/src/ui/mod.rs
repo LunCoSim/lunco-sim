@@ -100,12 +100,11 @@ pub mod welcome_progress;
 pub mod wire_router;
 pub mod workbench_state;
 
-/// Drains the workbench browser's `BrowserActions` outbox and routes
-/// section-emitted intents (open file, open Modelica class) into the
+/// Takes what the Twin panel asks of Modelica (open a file, show a class, close a
+/// document) and routes it into the
 /// existing document-load and drill-in pipelines.
 pub mod browser_dispatch;
-/// Modelica section of the Twin Browser — class-tree contributed by
-/// this crate to `lunco-workbench-browser`'s `BrowserSectionRegistry`.
+/// The Modelica views of the Twin panel.
 pub mod browser_section;
 
 /// Per-panel "pin to model" overrides for singleton inspector panels.
@@ -302,35 +301,9 @@ fn derive_title_from_doc(doc: &lunco_modelica_document::ModelicaDocument) -> Str
 /// Document views retire through the `CloseDocument` owner.
 fn clear_modelica_selection_on_twin_closed(
     trigger: On<lunco_workspace::TwinClosed>,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-    mut rename: Option<ResMut<browser_section::DocRenameState>>,
     mut workbench: Option<ResMut<WorkbenchState>>,
 ) {
-    let Some(workspace) = workspace else {
-        return;
-    };
     let event = trigger.event();
-    let closed_docs: std::collections::HashSet<lunco_doc::DocumentId> = workspace
-        .documents()
-        .iter()
-        .filter(|entry| {
-            entry.runtime_context == lunco_workspace::DocumentRuntimeOwner::LocalTwin(event.twin)
-        })
-        .map(|entry| entry.id)
-        .collect();
-
-    if let Some(state) = rename.as_mut() {
-        if event.was_active
-            || state
-                .editing
-                .as_ref()
-                .is_some_and(|(doc, _)| closed_docs.contains(doc))
-        {
-            state.editing = None;
-            state.needs_focus = false;
-        }
-    }
-
     if event.was_active {
         if let Some(state) = workbench.as_mut() {
             state.selected_entity = None;
@@ -496,7 +469,6 @@ impl Plugin for ModelicaUiPlugin {
             .init_resource::<ModelicaDocuments>()
             .init_resource::<DocumentDiagnostics>()
             .init_resource::<crate::model_tabs::ModelTabs>()
-            .init_resource::<browser_section::DocRenameState>()
             .init_resource::<crate::sim_default::RunTargetOverrides>()
             .init_resource::<crate::model_tabs_types::TabRenderContext>()
             .add_observer(panels::canvas_diagram::on_apply_ops_requested)
@@ -678,19 +650,13 @@ impl Plugin for ModelicaUiPlugin {
                 },
             );
 
-        // Contribute the Modelica section to the Twin Browser's
-        // section registry. TwinBrowserPlugin installed the registry and
-        // built-in file/library sections; we just append. Ensure it exists
-        // first to avoid
-        // panics during mixed-mode or deferred plugin builds.
-        app.init_resource::<lunco_workbench_browser::BrowserSectionRegistry>();
-        // Authored sources and generated networks use separate views over
-        // their existing owner inventories, without another source cache.
+        // Authored sources and generated networks are separate views of the Twin
+        // panel over their existing owner inventories.
         let mut sections = app
             .world_mut()
-            .resource_mut::<lunco_workbench_browser::BrowserSectionRegistry>();
-        sections.register(browser_section::ModelicaSection);
-        sections.register(browser_section::GeneratedModelicaSection);
+            .resource_mut::<lunco_workbench_browser::BrowserSections>();
+        sections.add(browser_section::MODELICA);
+        sections.add(browser_section::GENERATED_MODELICA);
         // Dataset provisioning is an opt-in browser capability. Keeping it in
         // its own package prevents generic browser hosts from linking the
         // archive, HTTP, raster, and SVG processing stack.

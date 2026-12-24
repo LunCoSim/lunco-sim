@@ -41,9 +41,9 @@
 .form-problem { color: var(--danger-color); font-size: var(--font-caption); }
 .form-warning { color: var(--caution-color); font-size: var(--font-caption); }
 
-.panel-button:focus, .select:focus, .shortcut:focus { border-color: var(--accent-color); }
+.panel-button:focus, .select:focus, .shortcut:focus, .menu:focus { border-color: var(--accent-color); }
 
-.select, .shortcut {
+.select, .shortcut, .menu {
   display: flex;
   max-width: 100%;
   flex-shrink: 0;
@@ -54,10 +54,10 @@
   border-radius: var(--radius-button);
   background-color: var(--button-background);
 }
-.select:hover, .shortcut:hover { border-color: var(--accent-color); }
+.select:hover, .shortcut:hover, .menu:hover { border-color: var(--accent-color); }
 .shortcut.recording { border-color: var(--caution-color); }
 .select-label { -bevy-line-break: no-wrap; }
-.select-label, .shortcut-label { font-size: var(--font-button); color: var(--text-color); }
+.select-label, .shortcut-label, .menu-label { font-size: var(--font-button); color: var(--text-color); }
 .shortcut.recording .shortcut-label { color: var(--caution-color); }
 .select-option { background-color: transparent; }
 .select-option.selected { background-color: var(--panel-inner); }

@@ -13,7 +13,7 @@
 fn steps() {
     [
         #{ anchor: "",                              focus: (),                       title: "Welcome to Lunica",     body: "Lunica is the Modelica workbench. Use it to model, compile, run, and plot dynamical systems. Press Next to begin." },
-        #{ anchor: "panel.lunco.workbench.twin_browser",      focus: "lunco.workbench.twin_browser",     title: "Find a model",           body: "Open Twin Browser and select a model. A Twin contains `.mo` files and a manifest. Duplicate read-only demos before editing them." },
+        #{ anchor: "panel.lunco.workbench.twin_browser",      focus: "lunco.workbench.twin_browser",     title: "Find a model",           body: "Open the Twin panel and select a model. A Twin contains `.mo` files and a manifest. Duplicate read-only demos before editing them." },
         #{ anchor: "panel.modelica_welcome",        focus: "modelica_welcome",       title: "Start with a path",       body: "Open Learning Paths. Choose Circuits, Control, or Mechanics, then select a class to see its goal and example." },
         #{ anchor: "model_view.view_toggles",       focus: (),                       title: "View one model four ways", body: "Click Text, Diagram, Icon, and Docs. Text is the source; Diagram shows connections; Icon is the reusable symbol; Docs explains the model." },
         #{ anchor: "model_view.compile_buttons",    focus: (),                       title: "Compile, then run",       body: "Click Compile to check the model. Then click Run for live stepping, or Fast Run to integrate to `t_end` and produce plots." },

@@ -1,8 +1,8 @@
 //! Drains [`lunco_workbench_browser::BrowserActions`] and routes each into the
 //! appropriate Modelica subsystem.
 //!
-//! Sections push abstract intents (`OpenFile`, `OpenModelicaClass`)
-//! during render; this system picks them up the same frame and turns
+//! The views of the Twin panel push abstract intents (`OpenFile`,
+//! `OpenLoadedClass`); this system picks them up the same frame and turns
 //! them into [`ClassRef`](crate::class_ref::ClassRef) values dispatched
 //! to [`crate::ui::panels::package_browser::open_class`]. The drill-in
 //! target rides directly on the `ClassRef`, so there is no out-of-band
@@ -11,13 +11,10 @@
 //! the source when it lands.
 
 use bevy::prelude::*;
-use lunco_workbench_browser::twin_browser::LoadedClassView;
-use lunco_workbench_browser::{BrowserAction, BrowserActions};
+use lunco_workbench_browser::{BrowserAction, BrowserActions, LoadedClassView};
 
 /// Drain the Twin Browser action outbox each frame and dispatch.
 ///
-/// Runs in `Update` after the panel render so actions queued during
-/// the egui pass are picked up the same frame they were emitted.
 pub fn drain_browser_actions(world: &mut World) {
     // Pull actions out of the world so we can mutate other resources
     // (DocumentRegistry, WorkbenchState, …) freely while iterating.
@@ -33,10 +30,7 @@ pub fn drain_browser_actions(world: &mut World) {
                 .and_then(|e| e.to_str())
                 .map(|ext| ext.eq_ignore_ascii_case("mo"))
                 .unwrap_or(false),
-            BrowserAction::OpenModelicaClass { .. }
-            | BrowserAction::OpenLoadedClass { .. }
-            | BrowserAction::CloseDoc { .. } => true,
-            _ => false,
+            BrowserAction::OpenLoadedClass { .. } | BrowserAction::CloseDoc { .. } => true,
         })
     };
     if actions.is_empty() {
@@ -77,22 +71,6 @@ pub fn drain_browser_actions(world: &mut World) {
                 // by their owning browser section, so they never become an
                 // empty Modelica tab.
                 let class = crate::class_ref::ClassRef::user_file(abs, Vec::<String>::new());
-                crate::ui::panels::package_browser::open_class(world, class, false);
-            }
-            BrowserAction::OpenModelicaClass {
-                relative_path,
-                qualified_path,
-            } => {
-                let Some(root) = twin_root.as_ref() else {
-                    log::warn!(
-                        "BrowserAction::OpenModelicaClass fired with no active Twin: {:?}",
-                        relative_path
-                    );
-                    continue;
-                };
-                let abs = root.join(&relative_path);
-                let qualified_parts = lunco_modelica_ast::modelica_path_parts(&qualified_path);
-                let class = crate::class_ref::ClassRef::user_file(abs, qualified_parts);
                 crate::ui::panels::package_browser::open_class(world, class, false);
             }
             BrowserAction::OpenLoadedClass {
@@ -185,11 +163,6 @@ pub fn drain_browser_actions(world: &mut World) {
                 world
                     .commands()
                     .trigger(lunco_doc_bevy::CloseDocument { doc_id: doc });
-            }
-            // `BrowserAction` is `#[non_exhaustive]` upstream; future
-            // variants land as warnings here, not silent drops.
-            other => {
-                log::warn!("unhandled BrowserAction: {:?}", other);
             }
         }
     }

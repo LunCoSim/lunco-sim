@@ -1,17 +1,14 @@
 # lunco-workbench-browser
 
-Reusable Twin, Files, and Libraries navigation for LunCoSim workbench applications.
+The Twin panel: one tree at a time over the files of the active Twin, the
+bundled library, or what a domain adds.
 
-This package is an optional feature layer over `lunco-workbench`. It owns the
-standard `TwinBrowserPanel` (Twin), shared view/query/action resources,
-and filesystem and library sections. Domain UI crates contribute their own
-`BrowserSection` implementations without modifying the shell or depending on
-the private dock state. Dataset controls are supplied by the separate
-`lunco-workbench-datasets-ui` package.
+The package owns the choice of the view, the Files and LunCo Library views, and
+quick navigation. The rows are drawn, folded, searched and given menus by
+`lunco_ui::TreePanels` in `assets/ui/twin_browser.html`; the package draws
+nothing itself and does not depend on the docking shell.
 
 ## Usage
-
-Install the browser feature after the concrete shell:
 
 ```rust,no_run
 use bevy::prelude::*;
@@ -23,34 +20,30 @@ App::new()
     .add_plugins(TwinBrowserPlugin);
 ```
 
-The browser package depends only on the lightweight `lunco-assets-core`
-contract and can therefore be reused without the archive, HTTP, raster, or SVG
-processing stack. Hosts that want Twin dataset controls add
-`lunco-workbench-datasets-ui`, which owns that opt-in `lunco-assets` edge.
+Hosts that want the downloadable resources of a Twin add
+`lunco-workbench-datasets-ui`, which owns the dependency on their provisioning.
 
-Domain sections use `BrowserSectionRegistry` and emit typed `BrowserAction`
-values through `BrowserActions`. Browser panels consume `WorkspaceResource`;
-they do not open USD layers or read asset bytes directly.
-Twin-root file rows send source opens through `BrowserActions`; the browser
-dispatches them after rendering with the captured Twin root and a `LocalUser`
-origin. Domain dispatchers own their document types. Sections with an already
-resolved path can dispatch another user-facing command through
-`BrowserCtx::trigger_command`, preserving its explicit origin across the same
-deferred render boundary.
+## Adding a view
+
+A domain adds a `BrowserSection` to `BrowserSections`: an id, a title, its place
+in the choice, the menus of its rows, and three functions.
+
+- `changed` says whether the resources that the rows come from changed. It is
+  asked each frame while the view is shown, so it only looks at change flags.
+- `rows` makes all rows with their depth, the selected keys and the text around
+  them. Folding and searching need nothing from the view. A view that loads what a
+  branch holds only when it opens reads `RuntimeUiFolds` and gets the search text.
+- `act` is told what the user did to a row.
+
+Row keys must differ between views. Files and Modelica classes are opened through
+`BrowserActions`, which the domain that owns the document takes with
+`take_where`; anything else is an ordinary command.
+
+## Commands
+
+`SetBrowserSection` shows a view without a search and refuses an unknown one.
+`RevealNavigationSource` shows Files or the library with the row of a source
+selected. `BrowserView` holds both; closing the active Twin goes back to Files.
 
 See [`docs/architecture/11-workbench.md`](../../docs/architecture/11-workbench.md)
 for the ownership and composition rules.
-
-The default view shows only the active Twin's files. The manifest name labels
-its root; saved files appear once with open/dirty markers. Untitled and loose
-documents retain standalone rows. A compact selector chooses Libraries or one
-specialist view, so only one tree renders at a time. The actions menu offers
-Open Twin, Find file and Recent Twins.
-
-`SetBrowserSection` validates a registered view and clears the filter.
-`RevealNavigationSource` chooses the exact Files/Library view and source filter.
-`BrowserView.section` and `BrowserQuery.text` are reflected transient resources;
-active Twin closure restores Files and clears the filter. Contributions use the
-existing `BrowserSectionRegistry`; navigation search reads the existing Twin
-and library inventories through `NavigationRegistry`. Each selected section
-provides a search hint while continuing to use the shared `BrowserQuery`.

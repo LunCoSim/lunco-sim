@@ -3,18 +3,14 @@
 use crate::class_ref::{ClassRef, Library};
 use crate::ui::document_context::ModelicaDocuments;
 use bevy::prelude::*;
-use bevy_egui::egui;
 use std::path::PathBuf;
-
-mod render;
 
 // The egui-free package-tree backend (data types, scanner, cache,
 // library-tree builder) lives in the ungated `crate::package_tree` module
-// so the headless/server build can resolve packages without egui. The Twin
-// Browser renders that backend; this module owns loading and opening.
+// so the headless/server build can resolve packages without egui. The Modelica
+// view of the Twin panel shows it; this module owns loading and opening.
 use crate::package_tree::PackageTreeCache;
 use lunco_modelica_index::package_tree::types::PackageNode;
-use lunco_workbench_browser::BrowserQuery;
 
 /// Open a class selected in the Modelica Twin-Browser section through the
 /// normal asynchronous document/tab loader.
@@ -179,6 +175,9 @@ pub fn on_source_roots_rejected(
 pub fn handle_package_loading_tasks(mut cache: ResMut<PackageTreeCache>) {
     use bevy::tasks::futures_lite::future;
 
+    if cache.tasks.is_empty() {
+        return;
+    }
     let mut finished_results = Vec::new();
     cache.tasks.retain_mut(|task| {
         if let Some(result) = future::block_on(future::poll_once(task)) {
@@ -233,195 +232,90 @@ fn find_and_update_node(
     false
 }
 
-/// Render the children of one named root in [`PackageTreeCache::roots`]
-/// inside the Twin panel's per-library section. Ordinary browsing scans one
-/// package at a time; filtering completes each candidate source root in the
-/// background so the query covers every package below it.
-pub fn render_root_subtree(
-    ui: &mut egui::Ui,
-    ctx: &mut lunco_workbench_browser::BrowserCtx<'_, '_>,
-    root_id: &str,
+/// Start reading the packages that the Twin panel shows and that were not read
+/// yet: those that are open, and while the user searches all of every library
+/// whose name does not already match.
+pub(crate) fn load_shown_packages(
+    world: &mut World,
+    search: &str,
+    is_open: impl Fn(&World, &str) -> bool,
 ) {
-    let query = ctx.resource::<BrowserQuery>().cloned().unwrap_or_default();
-    let active_doc = ctx
-        .resource::<lunco_workspace::WorkspaceResource>()
-        .and_then(|ws| ws.active_document);
-    let active_path_str = active_doc.and_then(|d| {
-        ctx.resource::<ModelicaDocuments>()
-            .and_then(|r| r.host(d))
-            .map(|h| h.document().origin().display_name())
-    });
-    let active_path = active_path_str.as_deref();
-    let theme = ctx
-        .resource::<lunco_theme::Theme>()
-        .cloned()
-        .unwrap_or_else(lunco_theme::Theme::default);
-
-    // Read-only render: read the cache, render the root's children, and
-    // collect (1) any user action and (2) lazy-scan requests. Both are
-    // dispatched through typed intents after the read borrow ends.
-    let mut action: Option<render::PackageAction> = None;
-    let mut load_out: Vec<(String, bool)> = Vec::new();
-    if let Some(cache) = ctx.resource::<PackageTreeCache>() {
-        if let Some(PackageNode::Category {
+    fn wanted(node: &PackageNode, is_open: &impl Fn(&str) -> bool, found: &mut Vec<String>) {
+        let PackageNode::Category {
+            id,
+            children,
+            is_loading,
+            ..
+        } = node
+        else {
+            return;
+        };
+        if !is_open(id) {
+            return;
+        }
+        match children {
+            Some(children) => children
+                .iter()
+                .for_each(|child| wanted(child, is_open, found)),
+            None if !is_loading => found.push(id.clone()),
+            None => {}
+        }
+    }
+    let needle = search.trim().to_lowercase();
+    let cache = world.resource::<PackageTreeCache>();
+    let mut found = Vec::new();
+    for root in &cache.roots {
+        let PackageNode::Category {
+            id,
             name,
             package_path,
             children,
             is_loading,
-            ..
-        }) = cache
-            .roots
-            .iter()
-            .find(|root| matches!(root, PackageNode::Category { id, .. } if id == root_id))
-        {
-            ui.set_max_width(ui.available_width());
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-            let root_label_matches = query.matches(name) || query.matches(package_path);
-            let tree_incomplete = children
+        } = root
+        else {
+            continue;
+        };
+        let named = |text: &str| text.to_lowercase().contains(&needle);
+        let unread = children
+            .as_deref()
+            .is_none_or(package_tree_has_unscanned_nodes);
+        let loading = *is_loading
+            || children
                 .as_deref()
-                .is_none_or(package_tree_has_unscanned_nodes);
-            let tree_loading = *is_loading
-                || children
-                    .as_deref()
-                    .is_some_and(package_tree_has_loading_nodes);
-            let search_pending = query.is_active() && !root_label_matches && tree_incomplete;
-            if let Some(error) = cache.scan_errors.get(root_id) {
-                ui.add(egui::Label::new(format!("Could not load package: {error}")).wrap());
-                if ui.button("Retry").clicked() {
-                    load_out.push((root_id.to_owned(), search_pending));
-                }
-            } else if search_pending {
-                if !tree_loading {
-                    load_out.push((root_id.to_owned(), true));
-                }
-                ui.horizontal(|ui| {
-                    ui.add_space(20.0);
-                    ui.label("Searching source packages…");
-                });
-            } else if let Some(kids) = children {
-                for kid in kids.iter() {
-                    if let Some(a) = render::render_node_single_ro(
-                        kid,
-                        ui,
-                        active_path,
-                        None,
-                        0,
-                        &mut load_out,
-                        &cache.scan_errors,
-                        &theme,
-                        &query,
-                        root_label_matches,
-                    ) {
-                        action = Some(a);
-                    }
-                }
-            } else {
-                load_out.push((root_id.to_string(), false));
-                ui.horizontal(|ui| {
-                    ui.add_space(20.0);
-                    ui.label(
-                        egui::RichText::new("⌛ Loading...")
-                            .text_style(lunco_theme::TypographyRole::Body.text_style())
-                            .italics()
-                            .color(egui::Color32::GRAY),
-                    );
-                });
-            }
-        } else {
-            return;
+                .is_some_and(package_tree_has_loading_nodes);
+        if needle.is_empty() {
+            wanted(root, &|id: &str| is_open(world, id), &mut found);
+        } else if unread && !loading && !named(name) && !named(package_path) {
+            found.push(id.clone());
         }
     }
-
-    // Resolve requested IDs through the current tree after the egui pass.
-    for (id, complete) in load_out {
-        let _ = ctx.resource_scope::<PackageTreeCache, _>(move |_, cache| {
-            use bevy::tasks::AsyncComputeTaskPool;
-            if complete {
-                let mut affected = Vec::new();
-                if let Some(root) = cache
-                    .roots
-                    .iter()
-                    .find(|root| matches!(root, PackageNode::Category { id: root_id, .. } if root_id == &id))
-                {
-                    collect_package_tree_ids(root, &mut affected);
-                }
-                for affected_id in affected {
-                    cache.scan_errors.remove(&affected_id);
-                }
+    found.retain(|id| !cache.scan_errors.contains_key(id));
+    if found.is_empty() {
+        return;
+    }
+    let complete = !needle.is_empty();
+    let mut cache = world.resource_mut::<PackageTreeCache>();
+    for parent_id in found {
+        let Some((is_loading, package_path)) =
+            find_category_scan_target(&mut cache.roots, &parent_id)
+        else {
+            continue;
+        };
+        *is_loading = true;
+        let task = bevy::tasks::AsyncComputeTaskPool::get().spawn(async move {
+            let library_tree = crate::package_tree::library_tree::library_tree();
+            let children = if complete {
+                library_tree.complete_tree(&package_path)
             } else {
-                cache.scan_errors.remove(&id);
-            }
-            // Resolve the package_path for `id` from the live tree (the
-            // read-only renderer only had the id for nested categories).
-            if let Some((children, is_loading, package_path)) =
-                find_category_scan_target(&mut cache.roots, &id)
-            {
-                if (children.is_none() || complete) && !*is_loading {
-                    *is_loading = true;
-                    let pool = AsyncComputeTaskPool::get();
-                    let parent_id = id.clone();
-                    let task = pool.spawn(async move {
-                        let library_tree = crate::package_tree::library_tree::library_tree();
-                        let children = if complete {
-                            library_tree.complete_tree(&package_path)
-                        } else {
-                            library_tree.children(&package_path)
-                        };
-                        crate::package_tree::cache::ScanResult {
-                            parent_id,
-                            children,
-                        }
-                    });
-                    cache.tasks.push(task);
-                }
-            }
-        });
-    }
-
-    if let Some(render::PackageAction::Open(id, _name, _lib, pinned)) = action {
-        ctx.trigger(OpenPackageClassRequested {
-            tree_id: id,
-            pinned,
-        });
-    } else if let Some(render::PackageAction::DragStart { library_path }) = action {
-        if let Some(def) =
-            lunco_modelica_index::visual_diagram::library_class_by_path(&library_path)
-        {
-            let _ = ctx.resource_scope::<crate::ui::panels::palette::ComponentDragPayload, _>(
-                |_, payload| payload.def = Some(def),
-            );
-        }
-    }
-}
-
-/// Whether a named library root should remain visible for the current query.
-pub(crate) fn root_matches(cache: &PackageTreeCache, root_id: &str, query: &BrowserQuery) -> bool {
-    if !query.is_active() {
-        return true;
-    }
-    root_has_matching_content(cache, root_id, query) || root_has_unscanned_content(cache, root_id)
-}
-
-fn root_has_unscanned_content(cache: &PackageTreeCache, root_id: &str) -> bool {
-    cache
-        .roots
-        .iter()
-        .find_map(|root| match root {
-            PackageNode::Category {
-                id,
+                library_tree.children(&package_path)
+            };
+            crate::package_tree::cache::ScanResult {
+                parent_id,
                 children,
-                is_loading,
-                ..
-            } if id == root_id => Some(
-                children.is_none()
-                    || *is_loading
-                    || children
-                        .as_deref()
-                        .is_some_and(package_tree_has_unscanned_nodes),
-            ),
-            _ => None,
-        })
-        .unwrap_or(false)
+            }
+        });
+        cache.tasks.push(task);
+    }
 }
 
 fn package_tree_has_unscanned_nodes(nodes: &[PackageNode]) -> bool {
@@ -457,41 +351,11 @@ fn package_tree_has_loading_nodes(nodes: &[PackageNode]) -> bool {
     })
 }
 
-pub(crate) fn root_has_matching_content(
-    cache: &PackageTreeCache,
-    root_id: &str,
-    query: &BrowserQuery,
-) -> bool {
-    cache
-        .roots
-        .iter()
-        .find_map(|root| match root {
-            PackageNode::Category {
-                id,
-                name,
-                package_path,
-                children,
-                ..
-            } if id == root_id => Some(
-                query.matches(name)
-                    || query.matches(package_path)
-                    || children.as_deref().is_some_and(|kids| {
-                        kids.iter().any(|kid| render::node_matches(kid, query))
-                    }),
-            ),
-            _ => None,
-        })
-        .unwrap_or(false)
-}
-
-/// Find the Category node identified by `id` anywhere in `nodes`,
-/// returning mutable access to its `children`/`is_loading` plus its
-/// `package_path`. Used by the deferred lazy-scan spawn in
-/// [`render_root_subtree`].
+/// Whether the package `id` is being read, and its path.
 fn find_category_scan_target<'a>(
     nodes: &'a mut [PackageNode],
     id: &str,
-) -> Option<(&'a mut Option<Vec<PackageNode>>, &'a mut bool, String)> {
+) -> Option<(&'a mut bool, String)> {
     for node in nodes {
         if let PackageNode::Category {
             id: node_id,
@@ -502,28 +366,16 @@ fn find_category_scan_target<'a>(
         } = node
         {
             if node_id == id {
-                let pp = package_path.clone();
-                return Some((children, is_loading, pp));
+                return Some((is_loading, package_path.clone()));
             }
-            if let Some(kids) = children {
-                if let Some(found) = find_category_scan_target(kids, id) {
-                    return Some(found);
-                }
+            if let Some(children) = children
+                && let Some(found) = find_category_scan_target(children, id)
+            {
+                return Some(found);
             }
         }
     }
     None
-}
-
-fn collect_package_tree_ids(node: &PackageNode, out: &mut Vec<String>) {
-    if let PackageNode::Category { id, children, .. } = node {
-        out.push(id.clone());
-        if let Some(children) = children {
-            for child in children {
-                collect_package_tree_ids(child, out);
-            }
-        }
-    }
 }
 
 /// Single entry point for "open a Modelica class in the workbench".

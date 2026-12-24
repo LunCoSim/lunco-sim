@@ -1343,8 +1343,9 @@ Its owner hands all rows to `TreePanels::show` when they change or
 the branches around a new selection and dropping the rows of a hidden panel
 happen there. `handler` is told what the user did (`TreeAct`), and
 `ActOnTreeRow {tree, row, act, value}` does the same from a script; a row, act or
-menu item that is not there is refused.
-`scenes/tests/editor/tree_panels/tree_panels.usda` checks Entities and Prims.
+menu item that is not there is refused. A panel that shows different trees changes
+their menus with `TreePanels::set_menus` before `show`; the Twin panel does so.
+`scenes/tests/editor/tree_panels/tree_panels.usda` checks Entities, Prims and Twin.
 
 ### Diagrams
 

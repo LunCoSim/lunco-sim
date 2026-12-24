@@ -12271,7 +12271,6 @@ name = "lunco-usd-ui"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "egui",
  "lunco-assets-core",
  "lunco-assets-path",
  "lunco-command-contracts",
@@ -12282,7 +12281,7 @@ dependencies = [
  "lunco-doc-bevy",
  "lunco-status-core",
  "lunco-storage",
- "lunco-theme",
+ "lunco-ui",
  "lunco-usd-bevy-scene",
  "lunco-usd-bevy-twin",
  "lunco-usd-commands",
@@ -12295,7 +12294,6 @@ dependencies = [
  "lunco-workbench-core",
  "lunco-workbench-file-dialog",
  "lunco-workbench-state",
- "lunco-workbench-widgets",
  "lunco-workspace",
  "openusd",
  "serde",
@@ -12483,17 +12481,17 @@ name = "lunco-workbench-browser"
 version = "0.1.0-dev"
 dependencies = [
  "bevy",
- "egui",
+ "bevy_egui",
  "lunco-assets-core",
  "lunco-assets-runtime",
  "lunco-command-contracts",
  "lunco-core",
  "lunco-doc",
  "lunco-doc-bevy",
- "lunco-theme",
+ "lunco-exposure-core",
  "lunco-twin",
+ "lunco-ui",
  "lunco-workbench-core",
- "lunco-workbench-widgets",
  "lunco-workspace",
 ]
 
@@ -12517,12 +12515,10 @@ name = "lunco-workbench-datasets-ui"
 version = "0.1.0-dev"
 dependencies = [
  "bevy",
- "egui",
  "lunco-assets-core",
  "lunco-assets-datasets",
- "lunco-theme",
+ "lunco-ui",
  "lunco-workbench-browser",
- "lunco-workbench-widgets",
  "lunco-workspace",
 ]
 

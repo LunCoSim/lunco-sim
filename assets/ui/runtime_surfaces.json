@@ -1578,6 +1578,37 @@
       "placement": { "mode": "panel", "slot": "left", "group": "editor" }
     },
     {
+      "id": "lunco.workbench.twin_browser",
+      "requires": "twin-browser",
+      "title": "Twin",
+      "owner": "application",
+      "namespace": "lunco.workbench.twin_browser",
+      "template": "ui/twin_browser.html",
+      "stylesheet": "ui/twin_browser.css",
+      "interactive": true,
+      "data_sources": [
+        { "source": "rows", "key": "key" },
+        { "source": "selected", "key": "key" },
+        { "source": "menus", "key": "key" },
+        { "source": "views", "key": "key" },
+        { "source": "twins", "key": "key" }
+      ],
+      "tables": [
+        {
+          "id": "tree",
+          "source": "rows",
+          "tree": { "selected": "selected", "menus": "menus" },
+          "columns": [
+            { "field": "label", "header": "" },
+            { "field": "note", "header": "", "width": "6rem", "align": "end" }
+          ],
+          "empty": "Nothing matches the search.",
+          "row_action": "tree.act"
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "left", "group": "lunica" }
+    },
+    {
       "id": "spawn_palette",
       "requires": "scene-editor",
       "title": "Spawn",

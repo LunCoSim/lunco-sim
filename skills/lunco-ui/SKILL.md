@@ -277,13 +277,10 @@ optional reusable Twin browser feature: it owns browser state, selected file/lib
 and filesystem/library sections, including the asset-provisioning dependency.
 Domain crates must not read the shell's private `WorkbenchLayout`; use
 `WorkbenchSnapshot` for layout facts and typed workbench/browser actions for
-navigation. Twin-root file rows queue source opens through `BrowserActions`;
-the browser dispatches them after rendering with the captured Twin root and a
-`LocalUser` origin, while domain documents stay with their owning dispatchers.
-Sections with an already resolved path can dispatch a typed command through
-`BrowserCtx::trigger_command` with its explicit origin. Scene Files keeps its
-large USD-layer group compact and expands groups that contain active search
-results.
+navigation. A domain adds a view to the Twin panel with `BrowserSections::add`:
+plain functions that say whether its data changed, make the `TreeRow`s and act on
+one. Files and classes open through `BrowserActions`, which the domain that owns
+the document takes; everything else is an ordinary command.
 
 Universal runtime inspections should read an authoritative view model produced
 outside egui. For ports, use `PortRegistry::entity_port_infos` so values,
@@ -737,11 +734,10 @@ only a live lease and the queue rejects a stale scope, Twin, or scene. Registrat
 owned, independently of an invocation's scene and callback leases. See the
 [invocation ownership contract](../../docs/architecture/rhai-integration.md#how-to-load--run-a-scenario).
 
-For Twin-browser work, use `lunco_workbench_browser::BrowserQuery` as the single
-transient search field. Sections filter their own authoritative view-models by
-human-readable names/paths, retain matching ancestors, and emit the existing
-typed navigation actions. Do not add a per-domain search resource or make the
-browser search generated ids.
+The Twin panel searches the rows of its view as every tree panel does. Give a row
+extra text to be found by in `TreeRow::search`, not in its label. Row keys must
+differ between views, because the panel remembers open branches by key. Do not add
+a search per domain. A view that loads its branches lazily gets the search text.
 Shared scene-catalog choices retire closed-mount entries at `TwinClosed`; the
 catalog owner invalidates scan generations while preserving application library
 and surviving-mount entries. Native spawn preflight uses the discovered asset's
@@ -1128,13 +1124,13 @@ keep background previews parked so they cannot cover the live world.
 The Twin panel defaults to the active Twin's files. Its selector displays one
 registered Files, Library or specialist view at a time. **Generated Modelica**
 reads current scene network metadata directly and opens the existing read-only
-Modelica document in Text or Diagram mode. Changing views clears
-`BrowserQuery`; `SetBrowserSection` rejects unknown identities without changing
+Modelica document in Text or Diagram mode. Changing views clears the
+search; `SetBrowserSection` rejects unknown identities without changing
 selection. Untitled/loose documents get standalone rows; saved Twin files appear
 once with open/dirty markers. Scene choices remain in Scenarios. Editor tab
 hover/context menus consume exact URI/purpose from `navigation_source`, with
 Reveal in Twin using the existing typed command. Keep source context local to
-its tab. The file tree rebuilds on workspace/query changes outside paint;
+its tab. A view makes its rows again only when its data changed;
 scene choices use `list_indexed_scene_assets` over admitted inventories.
 
 Quick navigation uses the core `NavigationRegistry` provider mechanism. Reuse

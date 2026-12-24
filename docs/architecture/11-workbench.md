@@ -913,45 +913,40 @@ workspace width, with about 22% for the side browser and 54% for the center.
 
 ### 5a. Twin browser and domain views
 
-`lunco-workbench-browser` supplies one `TwinBrowserPanel`, titled **Twin**,
+`lunco-workbench-browser` supplies one HTML tree panel, titled **Twin**,
 with stable identity `lunco.workbench.twin_browser`. Files is the default view.
-Its root uses the active Twin's manifest name, and indexed file rows carry
-open/dirty markers. Untitled and loose documents have separate rows; saved Twin
+Its root uses the active Twin's manifest name, and file rows say whether they are
+open or unsaved. Untitled and loose documents have separate rows; saved Twin
 files appear once in their folders.
 
-A single selector chooses Files, Libraries, Modelica, Generated Modelica,
-open USD documents, Connections, Twin resources or Scene files. Generated
-Modelica lists the current scene’s synthesized read-only network documents
-from the projection owner. Compact rows group by the composed path owner,
-using the shared human-readable identifier formatter and tree disclosure. The
-right-aligned Source control opens text, selecting the model opens its diagram,
-and expanding a row reveals exact paths, classes, interfaces and topology. It filters by
-network, generated filename, and member identities; no authored file or
-second source cache is created. Closing a generated editor tab leaves the live
-network intact; projection retirement closes its editor views through the
-document registry lifecycle event. Scene files lists the resolved
-references of the open scene, including its Modelica source files, with paths
-relative to the active Twin or library root. Only the selected owner renders.
-The `BrowserSectionRegistry` remains the contribution owner; sections publish
-ids, titles, render order and a view-specific search hint, consume domain view
-models, and emit `BrowserActions` or typed commands. All sections use the same
-`BrowserQuery`. The browser's compact actions menu offers
-Open Twin, Find file and Recent Twins. View and quick navigation can reopen the
-Twin panel. All these surfaces consume the same existing commands.
+A single selector chooses Files, LunCo Library, Modelica, Generated Modelica,
+open USD documents, Connections, Twin resources or Scene files, and only the
+chosen view makes rows. Generated Modelica lists the current scene’s synthesized
+read-only network documents from the projection owner, grouped by the composed
+path owner. Pressing a model opens its diagram, its menu opens the source, and
+its branch holds the exact paths, classes, interfaces and topology; no authored
+file or second source cache is created. Closing a generated editor tab leaves the
+live network intact; projection retirement closes its editor views through the
+document registry lifecycle event. Scene files lists the resolved references of
+the open scene, including its Modelica source files, with paths relative to the
+active Twin or library root.
+
+A domain adds a view with `BrowserSections::add`: an id, a title, its order, the
+menus of its rows, and functions that say whether its data changed, make the rows
+and act on one. `TreePanels` folds, searches and draws them
+([Trees](runtime-authored-ui.md#trees)). Views open files and classes through
+`BrowserActions`, which the domain that owns the document takes, and send ordinary
+commands for the rest. The Twin menu of the panel offers Open Twin, Find file and
+the recent Twins. View and quick navigation can reopen the panel.
 
 ### 5b. Browser search and reveal
 
-`BrowserView.section` and `BrowserQuery.text` are transient reflected owner
-resources. `SetBrowserSection` validates the registered identity and clears the
-filter when choosing a view. Invalid views reject without changing selection.
-The selected section supplies the search hint so the shared filter makes its
-current scope clear.
-The file tree rebuilds outside painting on workspace/filter changes; painting
-visits expanded branches. Source reveal chooses Files or Libraries, filters the
-known exact source and opens matching ancestors, without opening a document or
-loading a scene. Active `TwinClosed` restores Files and clears the filter;
-inactive Twin closure preserves current navigation. Domain views retire their
-row state through the existing lifecycle callback.
+`BrowserView` is a transient reflected resource: the view and the revealed row.
+`SetBrowserSection` validates the identity and clears the search when choosing a
+view; an invalid one is refused without changing the selection. Source reveal
+chooses Files or LunCo Library, clears the search, selects the row of the exact
+source and opens the folders around it. The selection stays until the user acts on
+a row. Closing the active Twin restores Files without a search.
 
 ### 5c. Shared hierarchy presentation
 
@@ -1849,8 +1844,8 @@ Save-As picker cancellation/unsupported result, or `DocumentSaveFailed` releases
 the pending close and cancels the remaining prompts for that request. Completed
 saves remain saved; cancellation never fabricates a successful write.
 
-Twin files projects `UnsavedDocs` from the shared workspace ledger, so dirty
-markers cover every registered document domain through one change-gated writer.
+Twin files marks unsaved documents from the shared workspace ledger, which covers
+every registered document domain.
 
 
 `SaveScenario` retains the original command and transport context through

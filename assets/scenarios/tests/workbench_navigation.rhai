@@ -61,14 +61,14 @@ fn inspect_preview(me) {
     print("NAV_CAPTURE:preview");
 }
 fn reveal_source(me) { cmd("RevealNavigationSource", #{uri: this.source}); }
-fn revealed(me) { get_setting("BrowserView.section") == "lunco.workbench.files" && get_setting("BrowserQuery.text").ends_with("site.usda") }
+fn revealed(me) { get_setting("BrowserView.section") == "lunco.workbench.files" && get_setting("BrowserView.revealed").ends_with("site.usda") }
 fn choose_generated(me) {
-    this = record(this, revealed(me), "revealing a document selects Files and filters its exact source");
+    this = record(this, revealed(me), "revealing a document selects its exact source in Files");
     cmd("SetBrowserSection", #{id: "lunco.modelica.generated"});
 }
 fn generated_view_ready(me) { get_setting("BrowserView.section") == "lunco.modelica.generated" }
 fn inspect_generated_view(me) {
-    this = record(this, generated_view_ready(me) && get_setting("BrowserQuery.text") == "", "Generated Modelica is a separate registered view with its own cleared filter");
+    this = record(this, generated_view_ready(me) && get_setting("BrowserView.revealed") == "", "Generated Modelica is a separate view without the revealed row");
     this = record(this, nav().scene_path == this.scene, "choosing generated sources preserves the scene");
     print("NAV_CAPTURE:generated-view");
 }
@@ -76,7 +76,7 @@ fn choose_library(me) { cmd("SetBrowserSection", #{id: "lunco.workbench.library"
 fn library_view_ready(me) { get_setting("BrowserView.section") == "lunco.workbench.library" }
 fn inspect_library_view(me) {
     print("NAV_CAPTURE:library-view");
-    this = record(this, get_setting("BrowserQuery.text") == "", "choosing Libraries clears the Files filter and replaces its contents");
+    this = record(this, get_setting("BrowserView.revealed") == "", "choosing the library replaces the Files view");
     this.rejection = cmd("SetBrowserSection", #{id: "missing-browser-view-7492"});
 }
 fn view_rejection_ready(me) {
@@ -172,7 +172,7 @@ fn replace_twin(me) { cmd("OpenTwin", #{path: this.replacement}); }
 fn replacement_ready(me) { let current = nav(); current.twin_id != () && current.twin_id != this.twin }
 fn inspect_retirement(me) {
     let current = nav();
-    this = record(this, get_setting("BrowserView.section") == "lunco.workbench.files" && get_setting("BrowserQuery.text") == "", "Twin replacement restores the single Files view and clears its filter");
+    this = record(this, get_setting("BrowserView.section") == "lunco.workbench.files" && get_setting("BrowserView.revealed") == "", "Twin replacement restores the Files view");
     this = record(this, !current.open && current.query == "" && !current.can_back && current.source == (), "Twin replacement retires search, source context, and navigation history");
     this = finish(this, "");
 }
