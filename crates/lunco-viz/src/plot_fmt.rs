@@ -150,6 +150,50 @@ fn compact_number(v: f64) -> String {
     }
 }
 
+/// Compact, fixed-width formatter for in-plot axis labels. Engineering
+/// suffixes (n/μ/m/k/M/G/T) keep mid-range values readable, falling
+/// back to scientific notation outside that range so a numerical
+/// blow-up renders as `1e+87` instead of an unreadable string of
+/// digits that escapes the corner.
+pub fn engineering(v: f64) -> String {
+    if !v.is_finite() {
+        return "—".to_string();
+    }
+    if v == 0.0 {
+        return "0".to_string();
+    }
+    let av = v.abs();
+    // Out of engineering range — fall back to compact scientific.
+    if !(1.0e-9..1.0e15).contains(&av) {
+        return format!("{:.1e}", v);
+    }
+    let (scale, suffix) = if av >= 1.0e12 {
+        (1.0e12, "T")
+    } else if av >= 1.0e9 {
+        (1.0e9, "G")
+    } else if av >= 1.0e6 {
+        (1.0e6, "M")
+    } else if av >= 1.0e3 {
+        (1.0e3, "k")
+    } else if av >= 1.0 {
+        (1.0, "")
+    } else if av >= 1.0e-3 {
+        (1.0e-3, "m")
+    } else if av >= 1.0e-6 {
+        (1.0e-6, "μ")
+    } else {
+        (1.0e-9, "n")
+    };
+    let scaled = v / scale;
+    if scaled.abs() >= 100.0 {
+        format!("{:.0}{}", scaled, suffix)
+    } else if scaled.abs() >= 10.0 {
+        format!("{:.1}{}", scaled, suffix)
+    } else {
+        format!("{:.2}{}", scaled, suffix)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

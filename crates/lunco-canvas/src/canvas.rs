@@ -506,7 +506,9 @@ impl Canvas {
         }
 
         for overlay in &mut self.overlays {
-            if !self.show_controls && overlay.is_control() { continue; }
+            if !self.show_controls && overlay.is_control() {
+                continue;
+            }
             let mut ctx = crate::overlay::OverlayCtx {
                 scene: &self.scene,
                 selection: &self.selection,

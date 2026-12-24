@@ -4,9 +4,9 @@
 // no Rust code: two data sources, three kinds of node with an HTML template,
 // vector icons and a small plot, and context menus. This scenario owns the
 // rows, as a Twin does: it publishes them and answers every edit. With the
-// real pointer and keyboard the test selects, drags, connects, deletes, opens
-// both context menus, zooms and pans. Negative cases: a move the owner refuses
-// goes back, and a row of an unknown kind raises `value-dropped` while the rest
+// real pointer and keyboard the test selects, drags, connects, bends, sizes,
+// deletes, opens both context menus, zooms and pans. Negative cases: a move or a
+// size the owner refuses goes back, and a row of an unknown kind raises `value-dropped` while the rest
 // of the diagram stays. Screenshots are saved under target/scene-tests/.
 const TEST_KIND = "editor";
 
@@ -154,7 +154,10 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.stage == "canvas menu" {
-        if this.publish("canvas_commands", [#{ key: "add", label: "Add a pump here" }]) { this.next("parts"); }
+        if this.publish("canvas_commands", [
+            #{ key: "more", label: "Add", opens: "kinds" },
+            #{ list: "kinds", key: "add", label: "Add a pump here" }
+        ]) { this.next("parts"); }
         return;
     }
     if this.stage == "parts" {
@@ -189,6 +192,18 @@ fn on_tick(me, ctx) {
         if this.publish("pipes", this.pipes) { this.next("deleted"); }
         return;
     }
+    if this.stage == "refuse size" {
+        if this.publish("parts", this.parts) { this.next("size refused"); }
+        return;
+    }
+    if this.stage == "confirm bend" {
+        if this.publish("pipes", this.pipes) { this.next("bent"); }
+        return;
+    }
+    if this.stage == "shot bent" {
+        if this.shoot("bent") { this.edits = []; this.next("node menu"); }
+        return;
+    }
     if this.stage == "shot zoomed" {
         if this.shoot("zoomed") { this.next("pan"); }
         return;
@@ -221,7 +236,10 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.stage == "texts" {
-        if this.publish("pipe_values", [#{ key: "drain", text: "3 l/min", active: "true" }]) { this.next("shown"); }
+        if this.publish("pipe_values", [
+            #{ key: "drain", text: "3 l/min", active: "true", flow: "forward" },
+            #{ key: "supply", flow: "back" }
+        ]) { this.next("shown"); }
         return;
     }
     if this.stage == "shot ports" {
@@ -330,7 +348,56 @@ fn on_tick(me, ctx) {
     if this.stage == "deleted" {
         if this.waited < this.since + 20 { return; }
         this.check(view.wires.len() == 2, "the deleted wire is gone: " + view.wires);
-        this.next("node menu");
+        this.edits = [];
+        this.next("size");
+        return;
+    }
+    if this.stage == "size" {
+        let plot = nodes.speed;
+        if this.sent == 0 {
+            this.kept = [plot.center[0] + plot.width / 2.0 * view.zoom, plot.center[1] + plot.height / 2.0 * view.zoom];
+        }
+        let from = this.kept;
+        if !this.dragged("Primary", from, [from[0] - 40.0, from[1] - 30.0]) || this.edits.is_empty() { return; }
+        let edit = this.edits[0];
+        this.check(edit.edit == "resize" && edit.node == "speed" && near(edit.width, 260.0 - 40.0 / view.zoom, 3.0)
+            && near(edit.height, 160.0 - 30.0 / view.zoom, 3.0), "a drag of the corner reports a size: " + edit);
+        this.check(plot.width < 250.0, "the size shows before it is answered: " + plot);
+        this.next("refuse size");
+        return;
+    }
+    if this.stage == "size refused" {
+        if this.waited < this.since + 20 { return; }
+        this.check(near(nodes.speed.width, 260.0, 0.01), "a refused size goes back: " + nodes.speed);
+        this.edits = [];
+        this.kept = view.wires["return"];
+        this.next("bend");
+        return;
+    }
+    if this.stage == "bend" {
+        // A piece of a wire only slides to its side, so drag along both axes.
+        let from = this.kept;
+        if !this.dragged("Primary", from, [from[0] + 25.0, from[1] + 25.0]) || this.edits.is_empty() { return; }
+        let edit = this.edits[0];
+        this.check(edit.edit == "bend" && edit.wire == "return" && edit.points.len() >= 2, "a drag of a wire reports its bends: " + edit);
+        let places = [];
+        for at in edit.points { places.push(at.x.to_string() + "," + at.y.to_string()); }
+        let pipe = this.pipes[1];
+        pipe.points = "";
+        for place in places { pipe.points += if pipe.points == "" { place } else { " " + place }; }
+        pipe.width = "1.5";
+        pipe.color = "#d08020";
+        this.pipes[1] = pipe;
+        this.kept = view.wires["return"];
+        this.next("confirm bend");
+        return;
+    }
+    if this.stage == "bent" {
+        if this.waited < this.since + 20 { return; }
+        let at = view.wires["return"];
+        this.check(near(at[0], this.kept[0], 1.0) && near(at[1], this.kept[1], 1.0), "the confirmed wire stays as it was bent: " + this.kept + " to " + at);
+        this.check(view.wires.len() == 2 && dropped() == (), "its row is accepted: " + dropped());
+        this.next("shot bent");
         return;
     }
     if this.stage == "node menu" {
@@ -359,10 +426,18 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.stage == "place" {
+        // "Add" leads to a list with "Back" and the pump.
+        if this.sent < 2 {
+            if this.waited < this.since + 20 { return; }
+            key(if this.sent == 0 { "ArrowDown" } else { "Enter" });
+            this.sent += 1;
+            this.since = this.waited;
+            return;
+        }
         if this.chosen.is_empty() { return; }
         let choice = this.chosen[0];
         this.check(choice.key == "add" && !("node" in choice) && near(parse_float(choice.y), 265.0, 5.0),
-            "the canvas menu reports the place: " + choice);
+            "a row of a list in the canvas menu reports the place: " + choice);
         this.kept = view.zoom;
         this.next("zoom");
         return;

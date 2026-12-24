@@ -15,21 +15,24 @@
 //! through [`RuntimeUiDiagrams`].
 //!
 //! The rows belong to the Twin. An edit shows at once and emits `edit_action`
-//! with `edit` = `move`, `connect` or `delete`; the Twin publishes the source
-//! again to confirm or refuse it. `tag:ui_editing` limits the edits: `layout`
-//! only moves nodes, and `none` only looks. A row that cannot be shown raises a
+//! with `edit` = `move`, `resize`, `connect`, `bend` or `delete`; the Twin
+//! publishes the source again to confirm or refuse it. `tag:ui_editing` limits the edits: `layout`
+//! only moves nodes, and `none` only looks. `tag:ui_snap` gives the step
+//! of a grid that nodes and bends are placed on, and `tag:ui_zoom_max` another
+//! largest zoom than the manifest's. A row that cannot be shown raises a
 //! `value-dropped` diagnostic and the rest of the diagram is drawn.
 //!
 //! The left button selects, drags nodes, draws a wire from a port and spans a
 //! selection box; the middle or right button pans, the wheel zooms, a double
-//! click emits `open_action` and a right click opens the context menu. With the keyboard focus, Delete removes the
-//! selection, Escape ends the gesture and Home fits the diagram to its node.
-//! The gestures are `lunco-canvas`'s. Classes for the stylesheet:
+//! click emits `open_action` and a right click opens the context menu. What the
+//! pointer rests on shows the hint its owner sets. With the keyboard focus,
+//! Delete removes the selection, Escape ends the gesture and Home fits the
+//! diagram to its node. The gestures are `lunco-canvas`'s. Classes for the stylesheet:
 //! `diagram-node` with `diagram-node-<kind>`, `diagram-port-label`,
-//! `diagram-picture-text`,
-//! `diagram-wire-label` with `active` and the wire's colour as `--ui-color`, and
-//! `menu-popup` with the menu items' classes. Text in a node is drawn above every node and wire. Give the
-//! element a size and `overflow: clip`.
+//! `diagram-picture-text`, `diagram-wire-label` with `active` and the wire's
+//! colour as `--ui-color`, and `menu-popup` with the menu items' classes. Text in
+//! a node is drawn above every node and wire. Give the element a size and
+//! `overflow: clip`.
 
 use super::chart::{COLOR_NAMES, theme_color};
 use super::diagram_draw::{
@@ -37,11 +40,12 @@ use super::diagram_draw::{
 };
 use super::diagram_html::{self as html, NodeHtml, body_place};
 use super::diagram_owner::{
-    RuntimeUiDiagramRequest, RuntimeUiDiagramView, RuntimeUiDiagrams, RuntimeUiPicture,
-    RuntimeUiPictureImage, RuntimeUiPictureText, RuntimeUiPictures,
+    RuntimeUiDiagramRequest, RuntimeUiDiagramView, RuntimeUiDiagrams, RuntimeUiPictureImage,
+    RuntimeUiPictureText, RuntimeUiPictures,
 };
 use super::diagram_text::{self as writing, DrawnText};
 use super::menu::{RuntimeUiHtmlMenu, drive_menu};
+use super::tooltip::RuntimeUiTooltip;
 use super::*;
 use bevy::a11y::AccessibilityNode;
 use bevy::ecs::system::SystemParam;
@@ -54,15 +58,13 @@ use bevy_ui_widgets::{MenuAction, MenuEvent};
 use lunco_canvas::{
     CanvasOps, DefaultTool, Edge, EdgeId, InputEvent, Modifiers, MouseButton, Node as CanvasNode,
     NodeId, Port, PortDir, PortId, PortRef, Pos, Rect as WorldRect, Scene, SceneEvent, SelectItem,
-    Selection, Tool, ToolOutcome, Viewport, ViewportConfig, port_edge_dir,
+    Selection, SnapSettings, Tool, ToolOutcome, Viewport, ViewportConfig, port_edge_dir,
     route_feedback_over_nodes, route_orthogonal, scene::empty_node_data,
 };
 use std::sync::Arc;
 
 const ZOOM_PER_LINE: f32 = 1.15;
 const PIXELS_PER_LINE: f32 = 40.0;
-/// Length of a wire's first and last piece, in diagram units.
-const WIRE_STUB: f32 = 18.0;
 const PORT_RADIUS: f32 = 4.0;
 /// From a port to its label, in diagram units.
 pub(super) const PORT_LABEL_GAP: f32 = 9.0;
@@ -74,6 +76,8 @@ const PORT_REACH: f32 = 6.0;
 const WIRE_REACH_PX: f32 = 4.0;
 /// A right press that moves further than this pans and opens no menu.
 const CLICK_TRAVEL_PX: f32 = 4.0;
+/// Side of the square around the pointer that a hint is shown next to.
+const HINT_REACH: f32 = 16.0;
 /// Frames a menu waits for the layout to place its anchor.
 const MENU_DELAY: u8 = 2;
 
@@ -110,9 +114,12 @@ pub(super) struct ShownNode {
     key: String,
     pub(super) kind: String,
     icon: Arc<DiagramPicture>,
+    /// The name of its picture, and the marks of its ports over it.
+    pictured: Option<String>,
+    marks: DiagramPicture,
     /// The texts of its picture, from the node's corner.
     pub(super) icon_texts: Vec<RuntimeUiPictureText>,
-    /// What these cover; it may be more than the node.
+    /// What its picture covers; it may be more than the node.
     icon_reach: Rect,
     pub(super) images: ShownImages,
     pub(super) html: NodeHtml,
@@ -152,6 +159,45 @@ impl ShownNode {
         )
     }
 
+    /// Put its icon together from the look of its kind, its picture and the
+    /// marks of its ports. Returns whether its texts differ.
+    fn dress(
+        &mut self,
+        look: &Look,
+        place: Option<[f64; 4]>,
+        pictures: &RuntimeUiPictures,
+    ) -> bool {
+        let picture = self.pictured.as_ref().and_then(|name| match place {
+            Some(place) => pictures.fitted(name, place),
+            None => pictures.natural(name),
+        });
+        let picture = picture.unwrap_or_default();
+        self.icon_reach = picture.area();
+        let icon = if self.marks.is_empty() && picture.shapes.is_empty() {
+            look.icon.clone()
+        } else {
+            let mut icon = (*look.icon).clone();
+            icon.extend(picture.shapes);
+            icon.extend(self.marks.iter().cloned());
+            Arc::new(icon)
+        };
+        // The same picture is not made again.
+        if *self.icon != *icon {
+            self.icon = icon;
+            self.redraw();
+        }
+        if self.images.wanted != picture.images {
+            self.images.wanted = picture.images;
+            self.images.stale = true;
+        }
+        let differ = self.icon_texts != picture.texts;
+        if differ {
+            self.icon_texts = picture.texts;
+            self.names_due = true;
+        }
+        differ
+    }
+
     /// Its HTML or icon looks different.
     pub(super) fn redraw(&mut self) {
         self.picture = None;
@@ -173,12 +219,19 @@ impl ShownNode {
 }
 
 pub(super) struct ShownWire {
-    key: String,
+    pub(super) key: String,
     directions: [PortDir; 2],
     pub(super) color: Color,
     pub(super) arrow: bool,
     /// Laid straight between its ports, even when it runs back.
     direct: bool,
+    /// Relative to the usual width.
+    pub(super) width: f32,
+    pub(super) smooth: bool,
+    /// Where it bends, if its row or the user says so.
+    points: Vec<Pos>,
+    /// Its ends when it was laid.
+    laid: Option<[Pos; 2]>,
     label: String,
 }
 
@@ -225,6 +278,14 @@ pub(super) struct Diagram {
     pub(super) links: Vec<ShownLink>,
     /// Published texts of wires and links, and whether they are active.
     texts: HashMap<String, (String, bool)>,
+    /// The wires that something moves along, and whether from their start.
+    pub(super) flows: HashMap<String, bool>,
+    /// The user can bend wires.
+    pub(super) bends: bool,
+    /// The nodes that cannot be selected.
+    inert: HashSet<NodeId>,
+    /// The grid that nodes and bends are placed on.
+    snap: Option<SnapSettings>,
     /// Nodes that move others along.
     carriers: Vec<(NodeId, Vec<NodeId>)>,
     pub(super) drawing: Drawing,
@@ -236,6 +297,8 @@ pub(super) struct Diagram {
     /// Publications of the node, wire, port and label sources: newest, and shown.
     newest: [u64; 4],
     shown: Option<[u64; 4]>,
+    /// The revision of the pictures it shows.
+    pictures_shown: u64,
     /// Edited rows by source and key, with the publication they were edited
     /// after. Only a later one replaces the edit.
     held: HashMap<(Source, String), u64>,
@@ -250,6 +313,12 @@ pub(super) struct Diagram {
     menu_anchor: Entity,
     menu_delay: u8,
     right_travel: f32,
+    /// The key of the node or wire under the pointer, where the pointer came to
+    /// it, and whether its owner was told.
+    hovered: Option<(String, Pos)>,
+    hover_told: bool,
+    /// Stands for what is hovered; the hint is shown next to it.
+    hint_anchor: Entity,
 }
 
 /// Sorted keys of the selected nodes and wires, and `<node key>.<port id>` of
@@ -332,6 +401,15 @@ pub(super) fn validate_diagrams(surface: &RuntimeUiSurfaceDefinition) -> Result<
                 return Err(format!("{at}: an action must not be empty"));
             }
         }
+        if diagram.bends && diagram.feedback_over_nodes {
+            return Err(format!("{at}: `bends` excludes `feedback_over_nodes`"));
+        }
+        if ![diagram.wire_stub, diagram.zoom_max]
+            .iter()
+            .all(|v| v.is_finite() && *v > 0.0)
+        {
+            return Err(format!("{at}: wire_stub and zoom_max must be positive"));
+        }
         if diagram.kinds.is_empty() {
             return Err(format!("{at}: a diagram needs at least one kind of node"));
         }
@@ -394,6 +472,16 @@ pub(super) fn validate_diagrams(surface: &RuntimeUiSurfaceDefinition) -> Result<
     Ok(())
 }
 
+/// A theme colour by its name, or `#rrggbb`.
+fn named_color(theme: &lunco_theme::Theme, name: &str) -> Option<Color> {
+    if COLOR_NAMES.contains(&name) {
+        return Some(bevy_color(theme_color(theme, name)));
+    }
+    name.starts_with('#')
+        .then(|| Srgba::hex(name).ok())?
+        .map(Color::from)
+}
+
 /// A kind's icon and port dots for the shader, which works in `f32`.
 fn picture(kind: &RuntimeUiDiagramKind, theme: &lunco_theme::Theme) -> DiagramPicture {
     let color = |name: &Option<String>| {
@@ -423,6 +511,7 @@ fn picture(kind: &RuntimeUiDiagramKind, theme: &lunco_theme::Theme) -> DiagramPi
             stroke: color(&shape.stroke),
             width: DiagramStroke::World(shape.stroke_width as f32),
             dash: None,
+            speed: 0.0,
         }
     });
     let ports = kind
@@ -436,10 +525,9 @@ fn picture(kind: &RuntimeUiDiagramKind, theme: &lunco_theme::Theme) -> DiagramPi
 fn port_shape(
     at: Vec2,
     shape: &str,
-    color: Option<&str>,
+    named: Option<Color>,
     theme: &lunco_theme::Theme,
 ) -> Option<DiagramShape> {
-    let named = color.map(|name| bevy_color(theme_color(theme, name)));
     let empty = bevy_color(theme.tokens.surface_raised);
     let border = bevy_color(theme.tokens.text_subdued);
     let (outline, points, fill, stroke) = match shape {
@@ -469,6 +557,7 @@ fn port_shape(
         stroke,
         width: DiagramStroke::World(1.5),
         dash: None,
+        speed: 0.0,
     })
 }
 
@@ -504,6 +593,19 @@ fn attach_diagrams(
             .observe(|mut event: On<PointerDragEnd>| event.propagate(false))
             .observe(|mut event: On<PointerScroll>| event.propagate(false))
             .id();
+        let hint_anchor = commands
+            .spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: px(HINT_REACH),
+                    height: px(HINT_REACH),
+                    ..default()
+                },
+                Tags::default(),
+                Pickable::IGNORE,
+                ChildOf(entity),
+            ))
+            .id();
         let mut node = accesskit::Node::new(accesskit::Role::GraphicsDocument);
         if let Some(label) = tags.tags().get("aria_label") {
             node.set_label(label.clone());
@@ -512,13 +614,14 @@ fn attach_diagrams(
         commands
             .entity(entity)
             .insert((
-                Diagram::new(drawing, menu_anchor),
+                Diagram::new(drawing, menu_anchor, hint_anchor),
                 Pickable::default(),
                 AccessibilityNode(node),
                 TabIndex(0),
             ))
             .observe(press)
             .observe(move_pointer)
+            .observe(leave)
             .observe(release)
             .observe(click)
             .observe(begin_drag)
@@ -543,12 +646,49 @@ fn report_every_wire(_: &Scene, _: &PortRef, _: &PortRef) -> Result<(), String> 
     Ok(())
 }
 
+fn tool(bends: bool) -> DefaultTool {
+    let tool = DefaultTool::with_validator(report_every_wire);
+    if bends {
+        tool
+    } else {
+        tool.without_waypoint_editing()
+    }
+}
+
+/// The places in `x,y x,y`, or `None` when it is something else.
+fn points(list: &str) -> Option<Vec<Pos>> {
+    let point = |pair: &str| {
+        let (x, y) = pair.split_once(',')?;
+        let (x, y) = (x.parse::<f64>().ok()?, y.parse::<f64>().ok()?);
+        let at = Pos::new(x as f32, y as f32);
+        (at.x.is_finite() && at.y.is_finite()).then_some(at)
+    };
+    list.split_whitespace().map(point).collect()
+}
+
+/// The bends of a wire whose ends moved. The piece at each end keeps its
+/// direction.
+fn follow(points: &mut [Pos], before: [Pos; 2], now: [Pos; 2]) {
+    let last = points.len().wrapping_sub(1);
+    let mut end = |index: usize, before: Pos, now: Pos| {
+        if let Some(bend) = points.get_mut(index) {
+            if bend.x == before.x {
+                bend.x = now.x;
+            } else if bend.y == before.y {
+                bend.y = now.y;
+            }
+        }
+    };
+    end(0, before[0], now[0]);
+    end(last, before[1], now[1]);
+}
+
 fn keys(list: impl IntoIterator<Item = String>) -> HookValue {
     HookValue::Array(list.into_iter().map(HookValue::str).collect())
 }
 
 impl Diagram {
-    fn new(drawing: Drawing, menu_anchor: Entity) -> Self {
+    fn new(drawing: Drawing, menu_anchor: Entity, hint_anchor: Entity) -> Self {
         Self {
             scene: Scene::new(),
             viewport: Viewport {
@@ -560,11 +700,15 @@ impl Diagram {
                 ..default()
             },
             selection: Selection::default(),
-            tool: DefaultTool::with_validator(report_every_wire).without_waypoint_editing(),
+            tool: tool(false),
             nodes: default(),
             wires: default(),
             links: default(),
             texts: default(),
+            flows: default(),
+            bends: false,
+            inert: default(),
+            snap: None,
             carriers: default(),
             drawing,
             definition: None,
@@ -573,6 +717,7 @@ impl Diagram {
             looks: default(),
             newest: [0; 4],
             shown: None,
+            pictures_shown: 0,
             held: default(),
             edits: default(),
             opened: None,
@@ -581,6 +726,9 @@ impl Diagram {
             menu_anchor,
             menu_delay: 0,
             right_travel: 0.0,
+            hovered: None,
+            hover_told: true,
+            hint_anchor,
         }
     }
 
@@ -596,6 +744,39 @@ impl Diagram {
     pub(super) fn screen(&self) -> WorldRect {
         let size = self.drawing.size;
         WorldRect::from_min_size(Pos::new(0.0, 0.0), size.x, size.y)
+    }
+
+    /// What the nodes cover, or the pictures when these are all there is.
+    pub(super) fn bounds(&self) -> Option<WorldRect> {
+        let rects = |inert: bool| {
+            let nodes = self.scene.nodes();
+            let nodes = nodes.filter(move |(id, _)| self.inert.contains(*id) == inert);
+            let rects = nodes.filter_map(move |(id, node)| match inert {
+                true => Some(self.nodes.get(id)?.around(node.rect)),
+                false => Some(node.rect),
+            });
+            rects.reduce(WorldRect::union)
+        };
+        rects(false).or_else(|| rects(true))
+    }
+
+    /// The key of the node or wire at a point of the screen.
+    fn hit(&self, screen: Pos) -> Option<String> {
+        let world = self.viewport.screen_to_world(screen, self.screen());
+        if let Some((id, _)) = self.scene.hit_node(world, PORT_REACH) {
+            return Some(self.nodes.get(&id)?.key.clone());
+        }
+        let reach = WIRE_REACH_PX / self.viewport.zoom;
+        let wire = self.scene.hit_edge(world, reach)?;
+        Some(self.wires.get(&wire)?.key.clone())
+    }
+
+    fn hover(&mut self, hovered: Option<(String, Pos)>) {
+        let key = |hovered: &Option<(String, Pos)>| hovered.as_ref().map(|(key, _)| key.clone());
+        if key(&self.hovered) != key(&hovered) {
+            self.hovered = hovered;
+            self.hover_told = false;
+        }
     }
 
     fn node_id(&self, key: &str) -> Option<NodeId> {
@@ -641,18 +822,26 @@ impl Diagram {
             };
             let known = ids.get(key).copied();
             let held = self.held.contains_key(&(Source::Nodes, key.clone()));
-            let at = match known.and_then(|id| self.scene.node(id)) {
-                Some(node) if held => node.rect.min,
-                // Deleted here, and not yet confirmed or refused.
-                None if held => continue,
-                _ => Pos::new(x, y),
-            };
+            let here = known.and_then(|id| self.scene.node(id));
+            // Moved or sized here, or else deleted, and not yet confirmed or refused.
+            let kept = here.filter(|_| held).map(|node| node.rect);
+            if held && kept.is_none() {
+                continue;
+            }
+            let at = kept.map_or(Pos::new(x, y), |rect| rect.min);
             let own = |field: &str, usual: f64| {
                 number(row, field)
                     .filter(|size| *size > 0.0)
                     .unwrap_or(usual as f32)
             };
-            let size = [own("width", shape.width), own("height", shape.height)];
+            // An inert node takes no room, so nothing there is the user's to hit.
+            let size = if shape.inert {
+                [0.0; 2]
+            } else if let Some(rect) = kept {
+                [rect.width(), rect.height()]
+            } else {
+                [own("width", shape.width), own("height", shape.height)]
+            };
             let mut ports: Vec<Port> = shape
                 .ports
                 .iter()
@@ -676,7 +865,7 @@ impl Diagram {
                     continue;
                 }
                 let color = port.get("color").map(String::as_str);
-                let color = color.filter(|name| COLOR_NAMES.contains(name));
+                let color = color.and_then(|name| named_color(theme, name));
                 marks.extend(port_shape(vec2(x, y), text(port, "shape"), color, theme));
                 let list = |field| text(port, field).split_whitespace().map(str::to_owned);
                 let [gives, takes] = ["gives", "takes"].map(|field| list(field).collect());
@@ -690,6 +879,11 @@ impl Diagram {
             let id = known.unwrap_or_else(|| self.scene.alloc_node_id());
             ids.insert(key.clone(), id);
             stay.insert(id);
+            if shape.inert {
+                self.inert.insert(id);
+            } else {
+                self.inert.remove(&id);
+            }
             for port in &ports {
                 let direction = port_edge_dir(
                     port.local_offset.x / (size[0] * 0.5) - 1.0,
@@ -709,27 +903,15 @@ impl Diagram {
                 ports,
                 label: String::new(),
                 origin: Some(key.clone()),
-                resizable: false,
+                resizable: shape.resizable && self.editing == Editing::All,
                 visual_rect: None,
             });
-            let picture = shape
-                .picture
-                .zip(row.get("picture"))
-                .and_then(|(place, name)| pictures.fitted(name, place));
-            let picture = picture.unwrap_or_default();
-            let RuntimeUiPicture { shapes, texts, .. } = picture;
-            let icon = if marks.is_empty() && shapes.is_empty() {
-                look.icon.clone()
-            } else {
-                let mut icon = (*look.icon).clone();
-                icon.extend(shapes);
-                icon.extend(marks);
-                Arc::new(icon)
-            };
             let shown = self.nodes.entry(id).or_insert_with(|| ShownNode {
                 key: key.clone(),
                 kind: String::new(),
                 icon: default(),
+                pictured: None,
+                marks: default(),
                 icon_texts: default(),
                 icon_reach: default(),
                 images: default(),
@@ -746,24 +928,9 @@ impl Diagram {
                 words: default(),
                 behind: false,
             });
-            // The same picture is not made again.
-            if *shown.icon != *icon {
-                shown.icon = icon;
-                shown.redraw();
-            }
-            if shown.icon_texts != texts {
-                shown.icon_reach = texts
-                    .iter()
-                    .map(RuntimeUiPictureText::area)
-                    .fold(Rect::default(), |reach, area| reach.union(area));
-                shown.icon_texts = texts;
-                shown.names_due = true;
-                self.drawing.texts.names_due = true;
-            }
-            if shown.images.wanted != picture.images {
-                shown.images.wanted = picture.images;
-                shown.images.stale = true;
-            }
+            shown.pictured = row.get("picture").cloned();
+            shown.marks = marks;
+            self.drawing.texts.names_due |= shown.dress(look, shape.picture, pictures);
             shown.kind = kind.to_owned();
             shown.words = words;
             shown.behind = shape.behind;
@@ -788,6 +955,7 @@ impl Diagram {
             .collect();
         for id in gone {
             self.scene.remove_node(id);
+            self.inert.remove(&id);
         }
         let mut carried: HashMap<NodeId, Vec<NodeId>> = HashMap::default();
         for (key, row) in &graph.nodes {
@@ -806,17 +974,23 @@ impl Diagram {
         self.links.clear();
         for (key, row) in &graph.wires {
             if self.held.contains_key(&(Source::Wires, key.clone())) {
+                // Bent here, or else deleted, and not yet confirmed or refused.
+                let bent = wire_ids.get(key);
+                stay.extend(bent.filter(|id| self.scene.edge(**id).is_some()));
                 continue;
             }
             let color = match text(row, "color") {
                 "" => "muted",
-                name if COLOR_NAMES.contains(&name) => name,
-                name => {
-                    problems.push(format!("wire `{key}` has the unknown colour `{name}`"));
-                    "muted"
-                }
+                name => name,
             };
-            let color = bevy_color(theme_color(theme, color));
+            let color = named_color(theme, color).unwrap_or_else(|| {
+                problems.push(format!("wire `{key}` has the unknown colour `{color}`"));
+                bevy_color(theme_color(theme, "muted"))
+            });
+            let bends = points(text(row, "points")).unwrap_or_else(|| {
+                problems.push(format!("wire `{key}` needs `points` as `x,y x,y`"));
+                Vec::new()
+            });
             let arrow = text(row, "arrow") == "true";
             let label = text(row, "label").to_owned();
             let [from, to] = ["from", "to"].map(|field| text(row, field));
@@ -869,6 +1043,10 @@ impl Diagram {
                     color,
                     arrow,
                     direct: text(row, "route") == "direct",
+                    width: number(row, "width").filter(|w| *w > 0.0).unwrap_or(1.0),
+                    smooth: text(row, "smooth") == "true",
+                    points: bends,
+                    laid: None,
                     label,
                 },
             );
@@ -886,15 +1064,39 @@ impl Diagram {
         self.wires.retain(|id, _| scene.edge(*id).is_some());
         self.route();
         self.prune();
+        self.pictures_shown = pictures.revision();
         problems
     }
 
-    /// Lay every wire along the axes between its ports.
+    /// Draw anew the nodes whose picture is another one.
+    fn repicture(&mut self, pictures: &RuntimeUiPictures) {
+        let seen = std::mem::replace(&mut self.pictures_shown, pictures.revision());
+        let Some(definition) = &self.definition else {
+            return;
+        };
+        for node in self.nodes.values_mut() {
+            let changed = |name| pictures.changed_since(name, seen);
+            if !node.pictured.as_deref().is_some_and(changed) {
+                continue;
+            }
+            let look = self.looks.get(&node.kind);
+            let kind = definition.kinds.get(&node.kind);
+            if let (Some(look), Some(kind)) = (look, kind) {
+                self.drawing.texts.names_due |= node.dress(look, kind.picture, pictures);
+                self.drawing.stale = true;
+            }
+        }
+    }
+
+    /// Lay the wires along the axes between their ports, or where they bend. One
+    /// whose ends stay is left as it is: the user may be bending it.
     fn route(&mut self) {
         let over = self
             .definition
             .as_ref()
             .is_some_and(|definition| definition.feedback_over_nodes);
+        let stub = self.definition.as_ref();
+        let stub = stub.map_or(0.0, |definition| definition.wire_stub as f32);
         let wires = &self.wires;
         let mut routes = if over {
             route_feedback_over_nodes(&self.scene, |id| {
@@ -904,17 +1106,29 @@ impl Diagram {
         } else {
             Vec::new()
         };
-        routes.extend(self.scene.edges().filter_map(|(id, edge)| {
-            let wire = wires.get(id)?;
-            if over && !wire.direct {
-                return None;
+        for (id, edge) in self.scene.edges() {
+            let Some(wire) = self.wires.get_mut(id) else {
+                continue;
+            };
+            let Some((from, to)) = self.scene.edge_endpoint_positions(edge) else {
+                continue;
+            };
+            let before = wire.laid.replace([from, to]);
+            if over && !wire.direct || before == wire.laid {
+                continue;
             }
-            let (from, to) = self.scene.edge_endpoint_positions(edge)?;
+            if !wire.points.is_empty() {
+                if let Some(before) = before {
+                    follow(&mut wire.points, before, [from, to]);
+                }
+                routes.push((*id, wire.points.clone()));
+                continue;
+            }
             let [out, into] = wire.directions;
-            let points = route_orthogonal(from, out, to, into, WIRE_STUB);
+            let points = route_orthogonal(from, out, to, into, stub);
             let inner = points.len().saturating_sub(1).max(1);
-            Some((*id, points.get(1..inner).unwrap_or_default().to_vec()))
-        }));
+            routes.push((*id, points.get(1..inner).unwrap_or_default().to_vec()));
+        }
         for (id, points) in routes {
             if let Some(edge) = self.scene.edge_mut(id) {
                 edge.waypoints = points;
@@ -1007,7 +1221,7 @@ impl Diagram {
                 events: &mut events,
                 read_only: self.editing != Editing::All,
                 movable_layout: self.editing == Editing::Layout,
-                snap: None,
+                snap: self.snap,
                 show_edges: true,
             },
         );
@@ -1025,6 +1239,10 @@ impl Diagram {
                     node.rect = WorldRect::from_min_size(at, node.rect.width(), node.rect.height());
                 }
             }
+        }
+        let inert = self.selection.nodes().into_iter();
+        for id in inert.filter(|id| self.inert.contains(id)) {
+            self.selection.remove(SelectItem::Node(id));
         }
         if outcome == ToolOutcome::Consumed {
             self.drawing.stale = true;
@@ -1050,7 +1268,34 @@ impl Diagram {
                         ]));
                     }
                 }
-                SceneEvent::EdgeCreated { from, to, .. } => {
+                SceneEvent::NodeResized { id, new_rect, .. } => {
+                    if let Some(node) = self.nodes.get(&id) {
+                        self.held
+                            .insert((Source::Nodes, node.key.clone()), self.newest[0]);
+                        let float = |value: f32| HookValue::Float(f64::from(value));
+                        self.edits.push(HookValue::map([
+                            ("edit", HookValue::str("resize")),
+                            ("node", HookValue::str(node.key.clone())),
+                            ("x", float(new_rect.min.x)),
+                            ("y", float(new_rect.min.y)),
+                            ("width", float(new_rect.width())),
+                            ("height", float(new_rect.height())),
+                        ]));
+                    }
+                }
+                SceneEvent::EdgeWaypointsChanged { id, points } => {
+                    if let Some(wire) = self.wires.get_mut(&id) {
+                        self.held
+                            .insert((Source::Wires, wire.key.clone()), self.newest[1]);
+                        self.edits.push(HookValue::map([
+                            ("edit", HookValue::str("bend")),
+                            ("wire", HookValue::str(wire.key.clone())),
+                            ("points", places(&points)),
+                        ]));
+                        wire.points = points;
+                    }
+                }
+                SceneEvent::EdgeCreated { from, to, points } => {
                     let end = |port: &PortRef| {
                         let node = self.nodes.get(&port.node)?;
                         Some(HookValue::str(format!(
@@ -1064,6 +1309,7 @@ impl Diagram {
                             ("edit", HookValue::str("connect")),
                             ("from", from),
                             ("to", to),
+                            ("points", places(&points)),
                         ]));
                     }
                 }
@@ -1142,7 +1388,7 @@ impl Diagram {
         let screen = self.screen();
         match request {
             RuntimeUiDiagramRequest::Fit { margin } => {
-                if let Some(bounds) = self.scene.bounds() {
+                if let Some(bounds) = self.bounds() {
                     let (center, zoom) = self.viewport.fit_values(bounds, screen, margin as f32);
                     self.viewport.snap_to(center, zoom);
                 }
@@ -1187,6 +1433,16 @@ impl Diagram {
         }
         self.drawing.stale = true;
     }
+}
+
+fn places(points: &[Pos]) -> HookValue {
+    let place = |at: &Pos| {
+        HookValue::map([
+            ("x", HookValue::Float(f64::from(at.x))),
+            ("y", HookValue::Float(f64::from(at.y))),
+        ])
+    };
+    HookValue::Array(points.iter().map(place).collect())
 }
 
 fn rows_of(sources: &SurfaceRows, surface: &RuntimeUiSurfaceDefinition, source: &str) -> Rows {
@@ -1252,6 +1508,9 @@ fn sync_diagrams(
         {
             continue;
         }
+        if diagram.pictures_shown != feeds.pictures.revision() {
+            diagram.repicture(&feeds.pictures);
+        }
         let Some(id) = tags.tags().get("ui_diagram") else {
             continue;
         };
@@ -1293,6 +1552,14 @@ fn sync_diagrams(
                 _ => Editing::None,
             },
         };
+        let positive = |tag: &str| {
+            let value = tags.tags().get(tag)?.trim().parse::<f64>().ok()?;
+            (value.is_finite() && value > 0.0).then_some(value)
+        };
+        let snap = positive("ui_snap");
+        diagram.snap = snap.map(|step| SnapSettings { step: step as f32 });
+        let zoom_max = positive("ui_zoom_max");
+        diagram.viewport.config.zoom_max = zoom_max.unwrap_or(declared.zoom_max) as f32;
         let newest = [
             Some(&declared.nodes),
             Some(&declared.wires),
@@ -1310,12 +1577,16 @@ fn sync_diagrams(
             && diagram.editing == editing
             && !redefined
             && !themed
-            && !feeds.pictures.is_changed()
         {
             continue;
         }
         let diagram = &mut *diagram;
-        diagram.editing = editing;
+        if diagram.editing != editing {
+            diagram.editing = editing;
+            // Its nodes can be sized, or no longer.
+            diagram.shown = None;
+        }
+        diagram.bends = declared.bends && editing == Editing::All;
         diagram.newest = newest;
         diagram.surface.clone_from(&surface.layout_id);
         let default_theme;
@@ -1346,16 +1617,13 @@ fn sync_diagrams(
                 .collect();
             diagram.shown = None;
         }
-        if feeds.pictures.is_changed() {
-            diagram.shown = None;
-        }
         if redefined {
             diagram.definition = Some(declared.clone());
             for (_, mut node) in diagram.nodes.drain() {
                 node.images.clear(&mut commands);
                 node.html.clear(&mut commands);
             }
-            diagram.tool.cancel_in_flight();
+            diagram.tool = tool(declared.bends);
         }
         // A gesture works on the scene it started with.
         if diagram.shown == Some(diagram.newest) || diagram.tool.is_active() {
@@ -1365,13 +1633,23 @@ fn sync_diagrams(
         if let Some(labels) = &declared.labels
             && shown.is_none_or(|shown| shown[3] != newest[3])
         {
-            diagram.texts = rows_of(&feeds.sources, definition, labels)
-                .into_iter()
-                .map(|(key, row)| {
-                    let active = text(&row, "active") == "true";
-                    (key, (text(&row, "text").to_owned(), active))
-                })
-                .collect();
+            let rows = rows_of(&feeds.sources, definition, labels);
+            let flows = rows.iter().filter_map(|(key, row)| {
+                let forward = match text(row, "flow") {
+                    "forward" => true,
+                    "back" => false,
+                    _ => return None,
+                };
+                Some((key.clone(), forward))
+            });
+            let flows = flows.collect();
+            diagram.drawing.stale |= diagram.flows != flows;
+            diagram.flows = flows;
+            let texts = rows.into_iter().map(|(key, row)| {
+                let active = text(&row, "active") == "true";
+                (key, (text(&row, "text").to_owned(), active))
+            });
+            diagram.texts = texts.collect();
             diagram.drawing.texts.wires_stale = true;
         }
         if shown.is_some_and(|shown| shown[..3] == newest[..3]) {
@@ -1694,14 +1972,65 @@ fn move_pointer(event: On<PointerMove>, mut pointer: DiagramPointer) {
                     screen,
                     modifiers,
                 });
+                diagram.hover(None);
+            } else {
+                let hovered = diagram.hit(screen);
+                diagram.hover(hovered.map(|key| (key, screen)));
             }
         },
     );
 }
 
+fn leave(event: On<PointerOut>, mut diagrams: Query<&mut Diagram>) {
+    if let Ok(mut diagram) = diagrams.get_mut(event.entity) {
+        diagram.hover(None);
+    }
+}
+
+/// Tell the owners what the pointer is over, and show what they say about it.
+fn show_hints(
+    mut diagrams: Query<&mut Diagram>,
+    mut anchors: Query<(&mut Node, &mut Tags)>,
+    mut owners: ResMut<RuntimeUiDiagrams>,
+    mut tooltip: ResMut<RuntimeUiTooltip>,
+    time: Res<Time<Real>>,
+) {
+    for mut diagram in &mut diagrams {
+        let Some(id) = diagram.definition.as_ref().map(|shown| shown.id.clone()) else {
+            continue;
+        };
+        if !diagram.hover_told {
+            diagram.hover_told = true;
+            let key = diagram.hovered.as_ref().map(|(key, _)| key.clone());
+            let since = key.as_ref().map(|_| time.elapsed());
+            owners.hover(&diagram.surface, &id, key);
+            tooltip.hover(diagram.hint_anchor, since);
+        }
+        let hint = owners.hint(&diagram.surface, &id).unwrap_or_default();
+        let Ok((mut node, mut tags)) = anchors.get_mut(diagram.hint_anchor) else {
+            continue;
+        };
+        if let Some((_, at)) = &diagram.hovered {
+            let place = (px(at.x), px(at.y));
+            if (node.left, node.top) != place {
+                (node.left, node.top) = place;
+            }
+        }
+        if tags.tags().get("ui_tooltip").map_or("", String::as_str) != hint {
+            tags.insert("ui_tooltip".to_owned(), hint.to_owned());
+        }
+    }
+}
+
 fn finish(diagram: &mut Diagram, screen: Pos, modifiers: Modifiers) {
     if diagram.tool.is_active() {
         let world = diagram.viewport.screen_to_world(screen, diagram.screen());
+        // The pointer may have moved on since the last move was seen.
+        diagram.input(InputEvent::PointerMove {
+            world,
+            screen,
+            modifiers,
+        });
         diagram.input(InputEvent::PointerUp {
             button: MouseButton::Primary,
             world,
@@ -1762,13 +2091,17 @@ fn click(
                 Some(_) => None,
                 None => diagram.scene.hit_edge(world, reach),
             };
-            let (source, target) = if let Some(node) = node.and_then(|id| diagram.nodes.get(&id)) {
+            let shown = node.and_then(|id| diagram.nodes.get(&id));
+            let list = shown.map(|node| text(&node.fields, "menu").to_owned());
+            let list = list.filter(|list| !list.is_empty());
+            let (source, target) = if let Some(node) = shown {
                 (menu.node, Some(("node", node.key.clone())))
             } else if let Some(wire) = wire.and_then(|id| diagram.wires.get(&id)) {
                 (menu.wire, Some(("wire", wire.key.clone())))
             } else {
                 (menu.canvas, None)
             };
+            let target = target.into_iter().chain(list.map(|list| ("ui_list", list)));
             if let Some(item) = node.map(SelectItem::Node).or(wire.map(SelectItem::Edge))
                 && !diagram.selection.contains(item)
             {
@@ -1922,6 +2255,8 @@ fn on_inspect_runtime_ui_diagrams(
                 ("center", place(node.rect.center())),
                 ("x", HookValue::Float(f64::from(node.rect.min.x))),
                 ("y", HookValue::Float(f64::from(node.rect.min.y))),
+                ("width", HookValue::Float(f64::from(node.rect.width()))),
+                ("height", HookValue::Float(f64::from(node.rect.height()))),
                 ("ports", HookValue::map(ports)),
             ]);
             Some((shown.key.clone(), value))
@@ -2005,6 +2340,7 @@ pub(super) fn install(app: &mut App) {
             report_diagrams,
             draw::draw_diagrams,
             publish_views,
+            show_hints,
             writing::write_texts,
         )
             .chain()
@@ -2029,7 +2365,7 @@ mod tests {
         let mut world = World::new();
         let element = world.spawn_empty().id();
         let drawing = Drawing::spawn(&mut world.commands(), element);
-        let mut diagram = Diagram::new(drawing, element);
+        let mut diagram = Diagram::new(drawing, element, element);
         let definition = definition(TANK);
         let look = Look {
             icon: default(),
@@ -2180,6 +2516,73 @@ mod tests {
             diagram.scene.node(b).unwrap().rect.min,
             Pos::new(340.0, 0.0)
         );
+    }
+
+    #[test]
+    fn a_wire_bends_where_its_row_or_the_user_says() {
+        let mut diagram = diagram();
+        let mut graph = rows();
+        let bends = "150,25 150,90 250,90 250,25";
+        graph.wires[0].1.insert("points".into(), bends.into());
+        graph.wires[0].1.insert("color".into(), "#00ff00".into());
+        diagram.newest = [1, 1, 0, 0];
+        assert_eq!(apply(&mut diagram, &graph), Vec::<String>::new());
+        let wire = *diagram.scene.edges().next().unwrap().0;
+        let shown = |diagram: &Diagram| diagram.scene.edge(wire).unwrap().waypoints.clone();
+        assert_eq!(shown(&diagram), points(bends).unwrap());
+
+        // The piece at a moved end keeps its direction.
+        let b = diagram.node_id("b").unwrap();
+        diagram.scene.node_mut(b).unwrap().rect =
+            WorldRect::from_min_size(Pos::new(300.0, 40.0), 100.0, 50.0);
+        diagram.route();
+        assert_eq!(
+            shown(&diagram)[2..],
+            [Pos::new(250.0, 90.0), Pos::new(250.0, 65.0)]
+        );
+
+        // The user's bends stay until the wires are published again.
+        let own = vec![Pos::new(200.0, 0.0)];
+        diagram.scene.edge_mut(wire).unwrap().waypoints = own.clone();
+        diagram.note_edits(vec![SceneEvent::EdgeWaypointsChanged {
+            id: wire,
+            points: own.clone(),
+        }]);
+        assert_eq!(diagram.edits.len(), 1);
+        diagram.newest = [2, 1, 0, 0];
+        apply(&mut diagram, &graph);
+        assert_eq!(shown(&diagram), own);
+        diagram.newest = [2, 2, 0, 0];
+        apply(&mut diagram, &graph);
+        assert_eq!(shown(&diagram), points(bends).unwrap());
+
+        graph.wires[0].1.insert("points".into(), "1;2".into());
+        assert_eq!(apply(&mut diagram, &graph).len(), 1);
+    }
+
+    #[test]
+    fn an_inert_node_is_out_of_the_way() {
+        let mut diagram = diagram();
+        let definition = diagram.definition.as_mut().unwrap();
+        let mut sign = definition.kinds["tank"].clone();
+        sign.inert = true;
+        definition.kinds.insert("sign".into(), sign);
+        let look = Look {
+            icon: default(),
+            template: None,
+        };
+        diagram.looks.insert("sign".into(), look);
+        let mut graph = rows();
+        let sign = row(&[("kind", "sign"), ("x", "-500"), ("y", "0")]);
+        graph.nodes.push(("s".into(), sign));
+        assert_eq!(apply(&mut diagram, &graph), Vec::<String>::new());
+        assert!(
+            diagram
+                .scene
+                .hit_node(Pos::new(-450.0, 20.0), 6.0)
+                .is_none()
+        );
+        assert_eq!(diagram.bounds().unwrap().min, Pos::new(0.0, 0.0));
     }
 
     #[test]

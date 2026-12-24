@@ -747,7 +747,7 @@ impl NodeVisual for PlotNodeVisual {
             // Hover tooltip used to spit raw f64 digits — when the
             // sim diverges to 1e260 that's a 300-character wall of
             // numbers that overflows the panel into adjacent UI.
-            // Route through `format_axis_value` for a compact form.
+            // Route through `engineering` for a compact form.
             .label_formatter({
                 let var = short_name(&self.data.signal_path).to_owned();
                 // egui_plot 0.36: single `HoverPosition` arg, returns `Option<String>`.
@@ -758,9 +758,9 @@ impl NodeVisual for PlotNodeVisual {
                     };
                     Some(format!(
                         "t: {} s\n{}: {}",
-                        format_axis_value(p.x),
+                        crate::plot_fmt::engineering(p.x),
                         var,
-                        format_axis_value(p.y)
+                        crate::plot_fmt::engineering(p.y)
                     ))
                 }
             });
@@ -852,14 +852,14 @@ impl NodeVisual for PlotNodeVisual {
             painter.text(
                 egui::pos2(plot_rect.min.x + pad, plot_rect.min.y + pad),
                 egui::Align2::LEFT_TOP,
-                format!("{var}: {}", format_axis_value(vmax)),
+                format!("{var}: {}", crate::plot_fmt::engineering(vmax)),
                 font.clone(),
                 label_color,
             );
             painter.text(
                 egui::pos2(plot_rect.min.x + pad, plot_rect.max.y - pad),
                 egui::Align2::LEFT_BOTTOM,
-                format!("{var}: {}", format_axis_value(vmin)),
+                format!("{var}: {}", crate::plot_fmt::engineering(vmin)),
                 font.clone(),
                 label_color,
             );
@@ -870,7 +870,7 @@ impl NodeVisual for PlotNodeVisual {
             painter.text(
                 egui::pos2(plot_rect.max.x - pad, plot_rect.max.y - pad),
                 egui::Align2::RIGHT_BOTTOM,
-                format!("t: {} s", format_axis_value(tmax)),
+                format!("t: {} s", crate::plot_fmt::engineering(tmax)),
                 font,
                 label_color,
             );
@@ -879,50 +879,6 @@ impl NodeVisual for PlotNodeVisual {
 
     fn debug_name(&self) -> &str {
         PLOT_NODE_KIND
-    }
-}
-
-/// Compact, fixed-width formatter for in-plot axis labels. Engineering
-/// suffixes (n/μ/m/k/M/G/T) keep mid-range values readable, falling
-/// back to scientific notation outside that range so a numerical
-/// blow-up renders as `1e+87` instead of an unreadable string of
-/// digits that escapes the corner.
-fn format_axis_value(v: f64) -> String {
-    if !v.is_finite() {
-        return "—".to_string();
-    }
-    if v == 0.0 {
-        return "0".to_string();
-    }
-    let av = v.abs();
-    // Out of engineering range — fall back to compact scientific.
-    if !(1.0e-9..1.0e15).contains(&av) {
-        return format!("{:.1e}", v);
-    }
-    let (scale, suffix) = if av >= 1.0e12 {
-        (1.0e12, "T")
-    } else if av >= 1.0e9 {
-        (1.0e9, "G")
-    } else if av >= 1.0e6 {
-        (1.0e6, "M")
-    } else if av >= 1.0e3 {
-        (1.0e3, "k")
-    } else if av >= 1.0 {
-        (1.0, "")
-    } else if av >= 1.0e-3 {
-        (1.0e-3, "m")
-    } else if av >= 1.0e-6 {
-        (1.0e-6, "μ")
-    } else {
-        (1.0e-9, "n")
-    };
-    let scaled = v / scale;
-    if scaled.abs() >= 100.0 {
-        format!("{:.0}{}", scaled, suffix)
-    } else if scaled.abs() >= 10.0 {
-        format!("{:.1}{}", scaled, suffix)
-    } else {
-        format!("{:.2}{}", scaled, suffix)
     }
 }
 

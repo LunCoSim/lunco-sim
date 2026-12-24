@@ -364,6 +364,7 @@ fn element_box(
             stroke: stroke.1,
             width: DiagramStroke::World(stroke.0 * scale),
             dash: None,
+            speed: 0.0,
         }
     };
     if edges == [edges[0]; 4] {

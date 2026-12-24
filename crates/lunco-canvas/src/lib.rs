@@ -82,7 +82,7 @@ pub use overlay::{Anchor, NavBarOverlay, Overlay, OverlayCtx};
 pub use route::{PortDir, port_edge_dir, route_feedback_over_nodes, route_orthogonal};
 pub use scene::{
     Edge, EdgeHitKind, EdgeId, Node, NodeData, NodeHitKind, NodeId, Port, PortId, PortRef, Pos,
-    Rect, Scene, empty_node_data,
+    Rect, Scene, edge_keys, empty_node_data,
 };
 pub use selection::{SelectItem, Selection};
 #[cfg(feature = "ui")]

@@ -8,7 +8,7 @@
 //! when one of its pictures changes or moves.
 
 use super::diagram::{DETAIL_ZOOM, Diagram, ShownLink};
-use super::diagram_owner::RuntimeUiPictureImage;
+use super::diagram_owner::{RuntimeUiPictureImage, turned};
 use super::diagram_text::Texts;
 use super::images::ImageAddress;
 use super::*;
@@ -44,6 +44,16 @@ const ARROW: [f32; 2] = [9.0, 5.0];
 const LINK_DASH: Vec2 = vec2(8.0, 6.0);
 /// Between the lines of links there and back, in diagram units.
 const LINK_LANE: f32 = 4.0;
+/// Length and distance of the marks that move along a wire, in logical pixels,
+/// their speed in logical pixels per second, and their width beside the wire's.
+const FLOW_DASH: Vec2 = vec2(5.0, 11.0);
+const FLOW_SPEED: f32 = 36.0;
+const FLOW_WIDTH: f32 = 2.5;
+/// Straight pieces for each piece of a smooth wire, and at most for all.
+const SMOOTH_PIECES: usize = 16;
+const SMOOTH_POINTS: usize = 240;
+/// Side of the handles of a selected wire, in logical pixels.
+const HANDLE_PX: f32 = 7.0;
 /// Radius of the ring around a port that a new wire may end at.
 const MATCH_RADIUS: f32 = 8.0;
 
@@ -92,6 +102,8 @@ pub struct DiagramShape {
     pub width: DiagramStroke,
     /// Length of a line's dashes and of the gaps, in logical pixels.
     pub dash: Option<Vec2>,
+    /// How fast the dashes move along the line, in logical pixels per second.
+    pub speed: f32,
 }
 
 impl DiagramShape {
@@ -107,21 +119,15 @@ impl DiagramShape {
         shape
     }
 
-    fn bounds(&self) -> Rect {
+    pub(super) fn bounds(&self) -> Rect {
         match self.outline {
             DiagramOutline::Line | DiagramOutline::Polygon => self
                 .points
                 .iter()
                 .fold(Rect::EMPTY, |rect, p| rect.union_point(*p)),
             DiagramOutline::Box | DiagramOutline::Ellipse => {
-                let (half, axis) = (self.points[1], self.points[2].abs());
-                Rect::from_center_half_size(
-                    self.points[0],
-                    vec2(
-                        half.x * axis.x + half.y * axis.y,
-                        half.x * axis.y + half.y * axis.x,
-                    ),
-                )
+                let half = turned(self.points[1], self.points[2]);
+                Rect::from_center_half_size(self.points[0], half)
             }
         }
     }
@@ -198,7 +204,9 @@ fn pack(picture: &[DiagramShape]) -> Option<Vec<(Rect, PictureUniform)>> {
             ),
             bounds: vec4(bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y),
             fill: match (shape.outline, shape.dash) {
-                (DiagramOutline::Line, dash) => dash.unwrap_or_default().extend(0.0).extend(0.0),
+                (DiagramOutline::Line, dash) => {
+                    dash.unwrap_or_default().extend(shape.speed).extend(0.0)
+                }
                 _ => shape.fill.to_linear().to_vec4(),
             },
             stroke: shape.stroke.to_linear().to_vec4(),
@@ -226,6 +234,9 @@ struct WireLook {
     width_px: f32,
     arrow: bool,
     dash: Option<Vec2>,
+    smooth: bool,
+    /// Something moves along it, or back.
+    flow: Option<bool>,
 }
 
 /// A wire's path, look and picture.
@@ -574,12 +585,48 @@ pub(super) fn plain_box(size: Vec2, color: Color) -> DiagramPicture {
         stroke: Color::NONE,
         width: DiagramStroke::World(0.0),
         dash: None,
+        speed: 0.0,
     }]
 }
 
+/// A curve through the points, in short straight pieces.
+fn smooth(points: &[Vec2]) -> Vec<Vec2> {
+    let pieces = points.len().saturating_sub(1);
+    if !(2..=SMOOTH_POINTS / 2).contains(&pieces) {
+        return points.to_vec();
+    }
+    let steps = SMOOTH_PIECES.min(SMOOTH_POINTS / pieces);
+    let at = |index: isize| points[index.clamp(0, pieces as isize) as usize];
+    let mut curve = vec![points[0]];
+    for piece in 0..pieces as isize {
+        // A Catmull-Rom spline.
+        let [before, from, to, after] = [-1, 0, 1, 2].map(|step| at(piece + step));
+        curve.extend((1..=steps).map(|step| {
+            let t = step as f32 / steps as f32;
+            0.5 * (2.0 * from
+                + (to - before) * t
+                + (2.0 * before - 5.0 * from + 4.0 * to - after) * t * t
+                + (3.0 * from - before - 3.0 * to + after) * t * t * t)
+        }));
+    }
+    curve
+}
+
 fn wire_picture(points: &[Vec2], look: WireLook) -> DiagramPicture {
-    let mut picture = line(points.to_vec(), look.color, look.width_px);
+    let path = if look.smooth {
+        smooth(points)
+    } else {
+        points.to_vec()
+    };
+    let mut picture = line(path, look.color, look.width_px);
     picture[0].dash = look.dash;
+    if let Some(forward) = look.flow {
+        let mut marks = picture[0].clone();
+        marks.width = DiagramStroke::Pixels(look.width_px * FLOW_WIDTH);
+        marks.dash = Some(FLOW_DASH);
+        marks.speed = if forward { FLOW_SPEED } else { -FLOW_SPEED };
+        picture.push(marks);
+    }
     if look.arrow
         && let [.., before, tip] = points
         && let Some(direction) = (*tip - *before).try_normalize()
@@ -593,6 +640,7 @@ fn wire_picture(points: &[Vec2], look: WireLook) -> DiagramPicture {
             stroke: Color::NONE,
             width: DiagramStroke::World(1.0),
             dash: None,
+            speed: 0.0,
         });
     }
     picture
@@ -645,7 +693,34 @@ fn line(points: Vec<Vec2>, color: Color, width_px: f32) -> DiagramPicture {
         stroke: color,
         width: DiagramStroke::Pixels(width_px),
         dash: None,
+        speed: 0.0,
     }]
+}
+
+/// A place the user can drag, full or hollow.
+fn handle(at: Vec2, color: Color, full: bool, zoom: f32) -> DiagramShape {
+    DiagramShape {
+        outline: DiagramOutline::Box,
+        points: vec![at, Vec2::splat(HANDLE_PX / zoom * 0.5), Vec2::X, Vec2::ZERO],
+        fill: if full { color } else { Color::NONE },
+        stroke: color,
+        width: DiagramStroke::Pixels(1.5),
+        dash: None,
+        speed: 0.0,
+    }
+}
+
+/// The handles of a selected wire: full where it bends, and hollow in the middle
+/// of the pieces between.
+fn wire_handles(points: &[Vec2], color: Color, zoom: f32) -> DiagramPicture {
+    let bends = points.iter().skip(1).rev().skip(1);
+    let pieces = points.windows(2).filter(|piece| {
+        // The tool takes no shorter one either.
+        piece[0].distance(piece[1]) > HANDLE_PX * 1.5 / zoom
+    });
+    let middles = pieces.map(|piece| handle((piece[0] + piece[1]) * 0.5, color, false, zoom));
+    let bends = bends.map(|at| handle(*at, color, true, zoom));
+    bends.chain(middles).collect()
 }
 
 fn vec(p: Pos) -> Vec2 {
@@ -681,7 +756,7 @@ pub(super) fn draw_diagrams(
         diagram.drawing.stale = false;
         let screen = diagram.screen();
         if !diagram.drawing.fitted
-            && let Some(bounds) = diagram.scene.bounds()
+            && let Some(bounds) = diagram.bounds()
         {
             let (center, zoom) = diagram.viewport.fit_values(bounds, screen, FIT_MARGIN_PX);
             diagram.viewport.snap_to(center, zoom);
@@ -787,7 +862,7 @@ pub(super) fn draw_diagrams(
                 .iter()
                 .any(|node| diagram.selection.contains(SelectItem::Node(*node))),
         };
-        let look = |color: Color, emphasized: bool, arrow: bool, dash: Option<Vec2>| WireLook {
+        let look = |color: Color, emphasized: bool, arrow: bool| WireLook {
             color: match (emphasized, tracing) {
                 (true, _) => highlight,
                 (false, true) => color.with_alpha(color.alpha() * UNTRACED_ALPHA),
@@ -799,11 +874,20 @@ pub(super) fn draw_diagrams(
                 WIRE_PX
             },
             arrow,
-            dash,
+            dash: None,
+            smooth: false,
+            flow: None,
         };
         let mut known = std::mem::take(&mut drawing.wires);
         let mut placed = Vec::new();
         let mut on_top = Vec::new();
+        // Where the selection can be dragged.
+        let selected = diagram.selection.nodes().into_iter();
+        let sized = selected.filter_map(|id| diagram.scene.node(id));
+        let sized = sized.filter(|node| node.resizable);
+        let mut handles: DiagramPicture = sized
+            .map(|node| handle(vec(node.rect.max), highlight, true, zoom))
+            .collect();
         let far = zoom < DETAIL_ZOOM && diagram.scene.edge_count() > MAX_SHAPES;
         for (id, edge) in diagram.scene.edges() {
             let (Some(shown), Some(points)) =
@@ -813,8 +897,17 @@ pub(super) fn draw_diagrams(
             };
             let emphasized =
                 diagram.selection.contains(SelectItem::Edge(*id)) || (tracing && traced(edge));
-            let look = look(shown.color, emphasized, shown.arrow && !far, None);
+            let look = look(shown.color, emphasized, shown.arrow && !far);
+            let look = WireLook {
+                width_px: look.width_px * shown.width,
+                smooth: shown.smooth,
+                flow: diagram.flows.get(&shown.key).copied().filter(|_| !far),
+                ..look
+            };
             let points: Vec<_> = points.into_iter().map(vec).collect();
+            if diagram.bends && diagram.selection.contains(SelectItem::Edge(*id)) {
+                handles.extend(wire_handles(&points, highlight, zoom));
+            }
             let mut wire = match known.remove(id) {
                 Some(wire) if wire.points == points && wire.look == look => wire,
                 old => {
@@ -849,7 +942,10 @@ pub(super) fn draw_diagrams(
             let Some(points) = link_points(&diagram.scene, link) else {
                 continue;
             };
-            let look = look(link.color, false, link.arrow, Some(LINK_DASH));
+            let look = WireLook {
+                dash: Some(LINK_DASH),
+                ..look(link.color, false, link.arrow)
+            };
             let points = points.map(vec).to_vec();
             let wire = match known.next() {
                 Some(wire) if wire.points == points && wire.look == look => wire,
@@ -873,6 +969,11 @@ pub(super) fn draw_diagrams(
 
         // The wire being drawn, selection frames and the rubber band.
         painter.clear(drawing.ghost.drain(..));
+        if !handles.is_empty() {
+            let made = painter.make(&handles, margin, ratio);
+            let handles = painter.spawn(&made, drawing.pictures, Z_MARKS);
+            drawing.ghost.extend(handles);
+        }
         let preview = diagram.tool.preview();
         if let Some(ToolPreview::GhostEdgeWithBends {
             from_world,
@@ -887,7 +988,8 @@ pub(super) fn draw_diagrams(
                 .map(vec)
                 .collect();
             let made = painter.make(&line(points, highlight, WIRE_PX), margin, ratio);
-            drawing.ghost = painter.spawn(&made, drawing.pictures, Z_MARKS);
+            let wire = painter.spawn(&made, drawing.pictures, Z_MARKS);
+            drawing.ghost.extend(wire);
         }
         if let Some(matching) = matching {
             let rings: DiagramPicture = matching
@@ -899,6 +1001,7 @@ pub(super) fn draw_diagrams(
                     stroke: highlight,
                     width: DiagramStroke::Pixels(WIRE_PX),
                     dash: None,
+                    speed: 0.0,
                 })
                 .collect();
             let made = painter.make(&rings, margin, ratio);

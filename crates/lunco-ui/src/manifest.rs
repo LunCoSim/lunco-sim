@@ -510,8 +510,9 @@ pub struct RuntimeUiDiagramDefinition {
     pub nodes: String,
     /// The data source of the wires. A row has `from` and `to`, each
     /// `<node key>.<port id>`, and may have a `color`, `arrow` = `true`,
-    /// `route` = `direct` and a `label`. Between two node keys it is a dashed
-    /// link that cannot be selected.
+    /// `route` = `direct`, a `label`, the `points` it bends at as `x,y x,y`, a
+    /// `width` relative to the others, and `smooth` = `true`. Between two node
+    /// keys it is a dashed link that cannot be selected.
     pub wires: String,
     /// The data source of ports that belong to one node, in addition to its
     /// kind's. A row has `node`, `port` (unique in the node), `x` and `y` from
@@ -524,6 +525,7 @@ pub struct RuntimeUiDiagramDefinition {
     /// The data source of texts on wires, by the wire's key: `text`, and
     /// `active` = `true` for the class `active`. It replaces the wire's
     /// `label` and may change often without the diagram being laid out again.
+    /// `flow` = `forward` or `back` shows something moving along the wire.
     #[serde(default)]
     pub labels: Option<String>,
     /// The kinds of node, by the name a node row's `kind` gives.
@@ -547,6 +549,24 @@ pub struct RuntimeUiDiagramDefinition {
     /// nodes.
     #[serde(default)]
     pub feedback_over_nodes: bool,
+    /// The user bends wires: an edit `bend`. Not with `feedback_over_nodes`.
+    #[serde(default)]
+    pub bends: bool,
+    /// Length of the first and last piece of a wire without `points`, in diagram
+    /// units.
+    #[serde(default = "default_diagram_wire_stub")]
+    pub wire_stub: f64,
+    /// The largest zoom, in logical pixels per diagram unit.
+    #[serde(default = "default_diagram_zoom_max")]
+    pub zoom_max: f64,
+}
+
+fn default_diagram_wire_stub() -> f64 {
+    18.0
+}
+
+fn default_diagram_zoom_max() -> f64 {
+    20.0
 }
 
 /// How the nodes of one kind look, in diagram units: logical pixels at zoom 1,
@@ -564,7 +584,8 @@ pub struct RuntimeUiDiagramKind {
     pub icon: Vec<RuntimeUiDiagramShape>,
     #[serde(default)]
     pub ports: Vec<RuntimeUiDiagramPort>,
-    /// Where the picture a row names is drawn: `[x, y, width, height]`. The
+    /// Where the picture a row names is drawn: `[x, y, width, height]`. Without
+    /// it, a picture keeps its size and starts at the node's corner. The
     /// application's owners provide the pictures.
     #[serde(default)]
     pub picture: Option<[f64; 4]>,
@@ -579,6 +600,12 @@ pub struct RuntimeUiDiagramKind {
     /// Draw the node under the wires, as a frame around others.
     #[serde(default)]
     pub behind: bool,
+    /// The user cannot select or move the node: only its picture is seen.
+    #[serde(default)]
+    pub inert: bool,
+    /// The user sizes the node by its lower right corner: an edit `resize`.
+    #[serde(default)]
+    pub resizable: bool,
 }
 
 /// A point of a node where wires connect.

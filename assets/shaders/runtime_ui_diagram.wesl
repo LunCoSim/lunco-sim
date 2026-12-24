@@ -3,6 +3,7 @@
 //! Draws a list of shapes in order from their exact geometry, so edges stay
 //! sharp at every zoom. A shape is a line, an even-odd filled polygon, a
 //! rounded box or an ellipse. `area` is the part of the picture its node covers.
+import bevy_render::globals::Globals;
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 
 const POLYGON: u32 = 1u;
@@ -16,7 +17,7 @@ struct Shape {
     info: vec4<f32>,
     bounds: vec4<f32>,
     // A line has no fill: length of its dashes and gaps in logical pixels, or
-    // zero for a whole line.
+    // zero for a whole line, and how many pixels the dashes move in a second.
     fill: vec4<f32>,
     stroke: vec4<f32>,
 };
@@ -29,6 +30,8 @@ struct Picture {
     points: array<vec4<f32>, 128>,
 };
 
+@group(0) @binding(1)
+var<uniform> globals: Globals;
 @group(1) @binding(0)
 var<uniform> picture: Picture;
 
@@ -98,8 +101,11 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
             d = path.x;
             let dash = shape.fill.x * picture.header.y * pixel;
             let period = dash + shape.fill.y * picture.header.y * pixel;
-            if (kind == 0u && dash > 0.0 && path.y % period > dash) {
-                continue;
+            if (kind == 0u && dash > 0.0) {
+                let moved = globals.time * shape.fill.z * picture.header.y * pixel;
+                if (fract((path.y - moved) / period) * period > dash) {
+                    continue;
+                }
             }
         } else {
             // Points: centre, half size, direction of the first axis, radius.

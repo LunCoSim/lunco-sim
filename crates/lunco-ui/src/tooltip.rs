@@ -19,11 +19,24 @@ const MAX_LINE_CHARS: usize = 48;
 /// The element under the pointer, when the pointer came to it, and the tooltip
 /// on screen.
 #[derive(Resource, Default)]
-struct RuntimeUiTooltip {
+pub(super) struct RuntimeUiTooltip {
     hovered: Option<(Entity, Duration)>,
     shown: Option<Shown>,
 }
 impl lunco_core::SceneResource for RuntimeUiTooltip {}
+
+impl RuntimeUiTooltip {
+    /// The pointer came to what `element` stands for, or left it.
+    pub(super) fn hover(&mut self, element: Entity, since: Option<Duration>) {
+        match since {
+            Some(since) => self.hovered = Some((element, since)),
+            None if self.hovered.is_some_and(|(hovered, _)| hovered == element) => {
+                self.hovered = None;
+            }
+            None => {}
+        }
+    }
+}
 
 struct Shown {
     target: Entity,

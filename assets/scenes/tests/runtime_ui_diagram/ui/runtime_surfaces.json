@@ -33,6 +33,7 @@
           "ports": "part_ports",
           "labels": "pipe_values",
           "trace": true,
+          "bends": true,
           "open_action": "cooling.open",
           "edit_action": "cooling.edit",
           "select_action": "cooling.select",
@@ -58,7 +59,7 @@
             },
             "plot": {
               "template": "ui/plot.html",
-              "width": 260, "height": 160,
+              "width": 260, "height": 160, "resizable": true,
               "ports": [ { "id": "in", "x": 0, "y": 80 } ]
             }
           }

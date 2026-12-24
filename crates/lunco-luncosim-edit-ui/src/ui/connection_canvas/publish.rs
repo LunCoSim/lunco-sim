@@ -66,35 +66,8 @@ fn css(color: egui::Color32) -> String {
 
 /// Rows keep their key while the connection exists, whatever else changes.
 pub(super) fn wire_keys(scene: &Scene) -> Vec<(EdgeId, String)> {
-    let end = |port: &PortRef| {
-        let node = scene.node(port.node)?;
-        Some(format!(
-            "{}.{}",
-            projection::diagram_key(node)?,
-            port.port.as_str()
-        ))
-    };
-    let mut wires: Vec<_> = scene
-        .edges()
-        .filter_map(|(id, edge)| Some((format!("{} > {}", end(&edge.from)?, end(&edge.to)?), *id)))
-        .collect();
-    wires.sort();
-    let mut keys: Vec<(EdgeId, String)> = Vec::with_capacity(wires.len());
-    let mut repeated = 0;
-    let mut previous = String::new();
-    for (key, id) in wires {
-        repeated = if key == previous { repeated + 1 } else { 0 };
-        previous.clone_from(&key);
-        keys.push((
-            id,
-            if repeated == 0 {
-                key
-            } else {
-                format!("{key} #{repeated}")
-            },
-        ));
-    }
-    keys
+    let key = |_, node: &lunco_canvas::Node| projection::diagram_key(node).map(str::to_owned);
+    lunco_canvas::edge_keys(scene, key)
 }
 
 pub(super) fn selected(state: &UsdCanvasSessionState) -> Selected {

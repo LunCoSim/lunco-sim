@@ -145,6 +145,7 @@ impl Place<'_> {
             fill: Color::NONE,
             stroke: color.map_or(Color::NONE, |color| self.color(color)),
             width: DiagramStroke::World(thickness as f32),
+            speed: 0.0,
             dash: match pattern {
                 LinePattern::Solid | LinePattern::None => None,
                 LinePattern::Dash => Some(vec2(5.0, 3.0)),

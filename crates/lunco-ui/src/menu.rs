@@ -6,21 +6,22 @@
 //! ```
 //!
 //! Source rows carry `key` and `label`; a row whose `disabled` is `true` is
-//! shown but cannot be chosen. Choosing an item emits `ui_action` with the
-//! menu's tags and the item's `key`, and stores nothing. The keyboard opens the
-//! menu with Enter, Space or an arrow, moves with Up, Down, Home and End,
-//! chooses with Enter or Space and closes with Escape. Classes: `menu`,
-//! `menu-label`, `menu-popup`, `menu-item`, `menu-item-label`, `focused` on the
-//! item the keyboard is on, and `disabled`.
+//! shown but cannot be chosen. A row with `opens` shows the rows whose `list`
+//! is that name instead, below a row that leads back. Choosing an item emits
+//! `ui_action` with the menu's tags and the item's `key`, and stores nothing.
+//! The keyboard opens the menu with Enter, Space or an arrow, moves with Up,
+//! Down, Home and End, chooses with Enter or Space and closes with Escape.
+//! Classes: `menu`, `menu-label`, `menu-popup`, `menu-item`, `menu-item-label`,
+//! `focused` on the item the keyboard is on, and `disabled`.
 
 use super::controls::*;
 use super::popup::PopupHost;
 use super::*;
 use bevy::a11y::AccessibilityNode;
 use bevy::input_focus::InputFocus;
-use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::input_focus::tab_navigation::{NavAction, TabIndex};
 use bevy::ui::InteractionDisabled;
-use bevy_ui_widgets::{Activate, MenuButton, MenuEvent};
+use bevy_ui_widgets::{Activate, MenuAction, MenuButton, MenuEvent};
 
 #[derive(Component, Default)]
 pub(super) struct RuntimeUiHtmlMenu;
@@ -35,6 +36,16 @@ pub(super) struct MenuRow {
     pub(super) key: String,
     pub(super) label: String,
     pub(super) enabled: bool,
+    /// The list this row leads to.
+    pub(super) opens: Option<String>,
+}
+
+/// The lists the user went through in an open menu, and whether its popup is to
+/// open again to show the last of them.
+#[derive(Component, Default)]
+pub(super) struct MenuPath {
+    lists: Vec<String>,
+    reopen: bool,
 }
 
 /// The classes of a popup row; `focused` joins them while the keyboard is on it.
@@ -51,13 +62,13 @@ pub(super) fn install(app: &mut App) {
                 .after(sync_runtime_ui_html_classes)
                 .before(bevy_hui::HuiSystems::Style),
             mark_focused_item.before(bevy_hui::HuiSystems::Style),
+            reopen_menus,
         ),
     );
 }
 
-/// The rows with a key and a label, in published order. With a `list`, only
-/// those whose `list` field names it, so the controls of a row list share one
-/// source.
+/// The rows with a key and a label, in published order. Those with a `list`
+/// belong to the controls and menu rows that name it, so many share one source.
 pub(super) fn menu_rows(rows: Option<&[ExposureValue]>, list: Option<&str>) -> Vec<MenuRow> {
     rows.unwrap_or_default()
         .iter()
@@ -69,13 +80,14 @@ pub(super) fn menu_rows(rows: Option<&[ExposureValue]>, list: Option<&str>) -> V
                     .find(|(field, _)| field == name)
                     .map(|(_, value)| value.clone())
             };
-            if list.is_some() && field("list").as_deref() != list {
+            if field("list").as_deref() != list {
                 return None;
             }
             Some(MenuRow {
                 key: field("key")?,
                 label: field("label")?,
                 enabled: field("disabled").as_deref() != Some("true"),
+                opens: field("opens"),
             })
         })
         .collect()
@@ -145,14 +157,14 @@ fn draw_menus(
 pub(super) fn drive_menu(
     mut event: On<MenuEvent>,
     mut commands: Commands,
-    menus: Query<&Tags, With<RuntimeUiHtmlMenu>>,
+    menus: Query<(&Tags, Option<&MenuPath>), With<RuntimeUiHtmlMenu>>,
     mut host: PopupHost,
     roots: Query<(Entity, &RuntimeUiSurface)>,
     parents: Query<&ChildOf>,
     sources: SurfaceRows,
 ) {
     let menu = event.source;
-    let Ok(tags) = menus.get(menu) else {
+    let Ok((tags, path)) = menus.get(menu) else {
         return;
     };
     event.propagate(false);
@@ -160,7 +172,24 @@ pub(super) fn drive_menu(
         return;
     };
     let popup = commands.spawn(popup).id();
-    for row in popup_rows(menu, tags, &roots, &parents, &sources) {
+    let lists = path.filter(|path| path.reopen);
+    let lists = lists.map(|path| path.lists.clone()).unwrap_or_default();
+    commands.entity(menu).insert(MenuPath {
+        lists: lists.clone(),
+        reopen: false,
+    });
+    if !lists.is_empty() {
+        let back = MenuRow {
+            key: String::new(),
+            label: "Back".to_owned(),
+            enabled: true,
+            opens: None,
+        };
+        let mut item = spawn_item(&mut commands, popup, back, "menu-item", "menu-item-label");
+        item.observe(lead(menu, lists[..lists.len() - 1].to_vec()));
+    }
+    let list = lists.last().map(String::as_str);
+    for row in popup_rows(menu, tags, list, &roots, &parents, &sources) {
         let classes = if row.enabled {
             "menu-item"
         } else {
@@ -168,8 +197,11 @@ pub(super) fn drive_menu(
         };
         let key = row.key.clone();
         let enabled = row.enabled;
+        let opens = row.opens.clone();
         let mut item = spawn_item(&mut commands, popup, row, classes, "menu-item-label");
-        if enabled {
+        if let Some(list) = opens.filter(|_| enabled) {
+            item.observe(lead(menu, [lists.clone(), vec![list]].concat()));
+        } else if enabled {
             item.observe(move |_: On<Activate>, mut writer: FieldWriter| {
                 writer.report(menu, "key", HookValue::str(key.clone()));
             });
@@ -177,10 +209,34 @@ pub(super) fn drive_menu(
     }
 }
 
-/// The rows a control's popup lists, or its `ui_empty` text.
+/// Show another list of the menu. Choosing a row closes the popup, so it opens
+/// again.
+fn lead(menu: Entity, lists: Vec<String>) -> impl FnMut(On<Activate>, Commands) {
+    move |_, mut commands| {
+        commands.entity(menu).insert(MenuPath {
+            lists: lists.clone(),
+            reopen: true,
+        });
+    }
+}
+
+fn reopen_menus(mut commands: Commands, menus: Query<(Entity, &MenuPath), Changed<MenuPath>>) {
+    for (source, path) in &menus {
+        if path.reopen {
+            commands.trigger(MenuEvent {
+                source,
+                action: MenuAction::Open(NavAction::First),
+            });
+        }
+    }
+}
+
+/// The rows a control's popup lists, or its `ui_empty` text. They are those of
+/// `list`, or else of the control's own.
 pub(super) fn popup_rows(
     control: Entity,
     tags: &Tags,
+    list: Option<&str>,
     roots: &Query<(Entity, &RuntimeUiSurface)>,
     parents: &Query<&ChildOf>,
     sources: &SurfaceRows,
@@ -188,13 +244,15 @@ pub(super) fn popup_rows(
     let rows = runtime_ui_surface_ancestor(control, roots, parents)
         .and_then(|root| roots.get(root).ok())
         .and_then(|(_, surface)| sources.get(&surface.namespace, tags.tags().get("ui_source")?));
-    let mut rows = menu_rows(rows, tags.tags().get("ui_list").map(String::as_str));
+    let own = tags.tags().get("ui_list").map(String::as_str);
+    let mut rows = menu_rows(rows, list.or(own));
     if rows.is_empty() {
         let label = tags.tags().get("ui_empty").cloned();
         rows.push(MenuRow {
             key: String::new(),
             label: label.unwrap_or_else(|| "Nothing to choose yet".to_owned()),
             enabled: false,
+            opens: None,
         });
     }
     rows
@@ -301,5 +359,8 @@ mod tests {
         };
         assert_eq!(listed("axis"), ["X"]);
         assert!(listed("wheel").is_empty());
+        let own = menu_rows(Some(&shared), None);
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0].key, "free");
     }
 }

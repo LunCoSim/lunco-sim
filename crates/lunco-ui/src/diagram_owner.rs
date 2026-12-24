@@ -44,6 +44,9 @@ pub struct RuntimeUiDiagrams {
     views: HashMap<Id, RuntimeUiDiagramView>,
     /// Asked, and the view after it not reported yet.
     unsettled: HashSet<Id>,
+    /// The key of the node or wire under the pointer.
+    hovered: HashMap<Id, String>,
+    hints: HashMap<Id, String>,
 }
 
 impl RuntimeUiDiagrams {
@@ -68,6 +71,36 @@ impl RuntimeUiDiagrams {
         !self
             .unsettled
             .contains(&(surface.to_owned(), diagram.to_owned()))
+    }
+
+    /// The key of the node or wire under the pointer.
+    pub fn hovered(&self, surface: &str, diagram: &str) -> Option<&str> {
+        let id = (surface.to_owned(), diagram.to_owned());
+        self.hovered.get(&id).map(String::as_str)
+    }
+
+    /// The text shown once the pointer has rested on what is hovered.
+    pub fn set_hint(&mut self, surface: &str, diagram: &str, hint: Option<String>) {
+        let id = (surface.to_owned(), diagram.to_owned());
+        match hint {
+            Some(hint) => self.hints.insert(id, hint),
+            None => self.hints.remove(&id),
+        };
+    }
+
+    pub(super) fn hint(&self, surface: &str, diagram: &str) -> Option<&str> {
+        let id = (surface.to_owned(), diagram.to_owned());
+        self.hints.get(&id).map(String::as_str)
+    }
+
+    pub(super) fn hover(&mut self, surface: &str, diagram: &str, key: Option<String>) {
+        let id = (surface.to_owned(), diagram.to_owned());
+        // The hint is about what was hovered before.
+        self.hints.remove(&id);
+        match key {
+            Some(key) => self.hovered.insert(id, key),
+            None => self.hovered.remove(&id),
+        };
     }
 
     pub(super) fn has_requests(&self) -> bool {
@@ -105,78 +138,27 @@ pub struct RuntimeUiPicture {
     pub images: Vec<RuntimeUiPictureImage>,
 }
 
-/// A text in the middle of a box of a picture.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RuntimeUiPictureText {
-    pub text: String,
-    pub color: Color,
-    pub center: Vec2,
-    /// The direction the text runs in, of length 1.
-    pub axis: Vec2,
-    /// Font size.
-    pub font: f32,
-    /// The font is made smaller for a longer text.
-    pub width: Option<f32>,
-}
-
-impl RuntimeUiPictureText {
-    /// An upright box around the text, however it is turned.
+impl RuntimeUiPicture {
+    /// What it covers, and the origin.
     pub(super) fn area(&self) -> Rect {
-        let width = self.width.unwrap_or(self.font * self.text.len() as f32);
-        let half = vec2(width, self.font) * 0.5;
-        let axis = self.axis.abs();
-        let turned = vec2(
-            half.x * axis.x + half.y * axis.y,
-            half.x * axis.y + half.y * axis.x,
-        );
-        Rect::from_center_half_size(self.center, turned)
-    }
-}
-
-/// An image in a box of a picture, once the owner has loaded it with
-/// [`RuntimeUiImages`](crate::RuntimeUiImages).
-#[derive(Clone, Debug, PartialEq)]
-pub struct RuntimeUiPictureImage {
-    pub address: String,
-    pub center: Vec2,
-    pub half: Vec2,
-    /// The direction of its lines, of length 1.
-    pub axis: Vec2,
-}
-
-/// The pictures that rows of engine panels name.
-#[derive(Resource, Default)]
-pub struct RuntimeUiPictures(HashMap<String, RuntimeUiPicture>);
-
-impl RuntimeUiPictures {
-    /// Give a picture, and tell whether it is a new one.
-    pub fn set(&mut self, name: &str, picture: RuntimeUiPicture) -> bool {
-        if self.0.get(name) == Some(&picture) {
-            return false;
-        }
-        self.0.insert(name.to_owned(), picture);
-        true
+        let shapes = self.shapes.iter().map(DiagramShape::bounds);
+        let texts = self.texts.iter().map(RuntimeUiPictureText::area);
+        let images = self
+            .images
+            .iter()
+            .map(|image| Rect::from_center_half_size(image.center, turned(image.half, image.axis)));
+        let parts = shapes.chain(texts).chain(images);
+        parts.fold(Rect::default(), |all, part| all.union(part))
     }
 
-    pub fn contains(&self, name: &str) -> bool {
-        self.0.contains_key(name)
-    }
-
-    /// Forget the pictures whose name is not kept.
-    pub fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
-        self.0.retain(|name, _| keep(name));
-    }
-
-    /// The picture as large as fits the middle of `[x, y, width, height]`.
-    pub(super) fn fitted(&self, name: &str, place: [f64; 4]) -> Option<RuntimeUiPicture> {
-        let picture = self.0.get(name)?;
-        let [x, y, width, height] = place.map(|value| value as f32);
-        let scale = (width / picture.size.x).min(height / picture.size.y);
+    /// The picture as large as fits the middle of `place`.
+    pub fn fitted(&self, place: Rect) -> Option<Self> {
+        let scale = (place.width() / self.size.x).min(place.height() / self.size.y);
         if !(scale.is_finite() && scale > 0.0) {
             return None;
         }
-        let corner = vec2(x + width * 0.5, y + height * 0.5) - picture.size * scale * 0.5;
-        let shapes = picture.shapes.iter().map(|shape| {
+        let corner = place.center() - self.size * scale * 0.5;
+        let shapes = self.shapes.iter().map(|shape| {
             let mut shape = shape.clone();
             match shape.outline {
                 DiagramOutline::Line | DiagramOutline::Polygon => {
@@ -200,23 +182,129 @@ impl RuntimeUiPictures {
             }
             shape
         });
-        let texts = picture.texts.iter().map(|text| RuntimeUiPictureText {
+        let texts = self.texts.iter().map(|text| RuntimeUiPictureText {
             center: corner + text.center * scale,
             font: text.font * scale,
             width: text.width.map(|width| width * scale),
             ..text.clone()
         });
-        let images = picture.images.iter().map(|image| RuntimeUiPictureImage {
+        let images = self.images.iter().map(|image| RuntimeUiPictureImage {
             center: corner + image.center * scale,
             half: image.half * scale,
             ..image.clone()
         });
-        Some(RuntimeUiPicture {
-            size: picture.size * scale,
+        Some(Self {
+            size: self.size * scale,
             shapes: shapes.collect(),
             texts: texts.collect(),
             images: images.collect(),
         })
+    }
+}
+
+/// Half the size of an upright box around a turned one.
+pub(super) fn turned(half: Vec2, axis: Vec2) -> Vec2 {
+    let axis = axis.abs();
+    vec2(
+        half.x * axis.x + half.y * axis.y,
+        half.x * axis.y + half.y * axis.x,
+    )
+}
+
+/// A text in the middle of a box of a picture.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimeUiPictureText {
+    pub text: String,
+    pub color: Color,
+    pub center: Vec2,
+    /// The direction the text runs in, of length 1.
+    pub axis: Vec2,
+    /// Font size.
+    pub font: f32,
+    /// The font is made smaller for a longer text.
+    pub width: Option<f32>,
+}
+
+impl RuntimeUiPictureText {
+    /// An upright box around the text, however it is turned.
+    pub(super) fn area(&self) -> Rect {
+        let width = self.width.unwrap_or(self.font * self.text.len() as f32);
+        let half = vec2(width, self.font) * 0.5;
+        Rect::from_center_half_size(self.center, turned(half, self.axis))
+    }
+}
+
+/// An image in a box of a picture, once the owner has loaded it with
+/// [`RuntimeUiImages`](crate::RuntimeUiImages).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimeUiPictureImage {
+    pub address: String,
+    pub center: Vec2,
+    pub half: Vec2,
+    /// The direction of its lines, of length 1.
+    pub axis: Vec2,
+}
+
+/// The pictures that rows of engine panels name.
+#[derive(Resource, Default)]
+pub struct RuntimeUiPictures {
+    /// Each with the revision that gave it.
+    pictures: HashMap<String, (RuntimeUiPicture, u64)>,
+    /// Counts the changes, and the last one that took a picture away.
+    revision: u64,
+    dropped: u64,
+}
+
+impl RuntimeUiPictures {
+    /// Give a picture, and tell whether it is a new one.
+    pub fn set(&mut self, name: &str, picture: RuntimeUiPicture) -> bool {
+        if self.get(name) == Some(&picture) {
+            return false;
+        }
+        self.revision += 1;
+        let given = (picture, self.revision);
+        self.pictures.insert(name.to_owned(), given);
+        true
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.pictures.contains_key(name)
+    }
+
+    fn get(&self, name: &str) -> Option<&RuntimeUiPicture> {
+        self.pictures.get(name).map(|(picture, _)| picture)
+    }
+
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Whether the picture is another one than at `revision`.
+    pub(super) fn changed_since(&self, name: &str, revision: u64) -> bool {
+        let given = self.pictures.get(name).map(|(_, given)| *given);
+        given.unwrap_or(self.dropped) > revision
+    }
+
+    /// Forget the pictures whose name is not kept.
+    pub fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        let before = self.pictures.len();
+        self.pictures.retain(|name, _| keep(name));
+        if self.pictures.len() != before {
+            self.revision += 1;
+            self.dropped = self.revision;
+        }
+    }
+
+    /// The picture at its own size.
+    pub(super) fn natural(&self, name: &str) -> Option<RuntimeUiPicture> {
+        self.get(name).cloned()
+    }
+
+    /// The picture as large as fits the middle of `[x, y, width, height]`.
+    pub(super) fn fitted(&self, name: &str, place: [f64; 4]) -> Option<RuntimeUiPicture> {
+        let [x, y, width, height] = place.map(|value| value as f32);
+        self.get(name)?
+            .fitted(Rect::new(x, y, x + width, y + height))
     }
 }
 
@@ -234,6 +322,7 @@ mod tests {
             stroke: Color::NONE,
             width: DiagramStroke::World(4.0),
             dash: None,
+            speed: 0.0,
         }];
         let texts = vec![RuntimeUiPictureText {
             text: "T1".to_owned(),
@@ -263,5 +352,16 @@ mod tests {
         text.axis = Vec2::Y;
         assert_eq!(text.area().size(), vec2(4.0, 10.0));
         assert!(pictures.fitted("absent", [0.0, 0.0, 1.0, 1.0]).is_none());
+
+        let seen = pictures.revision();
+        assert!(!pictures.set("tank", pictures.natural("tank").unwrap()));
+        assert!(!pictures.changed_since("tank", seen), "the same picture");
+        assert!(pictures.set("pump", RuntimeUiPicture::default()));
+        assert!(pictures.changed_since("pump", seen));
+        assert!(!pictures.changed_since("tank", seen), "another one");
+        let seen = pictures.revision();
+        pictures.retain(|name| name != "pump");
+        assert!(pictures.changed_since("pump", seen), "it is gone");
+        assert!(!pictures.changed_since("tank", seen));
     }
 }

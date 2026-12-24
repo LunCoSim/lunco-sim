@@ -742,12 +742,13 @@ impl DefaultTool {
 
     fn on_primary_down(&mut self, world: Pos, extend: bool, toggle: bool, ops: &mut CanvasOps) {
         // Resize-handle hit test takes priority over node-body —
-        // press inside the bottom-right ~6 world-unit corner of any
+        // a press on the bottom-right corner of a resizable
         // node enters resize mode. Skipped on read-only tabs (the
         // promote-to-Resizing branch in `on_pointer_move` also
         // honours this, but bailing here saves the state churn).
         if !ops.read_only {
-            const RESIZE_HANDLE_RADIUS: f32 = 9.0;
+            const RESIZE_HANDLE_RADIUS_PX: f32 = 8.0;
+            let radius = RESIZE_HANDLE_RADIUS_PX / ops.viewport.zoom.max(0.001);
             let mut handle_hit: Option<NodeId> = None;
             for (nid, node) in ops.scene.nodes() {
                 if !node.resizable {
@@ -755,7 +756,7 @@ impl DefaultTool {
                 }
                 let dx = world.x - node.rect.max.x;
                 let dy = world.y - node.rect.max.y;
-                if dx * dx + dy * dy <= RESIZE_HANDLE_RADIUS * RESIZE_HANDLE_RADIUS {
+                if dx * dx + dy * dy <= radius * radius {
                     handle_hit = Some(*nid);
                     break;
                 }
@@ -1075,8 +1076,10 @@ impl DefaultTool {
             } => {
                 let dx = world.x - origin_world.x;
                 let dy = world.y - origin_world.y;
-                let new_max_x = (original_rect.max.x + dx).max(original_rect.min.x + 8.0);
-                let new_max_y = (original_rect.max.y + dy).max(original_rect.min.y + 8.0);
+                let (max_x, max_y) =
+                    snap_point(original_rect.max.x + dx, original_rect.max.y + dy, ops.snap);
+                let new_max_x = max_x.max(original_rect.min.x + 8.0);
+                let new_max_y = max_y.max(original_rect.min.y + 8.0);
                 geometry_changed = set_node_rect(
                     ops.scene,
                     *id,
@@ -1277,14 +1280,8 @@ impl DefaultTool {
                         // confirmation they hit it.
                         self.apply_click_selection(SelectItem::Node(id), extend, toggle, ops);
                     }
-                    PressTarget::EdgeBody(eid) => {
+                    PressTarget::EdgeBody(eid) | PressTarget::EdgeHandle(eid, _) => {
                         self.apply_click_selection(SelectItem::Edge(eid), extend, toggle, ops);
-                    }
-                    PressTarget::EdgeHandle(_, _) => {
-                        // Bare click on a waypoint/segment handle with
-                        // no drag: keep the edge selected, no other
-                        // mutation. (A right-click context menu on the
-                        // handle is the future home of "Delete bend".)
                     }
                 }
             }
@@ -1755,6 +1752,36 @@ mod tests {
         assert_eq!(sel.len(), 1);
         // One SelectionChanged emitted.
         assert!(matches!(ev.last(), Some(SceneEvent::SelectionChanged(_))));
+    }
+
+    #[test]
+    fn a_click_on_a_bend_handle_selects_the_wire() {
+        let (mut tool, mut scene, mut selection, mut viewport, mut events) = env();
+        let edge = EdgeId(7);
+        let end = |node, port: &str| PortRef {
+            node: NodeId(node),
+            port: PortId::new(port),
+        };
+        scene.insert_edge(Edge {
+            id: edge,
+            from: end(0, "out"),
+            to: end(1, "in"),
+            kind: "t".into(),
+            data: empty_node_data(),
+            origin: None,
+            waypoints: Vec::new(),
+            waypoints_authored: false,
+        });
+        let middle = Pos::new(70.0, 15.0);
+        run(
+            &mut tool,
+            &mut scene,
+            &mut selection,
+            &mut viewport,
+            &mut events,
+            &[down(middle, false, false), up(middle)],
+        );
+        assert!(selection.contains(SelectItem::Edge(edge)));
     }
 
     #[test]

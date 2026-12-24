@@ -1031,6 +1031,8 @@ retained nodes, so the surface's stylesheet styles them. They are built on the
   `<text>` that has `tag:ui_form` and `tag:ui_value`.
 - **Menu rows** carry `key` and `label`. A row with `disabled` set to `true` is
   shown but cannot be chosen. `tag:ui_empty` is shown when there are no rows.
+  A row with `opens` shows the rows whose `list` is that name instead, below one
+  that leads back; rows with a `list` appear nowhere else.
 - **Tooltips** appear after the pointer has rested on the element for half a
   second. They are plain text and take no input.
 - Style both states of a class such as `checked`: a property that no rule sets
@@ -1262,10 +1264,13 @@ is one logical pixel at zoom 1. A kind gives:
   chart colours: `accent`, `ok`, `caution`, `danger`, `text` and `muted`, and
   those of a wire: `input`, `output`, `signal`, `physical` and `mechanical`;
 - `picture`, `[x, y, width, height]` of the picture a row names in its field
-  `picture`. A picture has shapes, images and texts, which
+  `picture`. Without it the picture keeps its own size and starts at the
+  node's corner. A picture has shapes, images and texts, which
   `.diagram-picture-text` styles except for their size and colour;
 - `css`, the fields the stylesheet reads as `var(--ui-<field>)`;
 - `behind`, for a frame drawn under wires and other nodes;
+- `inert`, for a node that is only its picture: nobody can select or move it;
+- `resizable`, for a node the user sizes by its lower right corner;
 - `far`, the row field with the colour of a plain box that stands for the node
   while it is outside the view or too small to read. Its HTML and icon exist only
   near the view, so a diagram of thousands of nodes stays affordable.
@@ -1286,11 +1291,21 @@ give its own `width` and `height`, and `carried_by`, the key of a frame that
 moves it along. `ports` names a source with the ports of single nodes: `node`,
 `port`, `x`, `y`, and optionally `label`, `color`, `shape` (`dot`, `diamond` or
 `none`) and the kinds of connection it `gives` and `takes` as words. A wire may
-have `arrow`, `route`: `direct` and a `label`; one whose ends are node keys is a
-dashed link that cannot be selected. `labels` names a source keyed by wire with
-its `text` and whether it is `active`, for values that change while the wires
-do not. `trace` dims what the selection is not connected to, and
-`feedback_over_nodes` leads wires back to an earlier node over the cards.
+have `arrow`, `route`: `direct` and a `label`; the `points` it bends at, as
+`x,y x,y` in diagram units; a `width` relative to the other wires; and `smooth`:
+`true` for a curve. Its `color` is a name from the list above or `#rrggbb`. One
+whose ends are node keys is a dashed link that cannot be selected.
+
+`labels` names a source keyed by wire with its `text`, whether it is `active`,
+and `flow`: `forward` or `back` for marks that move along the wire. It is for
+values that change while the wires do not. The shader moves the marks, so a flow
+costs nothing between two changes. `trace` dims what the selection is not
+connected to, and `feedback_over_nodes` leads wires back to an earlier node over
+the cards. `wire_stub` is the length of the first and last piece of a wire
+without `points`, and `zoom_max` the largest zoom, which `tag:ui_zoom_max`
+replaces while the diagram is shown; a diagram in small units sets both.
+When the menu source for nodes has rows with a `list`, each node row names its
+own in `menu`.
 
 The rows belong to the Twin. The left button selects, moves nodes, draws a wire
 from port to port and spans a selection box; Delete removes the selection. An
@@ -1299,11 +1314,15 @@ edit emits `edit_action` with `diagram` and:
 | `edit` | Parameters |
 |---|---|
 | `move` | `nodes`: a list of `key`, `x`, `y` |
-| `connect` | `from`, `to`: `<node key>.<port id>` |
+| `resize` | `node`, `x`, `y`, `width`, `height` |
+| `connect` | `from`, `to`: `<node key>.<port id>`; `points`: a list of `x`, `y` where the user bent it |
+| `bend` | `wire`, `points` |
 | `delete` | `nodes` and `wires`: lists of keys |
 
-A move or deletion shows at once and a connection only when its wire is
-published. The Twin answers by publishing the source again: with the change to
+A user bends wires only with `bends`, by dragging the handles of a selected one.
+When a node moves, the pieces of a bent wire next to it keep their direction.
+`tag:ui_snap` gives the step of a grid for nodes and bends. A move, size, bend or
+deletion shows at once and a connection only when its wire is published. The Twin answers by publishing the source again: with the change to
 confirm it, or with the rows as they were to refuse it. Without `edit_action`
 the diagram is read-only; `tag:ui_editing` limits it to moving nodes (`layout`)
 or to nothing (`none`). A double click emits `open_action` with the `node`.
@@ -1311,7 +1330,8 @@ The element's own tags go with every action. `select_action` reports the selecte
 `wires` whenever they change. A right click opens the menu for a node, a wire or
 the empty canvas; its rows have `key` and `label`, and choosing one emits the
 menu's `action` with `key`, `diagram`, the `node` or `wire`, and the place as
-the texts `x` and `y`. The wheel zooms, the middle or right button pans and
+the texts `x` and `y`. A row with `opens` leads to the rows with that `list`, as
+in any `<menu>`. The wheel zooms, the middle or right button pans and
 Home fits the diagram. Publishing rows keeps the view and the selection, and
 waits for a gesture to end.
 
@@ -1332,10 +1352,11 @@ uses the scene, viewport and tools of `lunco-canvas` and knows no document type.
 An application panel publishes its rows as facts instead. It asks its diagram
 through `RuntimeUiDiagrams` to fit, show a node, restore a view or select, reads
 from it where the diagram is and what it looks at, and gives `RuntimeUiPictures`
-the pictures its rows name. The editor scene test
+the pictures its rows name. It can also tell what the pointer rests on: `hovered`
+gives the key of that node or wire, and `set_hint` the text of its tooltip. The editor scene test
 `scenes/tests/runtime_ui_diagram/runner.usda`
 (`assets/scenarios/tests/runtime_ui_diagram.rhai`) drives every gesture with the
-pointer and keyboard, a refused move and a row of an unknown kind.
+pointer and keyboard, a refused move and size, and a row of an unknown kind.
 
 ### Twin-authored tabbed workspaces
 

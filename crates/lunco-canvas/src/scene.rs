@@ -672,6 +672,38 @@ impl Scene {
     }
 }
 
+/// The edges by a key that names what they connect:
+/// `<node>.<port> > <node>.<port>`, and ` #1` and so on for more between the
+/// same ports. An edge keeps its key while it exists, whatever else changes.
+/// `node_key` names a node; edges at an unnamed one are left out.
+pub fn edge_keys(
+    scene: &Scene,
+    node_key: impl Fn(NodeId, &Node) -> Option<String>,
+) -> Vec<(EdgeId, String)> {
+    let end = |port: &PortRef| {
+        let key = node_key(port.node, scene.node(port.node)?)?;
+        Some(format!("{key}.{}", port.port.as_str()))
+    };
+    let edges = scene.edges();
+    let mut edges: Vec<_> = edges
+        .filter_map(|(id, edge)| Some((format!("{} > {}", end(&edge.from)?, end(&edge.to)?), *id)))
+        .collect();
+    edges.sort();
+    let mut keys: Vec<(EdgeId, String)> = Vec::with_capacity(edges.len());
+    let mut repeated = 0;
+    let mut previous = String::new();
+    for (key, id) in edges {
+        repeated = if key == previous { repeated + 1 } else { 0 };
+        previous.clone_from(&key);
+        let key = match repeated {
+            0 => key,
+            _ => format!("{key} #{repeated}"),
+        };
+        keys.push((id, key));
+    }
+    keys
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

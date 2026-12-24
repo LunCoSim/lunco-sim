@@ -222,7 +222,7 @@ fn drive_select(
         .entry::<Node>()
         .and_modify(|mut node| node.min_width = percent(100));
     let value = stored_value(tags, &sources.forms).map(str::to_owned);
-    for row in popup_rows(select, tags, &roots, &parents, &sources) {
+    for row in popup_rows(select, tags, None, &roots, &parents, &sources) {
         let classes = match (row.enabled, value.as_deref() == Some(&row.key)) {
             (true, false) => "select-option",
             (true, true) => "select-option selected",
@@ -250,6 +250,7 @@ mod tests {
             key: key.to_owned(),
             label: label.to_owned(),
             enabled: true,
+            opens: None,
         };
         let rows = [row("a", "Block A"), row("b", "Block B")];
         assert_eq!(chosen_label(&rows, Some("b")).as_deref(), Some("Block B"));

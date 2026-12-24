@@ -56,6 +56,7 @@ pub(crate) fn load(world: &mut World, user: &str, picture: &mut RuntimeUiPicture
                 stroke: color,
                 width: DiagramStroke::Pixels(1.0),
                 dash: None,
+                speed: 0.0,
             });
             texts.push(RuntimeUiPictureText {
                 text: uri.rsplit('/').next().unwrap_or(&uri).to_owned(),
