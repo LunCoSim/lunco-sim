@@ -730,37 +730,60 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
             None
         };
         let boundary_only = params.get("boundary_only").and_then(ApiValue::as_bool) == Some(true);
-        let geometry_page = |mesh: &Mesh3d, pose: Option<(DVec3, bevy::math::DQuat)>| {
-            world.get_resource::<Assets<Mesh>>()?.get(&mesh.0).map(|mesh| {
-                let positions = mesh.try_attribute(Mesh::ATTRIBUTE_POSITION).ok().and_then(|p| p.as_float3());
-                let indices = mesh.try_indices().ok();
-                let uvs = mesh.try_attribute(Mesh::ATTRIBUTE_UV_0).ok().and_then(|p| match p {
+        let geometry_page = |mesh: &Mesh, pose: Option<(DVec3, bevy::math::DQuat)>| {
+            let positions = mesh
+                .try_attribute(Mesh::ATTRIBUTE_POSITION)
+                .ok()
+                .and_then(|p| p.as_float3());
+            let indices = mesh.try_indices().ok();
+            let uvs = mesh
+                .try_attribute(Mesh::ATTRIBUTE_UV_0)
+                .ok()
+                .and_then(|p| match p {
                     bevy::mesh::VertexAttributeValues::Float32x2(values) => Some(values.as_slice()),
                     _ => None,
                 });
-                let selected = positions.map(|positions| (0..positions.len()).filter(|&i| {
-                    if !boundary_only { return true; }
-                    uvs.and_then(|uvs| uvs.get(i)).is_some_and(|uv| {
-                        let on_edge = |v: f32| v.abs() < 1e-6 || (v - 1.0).abs() < 1e-6;
-                        (on_edge(uv[0]) && (0.0..=1.0).contains(&uv[1]))
-                        || (on_edge(uv[1]) && (0.0..=1.0).contains(&uv[0]))
+            let selected = positions.map(|positions| {
+                (0..positions.len())
+                    .filter(|&i| {
+                        if !boundary_only {
+                            return true;
+                        }
+                        uvs.and_then(|uvs| uvs.get(i)).is_some_and(|uv| {
+                            let on_edge = |v: f32| v.abs() < 1e-6 || (v - 1.0).abs() < 1e-6;
+                            (on_edge(uv[0]) && (0.0..=1.0).contains(&uv[1]))
+                                || (on_edge(uv[1]) && (0.0..=1.0).contains(&uv[0]))
+                        })
                     })
-                }).collect::<Vec<_>>());
-                let page = selected.as_ref().map(|indices| indices.iter().skip(vertex_offset).take(vertex_limit).copied().collect::<Vec<_>>());
-                let physical = |p: [f32; 3]| pose.map(|(position, rotation)|
-                    (position + rotation * DVec3::from_array(p.map(f64::from))).to_array());
-                let morph = mesh.try_attribute(lunco_materials::ATTRIBUTE_MORPH_TARGET).ok().and_then(|p| p.as_float3());
-                api_value!({
-                    "vertex_count": selected.as_ref().map(|p| p.len()),
-                    "vertex_indices": page.clone(),
-                    "vertex_offset": vertex_offset,
-                    "positions": positions.zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| p[i]).collect::<Vec<_>>()),
-                    "physical_positions": positions.zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| physical(p[i])).collect::<Vec<_>>()),
-                    "physical_morph_positions": morph.zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| p.get(i).copied().and_then(physical)).collect::<Vec<_>>()),
-                    "index_offset": index_offset,
-                    "index_count": indices.map(|i| i.len()),
-                    "indices": indices.map(|i| i.iter().skip(index_offset).take(index_limit).collect::<Vec<_>>()),
+                    .collect::<Vec<_>>()
+            });
+            let page = selected.as_ref().map(|indices| {
+                indices
+                    .iter()
+                    .skip(vertex_offset)
+                    .take(vertex_limit)
+                    .copied()
+                    .collect::<Vec<_>>()
+            });
+            let physical = |p: [f32; 3]| {
+                pose.map(|(position, rotation)| {
+                    (position + rotation * DVec3::from_array(p.map(f64::from))).to_array()
                 })
+            };
+            let morph = mesh
+                .try_attribute(lunco_materials::ATTRIBUTE_MORPH_TARGET)
+                .ok()
+                .and_then(|p| p.as_float3());
+            api_value!({
+                "vertex_count": selected.as_ref().map(|p| p.len()),
+                "vertex_indices": page.clone(),
+                "vertex_offset": vertex_offset,
+                "positions": positions.zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| p[i]).collect::<Vec<_>>()),
+                "physical_positions": positions.zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| physical(p[i])).collect::<Vec<_>>()),
+                "physical_morph_positions": morph.zip(page.as_ref()).map(|(p, indices)| indices.iter().map(|&i| p.get(i).copied().and_then(physical)).collect::<Vec<_>>()),
+                "index_offset": index_offset,
+                "index_count": indices.map(|i| i.len()),
+                "indices": indices.map(|i| i.iter().skip(index_offset).take(index_limit).collect::<Vec<_>>()),
             })
         };
         let mesh_entity = if params.get("mesh_entity").is_some() {
@@ -774,19 +797,19 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
             None
         };
         let tiles = if include_geometry {
-            QueryState::<(Entity, &crate::stream_viz::LodTileOf, &Mesh3d, Option<&Visibility>)>::try_new(world).map(|mut query| {
+            QueryState::<(Entity, &crate::stream_viz::LodTileOf, &crate::stream_viz::TerrainTileGeometry, Option<&Visibility>)>::try_new(world).map(|mut query| {
                 query.iter(world).filter(|(entity, _, _, visibility)|
                     mesh_entity.is_none_or(|wanted| wanted == entity.to_bits())
                     && !visibility.is_some_and(|v| *v == Visibility::Hidden))
-                    .map(|(entity, owner, mesh, _)| {
+                    .map(|(entity, owner, geometry, _)| {
+                        let mesh = geometry.mesh.as_ref();
                         let pose = poses.pose(entity).map(|(p,r)| (p.0,r.0));
-                        let vertex_count = world.get_resource::<Assets<Mesh>>().and_then(|assets| assets.get(&mesh.0))
-                            .and_then(|mesh| mesh.try_attribute(Mesh::ATTRIBUTE_POSITION).ok())
+                        let vertex_count = mesh.try_attribute(Mesh::ATTRIBUTE_POSITION).ok()
                             .and_then(|p| p.as_float3()).map(|p| p.len());
                         api_value!({"entity": entity.to_bits(), "source": owner.0.to_bits(),
                             "camera": world.get::<lunco_render::camera::SceneViewGeometry>(entity).map(|view| view.camera.to_bits()),
                             "vertex_count": vertex_count, "boundary_inspectable": vertex_count.is_some(),
-                            "geometry": mesh_entity.and_then(|_| geometry_page(mesh, pose))})
+                            "geometry": mesh_entity.map(|_| geometry_page(mesh, pose))})
                     }).collect::<Vec<_>>()
             })
         } else {
@@ -919,7 +942,8 @@ impl ApiQueryProvider for TerrainLodStatusProvider {
                     api_value!({"local": *p, "physical": physical})
                 }).collect::<Vec<_>>());
             let geometry = if include_geometry {
-                mesh.and_then(|mesh| geometry_page(mesh, pose.map(|(p,r)| (p.0,r.0))))
+                mesh.and_then(|mesh| world.get_resource::<Assets<Mesh>>()?.get(&mesh.0))
+                    .map(|mesh| geometry_page(mesh, pose.map(|(p,r)| (p.0,r.0))))
             } else { None };
             let corner_spokes = mesh.and_then(|mesh| world.get_resource::<Assets<Mesh>>()?.get(&mesh.0))
                 .and_then(|mesh| mesh.try_attribute(Mesh::ATTRIBUTE_POSITION).ok())

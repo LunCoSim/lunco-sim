@@ -1152,18 +1152,29 @@ impl Default for GlobeLodBudget {
     }
 }
 
-/// Camera motion, as a fraction of its ALTITUDE above the body, below which the
-/// desired tile set cannot have changed enough to be worth recomputing.
-///
-/// Altitude and not distance-to-centre because altitude is what drives
-/// refinement: `subdivide_face` splits when the camera is nearer than the tile's
-/// arc-size times `lod_distance_factor`, and near the surface that distance IS
-/// the altitude. A 1% change in it can only flip a tile already within 1% of its
-/// split threshold — and those are exactly the tiles the resident-set dead band
-/// already holds steady, so no tile changes state that would not have flapped
-/// anyway. The threshold collapses to zero as the camera approaches the surface,
-/// where the gate matters least and precision matters most.
+/// Camera motion below which the desired tile set is not solved again, as a
+/// fraction of the distance that decides a split. See [`camera_motion_slack`].
 const LOD_CAMERA_MOTION_FRACTION: f64 = 0.01;
+
+/// How far the camera may move before the globe cover is solved again.
+///
+/// `subdivide_face` splits a tile when the camera is nearer than the tile's arc
+/// size times `lod_distance_factor`. No decision uses a shorter distance than
+/// the one that splits into the finest level, and high above the surface every
+/// tile is at least the altitude away. A hundredth of the larger of the two
+/// stays inside the resident-set dead band of five hundredths around each split.
+fn camera_motion_slack(
+    camera_body_local: DVec3,
+    radius_m: f64,
+    max_lod: u32,
+    distance_factor: f64,
+) -> f64 {
+    let altitude = (camera_body_local.length() - radius_m).abs();
+    let finest_split = radius_m * std::f64::consts::FRAC_PI_2
+        / 2f64.powi(max_lod.saturating_sub(1) as i32)
+        * distance_factor;
+    LOD_CAMERA_MOTION_FRACTION * altitude.max(finest_split)
+}
 
 /// Squared camera distance to a tile's centre (body-local) — spawn priority.
 fn tile_dist2(coord: &TileCoord, radius_m: f64, camera_body_local: DVec3) -> f64 {
@@ -1710,11 +1721,13 @@ pub(crate) fn update_globe_lod(
             .resident
             .values()
             .all(|entity| material_ready.contains(*entity));
+        let slack = camera_motion_slack(
+            camera_body_local,
+            render_radius_m,
+            lod.max_lod,
+            lod.lod_distance_factor,
+        );
         if let Some(prev_cam) = tiles.last_solve_cam {
-            let altitude = (camera_body_local.length() - render_radius_m)
-                .abs()
-                .max(1.0);
-            let slack = LOD_CAMERA_MOTION_FRACTION * altitude;
             if tiles.last_solve_handoff.as_ref() == handoff
                 && tiles.last_solve_camera == Some(camera_entity)
                 && all_resident_ready
@@ -1742,10 +1755,6 @@ pub(crate) fn update_globe_lod(
             max_cover_tiles,
         );
         let selection_needs_rebuild = tiles.last_selection_cam.is_none_or(|previous| {
-            let altitude = (camera_body_local.length() - render_radius_m)
-                .abs()
-                .max(1.0);
-            let slack = LOD_CAMERA_MOTION_FRACTION * altitude;
             (camera_body_local - previous).length_squared() >= slack * slack
         }) || tiles.last_selection_handoff.as_ref() != handoff
             || (!tiles.selection_limited
@@ -2061,6 +2070,17 @@ pub(crate) fn update_globe_lod(
 #[cfg(test)]
 mod tests {
     /// A view close to the surface under a budget its detail does not fit.
+    #[test]
+    fn motion_near_the_surface_is_measured_against_the_finest_split() {
+        let radius_m = 1_737_400.0;
+        let at = |altitude: f64| DVec3::Y * (radius_m + altitude);
+        let slack = |altitude| camera_motion_slack(at(altitude), radius_m, 7, 2.5);
+        let finest_split = radius_m * std::f64::consts::FRAC_PI_2 / 64.0 * 2.5;
+        assert!((slack(2.0) - 0.01 * finest_split).abs() < 1e-6);
+        assert!(slack(-2_000.0) >= slack(2.0));
+        assert!((slack(4.0e8) - 4.0e6).abs() < 1.0);
+    }
+
     #[test]
     fn a_cover_that_does_not_fit_is_coarser_and_still_complete() {
         let radius = 1_737_400.0;

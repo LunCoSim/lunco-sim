@@ -51,8 +51,7 @@ use lunco_terrain_core::{HeightSource, NodeGeometry, measure_lattice_geometry};
 #[cfg(not(target_arch = "wasm32"))]
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::{
-    collections::VecDeque,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
@@ -62,10 +61,17 @@ use crate::derived_layers::{TerrainAuthoredMaps, TerrainDerivedMaps};
 use crate::oracle::{DemHeightField, SurfaceOracle};
 use crate::surface_change::TerrainSurfaceChange;
 use crate::terrain::DemTerrainSurface;
+use bevy::platform::hash::FixedHasher;
 use lunco_terrain_core::quadtree::{QuadCoord, Quadtree, Selected, Square};
 use lunco_terrain_core::selection::{
     CoverScratch, covering_depth, evolve_restricted_cover, required_split_nodes,
 };
+
+/// Choosing and drawing a cover looks up thousands of tiles per frame. These
+/// keys come from the application, so they need no protection from collisions
+/// made on purpose, and a fixed hasher is several times faster.
+type HashMap<K, V> = std::collections::HashMap<K, V, FixedHasher>;
+type HashSet<T> = std::collections::HashSet<T, FixedHasher>;
 
 /// Terrain tile resolution, refinement, bake pacing, and cache ceilings are
 /// persisted in [`lunco_render::RenderingQualitySettings`]. Keeping them there
@@ -932,12 +938,12 @@ pub(crate) fn collect_terrain_detail_demands(
             .or_else(|_| policies.get(output.source))
             .copied()
             .unwrap_or_default();
-        let mut terrain_clips = HashMap::new();
+        let mut terrain_clips = HashMap::default();
         let near_detail_radius_m = policy
             .near_detail_radius_m
             .unwrap_or(defaults.visual_detail_radius_m)
             .max(0.0);
-        let mut approaches = HashMap::new();
+        let mut approaches = HashMap::default();
         let terrain_poses: HashMap<_, _> = terrains
             .iter()
             .filter_map(|(terrain, terrain_layers, _)| {
@@ -971,7 +977,7 @@ pub(crate) fn collect_terrain_detail_demands(
             }
             motions.seen.insert(key, motion);
         }
-        let mut preparation_corridors = HashMap::new();
+        let mut preparation_corridors = HashMap::default();
         if let Some(target) = requests
             .get(&entity)
             .or_else(|| requests.get(&output.source))
@@ -2547,14 +2553,25 @@ type MeshCacheKey = (Entity, QuadCoord, usize);
 /// One cached tile mesh plus its LRU/byte bookkeeping.
 struct MeshCacheEntry {
     mesh: Handle<Mesh>,
+    geometry: TerrainTileGeometry,
     /// Surface height the mesh Y was rebased by at bake time (see the type doc).
     origin_y: f64,
     draw_bounds: Option<TerrainDrawBounds>,
     /// The cache's monotone clock at last hit/insert — the LRU stamp. Unique
     /// per touch, so eviction order is a total (deterministic) order.
     last_used: u64,
-    /// Measured packed mesh bytes for retained CPU and uploaded GPU copies.
+    /// Measured packed bytes of the uploaded mesh.
     bytes: usize,
+}
+
+/// The arrays of a drawn tile that the application reads: camera collision,
+/// publication admission and queries. The renderer owns the drawn mesh itself,
+/// which leaves the main World when it is uploaded.
+#[derive(Component, Clone, Debug)]
+pub(crate) struct TerrainTileGeometry {
+    pub(crate) mesh: Arc<Mesh>,
+    retained_bytes: usize,
+    upload_bytes: usize,
 }
 
 #[derive(Resource, Default)]
@@ -2587,7 +2604,12 @@ impl LodMeshCache {
     fn get(
         &mut self,
         key: &MeshCacheKey,
-    ) -> Option<(Handle<Mesh>, f64, Option<TerrainDrawBounds>)> {
+    ) -> Option<(
+        Handle<Mesh>,
+        TerrainTileGeometry,
+        f64,
+        Option<TerrainDrawBounds>,
+    )> {
         let now = self.tick();
         let entry = self.map.get_mut(key)?;
         entry.last_used = now;
@@ -2596,7 +2618,12 @@ impl LodMeshCache {
         {
             accounting.resident += entry.bytes as u64;
         }
-        Some((entry.mesh.clone(), entry.origin_y, entry.draw_bounds))
+        Some((
+            entry.mesh.clone(),
+            entry.geometry.clone(),
+            entry.origin_y,
+            entry.draw_bounds,
+        ))
     }
 
     /// Add a mesh: one uploaded now, or one that a live tile already draws.
@@ -2604,10 +2631,11 @@ impl LodMeshCache {
         &mut self,
         key: MeshCacheKey,
         mesh: Handle<Mesh>,
+        geometry: TerrainTileGeometry,
         origin_y: f64,
         draw_bounds: Option<TerrainDrawBounds>,
-        bytes: usize,
     ) {
+        let bytes = geometry.upload_bytes;
         let now = self.tick();
         if !self.protected.insert(mesh.id()) {
             // Its bytes may be counted already.
@@ -2622,6 +2650,7 @@ impl LodMeshCache {
             key,
             MeshCacheEntry {
                 mesh,
+                geometry,
                 origin_y,
                 draw_bounds,
                 last_used: now,
@@ -2691,7 +2720,7 @@ impl LodMeshCache {
     fn accounting(&self) -> &MeshAccounting {
         self.accounting.get_or_init(|| {
             let mut unique = self.retired.clone();
-            let mut cached = HashSet::new();
+            let mut cached = HashSet::default();
             for entry in self.map.values() {
                 unique.insert(entry.mesh.id(), entry.bytes);
                 cached.insert(entry.mesh.id());
@@ -2735,7 +2764,7 @@ impl LodMeshCache {
         // Count shared handles once, then adjust a running total instead of
         // rebuilding the full accounting table for every evicted entry.
         let mut totals = *self.accounting();
-        let mut references = HashMap::<AssetId<Mesh>, usize>::new();
+        let mut references = HashMap::<AssetId<Mesh>, usize>::default();
         for entry in self.map.values() {
             *references.entry(entry.mesh.id()).or_default() += 1;
         }
@@ -2777,7 +2806,11 @@ impl LodMeshCache {
     fn publish_accounting(&self, status: &mut TerrainStreamStatus, byte_cap: u64) {
         let accounting = self.accounting();
         status.mesh_accounted_bytes = accounting.total;
-        status.mesh_cpu_bytes = accounting.total;
+        status.mesh_cpu_bytes = self
+            .map
+            .values()
+            .map(|entry| entry.geometry.retained_bytes as u64)
+            .sum();
         status.mesh_resident_bytes = accounting.resident;
         status.mesh_cached_bytes = accounting.cached;
         status.mesh_retired_bytes = accounting.retired;
@@ -2798,7 +2831,7 @@ type RequiredMesh = (RequiredMeshIdentity, u64);
 /// A measured lower bound, not a prediction of the unbaked frontier. Missing
 /// measurements never contribute fabricated sizes, and shared assets count once.
 fn required_mesh_floor(meshes: impl IntoIterator<Item = RequiredMesh>) -> u64 {
-    let mut unique = HashMap::new();
+    let mut unique = HashMap::default();
     for (id, bytes) in meshes {
         unique
             .entry(id)
@@ -2926,6 +2959,7 @@ fn cache_entry_cap_is_bounded_for_extreme_quality_inputs() {
 /// plus the spawn metadata the main thread needs.
 struct BakedTile {
     mesh: Mesh,
+    geometry: TerrainTileGeometry,
     center: [f64; 2],
     depth: u32,
     /// Verts per side the mesh was baked at — part of the mesh-cache key.
@@ -2933,7 +2967,6 @@ struct BakedTile {
     /// Surface height at the tile centre the mesh Y was rebased by (see `LodMeshCache`).
     origin_y: f64,
     draw_bounds: Option<TerrainDrawBounds>,
-    bytes: usize,
 }
 
 /// Finite local hull of both exact fine and parent-morph postings. Every
@@ -2982,26 +3015,38 @@ fn assemble_baked_tile(
     resolution: usize,
 ) -> BakedTile {
     let draw_bounds = terrain_draw_bounds(&tile_mesh.positions, &tile_mesh.morph_targets);
-    let usage = bevy::asset::RenderAssetUsages::default();
+    let mut geometry = Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        bevy::asset::RenderAssetUsages::MAIN_WORLD,
+    );
+    geometry.insert_attribute(Mesh::ATTRIBUTE_POSITION, tile_mesh.positions.clone());
+    geometry.insert_attribute(Mesh::ATTRIBUTE_UV_0, tile_mesh.uvs.clone());
+    geometry.insert_attribute(ATTRIBUTE_MORPH_TARGET, tile_mesh.morph_targets.clone());
+    geometry.insert_attribute(ATTRIBUTE_MORPH_EDGE, tile_mesh.edge_masks.clone());
+    geometry.insert_indices(bevy::mesh::Indices::U32(tile_mesh.indices.clone()));
     let mut mesh = grid_mesh(
         tile_mesh.positions,
         tile_mesh.normals,
         tile_mesh.uvs,
         tile_mesh.indices,
-        usage,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
     );
     mesh.insert_attribute(ATTRIBUTE_MORPH_TARGET, tile_mesh.morph_targets);
     mesh.insert_attribute(ATTRIBUTE_MORPH_NORMAL, tile_mesh.morph_normals);
     mesh.insert_attribute(ATTRIBUTE_MORPH_EDGE, tile_mesh.edge_masks);
-    let bytes = measured_mesh_bytes(&mesh);
+    let upload_bytes = measured_mesh_bytes(&mesh);
     BakedTile {
         mesh,
+        geometry: TerrainTileGeometry {
+            retained_bytes: measured_mesh_bytes(&geometry),
+            mesh: Arc::new(geometry),
+            upload_bytes,
+        },
         center,
         depth,
         res: resolution,
         origin_y: oracle.height_at(center[0], center[1]),
         draw_bounds,
-        bytes,
     }
 }
 
@@ -3211,7 +3256,8 @@ impl PendingTileBakes {
             .retain(|(coord, _)| !node_overlaps_aabb(*coord, root_half_extent, bounds));
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let mut retagged = HashSet::with_capacity(self.failed.len());
+            let mut retagged =
+                HashSet::with_capacity_and_hasher(self.failed.len(), Default::default());
             for (coord, _) in self.failed.drain() {
                 retagged.insert((coord, generation));
             }
@@ -4113,6 +4159,7 @@ fn spawn_tile(
     render_layer: usize,
     coord: QuadCoord,
     mesh: Handle<Mesh>,
+    geometry: TerrainTileGeometry,
     draw_bounds: Option<TerrainDrawBounds>,
     center: [f64; 2],
     depth: u32,
@@ -4147,7 +4194,7 @@ fn spawn_tile(
     // snapped end at the quadtree's morph ratio).
     let (ms, me, _bucket) = snap_band(morph_end, morph_ratio);
     let mut tile = commands.spawn((
-        Mesh3d(mesh),
+        (Mesh3d(mesh), geometry),
         tile_look(
             template,
             depth,
@@ -4213,7 +4260,8 @@ pub struct TerrainStreamStatus {
     pub failed: usize,
     /// Unique GPU upload estimate across every source and view.
     pub mesh_accounted_bytes: u64,
-    /// Retained CPU vertex/index payload, reported outside the GPU byte ceiling.
+    /// Vertex and index arrays that cached tiles keep for the application,
+    /// reported outside the GPU byte ceiling.
     pub mesh_cpu_bytes: u64,
     /// Accounted meshes referenced by live, retiring, or newly published tiles.
     pub mesh_resident_bytes: u64,
@@ -4637,6 +4685,7 @@ pub struct TerrainStreamEnvironment<'w, 's> {
         's,
         (
             Ref<'static, Mesh3d>,
+            &'static TerrainTileGeometry,
             Ref<'static, ShaderLook>,
             Ref<'static, GlobalTransform>,
             Option<&'static TerrainDrawBounds>,
@@ -4654,7 +4703,7 @@ pub struct TerrainStreamEnvironment<'w, 's> {
     live_meshes: Query<
         'w,
         's,
-        &'static Mesh3d,
+        (&'static Mesh3d, &'static TerrainTileGeometry),
         (
             With<LodTileOf>,
             bevy::ecs::query::Allow<bevy::ecs::entity_disabling::Disabled>,
@@ -4699,7 +4748,6 @@ impl TerrainStreamEnvironment<'_, '_> {
         ratio: f32,
         resolution: usize,
         half: f64,
-        meshes: &Assets<Mesh>,
         previous: Option<&(u64, String)>,
     ) -> Result<(), (u64, String)> {
         use std::hash::{Hash, Hasher};
@@ -4736,7 +4784,7 @@ impl TerrainStreamEnvironment<'_, '_> {
         // Native origin/grid state can alter the coordinate certificate even
         // while the authored camera and tile coordinates are unchanged.
         let source_grid = self.parents.get(source).ok().map(|parent| parent.parent());
-        let mut visited = HashSet::new();
+        let mut visited = HashSet::default();
         for seed in [Some(grid_entity), source_grid].into_iter().flatten() {
             let mut entity = seed;
             for _ in 0..lunco_spatial::coords::MAX_SPATIAL_HIERARCHY_DEPTH {
@@ -4777,9 +4825,8 @@ impl TerrainStreamEnvironment<'_, '_> {
             entry.morph_step.hash(&mut signature);
             entry.stitch_edges.map(f32::to_bits).hash(&mut signature);
             match self.draw_geometry.get(entry.entity) {
-                Ok((mesh, look, transform, bounds)) => {
+                Ok((mesh, _, look, transform, bounds)) => {
                     mesh.0.id().hash(&mut signature);
-                    meshes.get(&mesh.0).is_some().hash(&mut signature);
                     look.last_changed().get().hash(&mut signature);
                     for scalar in transform.to_matrix().to_cols_array() {
                         scalar.to_bits().hash(&mut signature);
@@ -4821,13 +4868,10 @@ impl TerrainStreamEnvironment<'_, '_> {
                 {
                     return Err("candidate terrain tile has no matching native grid lease".into());
                 }
-                let (handle, _, global, bounds) = self
+                let (_, geometry, _, global, bounds) = self
                     .draw_geometry
                     .get(entry.entity)
                     .map_err(|_| "candidate terrain draw pose or material has not propagated")?;
-                let mesh = meshes
-                    .get(&handle.0)
-                    .ok_or("candidate terrain CPU geometry is unavailable")?;
                 let bounds =
                     bounds.ok_or("candidate terrain has no finite geometry certificate")?;
                 let matrix = global.to_matrix().as_dmat4();
@@ -4842,7 +4886,7 @@ impl TerrainStreamEnvironment<'_, '_> {
                 )?;
                 let (start, end, _) = snap_band(entry.morph_end, ratio);
                 if !crate::draw_collision::admits_stationary_mesh(
-                    mesh,
+                    &geometry.mesh,
                     entry.coord,
                     entry.resolution,
                     entry.half_extent,
@@ -5162,7 +5206,7 @@ fn swept_nodes(
             0.0
         };
     let root = quadtree.region(QuadCoord::ROOT);
-    let mut nodes = HashSet::new();
+    let mut nodes = HashSet::default();
     let mut remaining_work = capacity.saturating_mul(32);
     for index in 0..=intervals {
         let point = if intervals == 0 {
@@ -5279,7 +5323,7 @@ fn prepare_terrain_cover(request: TerrainCoverRequest) -> PreparedTerrainCover {
         oracle_key: source_key,
         root_half_bits,
         max_depth,
-        patches: HashMap::new(),
+        patches: HashMap::default(),
         radial: None,
     };
     let camera_foci: Vec<_> = demands
@@ -5330,7 +5374,7 @@ fn prepare_terrain_cover(request: TerrainCoverRequest) -> PreparedTerrainCover {
             })
         };
         let mut required = Vec::new();
-        let mut preparation_required = HashSet::new();
+        let mut preparation_required = HashSet::default();
         for demand in &camera_foci {
             if matches!(demand.projection, TerrainProjection::Orthographic { .. }) {
                 continue;
@@ -5376,7 +5420,7 @@ fn prepare_terrain_cover(request: TerrainCoverRequest) -> PreparedTerrainCover {
             required.extend(patch.iter().copied());
             retained_patches.patches.insert(demand.camera, patch);
         }
-        let mut historical = HashSet::new();
+        let mut historical = HashSet::default();
         if let Some(preparation) = preparation {
             preparation_required = preparation.latest_nodes;
             historical.extend(
@@ -5395,7 +5439,7 @@ fn prepare_terrain_cover(request: TerrainCoverRequest) -> PreparedTerrainCover {
         });
         required.dedup();
         let node_heights = |coord, region| geometry(coord, region).height_range;
-        let clip_bounds = std::cell::RefCell::new(HashMap::new());
+        let clip_bounds = std::cell::RefCell::new(HashMap::default());
         let geometric_error = |coord, region| {
             // Actual triangle deviation retains the configured SSE target.
             // Outside the protected disk, allow twice that pixel spacing for
@@ -5477,7 +5521,7 @@ fn prepare_terrain_cover(request: TerrainCoverRequest) -> PreparedTerrainCover {
         let mut admitted = Vec::new();
         let mut reserved = vec![quadtree.selected(QuadCoord::ROOT, f64::INFINITY)];
         let mut refused_mandatory = 0;
-        let mut refused_preparation_nodes = HashSet::new();
+        let mut refused_preparation_nodes = HashSet::default();
         for requested in required {
             let mut candidate = requested;
             loop {
@@ -5607,7 +5651,7 @@ fn prepare_terrain_cover(request: TerrainCoverRequest) -> PreparedTerrainCover {
                     hysteresis_ratio,
                     &|_, _| false,
                     &minimum_splits,
-                    &HashSet::new(),
+                    &HashSet::default(),
                     &mut radial_scratch,
                 );
                 radial_refused = refused;
@@ -5647,8 +5691,8 @@ fn prepare_terrain_cover(request: TerrainCoverRequest) -> PreparedTerrainCover {
             .filter(|old| retention_matches && old.key == key);
         if !ground_foci.is_empty() {
             let make_retention = |reference: &HashSet<QuadCoord>| {
-                let mut leaves = HashSet::new();
-                let mut minimum = HashSet::new();
+                let mut leaves = HashSet::default();
+                let mut minimum = HashSet::default();
                 for &node in reference {
                     if !in_ground_detail(node, quadtree.region(node)) {
                         continue;
@@ -5686,7 +5730,7 @@ fn prepare_terrain_cover(request: TerrainCoverRequest) -> PreparedTerrainCover {
                 make_retention(&base)
             });
         }
-        let empty_locks = HashSet::new();
+        let empty_locks = HashSet::default();
         let locked = retained_patches
             .radial
             .as_ref()
@@ -5707,7 +5751,9 @@ fn prepare_terrain_cover(request: TerrainCoverRequest) -> PreparedTerrainCover {
         if opening || (bootstrap_ready && settled_sig != Some(signature)) {
             let mut required_splits = required_split_nodes(base.iter().copied());
             if let Some(radial) = &retained_patches.radial {
-                required_splits.extend(required_split_nodes(radial.minimum.iter().copied()));
+                required_splits.extend(required_split_nodes::<FixedHasher>(
+                    radial.minimum.iter().copied(),
+                ));
             }
             if opening {
                 cover = base;
@@ -5998,10 +6044,10 @@ pub fn update_lod_tiles(
     scratch.live_mesh_ids.clear();
     scratch
         .live_mesh_ids
-        .extend(environment.live_meshes.iter().map(|mesh| mesh.0.id()));
+        .extend(environment.live_meshes.iter().map(|(mesh, _)| mesh.0.id()));
     mesh_cache.begin_frame(&mut scratch.live_mesh_ids);
     mesh_cache.trim(usize::MAX, profile.terrain_mesh_cache_bytes);
-    let mut refused_uploads = HashSet::new();
+    let mut refused_uploads = HashSet::default();
     // Split-borrow the per-frame scratch buffers (see [`StreamScratch`]).
     let StreamScratch {
         #[cfg(target_arch = "wasm32")]
@@ -6839,7 +6885,7 @@ pub fn update_lod_tiles(
                 // cached tile.
                 let batch_bytes = ready
                     .iter()
-                    .map(|(_, baked)| baked.bytes as u64)
+                    .map(|(_, baked)| baked.geometry.upload_bytes as u64)
                     .filter(|bytes| *bytes <= profile.terrain_mesh_cache_bytes)
                     .sum();
                 mesh_cache.trim(
@@ -6851,7 +6897,7 @@ pub fn update_lod_tiles(
                         pending.ready.push((coord, cur_gen, baked));
                         continue;
                     }
-                    let upload_bytes = baked.bytes as u64;
+                    let upload_bytes = baked.geometry.upload_bytes as u64;
                     if pending.reject_oversize(
                         coord,
                         cur_gen,
@@ -6885,9 +6931,9 @@ pub fn update_lod_tiles(
                     mesh_cache.insert(
                         (terrain, coord, baked.res),
                         handle.clone(),
+                        baked.geometry.clone(),
                         oy,
                         baked.draw_bounds,
-                        baked.bytes,
                     );
                     // Internal nodes are live residents even though they are not selected
                     // leaves. Other completed
@@ -6911,6 +6957,7 @@ pub fn update_lod_tiles(
                         demand.render_layer,
                         coord,
                         handle,
+                        baked.geometry,
                         baked.draw_bounds,
                         baked.center,
                         depth,
@@ -7009,7 +7056,7 @@ pub fn update_lod_tiles(
                         1.0e21
                     };
                     if waiting.is_none()
-                        && let Some((cached, oy, draw_bounds)) =
+                        && let Some((cached, geometry, oy, draw_bounds)) =
                             mesh_cache.get(&(terrain, s.coord, resolution))
                     {
                         // Placed at the mesh's OWN baked `origin_y` (stored beside it), never a
@@ -7023,6 +7070,7 @@ pub fn update_lod_tiles(
                             demand.render_layer,
                             s.coord,
                             cached,
+                            geometry,
                             draw_bounds,
                             s.region.center,
                             depth,
@@ -7333,7 +7381,6 @@ pub fn update_lod_tiles(
                         morph_ratio,
                         tile_res,
                         h,
-                        &meshes,
                         tiles.presentation_wait.as_ref(),
                     )
                 } else {
@@ -7347,7 +7394,8 @@ pub fn update_lod_tiles(
                     // One clone merges every geometry-affecting parameter. Applying
                     // independent morph and stitch writes could overwrite one another.
                     for entry in &candidate {
-                        if let Ok((_, look, _, _)) = environment.draw_geometry.get(entry.entity) {
+                        if let Ok((_, _, look, _, _)) = environment.draw_geometry.get(entry.entity)
+                        {
                             if !publication_look_matches(&look, entry, morph_ratio) {
                                 let entry = *entry;
                                 commands.entity(entry.entity).queue(
@@ -7507,11 +7555,10 @@ pub fn update_lod_tiles(
                         .collect();
                     if !blocked.is_empty() {
                         let resident_mesh = |slot: &TileSlot| -> Option<RequiredMesh> {
-                            let handle = &environment.live_meshes.get(slot.entity).ok()?.0;
-                            let mesh = meshes.get(handle)?;
+                            let (mesh, geometry) = environment.live_meshes.get(slot.entity).ok()?;
                             Some((
-                                RequiredMeshIdentity::Uploaded(handle.id()),
-                                measured_mesh_bytes(mesh) as u64,
+                                RequiredMeshIdentity::Uploaded(mesh.0.id()),
+                                geometry.upload_bytes as u64,
                             ))
                         };
                         let outgoing = |coord: QuadCoord| resident_mesh(tiles.tiles.get(&coord)?);
@@ -7537,7 +7584,10 @@ pub fn update_lod_tiles(
                                     *prepared == coord && *generation == cur_gen
                                 })
                                 .map(|(_, _, baked)| {
-                                    (RequiredMeshIdentity::Prepared(coord), baked.bytes as u64)
+                                    (
+                                        RequiredMeshIdentity::Prepared(coord),
+                                        baked.geometry.upload_bytes as u64,
+                                    )
                                 })
                         };
                         let refreshing = tiles
@@ -8036,16 +8086,16 @@ mod draw_partition_tests {
                 entity: camera,
                 source: camera,
                 render_layer: 64,
-                terrain_poses: HashMap::from([(terrain, (DVec3::Y, DVec3::NEG_Z))]),
-                terrain_clips: HashMap::new(),
-                preparation_corridors: HashMap::new(),
+                terrain_poses: HashMap::from_iter([(terrain, (DVec3::Y, DVec3::NEG_Z))]),
+                terrain_clips: HashMap::default(),
+                preparation_corridors: HashMap::default(),
                 position: DVec3::Y,
                 forward: DVec3::NEG_Z,
                 screen_height_px: 720.0,
                 projection: test_perspective(1.0, DVec3::ZERO, DVec3::NEG_Z),
                 near_detail_radius_m: 30.0,
                 near_detail_hysteresis_m: 12.0,
-                approaches: HashMap::new(),
+                approaches: HashMap::default(),
             }],
         };
         let mut demands = demands;
@@ -8059,7 +8109,7 @@ mod draw_partition_tests {
             r#gen: 4,
             half_extent: quadtree.root_half_extent,
             effective_max_depth: quadtree.max_depth,
-            cover: HashSet::from([QuadCoord::ROOT]),
+            cover: HashSet::from_iter([QuadCoord::ROOT]),
             cover_selected: vec![quadtree.selected(QuadCoord::ROOT, f64::INFINITY)],
             ..default()
         };
@@ -8347,9 +8397,9 @@ mod draw_partition_tests {
             cover: view.cover.clone(),
             selected: view.cover_selected.clone(),
             camera_patches: CameraPatchRetention::default(),
-            node_geometry: HashMap::new(),
+            node_geometry: HashMap::default(),
             budget_refused: 0,
-            preparation_refused_nodes: HashSet::new(),
+            preparation_refused_nodes: HashSet::default(),
             preparation_signature: None,
             settled_sig: Some(old),
             more_work: false,
@@ -8847,12 +8897,12 @@ mod draw_partition_tests {
             &mut view,
             &mut TerrainNodeGeometry::default(),
             PreparedTerrainCover {
-                cover: HashSet::from([QuadCoord::ROOT]),
+                cover: HashSet::from_iter([QuadCoord::ROOT]),
                 selected,
                 camera_patches: CameraPatchRetention::default(),
-                node_geometry: HashMap::new(),
+                node_geometry: HashMap::default(),
                 budget_refused: 0,
-                preparation_refused_nodes: HashSet::new(),
+                preparation_refused_nodes: HashSet::default(),
                 preparation_signature: Some(first),
                 settled_sig: Some(first),
                 more_work: false,
@@ -8948,16 +8998,16 @@ mod draw_partition_tests {
                 approach: DVec3::ZERO,
             }],
             camera_patches: CameraPatchRetention::default(),
-            cover: HashSet::new(),
-            node_geometry: HashMap::new(),
+            cover: HashSet::default(),
+            node_geometry: HashMap::default(),
             bootstrap_ready: true,
             settled_sig: None,
             budget_refused: 0,
             signature: 7,
             preparation_signature: Some(8),
             preparation: Some(TerrainPreparationRequirements {
-                nodes: HashSet::from([history, latest]),
-                latest_nodes: HashSet::from([latest]),
+                nodes: HashSet::from_iter([history, latest]),
+                latest_nodes: HashSet::from_iter([latest]),
             }),
             tile_resolution: 49,
             probe_resolution: 5,
@@ -9465,8 +9515,8 @@ mod draw_partition_tests {
                 source: TerrainSelectionSource::from_oracle(&oracle),
                 demands: vec![demand],
                 camera_patches: CameraPatchRetention::default(),
-                cover: HashSet::new(),
-                node_geometry: HashMap::new(),
+                cover: HashSet::default(),
+                node_geometry: HashMap::default(),
                 bootstrap_ready: true,
                 settled_sig: None,
                 budget_refused: 0,
@@ -9587,9 +9637,9 @@ mod draw_partition_tests {
                 entity: camera,
                 source: camera,
                 render_layer: 64,
-                terrain_poses: HashMap::from([(terrain, (DVec3::Y, DVec3::NEG_Z))]),
-                terrain_clips: HashMap::new(),
-                preparation_corridors: HashMap::from([(
+                terrain_poses: HashMap::from_iter([(terrain, (DVec3::Y, DVec3::NEG_Z))]),
+                terrain_clips: HashMap::default(),
+                preparation_corridors: HashMap::from_iter([(
                     terrain,
                     TerrainPreparationCorridor {
                         start: DVec3::Y,
@@ -9609,7 +9659,7 @@ mod draw_partition_tests {
                 projection: test_perspective(1.0, DVec3::ZERO, DVec3::NEG_Z),
                 near_detail_radius_m: 30.0,
                 near_detail_hysteresis_m: 12.0,
-                approaches: HashMap::new(),
+                approaches: HashMap::default(),
             }],
         };
         let clip = demands.visual[0].projection.clip_from_local()
@@ -9727,6 +9777,17 @@ mod draw_partition_tests {
             .with_vertex_shader("shaders/terrain_geomorph.wesl")
     }
 
+    fn test_geometry(upload_bytes: usize) -> TerrainTileGeometry {
+        TerrainTileGeometry {
+            mesh: Arc::new(Mesh::new(
+                bevy::mesh::PrimitiveTopology::TriangleList,
+                bevy::asset::RenderAssetUsages::MAIN_WORLD,
+            )),
+            retained_bytes: 0,
+            upload_bytes,
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn test_baked_tile(marker: f64) -> BakedTile {
         BakedTile {
@@ -9739,7 +9800,7 @@ mod draw_partition_tests {
             res: 1,
             origin_y: 0.0,
             draw_bounds: None,
-            bytes: 0,
+            geometry: test_geometry(0),
         }
     }
 
@@ -9780,7 +9841,7 @@ mod draw_partition_tests {
             lunco_obstacle_field::field::HeightGrid::new_flat(3, 500.0),
         )));
         let make_request = |reverse: bool| {
-            let mut cover = HashSet::new();
+            let mut cover = HashSet::default();
             let coords = if reverse {
                 (0..4)
                     .rev()
@@ -9833,7 +9894,7 @@ mod draw_partition_tests {
                 }],
                 camera_patches: CameraPatchRetention::default(),
                 cover,
-                node_geometry: HashMap::new(),
+                node_geometry: HashMap::default(),
                 bootstrap_ready: true,
                 settled_sig: None,
                 budget_refused: 0,
@@ -9863,13 +9924,13 @@ mod draw_partition_tests {
     #[test]
     fn draw_handoffs_reveal_children_and_hold_a_merge_until_they_match_the_parent() {
         let root = QuadCoord::ROOT;
-        let children = HashSet::from(root.children());
+        let children = HashSet::from_iter(root.children());
         let mut draw = children.clone();
-        let mut steps = HashMap::new();
+        let mut steps = HashMap::default();
         let mut merges = Vec::new();
         stage_draw_handoffs(
             &mut draw,
-            &HashSet::from([root]),
+            &HashSet::from_iter([root]),
             |_| 0,
             true,
             &mut steps,
@@ -9888,12 +9949,12 @@ mod draw_partition_tests {
         );
         assert!(steps.values().all(|step| *step == HANDOFF_STEPS - 1));
 
-        draw = HashSet::from([root]);
+        draw = HashSet::from_iter([root]);
         stage_draw_handoffs(&mut draw, &children, |_| 0, true, &mut steps, &mut merges);
         assert_eq!(draw, children);
         assert!(steps.values().all(|step| *step == 1));
 
-        draw = HashSet::from([root]);
+        draw = HashSet::from_iter([root]);
         stage_draw_handoffs(
             &mut draw,
             &children,
@@ -9902,7 +9963,7 @@ mod draw_partition_tests {
             &mut steps,
             &mut merges,
         );
-        assert_eq!(draw, HashSet::from([root]));
+        assert_eq!(draw, HashSet::from_iter([root]));
         assert_eq!(steps[&root], 0);
     }
 
@@ -9913,7 +9974,7 @@ mod draw_partition_tests {
         // neighbour (1,1,0) has merged, so the neighbour waits for it.
         let neighbour = coord(1, 1, 0);
         let fine = coord(2, 1, 0);
-        let mut selected = HashSet::from([neighbour, coord(1, 0, 1), coord(1, 1, 1)]);
+        let mut selected = HashSet::from_iter([neighbour, coord(1, 0, 1), coord(1, 1, 1)]);
         selected.extend(coord(1, 0, 0).children());
         let mut previous = selected.clone();
         for parent in [neighbour, fine] {
@@ -9925,7 +9986,7 @@ mod draw_partition_tests {
             .into_iter()
             .map(|child| (child, HANDOFF_STEPS))
             .collect();
-        let mut steps = HashMap::new();
+        let mut steps = HashMap::default();
         let mut merges = Vec::new();
         for _ in 0..=HANDOFF_STEPS {
             let mut draw = selected.clone();
@@ -10547,9 +10608,9 @@ mod draw_partition_tests {
         let camera = VisualDemand {
             render_layer: 64,
             source: Entity::PLACEHOLDER,
-            terrain_poses: HashMap::new(),
-            terrain_clips: HashMap::new(),
-            preparation_corridors: HashMap::new(),
+            terrain_poses: HashMap::default(),
+            terrain_clips: HashMap::default(),
+            preparation_corridors: HashMap::default(),
             entity: Entity::PLACEHOLDER,
             position: DVec3::new(-550.0, 100.0, -550.0),
             forward: DVec3::NEG_Z,
@@ -10557,7 +10618,7 @@ mod draw_partition_tests {
             projection: test_perspective(std::f64::consts::FRAC_PI_4, DVec3::ZERO, DVec3::NEG_Z),
             near_detail_radius_m: 30.0,
             near_detail_hysteresis_m: 12.0,
-            approaches: HashMap::new(),
+            approaches: HashMap::default(),
         };
 
         let visual = terrain_visual_demand(
@@ -10816,11 +10877,11 @@ mod draw_partition_tests {
 
     #[test]
     fn edge_stitching_is_topological_and_safe_at_dem_boundaries() {
-        let draw = HashSet::from([QuadCoord::ROOT]);
+        let draw = HashSet::from_iter([QuadCoord::ROOT]);
         // This leaf touches the root's north and west DEM boundaries. Those
         // edges have no neighbour and must never be treated as seams; only the
         // two interior edges face the coarser root stand-in.
-        let steps = HashMap::new();
+        let steps = HashMap::default();
         assert_eq!(
             stitch_edges(c(1, 0, 0), &draw, &steps),
             [0.0, 1.0, 0.0, 1.0]
@@ -10836,13 +10897,13 @@ mod draw_partition_tests {
     fn wanted_children_retain_their_complete_ancestor_path() {
         let parent = c(2, 1, 2);
         let wanted = parent.children().into_iter().collect::<HashSet<_>>();
-        let mut fallbacks = HashSet::new();
+        let mut fallbacks = HashSet::default();
 
         wanted_parent_fallbacks(wanted.iter().copied(), &mut fallbacks);
 
         assert_eq!(
             fallbacks,
-            HashSet::from([parent, parent.parent().unwrap(), QuadCoord::ROOT])
+            HashSet::from_iter([parent, parent.parent().unwrap(), QuadCoord::ROOT])
         );
     }
 
@@ -10868,7 +10929,7 @@ mod draw_partition_tests {
     #[test]
     fn publication_requires_complete_restricted_root_partition() {
         let roots = QuadCoord::ROOT.children();
-        assert!(valid_draw_partition(&HashSet::from([QuadCoord::ROOT])));
+        assert!(valid_draw_partition(&HashSet::from_iter([QuadCoord::ROOT])));
         assert!(valid_draw_partition(&roots.into_iter().collect()));
         assert!(!valid_draw_partition(&roots.into_iter().take(3).collect()));
         let mut cut: HashSet<_> = roots.into_iter().collect();
@@ -10888,7 +10949,7 @@ mod draw_partition_tests {
     #[test]
     fn all_ready_draws_the_leaves_themselves() {
         let sel = c(1, 0, 0).children().to_vec();
-        let (mut draw, mut scratch) = (HashSet::new(), Vec::new());
+        let (mut draw, mut scratch) = (HashSet::default(), Vec::new());
         build_draw_partition(sel.iter().copied(), |_| true, &mut draw, &mut scratch);
         assert_eq!(draw.len(), 4);
         assert_covered_exactly_once(&sel, &draw);
@@ -10899,7 +10960,7 @@ mod draw_partition_tests {
         let parent = c(2, 1, 1);
         let children = parent.children();
         let wanted = children.into_iter().collect();
-        let fallback = HashSet::from([parent]);
+        let fallback = HashSet::from_iter([parent]);
         assert!(publication_regresses_to_fallback(
             children.into_iter(),
             &fallback,
@@ -10953,7 +11014,7 @@ mod draw_partition_tests {
             .chain(near.children())
             .chain([QuadCoord::ROOT])
             .collect();
-        let mut draw = HashSet::new();
+        let mut draw = HashSet::default();
         let mut scratch = Vec::new();
         build_draw_partition(
             selected.iter().copied(),
@@ -10989,7 +11050,7 @@ mod draw_partition_tests {
             .copied()
             .chain([branch, near, QuadCoord::ROOT])
             .collect();
-        let mut draw = HashSet::new();
+        let mut draw = HashSet::default();
         build_draw_partition(
             selected.iter().copied(),
             |coord| ready.contains(&coord),
@@ -11014,7 +11075,7 @@ mod draw_partition_tests {
         // Nothing fine is ready; only the root is. Every leaf must fall back to it, and the
         // root must be drawn ONCE — not once per leaf.
         let sel = c(1, 0, 0).children().to_vec();
-        let (mut draw, mut scratch) = (HashSet::new(), Vec::new());
+        let (mut draw, mut scratch) = (HashSet::default(), Vec::new());
         build_draw_partition(
             sel.iter().copied(),
             |n| n.depth == 0,
@@ -11038,7 +11099,7 @@ mod draw_partition_tests {
         // before the parent arrives.
         let parent = c(1, 0, 0);
         let children = parent.children();
-        let (mut draw, mut scratch) = (HashSet::new(), Vec::new());
+        let (mut draw, mut scratch) = (HashSet::default(), Vec::new());
         build_draw_partition(
             std::iter::once(parent),
             |node| children.contains(&node),
@@ -11059,7 +11120,7 @@ mod draw_partition_tests {
         let kids = c(1, 0, 0).children();
         let ready = kids[0];
         let sel = kids.to_vec();
-        let (mut draw, mut scratch) = (HashSet::new(), Vec::new());
+        let (mut draw, mut scratch) = (HashSet::default(), Vec::new());
         build_draw_partition(
             sel.iter().copied(),
             |n| n.depth == 0 || n == ready,
@@ -11079,7 +11140,7 @@ mod draw_partition_tests {
         // Before the coarse base lands there is genuinely nothing to draw. It must degrade
         // to "no tile" — never to a bogus one — and must not panic walking off the root.
         let sel = [c(3, 5, 2)];
-        let (mut draw, mut scratch) = (HashSet::new(), Vec::new());
+        let (mut draw, mut scratch) = (HashSet::default(), Vec::new());
         build_draw_partition(sel.iter().copied(), |_| false, &mut draw, &mut scratch);
         assert!(draw.is_empty());
     }
@@ -11100,7 +11161,7 @@ mod draw_partition_tests {
         // Everything resident, nothing fresh — exactly the post-invalidate state.
         let resident: HashSet<QuadCoord> = sel.iter().copied().collect();
 
-        let (mut draw, mut scratch) = (HashSet::new(), Vec::new());
+        let (mut draw, mut scratch) = (HashSet::default(), Vec::new());
         build_draw_partition(
             sel.iter().copied(),
             |n| resident.contains(&n),
@@ -11173,8 +11234,8 @@ mod draw_partition_tests {
                 approach: DVec3::ZERO,
             }],
             camera_patches,
-            cover: HashSet::new(),
-            node_geometry: HashMap::new(),
+            cover: HashSet::default(),
+            node_geometry: HashMap::default(),
             bootstrap_ready: true,
             settled_sig: None,
             budget_refused: 0,
@@ -11329,7 +11390,7 @@ mod draw_partition_tests {
         let clipped: HashSet<_> = camera_diagonal_neighbours(corner).collect();
         assert_eq!(
             clipped,
-            HashSet::from([QuadCoord {
+            HashSet::from_iter([QuadCoord {
                 depth: 3,
                 x: 1,
                 z: 1
@@ -11393,8 +11454,8 @@ mod draw_partition_tests {
             source: TerrainSelectionSource::from_oracle(&oracle),
             demands: demands.to_vec(),
             camera_patches: CameraPatchRetention::default(),
-            cover: HashSet::new(),
-            node_geometry: HashMap::new(),
+            cover: HashSet::default(),
+            node_geometry: HashMap::default(),
             bootstrap_ready: true,
             settled_sig: None,
             budget_refused: 0,
@@ -11510,7 +11571,7 @@ mod draw_partition_tests {
         assert!(selected_focus_leaf(&cover, &tree, [8.01, 8.0]).is_none());
         let view = LodView {
             // The finalized selected geometry owns focus lookup.
-            cover: HashSet::from([QuadCoord::ROOT]),
+            cover: HashSet::from_iter([QuadCoord::ROOT]),
             cover_selected: cover
                 .iter()
                 .map(|&coord| tree.selected(coord, f64::INFINITY))
@@ -11543,7 +11604,7 @@ mod draw_partition_tests {
         let id = RequiredMeshIdentity::Uploaded(shared.id());
         let root = QuadCoord::ROOT;
         let children = root.children().into_iter().collect::<HashSet<_>>();
-        let root_cover = HashSet::from([root]);
+        let root_cover = HashSet::from_iter([root]);
         let current = |coord| Some((RequiredMeshIdentity::Prepared(coord), 20));
         // The independent set test models shared cache entities without
         // counting their CPU and GPU handle ownership more than once.
@@ -11582,7 +11643,7 @@ mod draw_partition_tests {
             ),
             20
         );
-        let blocked = HashSet::from([root.children()[0]]);
+        let blocked = HashSet::from_iter([root.children()[0]]);
         assert_eq!(
             required_transition_floor(
                 &children,
@@ -11624,7 +11685,7 @@ mod draw_partition_tests {
             .into_iter()
             .flat_map(QuadCoord::children)
             .collect::<HashSet<_>>();
-        let blocked = HashSet::from([root.children()[0].children()[0]]);
+        let blocked = HashSet::from_iter([root.children()[0].children()[0]]);
         // A deep refinement can release the old root through an intermediate
         // frontier, so its bytes cannot be included in the final-cover floor.
         assert_eq!(
@@ -11647,7 +11708,7 @@ mod draw_partition_tests {
                 &children,
                 &root_cover,
                 false,
-                &HashSet::from([root.children()[0]]),
+                &HashSet::from_iter([root.children()[0]]),
                 partial,
                 outgoing,
                 |_| false
@@ -11664,10 +11725,16 @@ mod draw_partition_tests {
         let old = assets.reserve_handle();
         let mut cache = LodMeshCache::default();
         let source = Entity::PLACEHOLDER;
-        cache.insert((source, QuadCoord::ROOT, 3), old.clone(), 0.0, None, 100);
-        cache.begin_frame(&mut HashSet::from([old.id()]));
+        cache.insert(
+            (source, QuadCoord::ROOT, 3),
+            old.clone(),
+            test_geometry(100),
+            0.0,
+            None,
+        );
+        cache.begin_frame(&mut HashSet::from_iter([old.id()]));
         assert!(!cache.admit_upload(20, 119));
-        let selected = HashSet::from([QuadCoord::ROOT]);
+        let selected = HashSet::from_iter([QuadCoord::ROOT]);
         let floor = required_transition_floor(
             &selected,
             &selected,
@@ -11757,7 +11824,7 @@ mod draw_partition_tests {
     #[test]
     fn repeated_same_frame_node_geometry_cache_miss_then_hits_do_not_overlap_borrows() {
         let coord = QuadCoord::ROOT;
-        let mut storage = HashMap::new();
+        let mut storage = HashMap::default();
         let cache = std::cell::RefCell::new(&mut storage);
         let measurements = std::cell::Cell::new(0usize);
 
@@ -11876,7 +11943,7 @@ mod draw_partition_tests {
                 Default::default(),
             ));
             handles.push(handle.clone());
-            cache.insert(key(x), handle, 0.0, None, 100 + x as usize);
+            cache.insert(key(x), handle, test_geometry(100 + x as usize), 0.0, None);
             check(&mut cache, "insert");
         }
         let mut live: HashSet<_> = handles[..2].iter().map(|mesh| mesh.id()).collect();
@@ -11906,9 +11973,15 @@ mod draw_partition_tests {
                 bevy::asset::RenderAssetUsages::default(),
             ));
             handles.push(handle.clone());
-            cache.insert(key(x), handle, 0.0, None, tile_mesh_bytes(tile_res));
+            cache.insert(
+                key(x),
+                handle,
+                test_geometry(tile_mesh_bytes(tile_res)),
+                0.0,
+                None,
+            );
         }
-        cache.begin_frame(&mut HashSet::from([handles[3].id()]));
+        cache.begin_frame(&mut HashSet::from_iter([handles[3].id()]));
         cache.trim(4, u64::MAX);
         assert_eq!(
             cache.map.len(),
@@ -11917,7 +11990,7 @@ mod draw_partition_tests {
         );
         let initial = cache.accounted_bytes();
         assert!(cache.accounting.get().is_some());
-        cache.begin_frame(&mut HashSet::from([handles[3].id()]));
+        cache.begin_frame(&mut HashSet::from_iter([handles[3].id()]));
         assert!(cache.accounting.get().is_some());
         assert_eq!(cache.accounted_bytes(), initial);
         // Touch 0 so 1 becomes the oldest unprotected entry.
@@ -11942,7 +12015,7 @@ mod draw_partition_tests {
                 .sum::<u64>()
         );
         // The byte ceiling alone also forces eviction.
-        cache.begin_frame(&mut HashSet::from([handles[3].id()]));
+        cache.begin_frame(&mut HashSet::from_iter([handles[3].id()]));
         cache.trim(usize::MAX, (tile_mesh_bytes(tile_res)) as u64);
         assert_eq!(cache.map.len(), 1);
         assert!(cache.map.contains_key(&key(3)));
@@ -11963,8 +12036,8 @@ mod draw_partition_tests {
         let source = Entity::PLACEHOLDER;
         let key = (source, QuadCoord::ROOT, 49);
         let bytes = (tile_mesh_bytes(49)) as u64;
-        cache.insert(key, old.clone(), 0.0, None, bytes as usize);
-        cache.begin_frame(&mut HashSet::from([old.id()]));
+        cache.insert(key, old.clone(), test_geometry(bytes as usize), 0.0, None);
+        cache.begin_frame(&mut HashSet::from_iter([old.id()]));
         cache.drop_region(source, None, 10.0);
         assert_eq!(
             cache.accounted_bytes(),
@@ -11973,27 +12046,27 @@ mod draw_partition_tests {
         );
         assert!(!cache.admit_upload(bytes, bytes));
         assert!(cache.admit_upload(bytes, bytes * 2));
-        cache.insert(key, fresh.clone(), 0.0, None, bytes as usize);
+        cache.insert(key, fresh.clone(), test_geometry(bytes as usize), 0.0, None);
         cache.insert(
             (source, c(1, 0, 0), 49),
             fresh.clone(),
+            test_geometry(bytes as usize),
             0.0,
             None,
-            bytes as usize,
         );
         assert_eq!(
             cache.accounted_bytes(),
             bytes * 2,
             "shared views retain one mesh allocation"
         );
-        cache.begin_frame(&mut HashSet::from([fresh.id()]));
+        cache.begin_frame(&mut HashSet::from_iter([fresh.id()]));
         assert_eq!(
             cache.accounted_bytes(),
             bytes,
             "retired handles leave accounting only after all live geometry releases them"
         );
         assert!(!cache.admit_upload(bytes, bytes));
-        cache.begin_frame(&mut HashSet::new());
+        cache.begin_frame(&mut HashSet::default());
         assert!(cache.admit_upload(bytes, bytes));
         assert!(
             cache.map.is_empty(),
@@ -12006,7 +12079,7 @@ mod draw_partition_tests {
         let mut assets = Assets::<Mesh>::default();
         let mut cache = LodMeshCache::default();
         let bytes = (tile_mesh_bytes(49)) as u64;
-        let mut ids = HashSet::new();
+        let mut ids = HashSet::default();
         for source in [Entity::from_bits(1), Entity::from_bits(2)] {
             let handle = assets.add(Mesh::new(
                 bevy::mesh::PrimitiveTopology::TriangleList,
@@ -12016,9 +12089,9 @@ mod draw_partition_tests {
             cache.insert(
                 (source, QuadCoord::ROOT, 49),
                 handle,
+                test_geometry(bytes as usize),
                 0.0,
                 None,
-                bytes as usize,
             );
         }
         assert!(
@@ -12078,7 +12151,7 @@ mod draw_partition_tests {
         // A realistic cover: deep near-field, shallower further out, one deep node unready.
         let deep = c(3, 0, 0);
         let sel = vec![deep, c(3, 1, 0), c(2, 1, 0), c(2, 0, 1)];
-        let (mut draw, mut scratch) = (HashSet::new(), Vec::new());
+        let (mut draw, mut scratch) = (HashSet::default(), Vec::new());
         build_draw_partition(
             sel.iter().copied(),
             // Residency as it actually stands mid-stream: nothing BELOW the

@@ -1143,9 +1143,10 @@ returns a bounded mesh page: `vertex_offset` and `vertex_limit` (1..4096), plus
 `index_offset` and `index_limit` (1..12288). Positions are available in local and
 active physics coordinates; index values address the complete mesh. This
 explicit query reads retained CPU collar geometry and performs no per-frame
-readback. Finite DEM boundary tiles retain CPU mesh data within the mesh-cache
-budget; interior tiles remain GPU-only. `tiles` lists current visible tiles and
-whether their boundary geometry is inspectable. Supply `mesh_entity` with the
+readback. A local terrain tile gives its drawn mesh to the renderer on upload
+and keeps, in `TerrainTileGeometry`, only the arrays that camera collision,
+publication admission and this query read. `mesh_cpu_bytes` reports them.
+`tiles` lists current visible tiles and whether their geometry is inspectable. Supply `mesh_entity` with the
 same paging parameters to read a selected tile's positions and morph positions
 in the active physics frame. `boundary_only: true` selects the finite crop's UV
 perimeter before paging; `vertex_indices` retains original mesh indices. Index
