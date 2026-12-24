@@ -151,6 +151,9 @@ A scenario is a `.rhai` program with lifecycle hooks. Attach it to any entity:
   work cannot delay or consume admission for pointer and menu hooks. These calls
   return `CommandOutcome::Pending` at admission; `command_result(id)` remains
   pending until execution or owner retirement records the terminal outcome.
+  A hook that returns a `cmd()` result ends with it: `ok: false` fails the call
+  with its `error`, and a pending result keeps the call pending until that
+  command has its outcome.
   `RunRhai` uses the same admission/result contract and the dispatcher's deferred
   correlation scope. Admission failures return terminal results before queued
   execution. These calls

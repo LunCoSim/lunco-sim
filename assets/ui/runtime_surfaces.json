@@ -40,6 +40,37 @@
       "placement": { "mode": "window", "anchor": "top_center", "offset": [0.0, 48.0], "width": 520.0, "height": 170.0 }
     },
     {
+      "id": "notifications",
+      "title": "Notifications",
+      "owner": "application",
+      "overlay": true,
+      "user_dismissible": false,
+      "namespace": "notifications",
+      "template": "ui/notifications.html",
+      "stylesheet": "ui/notifications.css",
+      "collections": [
+        {
+          "source": "toasts",
+          "container": "notifications",
+          "key": "key",
+          "template": "ui/notification.html",
+          "template_field": "kind",
+          "row_templates": {
+            "success": "ui/notification_success.html",
+            "warn": "ui/notification_warn.html",
+            "error": "ui/notification_error.html"
+          }
+        }
+      ],
+      "placement": {
+        "mode": "window",
+        "anchor": "top_center",
+        "offset": [0, 56],
+        "width": 640,
+        "height": 280
+      }
+    },
+    {
       "id": "lunica-schema",
       "requires": "simulator",
       "built_in_hud": true,

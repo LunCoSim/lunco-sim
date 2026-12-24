@@ -442,6 +442,30 @@ pub fn trigger_command_with_context<E>(
     with_command_context(world, active, correlation_id, |world| world.trigger(event));
 }
 
+/// Run a command for the user of this window and return its id. Its outcome in
+/// `CommandResults` is `Pending` until the World that runs it has answered.
+pub fn submit_user_command<E>(world: &mut World, command: E) -> u64
+where
+    E: bevy::ecs::event::Event,
+    for<'a> E::Trigger<'a>: Default,
+{
+    let id = world.resource_mut::<ApiIdCounter>().next_id();
+    let mut active = lunco_core::ActiveCommandId::default();
+    active.set_with_origin(
+        id,
+        Some(lunco_core::CommandOrigin::LocalUser {
+            session_id: lunco_command_contracts::SessionId::LOCAL,
+        }),
+    );
+    // The handler replaces this when it runs here; the command route settles it
+    // when the simulation runs the command.
+    world
+        .resource_mut::<lunco_core::CommandResults>()
+        .insert(id, lunco_core::CommandOutcome::Pending);
+    trigger_command_with_context(world, command, active, None);
+    id
+}
+
 fn with_command_context(
     world: &mut World,
     active: lunco_core::ActiveCommandId,

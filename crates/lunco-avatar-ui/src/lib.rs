@@ -1,7 +1,7 @@
 //! Avatar UI panels — camera mode display and surface coordinates.
 
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::egui;
 use lunco_workbench_core::viewport::{PanelRects, VIEWPORT_PANEL_ID};
 use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot, WorkbenchPanelAppExt};
 
@@ -18,7 +18,6 @@ use lunco_core::GlobalEntityId;
 use lunco_core_session::{SessionProfiles, SessionRegistry};
 use lunco_embodiment_core::roles::{Embodiment, LocalEmbodiment};
 use lunco_input_core::resolved_input_label;
-use lunco_notifications_core::ScreenNotifications;
 
 use lunco_camera_core::{FreeFlightCamera, OrbitCamera, SpringArmCamera, SurfaceCamera};
 
@@ -471,10 +470,6 @@ impl Plugin for AvatarUiPlugin {
         if !app.is_plugin_added::<lunco_embodiment_core::roles::EmbodimentCorePlugin>() {
             app.add_plugins(lunco_embodiment_core::roles::EmbodimentCorePlugin);
         }
-        // This World draws the toasts, so it owns their queue and command.
-        if !app.is_plugin_added::<lunco_notifications_core::NotificationsPlugin>() {
-            app.add_plugins(lunco_notifications_core::NotificationsPlugin);
-        }
         app.init_resource::<AvatarStatusView>()
             .init_resource::<RoverNameTagSettings>()
             .register_type::<RoverNameTagSettings>();
@@ -483,10 +478,6 @@ impl Plugin for AvatarUiPlugin {
         app.add_systems(
             lunco_workbench_core::SceneOverlayContextPass,
             draw_rover_name_tags,
-        );
-        app.add_systems(
-            EguiPrimaryContextPass,
-            draw_notifications.in_set(lunco_workbench_core::ApplicationOverlayRenderSet),
         );
         app.register_panel(AvatarStatusPanel);
     }
@@ -613,75 +604,5 @@ pub fn draw_rover_name_tags(
             egui::Color32::from_black_alpha((150.0 * fade) as u8),
         );
         painter.galley(top_left, galley, text_color);
-    }
-}
-
-/// Final seconds of a toast's lifetime over which it fades out.
-const TOAST_FADE_SECONDS: f32 = 1.0;
-
-/// Draw active [`ScreenNotifications`] toasts as a centered stack near the
-/// top of the screen, newest at the bottom; each fades out over its final second.
-///
-/// Screen-space overlay (the scene has only a `Camera3d`, so a world-anchored
-/// `Text2d` HUD never renders) registered by [`AvatarUiPlugin`]. Mission scripts
-/// drive it through rhai `notify`.
-pub fn draw_notifications(mut egui_ctx: EguiContexts, notes: Res<ScreenNotifications>) {
-    if notes.toasts.is_empty() {
-        return;
-    }
-    let Ok(ctx) = egui_ctx.ctx_mut() else { return };
-    // Toasts are opaque until their final second and fade continuously in it.
-    // Repaint every frame only while one fades; otherwise wake for the next fade.
-    let next_fade = notes
-        .toasts
-        .iter()
-        .map(|toast| toast.remaining - TOAST_FADE_SECONDS)
-        .fold(f32::INFINITY, f32::min);
-    if next_fade <= 0.0 {
-        ctx.request_repaint();
-    } else if next_fade.is_finite() {
-        ctx.request_repaint_after_secs(next_fade);
-    }
-    let painter = ctx.layer_painter(
-        lunco_theme::HudTier::General.layer(ctx, egui::Id::new("lunco_notifications")),
-    );
-    let rect = ctx.content_rect();
-    let cx = rect.center().x;
-    let mut y = rect.top() + 56.0;
-    let pad = egui::vec2(14.0, 8.0);
-
-    for t in &notes.toasts {
-        // Fully opaque until the final second, then linearly fade out.
-        let fade = (t.remaining / TOAST_FADE_SECONDS).clamp(0.0, 1.0);
-        let a = |base: f32| (base * fade) as u8;
-        // Toast backgrounds are severity-specific contrast treatments; the
-        // available theme tokens cover the corresponding semantic foregrounds.
-        let (bg, fg) = match t.kind.as_str() {
-            "success" => (
-                egui::Color32::from_rgba_unmultiplied(28, 92, 44, a(225.0)),
-                egui::Color32::from_rgba_unmultiplied(205, 255, 215, a(255.0)),
-            ),
-            "warn" => (
-                egui::Color32::from_rgba_unmultiplied(120, 88, 20, a(225.0)),
-                egui::Color32::from_rgba_unmultiplied(255, 232, 160, a(255.0)),
-            ),
-            "error" => (
-                egui::Color32::from_rgba_unmultiplied(120, 32, 32, a(225.0)),
-                egui::Color32::from_rgba_unmultiplied(255, 190, 190, a(255.0)),
-            ),
-            _ => (
-                egui::Color32::from_rgba_unmultiplied(24, 36, 58, a(225.0)),
-                egui::Color32::from_rgba_unmultiplied(196, 218, 255, a(255.0)),
-            ),
-        };
-
-        let font = lunco_theme::TypographyRole::Body.font_id(ctx.global_style().as_ref());
-        let galley = painter.layout_no_wrap(t.text.clone(), font, fg);
-        let size = galley.size();
-        let top_left = egui::pos2(cx - size.x * 0.5, y);
-        let bg_rect = egui::Rect::from_min_size(top_left, size).expand2(pad);
-        painter.rect_filled(bg_rect, 6.0, bg);
-        painter.galley(top_left, galley, fg);
-        y += size.y + pad.y * 2.0 + 8.0;
     }
 }

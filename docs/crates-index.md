@@ -97,13 +97,13 @@ The "Brains and Brawn" — Flight Software (FSW), On-Board Computer (OBC), mobil
 | **`lunco-camera-core`** | Backend-neutral camera-rig contracts and reusable pose math: free-flight, orbit, spring-arm, surface, smoothing defaults, pose-transition state, adaptive clip-plane math, camera input accumulators, deterministic authored-camera display labels, and the `camera.default_presentation` and `camera.scene_avatar` policy-hook contracts. Device translation, rendering, and UI adapters consume these contracts. |
 | **`lunco-camera-runtime`** | Generic interactive camera realization: camera-mode exclusivity, the one-writer interaction-easing rule, frame-handoff rebasing, free-flight/surface pose writers, persisted camera-input settings (including clearance-based orbital look response, configurable surface/orbit altitude, orbit-direction animation, and orbital-return transition duration), and the typed `SetCameraInput` command over the camera-core contracts. Rhai authors presentation policy through the generic command surface. |
 | **`lunco-embodiment-core`** | Backend-neutral embodiment contracts: ECS role markers and the derived local-embodiment index. Camera, control, notification, spatial-handoff, input, and presentation adapters are supplied by focused packages. |
-| **`lunco-notifications-core`** | Backend-neutral transient notification command and queue contracts. The application runtime consumes the command; optional UI adapters render the resulting toasts. |
+| **`lunco-notifications-core`** | Transient notifications: the `ShowNotification` command, its queue, and `NotificationSurfacePlugin`, which publishes the toasts for `assets/ui/notifications.html`. |
 | **`lunco-avatar-camera-core`** | Avatar-specific camera transition contracts: BigSpace orbit-return state, transient orbit history, arrival/input markers, and camera-direction transition state. It depends on the generic camera contracts without making generic camera consumers carry avatar frame state. |
 | **`lunco-avatar-input`** | Avatar-specific semantic input runtime: pointer look, unit-normalized wheel zoom, camera behavior updates, and pause/cancel intents. It consumes shared control and camera contracts without coupling input changes to possession/authority implementation. |
 | **`lunco-avatar-policy`** | Twin-scoped avatar safety policy and physical collision-controller settings. It is shared directly by the runtime and UI, so the UI does not depend on the monolithic avatar implementation. |
 | **`lunco-avatar-camera`** | Avatar-specific camera realization: typed subject-binding and release transactions, explicit inertial BigSpace orbital placement, focus/return transactions, interactive-camera initialization, bounded body resolution, vessel spring-arm follow, collision-aware local locomotion, and the surface/orbit lifecycle handoff. It consumes avatar camera contracts as a focused runtime package. |
 | **`lunco-avatar`** | Headless-safe specialized local-avatar runtime: control authority, scene interaction, and avatar control transactions. A successful camera-bound possession emits a generic camera transaction; subject binding, follow policy, and presentation transitions are realized by `lunco-avatar-camera`. Semantic input projection lives in `lunco-avatar-input`; generic camera realization and easing ownership live in `lunco-camera-runtime`, and optional egui presentation in `lunco-avatar-ui`. Camera selection lives in `lunco-usd-bevy-camera`; the shared viewport contract lives in `lunco-viewport-core`. |
-| **`lunco-avatar-ui`** | Optional egui presentation adapter for `lunco-camera-core`, `lunco-embodiment-core`, and `lunco-avatar-policy`: avatar status panel, camera/name-tag and notification overlays, and the Avatar settings row. It does not depend on the avatar runtime implementation. |
+| **`lunco-avatar-ui`** | Optional egui presentation adapter for `lunco-camera-core`, `lunco-embodiment-core`, and `lunco-avatar-policy`: avatar status panel, camera/name-tag overlays, and the Avatar settings row. It does not depend on the avatar runtime implementation. |
 | **`lunco-hardware`** | Generic physical sensors bridging `Port` values to `avian3d`, plus read-only external watches (`WatchModbus`, `WatchSerialLines`, `WatchJson` and their `Unwatch…` commands) admitted as session inputs and delivered to scripts as `modbus.snapshot`/`serial.lines`/`fetch.json` events. |
 | **`lunco-controller`** | Specialized vessel-control adapter: translates semantic `UserIntent` actions into authored port writes, handles control authority and input injection, and yields a vessel to its owning session (spec 034). Shared keymap settings live in `lunco-input-core`. |
 
@@ -278,7 +278,7 @@ Logic engines for dynamic simulation behavior, the tool registry, and industrial
 | **`lunco-hooks-plugin-api`** | Edition-2024 native-provider ABI v2: stable descriptor/capability structs, callback status protocol, and typed invocation wire helpers carrying arguments and runtime context. |
 | **`lunco-hooks-native`** | Optional native-provider host: loads Twin-approved shared libraries, validates descriptors against reflected installable hooks, adapts callbacks to `ScriptHook`, and removes exact registrations at Twin teardown. |
 | **`lunco-lint`** | Universal lint substrate: shared `Diagnostic` findings, scoped `LintReport` lifecycle, and `run_lint(hooks, domain, facts)`, which asks the App's `lint.<domain>` hook what is wrong with a domain's facts. Rules are authored (`assets/scripting/policy/lint_<domain>.rhai`), never compiled here. This crate declares domain hook contracts without extracting their subject facts. Stage/file checks are explicit through `RunLint` and `ValidateAsset` in `lunco-scene-validation`; its native solver-profile producer also consumes configuration changes. See `docs/architecture/lint-substrate.md`. |
-| **`lunco-scripting-ui`** | Hands the semantic actions of HTML surfaces (`RuntimeUiAction`) to the `on_action` hook of the `runtime_ui` Rhai tool and reports failures. LunCoSim calls it for the actions it does not handle itself; Lunica installs `RuntimeUiPolicyPlugin`. It keeps `lunco-ui` free of scripting. |
+| **`lunco-scripting-ui`** | Hands the semantic actions of HTML surfaces (`RuntimeUiAction`) to the `on_action` hook of the `runtime_ui` Rhai tool, follows each action to its outcome and shows failures as notifications. LunCoSim calls it for the actions it does not handle itself; Lunica installs `RuntimeUiPolicyPlugin`. It keeps `lunco-ui` free of scripting. |
 | **`lunco-behavior`** | Dependency-free task-tree kernel (mechanism, no bevy/avian/rhai): `Ctx`-driven composites (`Sequence`/`Selector`/`Parallel`), reactive composites, loops, decorators, and timed/event leaves. `lunco-scripting-rhai-runtime` owns the Rhai-facing task programs. Node catalogue: [docs/behaviour-trees.md](./behaviour-trees.md). |
 
 ---
@@ -645,10 +645,10 @@ policies and camera, control, notification, and scene adapters compose around
 these roles.
 
 **`lunco-notifications-core`**
-Backend-neutral transient notification package. It owns the typed
-`ShowNotification` command and `ScreenNotifications`/`Toast` queue contract.
-The application runtime provides the command observer and optional UI adapters
-render the queue.
+Transient notification package. It owns the typed `ShowNotification` command,
+its observer and the `ScreenNotifications`/`Toast` queue.
+`NotificationSurfacePlugin` publishes the queue as the `notifications` exposure
+namespace, which `assets/ui/notifications.html` shows in LunCoSim and Lunica.
 
 **`lunco-avatar-camera-core`**
 Avatar-specific camera transition contract package. Owns the BigSpace-backed
@@ -711,7 +711,7 @@ placement is owned by `lunco-avatar-camera`.
 **`lunco-avatar-ui`**
 Optional egui presentation adapter for `lunco-camera-core`,
 `lunco-embodiment-core`, and `lunco-avatar-policy`. It owns the avatar status
-panel, camera/name-tag and notification overlays, and the Avatar settings row.
+panel, camera/name-tag overlays, and the Avatar settings row.
 The application UI shell adds it explicitly when avatar presentation is
 enabled; headless avatar consumers do not compile it.
 

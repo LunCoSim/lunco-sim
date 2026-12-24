@@ -569,8 +569,9 @@ the shipped policy shows it as `Avatar (name)`. Rhai
 adds a typed option array and authored dimensions to that snapshot. The
 manifest declares only the option field names and the trigger action; the
 authored HUI button is the stable trigger, and the shared egui renderer reads
-the generic records. It forwards the selected action to the leased shared Rhai router. Unclaimed
-actions are published as `runtime.ui.action` to the Twin. Rhai uses the normal typed
+the generic records. It forwards the selected action to the leased shared Rhai router. Actions of
+workspace surfaces that it does not know are published as `runtime.ui.action`
+to the Twin. Rhai uses the normal typed
 command bridge, so the runtime UI crate does not know camera names, camera
 commands, or camera selection rules. HUI 0.8 has no native select control; the
 generic egui primitive is therefore the low-level dropdown option, not a
@@ -799,7 +800,13 @@ real surface test before they become a shared interface convention. A surface
 callback receives only the pressed entity. The manifest turns it into a
 `RuntimeUiAction`; admitted actions enter the same ordered hook queue as
 scene-pointer actions. Built-ins are consumed by their owner, while unclaimed
-actions are forwarded as `runtime.ui.action` to the Twin. Rhai owns program/path
+actions of workspace surfaces are forwarded as `runtime.ui.action` to the Twin.
+An unclaimed action of an application or system surface is an error.
+
+An action ends with the outcome of the command it issued: the policy returns the
+command's result, also while that is still pending. If the command is refused or
+fails, or the policy throws, the user sees the reason in a notification
+(`assets/ui/notifications.html`), which Recent Events keeps. Rhai owns program/path
 selection, editor focus, source switching, and USD transactions; the template
 never writes simulation state.
 
@@ -1751,7 +1758,9 @@ their stylesheets, and `scenes/tests/engine_panels.usda` tests them.
    `panel-empty` and `panel-table`. Buttons use
    `on_press="runtime_ui_authored_action"` with `tag:action`.
 5. **Route the actions** to the commands in `on_action` of
-   `assets/scripting/tools/runtime_ui.rhai`.
+   `assets/scripting/tools/runtime_ui.rhai`. Return the result of `cmd`, so the
+   user is told when the command fails. `scripts/check_ui_actions.sh` finds
+   actions in the HTML that nothing handles.
 6. **Delete the egui panel**, its registration and its view resource.
 7. **Check it** docked, in each perspective that shows it, in every application
    that provides its capability, and by editing the HTML and CSS while the app

@@ -91,7 +91,7 @@ fn apply_editor_action(action: On<BehaviourEditorAction>, mut commands: Commands
         }
         let submitted = source.clone();
         let id = match source {
-            Some(source) => super::submit_user_command(
+            Some(source) => lunco_api::executor::submit_user_command(
                 world,
                 RunScenario {
                     target,
@@ -100,7 +100,7 @@ fn apply_editor_action(action: On<BehaviourEditorAction>, mut commands: Commands
                     reload_policy: ScenarioReloadPolicy::Retain,
                 },
             ),
-            None => super::submit_user_command(world, SaveScenario { target }),
+            None => lunco_api::executor::submit_user_command(world, SaveScenario { target }),
         };
         // A command the simulation runs reports `Pending` here and its
         // outcome later; the draft tracks it until then.

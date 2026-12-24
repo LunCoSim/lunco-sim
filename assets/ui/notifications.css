@@ -1,0 +1,25 @@
+@import "runtime_fonts.css";
+
+#notifications {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  row-gap: var(--space-item);
+}
+
+.notification {
+  flex-shrink: 0;
+  max-width: 100%;
+  padding: 8px 14px;
+  border-width: 1px;
+  border-color: var(--accent-color);
+  border-radius: var(--radius-panel);
+  background-color: var(--panel-background);
+  color: var(--text-color);
+  font-size: var(--font-body);
+}
+.notification.success { border-color: var(--ok-color); }
+.notification.warn { border-color: var(--caution-color); }
+.notification.error { border-color: var(--danger-color); }

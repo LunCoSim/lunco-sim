@@ -6,6 +6,9 @@
 // forwarding unclaimed actions to their Twin owners through runtime.ui.action.
 // Both native pointer and UI actions cross the same ordered tool dispatch
 // boundary.
+//
+// Return the result of the command an action issues: the action then ends with
+// that command's outcome, and the user is told why it failed.
 
 fn on_action(ctx) {
     if ctx == () || ctx.action == () || ctx.action == "" {
@@ -111,6 +114,8 @@ fn on_action(ctx) {
     if handle_camera_ui_action(action) {
         return #{ ok: true, handled: true };
     }
+    // Only a Twin's surface can mean an action this policy does not know.
+    if ctx.application { throw "This button has an unknown action: " + action; }
     if !emit("runtime.ui.action", ctx) { throw "Runtime UI action could not be published"; }
     #{ ok: true, handled: true }
 }

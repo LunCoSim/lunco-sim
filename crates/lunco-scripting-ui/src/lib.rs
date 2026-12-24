@@ -6,12 +6,16 @@
 //! An application that gives some actions a meaning of its own observes
 //! [`RuntimeUiAction`] and calls [`run_action_policy`] for the rest; any other
 //! application adds [`RuntimeUiPolicyPlugin`].
+//!
+//! An action ends with the outcome of the command its policy returns. A failure
+//! is shown to the user as a notification, so no button fails silently.
 
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
-use lunco_core::{InteractionLifetime, SceneTransitionCoordinator};
+use lunco_core::{CommandOutcome, CommandResults, InteractionLifetime, SceneTransitionCoordinator};
 use lunco_hooks::HookValue;
+use lunco_notifications_core::{NotificationSurfacePlugin, ShowNotification};
 use lunco_scripting_bridge_core::{ToolHookBinding, ToolHookBindingRetention};
 use lunco_scripting_rhai_runtime::commands::RunRhaiToolHook;
 use lunco_telemetry_core::TelemetryValue;
@@ -26,8 +30,49 @@ pub struct RuntimeUiPolicyPlugin;
 
 impl Plugin for RuntimeUiPolicyPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(on_runtime_ui_action);
+        app.add_plugins(ActionOutcomesPlugin)
+            .add_observer(on_runtime_ui_action);
     }
+}
+
+/// Follows the actions handed to [`run_action_policy`] and shows those that fail.
+pub struct ActionOutcomesPlugin;
+
+impl Plugin for ActionOutcomesPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(NotificationSurfacePlugin)
+            .init_resource::<RunningActions>()
+            .add_systems(
+                Update,
+                report_failed_actions.run_if(|running: Res<RunningActions>| !running.0.is_empty()),
+            );
+    }
+}
+
+/// Command ids of the actions whose outcome is not known yet.
+#[derive(Resource, Default)]
+struct RunningActions(Vec<u64>);
+
+fn report_failed_actions(
+    mut running: ResMut<RunningActions>,
+    mut results: ResMut<CommandResults>,
+    mut commands: Commands,
+) {
+    running.0.retain(|id| {
+        if matches!(results.get(*id), Some(CommandOutcome::Pending)) {
+            return true;
+        }
+        match results.take(*id) {
+            Some(CommandOutcome::Failed(reason)) => {
+                report_runtime_ui_failure(&mut commands, &reason);
+            }
+            Some(CommandOutcome::Rejected(reason)) => {
+                report_runtime_ui_failure(&mut commands, &reason.to_string());
+            }
+            _ => {}
+        }
+        false
+    });
 }
 
 fn on_runtime_ui_action(
@@ -58,7 +103,12 @@ pub fn run_action_policy(
     scene: Option<&SceneTransitionCoordinator>,
 ) {
     let owner_twin_id = action.scope.owner_twin_id;
-    let request = policy_arguments(&action.action, &action.parameters).and_then(|args| {
+    let arguments = policy_arguments(
+        action.scope.surface_owner().is_application(),
+        &action.action,
+        &action.parameters,
+    );
+    let request = arguments.and_then(|args| {
         let (tool, hook) = (TOOL.to_owned(), HOOK.to_owned());
         let retention = ToolHookBindingRetention::Invocation;
         let binding = match action.scope.lifetime {
@@ -72,24 +122,38 @@ pub fn run_action_policy(
         Ok((binding, args))
     });
     match request {
-        Ok((binding, args)) => commands.trigger(RunRhaiToolHook {
-            binding: Some(binding),
-            tool: TOOL.to_owned(),
-            hook: HOOK.to_owned(),
-            args,
-            owner_twin_id,
+        Ok((binding, args)) => commands.queue(move |world: &mut World| {
+            let call = RunRhaiToolHook {
+                binding: Some(binding),
+                tool: TOOL.to_owned(),
+                hook: HOOK.to_owned(),
+                args,
+                owner_twin_id,
+            };
+            let id = lunco_api::executor::submit_user_command(world, call);
+            world.resource_mut::<RunningActions>().0.push(id);
         }),
         Err(error) => report_runtime_ui_failure(commands, &error),
     }
 }
 
-/// Report an action that could not be carried out.
+/// Tell the user that an action could not be carried out.
 pub fn report_runtime_ui_failure(commands: &mut Commands, message: &str) {
     warn!("[runtime-ui] {message}");
-    lunco_core::trigger_runtime_error(commands, "runtime-ui-action-failed", message);
+    commands.trigger(ShowNotification {
+        text: message.to_owned(),
+        kind: "warn".to_owned(),
+        secs: 0.0,
+    });
 }
 
-fn policy_arguments(action: &str, parameters: &HookValue) -> Result<TelemetryValue, String> {
+/// The policy's context: `action`, `parameters` and `application`, whether the
+/// application owns the surface, so that no Twin can be meant.
+fn policy_arguments(
+    application: bool,
+    action: &str,
+    parameters: &HookValue,
+) -> Result<TelemetryValue, String> {
     let path = "runtime.ui.action.parameters";
     if !matches!(parameters, HookValue::Map(_)) {
         return Err(format!(
@@ -102,6 +166,7 @@ fn policy_arguments(action: &str, parameters: &HookValue) -> Result<TelemetryVal
             "action".to_owned(),
             TelemetryValue::String(action.to_owned()),
         ),
+        ("application".to_owned(), TelemetryValue::Bool(application)),
         ("parameters".to_owned(), policy_value(parameters, path)?),
     ])))
 }
@@ -141,7 +206,11 @@ mod tests {
 
     #[test]
     fn parameters_reach_the_policy_typed_or_not_at_all() {
-        let sent = policy_arguments("log.clear", &HookValue::map([("row", HookValue::UInt(7))]));
+        let sent = policy_arguments(
+            true,
+            "log.clear",
+            &HookValue::map([("row", HookValue::UInt(7))]),
+        );
         let Ok(TelemetryValue::Map(sent)) = sent else {
             panic!("{sent:?}");
         };
@@ -155,7 +224,10 @@ mod tests {
             HookValue::map([("row", HookValue::Unit)]),
             HookValue::map([("row", HookValue::Int(1)), ("row", HookValue::Int(2))]),
         ] {
-            assert!(policy_arguments("log.clear", &bad).is_err(), "{bad:?}");
+            assert!(
+                policy_arguments(true, "log.clear", &bad).is_err(),
+                "{bad:?}"
+            );
         }
     }
 }

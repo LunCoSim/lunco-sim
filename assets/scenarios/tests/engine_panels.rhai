@@ -122,6 +122,23 @@ fn shows(surface, texts, hidden, what) {
     ])
 }
 
+// Wait until a notification that contains `text` is on the screen.
+fn noticed(text, what) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let view = this.window_command("nodes", "InspectRuntimeUiNodes", #{ surface: "notifications" });
+            if view == () { return false; }
+            this.answers += 1;
+            let seen = if view.ok == true { view.data.nodes.filter(|node| node.visible).map(|node| node.text) } else { [] };
+            let ok = seen.some(|shown| shown.contains(text));
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(ok, what + if ok { "" } else { ": " + seen }));
+            true
+        }),
+    ])
+}
+
 // Wait until the simulation's document of the created model holds `part`.
 fn document(part) {
     seq([
@@ -759,6 +776,10 @@ fn task(me, ctx) {
         act("FocusPanel", #{ id: REPL }),
         shows(REPL, ["No output yet. Try: pause()"], [], "the Rhai Console starts empty"),
         refused("RunRhaiConsole", #{}, "no script"),
+        press(REPL, "Run"),
+        noticed("no script", "a pressed button whose command is refused says why"),
+        refused("RunRhaiToolHook", #{ tool: "runtime_ui", hook: "on_action", args: #{ Map: #{ action: #{ String: "no.such.action" }, application: #{ Bool: true } } } },
+            "unknown action: no.such.action"),
         act("SelectRuntimeUiCode", #{ surface: REPL, id: "rhai-repl-input", line: 1, column: 1, end_line: 1, end_column: 1 }),
         input(#{ Key: #{ key: "Digit6", state: "Pressed", text: "6*7" } }),
         input(#{ Key: #{ key: "Digit6", state: "Released" } }),

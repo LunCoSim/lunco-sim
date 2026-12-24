@@ -319,7 +319,7 @@ fn world_scripts_are_queued(
 fn ui_world_scripts_are_queued(
     pending: Res<lunco_scripting_rhai_world::world_bridge::PendingWorldScripts>,
 ) -> bool {
-    pending.has_ui_pending()
+    pending.has_ui_pending() || pending.has_awaited()
 }
 
 #[cfg(all(test, feature = "rhai"))]

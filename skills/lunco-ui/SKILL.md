@@ -34,6 +34,11 @@ publishes typed data and accepts typed commands, and never depends on
 `lunco-ui`, egui or HUI, not even behind a feature. Run
 `scripts/check_ui_boundary.sh` after changing dependencies.
 
+A button names an action (`tag:action`); `on_action` of
+`assets/scripting/tools/runtime_ui.rhai` turns it into a command and returns the
+result of `cmd`. The user is told in a notification when that command fails and
+when the action is unknown. Run `scripts/check_ui_actions.sh` after adding one.
+
 Windows **Settings → Debug → Show console on next start** dispatches
 `SetDebugConsoleStartup`; `lunco-luncosim-ui::debug_console` owns the persisted
 preference and pre-app console setup. Changes apply on restart. Use the

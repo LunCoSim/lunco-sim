@@ -81,7 +81,7 @@ fn on_run_rhai_console(
     input.set_text("");
     input.request_focus();
     commands.queue(move |world: &mut World| {
-        let id = super::submit_user_command(world, RunRhai { code: code.clone() });
+        let id = lunco_api::executor::submit_user_command(world, RunRhai { code: code.clone() });
         world.resource_mut::<RhaiConsole>().scripts.push(Submitted {
             id,
             code,

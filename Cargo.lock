@@ -8459,7 +8459,6 @@ dependencies = [
  "lunco-core-session",
  "lunco-embodiment-core",
  "lunco-input-core",
- "lunco-notifications-core",
  "lunco-theme",
  "lunco-viewport-core",
  "lunco-workbench-core",
@@ -10305,6 +10304,7 @@ version = "0.1.0-dev"
 dependencies = [
  "bevy",
  "lunco-core",
+ "lunco-exposure-core",
  "lunco-status-core",
 ]
 
@@ -10959,8 +10959,10 @@ name = "lunco-scripting-ui"
 version = "0.1.0-dev"
 dependencies = [
  "bevy",
+ "lunco-api",
  "lunco-core",
  "lunco-hooks",
+ "lunco-notifications-core",
  "lunco-scripting-bridge-core",
  "lunco-scripting-rhai-runtime",
  "lunco-telemetry-core",

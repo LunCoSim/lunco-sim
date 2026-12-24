@@ -38,32 +38,6 @@ mod rhai_repl_panel;
 mod scene_presentation;
 /// Generic workbench host for application menus contributed by Rhai policies.
 mod scripted_menus;
-/// Run a command for the user of this window and return its id. Its outcome in
-/// `CommandResults` is `Pending` until the World that runs it has answered.
-fn submit_user_command<E>(world: &mut World, command: E) -> u64
-where
-    E: bevy::ecs::event::Event,
-    for<'a> E::Trigger<'a>: Default,
-{
-    let id = world
-        .resource_mut::<lunco_api::executor::ApiIdCounter>()
-        .next_id();
-    let mut active = lunco_core::ActiveCommandId::default();
-    active.set_with_origin(
-        id,
-        Some(lunco_core::CommandOrigin::LocalUser {
-            session_id: lunco_command_contracts::SessionId::LOCAL,
-        }),
-    );
-    // The handler replaces this when it runs here; the command route settles it
-    // when the simulation runs the command.
-    world
-        .resource_mut::<lunco_core::CommandResults>()
-        .insert(id, lunco_core::CommandOutcome::Pending);
-    lunco_api::executor::trigger_command_with_context(world, command, active, None);
-    id
-}
-
 /// Typed intent emitted by the authored terrain-progress surface.
 #[derive(Event, Clone, Debug)]
 struct DismissTerrainOverlay;
@@ -613,6 +587,7 @@ impl Plugin for LunCoSimUiPlugin {
                     );
                 app.init_resource::<scripted_menus::ScriptedMenuBindings>();
                 scripted_menus::register_all_commands(app);
+                app.add_plugins(lunco_scripting_ui::ActionOutcomesPlugin);
                 app.add_observer(on_runtime_ui_action)
                     .add_observer(on_guided_hud_action)
                     .add_observer(on_guided_stop_requested)

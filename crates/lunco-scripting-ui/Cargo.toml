@@ -7,8 +7,10 @@ description = "Runs the Rhai action policy for actions of runtime-authored HTML 
 
 [dependencies]
 bevy = { workspace = true }
+lunco-api = { path = "../lunco-api" }
 lunco-core = { path = "../lunco-core" }
 lunco-hooks = { path = "../lunco-hooks" }
+lunco-notifications-core = { path = "../lunco-notifications-core" }
 lunco-scripting-bridge-core = { path = "../lunco-scripting-bridge-core" }
 lunco-scripting-rhai-runtime = { path = "../lunco-scripting-rhai-runtime" }
 lunco-telemetry-core = { path = "../lunco-telemetry-core" }

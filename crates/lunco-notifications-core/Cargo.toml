@@ -8,6 +8,7 @@ description = "Backend-neutral transient notification contracts for LunCoSim"
 [dependencies]
 bevy = { workspace = true }
 lunco-core = { path = "../lunco-core" }
+lunco-exposure-core = { path = "../lunco-exposure-core" }
 lunco-status-core = { path = "../lunco-status-core" }
 
 [lints]
