@@ -41,10 +41,15 @@
 //! itself, normally `flex-direction: column` with a size, so the body fills the
 //! space below the header and scrolls.
 
+mod tree;
+
 use super::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::{FocusedInput, InputFocus, InputFocusVisible};
+
+pub use tree::RenameRuntimeUiRow;
+pub(crate) use tree::TreeRow;
 
 const MAX_COLUMNS: usize = 12;
 
@@ -94,12 +99,19 @@ struct TableParts {
     driven: bool,
     /// The place to scroll into view without taking the focus.
     reveal_next: Option<usize>,
+    /// How far the body is scrolled down.
+    scrolled: f32,
+    /// What only a tree has.
+    tree: tree::TreeState,
     /// The mounted rows no longer show the state above.
     stale: bool,
 }
 
 struct MountedRow {
     entity: Entity,
+    /// The sign of a tree's row.
+    sign: Option<Entity>,
+    hint: String,
     cells: Vec<Entity>,
     place: usize,
     key: String,
@@ -218,6 +230,22 @@ pub(super) fn validate_tables(surface: &RuntimeUiSurfaceDefinition) -> Result<()
             .is_some_and(|action| action.trim().is_empty())
         {
             return Err(format!("{at}: `row_action` must not be empty"));
+        }
+        if let Some(tree) = &table.tree {
+            if table.row_action.is_none() {
+                return Err(format!("{at}: a tree needs a `row_action`"));
+            }
+            for name in std::iter::once(&tree.selected).chain(&tree.menus) {
+                if !surface
+                    .data_sources
+                    .iter()
+                    .any(|source| source.source == *name)
+                {
+                    return Err(format!(
+                        "{at}: `{name}` is not one of the surface's data_sources"
+                    ));
+                }
+            }
         }
     }
     Ok(())
@@ -455,6 +483,8 @@ fn attach_tables(
             focus_next: None,
             driven: false,
             reveal_next: None,
+            scrolled: 0.0,
+            tree: tree::TreeState::default(),
             stale: false,
         });
     }
@@ -516,6 +546,16 @@ fn read_tables(
                     horizontal: fits(table),
                     vertical: true,
                 });
+                if let Ok(mut header) = nodes.get_mut(parts.header_cells) {
+                    header.display = if table.columns.iter().all(|c| c.header.is_empty()) {
+                        Display::None
+                    } else {
+                        Display::Flex
+                    };
+                }
+                if table.tree.is_some() {
+                    tree::spawn_menu(&mut commands, entity, &mut parts.tree);
+                }
                 parts.fit_width = 0.0;
                 for row in parts.rows.drain(..) {
                     commands.entity(row.entity).try_despawn();
@@ -542,6 +582,15 @@ fn read_tables(
         else {
             continue;
         };
+        let chosen = parts
+            .built_for
+            .as_ref()
+            .and_then(|table| Some(table.tree.as_ref()?.selected.clone()));
+        if let Some(chosen) = chosen {
+            let revision = sources.revision(&parts.namespace, &chosen);
+            let rows = sources.get(&parts.namespace, &chosen);
+            parts.stale |= parts.tree.read_chosen(revision, rows);
+        }
         let revision = sources.revision(&parts.namespace, &source);
         if parts.revision == Some(revision) {
             continue;
@@ -636,6 +685,15 @@ fn mount_rows(
             .find(|row| Some(row.entity) == focused)
             .and_then(|row| parts.places.get(&row.key))
             .copied();
+        if let Some(place) = parts
+            .tree
+            .reveal
+            .as_ref()
+            .and_then(|key| parts.places.get(key))
+        {
+            parts.reveal_next = Some(*place);
+            parts.tree.reveal = None;
+        }
         let focus_next = parts.focus_next.take().filter(|place| *place < count);
         let reveal_next = parts.reveal_next.take().filter(|place| *place < count);
         if let Some(place) = focus_next
@@ -647,6 +705,7 @@ fn mount_rows(
                 scroll.y = shown;
             }
         }
+        parts.scrolled = scroll.y;
         // Fewer rows can leave the offset past the end until the next layout.
         let end = (count as f32 * row_height - view).max(0.0);
         if end != parts.end {
@@ -740,7 +799,17 @@ fn mount_rows(
                 .zip(published.get(place))
                 .map(|(field, row)| field_text(row, field))
                 .unwrap_or_default();
-            let classes = row_classes(place, parts.selected.as_ref() == Some(&key), &class);
+            let shown_row = published.get(place);
+            let classes = if table.tree.is_some() {
+                // Stripes would run across the levels of a tree.
+                row_classes(0, parts.tree.chosen.contains(&key), &class)
+            } else {
+                row_classes(place, parts.selected.as_ref() == Some(&key), &class)
+            };
+            let hint = shown_row
+                .filter(|_| table.tree.is_some())
+                .map(|row| field_text(row, "hint"))
+                .unwrap_or_default();
             // A property that no rule sets any more keeps its value, so a node
             // passes only to a row with the same classes.
             let mut reuse = || {
@@ -755,15 +824,24 @@ fn mount_rows(
                             table
                                 .row_action
                                 .iter()
-                                .map(|_| DYNAMIC_ACTION_CALLBACK.to_owned())
+                                .map(|_| match table.tree {
+                                    Some(_) => tree::PRESS_CALLBACK.to_owned(),
+                                    None => DYNAMIC_ACTION_CALLBACK.to_owned(),
+                                })
                                 .collect(),
                         ),
                         Pickable::default(),
                         ChildOf(parts.list),
                     ))
                     .id();
+                let sign = table.tree.as_ref().map(|_| {
+                    commands.entity(row).insert(TreeRow);
+                    tree::spawn_sign(&mut commands, row)
+                });
                 MountedRow {
                     entity: row,
+                    sign,
+                    hint: String::new(),
                     cells: spawn_cells(&mut commands, row, &table, ""),
                     place,
                     key: String::new(),
@@ -771,9 +849,15 @@ fn mount_rows(
                 }
             });
             row.place = place;
-            if row.key != key || row.classes != classes {
+            if row.key != key || row.classes != classes || row.hint != hint {
                 let mut tags = Tags::default();
-                tags.insert("key".to_owned(), key.clone());
+                if table.tree.is_some() {
+                    tags.insert("tree".to_owned(), parts.namespace.clone());
+                    tags.insert("row".to_owned(), key.clone());
+                    tags.insert("ui_tooltip".to_owned(), hint.clone());
+                } else {
+                    tags.insert("key".to_owned(), key.clone());
+                }
                 tags.insert("table".to_owned(), table.id.clone());
                 tags.insert("class".to_owned(), classes.clone());
                 if let Some(action) = &table.row_action {
@@ -789,6 +873,10 @@ fn mount_rows(
                 ));
                 row.key = key;
                 row.classes = classes;
+                row.hint = hint;
+            }
+            if let (Some(sign), Some(shown)) = (row.sign, shown_row) {
+                tree::draw_sign(&mut commands, sign, shown, &mut nodes, &mut texts);
             }
             let (top, height) = (Val::Px(place as f32 * row_height), Val::Px(row_height));
             match nodes.get_mut(row.entity) {
@@ -1057,22 +1145,18 @@ fn on_inspect_runtime_ui_tables(
                 top >= body_top - 1.0 && bottom <= body_bottom + 1.0
             })
             .collect();
-        let first_cells = in_view
-            .first()
+        let visible_cells = in_view
+            .iter()
             .map(|row| {
-                row.cells
-                    .iter()
-                    .map(|cell| {
-                        HookValue::str(
-                            texts
-                                .get(*cell)
-                                .map(|text| text.0.clone())
-                                .unwrap_or_default(),
-                        )
-                    })
-                    .collect()
+                HookValue::Array(
+                    row.cells
+                        .iter()
+                        .map(|cell| texts.get(*cell).map_or("", |text| text.0.as_str()))
+                        .map(HookValue::str)
+                        .collect(),
+                )
             })
-            .unwrap_or_default();
+            .collect();
         let keys = |rows: &mut dyn Iterator<Item = &MountedRow>| {
             HookValue::Array(rows.map(|row| HookValue::str(row.key.clone())).collect())
         };
@@ -1083,7 +1167,7 @@ fn on_inspect_runtime_ui_tables(
             ("row_count", HookValue::UInt(parts.order.len() as u64)),
             ("mounted_rows", keys(&mut parts.rows.iter())),
             ("visible_rows", keys(&mut in_view.iter().copied())),
-            ("first_visible_cells", HookValue::Array(first_cells)),
+            ("visible_cells", HookValue::Array(visible_cells)),
             (
                 "first_visible_classes",
                 in_view.first().map_or(HookValue::Unit, |row| class_of(row)),
@@ -1094,6 +1178,17 @@ fn on_inspect_runtime_ui_tables(
                     .selected
                     .as_ref()
                     .map_or(HookValue::Unit, |key| HookValue::str(key.clone())),
+            ),
+            (
+                "chosen",
+                HookValue::Array(parts.tree.chosen.iter().map(HookValue::str).collect()),
+            ),
+            (
+                "renaming",
+                parts
+                    .tree
+                    .renaming()
+                    .map_or(HookValue::Unit, HookValue::str),
             ),
             ("empty_shown", HookValue::Bool(empty_shown)),
             ("scroll", HookValue::Float(f64::from(scroll))),
@@ -1113,6 +1208,7 @@ lunco_core::register_commands!(on_inspect_runtime_ui_tables);
 
 pub(super) fn install(app: &mut App) {
     register_all_commands(app);
+    tree::install(app);
     app.world_mut()
         .resource_mut::<bevy_hui::prelude::ComponentBindings>()
         .register("table", |mut entity| {

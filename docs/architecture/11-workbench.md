@@ -959,13 +959,16 @@ The entity hierarchy panel admits topology snapshots only while its dock tab is
 visible. Hiding it invalidates in-flight work and releases derived rows; opening
 it rebuilds from the current scene, including changes made while hidden.
 
+Entities and Prims are tree panels in HTML: their owners hand rows to
+`lunco_ui::TreePanels` (see "Trees" in
+[`runtime-authored-ui.md`](runtime-authored-ui.md)). Every new tree is one.
+
 `lunco-workbench-widgets::tree::{branch, leaf}` is the single presentation owner for
-hierarchy rows rendered by workbench panels. It provides the common disclosure
+hierarchy rows that egui panels draw. It provides the common disclosure
 control, themed tree text, full-width row allocation, persistent expansion
 identity, and indented child body. `branch` also reports whether expansion changed in the
 current frame so virtualized panels can invalidate a cached row index without
-re-reading every branch. USD prim/stage browsers, entity trees, telemetry trees,
-the Ports entity browser, Modelica package/class trees, Twin folders, and
+re-reading every branch. USD stage browsers, telemetry trees, the Ports entity browser, Modelica package/class trees, Twin folders, and
 library paths all use this contract.
 
 Domain crates continue to own their view models, filtering, authoritative
@@ -1000,9 +1003,9 @@ Selectable tree rows use `tree::selectable_label`, including when they are
 drag sources or reserve trailing value columns. The drag wrapper composes
 around the shared label; it does not introduce another button layout.
 
-The Editor Prims panel uses the same full-width selectable row as Entities. Its
-right edge carries three transient preview controls per prim: Visible,
-Invisible, and Contour. A click emits the typed `SetUsdPrimDisplayMode` event
+The menu of a row of the Editor's Prims panel shows the prim, hides it or shows
+only its outline, and the row says when it is hidden or an outline. Each item
+emits the typed `SetUsdPrimDisplayMode` event
 for the focused `UsdPreviewId`; it never authors USD `visibility`. The viewport
 projects the nearest path override onto the prim's concrete visual target,
 including detached visual children, while the render binder owns the contour

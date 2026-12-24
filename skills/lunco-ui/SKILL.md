@@ -763,7 +763,10 @@ still requires the captured scope and revision. Verify the generic
 budget/error test; see the
 [closure contract](../../docs/architecture/16-document-identity-and-collaboration.md#dependency-closure-separates-asset-traversal-from-usd-interpretation).
 
-For hierarchy rows, use `lunco_workbench_widgets::tree::{branch, branch_header, leaf}` and
+A panel that is a tree is an HTML tree panel: `lunco_ui::add_tree_panel` and
+`TreePanels` fold, search and draw the rows its owner hands over ("Trees" in
+`docs/architecture/runtime-authored-ui.md`). For hierarchy rows in the remaining
+egui panels, use `lunco_workbench_widgets::tree::{branch, branch_header, leaf}` and
 `tree::{label, selectable_label}` for row text. The shared renderer resolves
 `Theme.typography.tree` and owns the
 disclosure control, full-width row geometry, left-aligned label presentation,
@@ -834,14 +837,11 @@ view-model key. Keep each open session's tree, canvas, authored Inspector data,
 joint/animation state, authored layer, and projection generation isolated;
 the Editor perspective opens the prim tree in the upper-left pane and keeps the
 Twin browser beside the Prims tab, so document choice and authored
-hierarchy remain visible together. The prim tree consumes the full width of its
-pane and uses immediate structural collapse rendering; do not add a nested
-auto-shrinking scroll region or animated body that can paint stale outlines
-over neighbouring rows.
-All hierarchy rows use `lunco_workbench_widgets::tree::{branch, leaf}` and
+hierarchy remain visible together.
+Hierarchy rows of egui panels use `lunco_workbench_widgets::tree::{branch, leaf}` and
 `tree::{label, selectable_label}`; depth-based initial expansion uses
 `tree::default_open_at_depth`. The Ports entity browser follows the same
-contract as the Twin, Entity, USD, Modelica, library, and telemetry trees. Ports
+contract as the Twin, USD stage, Modelica, library, and telemetry trees. Ports
 folds composed paths into short component labels with stage-scoped disclosure
 IDs. Components start folded; Scene uses the existing mounted-stage source
 predicate and All components includes application and preview owners. Keep its

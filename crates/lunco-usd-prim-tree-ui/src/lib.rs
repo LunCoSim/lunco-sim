@@ -9,8 +9,9 @@
 //! hierarchy, select a part, tune it in the Inspector.
 //!
 //! Clicking a node that maps to a preview entity selects it through the same
-//! typed selection path used by the viewport; intermediate nodes are pure
-//! expanders. The live simulation projection is never selected by this tree.
+//! typed selection path used by the viewport; intermediate nodes only open and
+//! close. The live simulation projection is never selected by this tree. The menu
+//! of a row shows, hides or outlines the prim in its preview.
 //!
 //! # Reactive shape (WP-8)
 //!
@@ -18,19 +19,19 @@
 //! thread (the stage is `!Send`), reads the composed stage for each prim's type,
 //! and builds only while the prim-tree panel is visible and the preview is fully
 //! projected. Stage identity and change batches keep unrelated viewport and
-//! Twin changes from rebuilding the tree. The panel is pure paint over that
-//! resource.
+//! Twin changes from rebuilding the tree. [`publish_prims`] hands the tree of the
+//! focused preview to [`TreePanels`], which draws it as `ui/tree_panel.html`.
 
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeSet, HashMap};
 
 use bevy::prelude::*;
-use egui;
 use lunco_camera_core::camera_display_labels;
 use lunco_doc::DocumentId;
 use lunco_render::SceneCamera;
 use lunco_scene_selection::{SelectEntityTarget, SelectionIntent};
+use lunco_ui::{TreeAct, TreeMenuItem, TreePanels, TreeRow, TreeText};
 use lunco_usd_bevy_scene::{
     UsdPrimDisplayMode, UsdPrimPath, UsdSceneChangeBatch, is_preview_entity,
 };
@@ -39,9 +40,7 @@ use lunco_usd_viewport_core::{
     SetUsdPrimDisplayMode, UsdPreviewId, UsdPrimDisplayModes, UsdViewportState,
 };
 use lunco_workbench_core::view_model::ViewModelAppExt;
-use lunco_workbench_core::{
-    Panel, PanelCtx, PanelId, PanelSlot, WorkbenchPanelAppExt, WorkbenchSnapshot,
-};
+use lunco_workbench_core::{PanelId, WorkbenchSnapshot};
 use openusd::sdf::Path as SdfPath;
 
 /// Installs the reusable composed-USD prim hierarchy panel.
@@ -49,9 +48,10 @@ pub struct UsdPrimTreeUiPlugin;
 
 impl Plugin for UsdPrimTreeUiPlugin {
     fn build(&self, app: &mut App) {
-        app.register_panel(UsdPrimTreePanel::default())
-            .init_resource::<UsdPrimTreeView>()
-            .add_view_model(produce_usd_prim_tree, editor_prim_tree_changed);
+        app.init_resource::<UsdPrimTreeView>()
+            .add_view_model(produce_usd_prim_tree, editor_prim_tree_changed)
+            .add_systems(Update, publish_prims.before(lunco_ui::TreePanelSet));
+        lunco_ui::add_tree_panel(app, USD_PRIM_TREE_PANEL_ID.as_str(), MENU, act_on_prim);
     }
 }
 
@@ -99,14 +99,6 @@ pub struct UsdPrimTreeSessionView {
 #[derive(Resource, Default)]
 pub struct UsdPrimTreeView {
     sessions: HashMap<UsdPreviewId, UsdPrimTreeSessionView>,
-}
-
-impl UsdPrimTreeView {
-    pub(crate) fn focused(&self, viewport: &UsdViewportState) -> Option<&UsdPrimTreeSessionView> {
-        viewport
-            .focused_preview_id()
-            .and_then(|preview| self.sessions.get(&preview))
-    }
 }
 
 /// Wake the Editor tree for visible-panel changes and explicit preview
@@ -354,301 +346,179 @@ pub fn produce_usd_prim_tree(
     }
 }
 
-/// USD prim tree panel.
-#[derive(Default)]
-pub struct UsdPrimTreePanel {
-    rows: VisiblePrimRows,
+/// How a prim can be drawn: the key and label of its menu item, what its row says
+/// while it is drawn so, and the mode.
+const DISPLAY_MODES: [(&str, &str, &str, UsdPrimDisplayMode); 3] = [
+    ("visible", "Show", "", UsdPrimDisplayMode::Visible),
+    ("invisible", "Hide", "hidden", UsdPrimDisplayMode::Invisible),
+    (
+        "contour",
+        "Show only the outline",
+        "outline",
+        UsdPrimDisplayMode::Contour,
+    ),
+];
+
+const MENU: &[TreeMenuItem] = &[menu_item(0), menu_item(1), menu_item(2)];
+
+const fn menu_item(mode: usize) -> TreeMenuItem {
+    TreeMenuItem {
+        list: "prim",
+        key: DISPLAY_MODES[mode].0,
+        label: DISPLAY_MODES[mode].1,
+    }
 }
 
-#[derive(Default)]
-struct VisiblePrimRows {
-    revision: Option<(
-        UsdPreviewId,
-        Option<AssetId<UsdStageAsset>>,
-        u64,
-        Option<u64>,
-        u64,
-    )>,
-    reveal_path: Option<String>,
-    dirty: bool,
-    rows: Vec<VisiblePrimRow>,
+/// The key of a row. Each preview folds its own tree, also where paths are equal.
+fn row_key(preview: UsdPreviewId, path: &str) -> String {
+    format!("{}{path}", preview.0)
 }
 
-struct VisiblePrimRow {
-    key: NodeKey,
-    depth: usize,
-    branch_id: Option<egui::Id>,
-    forced_open: bool,
+/// The preview and the prim path of a row's key.
+fn read_row_key(key: &str) -> Option<(UsdPreviewId, &str)> {
+    let at = key.find('/')?;
+    Some((UsdPreviewId(key[..at].parse().ok()?), &key[at..]))
 }
 
-fn collect_visible_prim_rows(
-    ctx: &egui::Context,
-    preview: UsdPreviewId,
-    key: &NodeKey,
-    depth: usize,
+/// The rows of the prims `keys` and all below them, in the order they show.
+fn add_rows(
     view: &UsdPrimTreeSessionView,
-    reveal_path: Option<&str>,
-    rows: &mut Vec<VisiblePrimRow>,
+    preview: UsdPreviewId,
+    modes: Option<&UsdPrimDisplayModes>,
+    keys: &[NodeKey],
+    depth: usize,
+    rows: &mut Vec<TreeRow>,
 ) {
-    let Some(node) = view.nodes.get(key) else {
-        return;
-    };
-    let branch_id =
-        (!node.children.is_empty()).then(|| egui::Id::new(("usd_prim_tree", preview.0, key)));
-    let forced_open = reveal_path.is_some_and(|path| is_path_or_descendant(path, key));
-    rows.push(VisiblePrimRow {
-        key: key.clone(),
-        depth,
-        branch_id,
-        forced_open,
-    });
-    let Some(id) = branch_id else {
-        return;
-    };
-    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(
-        ctx,
-        id,
-        lunco_workbench_widgets::tree::default_open_at_depth(depth),
-    );
-    if forced_open {
-        state.set_open(true);
-        state.store(ctx);
-    }
-    if state.is_open() {
-        for child in &node.children {
-            collect_visible_prim_rows(ctx, preview, child, depth + 1, view, reveal_path, rows);
+    for path in keys {
+        let Some(node) = view.nodes.get(path) else {
+            continue;
+        };
+        let key = row_key(preview, path);
+        let label = strip_tree_marker_prefix(&node.display_name);
+        let mut row = if node.children.is_empty() {
+            TreeRow::leaf(key, depth, label)
+        } else {
+            TreeRow::branch(key, depth, label)
+        };
+        let mode = modes.and_then(|modes| modes.effective(preview, path));
+        if let Some((.., said, _)) = DISPLAY_MODES.iter().find(|(.., of)| Some(*of) == mode) {
+            row.note = (*said).to_owned();
         }
+        row.menu = "prim";
+        row.search = format!("{path} {}", node.type_name);
+        row.hint = std::iter::once(node.camera_identity.as_deref().unwrap_or(path))
+            .chain([node.type_name.as_str()])
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        if node.entity.is_none() {
+            row.class = "muted";
+        }
+        rows.push(row);
+        add_rows(view, preview, modes, &node.children, depth + 1, rows);
     }
 }
 
-impl Panel for UsdPrimTreePanel {
-    fn id(&self) -> PanelId {
-        USD_PRIM_TREE_PANEL_ID
+/// Give the Prims panel the tree of the focused preview and the selection.
+fn publish_prims(
+    view: Res<UsdPrimTreeView>,
+    viewport: Option<Res<UsdViewportState>>,
+    modes: Option<Res<UsdPrimDisplayModes>>,
+    selected: Option<Res<lunco_scene_selection::SelectedEntities>>,
+    prims: Query<&UsdPrimPath>,
+    mut trees: ResMut<TreePanels>,
+    mut shown: Local<Option<UsdPreviewId>>,
+) {
+    let panel = USD_PRIM_TREE_PANEL_ID.as_str();
+    if !trees.is_shown(panel) {
+        return;
     }
-    fn title(&self) -> String {
-        "Prims".into()
+    let preview = viewport
+        .as_ref()
+        .and_then(|state| state.focused_preview_id());
+    let rows_changed = trees.wants_rows(panel)
+        || view.is_changed()
+        || *shown != preview
+        || modes.as_ref().is_some_and(|modes| modes.is_changed());
+    let selection_changed = selected
+        .as_ref()
+        .is_some_and(|selected| selected.is_changed());
+    if !rows_changed && !selection_changed {
+        return;
     }
-    fn menu_group(&self) -> lunco_workbench_core::PanelMenuGroup {
-        lunco_workbench_core::PanelMenuGroup::Editor
-    }
-
-    fn default_slot(&self) -> PanelSlot {
-        PanelSlot::SideBrowser
-    }
-    fn transparent_background(&self) -> bool {
-        true
-    }
-
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        ctx.panel_content_frame()
-            .show(ui, |ui| prim_tree_content(ui, ctx, &mut self.rows));
-    }
-}
-
-fn prim_tree_content(ui: &mut egui::Ui, ctx: &mut PanelCtx, rows: &mut VisiblePrimRows) {
-    let mut to_select: Option<Entity> = None;
-    let mut to_display_mode: Option<(String, UsdPrimDisplayMode)> = None;
-    let focused_preview = {
-        let empty_selection = lunco_scene_selection::SelectedEntities::default();
-        let selected = ctx
-            .resource::<lunco_scene_selection::SelectedEntities>()
-            .unwrap_or(&empty_selection);
-        let primary = selected.primary();
-        let Some(viewport) = ctx.resource::<UsdViewportState>() else {
-            return;
-        };
-        let Some(preview) = viewport.focused_preview_id() else {
-            return;
-        };
-        let display_modes = ctx.resource::<UsdPrimDisplayModes>();
-        let Some(view) = ctx
-            .resource::<UsdPrimTreeView>()
-            .and_then(|views| views.focused(viewport))
-        else {
-            return;
-        };
-        if !view.built || view.roots.is_empty() {
-            lunco_workbench_widgets::empty_state(
-                ui,
-                lunco_workbench_widgets::UiIcon::Info,
+    let session = preview.and_then(|preview| Some((preview, view.sessions.get(&preview)?)));
+    if rows_changed {
+        *shown = preview;
+        let mut rows = Vec::new();
+        if let Some((preview, session)) = session {
+            add_rows(
+                session,
+                preview,
+                modes.as_deref(),
+                &session.roots,
+                0,
+                &mut rows,
+            );
+        }
+        let reading = session.is_some_and(|(_, session)| !session.built);
+        let (title, note) = if reading {
+            ("Reading the file…", "")
+        } else {
+            (
                 "No USD scene loaded",
                 "Open a Twin or a USD file from File; its prims appear here.",
-                &[],
-            );
-            return;
-        }
-        let scroll_id = ui.make_persistent_id(("usd_prim_tree_scroll", preview.0));
-        let selection_id = ui.make_persistent_id(("usd_prim_tree_selection", preview.0));
-        let selection_changed = ui.ctx().data(|data| {
-            data.get_temp_raw(egui::util::id_type_map::RawKey::new::<Vec<Entity>>(
-                selection_id,
-            ))
-            .and_then(|value| value.downcast_ref::<Vec<Entity>>())
-            .is_none_or(|previous| previous != &selected.entities)
-        });
-        let reveal_path =
-            primary.and_then(|entity| ctx.get::<UsdPrimPath>(entity).map(|path| path.path.clone()));
-
-        let revision = (
-            preview,
-            view.stage_id,
-            view.generation,
-            view.canonical_generation,
-            view.hash,
-        );
-        if rows.dirty || rows.revision != Some(revision) || rows.reveal_path != reveal_path {
-            rows.rows.clear();
-            for root in &view.roots {
-                collect_visible_prim_rows(
-                    ui.ctx(),
-                    preview,
-                    root,
-                    0,
-                    view,
-                    reveal_path.as_deref(),
-                    &mut rows.rows,
-                );
-            }
-            rows.revision = Some(revision);
-            rows.reveal_path = reveal_path;
-            rows.dirty = false;
-        }
-        let row_height = ui.spacing().interact_size.y;
-        let mut scroll = egui::ScrollArea::vertical()
-            .id_salt(scroll_id)
-            .auto_shrink([false; 2]);
-        if selection_changed
-            && let Some(index) = rows.rows.iter().position(|row| {
-                primary.is_some()
-                    && view
-                        .nodes
-                        .get(&row.key)
-                        .is_some_and(|node| node.entity == primary)
-            })
-        {
-            let row_stride = row_height + ui.spacing().item_spacing.y;
-            scroll = scroll.vertical_scroll_offset(
-                (index as f32 * row_stride - ui.available_height() * 0.5).max(0.0),
-            );
-        }
-        scroll.show_rows(ui, row_height, rows.rows.len(), |ui, range| {
-            for index in range {
-                let row = &rows.rows[index];
-                ui.push_id(("usd_prim_tree_row", preview.0, &row.key), |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add_space(ui.spacing().indent * row.depth as f32);
-                        ui.vertical(|ui| {
-                            render_prim_node(
-                                ui,
-                                row,
-                                view,
-                                selected,
-                                primary,
-                                selection_changed,
-                                &mut to_select,
-                                &mut to_display_mode,
-                                preview,
-                                display_modes,
-                                &mut rows.dirty,
-                            );
-                        });
-                    });
-                });
-            }
-        });
-        if selection_changed {
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(selection_id, selected.entities.clone()));
-        }
-        preview
-    };
-
-    // Route selection through the shared `apply_selection` (keyed by Entity).
-    if let Some(entity) = to_select {
-        ctx.trigger(SelectEntityTarget {
-            target: entity,
-            intent: SelectionIntent::Replace,
-        });
+            )
+        };
+        let text = TreeText {
+            empty_title: title.to_owned(),
+            empty_note: note.to_owned(),
+            ..default()
+        };
+        trees.show(panel, rows, text);
     }
-    if let Some((path, mode)) = to_display_mode {
-        ctx.trigger(SetUsdPrimDisplayMode {
-            preview: focused_preview,
-            path,
-            mode,
-        });
+    let mut keys = Vec::new();
+    if let (Some((preview, session)), Some(selected)) = (session, &selected) {
+        for entity in &selected.entities {
+            if let Ok(prim) = prims.get(*entity)
+                && session
+                    .nodes
+                    .get(&prim.path)
+                    .is_some_and(|node| node.entity == Some(*entity))
+            {
+                keys.push(row_key(preview, &prim.path));
+            }
+        }
     }
+    trees.select(panel, keys);
 }
 
-/// Paint one visible row using the shared disclosure and selection controls.
-fn render_prim_node(
-    ui: &mut egui::Ui,
-    row: &VisiblePrimRow,
-    view: &UsdPrimTreeSessionView,
-    selected: &lunco_scene_selection::SelectedEntities,
-    primary: Option<Entity>,
-    selection_changed: bool,
-    to_select: &mut Option<Entity>,
-    to_display_mode: &mut Option<(String, UsdPrimDisplayMode)>,
-    preview: UsdPreviewId,
-    display_modes: Option<&UsdPrimDisplayModes>,
-    rows_dirty: &mut bool,
-) {
-    let key = &row.key;
-    let Some(node) = view.nodes.get(key) else {
+/// Select a prim through the shared selection, or choose how its preview draws it.
+fn act_on_prim(world: &mut World, key: &str, act: TreeAct) {
+    let Some((preview, path)) = read_row_key(key) else {
         return;
     };
-    let label = strip_tree_marker_prefix(&node.display_name);
-
-    if node.children.is_empty() {
-        let _ = lunco_workbench_widgets::tree::leaf(ui, |ui| {
-            prim_select_label(
-                ui,
-                node,
-                label,
-                selected,
-                primary,
-                selection_changed,
-                to_select,
-                to_display_mode,
-                preview,
-                display_modes,
-                key,
-            )
-        });
-        return;
-    }
-    let Some(id) = row.branch_id else {
-        return;
+    let intent = match act {
+        TreeAct::Press | TreeAct::Open => SelectionIntent::Replace,
+        TreeAct::Add => SelectionIntent::Toggle,
+        TreeAct::Menu(item) => {
+            if let Some((.., mode)) = DISPLAY_MODES.iter().find(|(key, ..)| *key == item) {
+                world.trigger(SetUsdPrimDisplayMode {
+                    preview,
+                    path: path.to_owned(),
+                    mode: *mode,
+                });
+            }
+            return;
+        }
+        TreeAct::Rename(_) | TreeAct::Drag => return,
     };
-    let mut header_select = None;
-    let mut header_display_mode = None;
-    let branch = lunco_workbench_widgets::tree::branch_header(
-        ui,
-        id,
-        lunco_workbench_widgets::tree::default_open_at_depth(row.depth),
-        row.forced_open.then_some(true),
-        |ui| {
-            prim_select_label(
-                ui,
-                node,
-                label,
-                selected,
-                primary,
-                selection_changed,
-                &mut header_select,
-                &mut header_display_mode,
-                preview,
-                display_modes,
-                key,
-            )
-        },
-    );
-    *rows_dirty |= branch.changed;
-    if header_select.is_some() {
-        *to_select = header_select;
-    }
-    if let Some(mode) = header_display_mode {
-        *to_display_mode = Some(mode);
+    let target = world
+        .resource::<UsdPrimTreeView>()
+        .sessions
+        .get(&preview)
+        .and_then(|session| session.nodes.get(path)?.entity);
+    if let Some(target) = target {
+        world.trigger(SelectEntityTarget { target, intent });
     }
 }
 
@@ -682,171 +552,50 @@ fn is_tree_marker(character: char) -> bool {
     )
 }
 
-/// The row for one prim: selectable when it has an entity, otherwise a dim inert
-/// label (an intermediate xform the user can expand but not select).
-fn prim_select_label(
-    ui: &mut egui::Ui,
-    node: &PrimTreeNode,
-    label: &str,
-    selected: &lunco_scene_selection::SelectedEntities,
-    primary: Option<Entity>,
-    selection_changed: bool,
-    to_select: &mut Option<Entity>,
-    to_display_mode: &mut Option<(String, UsdPrimDisplayMode)>,
-    preview: UsdPreviewId,
-    display_modes: Option<&UsdPrimDisplayModes>,
-    path: &str,
-) -> bool {
-    let mut selected_clicked = false;
-    let current_mode = display_modes
-        .and_then(|modes| modes.effective(preview, path))
-        .unwrap_or(UsdPrimDisplayMode::Visible);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let controls_width = ui.spacing().interact_size.x * 3.0 + ui.spacing().item_spacing.x * 2.0;
-        let label_width = (ui.available_width() - controls_width).max(0.0);
-        match node.entity {
-            Some(entity) => {
-                let hint = if node.type_name.is_empty() {
-                    "Click to select".to_string()
-                } else {
-                    format!("{}  ·  click to select", node.type_name)
-                };
-                let hint = node
-                    .camera_identity
-                    .as_deref()
-                    .map(|identity| format!("{identity}  ·  {hint}"))
-                    .unwrap_or(hint);
-                let resp = lunco_workbench_widgets::tree::selectable_label(
-                    ui,
-                    selected.entities.contains(&entity),
-                    label,
-                    label_width,
-                )
-                .on_hover_text(hint);
-                if selection_changed && primary == Some(entity) {
-                    resp.scroll_to_me(Some(egui::Align::Center));
-                }
-                if resp.clicked() {
-                    *to_select = Some(entity);
-                    selected_clicked = true;
-                }
-            }
-            None => {
-                lunco_workbench_widgets::tree::label(
-                    ui,
-                    egui::RichText::new(label).weak(),
-                    label_width,
-                    egui::Sense::hover(),
-                );
-            }
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            for (mode, glyph, description) in [
-                (UsdPrimDisplayMode::Contour, "◇", "Only contour visible"),
-                (UsdPrimDisplayMode::Invisible, "⊘", "Invisible"),
-                (UsdPrimDisplayMode::Visible, "◉", "Visible"),
-            ] {
-                let response = ui
-                    .selectable_label(current_mode == mode, glyph)
-                    .on_hover_text(description);
-                if response.clicked() {
-                    *to_display_mode = Some((path.to_owned(), mode));
-                }
-            }
-        });
-    });
-    selected_clicked
-}
-
-/// Return whether `path` is the node or a descendant of `node`.
-fn is_path_or_descendant(path: &str, node: &str) -> bool {
-    path == node
-        || path
-            .strip_prefix(node)
-            .is_some_and(|suffix| suffix.starts_with('/'))
-}
-
 #[cfg(test)]
-mod visible_row_tests {
+mod tests {
     use super::*;
 
-    #[test]
-    fn visible_prim_rows_preserve_hierarchy_reveal_and_preview_scope() {
-        let context = egui::Context::default();
-        let mut view = UsdPrimTreeSessionView::default();
-        let paths = [
-            "/Root",
-            "/Root/Branch",
-            "/Root/Branch/Deep",
-            "/Root/Branch/Deep/Leaf",
-        ];
-        for (index, path) in paths.iter().enumerate() {
-            view.nodes.insert(
-                (*path).into(),
-                PrimTreeNode {
-                    display_name: (*path).into(),
-                    camera_identity: None,
-                    type_name: String::new(),
-                    entity: None,
-                    children: paths
-                        .get(index + 1)
-                        .map(|child| vec![(*child).into()])
-                        .unwrap_or_default(),
-                },
-            );
+    fn node(name: &str, children: &[&str]) -> PrimTreeNode {
+        PrimTreeNode {
+            display_name: name.into(),
+            camera_identity: None,
+            type_name: "Xform".into(),
+            entity: None,
+            children: children.iter().map(|child| (*child).to_owned()).collect(),
         }
-        let preview = UsdPreviewId(1);
-        let root = paths[0].to_owned();
+    }
+
+    #[test]
+    fn rows_follow_the_hierarchy_and_say_how_a_prim_is_drawn() {
+        let view = UsdPrimTreeSessionView {
+            nodes: HashMap::from([
+                ("/Rover".to_owned(), node("Rover", &["/Rover/Body"])),
+                ("/Rover/Body".to_owned(), node("Body", &[])),
+            ]),
+            roots: vec!["/Rover".to_owned()],
+            ..Default::default()
+        };
+        let preview = UsdPreviewId(2);
+        let mut modes = UsdPrimDisplayModes::default();
+        modes.set(preview, "/Rover".to_owned(), UsdPrimDisplayMode::Invisible);
         let mut rows = Vec::new();
-        collect_visible_prim_rows(&context, preview, &root, 0, &view, None, &mut rows);
+        add_rows(&view, preview, Some(&modes), &view.roots, 0, &mut rows);
+        let said: Vec<_> = rows
+            .iter()
+            .map(|row| (row.key.as_str(), row.depth, row.note.as_str()))
+            .collect();
         assert_eq!(
-            rows.iter().map(|row| row.key.as_str()).collect::<Vec<_>>(),
-            paths[..3]
+            said,
+            [("2/Rover", 0, "hidden"), ("2/Rover/Body", 1, "hidden")]
         );
-        assert_eq!(
-            rows.iter().map(|row| row.depth).collect::<Vec<_>>(),
-            [0, 1, 2]
-        );
-        rows.clear();
-        collect_visible_prim_rows(
-            &context,
-            preview,
-            &root,
-            0,
-            &view,
-            Some(paths[3]),
-            &mut rows,
-        );
-        assert_eq!(rows.len(), 4);
-        assert!(rows[..3].iter().all(|row| row.forced_open));
-        let id = rows[0].branch_id.unwrap();
-        let mut collapse =
-            egui::collapsing_header::CollapsingState::load_with_default_open(&context, id, true);
-        collapse.set_open(false);
-        collapse.store(&context);
-        rows.clear();
-        collect_visible_prim_rows(
-            &context,
-            preview,
-            &root,
-            0,
-            &view,
-            Some("/RootOther"),
-            &mut rows,
-        );
-        assert_eq!(
-            rows.len(),
-            1,
-            "an unrelated selection must not force the branch open"
-        );
-        rows.clear();
-        collect_visible_prim_rows(&context, UsdPreviewId(2), &root, 0, &view, None, &mut rows);
-        assert_eq!(
-            rows.len(),
-            3,
-            "another preview owns independent disclosure state"
-        );
-        assert_ne!(rows[0].branch_id, Some(id));
+        assert!(rows[0].branch.is_some() && rows[1].branch.is_none());
+    }
+
+    #[test]
+    fn a_row_key_names_its_preview_and_prim() {
+        let key = row_key(UsdPreviewId(12), "/Rover/Body");
+        assert_eq!(read_row_key(&key), Some((UsdPreviewId(12), "/Rover/Body")));
+        assert_eq!(read_row_key("Rover"), None);
     }
 }

@@ -1286,13 +1286,65 @@ a size, or `flex-grow` with `min-height: 0px`) and styles `table-header`,
 sets any more keeps its value, so give `table-row` and `table-cell` a value for
 everything `table-row-selected` changes. `InspectRuntimeUiTables` reports the
 headings, the number of rows, the keys of the mounted rows and of those in view,
-the cells and classes of the first one in view, the scroll offset and its limits,
+the cells of those in view and the classes of the first one, the scroll offset and its limits,
 the focused row and the selected one. A surface with a
 workspace declares no tables. The editor scene test
 `scenes/tests/runtime_ui_table/runner.usda`
 (`assets/scenarios/tests/runtime_ui_table.rhai`) checks the empty state, 5,000
 rows, scrolling, focus and selection, the row action from pointer and keyboard,
 and the rejected publication.
+
+### Trees
+
+A table with `"tree": { "selected": "chosen", "menus": "menus" }` shows its rows
+as a tree. The rows come in the order they show, a branch before what it holds,
+and a closed branch leaves out what it holds, so a branch can load when it opens.
+These fields of a row are the tree's own; all but `key` may be missing:
+
+| Field | Meaning |
+|---|---|
+| `key` | names the row |
+| `depth` | how many branches it is inside |
+| `open` | `true` or `false` for a branch; without it the row is a leaf |
+| `menu` | the `list` of its menu items |
+| `rename` | the text that editing its name starts with |
+| `drag` | `true` when it can be dragged |
+| `hint` | shown while the pointer rests on it |
+
+`selected` is a data source whose rows' `key` names the selected rows, the one
+chosen last at the end; a new one scrolls into view. The items of `menus` have
+`key`, `label` and `list`. Both belong to the owner of the tree: a press selects
+nothing by itself. `row_action` is required and has the parameters `tree` (the
+namespace), `table`, `row` and `act`:
+
+| `act` | Sent by |
+|---|---|
+| `press` | a click, Space |
+| `add` | the same with Shift or Ctrl |
+| `open` | a double click, Enter |
+| `toggle` | the sign of a branch, Left and Right |
+| `menu` | an item of the menu that a right click, a long press or the menu key opens, with its `key` |
+| `rename` | Enter in the name, which F2 edits, with the new `value` |
+| `drag` | the pointer moving with the button down |
+
+Up, Down, Page Up, Page Down, Home and End move between rows as in a table. Left
+also goes to the branch a row is in and Right into an open one. Escape leaves a
+name as it was. `RenameRuntimeUiRow {tree, row}` edits a name as F2 does. The
+column header is hidden when no column has a `header`. Style `table-sign` and
+`table-rename` besides the classes of a table. `InspectRuntimeUiTables` adds the
+`chosen` rows and the one in `renaming`. The editor scene test
+`scenes/tests/runtime_ui_tree/runner.usda` checks all of this with real input.
+
+An application panel that is one tree uses `lunco_ui::add_tree_panel(app, panel,
+menus, handler)`, `ui/tree_panel.html` and the manifest entry of `entity_list`.
+Its owner hands all rows to `TreePanels::show` when they change or
+`wants_rows` says that the panel appeared, and the selection to
+`TreePanels::select`, both before `TreePanelSet`. Folding, searching, opening
+the branches around a new selection and dropping the rows of a hidden panel
+happen there. `handler` is told what the user did (`TreeAct`), and
+`ActOnTreeRow {tree, row, act, value}` does the same from a script; a row, act or
+menu item that is not there is refused.
+`scenes/tests/editor/tree_panels/tree_panels.usda` checks Entities and Prims.
 
 ### Diagrams
 

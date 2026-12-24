@@ -137,14 +137,19 @@ pub(crate) fn register_dynamic_action(functions: &mut HtmlFunctions) {
     functions.register(
         DYNAMIC_ACTION_CALLBACK,
         |In(source): In<Entity>, mut world: bevy::ecs::world::DeferredWorld| {
-            emit_authored_action(&mut world, source, "action");
+            emit_authored_action(&mut world, source, "action", Vec::new());
         },
     );
 }
 
 /// Emit the action an element names in its tag `name`, with the element's tags
-/// and form as parameters.
-fn emit_authored_action(world: &mut bevy::ecs::world::DeferredWorld, source: Entity, name: &str) {
+/// and form and `more` as parameters.
+pub(crate) fn emit_authored_action(
+    world: &mut bevy::ecs::world::DeferredWorld,
+    source: Entity,
+    name: &str,
+    more: Vec<(String, HookValue)>,
+) {
     let Some(tags) = world.get::<Tags>(source) else {
         return;
     };
@@ -159,7 +164,10 @@ fn emit_authored_action(world: &mut bevy::ecs::world::DeferredWorld, source: Ent
             .and_then(|forms| forms.form_in_scope(&scope, form_id))
             .map(|form| &form.values)
     });
-    let parameters = runtime_ui_action_parameters(tags, form_values);
+    let mut parameters = runtime_ui_action_parameters(tags, form_values);
+    if let HookValue::Map(fields) = &mut parameters {
+        fields.extend(more);
+    }
     let action = RuntimeUiAction {
         scope,
         action,
@@ -194,7 +202,7 @@ fn begin_drag_action(
 ) {
     if event.button == PointerButton::Primary {
         event.propagate(false);
-        emit_authored_action(&mut world, event.entity, "ui_drag_action");
+        emit_authored_action(&mut world, event.entity, "ui_drag_action", Vec::new());
     }
 }
 
@@ -246,7 +254,7 @@ pub(crate) struct RuntimeUiPressCallbacks(pub(crate) Vec<String>);
 
 pub(crate) fn dispatch_runtime_ui_press(
     mut press: On<bevy::picking::events::PointerPress>,
-    callbacks: Query<(), With<RuntimeUiPressCallbacks>>,
+    callbacks: Query<(), (With<RuntimeUiPressCallbacks>, Without<table::TreeRow>)>,
     mut commands: Commands,
 ) {
     if press.button != PointerButton::Primary || !callbacks.contains(press.entity) {

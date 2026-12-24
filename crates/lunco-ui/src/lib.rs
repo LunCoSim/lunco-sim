@@ -79,6 +79,7 @@ pub mod tab_page;
 mod table;
 mod text_input;
 mod tooltip;
+mod tree_panel;
 mod ui_probe;
 mod values;
 mod view_sync;
@@ -104,7 +105,9 @@ pub use diagram_owner::{
 pub use folds::{RuntimeUiFolds, ToggleRuntimeUiRow};
 pub use forms::*;
 pub use huds::*;
-pub use images::{AssetUiSettings, ResourceAddresses, RuntimeUiImageState, RuntimeUiImages};
+pub use images::{
+    AssetUiSettings, ResourceAddresses, ResourceResolver, RuntimeUiImageState, RuntimeUiImages,
+};
 pub use input_regions::*;
 use lazy_rows::*;
 pub use manifest::*;
@@ -117,7 +120,12 @@ use style::*;
 pub use surface::*;
 pub use system_layer::SystemLayerAction;
 use system_layer::emit_action;
+pub use table::RenameRuntimeUiRow;
 use text_input::*;
+pub use tree_panel::{
+    ActOnTreeRow, TreeAct, TreeHandler, TreeMenuItem, TreePanelSet, TreePanels, TreeRow, TreeText,
+    add_tree_panel,
+};
 pub use values::{
     ClearRuntimeUiValues, InspectRuntimeUiValues, RuntimeUiValue, RuntimeUiValues,
     SetRuntimeUiValues,
@@ -264,6 +272,7 @@ impl Plugin for RuntimeUiPlugin {
         diagram::install(app);
         code_view::install(app);
         table::install(app);
+        tree_panel::install(app);
         app.init_resource::<tab_page::TabPages>();
         app.init_resource::<RemSize>()
             .add_systems(Update, sync_runtime_rem_size);

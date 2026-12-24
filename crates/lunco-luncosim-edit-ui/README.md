@@ -13,7 +13,7 @@ Inspector and authored USD panels live in
 
 - **Spawn System** — click-to-place rovers, props, and terrain with ghost preview
 - **Entity Selection** — Left-click replaces, Shift+Left-click extends, and Ctrl+Left-click removes from the selection; each uses the transform gizmo selection owner
-- **Entity List** — the active-scene hierarchy reuses a panel-local row buffer and paints only visible rows while keeping expansion keyed to entity identity
+- **Entity List** — the active-scene hierarchy is a tree panel: search, folding by entity and only the rows in view exist as nodes
 - **Live panel view models** — Command Deck and Joint State readouts update only while their panels are visible, using the workbench snapshot as the visibility boundary
 - **USD Preview Picking** — clicks in the isolated Editor image map through its focused offscreen camera and select the nearest authored prim-backed part
 - **Script-authored click tools** — Rhai tool libraries exposing `on_click(context)` appear in the Tools palette and receive the canonical scene click context
@@ -182,7 +182,7 @@ This follows the OpenUSD specification: `PhysicsRigidBodyAPI` on a parent aggreg
 | `lib.rs` | Interactive UI adapters and shared selection bridge |
 | `ui/mod.rs` | `SceneEditUiPlugin` and interaction-panel registration |
 | `selection.rs` | Semantic click selection and gizmo-selection marker management |
-| `entity_list.rs` | Clickable list of scene entities |
+| `ui/entity_list.rs` | The Entities tree panel |
 | `ui/spawn_palette.rs` | Spawn palette UI |
 | `diagnostic_visuals.rs` | Camera/collider debug leases, generic inspection-layer leases, and visualization commands |
 | `physics_viz.rs`, `physics_gizmo.rs`, `joint_viz.rs` | Rendered physics diagnostics |

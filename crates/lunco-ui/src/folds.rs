@@ -15,6 +15,16 @@ impl RuntimeUiFolds {
     pub fn is_open(&self, list: &str, row: &str, first: bool) -> bool {
         self.0.get(list).is_some_and(|rows| rows.contains(row)) != first
     }
+
+    /// Open `row` of `list`, which starts as `first`.
+    pub fn open(&mut self, list: &str, row: &str, first: bool) {
+        if !self.is_open(list, row, first) {
+            let rows = self.0.entry(list.to_owned()).or_default();
+            if !rows.remove(row) {
+                rows.insert(row.to_owned());
+            }
+        }
+    }
 }
 
 /// Open a closed row of a list or tree, or close an open one.

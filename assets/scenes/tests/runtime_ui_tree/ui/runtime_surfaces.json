@@ -1,0 +1,33 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "sample-tree",
+      "title": "sample-tree",
+      "namespace": "sample-tree",
+      "template": "ui/tree.html",
+      "stylesheet": "ui/tree.css",
+      "interactive": true,
+      "bindings": { "title": { "source": "title" } },
+      "data_sources": [
+        { "source": "samples", "key": "key" },
+        { "source": "chosen", "key": "key" },
+        { "source": "menus", "key": "key" }
+      ],
+      "tables": [
+        {
+          "id": "samples",
+          "source": "samples",
+          "tree": { "selected": "chosen", "menus": "menus" },
+          "columns": [
+            { "field": "name", "header": "" },
+            { "field": "mass", "header": "", "width": "5rem", "align": "end" }
+          ],
+          "empty": "No samples yet",
+          "row_action": "sample.act"
+        }
+      ],
+      "placement": { "mode": "window", "anchor": "top_left", "offset": [20, 80], "width": 420, "height": 420 }
+    }
+  ]
+}

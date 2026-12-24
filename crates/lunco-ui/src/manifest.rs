@@ -480,6 +480,22 @@ pub struct RuntimeUiTableDefinition {
     /// away from it.
     #[serde(default)]
     pub follow_end: bool,
+    /// Makes the rows a tree; see the module of `<table>` trees.
+    #[serde(default)]
+    pub tree: Option<RuntimeUiTreeDefinition>,
+}
+
+/// What a table with tree rows reads besides its rows.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiTreeDefinition {
+    /// The data source whose rows' `key` names the selected rows, the one chosen
+    /// last at the end.
+    pub selected: String,
+    /// The data source of the menu items. An item has `key`, `label` and
+    /// `list`; a row's `menu` names its list.
+    #[serde(default)]
+    pub menus: Option<String>,
 }
 
 /// One table column: the row field it shows and its header.

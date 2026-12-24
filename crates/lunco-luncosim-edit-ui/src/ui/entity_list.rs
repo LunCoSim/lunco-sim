@@ -1,22 +1,16 @@
-//! Entity list panel — `lunco-workbench::Panel` implementation.
+//! The Entities panel: the tree of what is in the scene.
 //!
-//! A hierarchy tree of scene objects: top-level objects (rovers, props,
-//! terrain, cosim blocks) with their sub-parts (wheels, body) nested beneath,
-//! so you can drill in and select a single wheel. Internal plumbing (cosim
-//! wires, ports, empty transform wrappers) is hidden — only entities that are
-//! selectable or mesh-bearing, plus their ancestors, appear. Clicking a node
-//! selects it.
-//! Membership follows the active scene mount's `UsdSceneRoot` hierarchy, so
-//! nested BigSpace grids do not split one scene into separate browser scopes.
+//! Top-level objects (rovers, props, terrain, cosim blocks) hold their parts
+//! (wheels, body), so a single wheel can be selected. Internal plumbing (cosim
+//! wires, ports, empty transform wrappers) is hidden: only entities that can be
+//! selected or have a mesh appear, with the entities around them. Membership
+//! follows the active scene mount's `UsdSceneRoot` hierarchy, so nested BigSpace
+//! grids do not split one scene into separate trees.
 //!
-//! **Reactive shape (WP-8):** the panel is a pure *view*. The scene-graph
-//! harvest — flatten, parent-collapse, visibility prune, sort — runs in
-//! [`populate_entity_tree_view`], a change-driven system that only re-derives
-//! when the scene topology actually changes (see [`scene_topology_changed`]),
-//! and stores the render-ready result in the [`EntityTreeView`] resource.
-//! `render` reads that resource and the authoritative [`lunco_scene_selection::SelectedEntities`]
-//! directly, and routes clicks through the same `apply_selection` path as
-//! before. Nothing is scanned, walked, or sorted while painting.
+//! [`populate_entity_tree_view`] derives [`EntityTreeView`] only when the scene
+//! topology changes (see [`scene_topology_changed`]), and [`publish_entities`]
+//! hands it with the selection to [`TreePanels`]. What the user does to a row goes
+//! through the same selection and camera commands as a click in the scene.
 
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
@@ -25,11 +19,15 @@ use lunco_camera_core::camera_display_labels;
 use lunco_render::SceneCamera;
 use lunco_scene_selection::{SelectEntityTarget, SelectionIntent};
 use lunco_settings::SettingsSection;
+use lunco_ui::{TreeAct, TreePanels, TreeRow, TreeText};
 use lunco_usd_core::runtime::{RUNTIME_PERSISTENCE_SETTING, runtime_persistence_for_twin};
-use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
+use lunco_workbench_core::PanelId;
 use lunco_workspace::{SetTwinSetting, TwinClosed, TwinSettingInput, WorkspaceResource};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+
+/// Id of the panel and its tree.
+const ENTITIES: &str = "entity_list";
 
 /// Persisted view prefs for the Entity list.
 #[derive(Resource, Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
@@ -283,13 +281,14 @@ fn record_entity_tree_candidate_add<C: Component>(
 pub(crate) fn install_entity_tree_source_tracking(app: &mut App) {
     use lunco_core::AppSceneExt;
     app.init_scene_resource::<EntityTreeView>()
-        .init_scene_resource::<EntityListState>()
         .init_scene_resource::<EntityTreeBuildState>()
         .add_message::<EntityTreeSourceInserted>()
         .add_observer(record_entity_tree_parent_insert)
         .add_observer(record_entity_tree_candidate_add::<Mesh3d>)
         .add_observer(record_entity_tree_candidate_add::<lunco_core::SelectableRoot>)
-        .add_observer(record_entity_tree_candidate_add::<SceneCamera>);
+        .add_observer(record_entity_tree_candidate_add::<SceneCamera>)
+        .add_systems(Update, publish_entities.before(lunco_ui::TreePanelSet));
+    lunco_ui::add_tree_panel(app, ENTITIES, &[], act_on_entity);
 }
 
 impl EntityTreeBuildState {
@@ -732,7 +731,7 @@ fn derive_entity_tree_view(input: EntityTreeBuildInput) -> EntityTreeView {
 }
 
 fn entity_tree_visible(snapshot: Option<&lunco_workbench_core::WorkbenchSnapshot>) -> bool {
-    snapshot.is_none_or(|snapshot| snapshot.is_panel_visible(PanelId("entity_list")))
+    snapshot.is_none_or(|snapshot| snapshot.is_panel_visible(PanelId(ENTITIES)))
 }
 
 /// Harvest visible invalidated sources only when the worker slot is available.
@@ -1011,352 +1010,105 @@ pub(crate) fn on_twin_closed(
     }
 }
 
-/// Entity list panel — hierarchy tree of scene entities.
-#[derive(Resource)]
-pub(crate) struct EntityListState {
-    visible_rows: Vec<VisibleEntityRow>,
-    visible_rows_revision: Option<u64>,
-    visible_rows_dirty: bool,
-}
-
-impl Default for EntityListState {
-    fn default() -> Self {
-        Self {
-            visible_rows: Vec::new(),
-            visible_rows_revision: None,
-            visible_rows_dirty: true,
-        }
-    }
-}
-
-struct VisibleEntityRow {
-    entity: Entity,
-    depth: usize,
-    branch_id: Option<egui::Id>,
-}
-
-#[derive(Default)]
-pub struct EntityList;
-
-impl lunco_core::SceneResource for EntityListState {}
-
-impl Panel for EntityList {
-    fn id(&self) -> PanelId {
-        PanelId("entity_list")
-    }
-    fn title(&self) -> String {
-        "Entities".into()
-    }
-    fn default_slot(&self) -> PanelSlot {
-        PanelSlot::SideBrowser
-    }
-    fn menu_group(&self) -> lunco_workbench_core::PanelMenuGroup {
-        lunco_workbench_core::PanelMenuGroup::Builder
-    }
-    fn transparent_background(&self) -> bool {
-        true
-    }
-
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        let _ = ctx.resource_scope::<EntityListState, _>(|ctx, state| {
-            ctx.panel_content_frame().show(ui, |ui| {
-                entity_list_content(
-                    ui,
-                    ctx,
-                    &mut state.visible_rows,
-                    &mut state.visible_rows_revision,
-                    &mut state.visible_rows_dirty,
-                )
-            });
-        });
-    }
-}
-
-/// Rebuild the open portion of the cached hierarchy with stable entity-keyed
-/// branch IDs. The resulting rows are painted through `ScrollArea::show_rows`,
-/// so offscreen descendants do not allocate widgets or text layouts.
-fn collect_visible_rows(
-    ctx: &egui::Context,
-    entity: Entity,
-    depth: usize,
-    view: &EntityTreeView,
-    rows: &mut Vec<VisibleEntityRow>,
-) {
-    let branch_id = view
-        .kids
-        .contains_key(&entity)
-        .then(|| egui::Id::new(("entity_tree", entity)));
-    rows.push(VisibleEntityRow {
-        entity,
-        depth,
-        branch_id,
-    });
-
-    let (Some(branch_id), Some(children)) = (branch_id, view.kids.get(&entity)) else {
-        return;
-    };
-    let default_open = lunco_workbench_widgets::tree::default_open_at_depth(depth);
-    let state = egui::collapsing_header::CollapsingState::load_with_default_open(
-        ctx,
-        branch_id,
-        default_open,
-    );
-    if !state.is_open() {
-        return;
-    }
-
-    for &child in children {
-        collect_visible_rows(ctx, child, depth + 1, view, rows);
-    }
-}
-
-/// Render one flattened hierarchy row. The branch body is painted separately
-/// by the virtualized list, while its persistent disclosure state remains the
-/// same as the ordinary shared tree branch.
-fn render_node_row(
-    ui: &mut egui::Ui,
-    row: &VisibleEntityRow,
-    view: &EntityTreeView,
-    selected: &lunco_scene_selection::SelectedEntities,
-    shift_held: bool,
-    to_select: &mut Option<(Entity, bool)>,
-    to_focus: &mut Option<Entity>,
-    tree_changed: &mut bool,
-) {
-    let entity = row.entity;
-    let label = view
-        .labels
-        .get(&entity)
-        .map(String::as_str)
-        .unwrap_or("Unnamed entity");
-
-    let Some(id) = row.branch_id else {
-        let _ = lunco_workbench_widgets::tree::leaf(ui, |ui| {
-            select_label(
-                ui,
-                entity,
-                label,
-                view.camera_identities.get(&entity).map(String::as_str),
-                selected,
-                shift_held,
-                to_select,
-                to_focus,
-            )
-        });
-        return;
-    };
-
-    let mut header_select = None;
-    let mut header_focus = None;
-    let branch_state = lunco_workbench_widgets::tree::branch_header(
-        ui,
-        id,
-        lunco_workbench_widgets::tree::default_open_at_depth(row.depth),
-        None,
-        |ui| {
-            select_label(
-                ui,
-                entity,
-                label,
-                view.camera_identities.get(&entity).map(String::as_str),
-                selected,
-                shift_held,
-                &mut header_select,
-                &mut header_focus,
-            )
-        },
-    );
-    *tree_changed |= branch_state.changed;
-    if header_select.is_some() {
-        *to_select = header_select;
-    }
-    if header_focus.is_some() {
-        *to_focus = header_focus;
-    }
-}
-
-/// A selectable entity label: single click selects, double click also flags it
-/// for camera focus. Shared by every row in the tree so the click/double-click
-/// behaviour stays identical at every depth.
-fn select_label(
-    ui: &mut egui::Ui,
-    entity: Entity,
-    label: &str,
-    full_identity: Option<&str>,
-    selected: &lunco_scene_selection::SelectedEntities,
-    shift_held: bool,
-    to_select: &mut Option<(Entity, bool)>,
-    to_focus: &mut Option<Entity>,
-) -> bool {
-    let width = ui.available_width();
-    let response = lunco_workbench_widgets::tree::selectable_label(
-        ui,
-        selected.entities.contains(&entity),
-        label,
-        width,
-    );
-    let resp = if response.hovered() {
-        match full_identity {
-            Some(identity) => response.on_hover_text(format!(
-                "{identity}  ·  click to select · Shift+Click to multiselect · double-click to focus"
-            )),
-            None => response.on_hover_text(
-                "Click to select · Shift+Click to multiselect · double-click to focus",
-            ),
-        }
-    } else {
-        response
-    };
-
-    if resp.clicked() {
-        *to_select = Some((entity, shift_held));
-    }
-    if resp.double_clicked() {
-        *to_select = Some((entity, shift_held));
-        *to_focus = Some(entity);
-    }
-    resp.clicked()
-}
-
-fn entity_list_content(
-    ui: &mut egui::Ui,
-    ctx: &mut PanelCtx,
-    visible_rows: &mut Vec<VisibleEntityRow>,
-    visible_rows_revision: &mut Option<u64>,
-    visible_rows_dirty: &mut bool,
-) {
-    ui.label("Click to select. Expand > to reach sub-parts (wheels, body).");
-    let mut open_twin = false;
-    if let Some(view) = ctx.resource::<EntityTreeView>() {
-        match view.scene_error.as_deref() {
-            Some(error) => {
-                ui.horizontal(|ui| {
-                    ui.label("Scene ownership error:");
-                    ui.label(error);
-                });
-            }
-            None if view.active_scene_root.is_some() => {
-                ui.label("Scene scope: Active scene");
-            }
-            None => {
-                open_twin = lunco_workbench_widgets::empty_state(
-                    ui,
-                    lunco_workbench_widgets::UiIcon::Info,
-                    "No scene open",
-                    "Open a Twin to list its entities here.",
-                    &[lunco_workbench_widgets::EmptyAction::new(
-                        "Open Twin…",
-                        "Choose a Twin folder to open",
-                    )],
-                )
-                .is_some();
-            }
+/// The rows of `entities` and all they hold, in the order they show.
+fn add_rows(view: &EntityTreeView, entities: &[Entity], depth: usize, rows: &mut Vec<TreeRow>) {
+    for entity in entities {
+        let key = entity.to_bits().to_string();
+        let label = view
+            .labels
+            .get(entity)
+            .map_or("Unnamed entity", String::as_str);
+        let kids = view.kids.get(entity);
+        let mut row = match kids {
+            Some(_) => TreeRow::branch(key, depth, label),
+            None => TreeRow::leaf(key, depth, label),
         };
+        let identity = view.camera_identities.get(entity);
+        row.hint = format!(
+            "{}{}Click to select, Shift+click to select several, double-click to look at it",
+            identity.map_or("", String::as_str),
+            if identity.is_some() { ". " } else { "" },
+        );
+        rows.push(row);
+        if let Some(kids) = kids {
+            add_rows(view, kids, depth + 1, rows);
+        }
     }
-    if open_twin {
-        ctx.trigger(lunco_workspace::open::OpenTwin {
-            path: String::new(),
-        });
+}
+
+/// Give the Entities panel its rows and its selection.
+fn publish_entities(
+    view: Res<EntityTreeView>,
+    selected: Option<Res<lunco_scene_selection::SelectedEntities>>,
+    mut trees: ResMut<TreePanels>,
+) {
+    if !trees.is_shown(ENTITIES) {
+        return;
     }
-    ui.separator();
-
-    // Authoritative selection — read directly (small, cheap); never shadowed.
-    let empty_selection = lunco_scene_selection::SelectedEntities::default();
-    let selected = ctx
-        .resource::<lunco_scene_selection::SelectedEntities>()
-        .unwrap_or(&empty_selection);
-    let shift_held = ui.input(|i| i.modifiers.shift);
-
-    let mut to_select: Option<(Entity, bool)> = None;
-    let mut to_focus: Option<Entity> = None;
-
-    // Borrow the precomputed view for the duration of painting only, then drop
-    // it so `ctx` is free for the selection/focus mutations below.
-    {
-        let Some(view) = ctx.resource::<EntityTreeView>() else {
-            return;
-        };
-
-        // One panel-level scroll area owns the open hierarchy. `show_rows`
-        // reserves its full extent while constructing widgets only for rows
-        // that intersect the viewport.
-        if *visible_rows_dirty || *visible_rows_revision != Some(view.revision) {
-            visible_rows.clear();
-            for &root in &view.roots {
-                collect_visible_rows(ui.ctx(), root, 0, view, visible_rows);
+    let fresh = trees.wants_rows(ENTITIES);
+    let selection_changed = selected
+        .as_ref()
+        .is_some_and(|selected| selected.is_changed());
+    if !fresh && !view.is_changed() && !selection_changed {
+        return;
+    }
+    let selected = selected.map(|selected| selected.entities.clone());
+    let selected = selected.unwrap_or_default();
+    if fresh || view.is_changed() {
+        let mut rows = Vec::new();
+        add_rows(&view, &view.roots, 0, &mut rows);
+        let open_scene = view.active_scene_root.is_some();
+        let text = TreeText {
+            problem: view.scene_error.clone().unwrap_or_default(),
+            empty_title: match (view.built, open_scene) {
+                (false, _) => "Reading the scene…",
+                (true, true) => "Nothing in this scene",
+                (true, false) => "No scene open",
             }
-            *visible_rows_revision = Some(view.revision);
-            *visible_rows_dirty = false;
-        }
-        let mut tree_changed = false;
-        let row_height = ui.spacing().interact_size.y;
-        egui::ScrollArea::vertical()
-            .id_salt("entity_list_scroll")
-            .auto_shrink([false; 2])
-            .show_rows(ui, row_height, visible_rows.len(), |ui, range| {
-                for row_index in range {
-                    let row = &visible_rows[row_index];
-                    ui.push_id(("entity_tree_row", row.entity), |ui| {
-                        let indent = ui.spacing().indent * row.depth as f32;
-                        ui.horizontal(|ui| {
-                            ui.add_space(indent);
-                            ui.vertical(|ui| {
-                                render_node_row(
-                                    ui,
-                                    row,
-                                    view,
-                                    selected,
-                                    shift_held,
-                                    &mut to_select,
-                                    &mut to_focus,
-                                    &mut tree_changed,
-                                );
-                            });
-                        });
-                    });
-                }
-            });
-        if selected
-            .entities
-            .iter()
-            .any(|entity| !view.labels.contains_key(entity))
-        {
-            ui.label("A selected entity is outside the active scene tree.");
-        }
-        if tree_changed {
-            *visible_rows_dirty = true;
-        }
+            .to_owned(),
+            empty_note: match (view.built, open_scene) {
+                (true, false) => "Open a Twin to list its entities here.",
+                _ => "",
+            }
+            .to_owned(),
+            empty_action: (view.built && !open_scene).then_some(("Open Twin…", "twin.choose")),
+            ..default()
+        };
+        trees.show(ENTITIES, rows, text);
     }
+    let keys = selected
+        .iter()
+        .filter(|entity| view.labels.contains_key(entity))
+        .map(|entity| entity.to_bits().to_string())
+        .collect();
+    trees.select(ENTITIES, keys);
+}
 
-    // Route selection through the same selection owner the viewport click and
-    // `SelectEntities` command use — keyed by `Entity` (sub-parts share api_ids, so id
-    // round-trips select the wrong instance). Explorer Shift-click retains its
-    // established toggle behavior; viewport Shift-click uses Extend.
-    if let Some((entity, shift_held)) = to_select {
-        ctx.trigger(SelectEntityTarget {
-            target: entity,
-            intent: if shift_held {
-                SelectionIntent::Toggle
-            } else {
-                SelectionIntent::Replace
-            },
+/// Select by `Entity`: the parts of one object share its API id. A double click
+/// looks at it through the command the API has.
+fn act_on_entity(world: &mut World, key: &str, act: TreeAct) {
+    let Some(target) = key
+        .parse()
+        .ok()
+        .and_then(Entity::try_from_bits)
+        .filter(|entity| world.get_entity(*entity).is_ok())
+    else {
+        return;
+    };
+    let intent = match act {
+        TreeAct::Press | TreeAct::Open => SelectionIntent::Replace,
+        TreeAct::Add => SelectionIntent::Toggle,
+        TreeAct::Menu(_) | TreeAct::Rename(_) | TreeAct::Drag => return,
+    };
+    world.trigger(SelectEntityTarget { target, intent });
+    let id = world
+        .get_resource::<lunco_api::registry::ApiEntityRegistry>()
+        .and_then(|registry| registry.api_id_for(target));
+    if let Some(id) = id.filter(|_| act == TreeAct::Open) {
+        world.trigger(lunco_scene_camera::FocusEntityById {
+            entity_id: id.get(),
+            distance: 0.0,
         });
-    }
-
-    // Double-click flies the camera to the entity via the same `FocusEntityById`
-    // command the API exposes. Works for anything with an API id — no collider
-    // required (this is list-driven, not a viewport raycast).
-    if let Some(entity) = to_focus {
-        let id = ctx
-            .resource::<lunco_api::registry::ApiEntityRegistry>()
-            .and_then(|r| r.api_id_for(entity))
-            .map(|g| g.get());
-        if let Some(id) = id {
-            ctx.trigger(lunco_scene_camera::FocusEntityById {
-                entity_id: id,
-                distance: 0.0,
-            });
-        }
     }
 }
 
@@ -1378,26 +1130,12 @@ mod tests {
                 .insert(old, "outgoing".into());
             app.world_mut().resource_mut::<EntityTreeBuildState>().task =
                 Some(pool.spawn(future::pending()));
-            app.world_mut()
-                .resource_mut::<EntityListState>()
-                .visible_rows
-                .push(VisibleEntityRow {
-                    entity: old,
-                    depth: 0,
-                    branch_id: None,
-                });
             lunco_core::run_scene_teardown(app.world_mut());
             let view = app.world().resource::<EntityTreeView>();
             assert!(view.labels.is_empty());
             assert!(view.revision > revision);
             let build = app.world().resource::<EntityTreeBuildState>();
             assert!(build.task.is_none() && build.dirty);
-            assert!(
-                app.world()
-                    .resource::<EntityListState>()
-                    .visible_rows
-                    .is_empty()
-            );
         }
     }
 

@@ -72,6 +72,11 @@ fn on_action(ctx) {
     if action == "welcome.press" { return cmd("PressWelcomeRow", #{ row: parameters.row }); }
     if action == "welcome.folder" { return cmd("ShowOpenFolderPicker", #{}); }
     if action == "row.toggle" { return cmd("ToggleRuntimeUiRow", #{ list: parameters.list, row: parameters.row }); }
+    if action == "twin.choose" { return cmd("OpenTwin", #{ path: "" }); }
+    if action == "tree.act" {
+        let value = switch parameters.act { "menu" => parameters.key, "rename" => parameters.value, _ => "" };
+        return cmd("ActOnTreeRow", #{ tree: parameters.tree, row: parameters.row, act: parameters.act, value: value });
+    }
     if action == "spawn.choose" {
         // A press on the chosen object stops placing it.
         return cmd("ChooseSpawnable", #{ entry: if parameters.chosen == "true" { "" } else { parameters.entry } });

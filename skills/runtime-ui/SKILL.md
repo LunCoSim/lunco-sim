@@ -181,7 +181,10 @@ publish long lists in parts and change single rows with `merge: true`. A
 publication over the limits is rejected with a `data-rejected` diagnostic. See "Tables" in
 `docs/architecture/runtime-authored-ui.md`;
 `assets/scenarios/tests/runtime_ui_table.rhai` is the reference test. For a log,
-set `follow_end`, `row_class` and the width `fit` on the last column.
+set `follow_end`, `row_class` and the width `fit` on the last column. For a
+hierarchy set `tree`: rows then have a depth and a sign that opens them, a menu, a
+name to edit and can be dragged; see "Trees" there and
+`assets/scenarios/tests/runtime_ui_tree.rhai`.
 
 ## User visibility
 

@@ -1527,6 +1527,57 @@
       "placement": { "mode": "panel", "slot": "right", "group": "builder" }
     },
     {
+      "id": "entity_list",
+      "requires": "scene-editor",
+      "title": "Entities",
+      "owner": "application",
+      "namespace": "entity_list",
+      "template": "ui/tree_panel.html",
+      "stylesheet": "ui/tree_panel.css",
+      "interactive": true,
+      "data_sources": [{ "source": "rows", "key": "key" }, { "source": "selected", "key": "key" }],
+      "tables": [
+        {
+          "id": "tree",
+          "source": "rows",
+          "tree": { "selected": "selected" },
+          "columns": [{ "field": "label", "header": "" }],
+          "empty": "Nothing matches the search.",
+          "row_action": "tree.act"
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "left", "group": "builder" }
+    },
+    {
+      "id": "usd_prim_tree",
+      "requires": "scene-editor",
+      "title": "Prims",
+      "owner": "application",
+      "namespace": "usd_prim_tree",
+      "template": "ui/tree_panel.html",
+      "stylesheet": "ui/tree_panel.css",
+      "interactive": true,
+      "data_sources": [
+        { "source": "rows", "key": "key" },
+        { "source": "selected", "key": "key" },
+        { "source": "menus", "key": "key" }
+      ],
+      "tables": [
+        {
+          "id": "tree",
+          "source": "rows",
+          "tree": { "selected": "selected", "menus": "menus" },
+          "columns": [
+            { "field": "label", "header": "" },
+            { "field": "note", "header": "", "width": "5rem", "align": "end" }
+          ],
+          "empty": "Nothing matches the search.",
+          "row_action": "tree.act"
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "left", "group": "editor" }
+    },
+    {
       "id": "spawn_palette",
       "requires": "scene-editor",
       "title": "Spawn",

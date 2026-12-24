@@ -486,8 +486,11 @@ fn type_number(id, text) {
     ])
 }
 
+// The cells of the first row on screen; none until the table has drawn a row.
+fn first_cells(shown) { if shown.visible_cells.is_empty() { [] } else { shown.visible_cells[0] } }
+
 fn finding(row) {
-    let cells = row.first_visible_cells;
+    let cells = first_cells(row);
     cells.len() == 5 && cells[3].contains(":") && row.headings == ["time", "level", "model", "line", "message"]
 }
 
@@ -506,7 +509,7 @@ fn task(me, ctx) {
             let selected = this.window_command("first", "SelectEntities", #{ entity_ids: [find_path(ROVER)], gizmo: false });
             selected != () && selected.ok == true
         }),
-        table(JOINTS, |shown| shown.row_count >= 4 && shown.first_visible_cells.contains("revolute"), "the rover's joints are listed"),
+        table(JOINTS, |shown| shown.row_count >= 4 && first_cells(shown).contains("revolute"), "the rover's joints are listed"),
         // Joint State opens in its own perspective, where the deck was not open.
         act("FocusPanel", #{ id: DECK }),
         shows(DECK, ["Request control"], ["Release control", "Select an entity in the scene"], "the rover's control can be requested"),
@@ -637,7 +640,7 @@ fn task(me, ctx) {
 
         act("FocusPanel", #{ id: HISTORY }),
         table(HISTORY, |shown| shown.row_count > 0 && shown.headings == ["time", "order", "kind", "author", "change"]
-            && shown.first_visible_cells.contains("document opened"), "the history of the new model starts with its opening"),
+            && first_cells(shown).contains("document opened"), "the history of the new model starts with its opening"),
         shot("history"),
         act("FocusPanel", #{ id: WORKSPACE }),
         shows(WORKSPACE, ["Modelica workspace"], ["No Modelica model open"], "the workspace offers the active model"),

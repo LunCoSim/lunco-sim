@@ -526,8 +526,7 @@ impl Plugin for SceneEditUiPlugin {
         // then an early return — an O(1) live readout, the sanctioned
         // `every_frame` shape.
         app.add_view_model_every_frame(refresh_view_help_controls);
-        app.register_panel(entity_list::EntityList::default())
-            .register_panel(ports::PortPanel::default())
+        app.register_panel(ports::PortPanel::default())
             .register_panel(ViewportPanel)
             // Task descriptions come from Rhai; domains supply control references.
             .register_perspective_help(

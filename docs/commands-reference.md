@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**440 commands** across **63** crates. All documented.
+**442 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -51,7 +51,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Workbench UI & panels**
 
-- [`lunco-ui`](#lunco-ui) (23 commands)
+- [`lunco-ui`](#lunco-ui) (25 commands)
 - [`lunco-workbench`](#lunco-workbench) (14 commands)
 
 **Scripting & scenarios**
@@ -1598,6 +1598,21 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ### `lunco-ui` <a id="lunco-ui"></a>
 
+#### `ActOnTreeRow`
+
+ Do something to a row of a tree panel, such as Entities, as a click, a key or
+ its menu does. A row that is not in the tree, or an act it does not take, is
+ refused.
+
+- *defined in:* `crates/lunco-ui/src/tree_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `tree` | `String` |  Id of the panel, such as `entity_list`. |
+| `row` | `String` |  Key of the row, as published in the panel's `rows`. |
+| `act` | `String` |  `press`, `add` (to the selection), `open`, `toggle` (a branch), `menu`,  `rename` or `drag`. |
+| `value` | `String` |  The key of the menu item, or the new name. |
+
 #### `AnswerModal`
 
  Press a button of the open dialog by its label.
@@ -1750,6 +1765,18 @@ actually call, with the fields the deserializer actually accepts. See the
 | `surface` | `String` |   |
 | `id` | `String` |   |
 | `label` | `String` |   |
+
+#### `RenameRuntimeUiRow`
+
+ Edit the name of a tree's row in place, as F2 does. A row that is not shown
+ or cannot be renamed is refused.
+
+- *defined in:* `crates/lunco-ui/src/table/tree.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `tree` | `String` |  Namespace of the surface that shows the tree. |
+| `row` | `String` |  The row's `key`. |
 
 #### `RevealRuntimeUiRow`
 

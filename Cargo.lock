@@ -11958,17 +11958,16 @@ name = "lunco-usd-prim-tree-ui"
 version = "0.1.0-dev"
 dependencies = [
  "bevy",
- "egui",
  "lunco-camera-core",
  "lunco-core",
  "lunco-doc",
  "lunco-render",
  "lunco-scene-selection",
+ "lunco-ui",
  "lunco-usd-bevy-scene",
  "lunco-usd-bevy-stage",
  "lunco-usd-viewport-core",
  "lunco-workbench-core",
- "lunco-workbench-widgets",
  "openusd",
 ]
 
