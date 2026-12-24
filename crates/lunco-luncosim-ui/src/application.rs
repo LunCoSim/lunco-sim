@@ -227,8 +227,30 @@ fn parse_positive_record_number(flag: &str, value: &str) -> Result<u32, String> 
     Ok(number)
 }
 
+/// The render plugin of a windowless run.
+///
+/// A windowless picture is a result, not a live view: it must show every
+/// object of its step. With pipelines compiled in the background Bevy leaves an
+/// object out of the frames drawn before its pipeline is ready, so a body that
+/// first comes into view is missing from one picture and a depth-only
+/// silhouette in the next. Each pipeline is compiled in the frame that first
+/// needs it.
+fn windowless_render_plugin() -> bevy::render::RenderPlugin {
+    bevy::render::RenderPlugin {
+        synchronous_pipeline_compilation: true,
+        ..default()
+    }
+}
+
 #[cfg(test)]
 mod render_profile_tests {
+    #[test]
+    fn a_windowless_run_compiles_a_pipeline_in_the_frame_that_needs_it() {
+        // Otherwise the first pictures of a take lack the objects whose
+        // pipelines are still compiling (the hull of a rocket, black).
+        assert!(super::windowless_render_plugin().synchronous_pipeline_compilation);
+    }
+
     use super::*;
 
     #[test]
@@ -1740,16 +1762,7 @@ fn default_plugins_with_profile(
                 ..default()
             })
             .disable::<bevy::winit::WinitPlugin>()
-            // A windowless picture is a result, not a live view: it must show
-            // every object of its step. With pipelines compiled in the
-            // background Bevy leaves an object out of the frames drawn before
-            // its pipeline is ready, so a body that first comes into view is
-            // missing from one picture and a depth-only silhouette in the next.
-            // Compile each pipeline in the frame that first needs it.
-            .set(bevy::render::RenderPlugin {
-                synchronous_pipeline_compilation: true,
-                ..default()
-            })
+            .set(windowless_render_plugin())
     } else {
         group.set(WindowPlugin {
             primary_window: Some(luncosim_window(
