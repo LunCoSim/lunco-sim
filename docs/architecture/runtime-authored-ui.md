@@ -381,6 +381,7 @@ contract; the others that `InspectWorkbench` lists may change.
 | Model State | `modelica_inspector` |
 | Experiments | `modelica_experiments` |
 | Model documentation (inside a model tab) | `modelica_documentation` |
+| Model icon (inside a model tab) | `modelica_icon` |
 | Twin settings | `lunco.workbench.twin_settings` |
 | Keybindings | `input_keybindings` |
 
@@ -1261,7 +1262,8 @@ is one logical pixel at zoom 1. A kind gives:
   chart colours: `accent`, `ok`, `caution`, `danger`, `text` and `muted`, and
   those of a wire: `input`, `output`, `signal`, `physical` and `mechanical`;
 - `picture`, `[x, y, width, height]` of the picture a row names in its field
-  `picture`;
+  `picture`. A picture has shapes, images and texts, which
+  `.diagram-picture-text` styles except for their size and colour;
 - `css`, the fields the stylesheet reads as `var(--ui-<field>)`;
 - `behind`, for a frame drawn under wires and other nodes;
 - `far`, the row field with the colour of a plain box that stands for the node

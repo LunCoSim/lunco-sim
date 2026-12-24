@@ -7,6 +7,8 @@
 //! previews can share it without coupling their crates together.
 
 pub mod icon_paint;
+mod instance;
 mod picture;
 pub use icon_paint::*;
+pub use instance::{IconInstance, IconOrientation, TextSubstitution};
 pub use picture::icon_picture;

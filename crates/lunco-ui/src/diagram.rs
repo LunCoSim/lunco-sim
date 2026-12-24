@@ -26,6 +26,7 @@
 //! selection, Escape ends the gesture and Home fits the diagram to its node.
 //! The gestures are `lunco-canvas`'s. Classes for the stylesheet:
 //! `diagram-node` with `diagram-node-<kind>`, `diagram-port-label`,
+//! `diagram-picture-text`,
 //! `diagram-wire-label` with `active` and the wire's colour as `--ui-color`, and
 //! `menu-popup` with the menu items' classes. Text in a node is drawn above every node and wire. Give the
 //! element a size and `overflow: clip`.
@@ -36,7 +37,8 @@ use super::diagram_draw::{
 };
 use super::diagram_html::{self as html, NodeHtml, body_place};
 use super::diagram_owner::{
-    RuntimeUiDiagramRequest, RuntimeUiDiagramView, RuntimeUiDiagrams, RuntimeUiPictures,
+    RuntimeUiDiagramRequest, RuntimeUiDiagramView, RuntimeUiDiagrams, RuntimeUiPicture,
+    RuntimeUiPictureImage, RuntimeUiPictureText, RuntimeUiPictures,
 };
 use super::diagram_text::{self as writing, DrawnText};
 use super::menu::{RuntimeUiHtmlMenu, drive_menu};
@@ -87,10 +89,32 @@ pub(super) struct Look {
 /// The words of a port: what it gives, and what it takes.
 type PortWords = [Vec<String>; 2];
 
+/// The images of a node's picture and their elements.
+#[derive(Default)]
+pub(super) struct ShownImages {
+    pub(super) wanted: Vec<RuntimeUiPictureImage>,
+    pub(super) stale: bool,
+    pub(super) elements: Vec<Entity>,
+}
+
+impl ShownImages {
+    pub(super) fn clear(&mut self, commands: &mut Commands) {
+        for element in self.elements.drain(..) {
+            commands.entity(element).try_despawn();
+        }
+        self.stale = true;
+    }
+}
+
 pub(super) struct ShownNode {
     key: String,
     pub(super) kind: String,
     icon: Arc<DiagramPicture>,
+    /// The texts of its picture, from the node's corner.
+    pub(super) icon_texts: Vec<RuntimeUiPictureText>,
+    /// What these cover; it may be more than the node.
+    icon_reach: Rect,
+    pub(super) images: ShownImages,
     pub(super) html: NodeHtml,
     /// The boxes of its HTML with the icon over them, once put together.
     picture: Option<Arc<DiagramPicture>>,
@@ -98,8 +122,9 @@ pub(super) struct ShownNode {
     pub(super) corner: Vec2,
     pub(super) near: bool,
     pub(super) fields: Row,
-    /// The node's own port rows, and their names.
+    /// The node's own port rows.
     pub(super) ports: Vec<Row>,
+    /// The texts of its ports and its picture.
     pub(super) names: Vec<DrawnText>,
     pub(super) names_due: bool,
     /// Whether the node has its HTML and icon, not only its plain box.
@@ -111,6 +136,22 @@ pub(super) struct ShownNode {
 }
 
 impl ShownNode {
+    /// The part of the diagram that the node at `rect` covers.
+    pub(super) fn around(&self, rect: WorldRect) -> WorldRect {
+        let around = self.html.around(rect);
+        let reach = self.icon_reach;
+        WorldRect::from_min_max(
+            Pos::new(
+                around.min.x.min(rect.min.x + reach.min.x),
+                around.min.y.min(rect.min.y + reach.min.y),
+            ),
+            Pos::new(
+                around.max.x.max(rect.min.x + reach.max.x),
+                around.max.y.max(rect.min.y + reach.max.y),
+            ),
+        )
+    }
+
     /// Its HTML or icon looks different.
     pub(super) fn redraw(&mut self) {
         self.picture = None;
@@ -675,18 +716,23 @@ impl Diagram {
                 .picture
                 .zip(row.get("picture"))
                 .and_then(|(place, name)| pictures.fitted(name, place));
-            let icon = if marks.is_empty() && picture.is_none() {
+            let picture = picture.unwrap_or_default();
+            let RuntimeUiPicture { shapes, texts, .. } = picture;
+            let icon = if marks.is_empty() && shapes.is_empty() {
                 look.icon.clone()
             } else {
-                let mut shapes = (*look.icon).clone();
-                shapes.extend(picture.into_iter().flatten());
-                shapes.extend(marks);
-                Arc::new(shapes)
+                let mut icon = (*look.icon).clone();
+                icon.extend(shapes);
+                icon.extend(marks);
+                Arc::new(icon)
             };
             let shown = self.nodes.entry(id).or_insert_with(|| ShownNode {
                 key: key.clone(),
                 kind: String::new(),
                 icon: default(),
+                icon_texts: default(),
+                icon_reach: default(),
+                images: default(),
                 html: default(),
                 picture: None,
                 corner: Vec2::NAN,
@@ -704,6 +750,19 @@ impl Diagram {
             if *shown.icon != *icon {
                 shown.icon = icon;
                 shown.redraw();
+            }
+            if shown.icon_texts != texts {
+                shown.icon_reach = texts
+                    .iter()
+                    .map(RuntimeUiPictureText::area)
+                    .fold(Rect::default(), |reach, area| reach.union(area));
+                shown.icon_texts = texts;
+                shown.names_due = true;
+                self.drawing.texts.names_due = true;
+            }
+            if shown.images.wanted != picture.images {
+                shown.images.wanted = picture.images;
+                shown.images.stale = true;
             }
             shown.kind = kind.to_owned();
             shown.words = words;
@@ -1293,6 +1352,7 @@ fn sync_diagrams(
         if redefined {
             diagram.definition = Some(declared.clone());
             for (_, mut node) in diagram.nodes.drain() {
+                node.images.clear(&mut commands);
                 node.html.clear(&mut commands);
             }
             diagram.tool.cancel_in_flight();
@@ -1337,6 +1397,7 @@ fn sync_diagrams(
         diagram.nodes.retain(|id, node| {
             let stays = scene.node(*id).is_some();
             if !stays {
+                node.images.clear(&mut commands);
                 node.html.clear(&mut commands);
                 diagram.drawing.texts.stale = true;
             }
@@ -1881,7 +1942,8 @@ fn on_inspect_runtime_ui_diagrams(
         let read = diagram.nodes.values().filter(|node| node.html.ready);
         let texts = read.flat_map(|node| node.texts().map(move |text| (node, text)));
         let texts = texts.map(|(node, text)| {
-            let (font_px, scale) = text.raster(drawing.zoom_made(), drawing.pixel_ratio());
+            let (font_px, scale) =
+                text.shown(&drawing.texts, drawing.zoom_made(), drawing.pixel_ratio());
             HookValue::map([
                 ("node", HookValue::str(node.key.clone())),
                 ("text", HookValue::str(text.text.clone())),

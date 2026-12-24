@@ -1,5 +1,5 @@
-//! The text of a [`Diagram`](super::diagram::Diagram): that of its nodes' HTML,
-//! the names of ports and the texts on wires.
+//! The text of a [`Diagram`](super::diagram::Diagram): that of its nodes' HTML
+//! and pictures, the names of ports and the texts on wires.
 //!
 //! All text of one colour is one element of the interface: a list of placed
 //! glyphs. The glyphs of a text are rasterized at its size on screen once the
@@ -12,7 +12,7 @@ use super::*;
 use bevy::ecs::system::SystemParam;
 use bevy::text::{ComputedTextBlock, FontSize, PositionedGlyph, RemSize, TextLayoutInfo};
 use bevy::ui::{ComputedUiRenderTargetInfo, UiTransform, Val2};
-use lunco_canvas::{MIN_LEGIBLE_TEXT_PX, Pos, Rect as WorldRect};
+use lunco_canvas::{HIDE_LABEL_BELOW_PX, MIN_LEGIBLE_TEXT_PX, Pos, Rect as WorldRect};
 use std::sync::Arc;
 
 /// Largest rasterized font size in physical pixels; bigger text is scaled up.
@@ -42,14 +42,33 @@ pub(super) struct DrawnText {
     pub(super) size: Option<Vec2>,
     /// Font size in diagram units.
     pub(super) source_px: f32,
+    /// Width in diagram units that a longer text is made smaller for.
+    pub(super) fit: Option<f32>,
+    /// It is turned around `at`.
+    pub(super) turn: Rot2,
     /// Size on screen below which it is not shown.
     pub(super) least: f32,
 }
 
 impl DrawnText {
+    /// Font size in diagram units, and whether it is known to fit.
+    fn size(&self, texts: &Texts) -> (f32, bool) {
+        let Some(room) = self.fit else {
+            return (self.source_px, true);
+        };
+        let width = texts.widths.get(&self.text);
+        let fitting = width.map(|width| room / width.max(f32::EPSILON));
+        let size = fitting.map_or(self.source_px, |size| size.min(self.source_px));
+        (size, fitting.is_some())
+    }
+
     /// Rasterized font size in logical pixels at a zoom, and the remaining scale.
-    pub(super) fn raster(&self, zoom: f32, ratio: f32) -> (f32, f32) {
-        let wanted = self.source_px * zoom * ratio;
+    pub(super) fn shown(&self, texts: &Texts, zoom: f32, ratio: f32) -> (f32, f32) {
+        Self::raster(self.size(texts).0 * zoom, ratio)
+    }
+
+    fn raster(font_px: f32, ratio: f32) -> (f32, f32) {
+        let wanted = font_px * ratio;
         let scale = (wanted / MAX_FONT_PX).max(1.0);
         (wanted.round().clamp(1.0, MAX_FONT_PX) / ratio, scale)
     }
@@ -88,6 +107,8 @@ struct Sample {
 enum SampleOf {
     /// The ports of a kind of node.
     Ports(String),
+    /// The pictures of a kind of node.
+    Pictures(String),
     /// The wires of a colour, active or not.
     Wires([u8; 4], bool),
 }
@@ -111,6 +132,8 @@ pub(super) struct Texts {
     rasters: HashMap<String, Vec<Raster>>,
     /// Some of them are not laid out yet.
     rastering: bool,
+    /// Widths of the texts that have to fit, for a font size of 1.
+    widths: HashMap<String, f32>,
     waited: u8,
     samples: HashMap<SampleOf, Sample>,
     wires: Vec<DrawnText>,
@@ -129,6 +152,7 @@ impl Texts {
             area: WorldRect::from_min_max(Pos::new(0.0, 0.0), Pos::new(0.0, 0.0)),
             rasters: default(),
             rastering: false,
+            widths: default(),
             waited: 0,
             samples: default(),
             wires: default(),
@@ -142,6 +166,7 @@ impl Texts {
                 commands.entity(entity).try_despawn();
             }
         }
+        self.widths.clear();
         self.stale = true;
     }
 
@@ -155,12 +180,16 @@ impl Texts {
             };
             let mut root =
                 commands.spawn((hidden, Visibility::Hidden, Pickable::IGNORE, ChildOf(layer)));
+            let label = match of {
+                SampleOf::Pictures(_) => "diagram-picture-text",
+                _ => "diagram-port-label",
+            };
             let words = (Text::default(), TextLayout::no_wrap(), Pickable::IGNORE);
             let text = match of {
-                SampleOf::Ports(kind) => {
+                SampleOf::Ports(kind) | SampleOf::Pictures(kind) => {
                     root.insert(ClassList::new(&format!("diagram-node diagram-node-{kind}")));
                     let root = root.id();
-                    let label = ClassList::new("diagram-port-label");
+                    let label = ClassList::new(label);
                     commands.spawn((words, label, ChildOf(root))).id()
                 }
                 SampleOf::Wires(color, active) => {
@@ -260,7 +289,8 @@ pub(super) fn write_texts(
     }
 }
 
-/// The names of the ports of the nodes whose ports, size or style changed.
+/// The names of the ports and the texts of the pictures of the nodes whose
+/// ports, picture, size or style changed.
 fn name_ports(
     diagram: &mut Diagram,
     written: &mut Written,
@@ -276,8 +306,10 @@ fn name_ports(
         if !node.built {
             continue;
         }
+        let kind = || node.kind.clone();
         if !node.names_due
-            && (restyled.is_empty() || !restyled.contains(&SampleOf::Ports(node.kind.clone())))
+            && !restyled.contains(&SampleOf::Ports(kind()))
+            && !restyled.contains(&SampleOf::Pictures(kind()))
         {
             continue;
         }
@@ -285,19 +317,46 @@ fn name_ports(
             continue;
         };
         let texts = &mut diagram.drawing.texts;
-        if node.ports.iter().all(|port| text(port, "label").is_empty()) {
-            node.names_due = false;
-            texts.stale |= !node.names.is_empty();
-            node.names.clear();
-            continue;
-        }
-        let of = SampleOf::Ports(node.kind.clone());
-        let Some((font, color)) = texts.sample(&mut written.commands, of) else {
+        let mut names = Vec::new();
+        // Both styles are asked for at once: they are known on the next frame.
+        let named = node
+            .ports
+            .iter()
+            .any(|port| !text(port, "label").is_empty());
+        let port_look = named.then(|| {
+            let look = texts.sample(&mut written.commands, SampleOf::Ports(kind()));
+            look.cloned()
+        });
+        let lettered = !node.icon_texts.is_empty();
+        let picture_look = lettered.then(|| {
+            let look = texts.sample(&mut written.commands, SampleOf::Pictures(kind()));
+            look.cloned()
+        });
+        if matches!(port_look, Some(None)) || matches!(picture_look, Some(None)) {
             texts.names_due = true;
             continue;
-        };
-        let source_px = font.font_size.eval(target.logical_size(), *written.rem);
-        let names = node.ports.iter().filter_map(|port| {
+        }
+        if let Some(Some((font, _))) = picture_look {
+            names.extend(node.icon_texts.iter().map(|part| DrawnText {
+                text: part.text.clone(),
+                font: font.clone(),
+                color: part.color,
+                layout: TextLayout::new(Justify::Center, LineBreak::NoWrap),
+                at: part.center,
+                anchor: Vec2::splat(0.5),
+                size: None,
+                source_px: part.font,
+                fit: part.width,
+                turn: Rot2::from_sin_cos(part.axis.y, part.axis.x),
+                least: HIDE_LABEL_BELOW_PX,
+            }));
+        }
+        let port_look = port_look.flatten().map(|(font, color)| {
+            let source_px = font.font_size.eval(target.logical_size(), *written.rem);
+            (font, color, source_px)
+        });
+        names.extend(node.ports.iter().filter_map(|port| {
+            let (font, color, source_px) = port_look.as_ref()?;
             let label = Some(text(port, "label")).filter(|label| !label.is_empty())?;
             let (x, y) = (number(port, "x")?, number(port, "y")?);
             let left = x < width * 0.5;
@@ -316,13 +375,15 @@ fn name_ports(
                 ),
                 anchor: vec2(if left { 0.0 } else { 1.0 }, 0.5),
                 size: None,
-                source_px,
+                source_px: *source_px,
+                fit: None,
+                turn: Rot2::IDENTITY,
                 least: MIN_LEGIBLE_TEXT_PX,
             })
-        });
-        node.names = names.collect();
+        }));
+        texts.stale |= !names.is_empty() || !node.names.is_empty();
+        node.names = names;
         node.names_due = false;
-        texts.stale = true;
     }
 }
 
@@ -347,6 +408,8 @@ fn label_wires(diagram: &mut Diagram, written: &mut Written, target: &ComputedUi
             at: vec2(at.x, at.y),
             anchor: Vec2::splat(0.5),
             size: None,
+            fit: None,
+            turn: Rot2::IDENTITY,
             least: 0.0,
         });
     }
@@ -364,7 +427,7 @@ fn write(diagram: &mut Diagram, written: &mut Written, view: WorldRect, zoom: f3
     let in_nodes = nodes.iter().filter(|(_, node)| node.html.ready);
     let in_nodes = in_nodes.filter_map(|(id, node)| Some((scene.node(*id)?.rect, node)));
     let in_nodes = in_nodes
-        .filter(|(rect, node)| near(node.html.around(*rect), view, true))
+        .filter(|(rect, node)| near(node.around(*rect), view, true))
         .flat_map(|(rect, node)| {
             let corner = vec2(rect.min.x, rect.min.y);
             let texts = node.html.texts.iter().chain(&node.names);
@@ -376,14 +439,15 @@ fn write(diagram: &mut Diagram, written: &mut Written, view: WorldRect, zoom: f3
     });
     let on_wires = on_wires.map(|text| (Vec2::ZERO, text));
 
-    let mut groups: Vec<(Color, f32, Vec<PositionedGlyph>)> = Vec::new();
+    let mut groups: Vec<((Color, f32, Rot2), Vec<PositionedGlyph>)> = Vec::new();
     let (mut missing, mut started) = (0, 0);
     for (corner, text) in in_nodes.chain(on_wires) {
-        if text.source_px * zoom < text.least {
+        let (source_px, measured) = text.size(texts);
+        if source_px * zoom < text.least {
             continue;
         }
-        let (font_px, scale) = text.raster(zoom, ratio);
-        let size = text.size.map(|size| size * font_px / text.source_px);
+        let (font_px, scale) = DrawnText::raster(source_px * zoom, ratio);
+        let size = text.size.map(|size| size * font_px / source_px);
         let setting = Setting {
             font: TextFont {
                 font_size: FontSize::Px(font_px),
@@ -439,22 +503,29 @@ fn write(diagram: &mut Diagram, written: &mut Written, view: WorldRect, zoom: f3
             missing += 1;
             continue;
         };
+        if !measured {
+            // The next frame rasterizes it at the size that fits.
+            let width = raster.size.x / ratio / font_px;
+            texts.widths.insert(text.text.clone(), width);
+            missing += 1;
+            continue;
+        }
         let size = size.unwrap_or(raster.size / ratio) * scale;
-        let place = snap((corner + text.at) * zoom - size * text.anchor, ratio);
+        // An element is turned around the diagram's origin, too.
+        let at = text.turn.inverse() * ((corner + text.at) * zoom);
+        let place = snap(at - size * text.anchor, ratio);
         let place = place * ratio / scale;
-        let group = match groups
-            .iter()
-            .position(|(color, by, _)| (*color, *by) == (text.color, scale))
-        {
+        let look = (text.color, scale, text.turn);
+        let group = match groups.iter().position(|(known, _)| *known == look) {
             Some(index) => &mut groups[index],
             None => {
-                groups.push((text.color, scale, Vec::new()));
+                groups.push((look, Vec::new()));
                 let last = groups.len() - 1;
                 &mut groups[last]
             }
         };
         group
-            .2
+            .1
             .extend(raster.glyphs.iter().map(|glyph| PositionedGlyph {
                 position: glyph.position + place,
                 section_index: 0,
@@ -489,7 +560,7 @@ fn write(diagram: &mut Diagram, written: &mut Written, view: WorldRect, zoom: f3
     for (entity, _) in texts.written.drain(groups.len().min(texts.written.len())..) {
         written.commands.entity(entity).try_despawn();
     }
-    for (index, (color, scale, mut glyphs)) in groups.into_iter().enumerate() {
+    for (index, ((color, scale, turn), mut glyphs)) in groups.into_iter().enumerate() {
         // Glyphs of one image are drawn together.
         glyphs.sort_by_key(|glyph| glyph.atlas_info.texture);
         // Scaling keeps an element's middle in place, so that is the diagram's
@@ -515,10 +586,15 @@ fn write(diagram: &mut Diagram, written: &mut Written, view: WorldRect, zoom: f3
             glyphs,
             ..default()
         };
+        let transform = UiTransform {
+            translation: Val2::ZERO,
+            scale: Vec2::splat(scale),
+            rotation: turn,
+        };
         match texts.written.get_mut(index) {
             Some((entity, by)) => {
                 *by = scale;
-                let content = (node, TextColor(color), layout);
+                let content = (node, transform, TextColor(color), layout);
                 written.commands.entity(*entity).try_insert(content);
             }
             None => {
@@ -527,11 +603,7 @@ fn write(diagram: &mut Diagram, written: &mut Written, view: WorldRect, zoom: f3
                     LayoutConfig {
                         use_rounding: false,
                     },
-                    UiTransform {
-                        translation: Val2::ZERO,
-                        scale: Vec2::splat(scale),
-                        rotation: Rot2::IDENTITY,
-                    },
+                    transform,
                     TextColor(color),
                     ComputedTextBlock::default(),
                     layout,

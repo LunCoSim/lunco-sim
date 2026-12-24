@@ -1,26 +1,22 @@
 //! The documentation of the shown class, inside its model tab.
 //!
 //! Modelica annotations hold HTML. It is reduced to Markdown and then to blocks,
-//! one row each of the surface `modelica_documentation`, which follows the part of
-//! the tab that [`render_docs_view`] leaves for it.
+//! one row each of the surface `modelica_documentation`, a [`tab_page`](super::tab_page).
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use bevy::prelude::*;
-use bevy_egui::egui;
-use lunco_doc::DocumentId;
 use lunco_exposure_core::{EngineExposures, ExposureValue};
 use lunco_modelica_source_roots::resources::ResourceContextHandle;
 use lunco_ui::egui_images::AssetUiSettings;
 use lunco_ui::{RuntimeUiImageState, RuntimeUiImages, escape_rich_text};
-use lunco_workbench_core::viewport::PanelRects;
-use lunco_workbench_core::{DockBodyFill, PanelCtx, PanelId};
+use lunco_workbench_core::PanelCtx;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
-use crate::model_tabs_types::{TabId, TabRenderContext};
+use super::{icon_images, tab_page};
 
 /// Surface id, exposure namespace and the name of the rectangle it follows.
-const DOCUMENTATION: &str = "modelica_documentation";
+pub(crate) const DOCUMENTATION: &str = "modelica_documentation";
 
 /// A row shows at most this many cells; the last one holds the others.
 const MAX_CELLS: usize = 6;
@@ -46,14 +42,9 @@ enum Block {
     },
 }
 
-/// The tab whose class is shown, and the blocks made from its annotation.
+/// The blocks made from the annotation of the shown class.
 #[derive(Resource, Default)]
 struct DocumentationPage {
-    tab: Option<TabId>,
-    doc: Option<DocumentId>,
-    class: Option<String>,
-    /// The egui frame that last left room for the page.
-    frame: u64,
     source: u64,
     blocks: Vec<Block>,
 }
@@ -65,97 +56,13 @@ pub(crate) fn install(app: &mut App) {
     );
 }
 
-/// Reserve the paint order for what surrounds the page, beneath the tab's toolbar.
-pub(crate) fn reserve_backdrop(ui: &egui::Ui) -> egui::layers::ShapeIdx {
-    ui.painter().add(egui::Shape::Noop)
-}
-
-/// Leave the rest of the tab to the page. The dock does not paint this tab, so
-/// fill what surrounds the page. One page is shown at a time: it stays in its tab
-/// until the user works in another one.
-pub(crate) fn render_docs_view(
-    ui: &mut egui::Ui,
-    ctx: &mut PanelCtx,
-    backdrop: egui::layers::ShapeIdx,
-) {
-    if ui.layer_id().order != egui::Order::Background {
-        ui.weak("Dock this tab to read the documentation.");
-        return;
-    }
-    let tab = ctx
-        .resource::<TabRenderContext>()
-        .cloned()
-        .unwrap_or_default();
-    let active = ctx
-        .resource::<lunco_workspace::WorkspaceResource>()
-        .and_then(|workspace| workspace.active_document);
-    let frame = ui.ctx().cumulative_frame_nr();
-    let owns_page = ctx
-        .resource_scope::<DocumentationPage, _>(|_, page| {
-            let unused = page.frame + 1 < frame;
-            if page.tab == tab.tab_id || unused || (active.is_some() && active == tab.doc) {
-                page.tab = tab.tab_id;
-                page.doc = tab.doc;
-                page.class = tab.drilled_class.clone();
-                page.frame = frame;
-                true
-            } else {
-                false
-            }
-        })
-        .unwrap_or(false);
-
-    let fill = ctx
-        .resource::<DockBodyFill>()
-        .map_or(egui::Color32::TRANSPARENT, |fill| fill.0);
-    let body = ui.clip_rect();
-    if !owns_page {
-        ui.painter()
-            .set(backdrop, egui::Shape::rect_filled(body, 0.0, fill));
-        ui.weak("Another tab shows the documentation. Select this model to read it here.");
-        return;
-    }
-    let page = ui.available_rect_before_wrap();
-    let sides = [
-        (body.min, egui::pos2(body.max.x, page.min.y)),
-        (egui::pos2(body.min.x, page.max.y), body.max),
-        (
-            egui::pos2(body.min.x, page.min.y),
-            egui::pos2(page.min.x, page.max.y),
-        ),
-        (
-            egui::pos2(page.max.x, page.min.y),
-            egui::pos2(body.max.x, page.max.y),
-        ),
-    ];
-    ui.painter().set(
-        backdrop,
-        egui::Shape::Vec(
-            sides
-                .into_iter()
-                .map(|(min, max)| {
-                    egui::Shape::rect_filled(egui::Rect::from_min_max(min, max), 0.0, fill)
-                })
-                .collect(),
-        ),
-    );
-    let rect = PanelRects::panel_rect_from_ui(ui);
-    ctx.resource_scope::<PanelRects, _>(|_, rects| {
-        rects.record(PanelId(DOCUMENTATION), rect);
-    });
-}
-
 fn publish_documentation(world: &mut World) {
-    let shown = world
-        .get_resource::<PanelRects>()
-        .is_some_and(|rects| rects.get(PanelId(DOCUMENTATION)).is_some());
-    let page = world.resource::<DocumentationPage>();
-    let (doc, drilled) = (page.doc, page.class.clone());
-    let (true, Some(doc)) = (shown, doc) else {
-        let mut exposures = world.resource_mut::<EngineExposures>();
-        if exposures.surfaces.contains_key(DOCUMENTATION) {
-            exposures.writer(DOCUMENTATION).visible(false);
-        }
+    let Some(tab_page::TabPage {
+        doc: Some(doc),
+        class: drilled,
+        ..
+    }) = tab_page::shown(world, DOCUMENTATION)
+    else {
         return;
     };
 
@@ -187,7 +94,9 @@ fn publish_documentation(world: &mut World) {
                     |block| matches!(block, Block::Image { address: used, .. } if used == address),
                 )
             };
-            images.retain(|address| !resources_changed && used(address));
+            images.retain(|address| {
+                icon_images::owns(address) || (!resources_changed && used(address))
+            });
             let server = world.resource::<AssetServer>();
             let resources = world.resource::<ResourceContextHandle>();
             let max_bytes = world.resource::<AssetUiSettings>().max_resource_bytes;

@@ -8,7 +8,9 @@
 //! when one of its pictures changes or moves.
 
 use super::diagram::{DETAIL_ZOOM, Diagram, ShownLink};
+use super::diagram_owner::RuntimeUiPictureImage;
 use super::diagram_text::Texts;
+use super::images::ImageAddress;
 use super::*;
 use bevy::ecs::system::SystemParam;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
@@ -412,6 +414,34 @@ impl DiagramPainter<'_, '_> {
         quads.collect()
     }
 
+    fn image(
+        &mut self,
+        image: &RuntimeUiPictureImage,
+        corner: Vec2,
+        order: i32,
+        parent: Entity,
+    ) -> Entity {
+        let start = corner + image.center - image.half;
+        let element = self.commands.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(start.x),
+                top: px(start.y),
+                width: px(image.half.x * 2.0),
+                height: px(image.half.y * 2.0),
+                ..default()
+            },
+            UiTransform::from_rotation(Rot2::from_sin_cos(image.axis.y, image.axis.x)),
+            ImageNode::default(),
+            ImageAddress(image.address.clone()),
+            Styled::Block,
+            ZIndex(order),
+            Pickable::IGNORE,
+            ChildOf(parent),
+        ));
+        element.id()
+    }
+
     fn clear(&mut self, quads: impl IntoIterator<Item = Entity>) {
         for quad in quads {
             self.commands.entity(quad).try_despawn();
@@ -699,6 +729,7 @@ pub(super) fn draw_diagrams(
             let corner = vec(rect.min);
             if shown.corner != corner {
                 shown.corner = corner;
+                shown.images.stale = true;
                 drawing.texts.stale = true;
                 if let Some(body) = shown.html.body
                     && let Ok(mut node) = nodes.get_mut(body)
@@ -706,7 +737,20 @@ pub(super) fn draw_diagrams(
                     (node.left, node.top) = (px(corner.x), px(corner.y));
                 }
             }
-            shown.near = near(shown.html.around(rect), view, shown.near);
+            shown.near = near(shown.around(rect), view, shown.near);
+            let pictured = shown.near && shown.html.ready;
+            if !pictured && !shown.images.elements.is_empty() {
+                shown.images.clear(&mut painter.commands);
+            }
+            if pictured && shown.images.stale {
+                shown.images.clear(&mut painter.commands);
+                shown.images.stale = false;
+                let layer = if shown.behind { Z_BODY_BEHIND } else { Z_BODY };
+                let wanted = shown.images.wanted.iter();
+                let elements =
+                    wanted.map(|image| painter.image(image, corner, layer, drawing.pictures));
+                shown.images.elements = elements.collect();
+            }
             if !shown.near {
                 continue;
             }

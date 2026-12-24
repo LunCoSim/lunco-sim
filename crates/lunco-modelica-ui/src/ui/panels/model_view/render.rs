@@ -3,7 +3,6 @@
 use bevy::prelude::*;
 use bevy_egui::egui;
 use lunco_doc::DocumentId;
-use lunco_modelica_ast::ModelicaDefinitionExt;
 use lunco_workbench_core::commands::{FocusPanel, OpenTab};
 use lunco_workbench_core::tabs::PendingTabCloses;
 use lunco_workbench_core::{InstancePanel, Panel, PanelCtx, PanelId, PanelScrollPolicy, PanelSlot};
@@ -15,6 +14,7 @@ use crate::ui::MODEL_VIEW_KIND;
 use crate::ui::document_context::{ModelicaDocuments, is_generated_document};
 use crate::ui::panels::canvas_diagram::CanvasDiagramPanel;
 use crate::ui::panels::code_editor::{CodeEditorPanel, EditorBufferState};
+use crate::ui::panels::{documentation, icon_view, tab_page};
 use lunco_doc::CompileState;
 use lunco_doc_bevy::DocumentDiagnostics;
 use lunco_modelica_runner::resolve_setup_bounds;
@@ -175,7 +175,7 @@ impl InstancePanel for ModelViewPanel {
         world
             .get_resource::<ModelTabs>()
             .and_then(|tabs| tabs.get(instance))
-            .is_some_and(|tab| tab.view_mode == ModelViewMode::Docs)
+            .is_some_and(|tab| matches!(tab.view_mode, ModelViewMode::Icon | ModelViewMode::Docs))
     }
 
     fn title(&self, world: &World, instance: u64) -> String {
@@ -252,7 +252,7 @@ impl InstancePanel for ModelViewPanel {
             .map(|s| s.view_mode)
             .unwrap_or_default();
 
-        let backdrop = crate::ui::panels::documentation::reserve_backdrop(ui);
+        let backdrop = tab_page::reserve_backdrop(ui);
         let new_view_mode = render_unified_toolbar(doc, drilled.as_deref(), view_mode, ui, ctx);
         if new_view_mode != view_mode {
             if view_mode == ModelViewMode::Text {
@@ -335,9 +335,9 @@ impl InstancePanel for ModelViewPanel {
         match new_view_mode {
             ModelViewMode::Text => self.code.render(ui, ctx),
             ModelViewMode::Canvas => self.canvas.render(ui, ctx),
-            ModelViewMode::Icon => render_icon_view(ui, ctx),
+            ModelViewMode::Icon => tab_page::leave_room(ui, ctx, icon_view::ICON, backdrop),
             ModelViewMode::Docs => {
-                crate::ui::panels::documentation::render_docs_view(ui, ctx, backdrop);
+                tab_page::leave_room(ui, ctx, documentation::DOCUMENTATION, backdrop);
             }
         }
         ctx.resource_scope::<TabRenderContext, _>(|_ctx, trc| {
@@ -922,120 +922,4 @@ fn render_unified_toolbar(
         });
     }
     new_view_mode
-}
-
-fn render_icon_view(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-    let theme = ctx
-        .resource::<lunco_theme::Theme>()
-        .cloned()
-        .unwrap_or_else(lunco_theme::Theme::default);
-    let active = ctx
-        .resource::<lunco_workspace::WorkspaceResource>()
-        .and_then(|ws| ws.active_document);
-    let Some(doc) = active else {
-        crate::ui::panels::no_model_open(ui, ctx, "Open or create a model to see its icon.");
-        return;
-    };
-
-    let (qualified, authored_icon, parameters) = {
-        let Some(registry) = ctx.resource::<ModelicaDocuments>() else {
-            return;
-        };
-        let Some(host) = registry.host(doc) else {
-            return;
-        };
-        let document = host.document();
-        let Some(ast) = document.strict_ast() else {
-            return;
-        };
-        let Some(requested) = crate::ui::context::default_simulation_class(ctx, doc) else {
-            return;
-        };
-        let candidates = document.index().classes.keys().cloned().collect::<Vec<_>>();
-        let Ok(qualified) = lunco_modelica_core::sim_target::resolve_requested_class(
-            &requested,
-            &candidates,
-            document.index().within_path.as_deref(),
-        ) else {
-            return;
-        };
-        let Some(class) = ast.class_by_path(&qualified) else {
-            return;
-        };
-
-        // Icon view is a paint path. It may use a completed background merge,
-        // but it must not synchronously walk Modelica inheritance or wait for
-        // the shared engine mutex. Direct parameters and a local Icon are
-        // available from the already-owned AST; the projection task will
-        // repaint the view when the merged standard icon is ready.
-        let icon = ctx
-            .resource::<crate::engine_resource::ModelicaEngineHandle>()
-            .and_then(|handle| handle.try_cached_icon_for(&qualified))
-            .or_else(|| lunco_modelica_ast::annotations::extract_icon(&class.annotation));
-        let parameters: Vec<(String, String)> = class
-            .components
-            .iter()
-            .filter(|(_, component)| {
-                matches!(
-                    component.variability,
-                    lunco_modelica_ast::Variability::Parameter(_)
-                )
-            })
-            .map(|(name, component)| {
-                (
-                    name.clone(),
-                    component
-                        .binding
-                        .as_ref()
-                        .map(ToString::to_string)
-                        .unwrap_or_default(),
-                )
-            })
-            .collect();
-        (qualified, icon, parameters)
-    };
-
-    let painter = ui.painter();
-    let rect = ui.available_rect_before_wrap();
-
-    if let Some(icon) = authored_icon {
-        let side = (rect.width().min(rect.height()) * 0.6).max(100.0);
-        let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(side, side));
-        let short_name = qualified
-            .rsplit('.')
-            .next()
-            .unwrap_or(&qualified)
-            .to_string();
-        let sub = lunco_modelica_icon_ui::TextSubstitution {
-            name: Some(short_name.as_str()),
-            class_name: Some(short_name.as_str()),
-            parameters: (!parameters.is_empty()).then_some(parameters.as_slice()),
-        };
-        lunco_modelica_icon_ui::paint_graphics_themed(
-            painter,
-            icon_rect,
-            icon.coordinate_system,
-            lunco_modelica_icon_ui::IconOrientation::default(),
-            Some(&sub),
-            None,
-            Some(&lunco_theme::diagram_icon_palette(ui.ctx())),
-            &icon.graphics,
-        );
-        return;
-    }
-
-    crate::ui::panels::placeholder::render_centered_card(
-        ui,
-        rect,
-        egui::vec2(380.0, 170.0),
-        &theme,
-        |ui| {
-            ui.label(
-                egui::RichText::new("Icon")
-                    .text_style(lunco_theme::TypographyRole::Title.text_style()),
-            );
-            ui.label(egui::RichText::new("No icon defined for this class").strong());
-            ui.label(egui::RichText::new("Add an Icon annotation in the Text tab.").italics());
-        },
-    );
 }

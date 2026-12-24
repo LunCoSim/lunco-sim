@@ -29,6 +29,7 @@ const PROPERTIES = "modelica_diagram_inspector";
 const STATE = "modelica_inspector";
 const EXPERIMENTS = "modelica_experiments";
 const DOCUMENTATION = "modelica_documentation";
+const ICON = "modelica_icon";
 const ENVIRONMENT = "sandbox_environment";
 const INSPECTOR = "sandbox_inspector";
 const ROVER = "/PhysicalRoverControls/SkidPhysical";
@@ -46,7 +47,11 @@ equation
 <table><tr><th>name</th><th>unit</th></tr><tr><td>G</td><td>W/K</td></tr></table>
 <pre>der(x) = -x;</pre>
 <p><img src='modelica://LunCo/no_such_picture.png'/></p>
-</html>", revisions = "<html><p>First version</p></html>"));
+</html>", revisions = "<html><p>First version</p></html>"),
+    Icon(graphics = {
+      Rectangle(extent = {{-100, -100}, {100, 100}}, lineColor = {0, 0, 200}),
+      Text(extent = {{-90, 40}, {90, 90}}, textString = "%name"),
+      Bitmap(extent = {{-40, -60}, {40, 20}}, fileName = "modelica://LunCo/no_such_icon.png")}));
 end Page;`;
 
 fn simulation_dependencies(me, ctx) {
@@ -219,6 +224,23 @@ fn environment(accept, what) {
             let ok = values != () && accept.call(values);
             if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
             this.checks.push(t_true(ok, what + ": " + values));
+            true
+        }),
+    ])
+}
+
+// Wait until the icon of a model tab shows exactly these texts.
+fn icon_shows(texts, what) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let view = this.window_command("icon", "InspectRuntimeUiDiagrams", #{ surface: ICON });
+            if view == () { return false; }
+            this.answers += 1;
+            let seen = if view.ok == true && view.data.diagrams.len() == 1 { view.data.diagrams[0].texts.map(|shown| shown.text) } else { () };
+            let ok = seen != () && seen.len() == texts.len() && texts.all(|text| seen.contains(text));
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(ok, what + ": " + seen));
             true
         }),
     ])
@@ -493,8 +515,17 @@ fn task(me, ctx) {
         shows(DOCUMENTATION, [], ["Loading image…"], "an image that cannot be read says why"),
         shot("documentation"),
         scroll_rows(DOCUMENTATION, 20.0),
+        act("SetViewMode", #{ mode: "icon" }),
+        icon_shows(["Page", "no_such_icon.png"], "the Icon view shows the class's name and names an image it cannot show"),
+        shot("icon"),
+        act("SetViewMode", #{ mode: "docs" }),
+        shows(DOCUMENTATION, ["Open the rover drivetrain"], [], "the Docs view returns"),
         click_text(DOCUMENTATION, "Open the rover drivetrain"),
         shows(DOCUMENTATION, [], ["Open the rover drivetrain"], "a pressed link opens its class"),
+        act("CreateNewScratchModel", #{ name: "Bare", source: "model Bare Real x = 1; end Bare;" }),
+        answers(40),
+        act("SetViewMode", #{ mode: "icon" }),
+        shows(ICON, ["No icon defined for this class"], [], "a class without an icon says so"),
 
         act("FocusPanel", #{ id: CONSOLE }),
         table(CONSOLE, |shown| shown.visible_rows.len() > 0 && shown.headings == ["time", "level", "message"]

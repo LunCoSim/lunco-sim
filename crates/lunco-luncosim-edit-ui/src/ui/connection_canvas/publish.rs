@@ -194,11 +194,7 @@ fn picture(node: &lunco_canvas::Node, data: &UsdPrimNodeData) -> String {
 /// Give the pictures the cards name, and forget the others of this panel.
 fn show_pictures(world: &mut World, state: &UsdCanvasSessionState, theme: &lunco_theme::Theme) {
     let settings = world.get_resource::<lunco_theme::DiagramPresentationSettings>();
-    let palette = if settings.is_some_and(|settings| settings.use_authored_colors) {
-        lunco_theme::ModelicaIconPalette::identity()
-    } else {
-        theme.modelica_icons.clone()
-    };
+    let palette = settings.cloned().unwrap_or_default().icon_palette(theme);
     let mut pictures = world.resource_mut::<RuntimeUiPictures>();
     let mut used = HashSet::new();
     for (_, node) in state.canvas.scene.nodes() {
@@ -207,7 +203,10 @@ fn show_pictures(world: &mut World, state: &UsdCanvasSessionState, theme: &lunco
         };
         let name = picture(node, data);
         if let (false, Some(icon)) = (name.is_empty(), &data.modelica_icon) {
-            pictures.set(&name, lunco_modelica_icon_ui::icon_picture(icon, &palette));
+            // A card shows the name itself.
+            let shown = lunco_modelica_icon_ui::IconInstance::default();
+            let icon = lunco_modelica_icon_ui::icon_picture(icon, &palette, &shown);
+            pictures.set(&name, icon);
             used.insert(name);
         }
     }

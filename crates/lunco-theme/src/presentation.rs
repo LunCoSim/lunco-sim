@@ -29,6 +29,17 @@ impl Default for DiagramPresentationSettings {
     }
 }
 
+impl DiagramPresentationSettings {
+    /// The colours of Modelica graphics under a theme.
+    pub fn icon_palette(&self, theme: &crate::Theme) -> crate::ModelicaIconPalette {
+        if self.use_authored_colors {
+            crate::ModelicaIconPalette::identity()
+        } else {
+            theme.modelica_icons.clone()
+        }
+    }
+}
+
 pub fn diagram_hover_values(ctx: &egui::Context) -> bool {
     ctx.data(|data| data.get_temp::<bool>(egui::Id::new("lunco_theme.diagram_hover_values")))
         .unwrap_or(true)

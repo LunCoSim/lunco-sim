@@ -19,6 +19,7 @@
 //! The Y axis is flipped: Modelica `+Y up` → egui `+Y down`. The
 //! [`coord_xform`] helper is the only place that flip happens.
 
+use crate::instance::{IconOrientation, TextSubstitution};
 use egui;
 
 use lunco_modelica_ast::annotations::{
@@ -204,109 +205,6 @@ pub fn paint_graphics_themed(
             }
         }
     });
-}
-
-/// Substitutions the renderer applies to `Text.text_string` before
-/// drawing.
-///
-/// Modelica uses `%name`, `%class`, `%<par>` in icon text to print
-/// runtime identity / class name / parameter values. We handle the
-/// first two; `%<par>` needs live parameter values and is a follow-up
-/// once the parameter-editor wiring is in (those values flow through
-/// the same bus the Inspector will listen to).
-#[derive(Debug, Clone, Copy, Default)]
-pub struct TextSubstitution<'a> {
-    /// Instance name to substitute for `%name` (e.g. `"R1"`).
-    pub name: Option<&'a str>,
-    /// Class name to substitute for `%class` (e.g. `"Resistor"`).
-    pub class_name: Option<&'a str>,
-    /// Pre-formatted parameter (name, value) pairs for `%paramName`
-    /// substitution. Values come from instance modifications when
-    /// available, falling back to class defaults; both are formatted
-    /// to short display strings (numbers as-written, enum refs as
-    /// leaf, strings unquoted) by the indexer / projector before
-    /// reaching this struct.
-    pub parameters: Option<&'a [(String, String)]>,
-}
-
-impl<'a> TextSubstitution<'a> {
-    /// Apply the substitutions to `s`. Modelica's substitution syntax
-    /// is `%name`, `%class`, `%<paramName>`, and `%%` (literal `%`).
-    /// We resolve `%name` and `%class` from the fields above; any
-    /// other `%<ident>` is stripped (replaced with empty) so source library
-    /// icons don't display their literal placeholder text (`%R`,
-    /// `%controllerType`, …) when the parameter resolver isn't wired.
-    /// Plumbing parameter values through `paint_graphics` is a
-    /// follow-up — until then "show nothing" beats "show
-    /// `%controllerType` as a label".
-    pub fn apply(&self, s: &str) -> String {
-        // Walk the string, eat any `%ident`, look up known names.
-        // Cheap manual scan — avoids a regex dep for one production
-        // site. Treats `%%` as literal `%` per MLS Annex D.
-        let mut out = String::with_capacity(s.len());
-        let mut chars = s.chars().peekable();
-        while let Some(c) = chars.next() {
-            if c != '%' {
-                out.push(c);
-                continue;
-            }
-            if let Some(&'%') = chars.peek() {
-                chars.next();
-                out.push('%');
-                continue;
-            }
-            // Collect an identifier following the `%`. Modelica
-            // identifiers are letter/`_` start, alnum/`_` continue.
-            let mut ident = String::new();
-            while let Some(&nc) = chars.peek() {
-                if nc.is_alphanumeric() || nc == '_' {
-                    ident.push(nc);
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-            if ident.is_empty() {
-                // Lone `%` followed by punctuation — keep the `%`.
-                out.push('%');
-                continue;
-            }
-            match ident.as_str() {
-                "name" => {
-                    if let Some(n) = self.name {
-                        out.push_str(n);
-                    }
-                }
-                "class" => {
-                    if let Some(c) = self.class_name {
-                        out.push_str(c);
-                    }
-                }
-                other => {
-                    // `%paramName` — look up the parameter's
-                    // formatted value. Missing parameter (or class
-                    // didn't expose one) drops to empty so we don't
-                    // print the literal placeholder.
-                    if let Some(params) = self.parameters {
-                        if let Some((_, value)) = params.iter().find(|(name, _)| name == other) {
-                            out.push_str(value);
-                        }
-                    }
-                }
-            }
-        }
-        out
-    }
-}
-
-/// Per-instance orientation applied uniformly to every primitive.
-/// Mirroring happens in the icon's local Modelica frame *before*
-/// rotation, matching MLS Annex D.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct IconOrientation {
-    pub rotation_deg: f32,
-    pub mirror_x: bool,
-    pub mirror_y: bool,
 }
 
 // ---------------------------------------------------------------------------

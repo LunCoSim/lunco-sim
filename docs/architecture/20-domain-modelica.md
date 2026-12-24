@@ -96,7 +96,8 @@ worker, UI, or solver state. `lunco-modelica-document` owns the headless
  simulation seams; `lunco-modelica-ui` owns workbench
  presentation and the `lunica` application facade. The reusable egui graphics
 renderer is isolated in [`lunco-modelica-icon-ui`](../../crates/lunco-modelica-icon-ui/);
-the diagram canvas and model preview consume that package directly.
+the diagram canvas consumes that package directly, and the Icon view shows its
+pictures.
 
 LunCoSim installs `ModelicaCorePlugin` and `ModelicaExecutionPlugin` in
 `LunCoSimSimulationPlugin` for windowed, headless, and offscreen hosts.
@@ -106,7 +107,10 @@ choosing its workbench or headless runner.
 In its Docs mode a model tab leaves its body to the HTML surface
 `modelica_documentation`. `panels/documentation.rs` turns the `info` and
 `revisions` annotations of the shown class into rows of headings, paragraphs,
-code, tables and images.
+code, tables and images. The Icon mode does the same with `modelica_icon`, a
+diagram of one node whose picture is the class's icon (`panels/icon_view.rs`).
+`panels/tab_page.rs` gives each such surface to one tab at a time;
+`panels/icon_images.rs` loads the images icons name.
 
 The transport-free Modelica API surface is a separate production capability
 in [`lunco-modelica-api`](../../crates/lunco-modelica-api/). API-enabled hosts

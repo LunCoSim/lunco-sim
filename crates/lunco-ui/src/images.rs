@@ -11,6 +11,18 @@ use std::collections::HashMap;
 
 const TAG: &str = "ui_image";
 
+/// The address of the image an element made by code shows, instead of a tag.
+#[derive(Component)]
+pub(super) struct ImageAddress(pub(super) String);
+
+type NewAddress = Or<(Changed<Tags>, Changed<ImageAddress>)>;
+type Addressed = (
+    Entity,
+    Option<&'static Tags>,
+    Option<&'static ImageAddress>,
+    &'static mut ImageNode,
+);
+
 enum Load {
     Reading(Task<Result<Image, String>>),
     Ready(Handle<Image>, UVec2),
@@ -96,12 +108,20 @@ fn finish_loads(mut loads: ResMut<RuntimeUiImages>, mut images: ResMut<Assets<Im
     }
 }
 
-fn show_images(loads: Res<RuntimeUiImages>, mut nodes: Query<(Ref<Tags>, &mut ImageNode)>) {
-    for (tags, mut node) in &mut nodes {
-        if !tags.is_changed() && !loads.is_changed() {
+fn show_images(
+    loads: Res<RuntimeUiImages>,
+    renamed: Query<(), NewAddress>,
+    mut nodes: Query<Addressed, Or<(With<Tags>, With<ImageAddress>)>>,
+) {
+    if !loads.is_changed() && renamed.is_empty() {
+        return;
+    }
+    for (entity, tags, address, mut node) in &mut nodes {
+        if !loads.is_changed() && !renamed.contains(entity) {
             continue;
         }
-        if let Some(address) = tags.tags().get(TAG)
+        let tag = || tags?.tags().get(TAG);
+        if let Some(address) = address.map(|address| &address.0).or_else(tag)
             && let Some(Load::Ready(image, _)) = loads.0.get(address)
             && node.image != *image
         {

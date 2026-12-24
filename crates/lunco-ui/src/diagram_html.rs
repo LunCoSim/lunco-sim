@@ -113,7 +113,7 @@ pub(super) fn mount_nodes(mut commands: Commands, mut diagrams: Query<&mut Diagr
                 continue;
             };
             let wanted = node.plain.is_none()
-                || (zoom >= DETAIL_ZOOM && near(node.html.around(rect), view, node.built));
+                || (zoom >= DETAIL_ZOOM && near(node.around(rect), view, node.built));
             if wanted != node.built {
                 node.built = wanted;
                 node.html.clear(&mut commands);
@@ -302,6 +302,8 @@ impl Elements<'_, '_> {
                 anchor: Vec2::splat(0.5),
                 size: Some(content.size() / ratio),
                 source_px,
+                fit: None,
+                turn: Rot2::IDENTITY,
                 least: HIDE_LABEL_BELOW_PX,
             });
         }

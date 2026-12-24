@@ -84,7 +84,7 @@ pub use diagnostics::{RuntimeUiDiagnostic, RuntimeUiDiagnosticKind, RuntimeUiDia
 pub use diagram_draw::{DiagramOutline, DiagramShape, DiagramStroke};
 pub use diagram_owner::{
     RuntimeUiDiagramRequest, RuntimeUiDiagramView, RuntimeUiDiagrams, RuntimeUiPicture,
-    RuntimeUiPictures,
+    RuntimeUiPictureImage, RuntimeUiPictureText, RuntimeUiPictures,
 };
 pub use forms::*;
 pub use huds::*;

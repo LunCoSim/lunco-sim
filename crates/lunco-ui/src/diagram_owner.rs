@@ -2,7 +2,7 @@
 //! publishing their rows: it moves the view and the selection, reads where a
 //! diagram is on screen, and gives the vector pictures its rows name.
 
-use super::diagram_draw::{DiagramOutline, DiagramPicture, DiagramShape, DiagramStroke};
+use super::diagram_draw::{DiagramOutline, DiagramShape, DiagramStroke};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 
@@ -95,11 +95,53 @@ impl RuntimeUiDiagrams {
     }
 }
 
-/// A picture of shapes over an area from the origin to `size`.
-#[derive(Clone, Debug, PartialEq)]
+/// A picture of shapes over an area from the origin to `size`, with images and
+/// then texts on top of them.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RuntimeUiPicture {
     pub size: Vec2,
     pub shapes: Vec<DiagramShape>,
+    pub texts: Vec<RuntimeUiPictureText>,
+    pub images: Vec<RuntimeUiPictureImage>,
+}
+
+/// A text in the middle of a box of a picture.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimeUiPictureText {
+    pub text: String,
+    pub color: Color,
+    pub center: Vec2,
+    /// The direction the text runs in, of length 1.
+    pub axis: Vec2,
+    /// Font size.
+    pub font: f32,
+    /// The font is made smaller for a longer text.
+    pub width: Option<f32>,
+}
+
+impl RuntimeUiPictureText {
+    /// An upright box around the text, however it is turned.
+    pub(super) fn area(&self) -> Rect {
+        let width = self.width.unwrap_or(self.font * self.text.len() as f32);
+        let half = vec2(width, self.font) * 0.5;
+        let axis = self.axis.abs();
+        let turned = vec2(
+            half.x * axis.x + half.y * axis.y,
+            half.x * axis.y + half.y * axis.x,
+        );
+        Rect::from_center_half_size(self.center, turned)
+    }
+}
+
+/// An image in a box of a picture, once the owner has loaded it with
+/// [`RuntimeUiImages`](crate::RuntimeUiImages).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimeUiPictureImage {
+    pub address: String,
+    pub center: Vec2,
+    pub half: Vec2,
+    /// The direction of its lines, of length 1.
+    pub axis: Vec2,
 }
 
 /// The pictures that rows of engine panels name.
@@ -126,7 +168,7 @@ impl RuntimeUiPictures {
     }
 
     /// The picture as large as fits the middle of `[x, y, width, height]`.
-    pub(super) fn fitted(&self, name: &str, place: [f64; 4]) -> Option<DiagramPicture> {
+    pub(super) fn fitted(&self, name: &str, place: [f64; 4]) -> Option<RuntimeUiPicture> {
         let picture = self.0.get(name)?;
         let [x, y, width, height] = place.map(|value| value as f32);
         let scale = (width / picture.size.x).min(height / picture.size.y);
@@ -134,7 +176,7 @@ impl RuntimeUiPictures {
             return None;
         }
         let corner = vec2(x + width * 0.5, y + height * 0.5) - picture.size * scale * 0.5;
-        let place = |shape: &DiagramShape| {
+        let shapes = picture.shapes.iter().map(|shape| {
             let mut shape = shape.clone();
             match shape.outline {
                 DiagramOutline::Line | DiagramOutline::Polygon => {
@@ -157,8 +199,24 @@ impl RuntimeUiPictures {
                 *width *= scale;
             }
             shape
-        };
-        Some(picture.shapes.iter().map(place).collect())
+        });
+        let texts = picture.texts.iter().map(|text| RuntimeUiPictureText {
+            center: corner + text.center * scale,
+            font: text.font * scale,
+            width: text.width.map(|width| width * scale),
+            ..text.clone()
+        });
+        let images = picture.images.iter().map(|image| RuntimeUiPictureImage {
+            center: corner + image.center * scale,
+            half: image.half * scale,
+            ..image.clone()
+        });
+        Some(RuntimeUiPicture {
+            size: picture.size * scale,
+            shapes: shapes.collect(),
+            texts: texts.collect(),
+            images: images.collect(),
+        })
     }
 }
 
@@ -177,12 +235,33 @@ mod tests {
             width: DiagramStroke::World(4.0),
             dash: None,
         }];
+        let texts = vec![RuntimeUiPictureText {
+            text: "T1".to_owned(),
+            color: Color::WHITE,
+            center: vec2(100.0, 20.0),
+            axis: Vec2::X,
+            font: 40.0,
+            width: Some(100.0),
+        }];
         let size = Vec2::splat(200.0);
-        assert!(pictures.set("tank", RuntimeUiPicture { size, shapes }));
-        let shape = pictures.fitted("tank", [10.0, 0.0, 40.0, 20.0]).unwrap();
+        let tank = RuntimeUiPicture {
+            size,
+            shapes,
+            texts,
+            ..default()
+        };
+        assert!(pictures.set("tank", tank));
+        let fitted = pictures.fitted("tank", [10.0, 0.0, 40.0, 20.0]).unwrap();
         let expected = [vec2(30.0, 10.0), vec2(5.0, 2.5), Vec2::X];
-        assert_eq!(shape[0].points, expected);
-        assert_eq!(shape[0].width, DiagramStroke::World(0.4));
+        assert_eq!(fitted.shapes[0].points, expected);
+        assert_eq!(fitted.shapes[0].width, DiagramStroke::World(0.4));
+        assert_eq!(fitted.texts[0].center, vec2(30.0, 2.0));
+        assert_eq!(fitted.texts[0].font, 4.0);
+        assert_eq!(fitted.texts[0].width, Some(10.0));
+        let mut text = fitted.texts[0].clone();
+        assert_eq!(text.area().size(), vec2(10.0, 4.0));
+        text.axis = Vec2::Y;
+        assert_eq!(text.area().size(), vec2(4.0, 10.0));
         assert!(pictures.fitted("absent", [0.0, 0.0, 1.0, 1.0]).is_none());
     }
 }

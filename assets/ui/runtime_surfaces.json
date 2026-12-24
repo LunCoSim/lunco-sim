@@ -1019,6 +1019,34 @@
       "placement": { "mode": "dock_panel", "panel": "modelica_documentation" }
     },
     {
+      "id": "modelica_icon",
+      "requires": "modelica",
+      "owner": "application",
+      "namespace": "modelica_icon",
+      "template": "ui/modelica_icon.html",
+      "stylesheet": "ui/modelica_icon.css",
+      "interactive": true,
+      "bindings": {
+        "icon_display": { "source": "icon_display", "css": true },
+        "note_display": { "source": "note_display", "css": true }
+      },
+      "data_sources": [
+        { "source": "nodes", "key": "key" },
+        { "source": "wires", "key": "key" }
+      ],
+      "diagrams": [
+        {
+          "id": "modelica_icon",
+          "nodes": "nodes",
+          "wires": "wires",
+          "kinds": {
+            "icon": { "width": 200, "height": 200, "picture": [40, 40, 120, 120] }
+          }
+        }
+      ],
+      "placement": { "mode": "dock_panel", "panel": "modelica_icon" }
+    },
+    {
       "id": "usd_connection_canvas",
       "requires": "scene-editor",
       "title": "Connections",
