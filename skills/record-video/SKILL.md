@@ -76,6 +76,14 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
   Count memory first: one 1920x1080 take of a planet-scale scene held about
   4 GB, and three of them made a 15 GB laptop swap until recording all but
   stopped. The lanes share one GPU, so two give well under twice the speed.
+- **Read the progress lines.** A take logs every five seconds how many pictures
+  are written and what the last one cost, and ends with the mean split between
+  stepping the simulation and drawing. The scene is drawn once per picture, so
+  a slow take is a costly material or a costly model, not the recorder; a
+  picture that takes over two seconds gets a line naming what it waits for.
+  Do not pace a take from outside or record lead-in pictures. The take keeps the computer awake by itself
+  (`--record-allow-sleep` turns that off) and exits with an error if it wrote
+  fewer pictures than asked.
 - **Output goes under `~/.cache/...`**, never `/tmp` (root partition) and never
   the repo.
 

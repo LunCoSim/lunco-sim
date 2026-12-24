@@ -558,6 +558,8 @@ struct GuiOptions {
     render_profile: LunCoSimRenderProfile,
     render_quality: Option<lunco_render::RenderingQuality>,
     record_preset: lunco_capture::screenshot::OfflineVideoPreset,
+    /// `--record-allow-sleep` was not given: a take keeps the computer awake.
+    record_keep_awake: bool,
     recording: Option<lunco_capture::screenshot::OfflineRecordingRequest>,
     record_limit: Option<lunco_capture::screenshot::OfflineRecordLimit>,
     startup_scene: Option<String>,
@@ -571,6 +573,7 @@ impl GuiOptions {
             render_profile: parse_render_profile(args)?,
             render_quality: parse_render_quality(args)?,
             record_preset: parse_record_preset(args)?,
+            record_keep_awake: !args.iter().any(|arg| arg == "--record-allow-sleep"),
             recording,
             record_limit,
             startup_scene: lunco_luncosim_runtime::startup_scene_arg(args)?,
@@ -581,11 +584,13 @@ impl GuiOptions {
     /// renders and captures it.
     fn install_recording(
         preset: lunco_capture::screenshot::OfflineVideoPreset,
+        keep_awake: bool,
         recording: Option<lunco_capture::screenshot::OfflineRecordingRequest>,
         record_limit: Option<lunco_capture::screenshot::OfflineRecordLimit>,
         app: &mut App,
     ) {
         app.insert_resource(lunco_capture::screenshot::OfflineVideoSettings { preset });
+        app.insert_resource(lunco_capture::screenshot::OfflineRecordingKeepAwake(keep_awake));
         if let Some(request) = recording {
             app.insert_resource(request);
         }
@@ -603,6 +608,7 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
         render_profile,
         render_quality,
         record_preset,
+        record_keep_awake,
         recording,
         record_limit,
         startup_scene,
@@ -634,7 +640,13 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
         return AppExit::error();
     }
 
-    GuiOptions::install_recording(record_preset, recording, record_limit, &mut app);
+    GuiOptions::install_recording(
+        record_preset,
+        record_keep_awake,
+        recording,
+        record_limit,
+        &mut app,
+    );
 
     if !offscreen {
         crate::viewport_readiness::install(&mut app);
@@ -717,6 +729,7 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         render_profile,
         render_quality,
         record_preset,
+        record_keep_awake,
         recording,
         record_limit,
         startup_scene,
@@ -735,7 +748,13 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
     // The window World renders, so it applies the render quality and captures
     // the recording; the recorder grants the simulation's held clock.
     apply_render_quality_override(&mut app, render_quality);
-    GuiOptions::install_recording(record_preset, recording, record_limit, &mut app);
+    GuiOptions::install_recording(
+        record_preset,
+        record_keep_awake,
+        recording,
+        record_limit,
+        &mut app,
+    );
     crate::frame_schedules::install(&mut app);
     // One Twin mount registry per process: the window's asset reader serves
     // the Twins the simulation mounts.
@@ -1721,6 +1740,16 @@ fn default_plugins_with_profile(
                 ..default()
             })
             .disable::<bevy::winit::WinitPlugin>()
+            // A windowless picture is a result, not a live view: it must show
+            // every object of its step. With pipelines compiled in the
+            // background Bevy leaves an object out of the frames drawn before
+            // its pipeline is ready, so a body that first comes into view is
+            // missing from one picture and a depth-only silhouette in the next.
+            // Compile each pipeline in the frame that first needs it.
+            .set(bevy::render::RenderPlugin {
+                synchronous_pipeline_compilation: true,
+                ..default()
+            })
     } else {
         group.set(WindowPlugin {
             primary_window: Some(luncosim_window(

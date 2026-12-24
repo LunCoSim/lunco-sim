@@ -78,10 +78,11 @@ impl Plugin for LunCoSimOffscreenPlugin {
         app.add_plugins(lunco_status_core::status_bus::StatusBusPlugin);
         app.add_plugins(lunco_capture::screenshot::ScreenshotPlugin);
 
-        // No winit event loop, so tick the app ourselves — flat out, zero wait:
-        // while recording, `drive_offline_clock` paces the sim (one 1/fps step
-        // per frame, back-pressure holds the clock), so a faster tick rate means
-        // faster-than-realtime capture, never a wrong-speed video.
+        // No winit event loop, so tick the app ourselves, without a wait. A
+        // take is not paced by this loop: `drive_offline_clock` grants the
+        // simulation one step per picture, the capture image is drawn only in
+        // the frame that requests a picture, and that frame waits for the card
+        // (`lunco_capture::screenshot`). The frames in between draw nothing.
         app.add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(
             std::time::Duration::ZERO,
         ));
