@@ -470,7 +470,11 @@ the stage that moves it.
      `execution_context()` is set only on the thread that runs the script. The
      outcome returns under the caller's id, so `cmd()` callers and
      transports see `pending` and then the owner's terminal result in their
-     own `CommandResults`. A command forwarded while another command is
+     own `CommandResults`. The store keeps a bounded number of outcomes, so
+     the route takes the owner's record of a routed command when it sends the
+     outcome back, and the window records none for a command its own systems
+     trigger: a caller held off its clock still finds its outcome after any
+     number of presentation commands. A command forwarded while another command is
      active keeps that identity, and its terminal outcome also settles that
      command if it is still `pending`, so a window handler can delegate to a
      simulation owner and wait for it. A closed route fails waiting commands and rejects

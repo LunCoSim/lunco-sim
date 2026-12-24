@@ -18,7 +18,11 @@
 //! A routed command crosses with its typed params and origin and is validated
 //! and executed by the owner; its outcome crosses back under the caller's
 //! command id, so `cmd()` callers and transports read it from their own
-//! `CommandResults` as they do for a local command. A routed query crosses with
+//! `CommandResults` as they do for a local command. Only the route reads the
+//! owner's own record of a routed command, and nobody holds the id of a command
+//! a window system triggered, so neither stays in `CommandResults`: the window
+//! presents its camera on every frame, which would evict the outcomes scripts
+//! wait for while the simulation clock is held. A routed query crosses with
 //! its typed params; the owner runs its provider at admission and the
 //! provider's result crosses back. A transport caller receives it on its
 //! request correlation; an in-process caller reads it from [`QueryAnswers`]
@@ -138,9 +142,10 @@ pub struct CommandRoute {
     /// The name of each command a script of this World routed, by caller id,
     /// so a failure the other World reports names it.
     sent_names: HashMap<u64, String>,
-    /// Forwarded commands triggered while a local command was active: the
-    /// forwarded id to that command's id, which awaits the same outcome.
-    delegating: HashMap<u64, u64>,
+    /// Commands a local trigger forwarded, by forwarded id, with the command
+    /// that was active when it was triggered and awaits the same outcome.
+    /// Nothing else holds a forwarded id, so its outcome is not recorded.
+    delegating: HashMap<u64, Option<u64>>,
     /// Commands this World runs for the other World: local id to caller id.
     running: HashMap<u64, u64>,
     /// Deferred commands this World runs for the other World: the local
@@ -517,11 +522,11 @@ pub const QUERY_ANSWERED_EVENT: &str = "query_answered";
 /// Log a failure the other World reported for a command a script of this
 /// World routed: the script got `pending`, and reads the outcome only if it
 /// waits for it.
-fn report_routed_failure(world: &mut World, id: u64) {
+fn report_routed_failure(world: &mut World, id: u64, outcome: &CommandOutcome) {
     let name = world.resource_mut::<CommandRoute>().sent_names.remove(&id);
-    let failure = match world.resource::<CommandResults>().get(id) {
-        Some(CommandOutcome::Failed(message)) => Some(message.clone()),
-        Some(CommandOutcome::Rejected(reject)) => Some(format!("{reject:?}")),
+    let failure = match outcome {
+        CommandOutcome::Failed(message) => Some(message.clone()),
+        CommandOutcome::Rejected(reject) => Some(format!("{reject:?}")),
         _ => None,
     };
     if let Some(message) = failure {
@@ -591,12 +596,10 @@ fn forward_local_command(
     let active = world.get_resource::<lunco_core::ActiveCommandId>();
     let caller = active.and_then(lunco_core::ActiveCommandId::get);
     let origin = active.and_then(lunco_core::ActiveCommandId::origin);
-    if let Some(caller) = caller {
-        world
-            .resource_mut::<CommandRoute>()
-            .delegating
-            .insert(id, caller);
-    }
+    world
+        .resource_mut::<CommandRoute>()
+        .delegating
+        .insert(id, caller);
     world.trigger(ApiCommandEvent {
         command: name.to_owned(),
         params,
@@ -623,9 +626,12 @@ pub(crate) fn route_command(world: &mut World, event: ApiCommandEvent) {
         if correlation_id.is_none() {
             route.sent_names.insert(id, event.command.clone());
         }
-        world
-            .resource_mut::<CommandResults>()
-            .insert(id, CommandOutcome::Pending);
+        let forwarded = route.delegating.contains_key(&id);
+        if !forwarded {
+            world
+                .resource_mut::<CommandResults>()
+                .insert(id, CommandOutcome::Pending);
+        }
         return;
     }
     let message = format!(
@@ -641,21 +647,27 @@ pub(crate) fn route_command(world: &mut World, event: ApiCommandEvent) {
     emit_command_response(world, correlation_id, id);
 }
 
-/// Record a routed command's outcome. As with local dispatch, a command
-/// triggered by one that left its own result pending settles that one too.
+/// Record a routed command's outcome for its caller. A command a local trigger
+/// forwarded has no caller of its own: its terminal outcome settles the command
+/// that was active then, if that one left its own result pending.
 fn record_outcome(world: &mut World, id: u64, outcome: CommandOutcome) {
-    let caller = if matches!(outcome, CommandOutcome::Pending) {
-        None
+    let pending = matches!(outcome, CommandOutcome::Pending);
+    let mut route = world.resource_mut::<CommandRoute>();
+    let forwarded = if pending {
+        route.delegating.get(&id).copied()
     } else {
-        world.resource_mut::<CommandRoute>().delegating.remove(&id)
+        route.delegating.remove(&id)
     };
     let mut results = world.resource_mut::<CommandResults>();
-    if let Some(caller) = caller
-        && matches!(results.get(caller), Some(CommandOutcome::Pending))
-    {
-        results.insert(caller, outcome.clone());
+    match forwarded {
+        None => results.insert(id, outcome),
+        Some(Some(caller))
+            if !pending && matches!(results.get(caller), Some(CommandOutcome::Pending)) =>
+        {
+            results.insert(caller, outcome);
+        }
+        Some(_) => {}
     }
-    results.insert(id, outcome);
 }
 
 fn receive_routed_messages(mut route: ResMut<CommandRoute>) {
@@ -697,9 +709,12 @@ fn admit_routed_messages(world: &mut World) {
                 else {
                     continue;
                 };
-                let settled = outcome
-                    .as_ref()
-                    .is_some_and(|outcome| !matches!(outcome, CommandOutcome::Pending));
+                if correlation_id.is_none()
+                    && let Some(outcome) = &outcome
+                    && !matches!(outcome, CommandOutcome::Pending)
+                {
+                    report_routed_failure(world, id, outcome);
+                }
                 // A command that records no result has run by the time its
                 // owner answers; a script waiting on it needs a terminal state.
                 let outcome = outcome.or_else(|| {
@@ -709,9 +724,6 @@ fn admit_routed_messages(world: &mut World) {
                 });
                 if let Some(outcome) = outcome {
                     record_outcome(world, id, outcome);
-                }
-                if settled && correlation_id.is_none() {
-                    report_routed_failure(world, id);
                 }
                 emit_command_response(world, correlation_id, id);
             }
@@ -737,10 +749,10 @@ fn admit_routed_messages(world: &mut World) {
                     }
                     _ => CommandOutcome::Succeeded(lunco_command_contracts::Ack::default()),
                 };
-                record_outcome(world, id, outcome);
                 if correlation_id.is_none() {
-                    report_routed_failure(world, id);
+                    report_routed_failure(world, id, &outcome);
                 }
+                record_outcome(world, id, outcome);
                 if let Some(correlation_id) = correlation_id {
                     world.commands().trigger(ApiResponseEvent {
                         response,
@@ -798,28 +810,33 @@ fn run_routed_command(
     if deferred {
         return;
     }
-    let outcome = world.resource::<CommandResults>().get(local).cloned();
-    let finished = match &outcome {
-        Some(CommandOutcome::Pending) => false,
-        Some(_) => true,
-        None => !deferred,
-    };
-    if finished {
-        send_outcome(world, caller, outcome);
-    } else {
+    if matches!(
+        world.resource::<CommandResults>().get(local),
+        Some(CommandOutcome::Pending)
+    ) {
         world
             .resource_mut::<CommandRoute>()
             .running
             .insert(local, caller);
+        return;
     }
+    let outcome = world.resource_mut::<CommandResults>().take(local);
+    send_outcome(world, caller, outcome);
 }
 
 /// Send the answer of a deferred command run for the other World.
-fn forward_routed_answer(trigger: On<ApiResponseEvent>, mut route: ResMut<CommandRoute>) {
+fn forward_routed_answer(
+    trigger: On<ApiResponseEvent>,
+    mut route: ResMut<CommandRoute>,
+    mut results: ResMut<CommandResults>,
+) {
     let event = trigger.event();
-    let Some(caller) = route.answering.remove(&event.correlation_id) else {
+    // A routed command answers on its local id.
+    let local = event.correlation_id;
+    let Some(caller) = route.answering.remove(&local) else {
         return;
     };
+    results.take(local);
     route.send(RouteMessage::Response {
         id: caller,
         response: event.response.clone(),
@@ -831,21 +848,22 @@ fn return_routed_outcomes(world: &mut World) {
     if world.resource::<CommandRoute>().running.is_empty() {
         return;
     }
-    let finished: Vec<(u64, u64, CommandOutcome)> = {
+    let finished: Vec<(u64, u64)> = {
         let route = world.resource::<CommandRoute>();
         let results = world.resource::<CommandResults>();
         route
             .running
             .iter()
-            .filter_map(|(&local, &caller)| match results.get(local) {
-                Some(CommandOutcome::Pending) | None => None,
-                Some(outcome) => Some((local, caller, outcome.clone())),
+            .filter(|(local, _)| {
+                !matches!(results.get(**local), Some(CommandOutcome::Pending) | None)
             })
+            .map(|(&local, &caller)| (local, caller))
             .collect()
     };
-    for (local, caller, outcome) in finished {
+    for (local, caller) in finished {
         world.resource_mut::<CommandRoute>().running.remove(&local);
-        send_outcome(world, caller, Some(outcome));
+        let outcome = world.resource_mut::<CommandResults>().take(local);
+        send_outcome(world, caller, outcome);
     }
 }
 
@@ -872,7 +890,8 @@ fn close_route(world: &mut World) {
     let asked: Vec<QueryCaller> = route.asked.drain().map(|(_, caller)| caller).collect();
     warn!("[lunco-api] the other World closed its command route");
     for (id, correlation_id) in waiting {
-        world.resource_mut::<CommandResults>().insert(
+        record_outcome(
+            world,
             id,
             CommandOutcome::Failed("the World that owns this command closed its route".into()),
         );
@@ -1064,6 +1083,36 @@ mod tests {
             outcome(&simulation, 9),
             Some(CommandOutcome::Succeeded(_))
         ));
+    }
+
+    #[test]
+    fn commands_a_window_system_triggers_leave_no_outcomes_behind() {
+        let (simulation, window) = command_route();
+        let mut simulation = host(simulation);
+        let mut window = host(window);
+        publish_window_served(window.world()).unwrap();
+
+        // A caller in each World reads its outcome only after more triggered
+        // commands than `CommandResults` retains. Scripts mint their ids.
+        let script = lunco_command_contracts::OpId::new().0;
+        let window_caller = lunco_command_contracts::OpId::new().0;
+        send(&mut simulation, "TickProbe", api_value!({}), script);
+        send(&mut window, "TickProbe", api_value!({}), window_caller);
+        for _ in 0..1100 {
+            window.world_mut().trigger(TickProbe {});
+            window.world_mut().flush();
+        }
+        simulation.update();
+        window.update();
+        assert!(matches!(
+            outcome(&simulation, script),
+            Some(CommandOutcome::Succeeded(_))
+        ));
+        assert!(matches!(
+            outcome(&window, window_caller),
+            Some(CommandOutcome::Succeeded(_))
+        ));
+        assert!(window.world().resource::<CommandRoute>().sent.is_empty());
     }
 
     #[test]

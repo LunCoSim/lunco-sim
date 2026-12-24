@@ -237,6 +237,17 @@ impl CommandResults {
     pub fn get(&self, id: u64) -> Option<&CommandOutcome> {
         self.map.get(&id)
     }
+
+    /// Remove an outcome its only reader consumes, so it does not displace
+    /// outcomes other callers have yet to read.
+    pub fn take(&mut self, id: u64) -> Option<CommandOutcome> {
+        let outcome = self.map.remove(&id)?;
+        // The consumed outcome is usually among the newest.
+        if let Some(index) = self.order.iter().rposition(|entry| *entry == id) {
+            self.order.remove(index);
+        }
+        Some(outcome)
+    }
 }
 
 impl From<Result<Ack, String>> for CommandOutcome {
