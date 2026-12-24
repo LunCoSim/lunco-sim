@@ -181,6 +181,24 @@ pub fn release_control_target(
     })
 }
 
+/// Replace a client's ownership table with the host's. Returns the transition when
+/// `session` lost endpoints by it, so their holds are released as after any other
+/// authority change.
+pub fn adopt_host_authority(
+    registry: &mut SessionRegistry,
+    session: SessionId,
+    entries: impl IntoIterator<Item = (u64, SessionId)>,
+) -> Option<ControlAuthorityChanged> {
+    let mut released = registry.gids_of(session);
+    registry.replace_all(entries);
+    released.retain(|&gid| !registry.owns(session, gid));
+    (!released.is_empty()).then_some(ControlAuthorityChanged {
+        session,
+        target: None,
+        released,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,6 +222,19 @@ mod tests {
         assert_eq!(second.released, vec![R1]);
         assert_eq!(registry.owner_of(R1), None);
         assert_eq!(registry.owner_of(R2), Some(A));
+    }
+
+    #[test]
+    fn a_host_table_reports_only_what_the_local_session_lost() {
+        let mut registry = SessionRegistry::default();
+        registry.replace_all([(R1, A), (R2, A), (3, B)]);
+
+        // B takes R1, and B's own endpoint 3 is freed.
+        let lost = adopt_host_authority(&mut registry, A, [(R1, B), (R2, A)]).unwrap();
+        assert_eq!(lost.released, vec![R1]);
+        assert_eq!((lost.session, lost.target), (A, None));
+        assert_eq!(registry.owner_of(R1), Some(B));
+        assert!(adopt_host_authority(&mut registry, A, [(R1, B), (R2, A)]).is_none());
     }
 
     #[test]

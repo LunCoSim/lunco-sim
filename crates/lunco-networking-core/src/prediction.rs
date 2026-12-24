@@ -1036,9 +1036,9 @@ fn lead_owned_rover_render(
     }
 }
 
-/// Commit one earliest authenticated action per vessel and fixed tick.
-/// The co-simulation owner applies both backend values and persistent holds;
-/// the acknowledgement advances only after that whole action succeeds.
+/// Commit the authenticated actions of one producer tick per vessel and fixed
+/// tick. The co-simulation owner applies both backend values and persistent holds;
+/// the acknowledgement advances only after each whole action succeeds.
 pub fn apply_buffered_client_inputs(world: &mut World) {
     if world.resource::<lunco_core_session::NetworkRole>() != &lunco_core_session::NetworkRole::Host
     {
@@ -1052,33 +1052,29 @@ pub fn apply_buffered_client_inputs(world: &mut World) {
         .collect::<Vec<_>>();
     gids.sort_unstable();
     for gid in gids {
-        let Some(frame) = world
+        let frames = world
             .resource::<lunco_core_session::BufferedClientInputs>()
-            .peek_for_tick(gid)
-            .cloned()
-        else {
-            continue;
-        };
-        let target = world
-            .resource::<lunco_api::registry::ApiEntityRegistry>()
-            .resolve(&lunco_core::GlobalEntityId::from_raw(gid));
-        let result = target
-            .ok_or_else(|| format!("network input target {gid} no longer exists"))
-            .and_then(|target| lunco_cosim::apply_network_control_frame(world, target, &frame));
-        if let Err(detail) = result {
-            reject_control_frame(world, gid, detail);
-            return;
+            .peek_for_tick(gid);
+        for frame in frames {
+            let target = world
+                .resource::<lunco_api::registry::ApiEntityRegistry>()
+                .resolve(&lunco_core::GlobalEntityId::from_raw(gid));
+            let result = target
+                .ok_or_else(|| format!("network input target {gid} no longer exists"))
+                .and_then(|target| lunco_cosim::apply_network_control_frame(world, target, &frame))
+                .and_then(|()| {
+                    world
+                        .resource_mut::<lunco_core_session::BufferedClientInputs>()
+                        .commit(gid, frame.seq)
+                });
+            if let Err(detail) = result {
+                reject_control_frame(world, gid, detail);
+                return;
+            }
+            world
+                .resource_mut::<lunco_core_session::AppliedInputSeq>()
+                .record(gid, Some(frame.producer), frame.seq);
         }
-        if let Err(detail) = world
-            .resource_mut::<lunco_core_session::BufferedClientInputs>()
-            .commit(gid, frame.seq)
-        {
-            reject_control_frame(world, gid, detail);
-            return;
-        }
-        world
-            .resource_mut::<lunco_core_session::AppliedInputSeq>()
-            .record(gid, Some(frame.producer), frame.seq);
     }
 }
 
@@ -1348,7 +1344,20 @@ fn collect_assembly_links(
     out
 }
 
-/// Advance physics exactly one deterministic tick, replaying `input` — the same
+/// Split recorded inputs into the physical ticks that produced them.
+fn physical_ticks(
+    mut frames: &[lunco_core_session::InputFrame],
+) -> Vec<&[lunco_core_session::InputFrame]> {
+    let mut ticks = Vec::new();
+    while !frames.is_empty() {
+        let (tick, rest) = frames.split_at(lunco_core_session::physical_tick_len(frames));
+        ticks.push(tick);
+        frames = rest;
+    }
+    ticks
+}
+
+/// Advance physics exactly one deterministic tick, replaying its `inputs` — the same
 /// (actuation → solve) pair a live fixed tick performs, and nothing else.
 ///
 /// Mirrors avian's `run_physics_schedule`: we cannot call that (it is a system inside
@@ -1359,9 +1368,11 @@ fn collect_assembly_links(
 fn replay_one_tick(
     world: &mut World,
     chassis: Entity,
-    input: &lunco_core_session::InputFrame,
+    inputs: &[lunco_core_session::InputFrame],
 ) -> Result<(), String> {
-    lunco_cosim::replay_control_frame(world, chassis, input)?;
+    for input in inputs {
+        lunco_cosim::replay_control_frame(world, chassis, input)?;
+    }
 
     let dt = world.resource::<Time<Fixed>>().delta();
 
@@ -1541,7 +1552,8 @@ pub fn rollback_owned_prediction(world: &mut World) {
                 }
             }
 
-            let steps = unacked.len().min(MAX_REPLAY_STEPS);
+            let ticks = physical_ticks(&unacked);
+            let steps = ticks.len().min(MAX_REPLAY_STEPS);
             if !apply_states(world, &restore) {
                 return;
             }
@@ -1549,8 +1561,8 @@ pub fn rollback_owned_prediction(world: &mut World) {
             world
                 .resource_mut::<lunco_core_runtime::RollbackInProgress>()
                 .0 = true;
-            for input in unacked.iter().take(steps) {
-                if let Err(detail) = replay_one_tick(world, chassis, input) {
+            for inputs in ticks.iter().take(steps) {
+                if let Err(detail) = replay_one_tick(world, chassis, inputs) {
                     world
                         .resource_mut::<lunco_core_runtime::RollbackInProgress>()
                         .0 = false;
@@ -1573,15 +1585,15 @@ pub fn rollback_owned_prediction(world: &mut World) {
             debug!(
                 "[rollback] gid={gid} ack={ack} dpos={dpos:.3}m drot={drot:.3}rad replayed={steps} \
                  (unacked={}) links={} frozen={}",
-                unacked.len(),
+                ticks.len(),
                 pred.links.len(),
                 frozen.len()
             );
-            if unacked.len() > MAX_REPLAY_STEPS {
+            if ticks.len() > MAX_REPLAY_STEPS {
                 warn!(
-                    "[rollback] gid={gid}: {} unacked inputs exceeds cap {MAX_REPLAY_STEPS} — \
+                    "[rollback] gid={gid}: {} unacked ticks exceed cap {MAX_REPLAY_STEPS} — \
                      snapped without full replay (latency too high?)",
-                    unacked.len()
+                    ticks.len()
                 );
             }
         }
@@ -3041,7 +3053,8 @@ mod pose_write_tests {
         let identity_r = [0.0, 0.0, 0.0, 1.0];
         for k in 0..7u64 {
             let tick = 12 + k * 3; // 12,15,…,30  ⇒ gen_t 0.20,0.25,…,0.50
-            let gen_t = lunco_core_runtime::SimulationTimeline::default().seconds_at(lunco_core_runtime::SimTick(tick));
+            let gen_t = lunco_core_runtime::SimulationTimeline::default()
+                .seconds_at(lunco_core_runtime::SimTick(tick));
             let x = (gen_t * 100.0) as f32;
             world
                 .resource_mut::<IncomingSnapshots>()

@@ -1544,7 +1544,13 @@ pub fn drain_sync_inbox(
             SyncEnvelope::Ownership(o) => {
                 // Clients adopt the host's authoritative who-owns-what table.
                 if !role.is_host() {
-                    registry.replace_all(o.entries.into_iter().map(|(g, s)| (g, SessionId(s))));
+                    if let Some(lost) = lunco_core_session::adopt_host_authority(
+                        &mut registry,
+                        local.0,
+                        o.entries.into_iter().map(|(g, s)| (g, SessionId(s))),
+                    ) {
+                        commands.trigger(lost);
+                    }
                 }
             }
             SyncEnvelope::Profiles(p) => {
