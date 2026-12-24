@@ -47,11 +47,14 @@ use lunco_usd_bevy_stage::{UsdStageAsset, canonical::CanonicalStages};
 use lunco_usd_sim_core::UsdSimSet;
 use openusd::sdf::Path as SdfPath;
 use std::collections::BTreeMap;
+use wires::driven_shader_inputs;
 
 /// Appearance edits made while a scene runs.
 pub mod live_look;
 /// Port backend for shader parameters driven by USD connections.
 pub mod ports;
+/// Which connections drive a shader parameter, and which drive nothing.
+pub mod wires;
 
 /// Marks a prim whose `ShaderLook` authoring has been evaluated, so the
 /// every-frame query collapses to empty once the scene settles. We mark a prim
@@ -616,43 +619,6 @@ fn fill_prim_engine_params(
     Ok(())
 }
 
-/// The shader parameters this prim drives through a connection —
-/// `float inputs:glow.connect = </Lander/LegPX_Spring.outputs:force>`.
-///
-/// The connection itself is not resolved here. `rewire_usd_connections` turns every
-/// `inputs:*.connect` on every prim into a `SimConnection` regardless of target, and
-/// this crate's shader-parameter port backend receives the write. This pass
-/// identifies the shader parameters and whether the material must be private.
-///
-/// `inputs:` is the engine's spelling for every port, so the prim's connected inputs
-/// must be intersected with the parameters the bound shader actually declares. A
-/// landing leg carries `inputs:altitude` and `inputs:descent_rate` feeding its
-/// Modelica strut model on the same prim that binds a material; those are simulation
-/// wires and touch no uniform.
-fn driven_shader_inputs(
-    reader: &dyn UsdReadObject,
-    prim: &SdfPath,
-    shader_prim: &SdfPath,
-) -> std::collections::BTreeSet<String> {
-    let declared: std::collections::BTreeSet<String> = reader
-        .attr_names(shader_prim)
-        .iter()
-        .filter_map(|a| {
-            a.strip_prefix("inputs:")
-                .map(|name| to_snake_case(name).into_owned())
-        })
-        .collect();
-    reader
-        .attr_names(prim)
-        .iter()
-        .filter_map(|attr| {
-            let name = attr.strip_prefix("inputs:")?;
-            (declared.contains(name) && !reader.connections(prim, attr).is_empty())
-                .then(|| name.to_owned())
-        })
-        .collect()
-}
-
 /// Reads a `Shader` prim's authored `inputs:*` into the look's parameter map, by
 /// name — so a shader is configured by exactly the parameters it declares, and each
 /// one is a typed, schema-visible property of the shader that consumes it.
@@ -664,7 +630,7 @@ fn driven_shader_inputs(
 /// Inputs that are CONNECTED (fed by another shader node) are skipped: this pipeline
 /// binds a single shader, not a graph, and a connected input has no authored value to
 /// read anyway. A per-instance drive is a different thing entirely and is authored on
-/// the bound GEOMETRY — see [`has_connected_inputs`].
+/// the bound GEOMETRY — see [`wires`].
 fn read_shader_inputs(
     reader: &dyn UsdReadObject,
     shader_prim: &SdfPath,

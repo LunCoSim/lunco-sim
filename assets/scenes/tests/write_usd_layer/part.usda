@@ -1,0 +1,14 @@
+#usda 1.0
+(
+    defaultPrim = "Part"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "Part"
+{
+    def Sphere "Ball"
+    {
+        double radius = 0.5
+    }
+}

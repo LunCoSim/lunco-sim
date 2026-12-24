@@ -55,6 +55,10 @@ pub struct ValidationReport {
     /// them (see [`crate::shader_check`]).
     #[serde(skip)]
     pub(crate) shaders: Vec<String>,
+    /// Wires that need their shader file before the lint policy runs (see
+    /// [`crate::shader_wires::read_parameters`]).
+    #[serde(skip)]
+    pub(crate) undeclared_shader_wires: Vec<lunco_usd_sim_shader::wires::UndeclaredWire>,
 }
 
 impl ValidationReport {
@@ -70,6 +74,7 @@ impl ValidationReport {
             lint_facts: None,
             sysml_analysis: None,
             shaders: Vec::new(),
+            undeclared_shader_wires: Vec::new(),
         }
     }
 
@@ -173,8 +178,16 @@ fn validate_asset_with_policy(
     } else {
         crate::runtime_ui_lint::UiCompanions::default()
     };
-    let (report, text) = validate_prepared_bytes(reference, &path, bytes, recipe, companions);
+    let (mut report, text) = validate_prepared_bytes(reference, &path, bytes, recipe, companions);
     if let Some(hooks) = authored_policy {
+        let root = twin_root.map(|scope| scope.root().to_path_buf());
+        bevy::tasks::futures_lite::future::block_on(crate::shader_wires::read_parameters(
+            &mut report,
+            |shader| {
+                let file = native_asset_file(&shader, root.as_deref());
+                Box::pin(async move { read_native_bytes_bounded(&file?) })
+            },
+        ));
         apply_lint_policy(hooks, report, &text)
     } else {
         report
@@ -244,6 +257,17 @@ pub(crate) fn validate_prepared_bytes(
         )),
     };
     (report, text)
+}
+
+/// The file of an asset identifier. An address of the Twin is below `twin`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn native_asset_file(identifier: &str, twin: Option<&Path>) -> Result<PathBuf, String> {
+    match lunco_assets_core::parse_twin_uri(identifier) {
+        Some((_, relative)) => twin
+            .map(|root| root.join(relative))
+            .ok_or_else(|| format!("`{identifier}` needs its Twin folder")),
+        None => resolve(identifier).map_err(|error| format!("{identifier}: {error}")),
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -691,12 +715,13 @@ fn validate_usd_stage(mut report: ValidationReport, stage: &CanonicalStage) -> V
     // The physics projection the `lint.usd` rules read — the SAME complete facts
     // the live lint command hands them, including USD-sim gear drives, so a rule
     // cannot pass here and fire at load, or the reverse.
-    let (lint_facts, control_binding_info) =
+    let (lint_facts, control_binding_info, undeclared_shader_wires) =
         match crate::lint_command::usd_physics_facts_with_control_info(&view) {
             Ok(facts) => facts,
-            Err(error) => return report.error(format!("native USD purpose read failed: {error}")),
+            Err(error) => return report.error(format!("native USD read failed: {error}")),
         };
     report.lint_facts = Some(lint_facts);
+    report.undeclared_shader_wires = undeclared_shader_wires;
     #[cfg(not(target_arch = "wasm32"))]
     match crate::shader_check::stage_shaders(&view) {
         Ok(shaders) => report.shaders = shaders,

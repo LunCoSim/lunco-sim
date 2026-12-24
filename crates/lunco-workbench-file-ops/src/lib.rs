@@ -49,7 +49,7 @@ use bevy::prelude::*;
 use lunco_command_contracts::{Ack, OpId, Reject};
 use lunco_core::{Command, on_command, register_commands};
 use lunco_doc_bevy::{SaveAsDocument, rename::RenameOpenDocument};
-use lunco_twin::{DocumentKindId, DocumentKindRegistry};
+use lunco_twin::DocumentKindRegistry;
 
 use lunco_workbench_file_dialog::{
     CancelPick, PickFollowUp, PickInFlight, PickMode, PickResolved, PickStarted, PickedPath,
@@ -77,12 +77,11 @@ pub struct ShowOpenFilePicker {}
 #[Command(default, window)]
 pub struct ShowOpenFolderPicker {}
 
-// `NewDocument` and `OpenFile` are document-lifecycle verbs, not UI: their
-// types live in `lunco-doc-bevy` so headless / luncosim / server binaries can
-// dispatch them by `kind` / `path` without pulling the workbench shell. This
-// module only installs the workbench-specific default-kind and picker
-// adapters.
-use lunco_doc_bevy::{NewDocument, OpenFile};
+// `OpenFile` is a document-lifecycle verb, not UI: its type lives in
+// `lunco-doc-bevy` so headless / luncosim / server binaries can dispatch it by
+// `path` without pulling the workbench shell. This module only installs the
+// picker adapter.
+use lunco_doc_bevy::OpenFile;
 
 /// Produce a shareable link for the active document and copy it to the
 /// clipboard.
@@ -125,37 +124,6 @@ pub struct ShowSaveAsTwinPicker {}
 // ─────────────────────────────────────────────────────────────────────────────
 // Save coordination
 // ─────────────────────────────────────────────────────────────────────────────
-
-#[on_command(NewDocument)]
-fn on_new_document(
-    trigger: On<NewDocument>,
-    registry: Res<DocumentKindRegistry>,
-    mut commands: Commands,
-) {
-    // Domain-specific creation is handled by domain crates' own
-    // observers, gated on `cmd.kind == "<their_id>"`. This observer
-    // exists only to resolve the "default" sentinel (empty `kind`)
-    // into a real registered id and re-fire — which is what Ctrl+N
-    // dispatches when no specific kind was chosen.
-    let kind = trigger.event().kind.clone();
-    if !kind.is_empty() {
-        return;
-    }
-    // Use the same deterministic order as File → New so the default
-    // command and the visible menu always target the same kind.
-    let default_kind: Option<DocumentKindId> = registry
-        .creatable()
-        .into_iter()
-        .next()
-        .map(|(id, _)| id.clone());
-    let Some(id) = default_kind else {
-        warn!("[NewDocument] no document kinds registered with can_create_new=true");
-        return;
-    };
-    commands.trigger(NewDocument {
-        kind: id.as_str().to_string(),
-    });
-}
 
 #[on_command(ShowOpenFilePicker)]
 fn on_show_open_file_picker(
@@ -1490,7 +1458,6 @@ pub mod document_commands {
     use super::*;
 
     register_commands!(
-        super::on_new_document,
         super::on_rename_open_document,
         super::on_rename_twin_entry,
         super::on_save_all,

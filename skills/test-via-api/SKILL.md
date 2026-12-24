@@ -556,7 +556,9 @@ curl -s -X POST http://127.0.0.1:4101/api/commands \
 Successful fire-and-forget response: `{"data":{"accepted":true}}`. Typed result
 commands place their payload in the same `data` envelope. Malformed envelopes
 reject at transport admission; invalid typed parameters return HTTP 422.
-Completion belongs to the command's owner: `RunExperiment` returns its exact
+A command whose owner finishes it later, such as `OpenFile` or `SaveDocument`,
+answers when it is finished, so do not poll after it. Completion belongs to the
+command's owner: `RunExperiment` returns its exact
 `experiment_id` after registration, then `RunStatus` and `GetExperimentResult`
 report the asynchronous solve. `CompileModel` resolves only after the requested
 session installs initialized state or fails; a paused initialized session is a

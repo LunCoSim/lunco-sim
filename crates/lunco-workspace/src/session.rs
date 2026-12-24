@@ -246,6 +246,7 @@ impl Plugin for WorkspacePlugin {
         // `OpenTwin` + the folder-scan pipeline. Here rather than in the
         // workbench because opening a Twin needs no window — see `crate::open`.
         crate::open::build(app);
+        crate::new_document::build(app);
     }
 }
 

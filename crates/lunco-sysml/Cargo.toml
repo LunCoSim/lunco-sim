@@ -17,6 +17,7 @@ lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-core = { path = "../lunco-core" }
 lunco-core-session = { path = "../lunco-core-session" }
 lunco-sysml-ast = { path = "../lunco-sysml-ast" }
+lunco-twin = { path = "../lunco-twin", features = ["bevy"] }
 lunco-twin-journal = { path = "../lunco-twin-journal" }
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-assets-path = { path = "../lunco-assets-path" }

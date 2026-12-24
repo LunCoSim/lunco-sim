@@ -30,9 +30,9 @@ uuid = { workspace = true }
 smol_str = { workspace = true }
 # Optional — enables the `Resource` derive on DocumentKindRegistry +
 # the registry plugin. Off by default so headless callers (CLI tools,
-# the rumoca pipeline) keep zero-Bevy footprint; workbench-side
-# consumers turn it on.
-bevy = { workspace = true, optional = true }
+# the rumoca pipeline) keep zero-Bevy footprint. It needs only the ECS/app
+# substrate, declared directly so no render or window feature is inherited.
+bevy = { version = "0.20.0", default-features = false, optional = true }
 
 [features]
 default = []

@@ -54,6 +54,14 @@ impl Plugin for UsdSceneRuntimePlugin {
         app.insert_resource(lunco_usd_commands::UsdFileOpenRoute(
             scene_runtime::open_file,
         ));
+        app.init_resource::<scene_runtime::SceneFileOpens>()
+            .add_observer(scene_runtime::fail_scene_file_opens_on_scan)
+            .add_observer(scene_runtime::fail_scene_file_opens_on_scene)
+            .add_systems(
+                bevy::prelude::Last,
+                scene_runtime::settle_scene_file_opens
+                    .run_if(scene_runtime::scene_file_opens_waiting),
+            );
         app.init_resource::<lunco_core::RuntimeFaults>();
         app.init_resource::<lunco_usd_core::commands::EmptyViewportReason>();
         scene::install_scene_lifecycle(app);

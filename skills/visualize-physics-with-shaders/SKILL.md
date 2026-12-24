@@ -214,8 +214,10 @@ deferral with a known migration path, not the absence of a standard.
   approaches zero. Check both material modes in a windowed burn and shutdown,
   including an oblique view and a small RCS nozzle.
 
-- **DECLARE A DRIVEN PARAMETER ON THE SHADER PRIM, not only in the WESL.** This is
-  the one that silently kills a wire. The authoring pass decides what counts as a
+- **DECLARE A DRIVEN PARAMETER ON THE SHADER PRIM, not only in the WESL, and put
+  the connection on the geometry.** The rule is in
+  [Driving a parameter from the simulation](../../docs/architecture/shader-layers-and-params.md#driving-a-parameter-from-the-simulation).
+  `--validate` reports a connection that breaks it. The authoring pass decides what counts as a
   shader drive by intersecting the gprim's connected `inputs:` against the
   parameters the bound **Shader prim** authors — it reads USD, not the reflected
   schema, which does not exist until the `.wesl` asset loads. A parameter that
@@ -237,8 +239,8 @@ deferral with a known migration path, not the absence of a standard.
   the original mesh extents when that bound or its source mesh changes. Removing
   displacement restores the mesh extents used for visibility.
 - **A name neither declares is refused** — and that is the feature. It surfaces as a
-  dangling-wire warning from propagation instead of the classic silent dead uniform.
-  If your wire logs as dangling, check the Shader prim's `inputs:` first, then the
+  dangling-wire warning from propagation instead of a silent dead uniform.
+  If your wire logs as dangling, run `--validate` on the scene, then check the Shader prim's `inputs:` first, then the
   WESL field list.
 - **Runtime names are the exact snake_case WESL keys.** `ListPorts` publishes
   these keys; geometry connections, named reads, writes and resolved connections

@@ -12,7 +12,7 @@ lunco-telemetry-core = { path = "../lunco-telemetry-core" }
 lunco-core         = { path = "../lunco-core" }
 lunco-command-contracts = { path = "../lunco-command-contracts" }
 lunco-doc          = { path = "../lunco-doc" }
-lunco-twin         = { path = "../lunco-twin" }
+lunco-twin         = { path = "../lunco-twin", features = ["bevy"] }
 lunco-assets-core = { path = "../lunco-assets-core" }
 semver = "1"
 ignore = "0.4"

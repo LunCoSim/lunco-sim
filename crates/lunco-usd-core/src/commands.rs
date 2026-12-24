@@ -20,6 +20,28 @@ pub struct OpenUsdSourceDocument {
     pub source: String,
 }
 
+/// Write a complete USD text layer to a file, in one step.
+///
+/// The text is checked first: it must parse, and every layer and prim it
+/// references must exist. A refused layer is not written, the file keeps its
+/// earlier content, and the answer gives the reason with its line. The file's
+/// folders are created. An open document of that file takes the new content,
+/// and one with unsaved edits refuses the write.
+///
+/// The answer arrives after the file is written: `path`, `created`, `doc_id`
+/// when a document has the file open, and `warnings` for problems inside the
+/// layers this one references. Requests are written one after another, so a
+/// layer may reference the one written just before it.
+#[Command(default, simulation)]
+pub struct WriteUsdLayer {
+    /// Absolute file path, `file://` URI, or registered asset address such as
+    /// `twin://…`, ending in `.usda` or `.usd`. A `lunco://` address must name
+    /// a file that exists.
+    pub path: String,
+    /// The whole layer as USDA text.
+    pub text: String,
+}
+
 /// Apply one [`UsdOp`] to a document through the typed command bus.
 ///
 /// The `lunco-usd-commands` runtime observes this command and routes it through the
