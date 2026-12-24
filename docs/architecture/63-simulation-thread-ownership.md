@@ -830,7 +830,10 @@ the stage that moves it.
       load; a tree id or `mem://` name it receives is sent on as the window's
       `OpenModelicaSource`. Session restore reserves the identity, opens the
       tab and sends the saved buffer as `RestoreModelicaDocument`, admitted
-      under the owner of the state file that held it (`RestoredOwner`).
+      under the owner of the state file that held it (`RestoredOwner`). A USD
+      document is restored the same way with `RestoreUsdDocument`; the window
+      opens a stand-in of the same identity so its previews open at once, and
+      the simulation's copy replaces it.
 
       The window runs its own clock from the mirrored `SimTick`,
       `TimeTransport`, `MissionClock`, `SimulationTimeline` and

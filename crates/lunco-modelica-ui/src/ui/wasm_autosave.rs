@@ -238,7 +238,7 @@ fn restore_from_localstorage(world: &mut World) {
         // Was this doc an open tab last session, and into which class was it
         // drilled? Looked up before `full_key` is moved into `AutosaveKeys`.
         let tab_drilled = session_tabs.get(&full_key).cloned();
-        let Some(restored) = lunco_modelica_api::load::RestoredOrigin::of(&origin) else {
+        let Some(restored) = lunco_workspace::restored::RestoredOrigin::of(&origin) else {
             continue;
         };
         let doc_id = world

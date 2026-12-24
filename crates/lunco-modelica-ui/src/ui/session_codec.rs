@@ -180,7 +180,7 @@ impl DocumentSessionCodec for ModelicaSessionCodec {
         // admitted under the state file's owner. The tab opens now;
         // `apply_view_state` applies its persisted camera.
         let Some(origin) =
-            lunco_modelica_api::load::RestoredOrigin::of(&restore_origin(&snap.origin))
+            lunco_workspace::restored::RestoredOrigin::of(&restore_origin(&snap.origin))
         else {
             let message = format!("Session document `{}` has a non-UTF-8 path", snap.title);
             warn!("[ModelicaSession] {message}");
@@ -190,7 +190,7 @@ impl DocumentSessionCodec for ModelicaSessionCodec {
             });
             return None;
         };
-        let Some(owner) = lunco_modelica_api::load::RestoredOwner::of(owner) else {
+        let Some(owner) = lunco_workspace::restored::RestoredOwner::of(owner) else {
             let message = format!(
                 "Session document `{}` belongs to a replicated owner and is not restored",
                 snap.title

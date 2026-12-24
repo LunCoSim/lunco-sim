@@ -1156,27 +1156,25 @@ fn render_workspace_doc_row(
 
     // State transitions, priority: commit > cancel > start > update.
     if let Some(new_name) = commit_rename {
-        // The doc-row rename is a *container* rename, not a class
-        // rename. Untitled draft → update `DocumentOrigin::Untitled`
-        // only; File-backed → rename the file on disk via
-        // `RenameTwinEntry`. Source is not rewritten and no reparse
-        // is triggered — the Modelica class inside keeps its name.
-        // Users who want to rename the class itself click the inner
-        // M-badge row, which still goes through `RenameModelicaClass`.
+        // A file is renamed on disk, and the class inside keeps its name:
+        // the inner M-badge row renames that. A draft has no file and is
+        // titled by its first class, so its rename renames the class.
         enum RenameTarget {
             File {
                 twin_root: String,
                 relative_path: String,
             },
-            UntitledOrigin,
+            Untitled {
+                class: String,
+            },
             None,
         }
         let target = {
-            let origin = ctx
+            let document = ctx
                 .resource::<ModelicaDocuments>()
                 .and_then(|r| r.host(doc_id))
-                .map(|h| h.document().origin().clone());
-            match origin {
+                .map(|h| h.document());
+            match document.map(|document| document.origin().clone()) {
                 Some(lunco_doc::DocumentOrigin::File {
                     path,
                     writable: true,
@@ -1201,7 +1199,12 @@ fn render_workspace_doc_row(
                         RenameTarget::None
                     }
                 }
-                Some(lunco_doc::DocumentOrigin::Untitled { .. }) => RenameTarget::UntitledOrigin,
+                Some(lunco_doc::DocumentOrigin::Untitled { name }) => {
+                    let first = document.and_then(|d| d.index().classes.keys().next().cloned());
+                    RenameTarget::Untitled {
+                        class: first.unwrap_or(name),
+                    }
+                }
                 _ => RenameTarget::None,
             }
         };
@@ -1230,13 +1233,12 @@ fn render_workspace_doc_row(
                     new_name: new_file_name,
                 });
             }
-            RenameTarget::UntitledOrigin => {
-                if !new_name.is_empty() {
-                    let _ = ctx.resource_scope::<ModelicaDocuments, _>(|_, registry| {
-                        if let Some(host) = registry.host_mut(doc_id) {
-                            host.document_mut()
-                                .set_origin(lunco_doc::DocumentOrigin::untitled(new_name));
-                        }
+            RenameTarget::Untitled { class } => {
+                if !new_name.is_empty() && new_name != class {
+                    ctx.trigger(lunco_modelica_api::edit::class::RenameModelicaClass {
+                        doc_id,
+                        old_name: class,
+                        new_name,
                     });
                 }
             }

@@ -1700,7 +1700,9 @@ dependency chain. In particular, `lunco-workbench-state` and
   and the workbench toolbar consumes the shared time transport.
 - `lunco-ui` depends on no domain crate, and a domain crate names neither
   `lunco-ui` nor a UI toolkit, not even behind a feature. It publishes typed data
-  and accepts typed commands. Run `scripts/check_ui_boundary.sh` after changing
+  and accepts typed commands. A UI crate changes a document only by sending a
+  command, because a window holds copies of the simulation's documents. Run
+  `scripts/check_ui_boundary.sh` after changing
   dependencies; it also lists the domain crates that still draw with egui.
 - `lunco-ui::log` owns the reusable bounded log model and its table rows; domain
   crates publish them and own domain-specific production and navigation. The

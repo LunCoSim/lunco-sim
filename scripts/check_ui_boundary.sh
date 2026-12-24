@@ -8,11 +8,13 @@
 #   2. A domain crate names neither `lunco-ui` nor a UI toolkit. It publishes
 #      typed data and accepts typed commands. Optional dependencies count: a
 #      domain crate must not grow a `ui` feature.
+#   3. A UI crate does not change a document in place. A window holds copies of
+#      the simulation's documents, so a change made there is lost: send a command.
 #
 # UI crates are `lunco-ui`, `lunco-theme`, `lunco-canvas`, `lunco-viz`,
 # `lunco-workbench*` and every `lunco-*-ui`.
 #
-# Only manifests are read, so nothing is built or downloaded. Optional and
+# Only manifests and UI sources are read, so nothing is built or downloaded. Optional and
 # platform-specific dependencies are followed; dev- and build-dependencies do
 # not ship and are skipped.
 #
@@ -20,7 +22,7 @@
 #   scripts/check_ui_boundary.sh
 #
 # Exit codes:
-#   0  — both rules hold
+#   0  — the rules hold
 #   1  — a rule is broken, or an exception below is no longer needed
 # ============================================================================
 
@@ -116,6 +118,22 @@ for crate in "${!EXCEPTIONS[@]}"; do
         fail=1
     fi
 done
+
+echo "── UI crates must not change documents in place ──"
+# Session restore opens a stand-in and sends the same buffer to the simulation;
+# the browser download runs where the window owns the documents.
+changes="$(awk '
+    FNR == 1 { tests = 0 }
+    /^mod tests/ { tests = 1 }
+    !tests && /\.host_mut\(/ { print FILENAME ":" FNR }
+' $(find crates/lunco-*-ui/src crates/lunco-workbench*/src -name '*.rs') | sort -u \
+    | grep -vE '^crates/lunco-usd-ui/src/ui/(session_codec|mod)\.rs:' || true)"
+if [ -n "$changes" ]; then
+    sed 's/^/  FAIL  /' <<<"$changes"
+    fail=1
+else
+    echo "  ok"
+fi
 
 if [ "$fail" -ne 0 ]; then
     echo "── UI boundary check FAILED ──"

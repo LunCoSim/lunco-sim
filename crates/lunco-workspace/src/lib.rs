@@ -52,6 +52,7 @@ pub mod recents;
 mod recents_persistence;
 pub mod rename;
 pub mod requirements_check;
+pub mod restored;
 pub mod scene_settings;
 pub mod session;
 pub mod settings_check;

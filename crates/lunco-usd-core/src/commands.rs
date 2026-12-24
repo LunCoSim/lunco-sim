@@ -12,12 +12,28 @@ use bevy::reflect::std_traits::ReflectDefault;
 use lunco_core::Command;
 use lunco_doc::{DocumentId, OpenOutcome};
 use lunco_usd_document::document::UsdOp;
+use lunco_workspace::restored::{RestoredOrigin, RestoredOwner};
 
 /// Open an addressable USD source as an editable document without loading a scene.
 #[Command(default, simulation)]
 pub struct OpenUsdSourceDocument {
     /// Exact registered asset URI or native file path.
     pub source: String,
+}
+
+/// Bring back a document of an earlier session from its saved buffer under the
+/// identity `doc`, admitted under `owner`. `dirty` records unsaved edits.
+///
+/// A document that already has the file open under `doc` takes the buffer
+/// unless it has unsaved edits of its own. The file being open under another
+/// identity is an error.
+#[Command(simulation)]
+pub struct RestoreUsdDocument {
+    pub doc: DocumentId,
+    pub source: String,
+    pub origin: RestoredOrigin,
+    pub owner: RestoredOwner,
+    pub dirty: bool,
 }
 
 /// Write a complete USD text layer to a file, in one step.

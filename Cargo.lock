@@ -11914,6 +11914,7 @@ dependencies = [
  "lunco-twin",
  "lunco-usd-compose",
  "lunco-usd-document",
+ "lunco-workspace",
  "serde",
 ]
 

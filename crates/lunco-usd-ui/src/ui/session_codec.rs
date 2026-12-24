@@ -12,6 +12,7 @@ use std::pin::Pin;
 use bevy::prelude::*;
 use lunco_doc::{DocumentId, DocumentOrigin};
 use lunco_doc_bevy::DocumentRegistry;
+use lunco_usd_core::commands::RestoreUsdDocument;
 use lunco_usd_document::document::{LayerId, UsdDocument};
 use lunco_usd_viewport_core::{
     CloseUsdPreview, OpenUsdPreview, OpenUsdPreviewView, USD_PREVIEW_VIEW_PANEL_KIND, UsdPreviewId,
@@ -22,6 +23,7 @@ use lunco_workbench_state::{
     revision_term,
 };
 use lunco_workspace::DocumentRuntimeOwner;
+use lunco_workspace::restored::{RestoredOrigin, RestoredOwner};
 
 const KIND: &str = "usd";
 const USD_VIEW_STATE_VERSION: u64 = 1;
@@ -39,6 +41,9 @@ struct SavedUsdPreviewView {
     settings: UsdPreviewViewSettings,
 }
 
+/// Restore the document here, so its views open at once. In a window World
+/// this is the stand-in for the simulation's document of the same identity,
+/// which the simulation restores and then mirrors back.
 fn restore_usd_document(
     world: &mut World,
     snapshot: &DocumentSnapshot,
@@ -94,6 +99,23 @@ fn restore_usd_document(
     let origin = registry.host(id)?.document().origin().clone();
     let dirty = registry.host(id)?.document().is_dirty();
     drop(registry);
+    if world.contains_resource::<lunco_core::LocalCommandRoute>() {
+        let (Some(origin), Some(owner)) = (RestoredOrigin::of(&origin), RestoredOwner::of(owner))
+        else {
+            warn!(
+                "[WorkspaceState] {} has a non-UTF-8 path or a replicated owner; not restoring it",
+                snapshot.title
+            );
+            return None;
+        };
+        world.trigger(RestoreUsdDocument {
+            doc: id,
+            source: snapshot.source.clone(),
+            origin,
+            owner,
+            dirty,
+        });
+    }
     if let Some(mut workspace) = world.get_resource_mut::<lunco_workspace::WorkspaceResource>() {
         workspace.add_document(lunco_workspace::DocumentEntry {
             id,
