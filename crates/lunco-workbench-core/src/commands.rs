@@ -81,13 +81,21 @@ pub struct SetRequiredPerspective {
 #[Command(default, window)]
 pub struct ResetToDefaultPerspective {}
 
-/// Open or refresh an asset through its registered UI byte loader. Missing, invalid
-/// and unsupported resources remain visible in the shared resource window.
+/// Show an asset in the resource window, or read it again. The window says why it
+/// cannot show a missing, invalid or unsupported one.
 #[Command(default, window)]
 pub struct OpenAssetResource {
     /// Standard resource URI or a registered logical asset address.
     pub uri: String,
 }
+
+/// Close the resource window.
+#[Command(default, window)]
+pub struct CloseAssetResource {}
+
+/// Copy the address of the asset that the resource window shows.
+#[Command(default, window)]
+pub struct CopyAssetAddress {}
 
 /// Open an absolute HTTP(S) link through the shell's existing browser adapter.
 #[Command(window)]
@@ -102,6 +110,10 @@ pub struct SearchNavigation {
     pub query: String,
     pub category: String,
 }
+
+/// Close quick navigation without going anywhere.
+#[Command(default, window)]
+pub struct CloseNavigation {}
 
 /// Activate a current navigation entry after resolving its exact identity again.
 #[Command(default, window)]

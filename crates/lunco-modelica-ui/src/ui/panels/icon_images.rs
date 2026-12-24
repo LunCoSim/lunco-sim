@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 use lunco_modelica_source_roots::resources::ResourceContextHandle;
 use lunco_theme::Theme;
-use lunco_ui::egui_images::AssetUiSettings;
+use lunco_ui::AssetUiSettings;
 use lunco_ui::{
     DiagramOutline, DiagramShape, DiagramStroke, RuntimeUiImageState, RuntimeUiImages,
     RuntimeUiPicture, RuntimeUiPictureText,

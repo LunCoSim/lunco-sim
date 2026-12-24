@@ -3,10 +3,12 @@
 // Every dialog is one system surface over the same queue. The test opens the class
 // picker and the Fast Run setup of a package with two models, and the prompt for
 // unsaved changes, and answers them with their buttons and with Escape. It also
-// opens the help of a perspective.
+// opens the help of a perspective, and searches in quick navigation, whose field
+// moves the selection of its table, and reads files in the resource window.
 // Negative cases: a perspective and a button that are not there, a class that is not offered, an answer
 // without a dialog and a second setup are refused; a run whose end is before its start
-// asks again; Cancel returns to the setup as it was.
+// asks again; Cancel returns to the setup as it was; Enter without a match goes
+// nowhere; a file that is missing and an address of an unknown kind say so.
 // Screenshots are saved under target/scene-tests/.
 const TEST_KIND = "editor";
 
@@ -151,6 +153,43 @@ fn change_row(value) {
     })
 }
 
+const GO = "navigation";
+const RESOURCE = "resource";
+// Wait until `accept` holds for the table of destinations.
+fn destinations(accept, what) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let view = this.window_command("tables", "InspectRuntimeUiTables", #{ surface: GO });
+            if view == () { return false; }
+            this.answers += 1;
+            let found = view.data.tables;
+            let ok = found.len() == 1 && accept.call(found[0]);
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(ok, what + if ok { "" } else { ": " + found }));
+            true
+        }),
+    ])
+}
+fn type_query(text) { act("TypeRuntimeUiNode", #{ surface: GO, id: "navigation-query", text: text }) }
+
+// Wait until `accept` holds for the `<code>` element `id` of the resource window.
+fn code(id, accept, what) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let view = this.window_command("code", "InspectRuntimeUiCode", #{ surface: RESOURCE });
+            if view == () { return false; }
+            this.answers += 1;
+            let shown = if view.ok == true { view.data.editors.filter(|editor| editor.id == id) } else { [] };
+            let ok = shown.len() == 1 && accept.call(shown[0]);
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(ok, what + if ok { "" } else { ": " + shown }));
+            true
+        }),
+    ])
+}
+
 fn task(me, ctx) {
     seq([
         once(|m| { this.checks = []; }),
@@ -163,6 +202,52 @@ fn task(me, ctx) {
         shot("help"),
         key("Escape"),
         shows(DIALOG, [], ["Close"], "Escape closes the help"),
+
+        act("SearchNavigation", #{ category: "Actions" }),
+        destinations(|t| t.row_count > 2 && t.selected == t.visible_rows[0], "quick navigation selects the first destination"),
+        key("ArrowDown"),
+        key("ArrowDown"),
+        destinations(|t| t.selected == t.visible_rows[2] && t.focused == (), "the arrow keys move the selection and the keyboard stays in the field"),
+        shot("navigation"),
+        key("F10"),
+        shows("system-menu", ["Exit"], [], "the system menu opens over it"),
+        shows(GO, [], ["Go to…"], "and hides it"),
+        key("F10"),
+        shows(GO, ["Go to…"], [], "it returns when the menu closes"),
+        type_query("console"),
+        form(GO, |values| values.query == "console", "the field holds what was typed"),
+        destinations(|t| t.row_count > 0 && t.row_count < 9 && t.selected == t.visible_rows[0], "typing searches again"),
+        type_query(" 7492"),
+        form(GO, |values| values.query == " 7492", "a click selects what the next text replaces"),
+        destinations(|t| t.row_count == 0 && t.empty_shown, "a query without a match says so"),
+        key("Enter"),
+        answers(20),
+        shows(GO, ["No matching destinations."], [], "Enter without a match goes nowhere"),
+        act("SearchNavigation", #{ query: "console" }),
+        destinations(|t| t.row_count > 0 && t.selected == t.visible_rows[0], "a command searches in the open dialog"),
+        key("Enter"),
+        shows(GO, [], ["Go to…"], "Enter goes to the selected destination"),
+        act("SearchNavigation", #{}),
+        shows(GO, ["Go to…"], [], "it opens again"),
+        key("Escape"),
+        shows(GO, [], ["Go to…"], "Escape closes it"),
+
+        act("OpenAssetResource", #{ uri: "lunco://ui/navigation.css" }),
+        shows(RESOURCE, ["Copy address", "Reload", "Close"], ["Loading…"], "the resource window reads a text"),
+        code("resource-code", |editor| editor.text.contains("#navigation-root"), "and shows it"),
+        shot("resource_text"),
+        act("OpenAssetResource", #{ uri: "lunco://textures/tests/shadow_cache_grid.png" }),
+        shows(RESOURCE, ["Copy address"], ["Loading…"], "it reads a picture"),
+        answers(20),
+        shot("resource_picture"),
+        act("OpenAssetResource", #{ uri: "lunco://ui/not-there-7492.css" }),
+        shows(RESOURCE, ["Could not read it"], [], "a missing file says so"),
+        act("OpenAssetResource", #{ uri: "nowhere://file" }),
+        shows(RESOURCE, ["nothing here reads"], [], "an address of an unknown kind says so"),
+        press(RESOURCE, "Close"),
+        shows(RESOURCE, [], ["Close"], "Close closes the window"),
+        refused("CopyAssetAddress", #{}, "no resource is open"),
+
         once(|m| {
             let made = cmd("CreateNewScratchModel", #{ source: SOURCE, name: "DialogTest" });
             this.checks.push(t_true(made.ok == true, "made a package: " + made));

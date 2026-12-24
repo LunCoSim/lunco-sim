@@ -277,8 +277,8 @@ pub(crate) fn dismiss_runtime_ui(
             surface.dismiss_action.is_some() && matches!(*visibility, Visibility::Visible)
         })
     };
-    // A dialog lies above the other system surfaces. Escape in a popup of the
-    // surface closes the popup only.
+    // One modal system surface shows at a time, above the others. Escape in a
+    // popup of the surface closes the popup only.
     let system = dismissible()
         .filter(|(_, surface, _)| surface.owner == RuntimeUiSurfaceOwner::System)
         .max_by_key(|(_, surface, _)| surface.modal);

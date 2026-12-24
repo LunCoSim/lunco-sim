@@ -1509,9 +1509,9 @@ identity, Modelica package/source/member facts. Modelica package resources use t
 qualified hierarchy independently of physical `.mo` splitting and bind to a unique
 admitted source owner. Their immutable context carries source-root lifecycle;
 source operation mismatches cannot publish new package facts. Open document facts
-retire on document/Twin close. The common `AssetBytesLoader` and maintained egui
-image decoders serve documentation, bitmaps and `OpenAssetResource` previews;
-resource/source revisions invalidate bytes, images and textures together.
+retire on document/Twin close. `lunco_ui::ResourceAddresses` names what an address
+of each scheme stands for, and `RuntimeUiImages` loads the pictures of
+documentation, icons and the `OpenAssetResource` window.
 
 Task layouts are assembled through `workbench.perspectives.defaults` and
 `workbench.perspectives.twin` over `InspectWorkbench` capability facts. Reuse

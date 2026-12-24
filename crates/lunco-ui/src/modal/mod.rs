@@ -7,7 +7,6 @@
 //! that change the owner's state while the dialog is open.
 
 mod host;
-pub(crate) use host::DIALOG;
 
 use std::collections::HashMap;
 use std::sync::Arc;

@@ -470,6 +470,45 @@
       "placement": { "mode": "viewport" }
     },
     {
+      "id": "navigation",
+      "title": "Go to…",
+      "owner": "system",
+      "namespace": "navigation",
+      "template": "ui/navigation.html",
+      "stylesheet": "ui/navigation.css",
+      "interactive": true,
+      "modal": true,
+      "dismiss_action": "navigation.close",
+      "data_sources": [{ "source": "categories", "key": "key" }, { "source": "entries", "key": "key" }],
+      "tables": [
+        {
+          "id": "entries",
+          "source": "entries",
+          "empty": "No matching destinations.",
+          "row_action": "navigation.open",
+          "columns": [
+            { "field": "label", "header": "Name", "width": "40%" },
+            { "field": "category", "header": "Where", "width": "6rem" },
+            { "field": "detail", "header": "Path or description" }
+          ]
+        }
+      ],
+      "placement": { "mode": "viewport" }
+    },
+    {
+      "id": "resource",
+      "title": "Resource",
+      "owner": "application",
+      "overlay": true,
+      "user_dismissible": false,
+      "namespace": "resource",
+      "template": "ui/resource.html",
+      "stylesheet": "ui/resource.css",
+      "interactive": true,
+      "dismiss_action": "resource.close",
+      "placement": { "mode": "window", "anchor": "top_center", "offset": [0, 70], "width": 860, "height": 560 }
+    },
+    {
       "id": "scenario-download",
       "requires": "simulator",
       "title": "Scenario download",

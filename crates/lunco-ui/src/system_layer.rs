@@ -29,8 +29,8 @@ const ACTION_PREFIX: &str = "system.";
 #[derive(Resource, Default)]
 pub(crate) struct SystemLayer {
     open: bool,
-    /// Whether an application dialog waits for an answer.
-    pub(crate) dialog: bool,
+    /// The modal system surface in front, which has the keyboard.
+    front: Option<String>,
     /// The action that asked for a second press because it discards changes.
     confirm: Option<Discards>,
     problem: Option<Problem>,
@@ -51,13 +51,17 @@ struct Problem {
 }
 
 impl SystemLayer {
-    pub(crate) fn is_open(&self) -> bool {
-        self.open
-    }
-
     /// Whether the keyboard belongs to the system layer alone.
     pub(crate) fn holds_keyboard(&self) -> bool {
-        self.open || self.dialog
+        self.open || self.front.is_some()
+    }
+
+    /// Whether `surface` waits behind another modal system surface. One shows at
+    /// a time: the first the manifest declares.
+    pub(crate) fn covers(&self, surface: &RuntimeUiSurface) -> bool {
+        surface.modal
+            && surface.owner == RuntimeUiSurfaceOwner::System
+            && self.front.as_ref() != Some(&surface.layout_id)
     }
 
     fn show(&mut self, open: bool) {
@@ -81,6 +85,9 @@ pub(super) fn install(app: &mut App) {
             Update,
             (
                 publish_system_layer.before(mount_runtime_ui_surfaces),
+                choose_front_surface
+                    .after(publish_system_layer)
+                    .before(apply_runtime_ui_exposures),
                 hold_keyboard_focus,
             )
                 .in_set(lunco_core::RuntimeCycleSet::Ui),
@@ -299,7 +306,32 @@ fn publish_system_layer(
     }
 }
 
-/// While the menu or a dialog is open it has the keyboard: focus that lies
+fn choose_front_surface(
+    mut layer: ResMut<SystemLayer>,
+    manifest: Res<RuntimeUiManifestState>,
+    exposures: Res<EngineExposures>,
+) {
+    if !exposures.is_changed() && !manifest.is_changed() {
+        return;
+    }
+    let front = manifest
+        .manifest()
+        .into_iter()
+        .flat_map(|manifest| &manifest.surfaces)
+        .filter(|surface| surface.modal && surface.owner == RuntimeUiSurfaceOwner::System)
+        .find(|surface| {
+            exposures
+                .surfaces
+                .get(&surface.namespace)
+                .is_some_and(|exposure| exposure.visible)
+        })
+        .map(|surface| surface.id.clone());
+    if layer.front != front {
+        layer.front = front;
+    }
+}
+
+/// While a modal system surface shows it has the keyboard: focus that lies
 /// elsewhere, or that something else takes, returns to the control its HTML marks
 /// with `tag:ui_focus_start="true"`. Controls mount in no particular order, so the
 /// first one present may be the wrong one to press.
@@ -312,17 +344,16 @@ fn hold_keyboard_focus(
     children: Query<&Children>,
     controls: Query<&Tags, With<bevy::input_focus::tab_navigation::TabIndex>>,
 ) {
-    if !layer.holds_keyboard() {
+    let Some(holder) = &layer.front else {
         if std::mem::take(&mut *held) {
             focus.clear();
         }
         return;
-    }
+    };
     *held = true;
-    let holder = if layer.open { MENU } else { modal::DIALOG };
     let root = roots
         .iter()
-        .find(|(_, surface)| surface.layout_id == holder)
+        .find(|(_, surface)| surface.layout_id == *holder)
         .map(|(root, _)| root);
     let focused = focus
         .get()

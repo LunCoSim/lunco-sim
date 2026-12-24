@@ -29,7 +29,12 @@
 //! it takes focus from Tab, the pointer and the View → HUD controls menu; Up,
 //! Down, Page Up, Page Down, Home and End move between rows and scroll the
 //! focused row into view; Enter, Space or a press selects the row and emits
-//! `row_action` with the row's `key` and the table id. Classes for the
+//! `row_action` with the row's `key` and the table id.
+//!
+//! A text input of the same surface with `tag:ui_table_keys="crops"` drives the
+//! table while it is being typed in: every publication selects the first row, Up,
+//! Down, Page Up and Page Down move the selection, and Enter activates the
+//! selected row. Classes for the
 //! stylesheet: `table-header`, `table-heading`, `table-body`, `table-row` (with
 //! `table-row-odd` on every second row and `table-row-selected` on the selected
 //! one), `table-cell` and `table-empty`. The stylesheet lays out the table
@@ -42,6 +47,9 @@ use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::{FocusedInput, InputFocus, InputFocusVisible};
 
 const MAX_COLUMNS: usize = 12;
+
+/// Tag of a text input that names the table its keys move through.
+const DRIVES: &str = "ui_table_keys";
 
 /// Rows kept mounted above and below the ones in view.
 const ROW_MARGIN: usize = 4;
@@ -82,6 +90,10 @@ struct TableParts {
     fit_width: f32,
     /// The place the keyboard moves focus to.
     focus_next: Option<usize>,
+    /// A text input moves the selection.
+    driven: bool,
+    /// The place to scroll into view without taking the focus.
+    reveal_next: Option<usize>,
     /// The mounted rows no longer show the state above.
     stale: bool,
 }
@@ -321,7 +333,7 @@ fn mounted_places(
     view: f32,
     row_height: f32,
     count: usize,
-    keep: [Option<usize>; 2],
+    keep: [Option<usize>; 3],
 ) -> Vec<usize> {
     let first = ((scroll / row_height).floor() as usize).min(count);
     let last = (((scroll + view) / row_height).ceil() as usize).min(count);
@@ -441,6 +453,8 @@ fn attach_tables(
             end: 0.0,
             fit_width: 0.0,
             focus_next: None,
+            driven: false,
+            reveal_next: None,
             stale: false,
         });
     }
@@ -454,6 +468,7 @@ fn read_tables(
     roots: Query<(Entity, &RuntimeUiSurface)>,
     parents: Query<&ChildOf>,
     mut tables: Query<(Entity, &Tags, &mut TableParts)>,
+    drivers: Query<(Entity, &Tags), With<RuntimeUiHtmlInput>>,
     mut texts: Query<&mut Text>,
     mut nodes: Query<&mut Node>,
 ) {
@@ -520,7 +535,11 @@ fn read_tables(
         if parts.revision.is_some() && !sources.is_changed() {
             continue;
         }
-        let Some(source) = parts.built_for.as_ref().map(|table| table.source.clone()) else {
+        let Some((id, source)) = parts
+            .built_for
+            .as_ref()
+            .map(|table| (table.id.clone(), table.source.clone()))
+        else {
             continue;
         };
         let revision = sources.revision(&parts.namespace, &source);
@@ -544,6 +563,15 @@ fn read_tables(
             && !parts.places.contains_key(key)
         {
             parts.selected = None;
+        }
+        let root = runtime_ui_surface_ancestor(entity, &roots, &parents);
+        parts.driven = drivers.iter().any(|(input, tags)| {
+            tags.tags().get(DRIVES) == Some(&id)
+                && runtime_ui_surface_ancestor(input, &roots, &parents) == root
+        });
+        if parts.driven {
+            parts.selected = parts.order.first().cloned();
+            parts.reveal_next = Some(0);
         }
         parts.revision = Some(revision);
         parts.stale = true;
@@ -609,7 +637,11 @@ fn mount_rows(
             .and_then(|row| parts.places.get(&row.key))
             .copied();
         let focus_next = parts.focus_next.take().filter(|place| *place < count);
-        if let Some(place) = focus_next.or(focused_place.filter(|_| focus_moved)) {
+        let reveal_next = parts.reveal_next.take().filter(|place| *place < count);
+        if let Some(place) = focus_next
+            .or(reveal_next)
+            .or(focused_place.filter(|_| focus_moved))
+        {
             let shown = reveal(scroll.y, view, row_height, place);
             if shown != scroll.y {
                 scroll.y = shown;
@@ -644,12 +676,19 @@ fn mount_rows(
                 header.left = Val::Px(-scroll.x);
             }
         }
+        // Enter in the input activates the selected row's node.
+        let selected_place = parts
+            .selected
+            .as_ref()
+            .filter(|_| parts.driven)
+            .and_then(|key| parts.places.get(key))
+            .copied();
         let places = mounted_places(
             scroll.y.clamp(0.0, end),
             view,
             row_height,
             count,
-            [focused_place, focus_next],
+            [focused_place, focus_next, selected_place],
         );
         if !parts.stale
             && places
@@ -828,20 +867,88 @@ fn step_table_rows(
     else {
         return;
     };
-    let last = parts.order.len().saturating_sub(1);
     let next = match key {
-        KeyCode::ArrowDown => place + 1,
-        KeyCode::ArrowUp => place.saturating_sub(1),
-        KeyCode::PageDown => place + parts.page,
-        KeyCode::PageUp => place.saturating_sub(parts.page),
         KeyCode::Home => 0,
-        KeyCode::End => last,
-        _ => return,
-    }
-    .min(last);
+        KeyCode::End => parts.order.len().saturating_sub(1),
+        _ => match parts.step(place, key) {
+            Some(next) => next,
+            None => return,
+        },
+    };
     event.propagate(false);
     if next != place {
         parts.focus_next = Some(next);
+    }
+}
+
+impl TableParts {
+    /// The place an arrow or page key leads to from `place`.
+    fn step(&self, place: usize, key: KeyCode) -> Option<usize> {
+        let next = match key {
+            KeyCode::ArrowDown => place + 1,
+            KeyCode::ArrowUp => place.saturating_sub(1),
+            KeyCode::PageDown => place + self.page,
+            KeyCode::PageUp => place.saturating_sub(self.page),
+            _ => return None,
+        };
+        Some(next.min(self.order.len().saturating_sub(1)))
+    }
+}
+
+/// Keys pressed in an input that drives a table: the arrow and page keys move
+/// the selection and Enter activates the selected row.
+fn drive_table(
+    mut event: On<FocusedInput<KeyboardInput>>,
+    inputs: Query<&Tags, With<RuntimeUiTextInput>>,
+    roots: Query<(Entity, &RuntimeUiSurface)>,
+    parents: Query<&ChildOf>,
+    mut tables: Query<(Entity, &mut TableParts)>,
+    mut commands: Commands,
+) {
+    if event.input.state != ButtonState::Pressed {
+        return;
+    }
+    let input = event.focused_entity;
+    let Some(id) = inputs
+        .get(input)
+        .ok()
+        .and_then(|tags| tags.tags().get(DRIVES))
+    else {
+        return;
+    };
+    let root = runtime_ui_surface_ancestor(input, &roots, &parents);
+    let Some((_, mut parts)) = tables.iter_mut().find(|(table, parts)| {
+        parts
+            .built_for
+            .as_ref()
+            .is_some_and(|table| table.id == *id)
+            && runtime_ui_surface_ancestor(*table, &roots, &parents) == root
+    }) else {
+        return;
+    };
+    let place = parts
+        .selected
+        .as_ref()
+        .and_then(|key| parts.places.get(key))
+        .copied();
+    let key = event.input.key_code;
+    if matches!(key, KeyCode::Enter | KeyCode::NumpadEnter) {
+        event.propagate(false);
+        let row = parts
+            .rows
+            .iter()
+            .find(|row| Some(&row.key) == parts.selected.as_ref());
+        if let Some(row) = row.filter(|_| !event.input.repeat) {
+            commands.trigger(accessibility::ActivateControl(row.entity));
+        }
+    } else if let Some(next) = parts.step(place.unwrap_or(0), key) {
+        event.propagate(false);
+        let selected = parts.order.get(next).cloned();
+        if parts.selected != selected {
+            parts.selected = selected;
+            parts.reveal_next = Some(next);
+            parts.stale = true;
+        }
     }
 }
 
@@ -1018,6 +1125,7 @@ pub(super) fn install(app: &mut App) {
             ));
         });
     app.add_observer(step_table_rows)
+        .add_observer(drive_table)
         .add_observer(select_row)
         .add_systems(
             Update,
@@ -1071,15 +1179,15 @@ mod tests {
     fn only_rows_near_the_view_are_mounted() {
         // 10 rows fit in the view.
         let places = |scroll, keep| mounted_places(scroll, 200.0, 20.0, 5000, keep);
-        assert_eq!(places(0.0, [None, None]), (0..14).collect::<Vec<_>>());
-        assert_eq!(places(2010.0, [None, None]), (96..115).collect::<Vec<_>>());
+        assert_eq!(places(0.0, [None; 3]), (0..14).collect::<Vec<_>>());
+        assert_eq!(places(2010.0, [None; 3]), (96..115).collect::<Vec<_>>());
         assert_eq!(
-            places(99_800.0, [None, None]),
+            places(99_800.0, [None; 3]),
             (4986..5000).collect::<Vec<_>>()
         );
-        let kept = places(2000.0, [Some(3), Some(100)]);
+        let kept = places(2000.0, [Some(3), Some(100), None]);
         assert_eq!((kept[0], kept[1], kept.len()), (3, 96, 19));
-        assert!(mounted_places(0.0, 200.0, 20.0, 0, [Some(3), None]).is_empty());
+        assert!(mounted_places(0.0, 200.0, 20.0, 0, [Some(3), None, None]).is_empty());
     }
 
     #[test]

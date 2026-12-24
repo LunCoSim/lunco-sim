@@ -2052,6 +2052,7 @@ fn only_explicit_drag_handle_moves_its_draggable_surface_root() {
         .add_message::<RuntimeUiSurfaceResized>()
         .add_message::<RuntimeUiSurfaceReset>()
         .init_resource::<RuntimeSurfaceLayouts>()
+        .init_resource::<system_layer::SystemLayer>()
         .init_resource::<RuntimeUiDiagnostics>()
         .add_systems(Update, apply_runtime_ui_surface_interactions);
     app.world_mut().spawn((Window::default(), PrimaryWindow));
@@ -2163,6 +2164,7 @@ fn only_explicit_resize_handle_changes_resizable_surface_size() {
         .add_message::<RuntimeUiSurfaceResized>()
         .add_message::<RuntimeUiSurfaceReset>()
         .init_resource::<RuntimeSurfaceLayouts>()
+        .init_resource::<system_layer::SystemLayer>()
         .init_resource::<RuntimeUiDiagnostics>()
         .add_systems(Update, apply_runtime_ui_surface_interactions);
     app.world_mut().spawn((Window::default(), PrimaryWindow));
@@ -2488,6 +2490,7 @@ fn non_recording_surface_does_not_wait_for_render_acknowledgement() {
     let initial_revision = exposures.revision;
     app.insert_resource(exposures)
         .init_resource::<RuntimeSurfaceLayouts>()
+        .init_resource::<system_layer::SystemLayer>()
         .init_resource::<RuntimeUiDiagnostics>()
         .insert_resource(RuntimeUiManifestState {
             applied: Some(1),
@@ -2663,6 +2666,7 @@ fn mounted_surface_is_fully_despawned_when_exposure_or_user_visibility_turns_off
         let revision = exposures.revision;
         app.insert_resource(exposures)
             .init_resource::<RuntimeSurfaceLayouts>()
+            .init_resource::<system_layer::SystemLayer>()
             .init_resource::<RuntimeUiDiagnostics>()
             .insert_resource(RuntimeUiManifestState {
                 applied: Some(1),
@@ -2746,6 +2750,7 @@ fn retained_unmounted_surface_is_fully_despawned_when_exposure_turns_off() {
     let revision = exposures.revision;
     app.insert_resource(exposures)
         .init_resource::<RuntimeSurfaceLayouts>()
+        .init_resource::<system_layer::SystemLayer>()
         .init_resource::<RuntimeUiDiagnostics>()
         .insert_resource(RuntimeUiManifestState {
             applied: Some(1),

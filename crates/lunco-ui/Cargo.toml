@@ -30,9 +30,7 @@ bevy = { workspace = true, features = [
     "mouse",
 ] }
 bevy_egui = { workspace = true, features = ["render"] }
-egui_extras = { version = "0.36", features = ["image"] }
 image = { workspace = true }
-mime_guess2 = "2.3.1"
 bevy_flair = { workspace = true }
 bevy_hui = { workspace = true, features = ["picking"] }
 lunco-doc = { path = "../lunco-doc" }

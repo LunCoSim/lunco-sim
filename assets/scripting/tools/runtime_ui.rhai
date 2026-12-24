@@ -122,6 +122,11 @@ fn on_action(ctx) {
     if action.starts_with("environment.") { return environment_action(action, parameters); }
     // A row of the Inspector. The form's text keeps every digit.
     if action == "dialog.answer" { return cmd("AnswerModal", #{ button: parameters.button }); }
+    if action == "navigation.open" { return cmd("ActivateNavigationEntry", #{ id: parameters.key }); }
+    if action == "navigation.close" { return cmd("CloseNavigation", #{}); }
+    if action == "resource.reload" { return cmd("OpenAssetResource", #{ uri: parameters.uri }); }
+    if action == "resource.copy" { return cmd("CopyAssetAddress", #{}); }
+    if action == "resource.close" { return cmd("CloseAssetResource", #{}); }
     if action == "dialog.dismiss" { return cmd("CloseModal", #{}); }
     if action == "property.edit" { return cmd("EditPropertyRow", #{ panel: parameters.panel, row: parameters.row, value: parameters.fields[parameters.row] }); }
     if action == "property.press" { return cmd("EditPropertyRow", #{ panel: parameters.panel, row: parameters.row, value: "" }); }

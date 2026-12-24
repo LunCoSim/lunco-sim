@@ -210,7 +210,6 @@ pub(crate) fn render_workbench(
         .remove_resource::<DeferredWorldTriggers>()
         .expect("workbench render queue was installed above");
     deferred.apply(world);
-    crate::navigation::render_search(&ctx, world);
     if let Some(gate) = world.get_resource::<ScenePickGate>() {
         viewport::reserve_overlay_pointer(&ctx, gate.overlay_regions());
     }

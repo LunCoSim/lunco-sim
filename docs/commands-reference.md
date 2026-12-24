@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**437 commands** across **63** crates. All documented.
+**440 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -127,7 +127,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-usd-viewport-core`](#lunco-usd-viewport-core) (18 commands)
 - [`lunco-viz`](#lunco-viz) (7 commands)
 - [`lunco-workbench-browser`](#lunco-workbench-browser) (2 commands)
-- [`lunco-workbench-core`](#lunco-workbench-core) (18 commands)
+- [`lunco-workbench-core`](#lunco-workbench-core) (21 commands)
 - [`lunco-workbench-file-ops`](#lunco-workbench-file-ops) (7 commands)
 - [`lunco-workbench-guided-ui`](#lunco-workbench-guided-ui) (15 commands)
 - [`lunco-workbench-help-ui`](#lunco-workbench-help-ui) (1 command)
@@ -5721,6 +5721,20 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `id` | `String` |  The identifier of the perspective to activate. |
 
+#### `CloseAssetResource`
+
+ Close the resource window.
+
+- *defined in:* `crates/lunco-workbench-core/src/commands.rs`
+- *fields:* none — call with `CloseAssetResource` (no params)
+
+#### `CloseNavigation`
+
+ Close quick navigation without going anywhere.
+
+- *defined in:* `crates/lunco-workbench-core/src/commands.rs`
+- *fields:* none — call with `CloseNavigation` (no params)
+
 #### `CloseTab`
 
  Request the workbench close a multi-instance tab, if open.
@@ -5731,6 +5745,13 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `kind` | `String` |  The [`crate::InstancePanel::kind`] to close. |
 | `instance` | `u64` |  The tab's instance discriminant, typically a document id. |
+
+#### `CopyAssetAddress`
+
+ Copy the address of the asset that the resource window shows.
+
+- *defined in:* `crates/lunco-workbench-core/src/commands.rs`
+- *fields:* none — call with `CopyAssetAddress` (no params)
 
 #### `FocusPanel`
 
@@ -5754,8 +5775,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `OpenAssetResource`
 
- Open or refresh an asset through its registered UI byte loader. Missing, invalid
- and unsupported resources remain visible in the shared resource window.
+ Show an asset in the resource window, or read it again. The window says why it
+ cannot show a missing, invalid or unsupported one.
 
 - *defined in:* `crates/lunco-workbench-core/src/commands.rs`
 

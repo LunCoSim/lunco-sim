@@ -101,6 +101,7 @@ impl Plugin for ModelicaCommandsPlugin {
 
         // All typed commands, collected by the `register_commands!`
         // invocation below (path form supports the split submodules).
+        crate::ui::uri_handler::register_addresses(app);
         register_all_commands(app);
         doc::install_save_adapters(app);
         app.add_observer(lifecycle::open_scratch_model_tab);

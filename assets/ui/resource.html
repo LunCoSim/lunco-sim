@@ -1,0 +1,22 @@
+<template>
+  <property name="path">—</property>
+  <property name="uri">—</property>
+  <property name="note">—</property>
+  <property name="picture">—</property>
+
+  <node id="resource-root" pickable="true false">
+    <node id="resource-head">
+      <text id="resource-path" tag:ui_tooltip="{uri}">{path}</text>
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="resource.copy"><text>Copy address</text></button>
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="resource.reload" tag:uri="{uri}"><text>Reload</text></button>
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="resource.close"><text>Close</text></button>
+    </node>
+    <text tag:class="panel-note" tag:ui_show="has_note">{note}</text>
+    <node id="resource-text" tag:ui_show="has_text">
+      <code id="resource-code" tag:ui_code="resource" tag:aria_label="Text of the resource" />
+    </node>
+    <node id="resource-picture" tag:ui_show="has_picture" tag:ui_scroll_area="vertical">
+      <image id="resource-image" tag:ui_image="{picture}" />
+    </node>
+  </node>
+</template>

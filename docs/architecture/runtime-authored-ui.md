@@ -339,7 +339,8 @@ Twin cannot supply its own.
 |---|---|
 | Drawing | Surfaces with `"owner": "system"` use their own camera, above the one for other overlays, and the bundled theme instead of the live one |
 | F10 | `lunco_ui` reads it from the keyboard. An input profile, a binding command or a shortcut recorder that names it is refused (`lunco_input_core::SYSTEM_KEY`) |
-| Keyboard | While the menu or a dialog is open it holds the focus, and no key reaches the scene or the rest of the interface. Escape closes the menu first |
+| One at a time | Of the modal system surfaces that are open, only the first the manifest declares shows: the menu, then what the application must ask, then quick navigation |
+| Keyboard | While a modal system surface shows it holds the focus, and no key reaches the scene or the rest of the interface. Escape closes the menu first |
 | Actions | `system.*` actions mean something only from a system surface, and no command opens the menu or chooses the interface. `system.update.install` and the like go to the part they name, which observes `SystemLayerAction` |
 | Files | Relative paths in the application's manifest; another scheme is refused |
 | Default interface | `DefaultInterface` sets the active Twin's surfaces, layouts and theme aside. Data the Twin publishes is still accepted |
@@ -1267,6 +1268,11 @@ and the View → HUD controls menu focus it; Up, Down, Page Up, Page Down, Home 
 End move between rows and scroll the focused row into view; Enter, Space or a
 press selects the row and emits `row_action` with the row's `key` and the
 `table` id. The body scrolls with the wheel.
+
+A search field drives a table with `tag:ui_table_keys="<table id>"` on the text
+input of the same surface. The keyboard stays in the field: each publication
+selects the first row, Up, Down, Page Up and Page Down move the selection, and
+Enter activates the selected row. `ui/navigation.html` is an example.
 
 `"row_class": "state"` adds the class `table-row-<value>` for each row's `state`
 field, for example to colour errors. `"follow_end": true` is for logs: while the
@@ -2211,7 +2217,7 @@ status and semantic actions. Its source link routes through the generic
 `OpenWebUrl` command: the workbench validates an absolute HTTP(S) URL without
 embedded credentials and delegates browser opening to its existing egui adapter.
 Other schemes fail as terminal command results. File and logical asset previews
-continue to use `OpenAssetResource` and their registered byte loaders.
+use `OpenAssetResource`, which opens the resource window.
 
 Collection definitions may name an authored `scrollbar` track node. The shared
 runtime binds Bevy's maintained `Scrollbar`/`ScrollbarThumb` to that collection's

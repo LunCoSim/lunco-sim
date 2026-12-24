@@ -7,7 +7,7 @@
 use super::*;
 use bevy::tasks::{IoTaskPool, Task, block_on, poll_once};
 use lunco_assets_core::registered_read::AssetReadTarget;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 const TAG: &str = "ui_image";
 
@@ -36,6 +36,56 @@ pub enum RuntimeUiImageState<'a> {
     /// On screen, with its own size in pixels.
     Ready(UVec2),
     Failed(&'a str),
+}
+
+/// Shared UI resource budget, persisted through the application settings owner.
+#[derive(bevy::prelude::Resource, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AssetUiSettings {
+    pub max_resource_bytes: usize,
+    pub max_text_preview_bytes: usize,
+}
+impl Default for AssetUiSettings {
+    fn default() -> Self {
+        Self {
+            max_resource_bytes: 64 * 1024 * 1024,
+            max_text_preview_bytes: 64 * 1024,
+        }
+    }
+}
+impl lunco_settings::SettingsSection for AssetUiSettings {
+    const KEY: &'static str = "asset_ui";
+    fn validate_section(&self) -> Result<(), String> {
+        if self.max_resource_bytes == 0 || self.max_text_preview_bytes == 0 {
+            return Err("UI asset byte budget must be positive".into());
+        }
+        Ok(())
+    }
+}
+
+/// Finds what a resource address of one scheme stands for. It reads nothing.
+pub type ResourceResolver = fn(&World, &str) -> Result<AssetReadTarget, String>;
+
+/// What the address of a resource means, by scheme. A language registers its own
+/// scheme, so whoever shows a resource needs to know no language.
+#[derive(Resource, Default)]
+pub struct ResourceAddresses(BTreeMap<String, ResourceResolver>);
+
+impl ResourceAddresses {
+    pub fn register(&mut self, scheme: &str, resolver: ResourceResolver) {
+        self.0.insert(scheme.to_ascii_lowercase(), resolver);
+    }
+
+    /// Where the bytes of `uri` are.
+    pub fn resolve(world: &World, uri: &str) -> Result<AssetReadTarget, String> {
+        let scheme = lunco_assets_path::uri_scheme(uri)
+            .ok_or_else(|| format!("`{uri}` is not an address"))?
+            .to_ascii_lowercase();
+        let resolver = world
+            .get_resource::<Self>()
+            .and_then(|addresses| addresses.0.get(&scheme))
+            .ok_or_else(|| format!("nothing here reads `{scheme}:` addresses"))?;
+        resolver(world, uri)
+    }
 }
 
 /// The images that owners of application panels asked for, by address.

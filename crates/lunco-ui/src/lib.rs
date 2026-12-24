@@ -47,7 +47,6 @@ mod diagram_html;
 mod diagram_owner;
 mod diagram_text;
 mod dock_panels;
-pub mod egui_images;
 mod folds;
 mod forms;
 mod huds;
@@ -105,7 +104,7 @@ pub use diagram_owner::{
 pub use folds::{RuntimeUiFolds, ToggleRuntimeUiRow};
 pub use forms::*;
 pub use huds::*;
-pub use images::{RuntimeUiImageState, RuntimeUiImages};
+pub use images::{AssetUiSettings, ResourceAddresses, RuntimeUiImageState, RuntimeUiImages};
 pub use input_regions::*;
 use lazy_rows::*;
 pub use manifest::*;

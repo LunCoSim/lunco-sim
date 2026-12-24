@@ -439,8 +439,9 @@ in their own layers. A tutorial only projects metadata from that stage.
 ## Language resources use the same reader
 
 Interpret a language reference once, then return a typed asset location. Use
-`lunco-assets-core::registered_read` for bounded source/directory bytes and the
-`lunco-ui::egui_images::AssetBytesLoader` for egui. Do not add
+`lunco-assets-core::registered_read` for bounded source/directory bytes, register
+the scheme with `lunco_ui::ResourceAddresses`, and load pictures through
+`lunco_ui::RuntimeUiImages`. Do not add
 per-language byte readers, cache searches, percent decoders or pending-load
 caches. Standard URI components decode at their boundary; literal internal
 asset addresses do not. Scheme case normalizes without changing name/path case.
@@ -455,7 +456,7 @@ For Modelica, use `resource_uri` language facts and `SourceRootRegistry`'s
 resource context. Package declarations come from admitted parsed sources, not
 palette entries. Preserve the qualified resource hierarchy when packages share
 one file. UI links dispatch `OpenAssetResource`; documentation and Bitmap
-painting consume the same asynchronous asset/image pipeline.
+painting use the same image loader.
 
 Admit filesystem source roots through `canonical_directory_root` and the shared
 store installer. Invalid configured roots reject visibly; do not substitute the

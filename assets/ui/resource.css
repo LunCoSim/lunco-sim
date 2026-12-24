@@ -1,0 +1,37 @@
+@import "form_controls.css";
+
+#resource-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  row-gap: 10px;
+  border-width: 1px;
+  border-color: var(--panel-border);
+  border-radius: 10px;
+  background-color: var(--panel-background);
+  color: var(--text-color);
+  font-family: "LunCo UI";
+  overflow: hidden;
+}
+
+#resource-head { display: flex; flex-shrink: 0; align-items: center; column-gap: 8px; }
+#resource-path {
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-width: 0px;
+  overflow: hidden;
+  -bevy-line-break: no-wrap;
+  font-size: var(--font-body);
+}
+#resource-text { flex-direction: column; flex-grow: 1; min-height: 0px; }
+#resource-picture {
+  flex-direction: column;
+  flex-grow: 1;
+  flex-basis: 0px;
+  min-height: 0px;
+  align-items: center;
+  overflow: scroll;
+}
+#resource-image { max-width: 100%; }

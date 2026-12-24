@@ -5,10 +5,9 @@ use lunco_exposure_core::{EngineExposures, ExposureValue};
 
 use super::{ModalBody, ModalButton, ModalQueue};
 use crate::property_panel::publish_property_panel;
-use crate::system_layer::SystemLayer;
 
 /// Surface id, exposure namespace and form id.
-pub(crate) const DIALOG: &str = "dialog";
+const DIALOG: &str = "dialog";
 
 pub(super) fn publish_dialog(world: &mut World, mut shown: Local<bool>) {
     let request = world
@@ -42,11 +41,6 @@ pub(super) fn publish_dialog(world: &mut World, mut shown: Local<bool>) {
                 ExposureValue::Array(buttons),
             )
         });
-    let mut layer = world.resource_mut::<SystemLayer>();
-    if layer.dialog != request.is_some() {
-        layer.dialog = request.is_some();
-    }
-    let menu_open = layer.is_open();
     let Some((id, title, body, buttons)) = request else {
         if std::mem::take(&mut *shown) {
             // Drop the rows, and with them the edits of the closed dialog.
@@ -75,6 +69,5 @@ pub(super) fn publish_dialog(world: &mut World, mut shown: Local<bool>) {
     surface.property("text", text);
     surface.property("has_rows", matches!(body, ModalBody::Rows(_)));
     surface.property("buttons", buttons);
-    // The system menu is the way out of everything, a dialog included.
-    surface.visible(!menu_open);
+    surface.visible(true);
 }

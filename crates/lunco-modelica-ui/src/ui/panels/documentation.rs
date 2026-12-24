@@ -8,7 +8,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use bevy::prelude::*;
 use lunco_exposure_core::{EngineExposures, ExposureValue};
 use lunco_modelica_source_roots::resources::ResourceContextHandle;
-use lunco_ui::egui_images::AssetUiSettings;
+use lunco_ui::AssetUiSettings;
 use lunco_ui::{RuntimeUiImageState, RuntimeUiImages, escape_rich_text};
 use lunco_workbench_core::PanelCtx;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};

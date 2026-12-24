@@ -554,6 +554,7 @@ pub(crate) fn apply_runtime_ui_exposures(
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<UiScale>>,
     theme: SurfaceTheme,
+    system_layer: Res<system_layer::SystemLayer>,
     mut diagnostics: ResMut<RuntimeUiDiagnostics>,
     mut roots: Query<(
         Entity,
@@ -607,7 +608,8 @@ pub(crate) fn apply_runtime_ui_exposures(
             ),
             available: exposure.is_some_and(|exposure| exposure.visible)
                 && runtime_ui_is_allowed(&surface, layout.as_deref(), gates.as_deref())
-                && placement.is_some(),
+                && placement.is_some()
+                && !system_layer.covers(&surface),
         };
         let should_be_visible = visibility_state.visible();
         // Only recording surfaces need to wait for the cross-world render

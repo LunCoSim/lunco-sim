@@ -602,24 +602,6 @@ impl Plugin for ModelicaUiPlugin {
             .add_systems(Update, derive_doc_title)
             .add_systems(Startup, register_settings_submenu)
             .add_systems(Startup, register_edit_menu)
-            // Image-loader install is a first-frame one-shot — runs
-            // in the egui primary-context pass until the context is
-            // ready and the loaders land, then the marker resource
-            // `ImageLoadersInstalled` short-circuits the run_if and
-            // Bevy stops calling us entirely.
-            .add_systems(
-                bevy_egui::EguiPrimaryContextPass,
-                (
-                    refresh_resource_image_cache,
-                    install_image_loaders_once.run_if(bevy::ecs::schedule::common_conditions::not(
-                        bevy::ecs::schedule::common_conditions::resource_exists::<
-                            ImageLoadersInstalled,
-                        >,
-                    )),
-                )
-                    .chain()
-                    .before(lunco_workbench_core::WorkbenchRenderSet),
-            )
             .register_instance_panel(panels::graphs::ModelicaPlotPanel)
             .init_resource::<lunco_experiments_ui::ExperimentVisibility>()
             .init_resource::<lunco_experiments_ui::PlotPanelStates>()
@@ -1137,46 +1119,6 @@ fn register_edit_menu(world: &mut World) {
     });
 }
 
-/// Marker resource — inserted by
-/// [`install_image_loaders_once`] once the egui context is ready and
-/// the loaders are wired. The system's `run_if(not(resource_exists))`
-/// condition means Bevy stops scheduling the system after this
-/// resource appears, so we pay exactly one successful install plus
-/// however many frames we had to wait for the context to come up
-/// (typically one or two).
-#[derive(bevy::prelude::Resource)]
-struct ImageLoadersInstalled;
-
-/// First-frame egui image-loader registration. Gated by a `run_if`
-/// so Bevy stops scheduling it after the first successful install —
-/// no per-frame cost at all, not even a function-call return.
-fn install_image_loaders_once(
-    mut commands: bevy::prelude::Commands,
-    mut contexts: bevy_egui::EguiContexts,
-    server: Res<bevy::asset::AssetServer>,
-    resources: Res<lunco_modelica_source_roots::resources::ResourceContextHandle>,
-    settings: Res<lunco_ui::egui_images::AssetUiSettings>,
-) {
-    let Ok(ctx) = contexts.ctx_mut() else {
-        // Context not ready yet — the run_if keeps scheduling us so
-        // we get another shot next frame.
-        return;
-    };
-    // The language supplies package facts to the common asset byte loader.
-    let resources = resources.clone();
-    ctx.add_bytes_loader(std::sync::Arc::new(
-        lunco_ui::egui_images::AssetBytesLoader::new(
-            "modelica",
-            server.clone(),
-            settings.max_resource_bytes,
-            move |uri| resources.resolve(uri),
-        ),
-    ));
-    bevy::log::info!("installed shared asset byte loading for Modelica resources");
-
-    commands.insert_resource(ImageLoadersInstalled);
-}
-
 /// Forward newly-pushed [`lunco_status_core::status_bus::StatusBus`]
 /// events to the shared [`lunco_ui::log::LogBuffer`].
 ///
@@ -1309,22 +1251,5 @@ mod tests {
             "the dead entity must still be unlinked — this system is the only unlinker, \
              so leaking it would hand panels a despawned entity via `simulator_for`"
         );
-    }
-}
-
-/// Resource scope and source revisions invalidate bytes, decoded images and
-/// textures together. Detached workers retain discarded slots, so old results
-/// cannot repopulate a replacement context's cache.
-fn refresh_resource_image_cache(
-    mut contexts: bevy_egui::EguiContexts,
-    resources: Res<lunco_modelica_source_roots::resources::ResourceContextHandle>,
-    mut epoch: Local<Option<u64>>,
-) {
-    let current = lunco_modelica_ast::source_memo::source_epoch();
-    if resources.is_changed() || *epoch != Some(current) {
-        if let Ok(ctx) = contexts.ctx_mut() {
-            lunco_ui::egui_images::invalidate_resource_images(ctx);
-            *epoch = Some(current);
-        }
     }
 }

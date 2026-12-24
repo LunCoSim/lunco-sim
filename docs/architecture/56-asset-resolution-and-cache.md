@@ -794,8 +794,8 @@ overlays share their immutable byte Arc without copying it at open.
 
 `lunco-assets-core::registered_read` owns bounded reads through registered
 sources and admitted directories. USD preparation and UI byte loading consume
-that owner. `lunco-ui::egui_images::AssetBytesLoader` supplies one
-asynchronous pending/ready/failed state machine; a language adapter returns an
+that owner. `lunco_ui::ResourceAddresses` holds one resolver for each scheme: a
+language registers the function that turns its address into an
 `AssetReadTarget`, not bytes or another reader. Standard `file:` URIs use
 `lunco-storage` decoding, while internal logical addresses retain literal `#`
 and `%`. Scheme names normalize to lower case; package names, authorities and
@@ -821,23 +821,20 @@ The storage URI boundary accepts RFC 8089's authority form (`file:///path`)
 and minimal absolute form (`file:/path`); both use the maintained `url` crate
 for native conversion and reject malformed escapes, queries and fragments.
 
-The workbench's `OpenAssetResource` previews these same requests. Invalid links
-handled by a registered scheme remain in-app with their diagnostic. Text
-previews are bounded by `asset_ui.max_text_preview_bytes`; resource reads use
-`asset_ui.max_resource_bytes`. Native raster decoding uses egui's maintained
-asynchronous image loader. Source/root revisions clear bytes, decoded images
-and textures together. Detached byte workers retain discarded result slots. Scope invalidation also
-replaces the maintained raster decoder instance: completed old decodes retain
-their old cache Arc and cannot publish into the new scope's image cache.
-Invalidation runs before workbench widgets read resources.
+The workbench's `OpenAssetResource` shows the same addresses in the resource
+window, the application surface `resource` (`ui/resource.html`). Its owner,
+`lunco-workbench/src/resource_preview.rs`, reads the bytes off the main thread
+and shows them as text in a read-only `<code>` element or as a picture through
+`RuntimeUiImages`. Invalid links handled by a registered scheme remain in-app
+with their diagnostic. The shown text is bounded by
+`asset_ui.max_text_preview_bytes`; resource reads use
+`asset_ui.max_resource_bytes`. The window shows what was read when it opened;
+Reload reads it again. Closing the window or the Twin drops its bytes and image.
 
-The resource window bounds its scrolling content to the viewport. Long URIs
-use an ellipsized label with full hover text and a Copy URI context action;
-they do not consume the image area as wrapped lines. Image size hints and text
-scroll regions use the visible body, including after asynchronous loading or a
-resource switch. The text-size
-notice precedes its bounded text region so it remains reachable. Opening or
-reloading a resource resets the window's content scroll position.
+The path of a long address is cut and shown whole as a hint, and Copy address
+copies it. A picture is at most as wide as the window and scrolls when it is
+taller. `assets/scenarios/tests/dialogs.rhai` checks a text, a picture, a missing
+file and an address of an unknown kind.
 
 TODO — browser HTTP allocation: the registered browser directory source uses
 Bevy's `HttpWasmAssetReader`, which buffers the full response before returning a

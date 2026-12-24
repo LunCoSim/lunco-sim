@@ -1043,7 +1043,9 @@ read it; the panel system re-renders on change.
 
 ## 7. Quick navigation and document context
 
-View → Find files and Ctrl/Cmd+P open quick navigation. Empty search starts with
+View → Find files and Ctrl/Cmd+P open quick navigation, the system surface
+`navigation` (`ui/navigation.html`). Its field is searched as the user types; the
+arrow keys choose a destination, Enter goes there and Escape closes it. Empty search starts with
 active-Twin files; typing or explicit scopes finds library sources, scenes and
 actions. The Tutorials category reads catalog-backed lesson entries. Tutorials
 are available through that category and the Scenarios menu; the empty-viewport
