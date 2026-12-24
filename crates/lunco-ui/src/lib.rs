@@ -30,6 +30,12 @@ mod chart;
 mod chart_control;
 mod checkbox;
 mod choice;
+mod code_input;
+mod code_language;
+mod code_text;
+#[cfg(test)]
+mod code_text_tests;
+mod code_view;
 mod collections;
 mod color;
 mod controls;
@@ -67,6 +73,7 @@ mod slider;
 mod style;
 mod surface;
 mod system_layer;
+pub mod tab_page;
 mod table;
 mod text_input;
 mod tooltip;
@@ -79,6 +86,12 @@ mod workspace_pages;
 
 pub use actions::*;
 pub use capture::*;
+pub use code_input::{EditRuntimeUiCode, InspectRuntimeUiCode, SelectRuntimeUiCode};
+pub use code_language::{CodeColor, CodeLanguage};
+pub use code_text::{
+    CodeCommand, CodeMark, CodeMarkKind, CodeOptions, CodePosition, RuntimeUiCodeText,
+    RuntimeUiCodeTexts,
+};
 pub use collections::*;
 pub use diagnostics::{RuntimeUiDiagnostic, RuntimeUiDiagnosticKind, RuntimeUiDiagnostics};
 pub use diagram_draw::{DiagramOutline, DiagramShape, DiagramStroke};
@@ -245,7 +258,9 @@ impl Plugin for RuntimeUiPlugin {
         images::install(app);
         chart::install(app);
         diagram::install(app);
+        code_view::install(app);
         table::install(app);
+        app.init_resource::<tab_page::TabPages>();
         app.init_resource::<RemSize>()
             .add_systems(Update, sync_runtime_rem_size);
         app.add_systems(Startup, register_runtime_hud_menu)

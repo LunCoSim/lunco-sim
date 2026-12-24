@@ -215,13 +215,7 @@ log = { version = "0.4", features = ["max_level_debug", "release_max_level_info"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 mimalloc = { version = "0.1", optional = true }
 lunco-modelica-assets = { path = "../lunco-modelica-assets", optional = true }
-# OS clipboard for the code editor's menu / toolbar / right-click Paste
-# buttons on native. Ctrl/Cmd+V already works through bevy_egui's own
-# arboard plumbing, but the buttons go through
-# `ui/wasm_clipboard.rs::request_paste_from_clipboard()` which was
-# wasm-only; the native branch reads via arboard so the buttons match
-# the keyboard path. Already transitively present via bevy_egui's
-# `manage_clipboard` feature — no new compile.
+# Copies share links and diagnostics to the OS clipboard.
 arboard = { version = "3", optional = true }
 
 # Web-specific: wasm32-unknown-unknown needs JS interop for console output,
@@ -259,19 +253,9 @@ web-sys = { workspace = true, features = [
     # `?example=…` URL parameter parsing in lunica.rs.
     "Location",
     "UrlSearchParams",
-    # Clipboard wiring for the wasm code editor.
-    # `Navigator` + `Clipboard` for the menu's async paste fallback;
-    # `ClipboardEvent` + `DataTransfer` for the synchronous paste-event
-    # interception (Ctrl/Cmd+V); `KeyboardEvent` +
-    # `AddEventListenerOptions` for the capture-phase keydown
-    # interception that lets the browser fire the native paste event
-    # at all.  See `ui/wasm_clipboard.rs`.
+    # Copies share links and diagnostics to the browser's clipboard.
     "Navigator",
     "Clipboard",
-    "ClipboardEvent",
-    "DataTransfer",
-    "KeyboardEvent",
-    "AddEventListenerOptions",
 ] }
 console_error_panic_hook = { workspace = true }
 

@@ -994,10 +994,9 @@ numbered because the code and tests cite them by number
   commit, `modal` dialog), autosave bails and retries on the next
   `DocumentChanged` after all sources clear. Per-source booleans, one writer
   each — a single global flag would race when two gestures overlap.
-- **R3 — mode-switch flush.** Leaving the text view with an uncommitted buffer
-  force-flushes the diff into a real `EditText` op *before* the canvas tab
-  activates, so the canvas's first render observes the new generation
-  (`code_editor.rs` `commit_editor_buffer`). Entering text mode never flushes.
+- **R3 — mode-switch flush.** Leaving the text view, or its editor, commits what
+  was typed at once as an `EditText` op, and the diagram projects the generation
+  that follows (`code_editor.rs` `sync_text`). Entering text mode never flushes.
 - **R4 — a removed class closes its tabs.** When a `RemoveClass` op lands,
   every tab drilled into the removed class or a descendant closes
   (`close_drilled_tabs_on_class_removed`, watermarked via `changes_since` so
@@ -1453,9 +1452,10 @@ a menu row does is decided by `modelica_diagram_action` in
    always that of the source.
 
 Text edits in the Code Editor flow through the same pipe: the
-editor's debounced commit (≈ 350 ms idle or focus-loss) calls
-`checkpoint_source` → `ReplaceSource`, the generation bumps past
-`last_seen_gen`, and the diagram rebuilds on its next frame.
+editor's debounced commit (≈ 350 ms idle or focus-loss) sends the difference as
+an `EditText` op to the World that owns the document. In a window the document
+is a mirror, so the edit counts once the next generation comes back; the next
+commit waits for it, and what was typed meanwhile stays.
 
 That path is only for user-owned edits. Disk reloads and generated Modelica
 projections use `DocumentRegistry<ModelicaDocument>::reload_external_source`, which
@@ -1775,7 +1775,7 @@ twin-journal doc; not in scope here.
 | Panel | Current | Notes |
 |-------|---------|-------|
 | **Diagram** | ✅ Working, authored Modelica icons, routed connections, editable placements | `canvas_diagram/`, shown by the surface `modelica_diagram` |
-| **Code Editor** | ✅ Working | 423 LOC, plain egui TextEdit |
+| **Code Editor** | ✅ Working | `code_editor.rs`, shown by the surface `modelica_code` with the `<code>` element |
 | **MSL Palette** | ✅ Working | ~20 MSL components |
 | **Library Browser** | ✅ Working | File tree of available `.mo` files |
 | **Package Browser** | ✅ Working | Installed source-library roots and structured engine Modelica packages |
@@ -1891,7 +1891,7 @@ finishing the acausal-connector visuals.
 - [`../../crates/lunco-modelica-document/src/document/core.rs`](../../crates/lunco-modelica-document/src/document/core.rs) — `ModelicaDocument`, op set, apply pipeline, span-based patch helpers, qualified-path `resolve_class`
 - [`../../crates/lunco-modelica-core/src/pretty.rs`](../../crates/lunco-modelica-core/src/pretty.rs) — subset pretty-printer, `PrettyOptions`
 - [`../../crates/lunco-modelica-ui/src/ui/panels/canvas_projection.rs`](../../crates/lunco-modelica-ui/src/ui/panels/canvas_projection.rs) — diagram projection, sync-from-document, wire/position diffing, scope-aware type lookup
-- [`../../crates/lunco-modelica-ui/src/ui/panels/code_editor.rs`](../../crates/lunco-modelica-ui/src/ui/panels/code_editor.rs) — code editor, debounced commit (`EDIT_DEBOUNCE_SEC`), word-wrap toggle
+- [`../../crates/lunco-modelica-ui/src/ui/panels/code_editor.rs`](../../crates/lunco-modelica-ui/src/ui/panels/code_editor.rs) — data of the code editor: the text of each document, debounced commit (`COMMIT_AFTER`), marks
 
 ### Adjacent docs
 

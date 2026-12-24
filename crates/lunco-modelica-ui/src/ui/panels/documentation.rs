@@ -58,7 +58,7 @@ pub(crate) fn install(app: &mut App) {
 
 fn publish_documentation(world: &mut World) {
     let Some(tab_page::TabPage {
-        doc: Some(doc),
+        doc,
         class: drilled,
         ..
     }) = tab_page::shown(world, DOCUMENTATION)

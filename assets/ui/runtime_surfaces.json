@@ -1047,6 +1047,311 @@
       "placement": { "mode": "dock_panel", "panel": "modelica_icon" }
     },
     {
+      "id": "modelica_code",
+      "requires": "modelica",
+      "owner": "application",
+      "namespace": "modelica_code",
+      "template": "ui/modelica_code.html",
+      "stylesheet": "ui/modelica_code.css",
+      "interactive": true,
+      "bindings": {
+        "text": { "source": "text" },
+        "read_only_display": { "source": "read_only_display", "css": true },
+        "message_display": { "source": "message_display", "css": true }
+      },
+      "placement": { "mode": "dock_panel", "panel": "modelica_code" }
+    },
+    {
+      "id": "source_editor",
+      "owner": "application",
+      "namespace": "source_editor",
+      "template": "ui/source_editor.html",
+      "stylesheet": "ui/source_panels.css",
+      "interactive": true,
+      "bindings": {
+        "text": {
+          "source": "text"
+        },
+        "tab": {
+          "source": "tab"
+        },
+        "path": {
+          "source": "path"
+        },
+        "message": {
+          "source": "message"
+        },
+        "message_display": {
+          "source": "state",
+          "css": true,
+          "map": {
+            "ready": "none",
+            "loading": "flex",
+            "saving": "flex",
+            "failed": "flex"
+          }
+        },
+        "message_color": {
+          "source": "state",
+          "css": true,
+          "map": {
+            "ready": "var(--muted-color)",
+            "loading": "var(--muted-color)",
+            "saving": "var(--muted-color)",
+            "failed": "var(--danger-color)"
+          }
+        },
+        "save_display": {
+          "source": "can_save",
+          "css": true,
+          "map": {
+            "true": "flex",
+            "false": "none"
+          }
+        },
+        "read_only_display": {
+          "source": "read_only",
+          "css": true,
+          "map": {
+            "true": "flex",
+            "false": "none"
+          }
+        }
+      },
+      "placement": {
+        "mode": "dock_panel",
+        "panel": "source_editor"
+      }
+    },
+    {
+      "id": "rover_code",
+      "requires": "behaviour-editor",
+      "title": "Source Viewer",
+      "owner": "application",
+      "namespace": "rover_code",
+      "template": "ui/source_viewer.html",
+      "stylesheet": "ui/source_panels.css",
+      "interactive": true,
+      "bindings": {
+        "language": {
+          "source": "language"
+        },
+        "source_display": {
+          "source": "state",
+          "css": true,
+          "map": {
+            "source": "flex",
+            "no_source": "none",
+            "no_selection": "none"
+          }
+        },
+        "empty_display": {
+          "source": "state",
+          "css": true,
+          "map": {
+            "source": "none",
+            "no_source": "flex",
+            "no_selection": "flex"
+          }
+        },
+        "empty_title": {
+          "source": "state",
+          "map": {
+            "source": "—",
+            "no_source": "No attached model",
+            "no_selection": "No entity selected"
+          }
+        },
+        "empty_text": {
+          "source": "state",
+          "map": {
+            "source": "—",
+            "no_source": "This panel shows models that the authored USD component attaches.",
+            "no_selection": "Click an entity in the viewport or the Entity List to view its source."
+          }
+        }
+      },
+      "placement": {
+        "mode": "panel",
+        "slot": "right",
+        "group": "builder"
+      }
+    },
+    {
+      "id": "rhai_editor",
+      "requires": "behaviour-editor",
+      "title": "Behaviour Editor",
+      "owner": "application",
+      "namespace": "rhai_editor",
+      "template": "ui/rhai_editor.html",
+      "stylesheet": "ui/source_panels.css",
+      "interactive": true,
+      "bindings": {
+        "text": {
+          "source": "text"
+        },
+        "document": {
+          "source": "document"
+        },
+        "status": {
+          "source": "status"
+        },
+        "progress": {
+          "source": "progress"
+        },
+        "error": {
+          "source": "error"
+        },
+        "script_display": {
+          "source": "state",
+          "css": true,
+          "map": {
+            "script": "flex",
+            "no_script": "none",
+            "no_selection": "none"
+          }
+        },
+        "empty_display": {
+          "source": "state",
+          "css": true,
+          "map": {
+            "script": "none",
+            "no_script": "flex",
+            "no_selection": "flex"
+          }
+        },
+        "empty_title": {
+          "source": "state",
+          "map": {
+            "script": "—",
+            "no_script": "The selected prim has no attached Rhai script",
+            "no_selection": "Select a prim to edit its Rhai behaviour"
+          }
+        },
+        "dirty_display": {
+          "source": "dirty",
+          "css": true,
+          "map": {
+            "true": "flex",
+            "false": "none"
+          }
+        },
+        "run_display": {
+          "source": "can_run",
+          "css": true,
+          "map": {
+            "true": "flex",
+            "false": "none"
+          }
+        },
+        "apply_display": {
+          "source": "can_apply",
+          "css": true,
+          "map": {
+            "true": "flex",
+            "false": "none"
+          }
+        },
+        "progress_display": {
+          "source": "busy",
+          "css": true,
+          "map": {
+            "true": "flex",
+            "false": "none"
+          }
+        },
+        "error_display": {
+          "source": "has_error",
+          "css": true,
+          "map": {
+            "true": "flex",
+            "false": "none"
+          }
+        },
+        "diagnostics_display": {
+          "source": "has_diagnostics",
+          "css": true,
+          "map": {
+            "true": "flex",
+            "false": "none"
+          }
+        },
+        "status_color": {
+          "source": "level",
+          "css": true,
+          "map": {
+            "ok": "var(--ok-color)",
+            "error": "var(--danger-color)",
+            "warn": "var(--caution-color)",
+            "idle": "var(--muted-color)"
+          }
+        }
+      },
+      "data_sources": [
+        {
+          "source": "diagnostics",
+          "key": "key"
+        }
+      ],
+      "tables": [
+        {
+          "id": "diagnostics",
+          "source": "diagnostics",
+          "empty": "No diagnostics",
+          "row_class": "class",
+          "row_action": "behaviour.open",
+          "columns": [
+            {
+              "field": "level",
+              "header": "level",
+              "width": "4rem"
+            },
+            {
+              "field": "at",
+              "header": "line",
+              "width": "5rem",
+              "align": "end"
+            },
+            {
+              "field": "text",
+              "header": "message",
+              "width": "fit"
+            }
+          ]
+        }
+      ],
+      "placement": {
+        "mode": "panel",
+        "slot": "center",
+        "group": "editor"
+      }
+    },
+    {
+      "id": "rhai_repl",
+      "requires": "rhai-console",
+      "title": "Rhai Console",
+      "owner": "application",
+      "namespace": "rhai_repl",
+      "template": "ui/rhai_repl.html",
+      "stylesheet": "ui/source_panels.css",
+      "interactive": true,
+      "bindings": {
+        "hint_display": {
+          "source": "empty",
+          "css": true,
+          "map": {
+            "true": "flex",
+            "false": "none"
+          }
+        }
+      },
+      "placement": {
+        "mode": "panel",
+        "slot": "bottom",
+        "group": "builder"
+      }
+    },
+    {
       "id": "modelica_diagram",
       "requires": "modelica",
       "owner": "application",

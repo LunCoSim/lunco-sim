@@ -650,16 +650,19 @@ pub fn delete_selected_on_intent(
 pub struct DeleteSelectionIntent<'w, 's> {
     avatars: Query<'w, 's, &'static IntentState, (With<Embodiment>, With<LocalEmbodiment>)>,
     egui_focus: Res<'w, EguiFocus>,
+    retained_ui: Option<Res<'w, lunco_control_core::RetainedUiKeyboard>>,
 }
 
 impl DeleteSelectionIntent<'_, '_> {
     /// True on the frame the user requested deletion.
     pub fn just_pressed(&self) -> bool {
-        !self.egui_focus.wants_keyboard
-            && self
-                .avatars
-                .iter()
-                .any(|intent| intent.just_pressed(&UserIntent::DeleteSelection))
+        !lunco_control_core::keyboard_input_captured(
+            Some(&*self.egui_focus),
+            self.retained_ui.as_deref(),
+        ) && self
+            .avatars
+            .iter()
+            .any(|intent| intent.just_pressed(&UserIntent::DeleteSelection))
     }
 }
 

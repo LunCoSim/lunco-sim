@@ -195,6 +195,7 @@ impl ProbeView<'_, '_> {
                         }
                         controls::ControlKind::Color => Role::Color,
                         controls::ControlKind::Chart => Role::Chart,
+                        controls::ControlKind::Code => Role::Input,
                     }
                 } else if editable.is_some() {
                     Role::Input

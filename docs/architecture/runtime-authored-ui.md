@@ -1358,6 +1358,43 @@ gives the key of that node or wire, and `set_hint` the text of its tooltip. The 
 (`assets/scenarios/tests/runtime_ui_diagram.rhai`) drives every gesture with the
 pointer and keyboard, a refused move and size, and a row of an unknown kind.
 
+### Code editors
+
+`<code id="…" tag:ui_code="name" tag:aria_label="…" />` shows a text to read,
+select and edit. The text belongs to the Rust owner of the panel, which opens it
+under that name in the resource `RuntimeUiCodeTexts` and keeps it as long as it
+is needed; the element shows it while it is on the page, so caret, undo history
+and scroll place survive a hidden panel.
+
+```rust
+texts.open("notes", RuntimeUiCodeText::new(source, CodeOptions::default()));
+```
+
+`CodeOptions` says whether it is only read, breaks long lines, copies the
+indentation, its scale, and its `CodeLanguage`: the words, comments and quotes
+to colour. The owner compares `revision()` to notice typing, replaces the text
+with `set_text`, which keeps the caret and can be undone, and gives the lines
+messages with `set_marks`; `CodeMark::of` makes one of a diagnostic. Marks
+follow their lines while the text is edited.
+
+Only the lines in view have elements, so the length of the text hardly costs
+anything. Size and frame come from the class `code`; `form_controls.css` lets it
+fill the panel. The font is the application's monospaced one.
+
+The keys are the usual ones: Ctrl+A, C, X, V, Z, Y and Shift+Z; Ctrl+F searches,
+F3 and Shift+F3 go on, Escape ends the search and then leaves the editor; Tab
+and Shift+Tab indent; Ctrl with +, − or the wheel changes the scale and Ctrl+0
+resets it. With `tag:ui_action` Ctrl+Enter reports that action with the
+parameter `text`. A button gives the same commands through
+`EditRuntimeUiCode { surface, id, command }`, and `SelectRuntimeUiCode` goes to
+a line and column. `InspectRuntimeUiCode` reports text, caret, lines in view,
+marks and search to a test; `TypeRuntimeUiNode` types into the element.
+
+A panel with several tabs shows one page in the tab that is worked in: the egui
+instance panel calls `tab_page::leave_room` and the publisher asks
+`tab_page::shown` which tab that is. The Modelica source, `assets/ui/modelica_code.html`,
+and the generic source editor, `assets/ui/source_editor.html`, work this way.
+
 ### Twin-authored tabbed workspaces
 
 Use a manifest `workspace` on one runtime surface when several page templates
@@ -1636,8 +1673,8 @@ negative position.
 
 New workbench panels are HTML by default. Write an egui `Panel` only when the
 panel needs something this runtime does not provide yet, and state that reason
-in the module documentation of the panel. Current reasons are a code editor, a
-node canvas, a live 3D image, or a list too long to mount as rows. When a panel
+in the module documentation of the panel. Current reasons are a live
+3D image or a tree. When a panel
 moves to HTML, delete its egui implementation in the same change.
 
 ```json
@@ -1775,8 +1812,7 @@ to a monitor with another scale factor, or changing the interface scale,
 re-lays out every surface without a reload. Offscreen recording hosts have no
 workbench and keep the system scale.
 
-Use the workbench for the editor shell, docking tree, rich text/code editors,
-large inspectors, and controls that need semantics not provided by this small
+Use the workbench for the editor shell, docking tree, large inspectors, and controls that need semantics not provided by this small
 runtime layer. Use runtime HTML/CSS for authored application or Twin
 presentation that should change without recompiling Rust.
 

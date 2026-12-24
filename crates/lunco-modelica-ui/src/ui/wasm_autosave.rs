@@ -87,16 +87,15 @@ impl Plugin for WasmAutosavePlugin {
     }
 }
 
-/// Mirror `EditorBufferState.pending_commit_at.is_some()` into
-/// [`IsGestureActive::text`] every frame. Active while the editor
-/// has uncommitted bytes; clears on the debounce flush (which sets
-/// `pending_commit_at = None`). Cheap — two resource reads + one
-/// write.
+/// Mirror [`ModelicaCodeTexts::uncommitted`] into [`IsGestureActive::text`]:
+/// active while something typed is not in its document yet.
+///
+/// [`ModelicaCodeTexts::uncommitted`]: crate::ui::panels::code_editor::ModelicaCodeTexts::uncommitted
 fn drive_text_gesture_flag(
-    buf: bevy::prelude::Res<crate::ui::panels::code_editor::EditorBufferState>,
+    texts: bevy::prelude::Res<crate::ui::panels::code_editor::ModelicaCodeTexts>,
     mut gesture: bevy::prelude::ResMut<IsGestureActive>,
 ) {
-    let active = buf.pending_commit_at.is_some();
+    let active = texts.uncommitted();
     if gesture.text != active {
         gesture.text = active;
     }
@@ -304,8 +303,8 @@ fn restore_from_localstorage(world: &mut World) {
 /// wire in. Setters land incrementally:
 /// - `canvas`: written from `canvas_diagram/publish.rs` while the user moves
 ///   something on the diagram.
-/// - `text`: written by the code editor while
-///   `EditorBufferState.pending_commit_at` is `Some(_)`. **TODO.**
+/// - `text`: written by `drive_text_gesture_flag` while a typed text is not
+///   committed yet.
 /// - `modal`: written by Open/Save As/prompt dialogs while open.
 ///   **TODO.**
 #[derive(bevy::prelude::Resource, Default, Debug, Clone, Copy)]

@@ -1,0 +1,42 @@
+@import "form_controls.css";
+
+/* Source editor, Source Viewer, Behaviour Editor and Rhai Console. */
+
+:root {
+  --ui-message-display: none;
+  --ui-message-color: var(--muted-color);
+  --ui-save-display: none;
+  --ui-read-only-display: none;
+  --ui-source-display: none;
+  --ui-empty-display: none;
+  --ui-script-display: none;
+  --ui-dirty-display: none;
+  --ui-run-display: none;
+  --ui-apply-display: none;
+  --ui-progress-display: none;
+  --ui-error-display: none;
+  --ui-diagnostics-display: none;
+  --ui-status-color: var(--muted-color);
+  --ui-hint-display: none;
+}
+
+.source-body { display: var(--ui-source-display); flex-direction: column; flex-grow: 1; min-height: 0px; row-gap: var(--space-item); }
+#source-empty { display: var(--ui-empty-display); }
+
+.source-save { display: var(--ui-save-display); }
+#source-read-only { display: var(--ui-read-only-display); }
+#source-message { display: var(--ui-message-display); color: var(--ui-message-color); font-size: var(--font-caption); }
+
+#script { display: var(--ui-script-display); }
+.source-run { display: var(--ui-run-display); }
+.source-apply { display: var(--ui-apply-display); }
+#script-status { color: var(--ui-status-color); font-size: var(--font-body); }
+#script-dirty { display: var(--ui-dirty-display); color: var(--caution-color); font-size: var(--font-body); }
+#script-progress { display: var(--ui-progress-display); }
+#script-error { display: var(--ui-error-display); color: var(--danger-color); font-size: var(--font-caption); }
+#script-diagnostics { display: var(--ui-diagnostics-display); height: 130px; flex-shrink: 0; }
+.table-row-warn .table-cell { color: var(--caution-color); }
+.table-row-error .table-cell { color: var(--danger-color); }
+
+#repl-hint { display: var(--ui-hint-display); }
+#rhai-repl-input { height: 64px; }

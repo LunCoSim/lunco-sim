@@ -1,0 +1,17 @@
+@import "form_controls.css";
+
+:root { --ui-read-only-display: none; --ui-message-display: none; }
+
+#modelica-code-read-only { display: var(--ui-read-only-display); }
+#modelica-code-message {
+  display: var(--ui-message-display);
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--dock-background);
+}
+.modelica-code-title { font-size: var(--font-section); color: var(--text-color); }

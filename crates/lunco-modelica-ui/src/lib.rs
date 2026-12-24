@@ -73,7 +73,6 @@ impl Plugin for ModelicaWorkbenchPlugin {
 
         #[cfg(target_arch = "wasm32")]
         {
-            app.add_plugins(ui::wasm_clipboard::WasmClipboardPlugin);
             app.add_plugins(ui::wasm_autosave::WasmAutosavePlugin);
         }
 

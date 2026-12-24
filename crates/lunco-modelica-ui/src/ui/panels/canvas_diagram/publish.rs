@@ -127,9 +127,7 @@ pub(super) fn publish(world: &mut World) {
         set_busy(world, false);
         return;
     };
-    let (Some(tab), Some(doc)) = (page.tab, page.doc) else {
-        return;
-    };
+    let (tab, doc) = (page.tab, page.doc);
     world.resource_scope(|world, mut state: Mut<CanvasDiagramState>| {
         let target = projecting::Target::new(world, tab, doc, page.class);
         projecting::start_if_needed(world, &mut state, &target);

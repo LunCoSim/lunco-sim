@@ -19,6 +19,25 @@ fn on_action(ctx) {
         return result;
     }
     if action.starts_with("connections.") { return connections_action(action.sub_string(12), parameters); }
+    if action == "source_editor.save" {
+        return cmd("SaveSourceTab", #{ tab: parse_int(parameters.tab), update: parameters.update == "true" });
+    }
+    if action == "behaviour.run" { return cmd("RunBehaviourDraft", #{ doc_id: parse_int(parameters.document) }); }
+    if action == "behaviour.revert" { return cmd("RevertBehaviourDraft", #{ doc_id: parse_int(parameters.document) }); }
+    if action == "behaviour.apply" { return cmd("ApplyBehaviourSource", #{ doc_id: parse_int(parameters.document) }); }
+    if action == "behaviour.open" {
+        // The key of a row holds the line and column; line 0 means none.
+        let place = parameters.key.split(".");
+        if place[1] == "0" { return #{ ok: true, handled: true }; }
+        let line = parse_int(place[1]);
+        let column = parse_int(place[2]);
+        return cmd("SelectRuntimeUiCode", #{ surface: "rhai_editor", id: "rhai-editor-text", line: line, column: column, end_line: line, end_column: column });
+    }
+    if action == "console.run" { return cmd("RunRhaiConsole", #{}); }
+    if action == "console.clear_answers" { return cmd("ClearRhaiConsole", #{}); }
+    if action == "edit_code" {
+        return cmd("EditRuntimeUiCode", #{ surface: parameters.surface, id: parameters.id, command: parameters.command });
+    }
     if action.starts_with("modelica_diagram.") { return modelica_diagram_action(action.sub_string(17), parameters); }
     if action == "request" {
         return assets::request(parameters.id);

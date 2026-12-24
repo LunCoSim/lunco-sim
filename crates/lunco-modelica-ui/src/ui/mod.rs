@@ -13,7 +13,7 @@
 //!                              │
 //!           ┌──────────────────┼──────────────────┐
 //!           ▼                  ▼                  ▼
-//!     DiagramPanel      CodeEditorPanel    TelemetryPanel
+//!     DiagramPanel      code editor        TelemetryPanel
 //!     (lunco-canvas)    (text editor)      (params/inputs)
 //! ```
 //!
@@ -97,7 +97,6 @@ pub mod theme;
 pub mod uri_handler;
 pub mod viz;
 pub mod wasm_autosave;
-pub mod wasm_clipboard;
 pub mod welcome_progress;
 pub mod wire_router;
 pub mod workbench_state;
@@ -336,7 +335,6 @@ fn clear_modelica_selection_on_twin_closed(
     if event.was_active {
         if let Some(state) = workbench.as_mut() {
             state.selected_entity = None;
-            state.editor_buffer.clear();
         }
     }
 }
@@ -436,8 +434,6 @@ impl Plugin for ModelicaUiPlugin {
         if !app.is_plugin_added::<lunco_modelica_core::modelica_lint::ModelicaLintPlugin>() {
             app.add_plugins(lunco_modelica_core::modelica_lint::ModelicaLintPlugin);
         }
-        #[cfg(target_arch = "wasm32")]
-        app.add_systems(Update, workbench_state::update_file_load_result);
 
         // ModalQueue + modal host live in lunco-ui. `render_close_dialogs`
         // (added below by ModelicaCommandsPlugin) consumes ModalQueue, so
@@ -500,9 +496,9 @@ impl Plugin for ModelicaUiPlugin {
         panels::inspector::install(app);
         panels::telemetry::install(app);
         panels::experiment_setup::install(app);
-        app.init_resource::<panels::tab_page::TabPages>();
         panels::documentation::install(app);
         panels::icon_view::install(app);
+        panels::code_editor::install(app);
         panels::canvas_diagram::install(app);
         app.init_resource::<WorkbenchState>()
             .init_resource::<lunco_modelica_runner::ExperimentDrafts>()
@@ -512,12 +508,6 @@ impl Plugin for ModelicaUiPlugin {
             .init_resource::<browser_section::DocRenameState>()
             .init_resource::<crate::sim_default::RunTargetOverrides>()
             .init_resource::<crate::model_tabs_types::TabRenderContext>()
-            .init_resource::<panels::code_editor::EditorBufferState>()
-            .add_observer(panels::code_editor::on_editor_settings_changed)
-            .add_observer(panels::code_editor::on_code_editor_menu_action)
-            .add_observer(panels::code_editor::on_editor_buffer_changed)
-            .add_observer(panels::code_editor::on_commit_editor_buffer_requested)
-            .add_observer(panels::code_editor::on_ensure_editor_buffer_state)
             .add_observer(panels::canvas_diagram::on_apply_ops_requested)
             .add_observer(panels::canvas_diagram::on_drill_into_class_requested)
             .add_observer(crate::ui::commands::sim::on_set_model_input_requested)
@@ -618,14 +608,10 @@ impl Plugin for ModelicaUiPlugin {
             // changes) per fire.
             .init_resource::<ClassRemovedWatermark>()
             .add_observer(close_drilled_tabs_on_class_removed)
-            // Push-driven editor buffer sync — replaces the old
-            // per-frame generation poll in `CodeEditorPanel::render`.
-            .add_observer(panels::code_editor::editor_on_doc_changed)
             .init_resource::<DocTitleGenCache>()
             .add_systems(Update, derive_doc_title)
             .add_systems(Startup, register_settings_submenu)
             .add_systems(Startup, register_edit_menu)
-            .init_resource::<panels::code_editor::CodeEditorMenuRequest>()
             // Image-loader install is a first-frame one-shot — runs
             // in the egui primary-context pass until the context is
             // ready and the loaders land, then the marker resource
@@ -1115,12 +1101,8 @@ fn render_assets_settings(ui: &mut bevy_egui::egui::Ui, ctx: &mut MenuCtx) {
     }
 }
 
-/// Contribute Cut/Copy/Paste/Select-All entries to the workbench's
-/// global Edit menu. The entries flip flags on
-/// [`panels::code_editor::CodeEditorMenuRequest`]; the code-editor
-/// render reads & clears them next frame, OR-merging into the same
-/// flags the in-panel toolbar uses. Keeps clipboard/selection
-/// handling in one place while letting the menu drive it.
+/// Contribute Cut, Copy, Paste, Select All and Find to the workbench's global
+/// Edit menu. They act on the source that is shown.
 fn register_edit_menu(world: &mut World) {
     let Some(mut menus) = world.get_resource_mut::<WorkbenchMenuRegistry>() else {
         return;
@@ -1139,29 +1121,27 @@ fn register_edit_menu(world: &mut World) {
         Some((host.can_undo(), host.can_redo()))
     });
     menus.register_edit_menu(|ui, ctx| {
-        // TODO: promote Cut / Copy / Paste / Select All to typed
-        // `#[Command]` events so the HTTP API can drive them too
-        // (mirrors the existing `Undo` / `Redo` commands in
-        // `ui/commands.rs`). Today they only flow through the menu /
-        // toolbar / keyboard since the operation is scoped to the
-        // currently-focused egui TextEdit, which has no
-        // representation on the API side — a typed command would
-        // need an explicit `doc` + range/text payload.
+        use lunco_ui::CodeCommand;
+        use panels::code_editor::CodeEditorMenuAction;
         if ui.button("Cut\tCtrl+X").clicked() {
-            ctx.trigger(panels::code_editor::CodeEditorMenuAction::Cut);
+            ctx.trigger(CodeEditorMenuAction(CodeCommand::Cut));
             ui.close();
         }
         if ui.button("Copy\tCtrl+C").clicked() {
-            ctx.trigger(panels::code_editor::CodeEditorMenuAction::Copy);
+            ctx.trigger(CodeEditorMenuAction(CodeCommand::Copy));
             ui.close();
         }
         if ui.button("Paste\tCtrl+V").clicked() {
-            ctx.trigger(panels::code_editor::CodeEditorMenuAction::Paste);
+            ctx.trigger(CodeEditorMenuAction(CodeCommand::Paste));
             ui.close();
         }
         ui.separator();
         if ui.button("Select All\tCtrl+A").clicked() {
-            ctx.trigger(panels::code_editor::CodeEditorMenuAction::SelectAll);
+            ctx.trigger(CodeEditorMenuAction(CodeCommand::SelectAll));
+            ui.close();
+        }
+        if ui.button("Find\tCtrl+F").clicked() {
+            ctx.trigger(CodeEditorMenuAction(CodeCommand::Find));
             ui.close();
         }
     });

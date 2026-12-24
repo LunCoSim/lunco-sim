@@ -193,6 +193,7 @@ pub(crate) type RuntimeUiKeyOwner = Or<(
     With<bevy_ui_widgets::MenuItem>,
     With<color::ColorArea>,
     With<chart_control::ChartPlot>,
+    With<code_view::CodeView>,
     With<shortcut::RuntimeUiShortcutRecording>,
 )>;
 
@@ -215,6 +216,7 @@ pub(crate) fn keep_retained_ui_keys_from_egui(
     visible: Res<bevy::input_focus::InputFocusVisible>,
     key_owners: Query<(), RuntimeUiKeyOwner>,
     recording: Query<(), With<shortcut::RuntimeUiShortcutRecording>>,
+    editors: Query<(), With<code_view::CodeView>>,
     system_layer: Res<system_layer::SystemLayer>,
     mut contexts: Query<
         (&mut bevy_egui::EguiInput, &mut bevy_egui::EguiContext),
@@ -225,19 +227,22 @@ pub(crate) fn keep_retained_ui_keys_from_egui(
     if !system && !retained_ui_has_keys(&focus, &visible, &key_owners) {
         return;
     }
+    // An editor of source has shortcuts of its own.
+    let editing = focus.get().is_some_and(|entity| editors.contains(entity));
     for (mut input, mut context) in &mut contexts {
         if !system && context.get_mut().egui_wants_keyboard_input() {
             continue;
         }
         input.0.events.retain(|event| match event {
-            egui::Event::Key { modifiers, .. } => {
+            egui::Event::Key { key, modifiers, .. } => {
                 !system
+                    && !(editing && code_input::takes_shortcut(*key))
                     && recording.is_empty()
                     && (modifiers.ctrl || modifiers.command || modifiers.alt)
             }
             egui::Event::Text(_) => false,
             egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => {
-                !system && recording.is_empty()
+                !system && !editing && recording.is_empty()
             }
             _ => true,
         });

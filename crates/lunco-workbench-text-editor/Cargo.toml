@@ -17,9 +17,9 @@ lunco-status-core = { path = "../lunco-status-core" }
 lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-settings = { path = "../lunco-settings" }
 lunco-storage = { path = "../lunco-storage" }
-lunco-theme = { path = "../lunco-theme" }
+lunco-exposure-core = { path = "../lunco-exposure-core" }
+lunco-ui = { path = "../lunco-ui" }
 lunco-workbench-core = { path = "../lunco-workbench-core" }
-lunco-workbench-widgets = { path = "../lunco-workbench-widgets" }
 lunco-workspace = { path = "../lunco-workspace" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

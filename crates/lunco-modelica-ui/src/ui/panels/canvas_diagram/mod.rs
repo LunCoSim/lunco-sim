@@ -42,7 +42,7 @@ mod rows;
 mod semantic;
 
 pub(crate) use loads::{DrillIntoClassRequested, on_drill_into_class_requested};
-pub(crate) use ops::{ApplyOpsRequested, on_apply_ops_requested};
+pub(crate) use ops::{ApplyOpsRequested, apply_ops, on_apply_ops_requested};
 // `__register_on_auto_arrange_diagram` is the registrar `#[on_command]` generates
 // next to the handler; `register_commands!` in `ui::commands` names the observer by
 // path, so the generated helper has to travel with it through this re-export.

@@ -26,6 +26,7 @@ bevy = { workspace = true, features = [
     "bevy_window",
     "bevy_picking",
     "bevy_input_focus",
+    "system_clipboard",
     "mouse",
 ] }
 bevy_egui = { workspace = true, features = ["render"] }
@@ -34,6 +35,7 @@ image = { workspace = true }
 mime_guess2 = "2.3.1"
 bevy_flair = { workspace = true }
 bevy_hui = { workspace = true, features = ["picking"] }
+lunco-doc = { path = "../lunco-doc" }
 lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-settings = { path = "../lunco-settings" }
 lunco-exposure-core = { path = "../lunco-exposure-core" }
@@ -56,6 +58,9 @@ lunco-workspace = { path = "../lunco-workspace" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 web-time = { workspace = true }
+unicode-segmentation = "1.13"
+# Reads caret positions from the layouts that Bevy makes with it.
+parley = { version = "0.11.1", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

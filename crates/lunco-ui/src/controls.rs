@@ -17,6 +17,7 @@ pub(super) enum ControlKind {
     Button,
     Chart,
     Color,
+    Code,
 }
 
 /// A control that takes keyboard focus and handles its own keys.

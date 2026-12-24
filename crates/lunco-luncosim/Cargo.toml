@@ -118,10 +118,7 @@ api-transport = [
     "lunco-luncosim-runtime/api-transport",
     "lunco-luncosim-ui?/api-transport",
 ]
-# Native HTTP API transport (axum/TcpListener) — also the gate for the in-app
-# rhai REPL panel, which needs `lunco_api_transport::ApiBridge` (present under this feature
-# on native, and always on wasm). In `default` + `server`; the wasm build gets
-# the bridge automatically via `cfg(target_arch="wasm32")`.
+# Native HTTP API transport (axum/TcpListener). In `default` + `server`.
 transport-http = [
     "lunco-luncosim-runtime/transport-http",
     "lunco-luncosim-ui?/transport-http",

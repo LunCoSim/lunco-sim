@@ -195,7 +195,10 @@ one row when the window is narrow; it does not truncate physics or Modelica timi
 
 ### Shared text entry
 
-Build application text fields with
+Show source text with the HTML element `<code>`, whose owner keeps the text in
+`RuntimeUiCodeTexts`; see
+[Code editors](../../docs/architecture/runtime-authored-ui.md#code-editors).
+Build the text fields of panels that are still egui with
 `lunco_workbench_widgets::text_editor::{singleline, multiline, code}` and
 customize the returned builder for domain-specific hints, widths, fonts, or
 commit behavior. Do not instantiate `egui::TextEdit` directly in panel code.

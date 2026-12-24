@@ -11362,6 +11362,7 @@ dependencies = [
  "lunco-controller",
  "lunco-core",
  "lunco-core-runtime",
+ "lunco-doc",
  "lunco-doc-bevy",
  "lunco-exposure-core",
  "lunco-hooks",
@@ -11380,8 +11381,10 @@ dependencies = [
  "lunco-workbench-widgets",
  "lunco-workspace",
  "mime_guess2",
+ "parley",
  "serde",
  "serde_json",
+ "unicode-segmentation",
  "web-time",
 ]
 
@@ -12652,12 +12655,12 @@ dependencies = [
  "lunco-command-contracts",
  "lunco-core",
  "lunco-doc-bevy",
+ "lunco-exposure-core",
  "lunco-settings",
  "lunco-status-core",
  "lunco-storage",
- "lunco-theme",
+ "lunco-ui",
  "lunco-workbench-core",
- "lunco-workbench-widgets",
  "lunco-workspace",
  "wasm-bindgen-futures",
 ]

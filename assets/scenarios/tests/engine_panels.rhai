@@ -31,6 +31,11 @@ const EXPERIMENTS = "modelica_experiments";
 const DOCUMENTATION = "modelica_documentation";
 const ICON = "modelica_icon";
 const DIAGRAM = "modelica_diagram";
+const CODE = "modelica_code";
+const CODE_TEXT = "modelica-code-text";
+const SOURCE = "source_editor";
+const REPL = "rhai_repl";
+const SMALL = "model Small \"decays\"\n  parameter Real a = 1 \"rate\";\n  Real x \"level\";\nequation\n  der(x) = -a * x;\nend Small;\n";
 const ENVIRONMENT = "sandbox_environment";
 const INSPECTOR = "sandbox_inspector";
 const ROVER = "/PhysicalRoverControls/SkidPhysical";
@@ -78,7 +83,7 @@ end Loop;`;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["GetReadiness"], required_inputs: [] }
+       query_reads: ["GetReadiness", "GetDocumentSource"], required_inputs: [] }
 }
 
 fn act(name, params) {
@@ -112,6 +117,38 @@ fn shows(surface, texts, hidden, what) {
             let ok = texts.all(|text| seen.contains(text)) && !hidden.some(|text| seen.contains(text));
             if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
             this.checks.push(t_true(ok, what + if ok { "" } else { ": " + seen }));
+            true
+        }),
+    ])
+}
+
+// Wait until the simulation's document of the created model holds `part`.
+fn document(part) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let source = query("GetDocumentSource", #{ doc_id: this.doc });
+            this.answers += 1;
+            let ok = source.source.contains(part);
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(ok, "the document has " + part));
+            true
+        }),
+    ])
+}
+
+// Wait until `accept` holds for the text that the `<code>` element `id` shows.
+fn code(surface, id, accept, what) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let view = this.window_command("code", "InspectRuntimeUiCode", #{ surface: surface });
+            if view == () { return false; }
+            this.answers += 1;
+            let shown = if view.ok == true { view.data.editors.filter(|editor| editor.id == id) } else { [] };
+            let ok = shown.len() == 1 && accept.call(shown[0]);
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(ok, what + if ok { "" } else { ": " + shown }));
             true
         }),
     ])
@@ -656,6 +693,79 @@ fn task(me, ctx) {
         act("SetViewMode", #{ mode: "diagram" }),
         shows(DIAGRAM, ["Lone"], ["Fitting"], "a class without parts shows what it is"),
         shot("diagram_sheet"),
+
+        wait_until(|m| {
+            let made = this.window_command("small", "CreateNewScratchModel", #{ name: "Small", source: SMALL });
+            if made == () { return false; }
+            this.doc = made.data.doc_id;
+            true
+        }),
+        answers(40),
+        act("SetViewMode", #{ mode: "text" }),
+        code(CODE, CODE_TEXT, |shown| shown.text == SMALL && !shown.read_only && shown.rows.len() >= 6, "the Text view shows the source"),
+        shows(CODE, ["Select all", "Find"], ["Opening model…", "Copy", "Cut", "Paste"], "with its toolbar"),
+        act("SelectRuntimeUiCode", #{ surface: CODE, id: CODE_TEXT, line: 5, column: 12, end_line: 5, end_column: 14 }),
+        code(CODE, CODE_TEXT, |shown| shown.focused && shown.selection == [[5, 12], [5, 14]], "a place is selected and may be typed at"),
+        input(#{ Key: #{ key: "Digit7", state: "Pressed", text: "7" } }),
+        input(#{ Key: #{ key: "Digit7", state: "Released" } }),
+        code(CODE, CODE_TEXT, |shown| shown.text.contains("der(x) = 7 * x;"), "typing replaces the selection"),
+        // The document shows what was typed in its other views too.
+        act("SetViewMode", #{ mode: "diagram" }),
+        answers(60),
+        act("SetViewMode", #{ mode: "text" }),
+        document("der(x) = 7 * x;"),
+        code(CODE, CODE_TEXT, |shown| shown.text.contains("der(x) = 7 * x;") && shown.caret == [5, 13], "the editor goes on where it was left"),
+        act("SelectRuntimeUiCode", #{ surface: CODE, id: CODE_TEXT, line: 5, column: 3, end_line: 5, end_column: 3 }),
+        control("KeyZ"),
+        code(CODE, CODE_TEXT, |shown| shown.text == SMALL, "undo takes it back"),
+        select(ROVER),
+        input(#{ Key: #{ key: "Delete", state: "Pressed" } }),
+        input(#{ Key: #{ key: "Delete", state: "Released" } }),
+        code(CODE, CODE_TEXT, |shown| shown.text.contains("\n  er(x) = -a * x;"), "Delete removes the character at the caret"),
+        answers(30),
+        once(|m| this.checks.push(t_true(find_path(ROVER) != (), "and leaves the selected rover in the scene"))),
+        control("KeyZ"),
+        code(CODE, CODE_TEXT, |shown| shown.text == SMALL, "undo puts it back"),
+        input(#{ Key: #{ key: "Digit9", state: "Pressed", text: ")" } }),
+        input(#{ Key: #{ key: "Digit9", state: "Released" } }),
+        code(CODE, CODE_TEXT, |shown| shown.marks.some(|mark| mark.line == 5), "a syntax error is marked on its line"),
+        shot("code"),
+        control("KeyZ"),
+        code(CODE, CODE_TEXT, |shown| shown.text == SMALL && !shown.marks.some(|mark| mark.line == 5), "and the mark goes with the error"),
+        press(CODE, "Find"),
+        code(CODE, CODE_TEXT, |shown| shown.search != (), "the pressed Find opens the search"),
+        input(#{ Key: #{ key: "KeyX", state: "Pressed", text: "x" } }),
+        input(#{ Key: #{ key: "KeyX", state: "Released" } }),
+        code(CODE, CODE_TEXT, |shown| shown.search.query == "x" && shown.search.count == 3 && shown.text == SMALL, "which takes the typing and finds every place"),
+        input(#{ Key: #{ key: "Escape", state: "Pressed" } }),
+        input(#{ Key: #{ key: "Escape", state: "Released" } }),
+        code(CODE, CODE_TEXT, |shown| shown.search == (), "Escape ends the search"),
+        refused("EditRuntimeUiCode", #{ surface: CODE, id: CODE_TEXT, command: "shout" }, "is none of"),
+        refused("EditRuntimeUiCode", #{ surface: CODE, id: "nowhere", command: "copy" }, "nowhere"),
+
+        act("OpenEphemeralSource", #{ uri: "mem://engine_panels/note.txt", text: "first\nsecond\n" }),
+        code(SOURCE, "source-editor-text", |shown| shown.text == "first\nsecond\n" && shown.read_only, "a text without a file is only read"),
+        shows(SOURCE, ["(read-only)"], ["Save"], "and cannot be saved"),
+        refused("SaveSourceTab", #{ tab: 0 }, "read-only"),
+        refused("SaveSourceTab", #{ tab: 999999 }, "no source tab"),
+        act("SelectRuntimeUiCode", #{ surface: SOURCE, id: "source-editor-text", line: 1, column: 1, end_line: 1, end_column: 3 }),
+        input(#{ Key: #{ key: "KeyQ", state: "Pressed", text: "q" } }),
+        input(#{ Key: #{ key: "KeyQ", state: "Released" } }),
+        answers(20),
+        code(SOURCE, "source-editor-text", |shown| shown.text == "first\nsecond\n", "typing leaves it alone"),
+
+        act("FocusPanel", #{ id: REPL }),
+        shows(REPL, ["No output yet. Try: pause()"], [], "the Rhai Console starts empty"),
+        refused("RunRhaiConsole", #{}, "no script"),
+        act("SelectRuntimeUiCode", #{ surface: REPL, id: "rhai-repl-input", line: 1, column: 1, end_line: 1, end_column: 1 }),
+        input(#{ Key: #{ key: "Digit6", state: "Pressed", text: "6*7" } }),
+        input(#{ Key: #{ key: "Digit6", state: "Released" } }),
+        control("Enter"),
+        code(REPL, "rhai-repl-output", |shown| shown.text.contains("› 6*7\n42"), "Ctrl+Enter runs the script and shows its answer"),
+        code(REPL, "rhai-repl-input", |shown| shown.text == "" && shown.focused, "and the next one may be typed"),
+        shot("repl"),
+        press(REPL, "Clear"),
+        code(REPL, "rhai-repl-output", |shown| shown.text == "", "the pressed Clear removes the answers"),
 
         act("FocusPanel", #{ id: CONSOLE }),
         table(CONSOLE, |shown| shown.visible_rows.len() > 0 && shown.headings == ["time", "level", "message"]

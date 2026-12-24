@@ -1,4 +1,7 @@
 //! Domain-neutral text editor for files that do not have a richer editor.
+//!
+//! A file is a tab of the instance panel `source_editor`; the page inside it is
+//! `assets/ui/source_editor.html`, and each tab has a text of its own.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -8,7 +11,8 @@ use egui;
 use lunco_command_contracts::{Ack, Reject};
 use lunco_core::{on_command, register_commands};
 use lunco_doc_bevy::OpenFile;
-use lunco_workbench_widgets::text_editor;
+use lunco_exposure_core::EngineExposures;
+use lunco_ui::{CodeOptions, RuntimeUiCodeText, RuntimeUiCodeTexts, tab_page};
 
 use lunco_workbench_core::commands::{CloseTab, OpenTab, OpenTabPreserveFocus};
 use lunco_workbench_core::source::{
@@ -19,7 +23,22 @@ use lunco_workbench_core::{
     InstancePanel, PanelCtx, PanelId, PanelSlot, TabId, WorkbenchPanelAppExt,
 };
 
-const SOURCE_EDITOR_KIND: PanelId = PanelId("source_editor");
+/// Panel kind, surface id, exposure namespace and start of the names of its texts.
+const SOURCE_EDITOR: &str = "source_editor";
+const SOURCE_EDITOR_KIND: PanelId = PanelId(SOURCE_EDITOR);
+
+fn text_name(tab: EditorTabId) -> String {
+    format!("{SOURCE_EDITOR}.{tab}")
+}
+
+/// Write the text of a source tab to its file inside the Twin.
+#[lunco_core::Command(default, window)]
+pub struct SaveSourceTab {
+    /// The tab; 0 for the one that is shown.
+    pub tab: u64,
+    /// Load the file again after it is written.
+    pub update: bool,
+}
 // Rich editors own `.mo` and USD layers for their native document workflows,
 // but all authored text formats remain readable through the source viewer.
 // USD is intentionally retained here for explicit OpenSourceView/OpenTwinSource
@@ -89,98 +108,153 @@ impl InstancePanel for SourceEditorPanel {
         })
     }
 
+    fn shows_retained_body(&self, _world: &World, _instance: u64) -> bool {
+        true
+    }
+
     fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx, instance: u64) {
-        let mut save = None;
-        let error_color = ctx.resource_expect::<lunco_theme::Theme>().tokens.error;
-        let rendered = ctx
-            .resource_scope::<EditorTabs<SourceTabState>, _>(|_, tabs| {
-                let Some(tab) = tabs.get_mut(instance) else {
-                    return false;
-                };
-                let source = &mut tab.state;
-                ui.horizontal_wrapped(|ui| {
-                    let display_path = source
-                        .origin
-                        .as_ref()
-                        .and_then(|origin| {
-                            source
-                                .path
-                                .strip_prefix(&origin.twin_root)
-                                .ok()
-                                .map(|path| path.display().to_string())
-                        })
-                        .unwrap_or_else(|| source.path.display().to_string());
-                    ui.label(egui::RichText::new(display_path).weak());
-                    if let Some(origin) = &source.origin {
-                        for (label, update) in [("Save", false), ("Save & Update", true)] {
-                            if ui
-                                .add_enabled(!source.saving, egui::Button::new(label))
-                                .on_disabled_hover_text(
-                                    "Saving — wait for the current save to finish",
-                                )
-                                .clicked()
-                            {
-                                source.saving = true;
-                                save = Some(SaveSourceText {
-                                    twin_root: origin.twin_root.to_string_lossy().into_owned(),
-                                    relative_path: origin
-                                        .relative_path
-                                        .to_string_lossy()
-                                        .into_owned(),
-                                    text: source.text.clone(),
-                                    update,
-                                });
-                            }
-                        }
-                    } else {
-                        ui.label(egui::RichText::new("(read-only)").weak());
-                    }
-                    if source.loading || source.saving {
-                        ui.spinner();
-                    }
-                });
-                ui.separator();
-                if let Some(error) = &source.error {
-                    ui.colored_label(error_color, error);
-                }
-                if source.loading {
-                    ui.label(egui::RichText::new("Loading…").weak().italics());
-                } else if source.origin.is_some() {
-                    let response = egui::ScrollArea::both()
-                        .auto_shrink([false; 2])
-                        .show(ui, |ui| {
-                            ui.add(text_editor::code(&mut source.text).desired_width(f32::INFINITY))
-                        })
-                        .inner;
-                    source.dirty |= response.changed();
-                } else {
-                    egui::ScrollArea::both()
-                        .auto_shrink([false; 2])
-                        .show(ui, |ui| {
-                            ui.add(
-                                text_editor::code(&mut source.text.as_str())
-                                    .desired_width(f32::INFINITY)
-                                    .interactive(false),
-                            );
-                        });
-                }
-                true
-            })
-            .unwrap_or(false);
-        if let Some(command) = save {
-            ctx.trigger(command);
-        }
-        if !rendered {
+        let known = ctx
+            .resource::<EditorTabs<SourceTabState>>()
+            .is_some_and(|tabs| tabs.get(instance).is_some());
+        if !known {
             ui.label("This editor tab is no longer available.");
+            return;
+        }
+        let backdrop = tab_page::reserve_backdrop(ui);
+        let body = ui.clip_rect();
+        let worked_in = ui.input(|input| {
+            let at = input.pointer.interact_pos();
+            input.pointer.any_pressed() && at.is_some_and(|at| body.contains(at))
+        });
+        tab_page::leave_room(ui, ctx, SOURCE_EDITOR, instance, worked_in, backdrop);
+    }
+}
+
+/// Keep the texts of the tabs and note what was typed.
+fn sync_texts(mut tabs: ResMut<EditorTabs<SourceTabState>>, mut texts: ResMut<RuntimeUiCodeTexts>) {
+    let open: Vec<String> = tabs.iter().map(|(tab, _)| text_name(tab)).collect();
+    texts.retain(|name| {
+        let ours = name.strip_prefix(SOURCE_EDITOR);
+        !ours.is_some_and(|rest| rest.starts_with('.')) || open.iter().any(|open| open == name)
+    });
+    let mut typed = Vec::new();
+    for (tab, editor) in tabs.iter() {
+        let name = text_name(tab);
+        match texts.get(&name) {
+            Some(text) if text.revision() != editor.state.revision => {
+                typed.push((tab, text.revision(), text.text() != editor.state.saved));
+            }
+            Some(_) => {}
+            None if editor.state.loading => {}
+            None => {
+                let options = CodeOptions {
+                    read_only: editor.state.origin.is_none(),
+                    ..default()
+                };
+                let text = RuntimeUiCodeText::new(&editor.state.saved, options);
+                typed.push((tab, text.revision(), false));
+                texts.open(&name, text);
+            }
         }
     }
+    for (tab, revision, dirty) in typed {
+        if let Some(editor) = tabs.get_mut(tab) {
+            editor.state.revision = revision;
+            editor.state.dirty = dirty;
+        }
+    }
+}
+
+/// Say which file the page shows and what can be done with it.
+fn publish_source(world: &mut World) {
+    let Some(shown) = tab_page::shown(world, SOURCE_EDITOR) else {
+        return;
+    };
+    let tabs = world.resource::<EditorTabs<SourceTabState>>();
+    let Some(source) = tabs.get(shown).map(|tab| tab.state.clone()) else {
+        return;
+    };
+    let relative = source.origin.as_ref().and_then(|origin| {
+        let path = source.path.strip_prefix(&origin.twin_root).ok()?;
+        Some(path.display().to_string())
+    });
+    let (state, message) = match &source.error {
+        _ if source.loading => ("loading", "Loading…"),
+        _ if source.saving => ("saving", "Saving…"),
+        Some(error) => ("failed", error.as_str()),
+        None => ("ready", ""),
+    };
+    let editable = source.origin.is_some();
+    // The text is there once its file is read.
+    let mut text = text_name(shown);
+    if world.resource::<RuntimeUiCodeTexts>().get(&text).is_none() {
+        text.clear();
+    }
+    let mut exposures = world.resource_mut::<EngineExposures>();
+    exposures.retain_across_scenes(SOURCE_EDITOR);
+    let mut surface = exposures.writer(SOURCE_EDITOR);
+    surface.property("tab", shown.to_string());
+    surface.property("text", text);
+    let path = relative.unwrap_or_else(|| source.path.display().to_string());
+    surface.property("path", path);
+    surface.property("state", state);
+    surface.property("message", message);
+    surface.property("read_only", !editable);
+    surface.property("can_save", editable && !source.loading && !source.saving);
+    surface.visible(true);
+}
+
+#[on_command(SaveSourceTab)]
+fn on_save_source_tab(
+    trigger: On<SaveSourceTab>,
+    exposures: Res<EngineExposures>,
+    texts: Res<RuntimeUiCodeTexts>,
+    mut tabs: ResMut<EditorTabs<SourceTabState>>,
+    mut commands: Commands,
+) -> Result<Ack, Reject> {
+    let refuse = |reason: &str| Reject::InvalidOp(reason.to_owned());
+    let tab = match trigger.event().tab {
+        0 => {
+            let surface = exposures.surfaces.get(SOURCE_EDITOR);
+            let surface = surface.filter(|surface| surface.visible);
+            let tab = surface.and_then(|surface| surface.properties.get("tab"));
+            let tab = tab.and_then(|tab| tab.render().parse().ok());
+            tab.ok_or_else(|| refuse("no source tab is shown"))?
+        }
+        tab => tab,
+    };
+    let source = &mut tabs
+        .get_mut(tab)
+        .ok_or_else(|| Reject::InvalidOp(format!("there is no source tab {tab}")))?
+        .state;
+    let origin = source
+        .origin
+        .as_ref()
+        .ok_or_else(|| refuse("the file is read-only"))?;
+    if source.loading || source.saving {
+        return Err(refuse("the file is still being read or written"));
+    }
+    let text = texts
+        .get(&text_name(tab))
+        .ok_or_else(|| refuse("the file has no text"))?;
+    source.saving = true;
+    commands.trigger(SaveSourceText {
+        twin_root: origin.twin_root.to_string_lossy().into_owned(),
+        relative_path: origin.relative_path.to_string_lossy().into_owned(),
+        text: text.text(),
+        update: trigger.event().update,
+    });
+    Ok(Ack::default())
 }
 
 #[derive(Debug, Clone)]
 struct SourceTabState {
     path: PathBuf,
     asset_uri: Option<String>,
-    text: String,
+    /// What the file holds.
+    saved: String,
+    /// Revision of the text that was looked at last.
+    revision: u64,
     origin: Option<TwinSourceOrigin>,
     dirty: bool,
     loading: bool,
@@ -460,7 +534,8 @@ fn open_inline(world: &mut World, uri: String, text: String) {
     let state = || SourceTabState {
         path: path.clone(),
         asset_uri: None,
-        text: text.clone(),
+        saved: text.clone(),
+        revision: 0,
         origin: None,
         dirty: false,
         loading: false,
@@ -504,7 +579,8 @@ fn open_path(
         asset_uri: asset
             .as_ref()
             .map(|asset| lunco_assets_core::engine_asset_uri(&asset.source_uri)),
-        text: String::new(),
+        saved: String::new(),
+        revision: 0,
         origin,
         dirty: false,
         loading: true,
@@ -639,7 +715,7 @@ fn drain_pending_source_reads(world: &mut World) {
         tab.state.loading = false;
         match result {
             Ok(text) => {
-                tab.state.text = text;
+                tab.state.saved = text;
                 tab.state.error = None;
             }
             Err(error) => {
@@ -726,6 +802,9 @@ fn drain_pending_source_writes(world: &mut World) {
         if let (Err(error), None) = (&result, write.tab) {
             report_write_failure(world, error.clone());
         }
+        let texts = world.resource::<RuntimeUiCodeTexts>();
+        let typed = write.tab.and_then(|tab| texts.get(&text_name(tab)));
+        let typed = typed.map(RuntimeUiCodeText::text);
         if let Some(tab) = write.tab.and_then(|tab| {
             world
                 .resource_mut::<EditorTabs<SourceTabState>>()
@@ -735,9 +814,9 @@ fn drain_pending_source_writes(world: &mut World) {
             tab.state.saving = false;
             match result {
                 Ok(()) => {
-                    if tab.state.text == write.saved_text {
-                        tab.state.dirty = false;
-                    }
+                    tab.state.saved = write.saved_text;
+                    // Typing went on while the file was written.
+                    tab.state.dirty = typed.is_some_and(|typed| typed != tab.state.saved);
                     tab.state.error = None;
                 }
                 Err(error) => tab.state.error = Some(error),
@@ -836,7 +915,8 @@ register_commands!(
     on_open_source_view,
     on_open_ephemeral_source,
     on_open_twin_source,
-    on_save_source_text
+    on_save_source_text,
+    on_save_source_tab
 );
 
 /// Registers the generic source editor and its shared source-view commands.
@@ -861,6 +941,8 @@ impl Plugin for TextEditorPlugin {
                     drain_pending_source_reads,
                     drain_pending_source_writes,
                     drain_source_tab_closes,
+                    sync_texts,
+                    publish_source,
                 )
                     .chain(),
             );
@@ -903,7 +985,8 @@ mod tests {
         let state = SourceTabState {
             path: PathBuf::from("/tmp/alpha/scripts/entry.rhai"),
             asset_uri: None,
-            text: String::new(),
+            saved: String::new(),
+            revision: 0,
             origin: Some(TwinSourceOrigin {
                 twin_root: PathBuf::from("/tmp/alpha"),
                 relative_path: PathBuf::from("scripts/entry.rhai"),

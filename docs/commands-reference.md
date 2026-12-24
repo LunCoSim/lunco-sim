@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**419 commands** across **62** crates. All documented.
+**428 commands** across **63** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -51,7 +51,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Workbench UI & panels**
 
-- [`lunco-ui`](#lunco-ui) (18 commands)
+- [`lunco-ui`](#lunco-ui) (21 commands)
 - [`lunco-workbench`](#lunco-workbench) (14 commands)
 
 **Scripting & scenarios**
@@ -104,7 +104,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
 - [`lunco-luncosim-runtime`](#lunco-luncosim-runtime) (3 commands)
 - [`lunco-luncosim-services`](#lunco-luncosim-services) (2 commands)
-- [`lunco-luncosim-ui`](#lunco-luncosim-ui) (9 commands)
+- [`lunco-luncosim-ui`](#lunco-luncosim-ui) (14 commands)
 - [`lunco-modelica-api`](#lunco-modelica-api) (11 commands)
 - [`lunco-modelica-runtime`](#lunco-modelica-runtime) (1 command)
 - [`lunco-modelica-source-roots`](#lunco-modelica-source-roots) (1 command)
@@ -132,6 +132,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-workbench-guided-ui`](#lunco-workbench-guided-ui) (15 commands)
 - [`lunco-workbench-help-ui`](#lunco-workbench-help-ui) (1 command)
 - [`lunco-workbench-perf-ui`](#lunco-workbench-perf-ui) (1 command)
+- [`lunco-workbench-text-editor`](#lunco-workbench-text-editor) (1 command)
 - [`lunco-workbench-window`](#lunco-workbench-window) (4 commands)
 - [`lunco-workspace`](#lunco-workspace) (15 commands)
 
@@ -1596,6 +1597,20 @@ actually call, with the fields the deserializer actually accepts. See the
 | `row` | `String` |  Key of the row, as published in the panel's `rows`. |
 | `value` | `String` |  The new value as text; empty for a button. |
 
+#### `EditRuntimeUiCode`
+
+ Do what a toolbar button of a `<code>` element stands for. `command` is one of
+ `copy`, `cut`, `paste`, `select_all`, `undo`, `redo`, `find`, `find_next` and
+ `find_previous`; `id` is the element's.
+
+- *defined in:* `crates/lunco-ui/src/code_input.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+| `id` | `String` |   |
+| `command` | `String` |   |
+
 #### `InspectRuntimeHuds`
 
  Inspect user permission, current eligibility and actual retained HUD visibility.
@@ -1609,6 +1624,17 @@ actually call, with the fields the deserializer actually accepts. See the
  limits the list to one surface id; empty lists every chart.
 
 - *defined in:* `crates/lunco-ui/src/chart.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+
+#### `InspectRuntimeUiCode`
+
+ Read what the `<code>` elements of a surface show: the text, the caret and
+ selection, the lines in view, the marks and the search.
+
+- *defined in:* `crates/lunco-ui/src/code_input.rs`
 
 | Field | Type | Description |
 |---|---|---|
@@ -1696,6 +1722,22 @@ actually call, with the fields the deserializer actually accepts. See the
 | `surface` | `String` |   |
 | `source` | `String` |   |
 | `key` | `String` |   |
+
+#### `SelectRuntimeUiCode`
+
+ Select from one place of a `<code>` element's text to another, scroll there
+ and let the keyboard write there. Lines and columns count characters from 1.
+
+- *defined in:* `crates/lunco-ui/src/code_input.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+| `id` | `String` |   |
+| `line` | `u32` |   |
+| `column` | `u32` |   |
+| `end_line` | `u32` |   |
+| `end_column` | `u32` |   |
 
 #### `SetRuntimeHudVisibility`
 
@@ -3482,6 +3524,25 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ### `lunco-luncosim-ui` <a id="lunco-luncosim-ui"></a>
 
+#### `ApplyBehaviourSource`
+
+ Copy the running source of the selected script into the scene document.
+ Saving the document writes it to disk.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/rhai_editor_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `u64` |  Script document to apply; 0 for the selected one. |
+
+#### `ClearRhaiConsole`
+
+ Remove the scripts and answers that the Rhai Console shows. Scripts that
+ have not answered yet stay.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/rhai_repl_panel.rs`
+- *fields:* none — call with `ClearRhaiConsole` (no params)
+
 #### `DismissDatasetProvisioning`
 
  Dismiss the current dataset provisioning notice for the named presentation
@@ -3514,6 +3575,34 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-luncosim-ui/src/interface_timings.rs`
 - *fields:* none — call with `ResetInterfaceTimings` (no params)
+
+#### `RevertBehaviourDraft`
+
+ Discard the draft of the selected script and show its running source.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/rhai_editor_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `u64` |  Script document of the draft; 0 for the selected one. |
+
+#### `RunBehaviourDraft`
+
+ Compile and run the draft of the selected script. The scene document and the
+ saved file stay as they are.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/rhai_editor_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `u64` |  Script document of the draft; 0 for the selected one. |
+
+#### `RunRhaiConsole`
+
+ Run the script typed into the Rhai Console.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/rhai_repl_panel.rs`
+- *fields:* none — call with `RunRhaiConsole` (no params)
 
 #### `SaveScenario`
 #### `SetDebugConsoleStartup`
@@ -5981,6 +6070,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `enabled` | `bool` |  `true` enables the HUD; `false` hides it. |
+
+### `lunco-workbench-text-editor` <a id="lunco-workbench-text-editor"></a>
+
+#### `SaveSourceTab`
+
+ Write the text of a source tab to its file inside the Twin.
+
+- *defined in:* `crates/lunco-workbench-text-editor/src/lib.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `tab` | `u64` |  The tab; 0 for the one that is shown. |
+| `update` | `bool` |  Load the file again after it is written. |
 
 ### `lunco-workbench-window` <a id="lunco-workbench-window"></a>
 

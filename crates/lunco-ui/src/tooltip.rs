@@ -203,9 +203,9 @@ fn show_tooltip(
     let anchor = commands
         .spawn((node, OverrideClip, Pickable::IGNORE, ChildOf(root)))
         .id();
-    let side = |side| PopoverPlacement {
+    let place = |side, align| PopoverPlacement {
         side,
-        align: PopoverAlign::Start,
+        align,
         gap: 6.0,
     };
     // A short hint is one line; a long one wraps in a box of fixed width.
@@ -231,7 +231,12 @@ fn show_tooltip(
         ClassList::new("tooltip"),
         GlobalZIndex(TOOLTIP_Z),
         Popover {
-            positions: vec![side(PopoverSide::Bottom), side(PopoverSide::Top)],
+            positions: vec![
+                place(PopoverSide::Bottom, PopoverAlign::Start),
+                place(PopoverSide::Bottom, PopoverAlign::End),
+                place(PopoverSide::Top, PopoverAlign::Start),
+                place(PopoverSide::Top, PopoverAlign::End),
+            ],
             window_margin: 4.0,
         },
         Pickable::IGNORE,

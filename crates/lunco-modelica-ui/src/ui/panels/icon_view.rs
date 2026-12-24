@@ -73,12 +73,7 @@ fn shown_class(world: &World, doc: DocumentId, drilled: Option<String>) -> Optio
 }
 
 fn publish_icon(world: &mut World) {
-    let Some(tab_page::TabPage {
-        doc: Some(doc),
-        class,
-        ..
-    }) = tab_page::shown(world, ICON)
-    else {
+    let Some(tab_page::TabPage { doc, class, .. }) = tab_page::shown(world, ICON) else {
         return;
     };
     // The source is being read again; what is shown stays until then.

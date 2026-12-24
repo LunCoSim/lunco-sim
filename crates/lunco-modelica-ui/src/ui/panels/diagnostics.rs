@@ -16,8 +16,9 @@
 
 use bevy::prelude::*;
 use lunco_core::{Command, on_command, register_commands};
-use lunco_doc::DiagnosticSourceState;
+use lunco_doc::{Diagnostic, DiagnosticSourceState, DocDiagnostics};
 use lunco_exposure_core::EngineExposures;
+use lunco_ui::CodeMark;
 use lunco_ui::log::{LogBuffer, LogEntry, LogLevel, SourceLoc};
 use lunco_workbench_core::{PanelId, WorkbenchSnapshot};
 
@@ -69,7 +70,8 @@ fn on_go_to_diagnostic(
         .entry(number)
         .ok_or_else(|| format!("the Diagnostics panel has no entry {number}"))?;
     if let Some(loc) = entry.loc {
-        request.request(workspace.active_document, loc);
+        let doc = workspace.active_document;
+        request.request(doc.ok_or("no model is open")?, loc);
     }
     Ok(lunco_command_contracts::Ack::new(
         lunco_command_contracts::OpId::new(),
@@ -161,18 +163,16 @@ fn publish_diagnostics(
 
 pub(crate) fn install(app: &mut App) {
     register_all_commands(app);
-    app.init_resource::<DiagnosticsLog>()
-        .init_resource::<super::code_editor::EditorJumpRequest>()
-        .add_systems(
-            Update,
-            (
-                refresh_diagnostics,
-                publish_diagnostics
-                    .run_if(diagnostics_visible)
-                    .run_if(super::log_publication_due()),
-            )
-                .chain(),
-        );
+    app.init_resource::<DiagnosticsLog>().add_systems(
+        Update,
+        (
+            refresh_diagnostics,
+            publish_diagnostics
+                .run_if(diagnostics_visible)
+                .run_if(super::log_publication_due()),
+        )
+            .chain(),
+    );
 }
 
 /// What changed between refreshes. Stored as `Local<DiagnosticsCursor>` so
@@ -181,6 +181,51 @@ pub(crate) fn install(app: &mut App) {
 struct DiagnosticsCursor {
     bound_doc: Option<lunco_doc::DocumentId>,
     last_revision: Option<u64>,
+}
+
+/// The diagnostics of the last compile and those that checks found in this
+/// generation of the source, each with its check.
+fn current(
+    report: &DocDiagnostics,
+    generation: u64,
+) -> impl Iterator<Item = (&Diagnostic, Option<&str>)> {
+    let sources = report.sources.values();
+    let sources = sources.filter(move |channel| channel.generation == generation);
+    let checked = sources.flat_map(|channel| {
+        let found = channel.diagnostics.iter();
+        found.map(move |diagnostic| (diagnostic, Some(channel.id.as_str())))
+    });
+    let compiled = report
+        .diagnostics
+        .iter()
+        .map(|diagnostic| (diagnostic, None));
+    compiled.chain(checked)
+}
+
+fn text_of(diagnostic: &Diagnostic, source: Option<&str>) -> String {
+    let mut text = String::new();
+    if let Some(tag) = diagnostic.code.as_deref().or(source) {
+        text.push('[');
+        text.push_str(tag);
+        text.push_str("] ");
+    }
+    text.push_str(&diagnostic.message);
+    if let Some(suggestion) = diagnostic.suggestion.as_deref() {
+        text.push_str("\nSuggestion: ");
+        text.push_str(suggestion);
+    }
+    text
+}
+
+/// The marks of the diagnostics that name a line; `None` while a check runs.
+pub(super) fn marks(report: &DocDiagnostics, generation: u64) -> Option<Vec<CodeMark>> {
+    let mut sources = report.sources.values();
+    if sources.any(|source| source.state == DiagnosticSourceState::Pending) {
+        return None;
+    }
+    let marks = current(report, generation)
+        .filter_map(|(diagnostic, source)| CodeMark::of(diagnostic, text_of(diagnostic, source)));
+    Some(marks.collect())
 }
 
 /// Bevy system: refresh [`DiagnosticsLog`] only when the set of
@@ -246,23 +291,7 @@ fn refresh_diagnostics(
     // remediation, and source-location fields.
     if let Some(report) = document_diagnostics.get(doc_id) {
         let generation = host.document().ast().generation;
-        let current_diagnostics = report
-            .diagnostics
-            .iter()
-            .map(|diagnostic| (diagnostic, None))
-            .chain(
-                report
-                    .sources
-                    .values()
-                    .filter(|channel| channel.generation == generation)
-                    .flat_map(|channel| {
-                        channel
-                            .diagnostics
-                            .iter()
-                            .map(move |diagnostic| (diagnostic, Some(channel.id.as_str())))
-                    }),
-            );
-        for (diagnostic, source) in current_diagnostics {
+        for (diagnostic, source) in current(report, generation) {
             let level = match diagnostic.severity {
                 lunco_doc::DiagnosticSeverity::Error => LogLevel::Error,
                 lunco_doc::DiagnosticSeverity::Warning => LogLevel::Warn,
@@ -270,21 +299,7 @@ fn refresh_diagnostics(
                     LogLevel::Info
                 }
             };
-            let mut text = String::new();
-            if let Some(code) = diagnostic.code.as_deref() {
-                text.push('[');
-                text.push_str(code);
-                text.push_str("] ");
-            } else if let Some(source) = source {
-                text.push('[');
-                text.push_str(source);
-                text.push_str("] ");
-            }
-            text.push_str(&diagnostic.message);
-            if let Some(suggestion) = diagnostic.suggestion.as_deref() {
-                text.push_str("\nSuggestion: ");
-                text.push_str(suggestion);
-            }
+            let text = text_of(diagnostic, source);
             entries.push(LogEntry {
                 at: web_time::Instant::now(),
                 level,

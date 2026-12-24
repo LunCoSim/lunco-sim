@@ -476,8 +476,6 @@ fn setup_web_workbench(
     let model_name = asset.interface.model_name.clone();
     let initial_params = asset.interface.parameters.clone();
 
-    workbench_state.editor_buffer = source.clone();
-
     // Open the initial source through the generic file identity boundary so
     // the entity spawns with a valid document id and read-only origin.
     let (doc_id, _) = doc_registry.open_file_with_writable(model_path, source, false);

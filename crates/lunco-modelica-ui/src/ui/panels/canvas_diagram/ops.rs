@@ -494,7 +494,8 @@ pub fn apply_ops_public(world: &mut World, doc_id: lunco_doc::DocumentId, ops: V
     );
 }
 
-fn apply_ops(
+/// Apply edits in the World that owns the document.
+pub(crate) fn apply_ops(
     world: &mut World,
     doc_id: lunco_doc::DocumentId,
     ops: Vec<ModelicaOp>,

@@ -9,18 +9,14 @@ links = "lunco_luncosim_icon"
 
 [features]
 default = []
-# The transport-free API contracts and offscreen recording surface. The
-# in-process Rhai REPL bridge is enabled separately by `transport-http` on
-# native and is target-provided on wasm.
+# The transport-free API contracts and offscreen recording surface.
 api-transport = [
     "dep:lunco-api-transport",
     "dep:lunco-scene-camera",
     "lunco-luncosim-runtime/api-transport",
     "lunco-modelica-ui/api",
 ]
-# Native HTTP transport for the in-process Rhai REPL panel. The panel remains
-# transport-agnostic at the request boundary; this feature only supplies the
-# host bridge on native.
+# Native HTTP transport.
 transport-http = ["api-transport", "lunco-api-transport/transport-http"]
 # Source-palette presentation for Python-backed programs.
 python = []

@@ -108,13 +108,6 @@ log = { version = "0.4", features = ["max_level_debug", "release_max_level_info"
 # needs a C++ compile that breaks on wasm32 and on Windows MSVC 2019
 # (missing `RelationProcessorDie` enumerant in pre-2004 Win10 SDKs).
 # Enable with `cargo run --features tracy --bin lunica` when profiling.
-# OS clipboard for the code editor's menu / toolbar / right-click Paste
-# buttons on native. Ctrl/Cmd+V already works through bevy_egui's own
-# arboard plumbing, but the buttons go through
-# `ui/wasm_clipboard.rs::request_paste_from_clipboard()` which was
-# wasm-only; the native branch reads via arboard so the buttons match
-# the keyboard path. Already transitively present via bevy_egui's
-# `manage_clipboard` feature — no new compile.
 
 # Web-specific: wasm32-unknown-unknown needs JS interop for console output,
 # panic hooks, and RNG (std::time is unavailable).

@@ -33,12 +33,37 @@ mod overlays;
 /// Rhai behaviour editor — edit + save + hot-reload the script on the selected
 /// prim, with a diagnostics list. The writable counterpart of `code_panel`.
 mod rhai_editor_panel;
-/// In-app rhai REPL panel (web + native). Empty unless the API bridge is
-/// available — the file carries its own `#![cfg(…)]`.
+/// In-app rhai REPL panel (web + native).
 mod rhai_repl_panel;
 mod scene_presentation;
 /// Generic workbench host for application menus contributed by Rhai policies.
 mod scripted_menus;
+/// Run a command for the user of this window and return its id. Its outcome in
+/// `CommandResults` is `Pending` until the World that runs it has answered.
+fn submit_user_command<E>(world: &mut World, command: E) -> u64
+where
+    E: bevy::ecs::event::Event,
+    for<'a> E::Trigger<'a>: Default,
+{
+    let id = world
+        .resource_mut::<lunco_api::executor::ApiIdCounter>()
+        .next_id();
+    let mut active = lunco_core::ActiveCommandId::default();
+    active.set_with_origin(
+        id,
+        Some(lunco_core::CommandOrigin::LocalUser {
+            session_id: lunco_command_contracts::SessionId::LOCAL,
+        }),
+    );
+    // The handler replaces this when it runs here; the command route settles it
+    // when the simulation runs the command.
+    world
+        .resource_mut::<lunco_core::CommandResults>()
+        .insert(id, lunco_core::CommandOutcome::Pending);
+    lunco_api::executor::trigger_command_with_context(world, command, active, None);
+    id
+}
+
 /// Typed intent emitted by the authored terrain-progress surface.
 #[derive(Event, Clone, Debug)]
 struct DismissTerrainOverlay;
@@ -596,19 +621,9 @@ impl Plugin for LunCoSimUiPlugin {
                     .add_observer(scripted_menus::on_script_ui_request)
                     .add_observer(scripted_menus::invoke_scripted_menu)
                     .add_observer(scripted_menus::clear_scripted_menus_on_twin_closed);
-                // Rover-specific panels and the attach-a-model click flow.
-                app.register_panel(code_panel::CodePanel);
-                // Rhai behaviour editor (Editor). Its view-model is
-                // produced each frame from the selection + ScriptRegistry.
-                app.register_panel(rhai_editor_panel::RhaiEditorPanel);
-                app.init_scene_resource::<rhai_editor_panel::RhaiEditorVm>();
-                app.init_resource::<lunco_workbench_core::app_close::AppCloseGuards>();
-                app.world_mut()
-                    .resource_mut::<lunco_workbench_core::app_close::AppCloseGuards>()
-                    .register("behaviour-editor", rhai_editor_panel::close_guard);
-                app.add_observer(rhai_editor_panel::apply_editor_action);
-                rhai_editor_panel::register_inspection(app);
-                app.add_systems(Update, rhai_editor_panel::produce_rhai_editor_vm);
+                code_panel::install(app);
+                rhai_editor_panel::install(app);
+                // The attach-a-model click flow.
                 app.register_panel(models_palette::ModelsPalette::default());
                 app.init_resource::<models_palette::ProgramCatalog>();
                 app.add_systems(
@@ -622,10 +637,7 @@ impl Plugin for LunCoSimUiPlugin {
                         .after(models_palette::drain_program_catalog),
                 );
                 app.add_observer(models_palette::clear_program_catalog_on_twin_closed);
-                // In-app rhai REPL — runs snippets against the live app through the
-                // API bridge, on web + native. Gated on bridge availability.
-                #[cfg(any(target_arch = "wasm32", feature = "transport-http"))]
-                app.register_panel(rhai_repl_panel::RhaiReplPanel::default());
+                rhai_repl_panel::install(app);
                 app.init_resource::<models_palette::AttachState>();
                 // Disarm on scene teardown — see `AttachState`.
                 app.add_systems(

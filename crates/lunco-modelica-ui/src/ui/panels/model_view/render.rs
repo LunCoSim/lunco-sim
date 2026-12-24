@@ -5,29 +5,27 @@ use bevy_egui::egui;
 use lunco_doc::DocumentId;
 use lunco_workbench_core::commands::{FocusPanel, OpenTab};
 use lunco_workbench_core::tabs::PendingTabCloses;
-use lunco_workbench_core::{InstancePanel, Panel, PanelCtx, PanelId, PanelScrollPolicy, PanelSlot};
+use lunco_workbench_core::{InstancePanel, PanelCtx, PanelId, PanelScrollPolicy, PanelSlot};
 
 use super::context::{resolve_tab_target, resolve_tab_title, sync_active_tab_to_doc};
 use crate::model_tabs::ModelTabs;
 use crate::model_tabs_types::{ModelViewMode, TabId, TabRenderContext};
 use crate::ui::MODEL_VIEW_KIND;
 use crate::ui::document_context::{ModelicaDocuments, is_generated_document};
-use crate::ui::panels::code_editor::{CodeEditorPanel, EditorBufferState};
+use crate::ui::panels::code_editor;
 use crate::ui::panels::{canvas_diagram, documentation, icon_view, tab_page};
 use lunco_doc::CompileState;
 use lunco_doc_bevy::DocumentDiagnostics;
 use lunco_modelica_runner::resolve_setup_bounds;
 use lunco_workbench_widgets::UiIcon;
 
-pub struct ModelViewPanel {
-    code: CodeEditorPanel,
-}
+#[derive(Default)]
+pub struct ModelViewPanel;
 
 /// Synchronize the active tab projection after panel paint.
 #[derive(Event)]
 pub(crate) struct SyncModelTabRequested {
     pub(crate) doc: DocumentId,
-    pub(crate) drilled: Option<String>,
 }
 
 pub(crate) fn on_sync_model_tab_requested(
@@ -35,9 +33,8 @@ pub(crate) fn on_sync_model_tab_requested(
     mut commands: Commands,
 ) {
     let doc = trigger.doc;
-    let drilled = trigger.drilled.clone();
     commands.queue(move |world: &mut World| {
-        sync_active_tab_to_doc(world, doc, drilled.as_deref());
+        sync_active_tab_to_doc(world, doc);
     });
 }
 
@@ -141,14 +138,6 @@ pub(crate) fn on_fast_run_setup_requested(
     });
 }
 
-impl Default for ModelViewPanel {
-    fn default() -> Self {
-        Self {
-            code: CodeEditorPanel,
-        }
-    }
-}
-
 impl InstancePanel for ModelViewPanel {
     fn requires_instance_remap(&self) -> bool {
         true
@@ -168,11 +157,8 @@ impl InstancePanel for ModelViewPanel {
         PanelScrollPolicy::SelfManaged
     }
 
-    fn shows_retained_body(&self, world: &World, instance: u64) -> bool {
-        world
-            .get_resource::<ModelTabs>()
-            .and_then(|tabs| tabs.get(instance))
-            .is_some_and(|tab| tab.view_mode != ModelViewMode::Text)
+    fn shows_retained_body(&self, _world: &World, _instance: u64) -> bool {
+        true
     }
 
     fn title(&self, world: &World, instance: u64) -> String {
@@ -237,11 +223,7 @@ impl InstancePanel for ModelViewPanel {
             return;
         };
 
-        let drilled_for_sync = drilled.clone();
-        ctx.trigger(SyncModelTabRequested {
-            doc,
-            drilled: drilled_for_sync,
-        });
+        ctx.trigger(SyncModelTabRequested { doc });
 
         let view_mode = ctx
             .resource::<ModelTabs>()
@@ -252,17 +234,6 @@ impl InstancePanel for ModelViewPanel {
         let backdrop = tab_page::reserve_backdrop(ui);
         let new_view_mode = render_unified_toolbar(doc, drilled.as_deref(), view_mode, ui, ctx);
         if new_view_mode != view_mode {
-            if view_mode == ModelViewMode::Text {
-                let pending = ctx
-                    .resource::<EditorBufferState>()
-                    .map(|b| b.pending_commit_at.is_some())
-                    .unwrap_or(false);
-                if pending {
-                    ctx.trigger(
-                        crate::ui::panels::code_editor::CommitEditorBufferRequested { doc },
-                    );
-                }
-            }
             let _ = ctx.resource_scope::<ModelTabs, _>(|_, tabs| {
                 if let Some(state) = tabs.get_mut(tab_id) {
                     state.view_mode = new_view_mode;
@@ -330,7 +301,9 @@ impl InstancePanel for ModelViewPanel {
             trc.drilled_class = drilled.clone();
         });
         match new_view_mode {
-            ModelViewMode::Text => self.code.render(ui, ctx),
+            ModelViewMode::Text => {
+                tab_page::leave_room(ui, ctx, code_editor::CODE, backdrop);
+            }
             ModelViewMode::Canvas => {
                 let page = tab_page::leave_room(ui, ctx, canvas_diagram::DIAGRAM, backdrop);
                 if let Some(page) = page {

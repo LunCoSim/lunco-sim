@@ -1,25 +1,65 @@
-//! Scene-owned behaviour drafts, compilation feedback, and explicit document authoring.
+//! Data and commands of the Behaviour Editor: scene-owned behaviour drafts,
+//! compilation feedback, and explicit document authoring.
+//!
 //! Drafts survive selection changes and retire with their exact script/entity lease.
 //! Running a draft and copying running source into the USD document are separate actions;
 //! the document's normal Save operation owns durable storage.
+//!
+//! The panel is `assets/ui/rhai_editor.html`. Each draft is a text that its
+//! `<code>` element shows while the script is selected.
 
 use bevy::prelude::*;
-use bevy_egui::egui;
+use lunco_command_contracts::Ack;
+use lunco_core::AppSceneExt;
 use lunco_doc::{CompileState, Diagnostic, DiagnosticSeverity, DocumentId};
 use lunco_doc_bevy::DocumentDiagnostics;
+use lunco_exposure_core::{EngineExposures, ExposureValue};
 use lunco_scene_selection::SelectedEntities;
 use lunco_scripting::doc::ScriptedModel;
 use lunco_scripting::{ScenarioReloadPolicy, ScriptRegistry};
 use lunco_scripting_rhai_runtime::commands::RunScenario;
-use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
-use lunco_workbench_widgets::UiIcon;
+use lunco_ui::{CodeMark, CodeOptions, RuntimeUiCodeText, RuntimeUiCodeTexts};
+use lunco_workbench_core::{PanelId, WorkbenchSnapshot};
 
 use lunco_luncosim_runtime::SaveScenario;
+
+/// Panel id, exposure namespace and start of the names of its texts.
+const EDITOR: &str = "rhai_editor";
+
+type DraftKey = (Entity, u64);
+
+fn text_name((entity, doc): DraftKey) -> String {
+    format!("{EDITOR}.{}.{doc}", entity.to_bits())
+}
+
+/// Compile and run the draft of the selected script. The scene document and the
+/// saved file stay as they are.
+#[lunco_core::Command(default, window)]
+pub struct RunBehaviourDraft {
+    /// Script document of the draft; 0 for the selected one.
+    pub doc_id: u64,
+}
+
+/// Discard the draft of the selected script and show its running source.
+#[lunco_core::Command(default, window)]
+pub struct RevertBehaviourDraft {
+    /// Script document of the draft; 0 for the selected one.
+    pub doc_id: u64,
+}
+
+/// Copy the running source of the selected script into the scene document.
+/// Saving the document writes it to disk.
+#[lunco_core::Command(default, window)]
+pub struct ApplyBehaviourSource {
+    /// Script document to apply; 0 for the selected one.
+    pub doc_id: u64,
+}
 
 /// One draft belongs to an exact runtime script and entity lease.
 #[derive(Default)]
 struct BehaviourDraft {
-    buffer: String,
+    /// Revision of the text that was looked at last.
+    seen: u64,
     loaded_key: Option<(u64, u64)>,
     dirty: bool,
     pending: Option<(u64, String)>,
@@ -27,16 +67,16 @@ struct BehaviourDraft {
     error: Option<String>,
 }
 
-/// A paint callback carries the exact selected script lease into command admission.
+/// Carries the exact selected script lease into command admission.
 #[derive(Event)]
-pub(crate) struct BehaviourEditorAction {
+struct BehaviourEditorAction {
     target: Entity,
     document: u64,
     source: Option<String>,
     diagnostic_revision: u64,
 }
 
-pub(crate) fn apply_editor_action(action: On<BehaviourEditorAction>, mut commands: Commands) {
+fn apply_editor_action(action: On<BehaviourEditorAction>, mut commands: Commands) {
     let target = action.target;
     let document = action.document;
     let source = action.source.clone();
@@ -49,19 +89,9 @@ pub(crate) fn apply_editor_action(action: On<BehaviourEditorAction>, mut command
         {
             return;
         }
-        let id = world
-            .resource_mut::<lunco_api::executor::ApiIdCounter>()
-            .next_id();
-        let mut active = lunco_core::ActiveCommandId::default();
-        active.set_with_origin(
-            id,
-            Some(lunco_core::CommandOrigin::LocalUser {
-                session_id: lunco_command_contracts::SessionId::LOCAL,
-            }),
-        );
         let submitted = source.clone();
-        if let Some(source) = source {
-            lunco_api::executor::trigger_command_with_context(
+        let id = match source {
+            Some(source) => super::submit_user_command(
                 world,
                 RunScenario {
                     target,
@@ -69,17 +99,9 @@ pub(crate) fn apply_editor_action(action: On<BehaviourEditorAction>, mut command
                     params: Default::default(),
                     reload_policy: ScenarioReloadPolicy::Retain,
                 },
-                active,
-                None,
-            );
-        } else {
-            lunco_api::executor::trigger_command_with_context(
-                world,
-                SaveScenario { target },
-                active,
-                None,
-            );
-        }
+            ),
+            None => super::submit_user_command(world, SaveScenario { target }),
+        };
         // A command the simulation runs reports `Pending` here and its
         // outcome later; the draft tracks it until then.
         let in_flight = matches!(
@@ -114,13 +136,117 @@ pub(crate) fn apply_editor_action(action: On<BehaviourEditorAction>, mut command
 pub(crate) struct RhaiEditorVm {
     entity: Option<Entity>,
     doc_id: Option<u64>,
-    drafts: std::collections::HashMap<(Entity, u64), BehaviourDraft>,
+    drafts: std::collections::HashMap<DraftKey, BehaviourDraft>,
     state: CompileState,
     diagnostics: Vec<Diagnostic>,
     diagnostic_revision: u64,
 }
 
 impl lunco_core::SceneResource for RhaiEditorVm {}
+
+impl RhaiEditorVm {
+    /// The selected script.
+    fn key(&self) -> Option<DraftKey> {
+        self.entity.zip(self.doc_id)
+    }
+
+    /// The selected script, if it is the wanted one and nothing is under way.
+    fn admit(&self, doc_id: u64) -> Result<(DraftKey, &BehaviourDraft), String> {
+        let key = self.key().ok_or("no behaviour script is selected")?;
+        if doc_id != 0 && doc_id != key.1 {
+            return Err(format!("script {doc_id} is not selected"));
+        }
+        let draft = self.drafts.get(&key).ok_or("the script is not loaded")?;
+        if draft.pending.is_some() || draft.pending_apply.is_some() {
+            return Err("wait for the current compile or apply to finish".into());
+        }
+        Ok((key, draft))
+    }
+}
+
+#[lunco_core::on_command(RunBehaviourDraft)]
+fn on_run_behaviour_draft(
+    trigger: On<RunBehaviourDraft>,
+    vm: Res<RhaiEditorVm>,
+    texts: Res<RuntimeUiCodeTexts>,
+    mut commands: Commands,
+) -> Result<Ack, String> {
+    let (key, draft) = vm.admit(trigger.event().doc_id)?;
+    if !draft.dirty {
+        return Err("the draft has no changes to run".into());
+    }
+    let text = texts.get(&text_name(key)).ok_or("the draft has no text")?;
+    commands.trigger(BehaviourEditorAction {
+        target: key.0,
+        document: key.1,
+        source: Some(text.text()),
+        diagnostic_revision: vm.diagnostic_revision,
+    });
+    Ok(Ack::default())
+}
+
+#[lunco_core::on_command(RevertBehaviourDraft)]
+fn on_revert_behaviour_draft(
+    trigger: On<RevertBehaviourDraft>,
+    mut vm: ResMut<RhaiEditorVm>,
+) -> Result<Ack, String> {
+    let (key, _) = vm.admit(trigger.event().doc_id)?;
+    if let Some(draft) = vm.drafts.get_mut(&key) {
+        // The producer shows the running source again.
+        draft.loaded_key = None;
+        draft.dirty = false;
+        draft.error = None;
+    }
+    Ok(Ack::default())
+}
+
+#[lunco_core::on_command(ApplyBehaviourSource)]
+fn on_apply_behaviour_source(
+    trigger: On<ApplyBehaviourSource>,
+    vm: Res<RhaiEditorVm>,
+    mut commands: Commands,
+) -> Result<Ack, String> {
+    let (key, draft) = vm.admit(trigger.event().doc_id)?;
+    if draft.dirty {
+        return Err("run the draft first; only the running source can be applied".into());
+    }
+    if vm.state != CompileState::Ready {
+        return Err("the running source has not compiled successfully".into());
+    }
+    commands.trigger(BehaviourEditorAction {
+        target: key.0,
+        document: key.1,
+        source: None,
+        diagnostic_revision: vm.diagnostic_revision,
+    });
+    Ok(Ack::default())
+}
+
+lunco_core::register_commands!(
+    on_run_behaviour_draft,
+    on_revert_behaviour_draft,
+    on_apply_behaviour_source
+);
+
+pub(super) fn install(app: &mut App) {
+    lunco_ui::RuntimeUiCapabilities::provide(app, "behaviour-editor");
+    register_all_commands(app);
+    app.init_scene_resource::<RhaiEditorVm>()
+        .init_resource::<lunco_workbench_core::app_close::AppCloseGuards>()
+        .add_observer(apply_editor_action)
+        .add_systems(
+            Update,
+            (
+                produce_rhai_editor_vm,
+                publish_editor.run_if(editor_visible),
+            )
+                .chain(),
+        );
+    app.world_mut()
+        .resource_mut::<lunco_workbench_core::app_close::AppCloseGuards>()
+        .register("behaviour-editor", close_guard);
+    register_inspection(app);
+}
 
 fn live_draft_lease(
     model: Option<&ScriptedModel>,
@@ -147,9 +273,7 @@ fn pending_draft_entity(world: &World) -> Option<Entity> {
         })
 }
 
-pub(crate) fn close_guard(
-    world: &World,
-) -> Option<lunco_workbench_core::app_close::AppCloseBlocker> {
+fn close_guard(world: &World) -> Option<lunco_workbench_core::app_close::AppCloseBlocker> {
     let unavailable =
         !world.contains_resource::<RhaiEditorVm>() || !world.contains_resource::<ScriptRegistry>();
     if !unavailable {
@@ -173,16 +297,24 @@ pub(crate) fn close_guard(
 }
 
 /// Refresh from the owning script/diagnostics registries without discarding local drafts.
-pub(crate) fn produce_rhai_editor_vm(
+fn produce_rhai_editor_vm(
     selected: Option<Res<SelectedEntities>>,
     scripted: Query<&ScriptedModel>,
     registry: Option<Res<ScriptRegistry>>,
     diagnostics: Option<Res<DocumentDiagnostics>>,
     results: Res<lunco_core::CommandResults>,
     mut vm: ResMut<RhaiEditorVm>,
+    mut texts: ResMut<RuntimeUiCodeTexts>,
 ) {
     vm.drafts.retain(|(entity, doc), _| {
         live_draft_lease(scripted.get(*entity).ok(), *doc, registry.as_deref())
+    });
+    let live: Vec<String> = vm.drafts.keys().copied().map(text_name).collect();
+    texts.retain(|name| {
+        let draft = name
+            .strip_prefix(EDITOR)
+            .is_some_and(|rest| rest.starts_with('.'));
+        !draft || live.iter().any(|live| live == name)
     });
     for draft in vm.drafts.values_mut() {
         if let Some(id) = draft.pending_apply {
@@ -208,7 +340,8 @@ pub(crate) fn produce_rhai_editor_vm(
     vm.doc_id = doc_id;
     let report = doc_id.and_then(|doc_id| diagnostics.as_deref()?.get(DocumentId::new(doc_id)));
     let revision = report.map_or(0, |report| report.revision);
-    if selection_changed || vm.diagnostic_revision != revision {
+    let diagnostics_changed = vm.diagnostic_revision != revision;
+    if selection_changed || diagnostics_changed {
         vm.state = report.map_or_else(CompileState::default, |report| report.state);
         if let Some(report) = report {
             vm.diagnostics.clone_from(&report.diagnostics);
@@ -228,13 +361,34 @@ pub(crate) fn produce_rhai_editor_vm(
         .and_then(|registry| registry.documents.get(&did))
     {
         let doc = host.document();
+        let name = text_name((entity, doc_id));
+        if texts.get(&name).is_none() {
+            let options = CodeOptions {
+                wrap: true,
+                ..default()
+            };
+            texts.open(&name, RuntimeUiCodeText::new(&doc.source, options));
+        }
+        let Some(text) = texts.get_mut(&name) else {
+            return;
+        };
+        let marks = selection_changed || diagnostics_changed;
+        if marks {
+            let marks = vm.diagnostics.iter();
+            let marks = marks.filter_map(|found| CodeMark::of(found, found.message.clone()));
+            text.set_marks(marks.collect());
+        }
         let draft = vm.drafts.entry((entity, doc_id)).or_default();
+        if draft.seen != text.revision() {
+            draft.seen = text.revision();
+            draft.dirty = text.text() != doc.source;
+        }
         let key = (doc_id, doc.generation);
         if let Some((submitted_revision, submitted_source)) = &draft.pending {
             if revision > *submitted_revision {
                 if state == CompileState::Ready {
                     if doc.source == *submitted_source {
-                        draft.dirty = draft.buffer != *submitted_source;
+                        draft.dirty = text.text() != *submitted_source;
                         draft.loaded_key = Some(key);
                     } else {
                         draft.error = Some("Running source changed before this draft completed. Your draft is retained.".into());
@@ -245,280 +399,103 @@ pub(crate) fn produce_rhai_editor_vm(
                 }
             }
         } else if draft.loaded_key != Some(key) && !draft.dirty {
-            draft.buffer = doc.source.clone();
+            text.set_text(&doc.source);
+            draft.seen = text.revision();
             draft.loaded_key = Some(key);
         }
     }
 }
 
-pub(crate) struct RhaiEditorPanel;
-
-impl Panel for RhaiEditorPanel {
-    fn id(&self) -> PanelId {
-        PanelId("rhai_editor")
-    }
-    fn title(&self) -> String {
-        "Behaviour Editor".into()
-    }
-    fn menu_group(&self) -> lunco_workbench_core::PanelMenuGroup {
-        lunco_workbench_core::PanelMenuGroup::Editor
-    }
-
-    fn default_slot(&self) -> PanelSlot {
-        PanelSlot::Center
-    }
-
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        let theme = ctx
-            .resource::<lunco_theme::Theme>()
-            .cloned()
-            .unwrap_or_else(lunco_theme::Theme::default);
-        ctx.resource_scope::<RhaiEditorVm, ()>(|ctx, vm| {
-            if vm.entity.is_none() {
-                empty_hint(ui, "Select a prim to edit its Rhai behaviour.");
-                return;
-            }
-            if vm.doc_id.is_none() {
-                empty_hint(ui, "The selected prim has no attached Rhai script.");
-                return;
-            }
-
-            let entity = vm.entity.expect("selected script checked above");
-            let doc_id = vm.doc_id.expect("selected script checked above");
-            let state = vm.state;
-            let diagnostics = vm.diagnostics.clone();
-            let diagnostic_revision = vm.diagnostic_revision;
-            let draft = vm.drafts.entry((entity, doc_id)).or_default();
-            let text_id = egui::Id::new(("rhai_editor_textedit", Some(entity)));
-            let mut do_save = false;
-            let mut do_revert = false;
-            let mut jump_to: Option<usize> = None;
-
-            // ── Toolbar: run / revert + compile status ──────────────────────
-            ui.horizontal_wrapped(|ui| {
-                ui.add_enabled_ui(draft.dirty && draft.pending.is_none() && draft.pending_apply.is_none(), |ui| {
-                    if ui
-                        .button("Run draft")
-                        .on_hover_text("Compile and run this draft. The scene document and saved file are unchanged.")
-                        .clicked()
-                    {
-                        do_save = true;
-                    }
-                    if ui.button("↩ Revert").on_hover_text("Discard this draft and reload the script document source").clicked() {
-                        do_revert = true;
-                    }
-                });
-                let (icon, txt, col) = status_label(&state, &diagnostics, &theme);
-                ui.horizontal_wrapped(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(18.0, 18.0),
-                        egui::Sense::hover(),
-                    );
-                    lunco_workbench_widgets::paint_icon(ui.painter(), icon, rect, col);
-                    ui.label(egui::RichText::new(txt).color(col));
-                });
-                if draft.dirty {
-                    ui.label(egui::RichText::new("Draft changes").color(theme.tokens.warning));
-                }
-            });
-            if let Some(error) = &draft.error { ui.colored_label(theme.tokens.error, error); }
-            if draft.pending.is_some() { ui.spinner(); ui.label("Compiling draft…"); }
-            if draft.pending_apply.is_some() { ui.spinner(); ui.label("Applying source to document…"); }
-            if ui.add_enabled(!draft.dirty && draft.pending.is_none() && draft.pending_apply.is_none() && state == CompileState::Ready,
-                egui::Button::new("Apply running source to document"))
-                .on_hover_text("Copy the compiled source into the scene document. Use File → Save to save the document to disk.")
-                .on_disabled_hover_text(if draft.dirty {
-                    "Run the draft first; only the running source can be applied"
-                } else if draft.pending.is_some() || draft.pending_apply.is_some() {
-                    "Wait for the current compile or apply to finish"
-                } else {
-                    "The running source has not compiled successfully"
-                })
-                .clicked() {
-                ctx.trigger(BehaviourEditorAction { target: entity, document: doc_id, source: None, diagnostic_revision });
-            }
-            ui.weak("Run previews a draft. Apply updates the scene document; File → Save writes it to disk.");
-            ui.separator();
-
-            // ── Editor ───────────────────────────────────────────────────────
-            let editor_height = (ui.available_height() - diagnostics_height(&diagnostics)).max(80.0);
-            let resp = egui::ScrollArea::vertical()
-                .id_salt("rhai_editor_scroll")
-                .max_height(editor_height)
-                .auto_shrink([false; 2])
-                .show(ui, |ui| {
-                    ui.add(
-                        lunco_workbench_widgets::text_editor::code(&mut draft.buffer)
-                            .id(text_id)
-                            .desired_width(f32::INFINITY)
-                            .desired_rows(20),
-                    )
-                })
-                .inner;
-            if resp.changed() {
-                draft.dirty = true;
-            }
-
-            // ── Diagnostics list (the line/col gutter, as a jump list) ────────
-            if !diagnostics.is_empty() {
-                ui.separator();
-                ui.label(
-                    egui::RichText::new("Diagnostics")
-                        .text_style(lunco_theme::TypographyRole::Label.text_style())
-                        .weak(),
-                );
-                egui::ScrollArea::vertical()
-                    .id_salt("rhai_editor_diags")
-                    .max_height(110.0)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        for d in &diagnostics {
-                            let col = severity_color(d.severity, &theme);
-                            let loc = match (d.line, d.col) {
-                                (Some(l), Some(c)) => format!("{l}:{c}"),
-                                (Some(l), None) => format!("{l}"),
-                                _ => "—".to_string(),
-                            };
-                            let (rect, _) = ui.allocate_exact_size(
-                                egui::vec2(18.0, 18.0),
-                                egui::Sense::hover(),
-                            );
-                            lunco_workbench_widgets::paint_icon(
-                                ui.painter(),
-                                severity_icon(d.severity),
-                                rect,
-                                col,
-                            );
-                            let text = format!("{loc}  {}", d.message);
-                            let hit = ui.add(
-                                egui::Label::new(egui::RichText::new(text).color(col).monospace())
-                                    .sense(egui::Sense::click()),
-                            );
-                            if hit.clicked() {
-                                if let Some(line) = d.line {
-                                    jump_to = Some(line_col_to_char_offset(
-                                        &draft.buffer,
-                                        line,
-                                        d.col.unwrap_or(1),
-                                    ));
-                                }
-                            }
-                        }
-                    });
-            }
-
-            // ── Apply deferred actions ───────────────────────────────────────
-            if let Some(offset) = jump_to {
-                move_cursor(ui.ctx(), text_id, offset);
-            }
-            if do_revert {
-                draft.pending = None;
-                // Drop the sync marker + dirty flag; the producer reloads the
-                // saved source next frame.
-                draft.loaded_key = None;
-                draft.dirty = false;
-            }
-            if do_save {
-                ctx.trigger(BehaviourEditorAction { target: entity, document: doc_id,
-                    source: Some(draft.buffer.clone()), diagnostic_revision });
-            }
-
-        });
-    }
+fn editor_visible(workbench: Option<Res<WorkbenchSnapshot>>) -> bool {
+    workbench.is_some_and(|snapshot| snapshot.is_panel_visible(PanelId(EDITOR)))
 }
 
-fn empty_hint(ui: &mut egui::Ui, msg: &str) {
-    ui.vertical_centered(|ui| {
-        ui.add_space(24.0);
-        ui.label(egui::RichText::new(msg).weak());
-        ui.label(
-            egui::RichText::new("Left-click an object, then edit its Rhai behaviour here.").weak(),
-        );
+/// Say which draft the panel shows and what can be done with it.
+fn publish_editor(vm: Res<RhaiEditorVm>, mut exposures: ResMut<EngineExposures>) {
+    exposures.retain_across_scenes(EDITOR);
+    let mut surface = exposures.writer(EDITOR);
+    let state = match (vm.entity, vm.doc_id) {
+        (None, _) => "no_selection",
+        (Some(_), None) => "no_script",
+        (Some(_), Some(_)) => "script",
+    };
+    surface.property("state", state);
+    let draft = vm.key().and_then(|key| Some((key, vm.drafts.get(&key)?)));
+    let name = draft.map_or_else(String::new, |(key, _)| text_name(key));
+    surface.property("text", name);
+    surface.property("document", vm.doc_id.unwrap_or_default().to_string());
+    let draft = draft.map(|(_, draft)| draft);
+    let compiling = draft.is_some_and(|draft| draft.pending.is_some());
+    let applying = draft.is_some_and(|draft| draft.pending_apply.is_some());
+    let dirty = draft.is_some_and(|draft| draft.dirty);
+    let idle = draft.is_some() && !compiling && !applying;
+    surface.property("dirty", dirty);
+    surface.property("can_run", idle && dirty);
+    surface.property(
+        "can_apply",
+        idle && !dirty && vm.state == CompileState::Ready,
+    );
+    let progress = match (compiling, applying) {
+        (true, _) => "Compiling draft…",
+        (_, true) => "Applying source to document…",
+        _ => "",
+    };
+    surface.property("busy", !progress.is_empty());
+    surface.property("progress", progress);
+    let error = draft.and_then(|draft| draft.error.as_deref());
+    surface.property("has_error", error.is_some());
+    surface.property("error", error.unwrap_or_default());
+    let (level, status) = status(vm.state, &vm.diagnostics);
+    surface.property("level", level);
+    surface.property("status", status);
+    surface.property("has_diagnostics", !vm.diagnostics.is_empty());
+    surface.property("diagnostics", rows(&vm.diagnostics));
+    surface.visible(true);
+}
+
+/// The rows of the diagnostics. A key holds the place that its row opens.
+fn rows(diagnostics: &[Diagnostic]) -> ExposureValue {
+    let rows = diagnostics.iter().enumerate().map(|(index, found)| {
+        let line = found.line.unwrap_or_default();
+        let column = found.col.unwrap_or(1);
+        let place = match found.line {
+            Some(line) => format!("{line}:{column}"),
+            None => "—".into(),
+        };
+        let level = match found.severity {
+            DiagnosticSeverity::Error => "error",
+            DiagnosticSeverity::Warning => "warn",
+            DiagnosticSeverity::Info | DiagnosticSeverity::Hint => "info",
+        };
+        ExposureValue::Map(vec![
+            ("key".into(), format!("{index}.{line}.{column}").into()),
+            ("class".into(), level.into()),
+            ("level".into(), level.into()),
+            ("at".into(), place.into()),
+            ("text".into(), found.message.clone().into()),
+        ])
     });
+    ExposureValue::Array(rows.collect())
 }
 
-/// Height to reserve for the diagnostics strip so the editor sizes to fill the
-/// rest.
-fn diagnostics_height(diags: &[Diagnostic]) -> f32 {
-    if diags.is_empty() { 0.0 } else { 130.0 }
-}
-
-fn status_label(
-    state: &CompileState,
-    diags: &[Diagnostic],
-    theme: &lunco_theme::Theme,
-) -> (UiIcon, String, egui::Color32) {
-    let errors = diags
-        .iter()
-        .filter(|d| d.severity == DiagnosticSeverity::Error)
-        .count();
-    let warnings = diags
-        .iter()
-        .filter(|d| d.severity == DiagnosticSeverity::Warning)
-        .count();
-    match state {
-        CompileState::Ready => (UiIcon::Check, "compiled".to_string(), theme.tokens.success),
-        CompileState::Error if errors > 0 => (
-            UiIcon::Error,
-            format!("{errors} error{}", if errors == 1 { "" } else { "s" }),
-            theme.tokens.error,
-        ),
-        CompileState::Error => (UiIcon::Error, "error".to_string(), theme.tokens.error),
-        _ if warnings > 0 => (
-            UiIcon::Warning,
-            format!("{warnings} warning{}", if warnings == 1 { "" } else { "s" }),
-            theme.tokens.warning,
-        ),
-        _ => (UiIcon::Info, "idle".to_string(), theme.tokens.text_subdued),
-    }
-}
-
-fn severity_color(s: DiagnosticSeverity, theme: &lunco_theme::Theme) -> egui::Color32 {
-    match s {
-        DiagnosticSeverity::Error => theme.tokens.error,
-        DiagnosticSeverity::Warning => theme.tokens.warning,
-        DiagnosticSeverity::Info => theme.colors.blue,
-        DiagnosticSeverity::Hint => theme.tokens.text_subdued,
-    }
-}
-
-fn severity_icon(s: DiagnosticSeverity) -> UiIcon {
-    match s {
-        DiagnosticSeverity::Error => UiIcon::Error,
-        DiagnosticSeverity::Warning => UiIcon::Warning,
-        DiagnosticSeverity::Info => UiIcon::Info,
-        DiagnosticSeverity::Hint => UiIcon::Check,
-    }
-}
-
-/// Move the editor's caret to `offset` and focus it — used by diagnostic
-/// click-to-jump. Mirrors the Modelica code editor's cursor-reposition idiom.
-fn move_cursor(ctx: &egui::Context, id: egui::Id, offset: usize) {
-    if let Some(mut state) = egui::TextEdit::load_state(ctx, id) {
-        let ccursor = egui::text::CCursor::new(offset);
-        state
-            .cursor
-            .set_char_range(Some(egui::text::CCursorRange::one(ccursor)));
-        state.store(ctx, id);
-        ctx.memory_mut(|m| m.request_focus(id));
-    }
-}
-
-/// Convert a 1-based (line, column) into a char offset within `text`, clamped to
-/// the buffer. Columns past a line's end clamp to its end; lines past EOF clamp
-/// to the last position. egui cursors index by `char`.
-fn line_col_to_char_offset(text: &str, line: u32, column: u32) -> usize {
-    let target_line = line.saturating_sub(1) as usize;
-    let target_col = column.saturating_sub(1) as usize;
-    let mut offset = 0usize;
-    for (idx, l) in text.split_inclusive('\n').enumerate() {
-        let line_chars = l.chars().filter(|&c| c != '\n').count();
-        if idx == target_line {
-            return offset + target_col.min(line_chars);
+fn status(state: CompileState, diagnostics: &[Diagnostic]) -> (&'static str, String) {
+    let count = |severity, word: &str| {
+        let found = diagnostics
+            .iter()
+            .filter(|found| found.severity == severity);
+        match found.count() {
+            0 => None,
+            1 => Some(format!("1 {word}")),
+            count => Some(format!("{count} {word}s")),
         }
-        offset += l.chars().count();
+    };
+    let errors = count(DiagnosticSeverity::Error, "error");
+    match (state, count(DiagnosticSeverity::Warning, "warning")) {
+        (CompileState::Ready, _) => ("ok", "compiled".into()),
+        (CompileState::Error, _) => ("error", errors.unwrap_or_else(|| "error".into())),
+        (_, Some(warnings)) => ("warn", warnings),
+        _ => ("idle", "idle".into()),
     }
-    text.chars().count()
 }
 
 /// Read-only projection for automation and accessibility diagnostics of editor state.
@@ -533,11 +510,13 @@ impl lunco_api::ApiQueryProvider for InspectBehaviourEditor {
     }
     fn execute(&self, world: &World, _: &lunco_hooks::HookValue) -> lunco_api::ApiQueryResult {
         let vm = world.resource::<RhaiEditorVm>();
-        let draft = vm.entity.zip(vm.doc_id).and_then(|key| vm.drafts.get(&key));
+        let draft = vm.key().and_then(|key| vm.drafts.get(&key));
+        let texts = world.resource::<RuntimeUiCodeTexts>();
+        let text = vm.key().and_then(|key| texts.get(&text_name(key)));
         Ok(Some(lunco_api_core::api_value!({
             "selected_document": vm.doc_id,
             "draft_count": vm.drafts.len(),
-            "source": draft.map(|draft| draft.buffer.clone()),
+            "source": text.map(RuntimeUiCodeText::text),
             "dirty": draft.is_some_and(|draft| draft.dirty),
             "pending": draft.is_some_and(|draft| draft.pending.is_some() || draft.pending_apply.is_some()),
             "applying": draft.is_some_and(|draft| draft.pending_apply.is_some()),
@@ -546,7 +525,7 @@ impl lunco_api::ApiQueryProvider for InspectBehaviourEditor {
     }
 }
 
-pub(crate) fn register_inspection(app: &mut App) {
+fn register_inspection(app: &mut App) {
     app.init_resource::<lunco_api::ApiQueryRegistry>();
     app.world_mut()
         .resource_mut::<lunco_api::ApiQueryRegistry>()

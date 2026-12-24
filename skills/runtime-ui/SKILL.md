@@ -46,8 +46,8 @@ perspective policies place by id; see
 for its fields, for the steps that move an egui panel to HTML, and for the
 reasons that still justify an egui panel.
 
-Use `lunco-workbench`/egui for the application shell, docking, code editors,
-large inspectors, rich text input, complex forms, modal dialogs, and controls
+Use `lunco-workbench`/egui for the application shell, docking,
+large inspectors, complex forms, modal dialogs, and controls
 that need semantics not present in the runtime contract. Runtime UI shares
 the workbench's dock geometry and pointer ownership. An authored overlay
 draws above the shell through the workbench overlay pass.

@@ -1,0 +1,16 @@
+<template>
+  <property name="text">none</property>
+  <property name="read_only_display">none</property>
+  <property name="message_display">none</property>
+  <node id="modelica-code" tag:class="panel">
+    <node tag:class="panel-bar">
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="edit_code" tag:surface="modelica_code"
+              tag:id="modelica-code-text" tag:command="select_all" tag:ui_tooltip="Select the whole text (Ctrl+A)"><text>Select all</text></button>
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="edit_code" tag:surface="modelica_code"
+              tag:id="modelica-code-text" tag:command="find" tag:ui_tooltip="Find in the text (Ctrl+F)"><text>Find</text></button>
+      <text id="modelica-code-read-only" tag:class="panel-note">Read-only library source. Duplicate the model to edit it.</text>
+    </node>
+    <code id="modelica-code-text" tag:ui_code="{text}" tag:aria_label="Source of the model" />
+    <node id="modelica-code-message"><text tag:class="modelica-code-title">Opening model…</text></node>
+  </node>
+</template>

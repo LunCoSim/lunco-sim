@@ -17,7 +17,6 @@ use crate::ui::document_context::ModelicaDocuments;
 use crate::ui::panels::canvas_diagram::duplicates::{
     DuplicateBinding, PendingDuplicates, PreparedDuplicate,
 };
-use crate::ui::workbench_state::WorkbenchState;
 
 use lunco_command_contracts::{Ack, OpId};
 
@@ -451,7 +450,6 @@ pub fn open_scratch_model_tab(
     registry: Res<ModelicaDocuments>,
     mut cache: ResMut<PackageTreeCache>,
     mut model_tabs: ResMut<ModelTabs>,
-    mut workbench: ResMut<WorkbenchState>,
     mut pending_duplicates: ResMut<PendingDuplicates>,
     mut workspace: ResMut<lunco_workspace::WorkspaceResource>,
     mut commands: Commands,
@@ -461,11 +459,10 @@ pub fn open_scratch_model_tab(
         name,
         requested,
     } = trigger.event().clone();
-    let Some(host) = registry.host(doc) else {
+    if registry.host(doc).is_none() {
         warn!("[CreateNewScratchModel] created document {doc} is not resident");
         return;
     };
-    workbench.editor_buffer = host.document().source().to_owned();
     let mem_id = format!("mem://{name}");
     cache.in_memory_models.retain(|e| e.id != mem_id);
     cache
@@ -915,7 +912,6 @@ pub fn on_document_closed_cleanup(
     mut pending_save_close: ResMut<PendingCloseAfterSave>,
     mut model_tabs: ResMut<ModelTabs>,
     mut cache: ResMut<PackageTreeCache>,
-    mut workbench: ResMut<WorkbenchState>,
     mut workspace: ResMut<lunco_workspace::WorkspaceResource>,
     mut doc_pins: Option<ResMut<crate::ui::doc_pin::DocPinState>>,
     mut drafts: Option<ResMut<lunco_modelica_runner::ExperimentDrafts>>,
@@ -939,14 +935,10 @@ pub fn on_document_closed_cleanup(
     cache.in_memory_models.retain(|e| e.doc != doc);
     // TODO(backlog): this active_document reset is generic workspace behavior that
     // belongs in a lunco-workspace CloseDocument observer (the StatusBus and
-    // DocumentDiagnostics halves were already re-homed). Trap for the split:
-    // `editor_buffer.clear()` is conditioned on `active_document == Some(doc)`, so
-    // a naive observer split races on observer ordering — the workspace observer
-    // clearing active_document first would make this condition never fire. See the
-    // engineering-backlog doc in docs/architecture (CloseDocument observer re-homing).
+    // DocumentDiagnostics halves were already re-homed). See the engineering-backlog
+    // doc in docs/architecture (CloseDocument observer re-homing).
     if workspace.active_document == Some(doc) {
         workspace.active_document = None;
-        workbench.editor_buffer.clear();
     }
     if let Some(pins) = doc_pins.as_mut() {
         pins.forget(doc);

@@ -95,3 +95,13 @@
 .color:focus .color-swatch { border-color: var(--accent-color); }
 .color-popup { border-color: var(--button-border); background-color: var(--panel-inner); }
 .color-code { color: var(--text-color); font-size: var(--font-body); }
+
+.code {
+  flex-grow: 1;
+  min-height: 0px;
+  border-width: 1px;
+  border-color: var(--button-border);
+  border-radius: var(--radius-button);
+  background-color: var(--panel-inner);
+}
+.code:focus { border-color: var(--accent-color); }
