@@ -77,6 +77,7 @@ model PlumePhotometry
   output Real transported_distance_m(start=0.0,fixed=true);
   output Real luminous_efficacy_out_lm_w;
   Real observation_length_m;
+  Real exit_state_now[2] "Exit pressure and gas speed of one nozzle at the delivered flow";
   discrete Real profile_geometry[10];
 equation
   assert(geometry_capacity_m >= 0.0, "Plume observation capacity cannot be negative");
@@ -84,8 +85,12 @@ equation
     then geometry_capacity_m else 20.0*nozzle_exit_radius_m;
   when sample(0.0,1.0/60.0) then
     profile_geometry = computeFreeJetGeometry(nozzle_exit_radius_m,nozzle_exit_mach,
-      gas_gamma,observation_length_m,exit_lip_angle_rad);
+      gas_gamma,observation_length_m,exit_lip_angle_rad,
+      if exit_state_now[1] > 0.0 then ambient_pressure_pa/exit_state_now[1] else 0.0);
   end when;
+  exit_state_now = freeJetExitState(propellant_flow_kgs/engine_count,
+    thrust_n/engine_count,nozzle_exit_radius_m,nozzle_exit_mach,gas_gamma,
+    ambient_pressure_pa);
   luminous_efficacy_out_lm_w = luminous_efficacy_lm_w;
   {envelope_radius_m,
     envelope_length_m,

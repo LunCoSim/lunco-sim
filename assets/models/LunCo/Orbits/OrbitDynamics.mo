@@ -42,9 +42,7 @@ protected
   parameter Real deg = 3.141592653589793/180;
   Real start_time(nominal = 1e9) "Celestial time of the first state, s";
   Real elapsed(nominal = 1e4) "Celestial time integrated since then, s";
-  Real pull "Point-mass acceleration per metre of position, 1/s2";
-  Real bulge "Strength of the j2 term, dimensionless";
-  Real polar "(z/radius)^2";
+  Real fall[3] "Acceleration of gravity, m/s2";
   Real first[6] "State the elements describe: position, m, and velocity, m/s";
 initial equation
   start_time = celestial_time_s;
@@ -64,13 +62,11 @@ equation
   // the eight hundred million seconds since J2000.
   orbit_time_s = start_time + elapsed;
   radius = sqrt(position_x^2 + position_y^2 + position_z^2);
-  pull = mu/radius^3;
-  bulge = 1.5*j2*(reference_radius/radius)^2;
-  polar = (position_z/radius)^2;
+  fall = LunCo.Orbits.gravity(mu, j2, reference_radius, position_x, position_y, position_z);
   der(position_x) = celestial_rate*velocity_x;
   der(position_y) = celestial_rate*velocity_y;
   der(position_z) = celestial_rate*velocity_z;
-  der(velocity_x) = celestial_rate*(acceleration_x - pull*position_x*(1 + bulge*(1 - 5*polar)));
-  der(velocity_y) = celestial_rate*(acceleration_y - pull*position_y*(1 + bulge*(1 - 5*polar)));
-  der(velocity_z) = celestial_rate*(acceleration_z - pull*position_z*(1 + bulge*(3 - 5*polar)));
+  der(velocity_x) = celestial_rate*(acceleration_x + fall[1]);
+  der(velocity_y) = celestial_rate*(acceleration_y + fall[2]);
+  der(velocity_z) = celestial_rate*(acceleration_z + fall[3]);
 end OrbitDynamics;

@@ -66,6 +66,20 @@ prim with `LunCoOrbitStateAPI` (see
 [`43-orbital-view.md`](../../docs/architecture/43-orbital-view.md)).
 `assets/scenes/tests/orbit_state.usda` and `orbit_forces.usda`, beside a flight in
 NASA's GMAT, are the gates.
+`gravity` is the field both this package and `LunCo.Flight` fall in, and
+`elementsFromState` is the inverse of `stateFromElements`.
+
+`LunCo/Flight/` flies a point mass in axes that turn with the planet, where
+the ground and the air stand still: launch, entry and landing.
+`PlanetFixedFlight` adds the centrifugal and Coriolis terms to the same
+gravity, takes thrust, drag and lift as one acceleration, and gives height,
+latitude, longitude and the velocity over the ground, east, north and up. It
+also gives the state in axes that do not turn, so a flight can hand over to
+`LunCo.Orbits` with `elementsFromState`. `LunCo/Atmosphere/` has
+`standardAtmosphere1976`: temperature, pressure and density of the U.S.
+Standard Atmosphere 1976 by height; above 86 km it keeps the last temperature
+and is no model of the thermosphere.
+`assets/scenes/tests/flight_frames.usda` is the gate for both.
 
 ## Library version and interface changes
 
@@ -85,6 +99,22 @@ commit.
 The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
+
+### 2.2.0 (2026-12-24)
+
+- Added `LunCo.Flight` with the model `PlanetFixedFlight` and the runnable
+  `Examples.OrbitInBothFrames`.
+- Added `LunCo.Atmosphere` with the function `standardAtmosphere1976` and the
+  runnable `Examples.StandardHeights`.
+- Added the functions `LunCo.Orbits.gravity` and `LunCo.Orbits.elementsFromState`.
+  `OrbitDynamics` now takes its gravity from `gravity`; its ports, parameters
+  and results are unchanged.
+- `LunCo.Propulsion`: engine jets in air. `computeFreeJetGeometry` has a new
+  last input, the ratio of ambient to exit pressure (its default, 0, gives the
+  vacuum shape as before), and `PlumePhotometry` and `RCSJet` no longer stop when the exit
+  pressure is below the ambient pressure. Added the functions
+  `computeAdaptedJet` and `freeJetExitState` and the runnable
+  `Examples.JetFromDenseAirToVacuum`.
 
 ### 2.1.0 (2026-12-23)
 

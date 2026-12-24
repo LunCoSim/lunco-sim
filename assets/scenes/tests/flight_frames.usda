@@ -1,0 +1,44 @@
+#usda 1.0
+(
+    defaultPrim = "FlightFrames"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "FlightFrames" (
+    doc = "One orbit flown in axes that turn with the Earth and in axes that do not, and the standard atmosphere against its table."
+)
+{
+    def Scope "Orbit" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Flight/Examples/OrbitInBothFrames.mo@
+        custom double outputs:separation = 0.0
+        custom double outputs:round_trip = 0.0
+        custom double outputs:height_km = 0.0
+    }
+    def Scope "Air" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Atmosphere/Examples/StandardHeights.mo@
+        custom double outputs:worst = 1.0
+        custom double outputs:height = 0.0
+        custom double outputs:density = 0.0
+    }
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/flight_frames.rhai@
+    }
+}

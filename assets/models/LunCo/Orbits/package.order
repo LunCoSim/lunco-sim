@@ -1,4 +1,6 @@
 stateFromElements
+elementsFromState
+gravity
 eccentricAnomaly
 fixedStep
 airDensity
