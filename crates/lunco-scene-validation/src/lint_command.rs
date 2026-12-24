@@ -46,7 +46,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// that owns that projection. The policy sees one map and one authoritative value for
 /// each subject.
 pub(crate) fn usd_physics_facts(view: &StageView<'_>) -> Result<H, String> {
-    usd_physics_facts_with_control_info(view).map(|(facts, _)| facts)
+    usd_physics_facts_with_control_info(view).map(|(facts, _, _)| facts)
 }
 
 fn lint_command_error(
@@ -108,24 +108,41 @@ fn on_usd_document_changed(
     );
 }
 
-/// Build the complete USD lint facts and the structured control-binding
-/// projection used by `ValidateAsset`'s JSON report.
+/// Build the complete USD lint facts, the structured control-binding
+/// projection used by `ValidateAsset`'s JSON report, and the wires whose shader
+/// file a validation must still read (see [`crate::shader_wires`]).
 pub(crate) fn usd_physics_facts_with_control_info(
     view: &StageView<'_>,
-) -> Result<(H, Vec<serde_json::Value>), String> {
+) -> Result<
+    (
+        H,
+        Vec<serde_json::Value>,
+        Vec<lunco_usd_sim_shader::wires::UndeclaredWire>,
+    ),
+    String,
+> {
     let mut facts = lunco_usd_avian_lint::physics_facts(view)?;
     append_network_synthesizer_facts(view, &mut facts);
     lunco_usd_sim_authoring::append_gear_drive_facts(view, &mut facts);
     lunco_usd_sim_authoring::append_wheel_attachment_facts(view, &mut facts);
     let (bindings, info) = control_binding_facts(view);
+    let wires = lunco_usd_sim_shader::wires::stage_shader_wires(view, &view.prim_paths())?;
     if let H::Map(entries) = &mut facts {
         entries.push(("runtime_connections".to_string(), H::Array(Vec::new())));
         entries.push(("runtime_joints".to_string(), H::Array(Vec::new())));
         entries.push(("runtime_port_collisions".to_string(), H::Array(Vec::new())));
         entries.push(("control_bindings".to_string(), H::Array(bindings)));
         entries.push(("shader_interfaces".to_string(), H::Array(Vec::new())));
+        entries.push((
+            "shader_prim_wires".to_string(),
+            crate::shader_wires::shader_prim_facts(wires.shader_prims),
+        ));
+        entries.push((
+            crate::shader_wires::PARAMETER_WIRES.to_string(),
+            H::Array(Vec::new()),
+        ));
     }
-    Ok((facts, info))
+    Ok((facts, info, wires.undeclared))
 }
 
 /// Add the domain owner selected by the same composed-USD classifier used by

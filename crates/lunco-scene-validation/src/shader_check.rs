@@ -40,18 +40,7 @@ impl Files {
         if lunco_assets_core::parse_lunco_uri(identifier).is_some() {
             return Ok(identifier.to_owned());
         }
-        let file = match lunco_assets_core::parse_twin_uri(identifier) {
-            Some((_, relative)) => self
-                .twin
-                .as_ref()
-                .map(|root| root.join(relative))
-                .ok_or_else(|| format!("`{identifier}` needs its Twin folder"))?,
-            None => lunco_assets_core::resolve_asset_input(
-                identifier,
-                lunco_storage::StorageEntryKind::File,
-            )
-            .map_err(|error| format!("{identifier}: {error}"))?,
-        };
+        let file = crate::validate::native_asset_file(identifier, self.twin.as_deref())?;
         if let Some(relative) = self
             .engine
             .as_ref()

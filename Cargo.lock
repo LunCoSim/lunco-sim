@@ -10729,6 +10729,7 @@ dependencies = [
  "lunco-usd-compose",
  "lunco-usd-document",
  "lunco-usd-sim-authoring",
+ "lunco-usd-sim-shader",
  "lunco-workspace",
  "openusd",
  "quick-xml 0.39.4",

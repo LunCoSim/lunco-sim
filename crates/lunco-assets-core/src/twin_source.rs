@@ -53,7 +53,7 @@ pub struct TwinReadScope {
 }
 
 impl TwinReadScope {
-    pub(crate) fn root(&self) -> &Path {
+    pub fn root(&self) -> &Path {
         &self.root
     }
     /// The `twin://` identity of a file inside this Twin, `None` for any other

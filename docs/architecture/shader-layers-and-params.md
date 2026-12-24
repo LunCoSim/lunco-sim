@@ -118,6 +118,40 @@ property of the *asset*, not of the engine. A name that is not in the schema is
 dropped at pack time with a warning — it is never silently mis-packed into a
 neighbouring field.
 
+### Driving a parameter from the simulation
+
+A value that follows the simulation is a connection on the **geometry**, and the
+`Shader` prim declares the same parameter with its resting value:
+
+```usda
+def Shader "Surface"
+{
+    uniform token info:implementationSource = "sourceAsset"
+    uniform asset info:wesl:sourceAsset = @lunco://shaders/strut_glow.wesl@
+    float inputs:load_frac = 0
+}
+
+def Cube "Strut" (prepend apiSchemas = ["MaterialBindingAPI"])
+{
+    rel material:binding = </Looks/StrutMat>
+    float inputs:load_frac.connect = </Lander/Leg.outputs:load>
+}
+```
+
+- A material is shared by all the geometry that binds it, but a driven value
+  belongs to one prim. The driven prim therefore gets a private material, and
+  nothing reads a simulation connection on the `Shader` prim itself.
+- The `Shader` prim must declare the parameter. `inputs:` is also the spelling
+  of every simulation port, so a name that only the WESL file has is not a
+  shader drive.
+- The input on the geometry has the WESL name (`load_frac`, not `loadFrac`), and
+  the parameter is an `f32`.
+
+`luncosim --validate` and `ValidateAsset` report what breaks these rules:
+`shader-prim-wire-unread` names the geometry to put the connection on, and
+`shader-parameter-wire-undeclared` names the declaration that is missing. The
+gate `shader_wire_lint` covers both.
+
 ### Linked vertex stages share the material ABI
 
 `ShaderLook::vertex_shader` is an optional second stage of the same material, not a

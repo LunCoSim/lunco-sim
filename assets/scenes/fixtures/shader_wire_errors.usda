@@ -1,0 +1,124 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = "Shader wires that drive nothing, beside the forms that work. Read by lunco://scenarios/tests/shader_wire_lint.rhai; not a scene to run."
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Xform "Source"
+    {
+        float outputs:value
+    }
+    def Scope "Looks"
+    {
+        def Material "WiredOnShader"
+        {
+            token outputs:surface.connect = </World/Looks/WiredOnShader/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/strut_glow.wesl@
+                float inputs:load_frac.connect = </World/Source.outputs:value>
+                token outputs:surface
+            }
+        }
+        def Material "Unbound"
+        {
+            token outputs:surface.connect = </World/Looks/Unbound/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/strut_glow.wesl@
+                float inputs:load_frac.connect = </World/Source.outputs:value>
+                token outputs:surface
+            }
+        }
+        def Material "NoConstant"
+        {
+            token outputs:surface.connect = </World/Looks/NoConstant/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/strut_glow.wesl@
+                token outputs:surface
+            }
+        }
+        def Material "Declared"
+        {
+            token outputs:surface.connect = </World/Looks/Declared/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/strut_glow.wesl@
+                float inputs:load_frac = 0
+                token outputs:surface
+            }
+        }
+        def Material "Preview"
+        {
+            token outputs:surface.connect = </World/Looks/Preview/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor.connect = </World/Looks/Preview/Texture.outputs:rgb>
+                float inputs:roughness.connect = </World/Source.outputs:value>
+                token outputs:surface
+            }
+            def Shader "Texture"
+            {
+                uniform token info:id = "UsdUVTexture"
+                float3 outputs:rgb
+            }
+        }
+    }
+    def Cube "SharedA" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/WiredOnShader>
+    }
+    def Cube "SharedB" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/WiredOnShader>
+    }
+    def Cube "Undeclared" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/NoConstant>
+        float inputs:load_frac.connect = </World/Source.outputs:value>
+        float inputs:altitude.connect = </World/Source.outputs:value>
+    }
+    def Cube "Vector" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/NoConstant>
+        float inputs:hot_color.connect = </World/Source.outputs:value>
+    }
+    def Cube "Spelling" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/Declared>
+        float inputs:loadFrac.connect = </World/Source.outputs:value>
+    }
+    def Cube "Works" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/Declared>
+        float inputs:load_frac.connect = </World/Source.outputs:value>
+        float inputs:altitude.connect = </World/Source.outputs:value>
+    }
+}
