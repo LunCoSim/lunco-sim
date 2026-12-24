@@ -78,9 +78,13 @@ weights and the flag stays off. The look reconciler treats an engine-filled
 slot as matching a look without detail textures, so live parameter updates do
 not rebuild the material. Both shaders sample through the shared
 `regolith_detail.wesl` module by hex tiling with per-cell rotation, so the 8 m
-repeat is not visible, and the mipmaps filter every sub-DEM scale continuously
-instead of fading independent noise bands. Until the bake lands the surfaces
-render without detail; nothing waits for it.
+repeat is not visible. A cell takes its rotation and offset from the integer
+hash in `lunco_noise.wesl`, and a cell whose blend weight is zero has no effect
+on the others, so the detail has one value on every cell edge; the
+`regolith_detail_edges` graphics fixture checks this on the GPU. The mipmaps
+filter every sub-DEM scale continuously instead of fading independent noise
+bands. Until the bake lands the surfaces render without detail; nothing waits
+for it.
 
 ## Terrain material decision record (2026-09-21)
 

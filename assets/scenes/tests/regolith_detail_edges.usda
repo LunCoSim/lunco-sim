@@ -1,0 +1,68 @@
+#usda 1.0
+(
+    defaultPrim = "RegolithDetailEdges"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    documentation = "GPU continuity of the ground detail across the edges of its six-sided cells; green is success."
+)
+
+def Xform "RegolithDetailEdges" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+    kind = "assembly"
+)
+{
+    double lunco:time:epochJd = 2461302.91528
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/regolith_detail_edges.rhai@
+    }
+    def Scope "Looks"
+    {
+        def Material "Detail"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </RegolithDetailEdges/Looks/Detail/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                custom asset inputs:detail_albedo_map = @lunco://textures/tests/shadow_cache_grid.png@
+                custom token outputs:surface = ""
+                custom asset info:wesl:sourceAsset = @lunco://shaders/tests/regolith_detail_edges.wesl@
+            }
+        }
+    }
+    def Plane "Panel" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token axis = "Z"
+        double width = 10.0
+        double length = 10.0
+        custom rel material:binding = </RegolithDetailEdges/Looks/Detail>
+    }
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 1.0
+    }
+    def Camera "Camera" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, 2.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 18.0
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Camera",
+        }
+    }
+}

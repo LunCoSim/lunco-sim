@@ -304,7 +304,8 @@ finding of `RuntimeDiagnostics`. Acceptance still needs the rendered fixture.
    The binder fills it into every `ShaderMaterial` whose shader declares
    `regolith_detail_on` (`terrain_layered.wesl`, `regolith.wesl`). Check that
    the bound material carries `regolith_detail_on = 1` before tuning detail, and
-   compare near and far views for hex-tile seams or a visible 8 m repeat.
+   compare near and far views for a visible 8 m repeat. For straight cuts
+   through small craters, run the `regolith_detail_edges` graphics fixture.
    Lunar powder uses diffuse scattering without a separate smooth dielectric
    lobe; a bright grazing sheen can hide a correctly loaded colour map. Verify
    with a temporary raw-albedo diagnostic, then restore production lighting and

@@ -1,3 +1,5 @@
+import super::lunco_noise::hash13;
+
 //! Repeatable regolith detail sampling shared by the regolith surface shaders.
 //!
 //! The rasters are the engine's synthesized regolith (or an authored detail
@@ -30,13 +32,16 @@ struct DetailSample {
     horizon: vec2<f32>,
 }
 
+// A cell is evaluated by six triangles, each at another call site. The hash is
+// exact on the integer cell identity, so all of them read the same rotation and
+// offset; a rounded value would cut the detail along the shared edges.
 fn hex_cell_random(cell: vec2<i32>) -> vec3<f32> {
     let p = vec2<f32>(cell);
-    return fract(sin(vec3(
-        dot(p, vec2(127.1, 311.7)),
-        dot(p, vec2(269.5, 183.3)),
-        dot(p, vec2(419.2, 371.9)),
-    )) * 43758.5453);
+    return vec3(
+        hash13(vec3(p.x, 0.0, p.y)),
+        hash13(vec3(p.x, 1.0, p.y)),
+        hash13(vec3(p.x, 2.0, p.y)),
+    );
 }
 
 // Rotated, offset coordinates of one hex cell's sample. Returns the rotation as
@@ -107,7 +112,9 @@ fn sample_regolith_detail(
         dot(a.albedo, vec3(0.2126, 0.7152, 0.0722)),
         dot(b.albedo, vec3(0.2126, 0.7152, 0.0722)),
         dot(c.albedo, vec3(0.2126, 0.7152, 0.0722)));
-    w = w * mix(vec3(1.0), luminance / max(dot(luminance, vec3(1.0 / 3.0)), 1e-4), 0.6);
+    // The reference brightness weighs each cell by its own share. A cell that
+    // has faded out at an edge therefore cannot change the other two there.
+    w = w * mix(vec3(1.0), luminance / max(dot(luminance, w), 1e-4), 0.6);
     w = pow(max(w, vec3(0.0)), vec3(7.0));
     w = w / max(w.x + w.y + w.z, 1e-6);
     var out: DetailSample;
