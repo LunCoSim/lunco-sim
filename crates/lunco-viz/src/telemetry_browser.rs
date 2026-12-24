@@ -78,12 +78,11 @@ pub const TELEMETRY_BROWSER_PANEL_ID: PanelId = PanelId("telemetry_browser");
 
 /// Runtime-authored view intent for the telemetry browser.
 ///
-/// The browser owns its presentation state; commands publish a
-/// typed request here and the panel consumes it on its next render. This keeps
-/// HTTP/Rhai automation independent of a concrete dock layout or panel object.
+/// The panel resolves this request against the live channel catalog. The filter
+/// is not part of it: a command sets the operator's own search text once, and
+/// the search box owns that text from then on.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct TelemetryBrowserView {
-    pub filter: String,
     pub signal: String,
     pub target_gid: Option<lunco_core::GlobalEntityId>,
 }
@@ -166,7 +165,12 @@ fn on_set_telemetry_browser_view(
     mut display: ResMut<TelemetryDisplaySettings>,
 ) {
     let request = trigger.event();
-    view.filter = request.filter.clone();
+    state.filter.clone_from(&request.filter);
+    // A repeated request for the same channel selects it again.
+    state.requested_selection = None;
+    if !request.signal.is_empty() {
+        state.selected = None;
+    }
     view.signal = request.signal.clone();
     view.target_gid = request.target_gid;
     if let Some(show) = request.show_internal {
@@ -340,7 +344,7 @@ struct Row {
     active: bool,
     /// Lowercased values keep runtime filter matching allocation-free during
     /// repaint; a descriptor patch refreshes them only for its changed row.
-    search_fields: [String; 5],
+    search_fields: [String; 6],
 }
 
 #[derive(Debug)]
@@ -733,8 +737,10 @@ fn prepare_telemetry_row(
     is_navigation_root: impl Fn(Entity) -> bool,
 ) -> PreparedTelemetryRow {
     let sig = row.sig.clone();
+    let shown_label = telemetry_row_label(&row, false);
     row.search_fields = normalized_search_fields(
         &row.sig.path,
+        &shown_label,
         row.description.as_deref(),
         row.model_class.as_deref(),
         row.model_variable.as_deref(),
@@ -1332,13 +1338,15 @@ fn entity_in_focus(
 /// Normalize immutable row fields while the catalog worker constructs its tree.
 fn normalized_search_fields(
     path: &str,
+    shown_label: &str,
     description: Option<&str>,
     model_class: Option<&str>,
     model_variable: Option<&str>,
     source_asset: Option<&str>,
-) -> [String; 5] {
+) -> [String; 6] {
     [
         path.to_lowercase(),
+        shown_label.to_lowercase(),
         description.unwrap_or_default().to_lowercase(),
         model_class.unwrap_or_default().to_lowercase(),
         model_variable.unwrap_or_default().to_lowercase(),
@@ -1687,7 +1695,9 @@ fn collect_visible_telemetry_rows(
         branch_id,
         lunco_workbench_widgets::tree::default_open_at_depth(depth),
     );
-    if !state.is_open() {
+    // A search shows its matches wherever they are; the operator's own open and
+    // closed branches return when the search is cleared.
+    if filter.is_empty() && !state.is_open() {
         return;
     }
 
@@ -2260,8 +2270,8 @@ pub(crate) struct TelemetryBrowserState {
 }
 
 /// Resolve a persistent view request only when either the request or the
-/// telemetry catalog changes. The panel still reapplies the resolved request
-/// if the user selects another row while an external view request is active.
+/// telemetry catalog changes. The channel is selected when the request first
+/// resolves to it; the operator may then select any other row.
 struct RequestedSignalSelection {
     signal: String,
     target_gid: Option<lunco_core::GlobalEntityId>,
@@ -2340,19 +2350,6 @@ impl Panel for TelemetryBrowserPanel {
 
 impl TelemetryBrowserState {
     fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        if let Some(view) = ctx.resource::<TelemetryBrowserView>() {
-            if self.filter != view.filter {
-                self.filter.clone_from(&view.filter);
-            }
-            if !view.signal.is_empty()
-                && self
-                    .selected
-                    .as_ref()
-                    .is_none_or(|selected| selected.path != view.signal)
-            {
-                self.selected = None;
-            }
-        }
         let Some(theme) = ctx
             .resource::<lunco_theme::Theme>()
             .map(TelemetryTheme::from)
@@ -2551,20 +2548,21 @@ impl TelemetryBrowserState {
                                     }))
                         })
                         .cloned();
+                    let newly_resolved = resolved.is_some()
+                        && self
+                            .requested_selection
+                            .as_ref()
+                            .is_none_or(|previous| previous.resolved != resolved);
+                    if newly_resolved {
+                        self.selection_to_reveal.clone_from(&resolved);
+                        self.selected.clone_from(&resolved);
+                    }
                     self.requested_selection = Some(RequestedSignalSelection {
                         signal: view.signal.clone(),
                         target_gid: view.target_gid,
                         catalog_key: key,
                         resolved,
                     });
-                }
-                let requested = self
-                    .requested_selection
-                    .as_ref()
-                    .expect("the active telemetry selection request is cached");
-                if self.selected.as_ref() != requested.resolved.as_ref() {
-                    self.selection_to_reveal.clone_from(&requested.resolved);
-                    self.selected.clone_from(&requested.resolved);
                 }
             }
         } else {
@@ -3626,7 +3624,7 @@ mod tests {
 
     #[test]
     fn prepared_filter_matches_normalized_catalog_fields() {
-        let row_fields = normalized_search_fields("wheel.speed", None, None, None, None);
+        let row_fields = normalized_search_fields("wheel.speed", "speed", None, None, None, None);
         let label = "Rover".to_lowercase();
         assert!(filter_match_prepared("", &label, &row_fields));
         assert!(filter_match_prepared(
@@ -3647,6 +3645,7 @@ mod tests {
 
         let metadata_fields = normalized_search_fields(
             "science_power",
+            "science power",
             None,
             Some("LunCo.Electrical.CameraPayload"),
             Some("power_draw_w"),
@@ -3657,6 +3656,42 @@ mod tests {
             &"power draw".to_lowercase(),
             &metadata_fields
         ));
+        // The operator searches for the name on screen, not only for the
+        // underscored path behind it.
+        assert!(filter_match_prepared("science pow", "", &metadata_fields));
+    }
+
+    #[test]
+    fn a_view_command_sets_the_search_once_and_typing_keeps_it() {
+        let mut world = World::new();
+        world.init_resource::<TelemetryBrowserView>();
+        world.init_resource::<TelemetryBrowserState>();
+        world.init_resource::<TelemetryDisplaySettings>();
+        world.init_resource::<lunco_theme::Theme>();
+        world.add_observer(on_set_telemetry_browser_view);
+        let filter = |world: &World| world.resource::<TelemetryBrowserState>().filter.clone();
+        let egui_context = egui::Context::default();
+        let typography = world.resource::<lunco_theme::Theme>().typography.clone();
+        egui_context.all_styles_mut(|style| typography.apply_to_style(style));
+        let paint = |world: &mut World| {
+            let mut output = egui_context.run_ui(egui::RawInput::default(), |ui| {
+                let mut ctx = PanelCtx::new(world);
+                TelemetryBrowserPanel.render(ui, &mut ctx);
+            });
+            output.textures_delta.clear();
+        };
+
+        world.trigger(SetTelemetryBrowserView {
+            filter: "power".into(),
+            ..Default::default()
+        });
+        world.flush();
+        paint(&mut world);
+        assert_eq!(filter(&world), "power");
+
+        world.resource_mut::<TelemetryBrowserState>().filter = "motor speed".into();
+        paint(&mut world);
+        assert_eq!(filter(&world), "motor speed");
     }
 
     #[test]

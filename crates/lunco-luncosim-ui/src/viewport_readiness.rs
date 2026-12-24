@@ -298,12 +298,91 @@ fn report_first_frame(
     }
 }
 
+/// How long one reason may keep the main view covered before the operator is
+/// told that the load has stalled.
+#[derive(Resource, Debug, Clone, Copy)]
+pub(crate) struct CoveredViewStallLimit(pub(crate) std::time::Duration);
+
+impl Default for CoveredViewStallLimit {
+    fn default() -> Self {
+        Self(std::time::Duration::from_secs(60))
+    }
+}
+
+/// The wait last shown for the covered view.
+#[derive(Default)]
+struct ShownWait {
+    reason: Option<String>,
+    since: std::time::Duration,
+    stall_reported: bool,
+}
+
+/// Keep a reason on screen for as long as the main view is covered after the
+/// scene's preparation, and warn when the same reason lasts too long.
+/// Preparation reports its own progress.
+fn report_covered_view(
+    frame_wait: Res<SceneFrameWait>,
+    loading: Res<lunco_readiness::SceneLoading>,
+    viewport: Res<SceneViewport>,
+    limit: Res<CoveredViewStallLimit>,
+    time: Res<Time<Real>>,
+    bus: Option<ResMut<lunco_status_core::status_bus::StatusBus>>,
+    mut shown: Local<ShownWait>,
+) {
+    use lunco_status_core::status_bus::{StatusLevel, VIEWPORT_SOURCE};
+    let Some(mut bus) = bus else { return };
+    let reason = frame_wait
+        .0
+        .as_deref()
+        .filter(|_| viewport.is_loading() && !loading.loading);
+    if shown.reason.as_deref() != reason {
+        *shown = ShownWait {
+            reason: reason.map(str::to_owned),
+            since: time.elapsed(),
+            stall_reported: false,
+        };
+        match reason {
+            Some(reason) => {
+                bus.set_progress(
+                    VIEWPORT_SOURCE,
+                    format!("Drawing the scene: {reason}"),
+                    0,
+                    0,
+                );
+            }
+            None => bus.remove_progress(VIEWPORT_SOURCE),
+        }
+    }
+    let waited = time.elapsed().saturating_sub(shown.since);
+    if let Some(reason) = reason
+        && !shown.stall_reported
+        && waited >= limit.0
+    {
+        shown.stall_reported = true;
+        bus.push(
+            VIEWPORT_SOURCE,
+            StatusLevel::Warn,
+            format!(
+                "The scene has not appeared after {} s: {reason}",
+                waited.as_secs()
+            ),
+        );
+    }
+}
+
 /// Install first-frame readiness for the windowed application.
 pub(crate) fn install(app: &mut App) {
     use lunco_core::AppSceneExt;
     app.init_resource::<WindowRenderReceipt>()
         .init_scene_resource::<FirstFramePresented>()
-        .add_systems(PostUpdate, (report_first_frame, report_interface_drawn));
+        .init_resource::<CoveredViewStallLimit>()
+        .add_systems(
+            PostUpdate,
+            (
+                (report_first_frame, report_covered_view).chain(),
+                report_interface_drawn,
+            ),
+        );
     if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
         render_app
             .init_resource::<WindowRenderReceipt>()
@@ -343,5 +422,56 @@ mod tests {
         assert!(expects_frame(&viewport, &contract));
         viewport.visible = false;
         assert!(!expects_frame(&viewport, &contract), "a hidden view");
+    }
+
+    #[test]
+    fn a_covered_view_always_shows_why_and_reports_a_stall_once() {
+        use lunco_status_core::status_bus::{StatusBus, StatusLevel, VIEWPORT_SOURCE};
+        let mut app = App::new();
+        app.init_resource::<Time<Real>>()
+            .init_resource::<StatusBus>()
+            .init_resource::<SceneViewport>()
+            .init_resource::<lunco_readiness::SceneLoading>()
+            .insert_resource(CoveredViewStallLimit(std::time::Duration::from_secs(5)))
+            .insert_resource(SceneFrameWait(Some("render pipelines compile".into())))
+            .add_systems(Update, report_covered_view);
+        app.world_mut()
+            .resource_mut::<lunco_readiness::SceneLoading>()
+            .loading = false;
+        let progress = |app: &App| {
+            app.world()
+                .resource::<StatusBus>()
+                .active_progress()
+                .find(|event| event.source == VIEWPORT_SOURCE)
+                .map(|event| event.message.clone())
+        };
+        let stalls = |app: &App| {
+            app.world()
+                .resource::<StatusBus>()
+                .history()
+                .filter(|event| event.level == StatusLevel::Warn)
+                .count()
+        };
+        app.update();
+        assert_eq!(progress(&app), None, "a presented view shows no wait");
+
+        app.world_mut()
+            .resource_mut::<SceneViewport>()
+            .loading_since = Some(bevy::platform::time::Instant::now());
+        app.update();
+        assert!(progress(&app).unwrap().contains("render pipelines compile"));
+        assert_eq!(stalls(&app), 0);
+
+        for _ in 0..3 {
+            app.world_mut()
+                .resource_mut::<Time<Real>>()
+                .advance_by(std::time::Duration::from_secs(5));
+            app.update();
+        }
+        assert_eq!(stalls(&app), 1, "one stall is reported once");
+
+        app.world_mut().resource_mut::<SceneFrameWait>().0 = None;
+        app.update();
+        assert_eq!(progress(&app), None);
     }
 }

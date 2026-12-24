@@ -505,7 +505,9 @@ readiness; a usable viewport alone does not prove that preparation has finished.
 The main camera stays inactive behind the loading backdrop while the
 simulation prepares the scene, then renders behind it until the view's first
 complete frame (`first_frame`): terrain cover, textures, GPU pipelines and the
-Twin's workbench layout are prepared before the backdrop lifts. Validate the first visible main-view screenshot as
+Twin's workbench layout are prepared before the backdrop lifts. While the view is
+covered, the status strip names what the first frame waits for, and one reason
+that lasts longer than `CoveredViewStallLimit` is reported as a warning. Validate the first visible main-view screenshot as
 well as settled coverage, since main-world draw publication is not GPU receipt.
 Use `TerrainLodStatus.exposed_viewport_camera` for the exposed-camera milestone,
 not a nonzero tile count. The progressive-startup driver checks the first

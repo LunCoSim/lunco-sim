@@ -236,10 +236,15 @@ fn restore_pending_runtime_views(world: &mut World) {
         world.resource_mut::<PendingRuntimeViewRestore>().0 = Some(pending);
         return;
     };
-    if !world
+    // Until its preparation ends, a mounted scene is still projecting the
+    // prims the saved views name, so a missing one is not yet unavailable.
+    let prepared = world
         .get_resource::<lunco_core::SceneMountState>()
         .is_some_and(|mount| mount.active_root().is_some())
-    {
+        && !world
+            .get_resource::<lunco_readiness::SceneLoading>()
+            .is_some_and(|loading| loading.loading);
+    if !prepared {
         pending.camera_retry_requested = true;
         pending.graph_retry_requested = true;
         world.resource_mut::<PendingRuntimeViewRestore>().0 = Some(pending);
@@ -305,7 +310,30 @@ fn saved_perspective(world: &World, saved: Option<&str>) -> Option<PerspectiveId
         .ok()
 }
 
+/// Take the saved view's place among the feeds the scene opened itself: an
+/// unclaimed feed that already shows the saved camera is that view.
+fn claim_open_feed(
+    feeds: &CameraFeeds,
+    open: &mut BTreeSet<u64>,
+    source: Option<GlobalEntityId>,
+) -> Option<u64> {
+    let id = open.iter().copied().find(|id| {
+        feeds
+            .instances
+            .get(id)
+            .is_some_and(|feed| feed.source == source)
+    })?;
+    open.remove(&id);
+    Some(id)
+}
+
 fn restore_camera_views(world: &mut World, views: &[WorkspaceCameraViewState]) {
+    let mut open: BTreeSet<u64> = world
+        .resource::<CameraFeeds>()
+        .instances
+        .keys()
+        .copied()
+        .collect();
     for (index, view) in views.iter().enumerate() {
         let source = view.source.map(GlobalEntityId::from_raw);
         if source.is_some_and(|source| {
@@ -320,7 +348,8 @@ fn restore_camera_views(world: &mut World, views: &[WorkspaceCameraViewState]) {
             );
             continue;
         }
-        let Some(id) = create_camera_feed(world) else {
+        let claimed = claim_open_feed(world.resource::<CameraFeeds>(), &mut open, source);
+        let Some(id) = claimed.or_else(|| create_camera_feed(world)) else {
             warn!(
                 "[workspace-view-state] camera feed capacity prevented restoring view {}",
                 view.id
@@ -490,13 +519,10 @@ fn graph_view_sources_readiness(
         let source = lunco_viz::SignalRef::new(entity, signal.signal.clone());
         match signals.signal_type(&source) {
             None => return GraphViewSourcesReadiness::Waiting,
-            Some(lunco_viz::SignalType::Scalar) if !signals.is_active(&source) => {
-                return GraphViewSourcesReadiness::Invalid(format!(
-                    "scalar channel `{}` has no active publisher",
-                    signal.signal
-                ));
-            }
-            Some(lunco_viz::SignalType::Scalar) if signals.has_scalar_history(&source) => {}
+            // A restarting model's channels publish nothing until its solver
+            // is ready.
+            Some(lunco_viz::SignalType::Scalar)
+                if signals.is_active(&source) && signals.has_scalar_history(&source) => {}
             Some(lunco_viz::SignalType::Scalar) => {
                 return GraphViewSourcesReadiness::Waiting;
             }
@@ -1351,7 +1377,25 @@ mod tests {
     }
 
     #[test]
-    fn graph_restore_accepts_an_admitted_empty_scalar_and_rejects_retired_sources() {
+    fn a_saved_view_takes_the_feed_its_scene_already_opened() {
+        let camera = Some(GlobalEntityId::from_raw(7));
+        let mut feeds = CameraFeeds::default();
+        for (id, source) in [(1, Some(GlobalEntityId::from_raw(3))), (2, camera)] {
+            let mut feed = lunco_capture::camera_feed::CameraFeed::default();
+            feed.source = source;
+            feeds.instances.insert(id, feed);
+        }
+        let mut open: BTreeSet<u64> = feeds.instances.keys().copied().collect();
+        assert_eq!(claim_open_feed(&feeds, &mut open, camera), Some(2));
+        assert_eq!(
+            claim_open_feed(&feeds, &mut open, camera),
+            None,
+            "a second saved view of the camera opens its own feed"
+        );
+    }
+
+    #[test]
+    fn graph_restore_accepts_an_admitted_empty_scalar_and_waits_while_it_is_inactive() {
         let mut world = World::new();
         let owner = world.spawn_empty().id();
         let owner_gid = GlobalEntityId::from_raw(42);
@@ -1374,7 +1418,7 @@ mod tests {
             .deactivate_signal(&signal);
         assert!(matches!(
             graph_view_sources_readiness(&world, &graph_view(42, "late_sensor")),
-            GraphViewSourcesReadiness::Invalid(_)
+            GraphViewSourcesReadiness::Waiting
         ));
     }
 

@@ -445,16 +445,42 @@ impl SourceRootRegistry {
         }
     }
 
+    /// Take over the open documents that live in `root_dir`. A document opened
+    /// before its directory was admitted registered its own namespaces; the
+    /// directory owns them from now on, with the document as a live view.
+    fn adopt_documents_under(
+        &mut self,
+        root_dir: &std::path::Path,
+    ) -> HashMap<lunco_doc::DocumentId, lunco_modelica_ast::resource_uri::SourceFileFacts> {
+        let mut adopted = HashMap::new();
+        self.roots.retain(|_, root| {
+            let (Some(document), SourceRootKind::WorkspaceFile { path }) =
+                (root.origin_document, &root.kind)
+            else {
+                return true;
+            };
+            if !path.starts_with(root_dir) {
+                return true;
+            }
+            if let Some(facts) = root.source_files.pop() {
+                adopted.insert(document, facts);
+            }
+            false
+        });
+        adopted
+    }
+
     /// Register one explicitly configured disk source root.
     pub fn register_disk_root(&mut self, id: impl Into<String>, root_dir: PathBuf) {
         let id = id.into();
+        let document_sources = self.adopt_documents_under(&root_dir);
         self.roots.insert(
             id.clone(),
             SourceRoot {
                 id,
                 namespaces: Vec::new(),
                 source_files: Vec::new(),
-                document_sources: HashMap::new(),
+                document_sources,
                 pending_saved_sources: HashMap::new(),
                 origin_document: None,
                 kind: SourceRootKind::Disk { root_dir },
@@ -473,13 +499,14 @@ impl SourceRootRegistry {
         twin: lunco_workspace::TwinId,
     ) {
         let id = id.into();
+        let document_sources = self.adopt_documents_under(&root_dir);
         self.roots.insert(
             id.clone(),
             SourceRoot {
                 id,
                 namespaces: Vec::new(),
                 source_files: Vec::new(),
-                document_sources: HashMap::new(),
+                document_sources,
                 pending_saved_sources: HashMap::new(),
                 origin_document: None,
                 kind: SourceRootKind::Disk { root_dir },
@@ -1852,6 +1879,48 @@ mod tests {
         assert!(registry.roots.contains_key("application:control"));
         assert!(registry.roots.contains_key("twin:23:scenario:modelica:0"));
         assert!(!registry.roots.contains_key("twin:17:scenario:modelica:0"));
+    }
+
+    #[test]
+    fn a_directory_admitted_after_its_open_document_is_the_only_owner() {
+        let twin = lunco_workspace::TwinId::new(17);
+        let document = lunco_doc::DocumentId::new(5);
+        let elsewhere = lunco_doc::DocumentId::new(6);
+        let mut registry = SourceRootRegistry::default();
+        for (namespace, path, document) in [
+            ("School", "/twin/models/School.mo", document),
+            ("Other", "/elsewhere/Other.mo", elsewhere),
+        ] {
+            let id = registry
+                .register_open_doc_root(
+                    namespace.into(),
+                    Some(path.into()),
+                    document,
+                    SourceRootOwner::Application,
+                )
+                .unwrap();
+            registry.roots.get_mut(&id).unwrap().source_files =
+                vec![lunco_modelica_ast::resource_uri::SourceFileFacts {
+                    source_uri: path.into(),
+                    packages: Vec::new(),
+                    classes: vec![namespace.into()],
+                    error: None,
+                }];
+        }
+
+        registry.register_twin_disk_root("twin:models", "/twin/models".into(), twin);
+
+        assert_eq!(
+            registry.resolve_source_root("School").unwrap(),
+            "twin:models"
+        );
+        assert!(
+            registry.roots["twin:models"]
+                .document_sources
+                .contains_key(&document),
+            "the open document stays a live view of its directory"
+        );
+        assert!(registry.resolve_source_root("Other").is_ok());
     }
 
     #[test]

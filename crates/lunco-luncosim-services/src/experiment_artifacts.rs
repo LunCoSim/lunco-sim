@@ -685,6 +685,43 @@ mod tests {
     }
     #[cfg(unix)]
     #[test]
+    fn a_closed_twin_releases_the_history_read_from_its_results() {
+        let mut world = World::new();
+        world.init_resource::<ArtifactJobs>();
+        world.init_resource::<AsyncWorkAdmission>();
+        world.add_observer(twin_closed);
+        let closed = lunco_workspace::TwinId::new(1);
+        let mut registry = ExperimentRegistry::new();
+        let mut origins = ExperimentOrigins::default();
+        let [released, kept] = [closed, lunco_workspace::TwinId::new(2)].map(|twin| {
+            let id = origins.insert_new(
+                &mut registry,
+                ExperimentOrigin::Archived(DocumentRuntimeOwner::LocalTwin(twin)),
+                lunco_experiments::TwinId(format!("workspace:{}", twin.raw())),
+                lunco_experiments::ModelRef("Model".into()),
+                Default::default(),
+                Default::default(),
+                Default::default(),
+            );
+            registry.set_status(id, lunco_experiments::RunStatus::Done { wall_time_ms: 1 });
+            id
+        });
+        world.insert_resource(registry);
+        world.insert_resource(origins);
+
+        world.trigger(lunco_workspace::TwinClosed {
+            twin: closed,
+            root: PathBuf::from("closed-twin"),
+            was_active: true,
+        });
+        world.flush();
+
+        let registry = world.resource::<ExperimentRegistry>();
+        assert!(registry.get(released).is_none());
+        assert!(registry.get(kept).is_some());
+    }
+
+    #[test]
     fn artifact_io_rejects_directory_and_leaf_symlinks_outside_admitted_root() {
         use lunco_experiments::{
             ExperimentDefinition, RunBounds, RunMeta, RunResult, SourceContentIdentity,
@@ -826,9 +863,20 @@ fn twin_closed(
     event: On<lunco_workspace::TwinClosed>,
     mut jobs: ResMut<ArtifactJobs>,
     mut scheduler: ResMut<AsyncWorkAdmission>,
+    registry: Option<ResMut<ExperimentRegistry>>,
+    origins: Option<Res<ExperimentOrigins>>,
 ) {
     let runtime = DocumentRuntimeOwner::LocalTwin(event.twin);
     retire_runtime(&runtime, &mut jobs, &mut scheduler);
+    let (Some(mut registry), Some(origins)) = (registry, origins) else {
+        return;
+    };
+    // The history read from this Twin's results stays on disk and is read
+    // again when the Twin opens; its rows and samples leave with the Twin.
+    let restored = ExperimentOrigin::Archived(runtime);
+    for (id, _) in origins.iter().filter(|(_, origin)| **origin == restored) {
+        registry.delete(*id);
+    }
 }
 fn replication_retired(
     event: On<lunco_core_session::ReplicationOwnerRetired>,

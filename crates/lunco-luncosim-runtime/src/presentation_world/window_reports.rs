@@ -254,6 +254,11 @@ fn apply_previews(world: &mut World, previews: PreviewedDocuments) {
         &mut world.get_resource_or_init::<WindowPreviews>().0,
         previews.clone(),
     );
+    // The window may still preview a document this World has just closed.
+    let open: BTreeSet<lunco_doc::DocumentId> = world
+        .get_resource::<lunco_doc_bevy::DocumentRegistry<lunco_usd_document::document::UsdDocument>>()
+        .map(|registry| registry.ids().collect())
+        .unwrap_or_default();
     let Some(mut backed) = world.get_resource_mut::<lunco_usd_bevy_twin::DocBackedTwinScenes>()
     else {
         return;
@@ -263,7 +268,7 @@ fn apply_previews(world: &mut World, previews: PreviewedDocuments) {
         backed.release_preview(*doc);
     }
     for (doc, (name, rel)) in previews {
-        if held.contains_key(&doc) {
+        if held.contains_key(&doc) || !open.contains(&doc) {
             continue;
         }
         if backed.coords_of(doc).is_none() {

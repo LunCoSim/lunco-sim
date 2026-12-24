@@ -150,7 +150,9 @@ These settings change presentation only, never the measured source or units.
 `SetTelemetryBrowserView` can pin `target_gid` independently of editor selection,
 select and reveal a `signal`, and set `show_internal` or `show_preview`. Hide the
 inline preview when the main Graphs panel already shows that channel. An empty
-signal leaves list navigation to the operator. A missing pinned owner is
+signal leaves list navigation to the operator. `filter` sets the search box
+once; the operator's typing owns it afterwards, and a selected `signal` can be
+changed by clicking another row. A missing pinned owner is
 reported visibly. The browser's Display menu controls its inline preview height
 without changing stored history or global UI scale.
 

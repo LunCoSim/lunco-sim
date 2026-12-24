@@ -696,7 +696,11 @@ fn parameter_picker(
     let search_lower = search.to_lowercase();
     let mut groups = BTreeMap::<(String, u64), BTreeMap<String, Vec<_>>>::new();
     for item in &catalog.signals {
-        if !signals.is_active(&item.source) {
+        // A model that restarts publishes nothing until its solver is ready;
+        // its parameters stay listed. Those of a removed source do not.
+        if !signals.is_active(&item.source)
+            && ctx.get::<GlobalEntityId>(item.source.entity).is_none()
+        {
             continue;
         }
         if !internal
@@ -816,10 +820,12 @@ fn parameter_picker(
                                             .and_then(|meta| meta.unit.as_deref())
                                             .filter(|unit| !unit.is_empty())
                                             .unwrap_or("—");
+                                        let active = signals.is_active(&item.source);
                                         let ready = signals
                                             .scalar_history(&item.source)
                                             .is_some_and(|history| !history.is_empty());
                                         let enabled = entry.is_ok()
+                                            && active
                                             && ready
                                             && (checked || selected.len() < MAX_PARAMETERS);
                                         let text = format!("{label}  [{unit}]");
@@ -836,6 +842,9 @@ fn parameter_picker(
                                                 )
                                                 .on_disabled_hover_text(match &entry {
                                                     Err(reason) => reason.as_str(),
+                                                    Ok(_) if !active => {
+                                                        "This parameter is not reporting now"
+                                                    }
                                                     Ok(_) if !ready => {
                                                         "No samples recorded yet for this channel"
                                                     }

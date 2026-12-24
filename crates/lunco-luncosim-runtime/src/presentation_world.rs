@@ -67,7 +67,9 @@ use big_space::prelude::{CellCoord, Grid};
 use lunco_core::SceneResource as _;
 use lunco_core::{GlobalEntityId, Provenance, SceneMountState, SceneTransitionCoordinator};
 use lunco_mobility::support_contacts::WheelSupportContacts;
-use lunco_physics::snapshot::{SimSnapshot, SimSnapshotSet, SimSnapshots, SnapshotFrame};
+use lunco_physics::snapshot::{
+    ActiveSnapshotFrame, SimSnapshot, SimSnapshotSet, SimSnapshots, SnapshotFrame,
+};
 use lunco_render::{RenderingQualityProfiles, RenderingQualitySettings};
 use lunco_spatial::ActivePhysicsFrame;
 use lunco_status_core::status_bus::{StatusBus, StatusLevel, USD_PROJECTION_SOURCE};
@@ -651,6 +653,9 @@ struct MirroredSignalBatch {
     /// Slots whose recorder the simulation retired, applied first so a
     /// reused slot's new descriptor follows its removal.
     removed: Vec<usize>,
+    /// Slots whose recorder stopped publishing but is kept, as while its model
+    /// restarts: their replicas stay with their samples, inactive.
+    deactivated: Vec<usize>,
     descriptors: Vec<MirroredSignalDescriptor>,
     /// New samples since the last publication, in recording order per slot.
     samples: Vec<(usize, lunco_signal::ScalarSample)>,
@@ -674,6 +679,9 @@ struct MirroredSignalDescriptor {
 /// What the simulation last sent for the recorder in one registry slot.
 struct SentSignal {
     recorder: lunco_signal::ScalarRecorderId,
+    signal: lunco_signal::SignalRef,
+    /// Whether the recorder was publishing when it was last sent.
+    active: bool,
     owner: Option<GlobalEntityId>,
     /// Time of the last sample sent; `None` while the slot is not demanded,
     /// so the next demand sends the whole history.
@@ -723,13 +731,17 @@ fn send_mirrored_signals(
     }
     let mut batch = MirroredSignalBatch {
         removed: Vec::new(),
+        deactivated: Vec::new(),
         descriptors: Vec::new(),
         samples: Vec::new(),
     };
     if let Some(demand) = demand {
         let next: BTreeSet<usize> = demand.iter().copied().collect();
         for &slot in demanded.difference(&next) {
-            if let Some(Some(state)) = sent.get_mut(slot) {
+            // An inactive recorder publishes nothing that could refill its replica.
+            if let Some(Some(state)) = sent.get_mut(slot)
+                && state.active
+            {
                 state.last_time = None;
             }
         }
@@ -743,9 +755,6 @@ fn send_mirrored_signals(
             state.seen = false;
         }
         for entry in registry.iter_scalar_entries() {
-            if !entry.active {
-                continue;
-            }
             let signal = entry.signal;
             let owner = if signal.entity == Entity::PLACEHOLDER {
                 None
@@ -758,6 +767,19 @@ fn send_mirrored_signals(
                 Some(*id)
             };
             let slot = entry.slot();
+            if !entry.active {
+                if let Some(Some(state)) = sent.get_mut(slot)
+                    && state.signal == *signal
+                    && state.owner == owner
+                {
+                    state.seen = true;
+                    if state.active {
+                        state.active = false;
+                        batch.deactivated.push(slot);
+                    }
+                }
+                continue;
+            }
             if sent.len() <= slot {
                 sent.resize_with(slot + 1, || None);
             }
@@ -773,6 +795,8 @@ fn send_mirrored_signals(
                 }
                 sent[slot] = Some(SentSignal {
                     recorder: entry.recorder_id(),
+                    signal: signal.clone(),
+                    active: true,
                     owner,
                     last_time: None,
                     meta: None,
@@ -813,7 +837,11 @@ fn send_mirrored_signals(
             }
         }
     }
-    if batch.removed.is_empty() && batch.descriptors.is_empty() && batch.samples.is_empty() {
+    if batch.removed.is_empty()
+        && batch.deactivated.is_empty()
+        && batch.descriptors.is_empty()
+        && batch.samples.is_empty()
+    {
         return;
     }
     feed.send(FeedMessage::Apply(FeedApply(Box::new(
@@ -1032,6 +1060,18 @@ fn apply_mirrored_signals(world: &mut World, batch: MirroredSignalBatch) {
                     registry.remove_signal(&signal);
                 }
             }
+            for slot in batch.deactivated {
+                match slots.slots.get(&slot).map(|mirrored| &mirrored.target) {
+                    Some(MirroredSignalTarget::Bound { signal, .. }) => {
+                        registry.deactivate_signal(signal);
+                    }
+                    // No entity carries the owner yet, so nothing shows it.
+                    Some(MirroredSignalTarget::Pending { .. }) => {
+                        slots.remove(slot);
+                    }
+                    None => {}
+                }
+            }
             let api = world.resource::<lunco_api::ApiEntityRegistry>();
             for descriptor in batch.descriptors {
                 let MirroredSignalDescriptor {
@@ -1138,6 +1178,7 @@ fn apply_mirrored_signals_on_bind(bound: On<Insert<GlobalEntityId>>, mut command
                 return;
             };
             let mut bound = Vec::new();
+            let mut inactive = Vec::new();
             for (&slot, mirrored) in &mut slots.slots {
                 if mirrored.owner != Some(id) {
                     continue;
@@ -1156,6 +1197,9 @@ fn apply_mirrored_signals_on_bind(bound: On<Insert<GlobalEntityId>>, mut command
                             .scalar_entry(binding.slot())
                             .filter(|entry| entry.signal == signal)
                             .map(|entry| {
+                                if !entry.active {
+                                    inactive.push(slot);
+                                }
                                 (entry.meta.cloned(), entry.history.iter().copied().collect())
                             })
                             .unwrap_or_default();
@@ -1166,6 +1210,13 @@ fn apply_mirrored_signals_on_bind(bound: On<Insert<GlobalEntityId>>, mut command
                 };
                 mirrored.bind(&mut registry, entity, reset, meta, samples);
                 bound.push((slot, previous));
+            }
+            for slot in inactive {
+                if let Some(MirroredSignalTarget::Bound { signal, .. }) =
+                    slots.slots.get(&slot).map(|mirrored| &mirrored.target)
+                {
+                    registry.deactivate_signal(signal);
+                }
             }
             for (_, previous) in &bound {
                 if let Some(previous) = previous {
@@ -1701,6 +1752,7 @@ pub fn install_presentation_feed(app: &mut App, end: SimulationEnd) {
         Last,
         (
             publish_presentation_feed,
+            publish_presentation_physics_frame,
             publish_presentation_identities,
             publish_presentation_stage_edits,
             publish_presentation_scene_document,
@@ -1867,6 +1919,28 @@ fn publish_presentation_feed(world: &mut World) {
         // The waiting host may have stopped waiting; nothing is lost.
         let _ = ready.send(());
     }
+}
+
+/// Name the followed generation's physics frame as soon as it is chosen. The
+/// first tick waits until the window has drawn the scene, and the window
+/// places its camera and terrain in this frame, so it cannot wait for that
+/// tick's snapshot.
+fn publish_presentation_physics_frame(
+    frame: ActiveSnapshotFrame,
+    mut sent: Local<Option<(u64, SnapshotFrame)>>,
+    mut feed: ResMut<PresentationFeed>,
+) {
+    let Some((generation, _)) = feed.followed else {
+        return;
+    };
+    let current = Some((generation, frame.identity()));
+    if *sent == current {
+        return;
+    }
+    *sent = current;
+    feed.send(FeedMessage::Apply(FeedApply(Box::new(
+        move |world: &mut World| world.resource_mut::<CommittedFrame>().0 = current,
+    ))));
 }
 
 /// The key both Worlds share for an entity, which binds the simulation's
@@ -2318,9 +2392,55 @@ fn with_snapshot_mirror<T>(
 #[derive(Resource, Debug, Default)]
 struct MirroredFrameError(Option<String>);
 
+/// Physics frame of a committed generation, named before its first tick.
+#[derive(Resource, Debug, Default)]
+struct CommittedFrame(Option<(u64, SnapshotFrame)>);
+
+/// This World's entity for the simulation's physics frame.
+fn presentation_frame(
+    world: &mut World,
+    grids: &mut QueryState<Entity, With<lunco_spatial::WorldGrid>>,
+    frame: SnapshotFrame,
+) -> Result<Entity, String> {
+    match frame {
+        SnapshotFrame::None => Err("the simulation names no active physics frame".to_owned()),
+        SnapshotFrame::WorldGrid => grids
+            .single(world)
+            .map_err(|error| format!("the presentation World has no single WorldGrid: {error}")),
+        SnapshotFrame::Identified(id) => world
+            .resource::<lunco_api::ApiEntityRegistry>()
+            .resolve(&id)
+            .ok_or_else(|| {
+                format!("the simulation physics frame {id:?} has no presentation entity")
+            }),
+        SnapshotFrame::Unidentified => {
+            Err("the simulation physics frame has no stable identity".to_owned())
+        }
+    }
+}
+
+/// Until the followed generation's first snapshot is presented, bind the
+/// frame the simulation named for it. A frame whose prim is still being
+/// projected binds on the update that gives the prim its identity.
+fn bind_committed_frame(
+    world: &mut World,
+    grids: &mut QueryState<Entity, With<lunco_spatial::WorldGrid>>,
+) {
+    let Some((generation, frame)) = world.resource::<CommittedFrame>().0 else {
+        return;
+    };
+    let mirror = world.resource::<SnapshotMirror>();
+    if mirror.tick.is_some() || mirror.followed != Some(generation) {
+        return;
+    }
+    if let Ok(entity) = presentation_frame(world, grids, frame) {
+        set_mirrored_frame(world, Ok(entity));
+    }
+}
+
 /// Bind this World's [`ActivePhysicsFrame`] to the presentation entity of
 /// the snapshot's frame. Like the simulation, the World binds its
-/// `WorldGrid` while no scene frame is mirrored: before the first snapshot,
+/// `WorldGrid` while no scene frame is mirrored: before a scene names one,
 /// after its scene retires, and while the snapshot frame has no presentation
 /// entity, which is recorded and reported.
 fn set_mirrored_frame(world: &mut World, frame: Result<Entity, String>) {
@@ -2486,18 +2606,7 @@ fn present_snapshot(
         };
         present_wheel(&mut world.entity_mut(entity), wheel);
     }
-    let frame = match snapshot.physics_frame {
-        SnapshotFrame::None => Err("the snapshot names no active physics frame".to_owned()),
-        SnapshotFrame::WorldGrid => grids
-            .single(world)
-            .map_err(|error| format!("the presentation World has no single WorldGrid: {error}")),
-        SnapshotFrame::Identified(id) => by_id(world, &id).ok_or_else(|| {
-            format!("the simulation physics frame {id:?} has no presentation entity")
-        }),
-        SnapshotFrame::Unidentified => {
-            Err("the simulation physics frame has no stable identity".to_owned())
-        }
-    };
+    let frame = presentation_frame(world, grids, snapshot.physics_frame);
     set_mirrored_frame(world, frame);
     let mut mirror = world.resource_mut::<SnapshotMirror>();
     mirror.tick = Some(snapshot.tick);
@@ -2828,6 +2937,7 @@ impl Plugin for PresentationPlugin {
                 status_queries: None,
             })
             .init_resource::<MirroredFrameError>()
+            .init_resource::<CommittedFrame>()
             .init_resource::<MirroredPoses>()
             .init_resource::<SceneMountState>()
             .init_resource::<RequestedStall>()
@@ -2866,7 +2976,8 @@ impl Plugin for PresentationPlugin {
             // World's clock follows.
             .add_systems(
                 First,
-                drain_presentation_feed
+                (drain_presentation_feed, bind_committed_frame)
+                    .chain()
                     .after(lunco_api::CommandRouteSet::Receive)
                     .before(lunco_api::CommandRouteSet::Admit)
                     .before(lunco_time::RecordingClockSet),
@@ -4116,6 +4227,46 @@ mod signal_mirror_tests {
     }
 
     #[test]
+    fn a_signal_that_stops_publishing_stays_with_its_samples_until_it_returns() {
+        let (mut simulation, mut window, receiver) = mirror();
+        let signal = SignalRef::new(Entity::PLACEHOLDER, "speed");
+        record(&mut simulation, &signal, 0.0);
+        publish(&mut simulation, &mut window, &receiver);
+        let _ = times(&window, &signal);
+        demand(&mut window, 0);
+        publish(&mut simulation, &mut window, &receiver);
+
+        simulation
+            .world_mut()
+            .resource_mut::<SignalRegistry>()
+            .deactivate_signal(&signal);
+        publish(&mut simulation, &mut window, &receiver);
+        assert!(!window.resource::<SignalRegistry>().is_active(&signal));
+        assert_eq!(times(&window, &signal), Some(vec![0.0]));
+
+        // Nothing refills an inactive recorder, so an unread one keeps its samples.
+        demand(&mut window, 10);
+        demand(&mut window, 20);
+        publish(&mut simulation, &mut window, &receiver);
+        assert_eq!(times(&window, &signal), Some(vec![0.0]));
+
+        record(&mut simulation, &signal, 1.0);
+        publish(&mut simulation, &mut window, &receiver);
+        assert!(window.resource::<SignalRegistry>().is_active(&signal));
+
+        simulation
+            .world_mut()
+            .resource_mut::<SignalRegistry>()
+            .remove_signal(&signal);
+        publish(&mut simulation, &mut window, &receiver);
+        assert!(
+            !window
+                .resource::<SignalRegistry>()
+                .has_scalar_history(&signal)
+        );
+    }
+
+    #[test]
     fn a_signal_moves_with_its_history_to_an_owner_built_again() {
         let (mut simulation, mut window, receiver) = mirror();
         let id = GlobalEntityId::from_raw(42);
@@ -4188,5 +4339,66 @@ mod component_mirror_tests {
         simulation.world_mut().spawn((id, Label("second")));
         publish(&mut simulation, &mut window);
         assert_eq!(rebuild(&mut window), Some(Label("second")));
+    }
+}
+
+#[cfg(test)]
+mod physics_frame_tests {
+    use super::*;
+
+    #[test]
+    fn a_committed_frame_is_bound_before_the_first_tick() {
+        let site = GlobalEntityId::from_raw(9);
+        let (end, link) = presentation_channel();
+        let mut simulation = App::new();
+        simulation
+            .insert_resource(end.feed)
+            .add_systems(Update, publish_presentation_physics_frame);
+        let frame = simulation.world_mut().spawn(site).id();
+        simulation.insert_resource(ActivePhysicsFrame(frame));
+        simulation
+            .world_mut()
+            .resource_mut::<PresentationFeed>()
+            .followed = Some((1, None));
+
+        let mut window = App::new();
+        window
+            .add_plugins(lunco_api::ApiEntityRegistryPlugin)
+            .insert_resource(SnapshotMirror::new(link.snapshots))
+            .init_resource::<SimSnapshots>()
+            .init_resource::<MirroredFrameError>()
+            .init_resource::<CommittedFrame>()
+            .add_systems(Update, bind_committed_frame);
+        with_snapshot_mirror(window.world_mut(), |mirror, snapshots| {
+            mirror.follow(Some(1), snapshots)
+        });
+        bind_world_grid_frame(window.world_mut());
+        let world_grid = window.world().resource::<ActivePhysicsFrame>().0;
+
+        simulation.update();
+        while let Ok(message) = link.receiver.try_recv() {
+            if let FeedMessage::Apply(apply) = message {
+                (apply.0)(window.world_mut());
+            }
+        }
+        window.update();
+        assert_eq!(
+            window.world().resource::<ActivePhysicsFrame>().0,
+            world_grid,
+            "the frame's prim is not projected yet"
+        );
+
+        let root = window.world_mut().spawn(site).id();
+        window.update();
+        assert_eq!(
+            window.world().resource::<ActivePhysicsFrame>().0,
+            root,
+            "no snapshot has arrived, and the scene's own frame is bound"
+        );
+        simulation.update();
+        assert!(
+            link.receiver.try_recv().is_err(),
+            "an unchanged frame is named once"
+        );
     }
 }
