@@ -4,9 +4,9 @@
 // motion. The test works the charts with real pointer and key input: the wheel
 // zooms at the pointer, a drag moves back in time, a
 // double click and Home return to the newest samples, and the two charts on one
-// time axis always show the same span and cursor time. A chart draws eight
+// time axis always show the same span and cursor time. A chart draws sixteen
 // series. A signal dragged onto a chart is added and its legend entry removes
-// it. Negative cases: a signal that is already shown, a ninth series and a chart
+// it. Negative cases: a signal that is already shown, a seventeenth series and a chart
 // that accepts no signals refuse the drop, `SetRuntimeUiChartSignals` rejects
 // the same, a signal in another unit is not drawn and raises `value-dropped`,
 // and a chart that is not interactive ignores the wheel. A screenshot is saved
@@ -186,7 +186,7 @@ fn on_tick(me, ctx) {
             // soon leave the recorded history.
             cmd("SetTimeTransport", #{ playing: true, rate: 1.0 });
             this.check(height.live && near(height.span[1] - height.span[0], 20.0, 1.0e-6), "a chart starts with its window at the newest sample: " + height.span);
-            this.check(all.many.series.len() == 8 && all.many.series.all(|s| s.drawn && s.points > 1), "eight series are drawn: " + all.many.series);
+            this.check(all.many.series.len() == 16 && all.many.series.all(|s| s.drawn && s.points > 1), "sixteen series are drawn: " + all.many.series);
             this.check(all.added.series.is_empty() && all.added.range == (), "a chart that accepts signals may start empty");
             this.check(height.cursor.is_empty(), "no cursor without a pointer");
             this.next();
@@ -269,7 +269,7 @@ fn on_tick(me, ctx) {
             }
             if !settled { return; }
             this.check(all.added.series.len() == 1, "a signal that is already shown is not added again");
-            this.check(all.many.series.len() == 8, "a full chart refuses a ninth series");
+            this.check(all.many.series.len() == 16, "a full chart refuses a seventeenth series");
             this.check(all.plain.series.len() == 1, "a chart that accepts no signals refuses the drop");
             this.next();
         }
@@ -293,7 +293,7 @@ fn on_tick(me, ctx) {
         15 => {
             let set = this.set_signals("many", [ #{ prim: PROBE, signal: "linear_speed" } ]);
             if set == () { return; }
-            this.check(set.ok != true && set.error.contains("already has 8 series"), "the command refuses a ninth series: " + set);
+            this.check(set.ok != true && set.error.contains("already has 16 series"), "the command refuses a seventeenth series: " + set);
             this.finish("");
         }
     }

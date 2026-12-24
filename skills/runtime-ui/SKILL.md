@@ -145,6 +145,8 @@ simulation. Choose the owner by what the value is:
 | A preference that should persist, a workspace page | Twin setting | `set_twin_setting`, `selection_setting` |
 | A simulated quantity | Its port or exposure | a `port` binding, or a projection policy |
 | Recent history of a recorded signal | A manifest chart | `charts` + `<chart tag:ui_chart="id">`, `InspectRuntimeUiCharts` |
+| A plot the user makes while the app runs | A published chart | `RuntimeUiCharts::publish` from the owner crate, same `<chart>`; the owner answers `RuntimeUiChartFeeds` |
+| One surface per item, such as a plot tab | A surface with `"instances": true` | `RuntimeUiInstances::set`; copy `name` of `plots` is surface `plots-name` |
 
 Screen values are typed, never JSON: from Rhai pass
 `#{ Text: "soil" }`, `#{ Number: 4.25 }`, `#{ Bool: true }` or

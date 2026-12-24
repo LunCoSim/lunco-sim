@@ -1162,10 +1162,10 @@ declares each chart under `charts`:
   "markers": [ "probe.mark" ], "y_min": 0 }
 ```
 
-A chart has up to eight series (the points of all of them fill one 32 KiB GPU
+A chart has up to sixteen series (the points of all of them fill one 32 KiB GPU
 uniform; for more signals use more charts on one time axis), each a prim path and a recorded signal path
 from the signal registry (`ListSignals`), and a window of simulation seconds
-ending at the newest sample. Series share the chart's unit. `color` names a
+ending at the newest sample; without `window_s` it shows everything recorded. Series share the chart's unit. `color` names a
 theme colour (`accent`, `ok`, `caution`, `danger`, `text`, `muted`);
 series without one take the first four of those in order, then the theme's plot
 colours. `reference` draws a dashed horizontal line. `markers` names telemetry events
@@ -1178,6 +1178,12 @@ of them. Until the samples span the window, the axis covers at least 0.1 % of
 the values' magnitude, so a tiny drift does not look like a cliff.
 `lunco_viz_core::SteadyRange` owns this rule for HTML charts and for native
 plots with `follow_latest`. A surface with a workspace declares no charts.
+
+Further options change how the values are drawn. `y_include` names two values the
+axis always covers, `log_y` makes it logarithmic (values up to zero are gaps),
+`unit` (`symbol`, `scale`, `offset`) draws `v * scale + offset`, `line_width` is
+in logical pixels, `dashed` belongs to one series, and `show_latest` writes the
+newest value of a single line in the plot (`chart-axis-latest`).
 
 Three options let the user work with a chart. The first two need an
 `interactive` surface:
@@ -1198,6 +1204,13 @@ Three options let the user work with a chart. The first two need an
   time span and the cursor. They need the same `window_s`.
 
 Zoom, cursor and added series last until the scene closes.
+
+A plot the user makes is in no manifest. Its owner publishes it as the same
+definition with `RuntimeUiCharts::publish`, and the template of the surface draws
+it with the same `<chart>`. Such a chart can also draw against a signal instead of
+time, mix units, mark a picked time and give a series an exact colour. The owner
+answers the requests in `RuntimeUiChartFeeds` and applies the user's edits, which
+arrive as `RuntimeUiChartSignalEdit` and `RuntimeUiChartPicked`.
 
 The surface asks `ChartFeeds` (`lunco-exposure-core`) for the series. The
 application feeder (`lunco-luncosim-exposures`) resolves each prim in the
@@ -1223,6 +1236,14 @@ test `scenes/tests/runtime_ui_chart/runner.usda`
 negative cases, resizing and the frame time with six charts;
 `runtime_ui_chart_explore` checks zoom, pan, the cursor, a shared axis and
 dropped signals with real input.
+
+### Surfaces with several copies
+
+An application surface with `"instances": true` is shown once for each copy its
+owner names with `RuntimeUiInstances::set`: one for each plot, say. The copy
+`name` of surface `plots` is the surface `plots-name`, with that exposure namespace
+and, in a `dock_panel`, that panel. A surface with instances declares no pages,
+charts or dock tab.
 
 ### Tables
 

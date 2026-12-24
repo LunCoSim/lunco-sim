@@ -30,6 +30,8 @@ pub struct RuntimeUiManifestState {
     /// The user chose the application's interface for the selected Twin.
     pub(crate) default_interface: bool,
     pub(crate) manifest: Option<RuntimeUiManifest>,
+    /// The surfaces with instances, whose copies `manifest` has.
+    pub(crate) instance_templates: Vec<RuntimeUiSurfaceDefinition>,
     pub(crate) error: Option<String>,
     pub(crate) applied: Option<u64>,
     pub(crate) rebuild_pending: bool,
@@ -522,6 +524,7 @@ pub(crate) fn sync_runtime_ui_manifest(
     mut state: ResMut<RuntimeUiManifestState>,
     roots: Query<(Entity, &RuntimeUiSurface)>,
     server: Res<AssetServer>,
+    instances: Res<RuntimeUiInstances>,
     mut functions: HtmlFunctions,
     mut surface_layouts: ResMut<RuntimeSurfaceLayouts>,
     mut faults: ResMut<lunco_core::PresentationFaults>,
@@ -584,7 +587,7 @@ pub(crate) fn sync_runtime_ui_manifest(
             commands.entity(entity).try_despawn();
         }
     }
-    let manifest = match resolved {
+    let mut manifest = match resolved {
         Ok(manifest) => {
             state.error = None;
             manifest
@@ -624,6 +627,7 @@ pub(crate) fn sync_runtime_ui_manifest(
             dock_panels::declarations(&manifest),
         );
     }
+    state.instance_templates = surface_instances::expand(&mut manifest, &instances);
     state.manifest = Some(manifest.clone());
     register_dynamic_action(&mut functions);
     let ids = manifest

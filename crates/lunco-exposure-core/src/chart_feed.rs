@@ -42,6 +42,12 @@ impl ChartSpan {
         }
     }
 
+    /// Everything that was recorded.
+    pub const WHOLE: Self = Self {
+        window_us: u64::MAX,
+        end_us: None,
+    };
+
     pub fn window(self) -> f64 {
         self.window_us as f64 / 1e6
     }
@@ -58,11 +64,13 @@ pub struct ChartSeriesRequest {
     pub prim: String,
     /// Signal path, as `ListTelemetryChannels` names it.
     pub signal: String,
+    /// The prim and signal along the horizontal axis; time when omitted.
+    pub x: Option<(String, String)>,
     pub span: ChartSpan,
 }
 
 /// A published series: `(time, value)` in seconds of simulation time, oldest
-/// first. A NaN value is a gap. The samples next to the requested span are
+/// first, or `(x value, value)` when the request names an `x`. A NaN value is a gap. The samples next to the requested span are
 /// included, so a line reaches both of its edges.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChartSeries {
@@ -153,6 +161,38 @@ impl ChartFeeds {
         self.data_revision = self.data_revision.wrapping_add(1);
     }
 
+    /// Replace what is known of the requests that `mine` accepts. Results
+    /// nobody asks for any more are dropped.
+    pub fn publish(
+        &mut self,
+        mine: impl Fn(&ChartSeriesRequest) -> bool,
+        result: BTreeMap<ChartSeriesRequest, Result<Option<ChartSeries>, String>>,
+    ) {
+        let mut series = self.series.clone();
+        let mut missing = self.missing.clone();
+        series.retain(|request, _| !mine(request));
+        missing.retain(|request, _| !mine(request));
+        for (request, outcome) in result {
+            if !self.requests.contains(&request) {
+                continue;
+            }
+            match outcome {
+                Ok(Some(data)) => {
+                    series.insert(request, data);
+                }
+                Ok(None) => {}
+                Err(reason) => {
+                    missing.insert(request, reason);
+                }
+            }
+        }
+        if self.series != series || self.missing != missing {
+            self.series = series;
+            self.missing = missing;
+            self.data_revision = self.data_revision.wrapping_add(1);
+        }
+    }
+
     /// Forget every published value, for a new scene.
     pub fn clear_data(&mut self) {
         self.series.clear();
@@ -171,7 +211,7 @@ pub fn decimate_chart_samples(samples: &[(f64, f64)], span: ChartSpan) -> Vec<(f
         return Vec::new();
     };
     let end = span.end().unwrap_or(newest);
-    let start = end - span.window();
+    let start = (end - span.window()).max(samples[0].0);
     let first = samples.partition_point(|(time, _)| *time < start);
     let last = samples.partition_point(|(time, _)| *time <= end).max(first);
     let point =
@@ -181,10 +221,47 @@ pub fn decimate_chart_samples(samples: &[(f64, f64)], span: ChartSpan) -> Vec<(f
     let inside = reduce(
         &samples[first..last],
         start,
-        span.window(),
+        (end - start).max(f64::MIN_POSITIVE),
         CHART_MAX_POINTS - 2,
     );
     before.into_iter().chain(inside).chain(after).collect()
+}
+
+/// Pair the samples of `span` with the newest `x` sample at or before each,
+/// and keep at most [`CHART_MAX_POINTS`] of the pairs, evenly spread.
+pub fn pair_chart_samples(
+    xs: &[(f64, f64)],
+    samples: &[(f64, f64)],
+    span: ChartSpan,
+) -> Vec<(f64, f64)> {
+    let Some(&(newest, _)) = samples.last() else {
+        return Vec::new();
+    };
+    let end = span.end().unwrap_or(newest);
+    let start = end - span.window();
+    let mut next = 0;
+    let pairs: Vec<(f64, f64)> = samples
+        .iter()
+        .filter(|(time, _)| *time >= start && *time <= end)
+        .filter_map(|(time, value)| {
+            while xs.get(next).is_some_and(|(at, _)| at <= time) {
+                next += 1;
+            }
+            let (_, x) = xs[..next].last()?;
+            let whole = x.is_finite() && value.is_finite();
+            Some((*x, if whole { *value } else { f64::NAN }))
+        })
+        .collect();
+    if pairs.len() <= CHART_MAX_POINTS {
+        return pairs;
+    }
+    let last = (pairs.len() - 1) as f64;
+    (0..CHART_MAX_POINTS)
+        .map(|index| {
+            let at = index as f64 / (CHART_MAX_POINTS - 1) as f64 * last;
+            pairs[at.round() as usize]
+        })
+        .collect()
 }
 
 fn reduce(visible: &[(f64, f64)], start: f64, window: f64, most: usize) -> Vec<(f64, f64)> {
@@ -280,6 +357,30 @@ mod tests {
     }
 
     #[test]
+    fn a_signal_is_paired_with_the_latest_value_of_another() {
+        let xs = [(0.0, 10.0), (2.0, 20.0)];
+        let samples = [
+            (-1.0, 0.0),
+            (0.0, 1.0),
+            (1.0, 2.0),
+            (2.0, f64::NAN),
+            (3.0, 4.0),
+        ];
+        let pairs = pair_chart_samples(&xs, &samples, ChartSpan::WHOLE);
+        assert_eq!(
+            pairs[..2],
+            [(10.0, 1.0), (10.0, 2.0)],
+            "nothing before the first x"
+        );
+        assert!(pairs[2].0 == 20.0 && pairs[2].1.is_nan());
+        assert_eq!(pairs[3], (20.0, 4.0));
+        let many: Vec<_> = (0..5_000).map(|i| (f64::from(i), f64::from(i))).collect();
+        let pairs = pair_chart_samples(&many, &many, ChartSpan::WHOLE);
+        assert_eq!(pairs.len(), CHART_MAX_POINTS);
+        assert_eq!((pairs[0].0, pairs[255].0), (0.0, 4999.0));
+    }
+
+    #[test]
     fn markers_are_kept_only_when_requested_and_bounded() {
         let mut feeds = ChartFeeds::default();
         feeds.set_requests(
@@ -301,6 +402,7 @@ mod tests {
         let request = |signal: &str| ChartSeriesRequest {
             prim: "/A".into(),
             signal: signal.into(),
+            x: None,
             span: ChartSpan::new(10.0, None),
         };
         let mut feeds = ChartFeeds::default();
