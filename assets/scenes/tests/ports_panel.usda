@@ -1,0 +1,48 @@
+#usda 1.0
+(
+    defaultPrim = "PortsPanel"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "PortsPanel" (
+    prepend apiSchemas = ["LunCoCatalogAPI"]
+    doc = "Editor test scene for the Ports panel: a rover whose inputs can be held."
+)
+{
+    uniform bool lunco:spawnable = false
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 10000
+        double3 xformOp:rotateXYZ = (-35, 40, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def Cube "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        double size = 1
+        double3 xformOp:translate = (0, -0.5, 0)
+        double3 xformOp:scale = (100, 1, 100)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        bool physics:collisionEnabled = true
+    }
+    def Xform "Rover" (
+        prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+        variants = { string "drivetrain" = "physical" }
+    )
+    {
+        double3 xformOp:translate = (0, 1.1, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Scenario"
+    {
+        def Scope "Checks" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/ports_panel.rhai@
+        }
+    }
+}

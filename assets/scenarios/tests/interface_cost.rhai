@@ -4,9 +4,10 @@
 // `InterfaceTimings` for a few seconds of settled frames. It then shows the
 // Joint State panel, an HTML table of live joints, in alternating rounds with a
 // blank panel in the same dock slot, and measures the frame time it adds. The
-// Environment panel, whose animation clock runs, and the Inspector of a selected
-// rover are measured against the Ports panel they share their slot with. The
-// limits below hold for the repository's dev profile on a desktop PC. Every measured number is printed as an
+// Ports panel with its live values, the Environment panel, whose animation clock
+// runs, and the Inspector of a selected rover are measured against the Command
+// Deck they share their slot with. The limits below hold for the repository's dev
+// profile on a desktop PC. Every measured number is printed as an
 // `INTERFACE COST` line, so runs can be compared. Other work on the machine
 // makes the numbers worse: run it alone.
 const TEST_KIND = "editor";
@@ -19,7 +20,8 @@ const PASS_P95_LIMIT = 2.0;
 // Where a panel is above the budget, or a single reading varies around it, the limit
 // is what the panel takes today and only catches a step back.
 const PANEL_FIRST_DRAW_LIMIT = 10.0;
-const HTML_PANELS = [["joints", "Joint State", 0.35], ["environment", "Environment", 0.65], ["inspector", "Inspector", 0.55]];
+const HTML_PANELS = [["joints", "Joint State", 0.35], ["environment", "Environment", 0.65], ["inspector", "Inspector", 0.55],
+    ["ports", "Ports", 0.25]];
 
 const PERSPECTIVES = ["sandbox_view", "analysis", "rover_build", "editor", "systems", "modelica_analyze"];
 const SETTLE_S = 2.0;
@@ -111,7 +113,8 @@ fn compare() {
     }
     steps.push(show("blank"));
     for round in 0..ROUNDS {
-        steps += [ show("port_inspector"), measure("ports"), show("sandbox_environment"), measure("environment"),
+        steps += [ show("command_deck"), measure("deck"), show("port_inspector"), measure("ports"),
+                   show("sandbox_environment"), measure("environment"),
                    show("sandbox_inspector"), measure("inspector") ];
     }
     seq(steps)
@@ -151,7 +154,7 @@ fn verdict() {
             id + ": opening it takes no pass longer than " + PANEL_FIRST_DRAW_LIMIT + " ms: " + opening.ms));
     }
     let added = #{};
-    for pair in [["blank", "blank"], ["joints", "blank"], ["ports", "ports"], ["environment", "ports"], ["inspector", "ports"]] {
+    for pair in [["blank", "blank"], ["joints", "blank"], ["deck", "deck"], ["ports", "deck"], ["environment", "deck"], ["inspector", "deck"]] {
         let key = pair[0];
         let mean = this.typical(key, "frame", "mean_ms");
         added[key] = mean - this.typical(pair[1], "frame", "mean_ms");

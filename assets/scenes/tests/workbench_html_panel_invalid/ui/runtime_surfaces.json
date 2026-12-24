@@ -2,9 +2,9 @@
   "kind": "lunco.runtime-ui-manifest.v1",
   "surfaces": [
     {
-      "id": "port_inspector",
-      "title": "My ports",
-      "namespace": "my-ports",
+      "id": "telemetry_browser",
+      "title": "My signals",
+      "namespace": "my-signals",
       "template": "ui/ports.html",
       "stylesheet": "ui/ports.css",
       "placement": { "mode": "panel", "slot": "right" }

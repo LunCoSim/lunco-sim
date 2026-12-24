@@ -23,6 +23,6 @@
       <text tag:class="panel-note">{empty_note}</text>
       <button tag:class="panel-button" tag:ui_show="has_empty_action" on_press="runtime_ui_authored_action" tag:action="{empty_action}"><text>{empty_label}</text></button>
     </node>
-    <table tag:ui_table="tree" tag:class="panel-table" />
+    <table tag:ui_table="tree" tag:class="panel-table" tag:ui_show="!empty" />
   </node>
 </template>

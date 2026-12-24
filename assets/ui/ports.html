@@ -1,0 +1,20 @@
+<template>
+  <property name="note">—</property>
+  <property name="empty_title">—</property>
+  <property name="empty_note">—</property>
+  <property name="tree">—</property>
+
+  <node id="tree-panel" tag:class="panel">
+    <node tag:class="form-row">
+      <text tag:class="panel-note">Search</text>
+      <input type="text" id="tree-search" tag:class="form-input" tag:ui_form="{tree}" tag:ui_field="search" tag:aria_label="Search" />
+    </node>
+    <checkbox id="ports-all" tag:ui_form="port_inspector" tag:ui_field="all_sources" tag:ui_label="All components" tag:ui_tooltip="List the ports of previews and of the application too" />
+    <text tag:class="panel-note" tag:ui_show="has_note">{note}</text>
+    <node tag:class="panel-empty" tag:ui_show="empty">
+      <text tag:class="panel-empty-title">{empty_title}</text>
+      <text tag:class="panel-note">{empty_note}</text>
+    </node>
+    <table tag:ui_table="tree" tag:class="panel-table" tag:ui_show="!empty" />
+  </node>
+</template>

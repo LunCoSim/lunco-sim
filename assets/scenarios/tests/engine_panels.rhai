@@ -589,6 +589,9 @@ fn task(me, ctx) {
         act("FocusPanel", #{ id: STATE }),
         shows(STATE, ["– Simulation", "Compile", "Filter", "Plot in"], [], "the model state offers to compile the demo"),
         shot("model_state"),
+        // Folded, the parameters leave room for the button in a low dock slot.
+        press(STATE, "– Parameters (7)"),
+        shows(STATE, ["+ Parameters (7)"], ["dragCoeff"], "the pressed heading folds the parameters"),
         press(STATE, "Compile"),
         shows(STATE, ["Time", "Play"], ["Compile"], "the compiled demo has a time and run controls"),
         shot("model_state_run"),

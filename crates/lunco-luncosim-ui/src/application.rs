@@ -905,6 +905,10 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             lunco_luncosim_runtime::mirror_resource_to_presentation::<
                 lunco_usd_bevy_runtime_core::scene::ScenePreparation,
             >(app);
+            // Port writes from the window are sent as this session.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_core_session::LocalSession,
+            >(app);
             lunco_luncosim_runtime::mirror_resource_to_presentation::<
                 lunco_core_session::SessionRegistry,
             >(app);

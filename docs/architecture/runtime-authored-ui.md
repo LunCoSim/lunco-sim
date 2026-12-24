@@ -392,6 +392,7 @@ contract; the others that `InspectWorkbench` lists may change.
 | Camera & Control | `avatar_status` |
 | Cinematic | `cinematic_tools` |
 | Ports | `port_inspector` |
+| Port Details | `port_details` |
 | Telemetry | `telemetry_browser` |
 | Graphs (an instance kind) | `modelica_plot` |
 | Joint State | `sandbox_joint_state` |
@@ -1261,7 +1262,7 @@ long frame.
 
 Only the rows in view, a few on either side and the focused row exist as nodes.
 Every row therefore has the height of one line in the stylesheet's
-`table-row` and `table-cell`, and a text that needs more lines shows its first.
+`table-row` and `table-cell`, and a text wider than its cell is cut.
 Focus and selection belong to a row's key and stay with it through scrolling
 and publication until the row is gone. Every row is a control: Tab, the pointer
 and the View → HUD controls menu focus it; Up, Down, Page Up, Page Down, Home and

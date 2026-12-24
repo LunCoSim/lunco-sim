@@ -1,0 +1,4 @@
+@import "tree_panel.css";
+
+/* An input the user holds at a value. */
+.table-row-held .table-cell { color: var(--accent-color); }

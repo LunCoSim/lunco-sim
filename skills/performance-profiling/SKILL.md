@@ -1302,9 +1302,8 @@ work transition-driven when a panel closes.
 The Builder Spawn panel publishes its rows through the catalog owner's
 category-to-entry index, and only after the catalog, the search, the chosen
 object or an open category changed.
-For Builder Ports, retain matching and expanded/collapsed entity indexes by
-topology revision, filter, and expansion state; update the sampling request
-only when the expanded entity set changes.
+The Ports panel builds its tree again only when `PortTopologyRevision`, the search
+or the listed sources change, and reads values for the ports in open branches.
 In the Inspector's material part selector, keep the entity index separate from
 its display text. Format the active label only for the selected part and format
 the other labels only while the dropdown is open. Retain the material-bearing

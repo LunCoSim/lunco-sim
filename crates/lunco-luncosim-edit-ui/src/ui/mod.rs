@@ -526,8 +526,7 @@ impl Plugin for SceneEditUiPlugin {
         // then an early return — an O(1) live readout, the sanctioned
         // `every_frame` shape.
         app.add_view_model_every_frame(refresh_view_help_controls);
-        app.register_panel(ports::PortPanel::default())
-            .register_panel(ViewportPanel)
+        app.register_panel(ViewportPanel)
             // Task descriptions come from Rhai; domains supply control references.
             .register_perspective_help(
                 PerspectiveId::new("sandbox_view"),
@@ -755,16 +754,7 @@ impl Plugin for SceneEditUiPlugin {
             entity_list::entity_tree_build_due,
         );
 
-        // The universal port table is a live diagnostic/control surface. Its
-        // producer samples requested live values at 10 Hz, while the shared
-        // port-surface generation invalidates candidate discovery only at an
-        // owner mutation boundary. The panel itself remains a pure view and
-        // emits SetPorts/ReleasePort.
-        app.init_scene_resource::<ports::PortView>()
-            .init_scene_resource::<ports::PortPanelState>()
-            .init_scene_resource::<ports::PortInspectionRequest>()
-            .init_resource::<lunco_port_core::ports::PortTopologyRevision>();
-        app.add_view_model(ports::populate_port_view, ports::port_view_due);
+        ports::install(app);
 
         // USD connection canvas: the scene is derived from the live composed
         // stage by a main-thread producer (the stage is `!Send`). Its view-model
