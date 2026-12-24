@@ -2,13 +2,12 @@
   <property name="title">—</property>
   <property name="guidance">—</property>
   <property name="show_label">—</property>
-  <property name="show_display">none</property>
 
   <node id="modelica-workspace" tag:class="panel">
     <node tag:class="panel-empty">
       <text tag:class="panel-empty-title">{title}</text>
       <text id="workspace-guidance" tag:class="panel-note">{guidance}</text>
-      <button id="workspace-show" tag:class="panel-button" on_press="runtime_ui_authored_action"
+      <button id="workspace-show" tag:ui_show="has_model" tag:class="panel-button" on_press="runtime_ui_authored_action"
               tag:action="modelica_workspace.show" tag:ui_tooltip="Show the active model's view in this perspective">
         <text>{show_label}</text>
       </button>

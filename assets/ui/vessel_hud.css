@@ -12,10 +12,6 @@
   --ui-caution-width: 44%;
   --ui-danger-start: 44%;
   --ui-danger-width: 22%;
-  --ui-geo-display: none;
-  --ui-local-display: flex;
-  --ui-comms-display: none;
-  --ui-comms-los-display: none;
   --ui-program-color: var(--muted-color);
 }
 
@@ -222,16 +218,8 @@
   font-size: 16px;
 }
 
-#vessel-hud-geo {
-  display: var(--ui-geo-display);
-}
-
-#vessel-hud-local {
-  display: var(--ui-local-display);
-}
-
 #vessel-hud-comms {
-  display: var(--ui-comms-display);
+  display: flex;
   flex-direction: column;
   row-gap: 3px;
   padding-top: 6px;
@@ -252,9 +240,6 @@
   color: var(--ui-comms-color);
 }
 
-#vessel-hud-comms-detail {
-  display: var(--ui-comms-los-display);
-}
 
 #vessel-hud-comms-los {
   color: var(--danger-color);

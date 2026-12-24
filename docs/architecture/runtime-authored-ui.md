@@ -839,6 +839,27 @@ out and stacked only on frames that change one of its inputs, which
 `crates/lunco-ui/src/layout_gate.rs` lists; a system added to `UiSystems::Layout` or
 `UiSystems::Stack` adds its inputs there.
 
+### Showing an element only sometimes
+
+`tag:ui_show` names the published value an element depends on:
+
+```html
+<node tag:ui_show="state=ready|failed">…</node>
+<node tag:ui_show="state!=idle">…</node>
+<text tag:ui_show="busy">Working…</text>
+<button tag:ui_show="!busy" …>
+```
+
+The value is a property of the surface's or page's namespace, or a field of the
+row the element is in. It needs neither a `<property>` nor a binding. `busy`
+means `busy=true` and `!busy` means `busy=false`. While the value is not
+published the element stays hidden. A shown element gets `display: flex`, so its
+stylesheet must not set `display`. Publish what is true (`has_messages`, `state`),
+not how it is drawn.
+
+A condition that cannot be read is a `control-invalid` diagnostic and the lint
+error `ui-condition-invalid`.
+
 ### Keyed HUI collections
 
 Declare a collection on a runtime surface with its exposure `source`, HTML
@@ -1518,8 +1539,8 @@ property. The producer may subsequently project an empty string; an empty
 declaration is omitted by the template parser and cannot receive a root binding.
 
 Collection definitions may list scalar row fields in `css`, for example
-`"css": ["details_display"]`. These fields retain their ordinary template
-values and also publish inherited `--ui-details-display` CSS custom properties
+`"css": ["min_height"]`. These fields retain their ordinary template
+values and also publish inherited `--ui-min-height` CSS custom properties
 on that row. Flair consumes these in the stylesheet; dynamic layout does not
 use HUI inline style attributes. Undeclared row text never enters CSS.
 The dataset policy supplies collapsed/expanded card minimum heights through
@@ -1751,11 +1772,12 @@ their stylesheets, and `scenes/tests/engine_panels.usda` tests them.
    panel id as `id` and `namespace`, `"owner": "application"`, `requires`, and a
    `panel` placement with the old slot, group and perspective. Saved layouts,
    perspective policies and tutorial anchors (`panel.<id>`) then keep working.
-   Bindings with a `map` turn `state` into texts and, with `css: true`, into the
-   `display` of each part.
+   Leave out `bindings` when the HTML names the published values themselves; a
+   binding is for a `map`, a CSS variable or another name.
 4. **Write the HTML and CSS.** Import `engine_panel.css` for the shared parts:
    `panel`, `panel-bar`, `panel-heading`, `panel-note`, `panel-button`,
-   `panel-empty` and `panel-table`. Buttons use
+   `panel-empty` and `panel-table`. Parts that show only sometimes use
+   `tag:ui_show`. Buttons use
    `on_press="runtime_ui_authored_action"` with `tag:action`.
 5. **Route the actions** to the commands in `on_action` of
    `assets/scripting/tools/runtime_ui.rhai`. Return the result of `cmd`, so the

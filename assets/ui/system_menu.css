@@ -1,12 +1,5 @@
 @import "runtime_fonts.css";
 
-:root {
-  --ui-fault-display: none;
-  --ui-interface-display: none;
-  --ui-close-twin-display: none;
-  --ui-unsaved-display: none;
-}
-
 #system-menu-root {
   display: flex;
   width: 100%;
@@ -35,10 +28,8 @@
 
 #system-menu-title { font-size: 18px; font-weight: 700; }
 #system-menu-twin, #system-menu-hint { color: var(--muted-color); font-size: 12px; }
-#system-menu-fault { display: var(--ui-fault-display); color: var(--danger-color); font-size: 13px; }
-#system-menu-interface { display: var(--ui-interface-display); }
-#system-menu-close-twin { display: var(--ui-close-twin-display); }
-#system-menu-unsaved { display: var(--ui-unsaved-display); color: var(--caution-color); font-size: 12px; }
+#system-menu-fault { display: flex; color: var(--danger-color); font-size: 13px; }
+#system-menu-unsaved { display: flex; color: var(--caution-color); font-size: 12px; }
 
 .system-button {
   flex-shrink: 0;

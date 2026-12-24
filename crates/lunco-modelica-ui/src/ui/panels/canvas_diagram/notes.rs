@@ -236,10 +236,9 @@ fn progress(phase: LibraryLoadPhase, done: u64, total: u64) -> String {
 
 impl Notes {
     pub(super) fn publish(self, surface: &mut ExposureWriter) {
-        let display = |shown: bool| if shown { "flex" } else { "none" };
-        surface.property("message_display", display(self.message.is_some()));
-        surface.property("sheet_display", display(self.sheet.is_some()));
-        surface.property("library_display", display(!self.library.is_empty()));
+        surface.property("has_message", self.message.is_some());
+        surface.property("has_sheet", self.sheet.is_some());
+        surface.property("has_library", !self.library.is_empty());
         if let Some(message) = self.message {
             surface.property("message_title", message.title);
             surface.property("message", message.detail);
@@ -250,7 +249,7 @@ impl Notes {
             surface.property("library_tone", tone(self.library_failed));
         }
         let icon = self.sheet.as_ref().is_some_and(|sheet| sheet.has_icon);
-        surface.property("class_icon_display", display(icon));
+        surface.property("has_class_icon", icon);
         let node = rows::row([
             ("key", "icon".to_owned()),
             ("kind", "icon".to_owned()),
@@ -262,7 +261,7 @@ impl Notes {
         let nodes = lunco_exposure_core::ExposureValue::Array(nodes);
         surface.property("class_icon", nodes);
         if let Some(sheet) = self.sheet {
-            surface.property("badge_display", display(!sheet.has_icon));
+            surface.property("has_badge", !sheet.has_icon);
             surface.property("class_name", sheet.name);
             surface.property("class_kind", sheet.kind);
             surface.property("badge", sheet.badge);

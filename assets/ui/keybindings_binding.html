@@ -10,7 +10,7 @@
     <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="keybindings.edit" tag:target="{key}" tag:aria_description="{label}"><text>Edit</text></button>
     <shortcut tag:ui_form="input_keybindings" tag:ui_field="intent_keys" tag:ui_keys="single" tag:ui_label="Record key" tag:aria_description="{label}" tag:ui_action="keybindings.recorded" tag:target="{key}" tag:aria_description="{label}" />
     <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="keybindings.unbind" tag:target="{key}" tag:aria_description="{label}"><text>Unbind</text></button>
-    <button tag:class="panel-button keybinding-restore" on_press="runtime_ui_authored_action" tag:action="keybindings.restore_default" tag:target="{key}" tag:aria_description="{label}"><text>Restore default</text></button>
-    <text tag:class="keybinding-override">Twin override</text>
+    <button tag:class="panel-button" tag:ui_show="restorable" on_press="runtime_ui_authored_action" tag:action="keybindings.restore_default" tag:target="{key}" tag:aria_description="{label}"><text>Restore default</text></button>
+    <text tag:class="keybinding-override" tag:ui_show="overridden">Twin override</text>
   </node>
 </template>

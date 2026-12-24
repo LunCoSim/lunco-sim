@@ -124,7 +124,6 @@ fn publish_icon(world: &mut World) {
     let mut surface = exposures.writer(ICON);
     surface.property("nodes", ExposureValue::Array(nodes));
     surface.property("wires", ExposureValue::Array(Vec::new()));
-    surface.property("icon_display", if has_icon { "flex" } else { "none" });
-    surface.property("note_display", if has_icon { "none" } else { "flex" });
+    surface.property("has_icon", has_icon);
     surface.visible(true);
 }

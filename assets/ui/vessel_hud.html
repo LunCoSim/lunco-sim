@@ -22,10 +22,6 @@
   <property name="caution_width">44%</property>
   <property name="danger_start">44%</property>
   <property name="danger_width">22%</property>
-  <property name="geo_display">none</property>
-  <property name="local_display">flex</property>
-  <property name="comms_display">none</property>
-  <property name="comms_los_display">none</property>
   <property name="comms_color">var(--muted-color)</property>
   <property name="program_color">var(--muted-color)</property>
 
@@ -67,23 +63,23 @@
           <text id="vessel-hud-height-reference">{height_reference}</text>
         </node>
         <node id="vessel-hud-position-block">
-          <node id="vessel-hud-geo">
+          <node id="vessel-hud-geo" tag:ui_show="has_geodetic">
             <text id="vessel-hud-geographic">{geographic}</text>
             <text id="vessel-hud-geo-heading">HDG {heading}</text>
           </node>
-          <node id="vessel-hud-local">
+          <node id="vessel-hud-local" tag:ui_show="!has_geodetic">
             <text id="vessel-hud-local-position">{local_position}</text>
             <text id="vessel-hud-local-heading">HDG {heading}</text>
           </node>
         </node>
       </node>
 
-      <node id="vessel-hud-comms">
+      <node id="vessel-hud-comms" tag:ui_show="has_comms">
         <node id="vessel-hud-comms-heading">
           <text id="vessel-hud-comms-label">COMMS</text>
           <text id="vessel-hud-comms-status">{comms_status}</text>
         </node>
-        <node id="vessel-hud-comms-detail">
+        <node id="vessel-hud-comms-detail" tag:ui_show="comms_blocked">
           <text id="vessel-hud-comms-peer">peer {comms_peer}</text>
           <text id="vessel-hud-comms-range">range {comms_range} · elev {comms_elevation}</text>
           <text id="vessel-hud-comms-los">no line of sight · autonomy only</text>

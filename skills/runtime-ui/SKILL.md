@@ -421,8 +421,10 @@ Only bindings with `"css": true` also project `--ui-<property-name>` into CSS.
 For a list of unlike rows, declare `template_field` and `row_templates`.
 For collection rows, explicitly list presentation fields in the collection's
 `css` array. Each row publishes its own `--ui-<field-name>` custom properties.
-Use these in Flair for dynamic layout, including collapsed details and hidden
-actions; HUI inline styles do not own rendered layout.
+Use these in Flair for sizes and colours; HUI inline styles do not own rendered
+layout. To show an element only sometimes, write `tag:ui_show="state=ready|failed"`
+(or `state!=idle`, `busy`, `!busy`) on it: it reads a published property or a
+field of its row, and needs no `<property>`, binding or CSS.
 Use that flag for authored CSS values, never labels, descriptions, or error
 messages. An omitted bindings map projects text only. Keep
 the manifest-owned outer rectangle separate from CSS-owned internal layout:
@@ -848,7 +850,8 @@ checks the Twin's manifests: a named template or stylesheet that is missing
 (`ui-file-missing`), a template that does not parse, a binding to a property
 the template does not declare (`ui-binding-undeclared`, the value is never
 shown) and a `{name}` the template uses without declaring it
-(`ui-property-undeclared`). Sources and surface visibility are checked at
+(`ui-property-undeclared`), and a `tag:ui_show` condition it cannot read
+(`ui-condition-invalid`). Sources and surface visibility are checked at
 runtime by the diagnostics below.
 
 For a markup/style-only change:

@@ -8,14 +8,6 @@
       "template": "ui/screen.html",
       "stylesheet": "ui/screen.css",
       "interactive": true,
-      "bindings": {
-        "caption": { "source": "caption" },
-        "sown": { "source": "sown" },
-        "harvest": { "source": "harvest" },
-        "page_soil": { "source": "tab", "map": { "soil": "flex", "crops": "none" }, "css": true },
-        "page_crops": { "source": "tab", "map": { "soil": "none", "crops": "flex" }, "css": true },
-        "plan_display": { "source": "plan_open", "map": { "true": "flex", "false": "none" }, "css": true }
-      },
       "data_sources": [
         { "source": "crops", "key": "key" }
       ],

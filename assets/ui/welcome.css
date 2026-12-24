@@ -12,8 +12,6 @@
 }
 #welcome-title { font-size: var(--font-title); color: var(--text-color); }
 #welcome-start { display: flex; column-gap: var(--space-item); margin: var(--space-panel) 0px var(--space-panel) 0px; }
-#welcome-folder { display: var(--ui-folder-display); }
-#welcome-file { display: var(--ui-file-display); }
 #welcome-rows { width: 100%; }
 
 .welcome-section, .welcome-card {

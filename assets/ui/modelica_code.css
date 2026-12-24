@@ -1,10 +1,7 @@
 @import "form_controls.css";
 
-:root { --ui-read-only-display: none; --ui-message-display: none; }
-
-#modelica-code-read-only { display: var(--ui-read-only-display); }
 #modelica-code-message {
-  display: var(--ui-message-display);
+  display: flex;
   position: absolute;
   left: 0px;
   top: 0px;

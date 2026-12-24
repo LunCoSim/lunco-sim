@@ -336,13 +336,12 @@ fn publish_code(world: &mut World) {
             .is_some_and(|bus| bus.is_busy(BusyScope::Document(doc.0)));
     let open = world.resource::<ModelicaCodeTexts>().0.contains_key(&doc);
     let name = if open { text_name(doc) } else { String::new() };
-    let display = |shown: bool| if shown { "flex" } else { "none" };
     let mut exposures = world.resource_mut::<EngineExposures>();
     exposures.retain_across_scenes(CODE);
     let mut surface = exposures.writer(CODE);
     surface.property("text", name.as_str());
-    surface.property("read_only_display", display(read_only && !loading));
-    surface.property("message_display", display(loading));
+    surface.property("read_only", read_only && !loading);
+    surface.property("loading", loading);
     surface.visible(true);
 }
 

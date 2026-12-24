@@ -1,7 +1,5 @@
 @import "form_controls.css";
 
-:root { --ui-icon-display: none; --ui-note-display: none; }
-
-#modelica-icon-diagram { display: var(--ui-icon-display); width: 100%; height: 100%; overflow: clip; }
-#modelica-icon-note { display: var(--ui-note-display); width: 100%; height: 100%; flex-direction: column; align-items: center; justify-content: center; row-gap: var(--space-item); }
+#modelica-icon-diagram { display: flex; width: 100%; height: 100%; overflow: clip; }
+#modelica-icon-note { display: flex; width: 100%; height: 100%; flex-direction: column; align-items: center; justify-content: center; row-gap: var(--space-item); }
 .modelica-icon-title { font-size: var(--font-section); color: var(--text-color); }

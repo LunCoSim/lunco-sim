@@ -477,8 +477,9 @@ fn row(fields: impl IntoIterator<Item = (&'static str, String)>) -> ExposureValu
     )
 }
 
-fn display(shown: bool) -> String {
-    if shown { "flex" } else { "none" }.to_owned()
+/// A row's truth value, for `ui_show`.
+fn flag(value: bool) -> String {
+    value.to_string()
 }
 
 /// A binding's name as people read it.
@@ -583,10 +584,10 @@ fn publish_keybindings(
                     key_label(keys)
                 },
             ),
-            ("override_display", display(overridden)),
+            ("overridden", flag(overridden)),
             (
-                "restore_display",
-                display(defaults.is_some_and(|defaults| defaults.bindings.contains_key(name))),
+                "restorable",
+                flag(defaults.is_some_and(|defaults| defaults.bindings.contains_key(name))),
             ),
         ]));
         if draft.intent.as_ref() == Some(name) {
@@ -600,7 +601,7 @@ fn publish_keybindings(
                 ("key", format!("editor:{name}")),
                 ("kind", "editor".to_owned()),
                 ("label", format!("Keys for {}", action_label(name))),
-                ("conflict_display", display(!conflict.is_empty())),
+                ("has_conflict", flag(!conflict.is_empty())),
                 ("conflict", conflict),
             ]));
         }
@@ -631,14 +632,14 @@ fn publish_keybindings(
                         },
                     ),
                     (
-                        "override_display",
-                        display(bindings.active.as_ref().is_some_and(|active| {
+                        "overridden",
+                        flag(bindings.active.as_ref().is_some_and(|active| {
                             active.command_bindings.get(id) != Some(binding)
                         })),
                     ),
                     (
-                        "restore_display",
-                        display(
+                        "restorable",
+                        flag(
                             defaults
                                 .is_some_and(|defaults| defaults.command_bindings.contains_key(id)),
                         ),

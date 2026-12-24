@@ -1567,7 +1567,7 @@ fn render_download_asset_row(
             ui.with_layout(
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
-                    if row.action_display != "none"
+                    if row.can_act
                         && row.action != "dismiss"
                         && ui.button(&row.action_label).clicked()
                     {

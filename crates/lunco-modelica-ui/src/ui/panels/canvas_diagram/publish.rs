@@ -265,8 +265,7 @@ fn show(
         surface.property("controls", controls(scene, &feed.live, &mut feed.ranges));
     }
     surface.property("editing", if read_only { "none" } else { "all" });
-    let display = |shown: bool| if shown { "flex" } else { "none" };
-    surface.property("controls_display", display(settings.show_controls));
+    surface.property("show_controls", settings.show_controls);
     surface.property("snap", snap.to_string());
     for (name, rows) in menus.into_iter().flatten() {
         surface.property(name, rows);

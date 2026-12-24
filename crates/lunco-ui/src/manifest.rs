@@ -315,7 +315,7 @@ pub struct RuntimeUiWorkspacePageDefinition {
     pub template: String,
     pub stylesheet: String,
     pub namespace: String,
-    /// Legacy Twin boolean selecting this page. Rhai remains the route policy owner.
+    /// Twin boolean setting that selects this page. Rhai remains the route policy owner.
     #[serde(default)]
     pub setting: Option<String>,
     #[serde(default)]

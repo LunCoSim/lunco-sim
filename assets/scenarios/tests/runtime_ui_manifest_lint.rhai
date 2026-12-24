@@ -1,7 +1,8 @@
 // `ValidateTwin` runs the `lint.runtime_ui` manifest rules over the Twin this
 // test runs in. `clean-readout` declares every property it binds and shows;
 // `broken-readout` names a stylesheet that is not in the Twin, binds
-// `altitude` without declaring it and shows `{heading}` without declaring it.
+// `altitude` without declaring it and shows `{heading}` without
+// declaring it, and has a condition that cannot be read.
 
 const PATH = "twin://runtime_ui_manifest_lint";
 const TIMEOUT_TICKS = 600;
@@ -24,6 +25,7 @@ fn checks(report) {
     let missing = finding(report, "ui-file-missing", "broken-readout");
     let binding = finding(report, "ui-binding-undeclared", "broken-readout/altitude");
     let property = finding(report, "ui-property-undeclared", "broken-readout/heading");
+    let condition = finding(report, "ui-condition-invalid", "broken-readout/heading is known");
     [
         t_true(missing != () && missing.severity == "error"
             && missing.message.contains(MANIFEST) && missing.message.contains("ui/missing.css"),
@@ -32,7 +34,9 @@ fn checks(report) {
             "a binding to an undeclared property is reported: " + binding),
         t_true(property != () && property.severity == "warning",
             "an interpolated property nothing declares is reported: " + property),
-        t_true(ui.len() == 3, "only the three faults are reported: " + ui),
+        t_true(condition != () && condition.severity == "error" && condition.message.contains("ui_show"),
+            "a condition that cannot be read is an error: " + condition),
+        t_true(ui.len() == 4, "only the four faults are reported: " + ui),
         t_true(ui.filter(|f| f.subject.starts_with("clean-readout")).is_empty(),
             "the clean surface passes: " + ui),
         t_true(report.ok == false, "the missing file fails the Twin report"),

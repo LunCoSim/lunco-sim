@@ -158,8 +158,8 @@ is `assets/scripting/policy/lint_twin.rhai`, so a running session can replace
 `lint.twin` for the next explicit check.
 
 `ValidateTwin` also applies the `lint.runtime_ui` manifest rules to each
-runtime UI manifest of the Twin: `ui-file-missing` and `ui-template-invalid`
-are errors; `ui-binding-undeclared` and `ui-property-undeclared` warn about a
+runtime UI manifest of the Twin: `ui-file-missing`, `ui-template-invalid` and
+`ui-condition-invalid` are errors; `ui-binding-undeclared` and `ui-property-undeclared` warn about a
 value the template can never show. The production gate is
 `luncosim test --scene scenes/tests/runtime_ui_manifest_lint/runner.usda`.
 

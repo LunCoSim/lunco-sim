@@ -8,18 +8,6 @@
       "template": "ui/system_menu.html",
       "stylesheet": "ui/system_menu.css",
       "namespace": "system-menu",
-      "bindings": {
-        "twin": { "source": "twin" },
-        "fault": { "source": "fault" },
-        "fault_display": { "source": "fault_display", "css": true },
-        "interface_label": { "source": "interface_label" },
-        "interface_display": { "source": "interface_display", "css": true },
-        "close_twin_label": { "source": "close_twin_label" },
-        "close_twin_display": { "source": "close_twin_display", "css": true },
-        "exit_label": { "source": "exit_label" },
-        "unsaved": { "source": "unsaved" },
-        "unsaved_display": { "source": "unsaved_display", "css": true }
-      },
       "interactive": true,
       "modal": true,
       "dismiss_action": "system.close",
@@ -32,12 +20,8 @@
       "template": "ui/system_notice.html",
       "stylesheet": "ui/system_notice.css",
       "namespace": "system-notice",
-      "bindings": {
-        "title": { "source": "title" },
-        "message": { "source": "message" }
-      },
       "interactive": true,
-      "placement": { "mode": "window", "anchor": "top_center", "offset": [0.0, 48.0], "width": 520.0, "height": 170.0 }
+      "placement": { "mode": "window", "anchor": "top_center", "offset": [0, 48], "width": 520, "height": 170 }
     },
     {
       "id": "notifications",
@@ -62,13 +46,7 @@
           }
         }
       ],
-      "placement": {
-        "mode": "window",
-        "anchor": "top_center",
-        "offset": [0, 56],
-        "width": 640,
-        "height": 280
-      }
+      "placement": { "mode": "window", "anchor": "top_center", "offset": [0, 56], "width": 640, "height": 280 }
     },
     {
       "id": "lunica-schema",
@@ -125,13 +103,7 @@
         "wire_7_visible": { "source": "wire_7_visible", "map": { "true": "flex", "false": "none" } }
       },
       "draggable": true,
-      "placement": {
-        "mode": "window",
-        "anchor": "top_center",
-        "offset": [0.0, 34.0],
-        "width": 960.0,
-        "height": 280.0
-      }
+      "placement": { "mode": "window", "anchor": "top_center", "offset": [0, 34], "width": 960, "height": 280 }
     },
     {
       "id": "vehicle-control-left",
@@ -157,13 +129,7 @@
         "error": { "source": "error" }
       },
       "draggable": true,
-      "placement": {
-        "mode": "window",
-        "anchor": "bottom_left",
-        "offset": [16.0, -32.0],
-        "width": 324.0,
-        "height": 288.0
-      }
+      "placement": { "mode": "window", "anchor": "bottom_left", "offset": [16, -32], "width": 324, "height": 288 }
     },
     {
       "id": "vehicle-control-right",
@@ -189,13 +155,7 @@
         "error": { "source": "error" }
       },
       "draggable": true,
-      "placement": {
-        "mode": "window",
-        "anchor": "bottom_right",
-        "offset": [-16.0, -32.0],
-        "width": 324.0,
-        "height": 288.0
-      }
+      "placement": { "mode": "window", "anchor": "bottom_right", "offset": [-16, -32], "width": 324, "height": 288 }
     },
     {
       "id": "vessel-hud",
@@ -228,10 +188,6 @@
         "caution_width": { "source": "caution_width", "css": true },
         "danger_start": { "source": "danger_start", "css": true },
         "danger_width": { "source": "danger_width", "css": true },
-        "geo_display": { "source": "geo_display", "css": true },
-        "local_display": { "source": "local_display", "css": true },
-        "comms_display": { "source": "comms_display", "css": true },
-        "comms_los_display": { "source": "comms_los_display", "css": true },
         "comms_color": { "source": "comms_color", "css": true },
         "program_color": { "source": "program_color", "css": true }
       },
@@ -247,11 +203,6 @@
       "template": "ui/program_browser.html",
       "stylesheet": "ui/program_browser.css",
       "namespace": "program-browser",
-      "bindings": {
-        "scope": { "source": "scope" },
-        "program_count": { "source": "program_count" },
-        "program_empty_display": { "source": "program_empty_display", "css": true, "map": { "true": "flex", "false": "none" } }
-      },
       "collections": [
         {
           "source": "programs",
@@ -261,13 +212,7 @@
         }
       ],
       "interactive": true,
-      "placement": {
-        "mode": "window",
-        "anchor": "top_left",
-        "offset": [16.0, 52.0],
-        "width": 332.0,
-        "height": 260.0
-      }
+      "placement": { "mode": "window", "anchor": "top_left", "offset": [16, 52], "width": 332, "height": 260 }
     },
     {
       "id": "camera-status",
@@ -281,11 +226,6 @@
       "setting": "ui.camera_status",
       "setting_default": true,
       "interactive": true,
-      "bindings": {
-        "active_label": { "source": "active_label" },
-        "dropdown_width": { "source": "dropdown_width" },
-        "dropdown_max_height": { "source": "dropdown_max_height" }
-      },
       "dropdowns": [
         {
           "id": "camera-selection",
@@ -307,9 +247,9 @@
         "mode": "window",
         "region": "scene_viewport",
         "anchor": "top_right",
-        "offset": [-12.0, 52.0],
-        "width": 280.0,
-        "height": 32.0
+        "offset": [-12, 52],
+        "width": 280,
+        "height": 32
       }
     },
     {
@@ -322,74 +262,39 @@
       "namespace": "celestial-view",
       "bindings": {
         "surface_background": {
-          "source": "active_body_id", "css": true,
-          "map": {
-            "0": "var(--accent-color)",
-            "301": "var(--button-background)",
-            "399": "var(--button-background)"
-          }
+          "source": "active_body_id",
+          "css": true,
+          "map": { "0": "var(--accent-color)", "301": "var(--button-background)", "399": "var(--button-background)" }
         },
         "surface_color": {
-          "source": "active_body_id", "css": true,
-          "map": {
-            "0": "var(--active-text-color)",
-            "301": "var(--muted-color)",
-            "399": "var(--muted-color)"
-          }
-        },
-        "moon_display": {
-          "source": "body_moon_present", "css": true,
-          "map": { "true": "flex", "false": "none" }
+          "source": "active_body_id",
+          "css": true,
+          "map": { "0": "var(--active-text-color)", "301": "var(--muted-color)", "399": "var(--muted-color)" }
         },
         "moon_background": {
-          "source": "active_body_id", "css": true,
-          "map": {
-            "0": "var(--button-background)",
-            "301": "var(--accent-color)",
-            "399": "var(--button-background)"
-          }
+          "source": "active_body_id",
+          "css": true,
+          "map": { "0": "var(--button-background)", "301": "var(--accent-color)", "399": "var(--button-background)" }
         },
         "moon_color": {
-          "source": "active_body_id", "css": true,
-          "map": {
-            "0": "var(--muted-color)",
-            "301": "var(--active-text-color)",
-            "399": "var(--muted-color)"
-          }
-        },
-        "earth_display": {
-          "source": "body_earth_present", "css": true,
-          "map": { "true": "flex", "false": "none" }
+          "source": "active_body_id",
+          "css": true,
+          "map": { "0": "var(--muted-color)", "301": "var(--active-text-color)", "399": "var(--muted-color)" }
         },
         "earth_background": {
-          "source": "active_body_id", "css": true,
-          "map": {
-            "0": "var(--button-background)",
-            "301": "var(--button-background)",
-            "399": "var(--accent-color)"
-          }
+          "source": "active_body_id",
+          "css": true,
+          "map": { "0": "var(--button-background)", "301": "var(--button-background)", "399": "var(--accent-color)" }
         },
         "earth_color": {
-          "source": "active_body_id", "css": true,
-          "map": {
-            "0": "var(--muted-color)",
-            "301": "var(--muted-color)",
-            "399": "var(--active-text-color)"
-          }
+          "source": "active_body_id",
+          "css": true,
+          "map": { "0": "var(--muted-color)", "301": "var(--muted-color)", "399": "var(--active-text-color)" }
         },
-        "mission_card_display": {
-          "source": "mission_view_available", "css": true,
-          "map": { "true": "flex", "false": "none" }
-        },
-        "map_top": {
-          "source": "mission_view_available", "css": true,
-          "map": { "true": "102px", "false": "62px" }
-        },
-        "map_display": { "source": "map_display", "css": true },
+        "map_top": { "source": "mission_view_available", "css": true, "map": { "true": "102px", "false": "62px" } },
         "map_status": { "source": "map_status" },
         "map_coordinates": { "source": "map_coordinates" },
         "map_altitude": { "source": "map_altitude" },
-        "map_marker_display": { "source": "map_marker_display", "css": true },
         "map_marker_left": { "source": "map_marker_left", "css": true },
         "map_marker_top": { "source": "map_marker_top", "css": true }
       },
@@ -405,9 +310,9 @@
         "mode": "window",
         "region": "scene_viewport",
         "anchor": "top_center",
-        "offset": [0.0, 34.0],
-        "width": 444.0,
-        "height": 308.0
+        "offset": [0, 34],
+        "width": 444,
+        "height": 308
       }
     },
     {
@@ -423,21 +328,10 @@
         "progress_width": { "source": "progress_width", "css": true },
         "progress_text": { "source": "progress_text" }
       },
-      "actions": [
-        {
-          "callback": "runtime_terrain_dismiss",
-          "action": "overlay.terrain.dismiss"
-        }
-      ],
+      "actions": [{ "callback": "runtime_terrain_dismiss", "action": "overlay.terrain.dismiss" }],
       "interactive": true,
       "draggable": true,
-      "placement": {
-        "mode": "window",
-        "anchor": "top_center",
-        "offset": [0.0, 96.0],
-        "width": 360.0,
-        "height": 196.0
-      }
+      "placement": { "mode": "window", "anchor": "top_center", "offset": [0, 96], "width": 360, "height": 196 }
     },
     {
       "id": "asset-consent",
@@ -451,7 +345,6 @@
       "bindings": {
         "title": { "source": "title" },
         "phase_color": { "source": "phase_color", "css": true },
-        "activity_display": { "source": "activity_display", "css": true },
         "description": { "source": "description" },
         "scope_label": { "source": "scope_label" },
         "simulation_status": { "source": "simulation_status" },
@@ -463,7 +356,7 @@
           "container": "asset-consent-rows",
           "template": "ui/asset_consent_row.html",
           "key": "id",
-          "css": ["details_display", "action_display", "min_height", "stages_display", "status_color"],
+          "css": ["min_height", "status_color"],
           "scrollbar": "asset-consent-scrollbar"
         },
         {
@@ -488,23 +381,10 @@
       "stylesheet": "ui/startup_assets.css",
       "namespace": "startup-assets",
       "bindings": {
-        "title": {
-          "source": "title"
-        },
-        "description": {
-          "source": "description"
-        },
-        "scope_label": {
-          "source": "scope_label"
-        },
-        "phase_color": {
-          "source": "phase_color",
-          "css": true
-        },
-        "activity_display": {
-          "source": "activity_display",
-          "css": true
-        }
+        "title": { "source": "title" },
+        "description": { "source": "description" },
+        "scope_label": { "source": "scope_label" },
+        "phase_color": { "source": "phase_color", "css": true }
       },
       "collections": [
         {
@@ -512,10 +392,7 @@
           "container": "startup-assets-rows",
           "template": "ui/startup_assets_row.html",
           "key": "id",
-          "css": [
-            "action_display",
-            "status_color"
-          ],
+          "css": ["status_color"],
           "scrollbar": "startup-assets-scrollbar"
         },
         {
@@ -526,9 +403,7 @@
         }
       ],
       "interactive": true,
-      "placement": {
-        "mode": "viewport"
-      }
+      "placement": { "mode": "viewport" }
     },
     {
       "id": "scenario-download",
@@ -544,13 +419,7 @@
         "progress_text": { "source": "progress_text" }
       },
       "draggable": true,
-      "placement": {
-        "mode": "window",
-        "anchor": "top_center",
-        "offset": [0.0, 96.0],
-        "width": 360.0,
-        "height": 172.0
-      }
+      "placement": { "mode": "window", "anchor": "top_center", "offset": [0, 96], "width": 360, "height": 172 }
     },
     {
       "id": "twin-navigation",
@@ -563,15 +432,21 @@
       "gate": "interactive_scene_view",
       "draggable": true,
       "collections": [
-        { "source": "tools", "container": "twin-navigation-tools", "template": "ui/twin_navigation_tool.html", "key": "id", "css": ["fill"] }
+        {
+          "source": "tools",
+          "container": "twin-navigation-tools",
+          "template": "ui/twin_navigation_tool.html",
+          "key": "id",
+          "css": ["fill"]
+        }
       ],
       "placement": {
         "mode": "window",
         "region": "scene_viewport",
         "anchor": "top_right",
-        "offset": [-12.0, 92.0],
-        "width": 380.0,
-        "height": 200.0
+        "offset": [-12, 92],
+        "width": 380,
+        "height": 200
       }
     },
     {
@@ -586,10 +461,18 @@
       "bindings": {
         "vessel": { "source": "vessel" },
         "count": { "source": "count" },
-        "joints_display": { "source": "state", "css": true, "map": { "no_vessel": "none", "no_joints": "none", "joints": "flex" } },
-        "empty_display": { "source": "state", "css": true, "map": { "no_vessel": "flex", "no_joints": "flex", "joints": "none" } },
-        "empty_title": { "source": "state", "map": { "no_vessel": "No vessel selected", "no_joints": "No joints", "joints": "No joints" } },
-        "empty_text": { "source": "state", "map": { "no_vessel": "Select a vessel in the viewport or Entity List to see its joints.", "no_joints": "This vessel has no jointed parts. Select one with wheels, arms or hinges.", "joints": "This vessel has no jointed parts. Select one with wheels, arms or hinges." } }
+        "empty_title": {
+          "source": "state",
+          "map": { "no_vessel": "No vessel selected", "no_joints": "No joints", "joints": "No joints" }
+        },
+        "empty_text": {
+          "source": "state",
+          "map": {
+            "no_vessel": "Select a vessel in the viewport or Entity List to see its joints.",
+            "no_joints": "This vessel has no jointed parts. Select one with wheels, arms or hinges.",
+            "joints": "This vessel has no jointed parts. Select one with wheels, arms or hinges."
+          }
+        }
       },
       "data_sources": [{ "source": "joints", "key": "key" }],
       "tables": [
@@ -619,17 +502,6 @@
       "template": "ui/command_deck.html",
       "stylesheet": "ui/command_deck.css",
       "interactive": true,
-      "bindings": {
-        "selected": { "source": "selected" },
-        "control": { "source": "control" },
-        "target": { "source": "target" },
-        "avatar": { "source": "avatar" },
-        "empty_display": { "source": "state", "css": true, "map": { "nothing_selected": "flex", "controlled": "none", "available": "none", "no_inputs": "none" } },
-        "selection_display": { "source": "state", "css": true, "map": { "nothing_selected": "none", "controlled": "flex", "available": "flex", "no_inputs": "flex" } },
-        "request_display": { "source": "state", "css": true, "map": { "nothing_selected": "none", "controlled": "none", "available": "flex", "no_inputs": "none" } },
-        "blocked_display": { "source": "state", "css": true, "map": { "nothing_selected": "none", "controlled": "none", "available": "none", "no_inputs": "flex" } },
-        "release_display": { "source": "state", "css": true, "map": { "nothing_selected": "none", "controlled": "flex", "available": "none", "no_inputs": "none" } }
-      },
       "placement": { "mode": "panel", "slot": "right", "group": "builder" }
     },
     {
@@ -643,10 +515,14 @@
       "interactive": true,
       "bindings": {
         "count": { "source": "count" },
-        "messages_display": { "source": "has_messages", "css": true, "map": { "true": "flex", "false": "none" } },
-        "empty_display": { "source": "has_messages", "css": true, "map": { "true": "none", "false": "flex" } },
         "empty_title": { "source": "has_messages", "map": { "true": "No messages yet", "false": "No messages yet" } },
-        "empty_text": { "source": "has_messages", "map": { "true": "Compile, save or open a model to see its messages here.", "false": "Compile, save or open a model to see its messages here." } }
+        "empty_text": {
+          "source": "has_messages",
+          "map": {
+            "true": "Compile, save or open a model to see its messages here.",
+            "false": "Compile, save or open a model to see its messages here."
+          }
+        }
       },
       "data_sources": [{ "source": "messages", "key": "key" }],
       "tables": [
@@ -677,11 +553,26 @@
       "bindings": {
         "count": { "source": "count" },
         "status": { "source": "status" },
-        "status_display": { "source": "state", "css": true, "map": { "no_model": "none", "not_checked": "none", "checking": "flex", "passed": "none", "failed": "flex" } },
-        "messages_display": { "source": "has_messages", "css": true, "map": { "true": "flex", "false": "none" } },
-        "empty_display": { "source": "has_messages", "css": true, "map": { "true": "none", "false": "flex" } },
-        "empty_title": { "source": "state", "map": { "no_model": "No model open", "not_checked": "Not checked yet", "checking": "Checking the model", "passed": "No problems found", "failed": "Checks did not complete" } },
-        "empty_text": { "source": "state", "map": { "no_model": "Open a Modelica model to check it.", "not_checked": "The current source revision has not been checked.", "checking": "Problems appear here when the check finishes.", "passed": "The current source revision passed its checks.", "failed": "The message above says why." } }
+        "empty_title": {
+          "source": "state",
+          "map": {
+            "no_model": "No model open",
+            "not_checked": "Not checked yet",
+            "checking": "Checking the model",
+            "passed": "No problems found",
+            "failed": "Checks did not complete"
+          }
+        },
+        "empty_text": {
+          "source": "state",
+          "map": {
+            "no_model": "Open a Modelica model to check it.",
+            "not_checked": "The current source revision has not been checked.",
+            "checking": "Problems appear here when the check finishes.",
+            "passed": "The current source revision passed its checks.",
+            "failed": "The message above says why."
+          }
+        }
       },
       "data_sources": [{ "source": "messages", "key": "key" }],
       "tables": [
@@ -714,10 +605,18 @@
       "interactive": true,
       "bindings": {
         "count": { "source": "count" },
-        "messages_display": { "source": "state", "css": true, "map": { "no_document": "none", "unchanged": "none", "changed": "flex" } },
-        "empty_display": { "source": "state", "css": true, "map": { "no_document": "flex", "unchanged": "flex", "changed": "none" } },
-        "empty_title": { "source": "state", "map": { "no_document": "No document open", "unchanged": "No changes yet", "changed": "No changes yet" } },
-        "empty_text": { "source": "state", "map": { "no_document": "Open a document to see the changes made to it.", "unchanged": "Edits to this document are listed here as you make them.", "changed": "Edits to this document are listed here as you make them." } }
+        "empty_title": {
+          "source": "state",
+          "map": { "no_document": "No document open", "unchanged": "No changes yet", "changed": "No changes yet" }
+        },
+        "empty_text": {
+          "source": "state",
+          "map": {
+            "no_document": "Open a document to see the changes made to it.",
+            "unchanged": "Edits to this document are listed here as you make them.",
+            "changed": "Edits to this document are listed here as you make them."
+          }
+        }
       },
       "data_sources": [{ "source": "entries", "key": "key" }],
       "tables": [
@@ -747,14 +646,6 @@
       "template": "ui/component_palette.html",
       "stylesheet": "ui/component_palette.css",
       "interactive": true,
-      "bindings": {
-        "count": { "source": "count" },
-        "guidance": { "source": "guidance" },
-        "read_only_display": { "source": "target", "css": true, "map": { "none": "none", "read_only": "flex", "writable": "none" } },
-        "no_model_display": { "source": "target", "css": true, "map": { "none": "flex", "read_only": "none", "writable": "none" } },
-        "package_display": { "source": "has_library", "css": true, "map": { "true": "flex", "false": "none" } },
-        "clear_display": { "source": "filtered", "css": true, "map": { "true": "flex", "false": "none" } }
-      },
       "data_sources": [{ "source": "libraries", "key": "key" }, { "source": "packages", "key": "key" }],
       "collections": [
         {
@@ -779,10 +670,6 @@
       "template": "ui/welcome.html",
       "stylesheet": "ui/welcome.css",
       "interactive": true,
-      "bindings": {
-        "folder_display": { "source": "folders", "css": true, "map": { "true": "flex", "false": "none" } },
-        "file_display": { "source": "folders", "css": true, "map": { "true": "none", "false": "flex" } }
-      },
       "data_sources": [{ "source": "packages", "key": "key" }],
       "collections": [
         {
@@ -816,9 +703,14 @@
       "interactive": true,
       "bindings": {
         "title": { "source": "has_model", "map": { "true": "Modelica workspace", "false": "No Modelica model open" } },
-        "guidance": { "source": "has_model", "map": { "true": "Open another source from Twin, or create a model. Model views open in center tabs.", "false": "Choose a model in the Twin browser, open a Modelica file, or start a new model." } },
-        "show_label": { "source": "show_label" },
-        "show_display": { "source": "has_model", "css": true, "map": { "true": "flex", "false": "none" } }
+        "guidance": {
+          "source": "has_model",
+          "map": {
+            "true": "Open another source from Twin, or create a model. Model views open in center tabs.",
+            "false": "Choose a model in the Twin browser, open a Modelica file, or start a new model."
+          }
+        },
+        "show_label": { "source": "show_label" }
       },
       "placement": { "mode": "panel", "slot": "center", "group": "lunica" }
     },
@@ -834,12 +726,14 @@
         "twin": { "source": "twin" },
         "problem": { "source": "problem" },
         "limit_note": { "source": "limit_note" },
-        "none_display": { "source": "state", "css": true, "map": { "no_twin": "flex", "open": "none" } },
-        "open_display": { "source": "state", "css": true, "map": { "no_twin": "none", "open": "flex" } },
-        "problem_display": { "source": "has_problem", "css": true, "map": { "true": "flex", "false": "none" } },
-        "limit_reset_display": { "source": "limit_own", "css": true, "map": { "true": "flex", "false": "none" } },
-        "list_note": { "source": "list", "map": { "empty": "This Twin has no generic settings.", "no_match": "No settings match the current filter.", "shown": "Generic settings" } },
-        "list_note_display": { "source": "list", "css": true, "map": { "empty": "flex", "no_match": "flex", "shown": "none" } }
+        "list_note": {
+          "source": "list",
+          "map": {
+            "empty": "This Twin has no generic settings.",
+            "no_match": "No settings match the current filter.",
+            "shown": "Generic settings"
+          }
+        }
       },
       "data_sources": [{ "source": "scene_options", "key": "key" }, { "source": "guard_options", "key": "key" }],
       "collections": [
@@ -1057,22 +951,13 @@
       "template": "ui/modelica_icon.html",
       "stylesheet": "ui/modelica_icon.css",
       "interactive": true,
-      "bindings": {
-        "icon_display": { "source": "icon_display", "css": true },
-        "note_display": { "source": "note_display", "css": true }
-      },
-      "data_sources": [
-        { "source": "nodes", "key": "key" },
-        { "source": "wires", "key": "key" }
-      ],
+      "data_sources": [{ "source": "nodes", "key": "key" }, { "source": "wires", "key": "key" }],
       "diagrams": [
         {
           "id": "modelica_icon",
           "nodes": "nodes",
           "wires": "wires",
-          "kinds": {
-            "icon": { "width": 200, "height": 200, "picture": [40, 40, 120, 120] }
-          }
+          "kinds": { "icon": { "width": 200, "height": 200, "picture": [40, 40, 120, 120] } }
         }
       ],
       "placement": { "mode": "dock_panel", "panel": "modelica_icon" }
@@ -1085,11 +970,6 @@
       "template": "ui/modelica_code.html",
       "stylesheet": "ui/modelica_code.css",
       "interactive": true,
-      "bindings": {
-        "text": { "source": "text" },
-        "read_only_display": { "source": "read_only_display", "css": true },
-        "message_display": { "source": "message_display", "css": true }
-      },
       "placement": { "mode": "dock_panel", "panel": "modelica_code" }
     },
     {
@@ -1100,28 +980,10 @@
       "stylesheet": "ui/source_panels.css",
       "interactive": true,
       "bindings": {
-        "text": {
-          "source": "text"
-        },
-        "tab": {
-          "source": "tab"
-        },
-        "path": {
-          "source": "path"
-        },
-        "message": {
-          "source": "message"
-        },
-        "message_display": {
-          "source": "state",
-          "css": true,
-          "map": {
-            "ready": "none",
-            "loading": "flex",
-            "saving": "flex",
-            "failed": "flex"
-          }
-        },
+        "text": { "source": "text" },
+        "tab": { "source": "tab" },
+        "path": { "source": "path" },
+        "message": { "source": "message" },
         "message_color": {
           "source": "state",
           "css": true,
@@ -1131,28 +993,9 @@
             "saving": "var(--muted-color)",
             "failed": "var(--danger-color)"
           }
-        },
-        "save_display": {
-          "source": "can_save",
-          "css": true,
-          "map": {
-            "true": "flex",
-            "false": "none"
-          }
-        },
-        "read_only_display": {
-          "source": "read_only",
-          "css": true,
-          "map": {
-            "true": "flex",
-            "false": "none"
-          }
         }
       },
-      "placement": {
-        "mode": "dock_panel",
-        "panel": "source_editor"
-      }
+      "placement": { "mode": "dock_panel", "panel": "source_editor" }
     },
     {
       "id": "rover_code",
@@ -1164,34 +1007,10 @@
       "stylesheet": "ui/source_panels.css",
       "interactive": true,
       "bindings": {
-        "language": {
-          "source": "language"
-        },
-        "source_display": {
-          "source": "state",
-          "css": true,
-          "map": {
-            "source": "flex",
-            "no_source": "none",
-            "no_selection": "none"
-          }
-        },
-        "empty_display": {
-          "source": "state",
-          "css": true,
-          "map": {
-            "source": "none",
-            "no_source": "flex",
-            "no_selection": "flex"
-          }
-        },
+        "language": { "source": "language" },
         "empty_title": {
           "source": "state",
-          "map": {
-            "source": "—",
-            "no_source": "No attached model",
-            "no_selection": "No entity selected"
-          }
+          "map": { "source": "—", "no_source": "No attached model", "no_selection": "No entity selected" }
         },
         "empty_text": {
           "source": "state",
@@ -1202,11 +1021,7 @@
           }
         }
       },
-      "placement": {
-        "mode": "panel",
-        "slot": "right",
-        "group": "builder"
-      }
+      "placement": { "mode": "panel", "slot": "right", "group": "builder" }
     },
     {
       "id": "rhai_editor",
@@ -1218,93 +1033,17 @@
       "stylesheet": "ui/source_panels.css",
       "interactive": true,
       "bindings": {
-        "text": {
-          "source": "text"
-        },
-        "document": {
-          "source": "document"
-        },
-        "status": {
-          "source": "status"
-        },
-        "progress": {
-          "source": "progress"
-        },
-        "error": {
-          "source": "error"
-        },
-        "script_display": {
-          "source": "state",
-          "css": true,
-          "map": {
-            "script": "flex",
-            "no_script": "none",
-            "no_selection": "none"
-          }
-        },
-        "empty_display": {
-          "source": "state",
-          "css": true,
-          "map": {
-            "script": "none",
-            "no_script": "flex",
-            "no_selection": "flex"
-          }
-        },
+        "text": { "source": "text" },
+        "document": { "source": "document" },
+        "status": { "source": "status" },
+        "progress": { "source": "progress" },
+        "error": { "source": "error" },
         "empty_title": {
           "source": "state",
           "map": {
             "script": "—",
             "no_script": "The selected prim has no attached Rhai script",
             "no_selection": "Select a prim to edit its Rhai behaviour"
-          }
-        },
-        "dirty_display": {
-          "source": "dirty",
-          "css": true,
-          "map": {
-            "true": "flex",
-            "false": "none"
-          }
-        },
-        "run_display": {
-          "source": "can_run",
-          "css": true,
-          "map": {
-            "true": "flex",
-            "false": "none"
-          }
-        },
-        "apply_display": {
-          "source": "can_apply",
-          "css": true,
-          "map": {
-            "true": "flex",
-            "false": "none"
-          }
-        },
-        "progress_display": {
-          "source": "busy",
-          "css": true,
-          "map": {
-            "true": "flex",
-            "false": "none"
-          }
-        },
-        "error_display": {
-          "source": "has_error",
-          "css": true,
-          "map": {
-            "true": "flex",
-            "false": "none"
-          }
-        },
-        "diagnostics_display": {
-          "source": "has_diagnostics",
-          "css": true,
-          "map": {
-            "true": "flex",
-            "false": "none"
           }
         },
         "status_color": {
@@ -1318,12 +1057,7 @@
           }
         }
       },
-      "data_sources": [
-        {
-          "source": "diagnostics",
-          "key": "key"
-        }
-      ],
+      "data_sources": [{ "source": "diagnostics", "key": "key" }],
       "tables": [
         {
           "id": "diagnostics",
@@ -1332,30 +1066,13 @@
           "row_class": "class",
           "row_action": "behaviour.open",
           "columns": [
-            {
-              "field": "level",
-              "header": "level",
-              "width": "4rem"
-            },
-            {
-              "field": "at",
-              "header": "line",
-              "width": "5rem",
-              "align": "end"
-            },
-            {
-              "field": "text",
-              "header": "message",
-              "width": "fit"
-            }
+            { "field": "level", "header": "level", "width": "4rem" },
+            { "field": "at", "header": "line", "width": "5rem", "align": "end" },
+            { "field": "text", "header": "message", "width": "fit" }
           ]
         }
       ],
-      "placement": {
-        "mode": "panel",
-        "slot": "center",
-        "group": "editor"
-      }
+      "placement": { "mode": "panel", "slot": "center", "group": "editor" }
     },
     {
       "id": "rhai_repl",
@@ -1366,21 +1083,7 @@
       "template": "ui/rhai_repl.html",
       "stylesheet": "ui/source_panels.css",
       "interactive": true,
-      "bindings": {
-        "hint_display": {
-          "source": "empty",
-          "css": true,
-          "map": {
-            "true": "flex",
-            "false": "none"
-          }
-        }
-      },
-      "placement": {
-        "mode": "panel",
-        "slot": "bottom",
-        "group": "builder"
-      }
+      "placement": { "mode": "panel", "slot": "bottom", "group": "builder" }
     },
     {
       "id": "modelica_diagram",
@@ -1405,15 +1108,17 @@
         "description": { "source": "description" },
         "facts": { "source": "facts" },
         "wires_next": { "source": "nets", "map": { "true": "false", "false": "true" } },
-        "message_display": { "source": "message_display", "css": true },
-        "library_display": { "source": "library_display", "css": true },
-        "controls_display": { "source": "controls_display", "css": true },
-        "sheet_display": { "source": "sheet_display", "css": true },
-        "badge_display": { "source": "badge_display", "css": true },
         "badge_color": { "source": "badge_color", "css": true },
-        "icon_display": { "source": "class_icon_display", "css": true },
-        "message_color": { "source": "message_tone", "css": true, "map": { "danger": "var(--danger-color)", "caution": "var(--muted-color)" } },
-        "library_color": { "source": "library_tone", "css": true, "map": { "danger": "var(--danger-color)", "caution": "var(--muted-color)" } }
+        "message_color": {
+          "source": "message_tone",
+          "css": true,
+          "map": { "danger": "var(--danger-color)", "caution": "var(--muted-color)" }
+        },
+        "library_color": {
+          "source": "library_tone",
+          "css": true,
+          "map": { "danger": "var(--danger-color)", "caution": "var(--muted-color)" }
+        }
       },
       "data_sources": [
         { "source": "nodes", "key": "key" },
@@ -1427,8 +1132,19 @@
         { "source": "class_wires", "key": "key" }
       ],
       "collections": [
-        { "source": "controls", "container": "modelica-diagram-controls", "key": "key", "template": "ui/modelica_diagram_control.html" },
-        { "source": "legend", "container": "modelica-diagram-legend", "key": "key", "template": "ui/modelica_diagram_net.html", "css": ["color"] }
+        {
+          "source": "controls",
+          "container": "modelica-diagram-controls",
+          "key": "key",
+          "template": "ui/modelica_diagram_control.html"
+        },
+        {
+          "source": "legend",
+          "container": "modelica-diagram-legend",
+          "key": "key",
+          "template": "ui/modelica_diagram_net.html",
+          "css": ["color"]
+        }
       ],
       "diagrams": [
         {
@@ -1461,9 +1177,7 @@
           "id": "modelica_diagram_class",
           "nodes": "class_icon",
           "wires": "class_wires",
-          "kinds": {
-            "icon": { "width": 200, "height": 200 }
-          }
+          "kinds": { "icon": { "width": 200, "height": 200 } }
         }
       ],
       "placement": { "mode": "dock_panel", "panel": "modelica_diagram" }
@@ -1478,36 +1192,22 @@
       "stylesheet": "ui/connections.css",
       "interactive": true,
       "bindings": {
-        "view_id": {
-          "source": "view_id"
-        },
-        "document": {
-          "source": "document"
-        },
-        "document_state": {
-          "source": "document_state"
-        },
-        "message": {
-          "source": "message"
-        },
-        "editing": {
-          "source": "editing"
-        }, "source_uri": { "source": "source_uri" }, "open_inspector": { "source": "open_inspector" },
+        "view_id": { "source": "view_id" },
+        "document": { "source": "document" },
+        "document_state": { "source": "document_state" },
+        "message": { "source": "message" },
+        "editing": { "source": "editing" },
+        "source_uri": { "source": "source_uri" },
+        "open_inspector": { "source": "open_inspector" },
         "scene_fill": {
           "source": "source",
           "css": true,
-          "map": {
-            "scene": "var(--highlight-color)",
-            "document": "var(--button-background)"
-          }
+          "map": { "scene": "var(--highlight-color)", "document": "var(--button-background)" }
         },
         "document_fill": {
           "source": "source",
           "css": true,
-          "map": {
-            "scene": "var(--button-background)",
-            "document": "var(--highlight-color)"
-          }
+          "map": { "scene": "var(--button-background)", "document": "var(--highlight-color)" }
         },
         "topology_fill": {
           "source": "mode",
@@ -1545,102 +1245,16 @@
             "wide": "var(--button-background)"
           }
         },
-        "view_display": {
-          "source": "has_view",
-          "css": true,
-          "map": {
-            "true": "flex",
-            "false": "none"
-          }
-        },
-        "scene_display": {
-          "source": "is_scene",
-          "css": true,
-          "map": {
-            "true": "flex",
-            "false": "none"
-          }
-        },
-        "document_display": {
-          "source": "is_document",
-          "css": true,
-          "map": {
-            "true": "flex",
-            "false": "none"
-          }
-        },
-        "back_display": {
-          "source": "has_history",
-          "css": true,
-          "map": {
-            "true": "flex",
-            "false": "none"
-          }
-        },
-        "message_display": {
-          "source": "has_message",
-          "css": true,
-          "map": {
-            "true": "flex",
-            "false": "none"
-          }
-        },
-        "diagram_display": {
-          "source": "shows_diagram",
-          "css": true,
-          "map": {
-            "true": "flex",
-            "false": "none"
-          }
-        },
-        "side_display": {
-          "source": "side",
-          "css": true,
-          "map": {
-            "none": "none",
-            "beside": "flex",
-            "wide": "flex"
-          }
-        },
-        "side_width": {
-          "source": "side",
-          "css": true,
-          "map": {
-            "none": "0px",
-            "beside": "24rem",
-            "wide": "100%"
-          }
-        }
+        "side_width": { "source": "side", "css": true, "map": { "none": "0px", "beside": "24rem", "wide": "100%" } }
       },
       "data_sources": [
-        {
-          "source": "choices",
-          "key": "key"
-        },
-        {
-          "source": "nodes",
-          "key": "key"
-        },
-        {
-          "source": "ports",
-          "key": "key"
-        },
-        {
-          "source": "wires",
-          "key": "key"
-        },
-        {
-          "source": "wire_values",
-          "key": "key"
-        },
-        {
-          "source": "node_menu",
-          "key": "key"
-        },
-        {
-          "source": "canvas_menu",
-          "key": "key"
-        }
+        { "source": "choices", "key": "key" },
+        { "source": "nodes", "key": "key" },
+        { "source": "ports", "key": "key" },
+        { "source": "wires", "key": "key" },
+        { "source": "wire_values", "key": "key" },
+        { "source": "node_menu", "key": "key" },
+        { "source": "canvas_menu", "key": "key" }
       ],
       "collections": [
         {
@@ -1672,9 +1286,7 @@
             "search": "ui/property_search.html",
             "action": "ui/property_action.html"
           },
-          "css": [
-            "mark"
-          ]
+          "css": ["mark"]
         }
       ],
       "diagrams": [
@@ -1689,49 +1301,27 @@
           "edit_action": "connections.change",
           "select_action": "connections.select",
           "open_action": "connections.open",
-          "menu": {
-            "action": "connections.menu",
-            "node": "node_menu",
-            "canvas": "canvas_menu"
-          },
+          "menu": { "action": "connections.menu", "node": "node_menu", "canvas": "canvas_menu" },
           "kinds": {
             "card": {
-              "template": "ui/connections_card.html", "far": "fill",
+              "template": "ui/connections_card.html",
+              "far": "fill",
               "width": 250,
               "height": 96,
-              "picture": [
-                6,
-                6,
-                36,
-                36
-              ],
-              "css": [
-                "fill",
-                "accent",
-                "tint",
-                "inset",
-                "badge_color",
-                "left_color",
-                "right_color"
-              ]
+              "picture": [6, 6, 36, 36],
+              "css": ["fill", "accent", "tint", "inset", "badge_color", "left_color", "right_color"]
             },
             "frame": {
               "template": "ui/connections_frame.html",
               "width": 250,
               "height": 48,
               "behind": true,
-              "css": [
-                "frame_height", "tint"
-              ]
+              "css": ["frame_height", "tint"]
             }
           }
         }
       ],
-      "placement": {
-        "mode": "panel",
-        "slot": "center",
-        "group": "editor"
-      }
+      "placement": { "mode": "panel", "slot": "center", "group": "editor" }
     },
     {
       "id": "sandbox_environment",
@@ -1750,25 +1340,7 @@
         "time_start": { "source": "time_start" },
         "time_end": { "source": "time_end" },
         "seed": { "source": "seed" },
-        "legend": { "source": "legend", "css": true },
-        "sun_display": { "source": "has_sun", "css": true, "map": { "true": "flex", "false": "none" } },
-        "shadow_range_display": { "source": "has_shadow_range", "css": true, "map": { "true": "flex", "false": "none" } },
-        "ambient_display": { "source": "has_ambient", "css": true, "map": { "true": "flex", "false": "none" } },
-        "light_none_display": { "source": "has_ambient", "css": true, "map": { "true": "none", "false": "flex" } },
-        "earthshine_display": { "source": "has_earthshine", "css": true, "map": { "true": "flex", "false": "none" } },
-        "animation_display": { "source": "has_animation", "css": true, "map": { "true": "flex", "false": "none" } },
-        "animation_none_display": { "source": "has_animation", "css": true, "map": { "true": "none", "false": "flex" } },
-        "exposure_display": { "source": "has_exposure", "css": true, "map": { "true": "flex", "false": "none" } },
-        "exposure_none_display": { "source": "has_exposure", "css": true, "map": { "true": "none", "false": "flex" } },
-        "bloom_display": { "source": "has_bloom", "css": true, "map": { "true": "flex", "false": "none" } },
-        "overlay_display": { "source": "has_overlay", "css": true, "map": { "true": "flex", "false": "none" } },
-        "overlay_none_display": { "source": "has_overlay", "css": true, "map": { "true": "none", "false": "flex" } },
-        "overlay_on_display": { "source": "overlay", "css": true, "map": { "off": "none", "slope": "flex", "lod": "flex" } },
-        "slope_display": { "source": "overlay", "css": true, "map": { "off": "none", "slope": "flex", "lod": "none" } },
-        "obstacles_display": { "source": "has_obstacles", "css": true, "map": { "true": "flex", "false": "none" } },
-        "obstacles_none_display": { "source": "has_obstacles", "css": true, "map": { "true": "none", "false": "flex" } },
-        "poisson_display": { "source": "pattern", "css": true, "map": { "Uniform": "none", "PoissonDisk": "flex", "Clustered": "none" } },
-        "clustered_display": { "source": "pattern", "css": true, "map": { "Uniform": "none", "PoissonDisk": "none", "Clustered": "flex" } }
+        "legend": { "source": "legend", "css": true }
       },
       "data_sources": [{ "source": "pattern_options", "key": "key" }],
       "placement": { "mode": "panel", "slot": "right", "group": "builder" }
@@ -1781,35 +1353,34 @@
       "template": "ui/keybindings.html",
       "stylesheet": "ui/keybindings.css",
       "interactive": true,
-      "bindings": {
-        "problem": { "source": "problem" },
-        "command_conflict": { "source": "command_conflict" },
-        "problem_display": { "source": "has_problem", "css": true, "map": { "true": "flex", "false": "none" } },
-        "command_conflict_display": { "source": "has_command_conflict", "css": true, "map": { "true": "flex", "false": "none" } },
-        "intents_empty_display": { "source": "intents_empty", "css": true, "map": { "true": "flex", "false": "none" } },
-        "commands_empty_display": { "source": "commands_empty", "css": true, "map": { "true": "flex", "false": "none" } },
-        "twin_display": { "source": "has_twin_shortcuts", "css": true, "map": { "true": "flex", "false": "none" } }
-      },
       "data_sources": [{ "source": "commands", "key": "key" }, { "source": "parameter_types", "key": "key" }],
       "collections": [
-        { "source": "conflicts", "container": "keybindings-conflicts", "key": "key", "template": "ui/keybindings_note.html" },
+        {
+          "source": "conflicts",
+          "container": "keybindings-conflicts",
+          "key": "key",
+          "template": "ui/keybindings_note.html"
+        },
         {
           "source": "intents",
           "container": "keybindings-intents",
           "key": "key",
           "template": "ui/keybindings_binding.html",
           "template_field": "kind",
-          "row_templates": { "editor": "ui/keybindings_editor.html" },
-          "css": ["override_display", "restore_display", "conflict_display"]
+          "row_templates": { "editor": "ui/keybindings_editor.html" }
         },
         {
           "source": "command_shortcuts",
           "container": "keybindings-commands",
           "key": "key",
-          "template": "ui/keybindings_command.html",
-          "css": ["override_display", "restore_display"]
+          "template": "ui/keybindings_command.html"
         },
-        { "source": "twin_shortcuts", "container": "keybindings-twin", "key": "key", "template": "ui/keybindings_note.html" },
+        {
+          "source": "twin_shortcuts",
+          "container": "keybindings-twin",
+          "key": "key",
+          "template": "ui/keybindings_note.html"
+        },
         {
           "source": "parameters",
           "container": "keybindings-parameters",

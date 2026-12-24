@@ -1,10 +1,6 @@
 <template>
   <property name="count">0 components</property>
   <property name="guidance">—</property>
-  <property name="read_only_display">none</property>
-  <property name="no_model_display">none</property>
-  <property name="package_display">none</property>
-  <property name="clear_display">none</property>
 
   <node id="component-palette" tag:class="panel">
     <node tag:class="form-row">
@@ -12,16 +8,16 @@
       <input type="text" id="palette-search" tag:class="form-input" tag:ui_form="modelica_component_palette" tag:ui_field="search" tag:aria_label="Search components" />
     </node>
     <select tag:ui_form="modelica_component_palette" tag:ui_field="library" tag:ui_source="libraries" tag:ui_placeholder="All libraries" tag:aria_label="Library" />
-    <node id="palette-package">
+    <node id="palette-package" tag:ui_show="has_library">
       <select tag:ui_form="modelica_component_palette" tag:ui_field="package" tag:ui_source="packages" tag:ui_placeholder="All packages" tag:aria_label="Package" />
     </node>
     <node tag:class="panel-bar">
       <text tag:class="panel-note">{count}</text>
-      <button id="palette-clear" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="palette.clear"
+      <button id="palette-clear" tag:ui_show="filtered" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="palette.clear"
               tag:ui_tooltip="Show all components again"><text>Clear</text></button>
     </node>
-    <text id="palette-read-only" tag:class="form-warning">{guidance}</text>
-    <text id="palette-no-model" tag:class="panel-note">{guidance}</text>
+    <text id="palette-read-only" tag:ui_show="target=read_only" tag:class="form-warning">{guidance}</text>
+    <text id="palette-no-model" tag:ui_show="target=none" tag:class="panel-note">{guidance}</text>
     <node tag:class="form-scroll" tag:ui_scroll_area="vertical">
       <node id="palette-rows" tag:class="form-rows"></node>
     </node>

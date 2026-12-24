@@ -1,9 +1,5 @@
 @import "form_controls.css";
 
-#twin-settings-none { display: var(--ui-none-display); }
-#twin-settings-open { display: var(--ui-open-display); flex-direction: column; flex-grow: 1; min-height: 0px; row-gap: var(--space-item); }
-#twin-settings-problem { display: var(--ui-problem-display); }
-#twin-settings-limit-reset { display: var(--ui-limit-reset-display); }
-#twin-settings-list-note { display: var(--ui-list-note-display); }
+#twin-settings-open { display: flex; flex-direction: column; flex-grow: 1; min-height: 0px; row-gap: var(--space-item); }
 #twin-settings-rows { padding: 0px 0px var(--space-panel) 0px; }
 .twin-settings-group { font-size: var(--font-section); color: var(--text-color); margin: var(--space-item) 0px 0px 0px; }

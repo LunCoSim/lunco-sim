@@ -1,11 +1,10 @@
 <template>
-  <property name="hint_display">none</property>
   <node id="rhai-repl" tag:class="panel">
     <node tag:class="panel-bar">
       <text tag:class="panel-note">Runs in the live app, on the same path as the API and MCP.</text>
       <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="console.clear_answers" tag:ui_tooltip="Remove the scripts and their answers"><text>Clear</text></button>
     </node>
-    <text id="repl-hint" tag:class="panel-note">No output yet. Try: pause()</text>
+    <text id="repl-hint" tag:ui_show="empty" tag:class="panel-note">No output yet. Try: pause()</text>
     <code id="rhai-repl-output" tag:ui_code="rhai_repl.output" tag:aria_label="Answers of the scripts" />
     <node tag:class="panel-bar">
       <code id="rhai-repl-input" tag:ui_code="rhai_repl.input" tag:ui_action="console.run" tag:aria_label="Rhai script to run" />

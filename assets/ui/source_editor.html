@@ -3,18 +3,15 @@
   <property name="tab">0</property>
   <property name="path">—</property>
   <property name="message">—</property>
-  <property name="message_display">none</property>
   <property name="message_color">var(--muted-color)</property>
-  <property name="save_display">none</property>
-  <property name="read_only_display">none</property>
   <node id="source-editor" tag:class="panel">
     <node tag:class="panel-bar">
       <text tag:class="panel-note">{path}</text>
-      <button tag:class="panel-button source-save" on_press="runtime_ui_authored_action" tag:action="source_editor.save" tag:tab="{tab}" tag:update="false" tag:ui_tooltip="Write the text to its file"><text>Save</text></button>
-      <button tag:class="panel-button source-save" on_press="runtime_ui_authored_action" tag:action="source_editor.save" tag:tab="{tab}" tag:update="true" tag:ui_tooltip="Write the text to its file and load the file again"><text>Save and update</text></button>
-      <text id="source-read-only" tag:class="panel-note">(read-only)</text>
+      <button tag:class="panel-button source-save" tag:ui_show="can_save" on_press="runtime_ui_authored_action" tag:action="source_editor.save" tag:tab="{tab}" tag:update="false" tag:ui_tooltip="Write the text to its file"><text>Save</text></button>
+      <button tag:class="panel-button source-save" tag:ui_show="can_save" on_press="runtime_ui_authored_action" tag:action="source_editor.save" tag:tab="{tab}" tag:update="true" tag:ui_tooltip="Write the text to its file and load the file again"><text>Save and update</text></button>
+      <text id="source-read-only" tag:ui_show="read_only" tag:class="panel-note">(read-only)</text>
     </node>
-    <text id="source-message">{message}</text>
+    <text id="source-message" tag:ui_show="state!=ready">{message}</text>
     <code id="source-editor-text" tag:ui_code="{text}" tag:aria_label="Source text" />
   </node>
 </template>

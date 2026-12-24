@@ -1,14 +1,8 @@
 @import "form_controls.css";
 
 :root {
-  --ui-message-display: none;
   --ui-message-color: var(--text-color);
-  --ui-library-display: none;
   --ui-library-color: var(--muted-color);
-  --ui-controls-display: none;
-  --ui-sheet-display: none;
-  --ui-icon-display: none;
-  --ui-badge-display: none;
   --ui-badge-color: var(--button-background);
   --ui-color: var(--muted-color);
 }
@@ -30,12 +24,10 @@
   row-gap: var(--space-item);
   padding: var(--space-panel);
 }
-#modelica-diagram-message { display: var(--ui-message-display); }
 #modelica-diagram-message-title { color: var(--ui-message-color); }
-#modelica-diagram-sheet { display: var(--ui-sheet-display); }
-#modelica-diagram-class { display: var(--ui-icon-display); width: 140px; height: 140px; overflow: clip; }
+#modelica-diagram-class { display: flex; width: 140px; height: 140px; overflow: clip; }
 #modelica-diagram-badge {
-  display: var(--ui-badge-display);
+  display: flex;
   padding: 10px 18px;
   border-radius: var(--radius-panel);
   font-size: var(--font-title);
@@ -46,14 +38,14 @@
 .modelica-diagram-line { max-width: 32rem; text-align: center; color: var(--text-color); font-size: var(--font-body); }
 
 #modelica-diagram-tools {
-  display: var(--ui-controls-display);
+  display: flex;
   position: absolute;
   left: var(--space-panel);
   bottom: var(--space-panel);
   column-gap: var(--space-item);
 }
 .modelica-diagram-list {
-  display: var(--ui-controls-display);
+  display: flex;
   position: absolute;
   right: var(--space-panel);
   max-width: 50%;
@@ -73,7 +65,7 @@
 .modelica-diagram-value { min-width: 4rem; font-size: var(--font-caption); color: var(--text-color); -bevy-line-break: no-wrap; }
 .modelica-diagram-net { width: 14px; height: 3px; flex-shrink: 0; background-color: var(--ui-color); }
 #modelica-diagram-library {
-  display: var(--ui-library-display);
+  display: flex;
   position: absolute;
   left: var(--space-panel);
   top: var(--space-panel);

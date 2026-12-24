@@ -8,9 +8,10 @@
 //!
 //! Twin-authored forms use the same retained HUI tree: put `tag:ui_form` and
 //! `tag:ui_field` on an `<input type="text">` or `<input type="number">`.
-//! Legacy `<text>` fields can opt in with `tag:ui_input="text|number"`.
+//! A `<text>` becomes a field with `tag:ui_input="text|number"`.
 //! Use `tag:ui_value` for labels projected from the form state,
-//! `tag:ui_status="true"` for status text, and
+//! `tag:ui_status="true"` for status text,
+//! `tag:ui_show="state=ready"` to show an element only sometimes, and
 //! `tag:ui_scroll_area="vertical|horizontal|both"` on a scrollable `<node>`.
 //! A button tagged with `ui_form` receives its current form snapshot as
 //! `parameters.fields` alongside its authored action tags. Values remain
@@ -69,6 +70,7 @@ mod scroll;
 mod select;
 mod shortcut;
 pub use shortcut::RuntimeUiShortcutRecording;
+mod show_when;
 mod slider;
 mod style;
 mod surface;
@@ -332,7 +334,14 @@ impl Plugin for RuntimeUiPlugin {
                     update_runtime_ui_form_text
                         .after(attach_runtime_ui_text_inputs)
                         .before(bevy_hui::HuiSystems::Style),
-                    sync_drag_actions.after(bevy_hui::HuiSystems::Build),
+                    (
+                        sync_drag_actions.after(bevy_hui::HuiSystems::Build),
+                        show_when::apply_show_when
+                            .after(reconcile_runtime_ui_collections)
+                            .after(apply_runtime_ui_workspace_page_exposures)
+                            .after(bevy_hui::HuiSystems::Build)
+                            .before(bevy_hui::HuiSystems::Style),
+                    ),
                     sync_runtime_ui_html_classes
                         .after(bevy_hui::HuiSystems::Build)
                         .after(sync_runtime_ui_workspace_tab_states)

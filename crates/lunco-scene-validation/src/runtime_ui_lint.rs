@@ -261,6 +261,8 @@ fn parse_block(text: &str, base_line: usize, rules: &mut Vec<CssRule>) -> Result
 #[derive(Debug)]
 pub(crate) struct TemplateNode {
     pub element: String,
+    /// The authored `tag:ui_show` condition.
+    pub show: Option<String>,
     pub id: Option<String>,
     pub classes: Vec<String>,
     pub parent: Option<usize>,
@@ -296,11 +298,13 @@ pub(crate) fn parse_template(text: &str) -> Result<Vec<TemplateNode>, String> {
         }
         let mut id = None;
         let mut classes = Vec::new();
+        let mut show = None;
         for attribute in start.attributes() {
             let attribute = attribute.map_err(|error| error.to_string())?;
             let value = String::from_utf8_lossy(&attribute.value).into_owned();
             match attribute.key.as_ref() {
                 b"id" => id = Some(value),
+                b"tag:ui_show" => show = Some(value),
                 b"tag:class" => classes = value.split_whitespace().map(str::to_owned).collect(),
                 _ => {}
             }
@@ -309,6 +313,7 @@ pub(crate) fn parse_template(text: &str) -> Result<Vec<TemplateNode>, String> {
         let holds_text = TEXT_ELEMENTS.contains(&element.as_str());
         nodes.push(TemplateNode {
             element,
+            show,
             id,
             classes,
             parent,
@@ -685,6 +690,15 @@ pub(crate) fn manifest_facts(
             ),
         ])
     };
+    let shown_when = |text: &Result<String, String>| -> Vec<String> {
+        text.as_ref()
+            .ok()
+            .and_then(|text| parse_template(text).ok())
+            .into_iter()
+            .flatten()
+            .filter_map(|node| node.show)
+            .collect()
+    };
     let names = |names: &[String]| H::Array(names.iter().cloned().map(H::str).collect());
     let entry = |id: String, owner: &serde_json::Value| -> H {
         let mut files = Vec::new();
@@ -699,10 +713,12 @@ pub(crate) fn manifest_facts(
             external,
             &stylesheet_text,
         ));
+        let mut conditions = shown_when(&template_text);
         for collection in array(owner, "collections") {
             let row = field(&collection, "template").unwrap_or_default();
             let (external, row_text) = read(&row);
             files.push(file_fact("row template", &row, external, &row_text));
+            conditions.extend(shown_when(&row_text));
         }
         let properties = template_text
             .as_ref()
@@ -755,6 +771,7 @@ pub(crate) fn manifest_facts(
                 },
             ),
             ("bindings", H::Array(bindings)),
+            ("conditions", names(&conditions)),
         ])
     };
     let mut surfaces = Vec::new();

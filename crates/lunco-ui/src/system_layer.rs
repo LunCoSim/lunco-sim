@@ -196,10 +196,6 @@ fn current_problem(
     })
 }
 
-fn display(shown: bool) -> &'static str {
-    if shown { "flex" } else { "none" }
-}
-
 fn publish_system_layer(
     mut layer: ResMut<SystemLayer>,
     default_interface: Res<DefaultInterface>,
@@ -255,7 +251,7 @@ fn publish_system_layer(
             .as_ref()
             .map_or_else(String::new, |p| format!("{}. {}", p.title, p.message)),
     );
-    menu.property("fault_display", display(problem.is_some()));
+    menu.property("has_fault", problem.is_some());
     menu.property(
         "interface_label",
         if default_interface.covers(twin.map(TwinId::raw)) {
@@ -264,8 +260,7 @@ fn publish_system_layer(
             "Use default interface"
         },
     );
-    menu.property("interface_display", display(twin.is_some()));
-    menu.property("close_twin_display", display(twin.is_some()));
+    menu.property("twin_open", twin.is_some());
     menu.property(
         "close_twin_label",
         if layer.confirm == Some(Discards::CloseTwin) {
@@ -282,7 +277,7 @@ fn publish_system_layer(
             "Exit"
         },
     );
-    menu.property("unsaved_display", display(layer.confirm.is_some()));
+    menu.property("confirming", layer.confirm.is_some());
     menu.property(
         "unsaved",
         format!("Documents with unsaved changes: {unsaved}. Press again to discard them."),

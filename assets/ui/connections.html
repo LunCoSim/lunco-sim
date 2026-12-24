@@ -12,13 +12,6 @@
   <property name="interface_fill">var(--button-background)</property>
   <property name="bindings_fill">var(--button-background)</property>
   <property name="inspector_fill">var(--button-background)</property>
-  <property name="view_display">none</property>
-  <property name="scene_display">none</property>
-  <property name="document_display">none</property>
-  <property name="back_display">none</property>
-  <property name="message_display">none</property>
-  <property name="diagram_display">none</property>
-  <property name="side_display">none</property>
   <property name="side_width">0px</property>
 
   <node id="connections" tag:class="panel">
@@ -27,7 +20,7 @@
               tag:action="connections.source" tag:source="scene" tag:ui_tooltip="Browse the connections of the loaded scene"><text>Scene</text></button>
       <button id="connections-document" tag:class="panel-button" on_press="runtime_ui_authored_action"
               tag:action="connections.source" tag:source="document" tag:ui_tooltip="Edit the connections of the chosen USD document"><text>Document</text></button>
-      <node id="connections-view-tools" tag:class="panel-bar">
+      <node id="connections-view-tools" tag:ui_show="has_view" tag:class="panel-bar">
         <button id="connections-topology" tag:class="panel-button" on_press="runtime_ui_authored_action"
                 tag:action="connections.mode" tag:mode="topology" tag:view_id="{view_id}"><text>Topology</text></button>
         <button id="connections-interface" tag:class="panel-button" on_press="runtime_ui_authored_action"
@@ -41,9 +34,9 @@
         <button id="connections-inspector" tag:class="panel-button" on_press="runtime_ui_authored_action"
                 tag:action="connections.inspector" tag:view_id="{view_id}" tag:open="{open_inspector}" tag:ui_tooltip="Show the selection, search, views, groups and help"><text>Inspector</text></button>
       </node>
-      <button id="connections-edit" tag:class="panel-button" on_press="runtime_ui_authored_action"
+      <button id="connections-edit" tag:ui_show="is_scene" tag:class="panel-button" on_press="runtime_ui_authored_action"
               tag:action="connections.edit_source" tag:uri="{source_uri}" tag:ui_tooltip="Open the USD document to connect ports or add sources"><text>Edit connections</text></button>
-      <node id="connections-document-tools" tag:class="panel-bar">
+      <node id="connections-document-tools" tag:ui_show="is_document" tag:class="panel-bar">
         <button tag:class="panel-button" on_press="runtime_ui_authored_action"
                 tag:action="connections.save" tag:document="{document}"><text>Save USD</text></button>
         <button tag:class="panel-button" on_press="runtime_ui_authored_action"
@@ -55,19 +48,19 @@
         <text id="connections-document-state" tag:class="panel-note">{document_state}</text>
       </node>
     </node>
-    <node id="connections-path-bar" tag:class="panel-bar">
-      <button id="connections-back" tag:class="panel-button" on_press="runtime_ui_authored_action"
+    <node id="connections-path-bar" tag:ui_show="has_view" tag:class="panel-bar">
+      <button id="connections-back" tag:ui_show="has_history" tag:class="panel-button" on_press="runtime_ui_authored_action"
               tag:action="connections.back" tag:view_id="{view_id}" tag:ui_tooltip="Return to the previous system and view"><text>Back</text></button>
       <node id="connections-path" tag:class="panel-bar" />
     </node>
-    <node id="connections-message" tag:class="panel-empty">
+    <node id="connections-message" tag:ui_show="has_message" tag:class="panel-empty">
       <text tag:class="panel-note">{message}</text>
     </node>
     <node id="connections-body">
-      <node id="connections-graph">
+      <node id="connections-graph" tag:ui_show="shows_diagram">
         <diagram id="connections-diagram" tag:ui_diagram="connections" tag:ui_editing="{editing}" tag:view_id="{view_id}" tag:aria_label="USD connections" />
       </node>
-      <node id="connections-side" tag:class="form-scroll" tag:ui_scroll_area="vertical">
+      <node id="connections-side" tag:ui_show="side!=none" tag:class="form-scroll" tag:ui_scroll_area="vertical">
         <node id="property-rows" tag:class="form-rows"></node>
       </node>
     </node>

@@ -7,13 +7,6 @@
   --ui-bindings-fill: var(--button-background);
   --ui-inspector-fill: var(--button-background);
   --ui-scene-fill: var(--button-background);
-  --ui-view-display: none;
-  --ui-scene-display: none;
-  --ui-document-display: none;
-  --ui-back-display: none;
-  --ui-message-display: none;
-  --ui-diagram-display: none;
-  --ui-side-display: none;
   --ui-side-width: 0px;
 }
 
@@ -24,14 +17,8 @@
 #connections-interface { background-color: var(--ui-interface-fill); }
 #connections-bindings { background-color: var(--ui-bindings-fill); }
 #connections-inspector { background-color: var(--ui-inspector-fill); }
-#connections-view-tools { display: var(--ui-view-display); }
-#connections-edit { display: var(--ui-scene-display); }
-#connections-document-tools { display: var(--ui-document-display); }
-#connections-path-bar { display: var(--ui-view-display); }
-#connections-back { display: var(--ui-back-display); }
 .connections-level { border-color: transparent; background-color: transparent; }
 .connections-level:hover { border-color: var(--accent-color); }
-#connections-message { display: var(--ui-message-display); }
 
 #connections-body {
   display: flex;
@@ -40,14 +27,14 @@
   column-gap: var(--space-item);
 }
 #connections-graph {
-  display: var(--ui-diagram-display);
+  display: flex;
   flex-grow: 1;
   flex-basis: 0px;
   min-width: 0px;
 }
 #connections-diagram { width: 100%; height: 100%; overflow: clip; }
 #connections-side {
-  display: var(--ui-side-display);
+  display: flex;
   flex-direction: column;
   flex-grow: 0;
   flex-shrink: 0;

@@ -1,10 +1,6 @@
 @import "form_controls.css";
 
 #palette-search { flex-grow: 1; width: 8rem; }
-#palette-package { display: var(--ui-package-display); }
-#palette-clear { display: var(--ui-clear-display); }
-#palette-read-only { display: var(--ui-read-only-display); }
-#palette-no-model { display: var(--ui-no-model-display); }
 
 .palette-row { display: flex; width: 100%; }
 .palette-group, .palette-component {

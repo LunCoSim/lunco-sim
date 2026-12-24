@@ -197,6 +197,7 @@ fn on_tick(me, ctx) {
         let ready = ["tab-soil", "tab-crops", "open-plan"].all(|id| node(view, id) != () && node(view, id).role == "button");
         if !ready || node(view, "screen-caption") == () || node(view, "screen-caption").text != "Field 3"
             || !shown(view, "page-soil") || shown(view, "page-crops") || shown(view, "plan-form") { return; }
+        this.checks.push(t_true(!shown(view, "never-text"), "an element whose condition reads an unpublished value stays hidden"));
         this.checks.push(t_true(true, "the caption, the soil tab and a closed plan form show with no Modelica or USD state"));
         this.start_tick = clock_snapshot().sim_tick;
         this.advance("press-crops");
