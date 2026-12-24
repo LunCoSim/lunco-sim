@@ -375,6 +375,17 @@ impl PendingTwinDocs {
             .map(|item| item.start.as_ref())
     }
 
+    /// Whether the scene file at `path` is still being prepared.
+    pub(crate) fn is_preparing_file(&self, path: &std::path::Path) -> bool {
+        self.items.iter().any(|item| {
+            item.abs_path == path
+                && !matches!(
+                    item.stage,
+                    TwinDocPreparationStage::Finished | TwinDocPreparationStage::Failed
+                )
+        })
+    }
+
     pub(crate) fn sync_scene_progress(&self, progress: &mut SimulationProgress) {
         let key = SimulationProgressKey {
             owner: SimulationProgressOwner::DocumentPreparation,

@@ -29,6 +29,7 @@ lunco-modelica-source-roots = { path = "../lunco-modelica-source-roots" }
 lunco-modelica-ui-core = { path = "../lunco-modelica-ui-core" }
 rumoca-compile = { workspace = true }
 rumoca-tool-fmt = { workspace = true }
+lunco-twin = { path = "../lunco-twin", features = ["bevy"] }
 lunco-twin-journal = { path = "../lunco-twin-journal" }
 serde = { workspace = true }
 uuid = { workspace = true }

@@ -22,6 +22,11 @@ pub use http::*;
 #[cfg(all(feature = "transport-http", not(target_arch = "wasm32")))]
 use bevy::prelude::Resource;
 
+/// Largest `/api/commands` request body. A command can carry a whole document
+/// source, such as `WriteUsdLayer`.
+#[cfg(all(feature = "transport-http", not(target_arch = "wasm32")))]
+const MAX_COMMAND_BYTES: usize = 64 * 1024 * 1024;
+
 /// Read-only content-addressed asset server (`GET /scenario-assets/<cid>`) — the
 /// bytes plane of scenario distribution. Native-only, same reasoning as `http` above.
 #[cfg(all(feature = "transport-http", not(target_arch = "wasm32")))]
@@ -216,7 +221,8 @@ pub fn spawn_server(config: HttpServerConfig, bridge: HttpBridge) -> std::io::Re
             let app = axum::Router::new()
                 .route(
                     "/api/commands",
-                    axum::routing::post(http::handle_api_commands),
+                    axum::routing::post(http::handle_api_commands)
+                        .layer(axum::extract::DefaultBodyLimit::max(MAX_COMMAND_BYTES)),
                 )
                 .route(
                     "/api/commands/schema",

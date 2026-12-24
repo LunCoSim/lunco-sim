@@ -1244,7 +1244,7 @@ impl TwinRoots {
     /// Whether this logical Twin path is owned by a manifest-declared route.
     /// This lets USD search-path preparation prefer an explicit dataset owner
     /// over an incidental layer-relative copy.
-    pub(crate) fn has_asset_route(
+    pub fn has_asset_route(
         &self,
         authority: &str,
         relative: &Path,

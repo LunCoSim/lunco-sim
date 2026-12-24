@@ -38,6 +38,8 @@ pub const MAX_USDA_NESTING: usize = 128;
 /// owned by openusd, while the resource bound is enforced at our asset edge.
 pub fn validate_usda_nesting(text: &str) -> Result<()> {
     let bytes = text.as_bytes();
+    let line_at = |offset: usize| 1 + bytes[..offset].iter().filter(|b| **b == b'\n').count();
+    // Open delimiters with the byte offset each was written at.
     let mut stack = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
@@ -82,10 +84,11 @@ pub fn validate_usda_nesting(text: &str) -> Result<()> {
                 }
             }
             open @ (b'{' | b'[' | b'(') => {
-                stack.push(open);
+                stack.push((open, i));
                 if stack.len() > MAX_USDA_NESTING {
                     anyhow::bail!(
-                        "USDA nesting exceeds the safety limit of {} levels",
+                        "line {}: USDA nesting exceeds the safety limit of {} levels",
+                        line_at(i),
                         MAX_USDA_NESTING
                     );
                 }
@@ -98,16 +101,24 @@ pub fn validate_usda_nesting(text: &str) -> Result<()> {
                     b')' => b'(',
                     _ => unreachable!(),
                 };
-                if stack.pop() != Some(expected) {
-                    anyhow::bail!("unbalanced USDA delimiter");
+                if stack.pop().map(|(open, _)| open) != Some(expected) {
+                    anyhow::bail!(
+                        "line {}: `{}` closes nothing",
+                        line_at(i),
+                        char::from(close)
+                    );
                 }
                 i += 1;
             }
             _ => i += 1,
         }
     }
-    if !stack.is_empty() {
-        anyhow::bail!("unclosed USDA delimiter");
+    if let Some((open, offset)) = stack.pop() {
+        anyhow::bail!(
+            "line {}: `{}` is never closed",
+            line_at(offset),
+            char::from(open)
+        );
     }
     Ok(())
 }

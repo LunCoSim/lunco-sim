@@ -350,42 +350,33 @@ pub struct DiscardDocument {
 /// Create a new untitled document of the given kind.
 ///
 /// `kind` is the registered `DocumentKindId` string (`"modelica"`,
-/// `"julia"`, `"usd"`, …). An **empty** `kind` is the "use the
-/// default" signal — the workbench-side observer looks up the registry,
-/// picks the first kind whose `can_create_new` is true, and re-fires
-/// this command with the resolved kind. That's how Ctrl+N reaches a
-/// sensible default without the keybind owner having to know which
-/// domain crates are loaded.
+/// `"usd"`, `"sysml"`, …). An empty `kind` creates the first kind File → New
+/// lists. A kind that no loaded domain can create is refused.
 ///
-/// Domain crates add observers that gate on `cmd.kind == "<their_id>"`
-/// and create the actual document. The workbench's default observer only
-/// handles the empty-kind resolution.
+/// The result carries the new document's `doc_id`.
 ///
-/// Lives here (not in the egui workbench) so headless / sandbox / server
-/// binaries can dispatch document creation by `kind` without the UI
-/// shell — the picker-driven path is a workbench concern, the typed verb
-/// is a document-lifecycle concern.
+/// Domain crates add observers that gate on `cmd.kind == "<their_id>"` and
+/// create the document. `lunco-workspace` resolves the empty kind and refuses
+/// an unknown one.
 #[Command(default, simulation)]
 pub struct NewDocument {
     /// Registered document kind id, or empty for "default".
     pub kind: String,
 }
 
-/// Open a file at `path` into a new tab.
+/// Open a file at `path` as a document.
 ///
-/// Empty `path` triggers a native Open-File picker (a workbench concern)
-/// and re-fires this command with the chosen path on success. A
-/// **non-empty** `path` skips the dialog — that's how HTTP automation,
-/// recents, drag-drop, and headless / server callers reach the same code
-/// path without any UI.
+/// For a USD, Modelica or SysML file the result arrives once the file is read
+/// and carries the `doc_id` of its document, or the reason it did not open. A
+/// USD file outside the open Twins is a scene: it replaces the workspace, and
+/// the result arrives when its document is open. A USD asset address mounts a
+/// scene and answers as `LoadScene` does; a text file opens as a window tab,
+/// which has no document id.
 ///
-/// The actual loading is domain-specific: `lunco-modelica-core` observes this
-/// and reads `.mo` files; `lunco-usd-commands` observes it for `.usd*`. Each
-/// domain's observer ignores paths it doesn't own, so they coexist.
+/// An empty `path` triggers the native Open-File picker of the workbench,
+/// which re-fires this command with the chosen path.
 ///
-/// Lives here (not in the egui workbench) so headless / sandbox / server
-/// binaries can open files by path; only the empty-path picker dispatch
-/// stays in the workbench.
+/// Each domain's observer loads the extensions it owns and ignores the rest.
 #[Command(default, simulation)]
 pub struct OpenFile {
     /// Filesystem path or registered asset URI, including `bundled://` and `mem://`. Empty triggers

@@ -773,9 +773,10 @@ the stage that moves it.
       window sends each of its occurrences to the simulation, whose scripts
       (tours, tutorials) sequence on them, so the simulation's bus sees every
       command once. The workspace and document verbs (`RenameOpenDocument`,
-      `RenameTwinEntry`, `SaveAll`, `SaveAsTwin`, the default-kind
-      `NewDocument`) are `DocumentCommandsPlugin`, which the simulation
-      installs; the window keeps the pickers. A picker seam is a plain window
+      `RenameTwinEntry`, `SaveAll`, `SaveAsTwin`) are
+      `DocumentCommandsPlugin`, which the simulation installs; the window
+      keeps the pickers. `WorkspacePlugin` resolves the default kind of
+      `NewDocument` and refuses an unknown one. A picker seam is a plain window
       observer that answers an empty path the window itself triggers, and
       `ShowSaveAsTwinPicker` asks for the folder `SaveAsTwin` requires. Editor
       buffer and keymap commands (`SaveSourceText`, `InvokeEditorIntent`) and

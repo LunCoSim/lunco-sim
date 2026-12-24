@@ -931,6 +931,12 @@ impl PendingTwinOpens {
         self.replacement.is_some()
     }
 
+    /// Which replacement was requested last. A caller that starts one compares
+    /// this to learn that a newer request took its place.
+    pub fn replacement_generation(&self) -> u64 {
+        self.replacement_generation
+    }
+
     /// Whether the replacement Twin has been committed to the workspace.
     pub fn is_replacement_committed(&self) -> bool {
         self.replacement

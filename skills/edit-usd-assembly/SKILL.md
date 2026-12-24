@@ -665,6 +665,10 @@ editor's back.
 
 ## Make an edit through the existing tools
 
+To generate a whole layer, use `WriteUsdLayer {path, text}`: it checks the text
+and its references, writes the file, and answers with the reason and line when
+it refuses. For a change to an existing layer, edit its document.
+
 Use the smallest existing typed intent that expresses the change:
 
 - `transform`, `attribute`, `schema`, `variant`, `relationship`, and

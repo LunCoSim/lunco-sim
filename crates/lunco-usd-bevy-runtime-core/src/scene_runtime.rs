@@ -1482,61 +1482,86 @@ fn publish_restart_document_overlays(
 // OpenFile — gated on USD extensions
 // ─────────────────────────────────────────────────────────────────────
 
+/// `OpenFile` commands whose scene file replaces the workspace. Each waits for
+/// the document of its file, which opens after the folder scan and the mount.
+#[derive(Resource, Default)]
+pub(crate) struct SceneFileOpens(Vec<SceneFileOpen>);
+
+struct SceneFileOpen {
+    command: u64,
+    path: std::path::PathBuf,
+    admission: lunco_workspace::FileDocumentAdmission,
+    /// The workspace replacement this open started.
+    generation: u64,
+}
+
 /// Route a USD file-open through its existing document or scene owner.
-pub(crate) fn open_file(world: &mut World, source: UsdOpenFileSource) {
+pub(crate) fn open_file(world: &mut World, source: UsdOpenFileSource, command: Option<u64>) {
     let (path, admission) = match source {
         UsdOpenFileSource::File { path, admission } => (path, admission),
         UsdOpenFileSource::Asset(path) => {
-            world.trigger(LoadScene {
-                path,
-                root_prim: String::new(),
-            });
-            return;
-        }
-    };
-    let Some(workspace) = world.get_resource::<WorkspaceResource>() else {
-        warn!(
-            "[OpenFile] cannot open USD filesystem scene `{}`: WorkspacePlugin is not installed",
-            path.display()
-        );
-        return;
-    };
-    let abs = match lunco_storage::canonicalize_file_path(&path) {
-        Ok(abs) => abs,
-        Err(error) => {
-            warn!(
-                "[OpenFile] cannot resolve USD filesystem scene `{}`: {error}",
-                path.display()
+            // The scene mount answers for a scene address.
+            let mut active = lunco_core::ActiveCommandId::default();
+            active.set(command);
+            lunco_api::executor::trigger_command_with_context(
+                world,
+                LoadScene {
+                    path,
+                    root_prim: String::new(),
+                },
+                active,
+                None,
             );
             return;
         }
     };
+    if let Err(error) = open_native_file(world, &path, admission, command) {
+        warn!("[OpenFile] {error}");
+        lunco_usd_commands::record_usd_open_error(world, command, error);
+    }
+}
+
+fn open_native_file(
+    world: &mut World,
+    path: &Path,
+    admission: lunco_workspace::FileDocumentAdmission,
+    command: Option<u64>,
+) -> Result<(), String> {
+    let not_installed = || {
+        format!(
+            "cannot open USD filesystem scene `{}`: WorkspacePlugin is not installed",
+            path.display()
+        )
+    };
+    let abs = lunco_storage::canonicalize_file_path(path).map_err(|error| {
+        format!(
+            "cannot resolve USD filesystem scene `{}`: {error}",
+            path.display()
+        )
+    })?;
     // A USD file already inside an open Twin is an additive document open;
     // the Twin browser uses this to inspect reusable layers without replacing
     // the running world. External scenes replace the workspace at the root.
-    if workspace
+    if world
+        .get_resource::<WorkspaceResource>()
+        .ok_or_else(not_installed)?
         .twins()
         .any(|(_, twin)| abs.starts_with(&twin.root))
     {
-        lunco_usd_commands::spawn_usd_load(world, abs, admission);
-        return;
+        lunco_usd_commands::spawn_usd_load(world, abs, admission, command);
+        return Ok(());
     }
-    let Some(mut pending) = world.get_resource_mut::<PendingTwinOpens>() else {
-        warn!(
-            "[OpenFile] cannot open USD filesystem scene `{}`: WorkspacePlugin is not installed",
-            path.display()
-        );
-        return;
-    };
+    let mut pending = world
+        .get_resource_mut::<PendingTwinOpens>()
+        .ok_or_else(not_installed)?;
     let root = lunco_twin::root_for_file(&abs);
-    let Ok(relative) = abs.strip_prefix(&root) else {
-        warn!(
-            "[OpenFile] {} is outside its Twin root {}",
+    let relative = abs.strip_prefix(&root).map_err(|_| {
+        format!(
+            "{} is outside its Twin root {}",
             abs.display(),
             root.display()
-        );
-        return;
-    };
+        )
+    })?;
     spawn_twin_scan(
         &root,
         &mut pending,
@@ -1544,6 +1569,106 @@ pub(crate) fn open_file(world: &mut World, source: UsdOpenFileSource) {
         Some(lunco_assets_path::slashed(relative)),
         TwinOpenMode::Replace,
     );
+    let generation = pending.replacement_generation();
+    if let Some(command) = command {
+        world
+            .resource_mut::<SceneFileOpens>()
+            .0
+            .push(SceneFileOpen {
+                command,
+                path: abs,
+                admission,
+                generation,
+            });
+    }
+    Ok(())
+}
+
+pub(crate) fn scene_file_opens_waiting(opens: Res<SceneFileOpens>) -> bool {
+    !opens.0.is_empty()
+}
+
+/// Answer each waiting [`SceneFileOpen`] once its file has a document, or once
+/// a newer request replaced it.
+pub(crate) fn settle_scene_file_opens(world: &mut World) {
+    let opens = std::mem::take(&mut world.resource_mut::<SceneFileOpens>().0);
+    let mut waiting = Vec::new();
+    for open in opens {
+        let pending = world.resource::<PendingTwinOpens>();
+        if pending.replacement_generation() != open.generation {
+            let error = format!(
+                "a newer open request replaced the opening of {}",
+                open.path.display()
+            );
+            lunco_usd_commands::record_usd_open_error(world, Some(open.command), error);
+            continue;
+        }
+        if pending.is_replacement_pending()
+            || world
+                .resource::<crate::twin_projection::PendingTwinDocs>()
+                .is_preparing_file(&open.path)
+        {
+            waiting.push(open);
+            continue;
+        }
+        let doc = world
+            .resource::<DocumentRegistry<UsdDocument>>()
+            .doc_for_file(&open.path);
+        match doc {
+            Some(doc) => lunco_usd_commands::record_usd_opened(world, Some(open.command), doc),
+            // The Twin opened without mounting this scene, as its settings can
+            // ask. The file is inside an open Twin now, so it opens as one.
+            None => lunco_usd_commands::spawn_usd_load(
+                world,
+                open.path,
+                open.admission,
+                Some(open.command),
+            ),
+        }
+    }
+    world.resource_mut::<SceneFileOpens>().0 = waiting;
+}
+
+/// The folder scan of a waiting [`SceneFileOpen`] failed.
+pub(crate) fn fail_scene_file_opens_on_scan(
+    trigger: On<lunco_telemetry_core::TelemetryEvent>,
+    mut commands: Commands,
+) {
+    let event = trigger.event();
+    if event.name == lunco_workspace::open::TWIN_OPEN_FAILED
+        && let lunco_telemetry_core::TelemetryValue::String(detail) = &event.data
+    {
+        let detail = detail.clone();
+        commands.queue(move |world: &mut World| fail_scene_file_opens(world, detail));
+    }
+}
+
+/// The scene of a waiting [`SceneFileOpen`] could not be read or prepared.
+pub(crate) fn fail_scene_file_opens_on_scene(
+    trigger: On<lunco_core::RuntimeError>,
+    mut commands: Commands,
+) {
+    let event = trigger.event();
+    if event.name == TWIN_SCENE_LOAD_FAILED {
+        let detail = event.message.clone();
+        commands.queue(move |world: &mut World| fail_scene_file_opens(world, detail));
+    }
+}
+
+fn fail_scene_file_opens(world: &mut World, error: String) {
+    if world.resource::<SceneFileOpens>().0.is_empty() {
+        return;
+    }
+    let generation = world
+        .resource::<PendingTwinOpens>()
+        .replacement_generation();
+    let (failed, others): (Vec<_>, Vec<_>) =
+        std::mem::take(&mut world.resource_mut::<SceneFileOpens>().0)
+            .into_iter()
+            .partition(|open| open.generation == generation);
+    world.resource_mut::<SceneFileOpens>().0 = others;
+    let failed: Vec<u64> = failed.into_iter().map(|open| open.command).collect();
+    lunco_usd_commands::record_usd_open_error(world, failed, error);
 }
 
 register_commands!(

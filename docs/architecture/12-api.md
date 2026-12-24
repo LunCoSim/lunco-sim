@@ -484,6 +484,7 @@ source marker when no lease metadata can map them to a stable identity.
 | **Workspace** | `SetProjectSceneLoading` | Persist or reset the specified open Twin's project-local automatic default-scene setting. The deferred response reports the storage outcome. |
 | | `ApplyUsdOp` | Mutate a USD document via an atomic Op. |
 | | `ApplyUsdOps` | Apply an ordered multi-op USD intent as one journal/undo change set. |
+| | `WriteUsdLayer` | Check a whole USDA layer and write it to a file in one step. |
 | | `SetUsdPreviewProjection` | Choose perspective or orthographic presentation for one explicit USD preview view. |
 | | `SetUsdPreviewViewMode` | Switch one explicit preview view between the shared Visual and read-only Text presentations. |
 | | `SetUsdPreviewTextLayer` | Choose the authored or composed generation-matched USDA snapshot shown by Text mode. |
@@ -497,9 +498,9 @@ source marker when no lease metadata can map them to a stable identity.
 | | `RunActiveModel` | Start/Resume simulation of the active model. |
 | | `PauseActiveModel` | Pause simulation. |
 | | `ResetActiveModel` | Reset simulation to `t=0`. |
-| **Workspace** | `OpenFile` | Open a file (USD, Modelica, etc.) into a new tab. |
+| **Workspace** | `OpenFile` | Open a file as a document. For USD, Modelica and SysML the result carries its `doc_id`, or the reason it did not open. |
 | | `SaveAll` | Save all dirty documents to disk. |
-| | `NewDocument` | Create a new untitled document. |
+| | `NewDocument` | Create a new untitled document of a registered kind and return its `doc_id`. |
 | | `CreateTwin` | Create a new Twin folder and manifest. |
 | | `AddTwin` | Add an existing Twin folder to the workspace. |
 | **System** | `SetTheme` | Select one of the themes the `ui.theme.select` policy offers. |
@@ -724,7 +725,9 @@ curl -X POST http://127.0.0.1:4101/api/commands \
 
 ### Success
 
-Commands that return no command-specific data use the accepted response:
+The response to a command that finishes in a later update arrives when it
+finishes, with its result or its failure. Commands that return no
+command-specific data use the accepted response:
 
 ```json
 {
@@ -1157,6 +1160,18 @@ and command responses retain stable source URIs. `SaveDocument` and
 known current or retired private mounts and unresolved opaque mount tokens before writing. Document-relative
 references remain relative. Script document metadata applies the same public
 identity conversion at the HTTP query boundary.
+
+`WriteUsdLayer {path, text}` writes a complete text layer without opening a
+document. A worker parses the text and composes it at the file's own location,
+so relative references resolve before the file exists. A syntax error, a missing
+referenced layer, or a missing target prim is refused with its line, and the
+file on disk stays as it was. Texture, model and script assets are not checked,
+and a problem inside a referenced layer is returned in `warnings`. The answer
+arrives after the write and carries `path`, `created`, `warnings`, and `doc_id`
+when a document has the file open; that document takes the new text. The write is
+refused when the document has unsaved edits or is read-only. Requests run one
+after another, so a layer may reference the one written before it. A new file
+inside an open Twin joins the Twin's index, so `OpenTwinScene` accepts it at once.
 
 Shader document and undo/recorder state is owned by its admitted Twin root and
 retires on `TwinClosed`, including reopening the same stable source. Engine shader
