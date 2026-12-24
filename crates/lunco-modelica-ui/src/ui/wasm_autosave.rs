@@ -67,7 +67,7 @@ impl Plugin for WasmAutosavePlugin {
             // Mirror the editor's debounced-commit window into the
             // `text` source. Single-driver system: caller-side
             // setters in panel renders only handle their own field
-            // (canvas in canvas_diagram::panel; modal — TODO), and
+            // (canvas in canvas_diagram::publish; modal — TODO), and
             // the text field is decoupled from the editor's render
             // path because `pending_commit_at` is just a timestamp
             // we can observe headlessly.
@@ -302,8 +302,8 @@ fn restore_from_localstorage(world: &mut World) {
 ///
 /// Default is "all clear" — autosave runs as before until setters
 /// wire in. Setters land incrementally:
-/// - `canvas`: written from `canvas_diagram/panel.rs` per frame
-///   from `response.is_pointer_button_down_on()`. **Wired.R1.**
+/// - `canvas`: written from `canvas_diagram/publish.rs` while the user moves
+///   something on the diagram.
 /// - `text`: written by the code editor while
 ///   `EditorBufferState.pending_commit_at` is `Some(_)`. **TODO.**
 /// - `modal`: written by Open/Save As/prompt dialogs while open.

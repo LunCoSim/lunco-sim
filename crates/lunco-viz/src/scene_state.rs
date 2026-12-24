@@ -106,11 +106,19 @@ pub(crate) fn install(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kinds::canvas_plot_node::{drain_input_writes, queue_input_write};
     use crate::telemetry_browser::{
         ChannelDragPayload, PlotDropRequest, drain_plot_drops, queue_plot_drop,
     };
     use lunco_core::SceneTeardown;
+
+    fn ask_for_plot(ctx: &egui::Context, path: &str) {
+        let payload = ChannelDragPayload {
+            entity_bits: 1,
+            path: Arc::from(path),
+        };
+        let world_pos = None;
+        queue_plot_drop(ctx, PlotDropRequest { payload, world_pos });
+    }
 
     #[test]
     fn scene_lifecycle_retires_hidden_widget_data_and_pending_actions() {
@@ -128,7 +136,7 @@ mod tests {
         // Terminal callbacks can still publish while shutdown is running.
         let terminal_ctx = ctx.clone();
         app.add_systems(SceneTeardown, move || {
-            queue_input_write(&terminal_ctx, "old.input", 9.0)
+            ask_for_plot(&terminal_ctx, "terminal.signal");
         });
 
         for _ in 0..3 {
@@ -142,7 +150,7 @@ mod tests {
                 .unwrap()
                 .get_mut()
                 .clone();
-            queue_input_write(&retiring_ctx, "retired.context.input", 5.0);
+            ask_for_plot(&retiring_ctx, "retired.context.signal");
             app.world_mut()
                 .entity_mut(retiring_entity)
                 .insert(EguiContext::default());
@@ -152,22 +160,13 @@ mod tests {
                 .unwrap()
                 .get_mut()
                 .clone();
-            queue_input_write(&replacement_ctx, "replacement.context.input", 6.0);
+            ask_for_plot(&replacement_ctx, "replacement.context.signal");
             let buffer = Arc::new(vec![37.0_f64]);
             let weak = Arc::downgrade(&buffer);
             scene_data(&ctx, |data| {
                 data.insert_temp(egui::Id::new("future cache type"), buffer)
             });
-            queue_plot_drop(
-                &ctx,
-                PlotDropRequest {
-                    payload: ChannelDragPayload {
-                        entity_bits: 1,
-                        path: Arc::from("old.signal"),
-                    },
-                    world_pos: None,
-                },
-            );
+            ask_for_plot(&ctx, "old.signal");
             egui::DragAndDrop::set_payload(
                 &ctx,
                 ChannelDragPayload {
@@ -186,21 +185,20 @@ mod tests {
             lunco_core::run_scene_teardown(app.world_mut());
             assert!(app.world().get_entity(retiring_entity).is_err());
             assert!(
-                drain_input_writes(&retiring_ctx).is_empty(),
+                drain_plot_drops(&retiring_ctx).is_empty(),
                 "removed contexts must retire too"
             );
             assert!(
-                drain_input_writes(&replacement_ctx).is_empty(),
+                drain_plot_drops(&replacement_ctx).is_empty(),
                 "replaced contexts must retire too"
             );
             assert!(
                 weak.upgrade().is_none(),
                 "hidden buffers must be dropped without repainting"
             );
-            assert!(drain_plot_drops(&ctx).is_empty());
             assert!(
-                drain_input_writes(&ctx).is_empty(),
-                "terminal writes must not reach the next scene"
+                drain_plot_drops(&ctx).is_empty(),
+                "terminal requests must not reach the next scene"
             );
             assert!(!egui::DragAndDrop::has_payload_of_type::<ChannelDragPayload>(&ctx));
             assert!(

@@ -62,6 +62,7 @@ pub(crate) fn load(world: &mut World, user: &str, picture: &mut RuntimeUiPicture
                 text: uri.rsplit('/').next().unwrap_or(&uri).to_owned(),
                 color,
                 center: image.center,
+                justify: Justify::Center,
                 axis: image.axis,
                 font: image.half.y * 2.0 * NAME_HEIGHT,
                 width: Some(image.half.x * 2.0),

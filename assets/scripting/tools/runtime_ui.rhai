@@ -19,6 +19,7 @@ fn on_action(ctx) {
         return result;
     }
     if action.starts_with("connections.") { return connections_action(action.sub_string(12), parameters); }
+    if action.starts_with("modelica_diagram.") { return modelica_diagram_action(action.sub_string(17), parameters); }
     if action == "request" {
         return assets::request(parameters.id);
     }
@@ -166,4 +167,76 @@ fn connections_action(action, parameters) {
     if chosen == "focus" { return cmd("FrameConnectionDiagram", #{ view_id: view_id, key: parameters.node }); }
     if chosen == "open" { return cmd("OpenConnectionNode", #{ view_id: view_id, key: parameters.node }); }
     throw "unknown Connections action `" + action + "`";
+}
+
+// The diagram of a Modelica class. Edits go to its source; an edit of a tab that
+// is no longer shown is refused by its command. A menu key may carry its
+// argument after a colon.
+fn modelica_diagram_action(action, parameters) {
+    let document = parse_int(parameters.document);
+    if action == "input" {
+        return cmd("SetModelInput", #{ doc_id: document, name: parameters.name, value: parameters.value });
+    }
+    let chosen = if action == "menu" { parameters.key } else { action };
+    if chosen == "fit" { return cmd("FitCanvas", #{ doc_id: document }); }
+    if chosen == "zoom" { return cmd("SetZoom", #{ doc_id: document, zoom: 1.0 }); }
+    let view_id = parse_int(parameters.view_id);
+    if action == "wires" { return cmd("ShowModelicaDiagramWires", #{ view_id: view_id, shown: parameters.shown == "true" }); }
+    if action == "select" {
+        return cmd("SelectModelicaDiagramElements", #{ view_id: view_id, nodes: parameters.nodes, wires: parameters.wires });
+    }
+    if chosen == "open" { return cmd("OpenModelicaDiagramNode", #{ view_id: view_id, key: parameters.node }); }
+    if action == "change" {
+        let edit = parameters.edit;
+        if edit == "move" { return cmd("MoveModelicaDiagramNodes", #{ view_id: view_id, nodes: parameters.nodes }); }
+        if edit == "resize" {
+            return cmd("ResizeModelicaDiagramNode", #{
+                view_id: view_id, key: parameters.node, x: parameters.x, y: parameters.y,
+                width: parameters.width, height: parameters.height,
+            });
+        }
+        if edit == "connect" {
+            return cmd("ConnectModelicaDiagramPorts", #{
+                view_id: view_id, from: parameters.from, to: parameters.to, points: parameters.points,
+            });
+        }
+        if edit == "bend" {
+            return cmd("BendModelicaDiagramWire", #{ view_id: view_id, wire: parameters.wire, points: parameters.points });
+        }
+        return cmd("DeleteModelicaDiagramElements", #{ view_id: view_id, nodes: parameters.nodes, wires: parameters.wires });
+    }
+    if action != "menu" { throw "unknown diagram action `" + action + "`"; }
+
+    let colon = chosen.index_of(":");
+    let argument = if colon < 0 { "" } else { chosen.sub_string(colon + 1) };
+    if colon >= 0 { chosen = chosen.sub_string(0, colon); }
+    if chosen == "add" || chosen == "plot" {
+        let request = #{ view_id: view_id, x: parse_float(parameters.x), y: parse_float(parameters.y) };
+        if chosen == "plot" {
+            request.signal = argument;
+            return cmd("AddModelicaDiagramPlot", request);
+        }
+        request.class = argument;
+        return cmd("AddModelicaDiagramNode", request);
+    }
+    if chosen == "bind" { return cmd("BindModelicaDiagramPlot", #{ view_id: view_id, key: parameters.node, signal: argument }); }
+    if chosen == "delete" {
+        let request = #{ view_id: view_id, nodes: [], wires: [] };
+        if parameters.node != () { request.nodes.push(parameters.node); }
+        if parameters.wire != () { request.wires.push(parameters.wire); }
+        return cmd("DeleteModelicaDiagramElements", request);
+    }
+    if chosen == "bend.add" || chosen == "bend.remove" {
+        return cmd("EditModelicaDiagramBend", #{
+            view_id: view_id, wire: parameters.wire, x: parse_float(parameters.x), y: parse_float(parameters.y),
+            remove: chosen == "bend.remove",
+        });
+    }
+    if chosen == "reverse" { return cmd("ReverseModelicaDiagramWire", #{ view_id: view_id, wire: parameters.wire }); }
+    let style = #{ view_id: view_id, wire: parameters.wire };
+    if chosen == "color" { style.color = argument; }
+    else if chosen == "thickness" { style.thickness = parse_float(argument); }
+    else if chosen == "smooth" { style.smooth = argument == "true"; }
+    else { throw "unknown diagram command `" + chosen + "`"; }
+    return cmd("StyleModelicaDiagramWire", style);
 }

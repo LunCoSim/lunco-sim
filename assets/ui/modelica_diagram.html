@@ -1,0 +1,52 @@
+<template>
+  <property name="view_id">0</property>
+  <property name="document">0</property>
+  <property name="editing">none</property>
+  <property name="snap">0</property>
+  <property name="zoom_max">8</property>
+  <property name="wires_next">false</property>
+  <property name="message_title">—</property>
+  <property name="message">—</property>
+  <property name="library">—</property>
+  <property name="class_name">—</property>
+  <property name="class_kind">—</property>
+  <property name="badge">—</property>
+  <property name="description">—</property>
+  <property name="facts">—</property>
+  <property name="message_display">none</property>
+  <property name="message_color">var(--text-color)</property>
+  <property name="library_display">none</property>
+  <property name="library_color">var(--muted-color)</property>
+  <property name="controls_display">none</property>
+  <property name="sheet_display">none</property>
+  <property name="icon_display">none</property>
+  <property name="badge_display">none</property>
+  <property name="badge_color">var(--button-background)</property>
+  <node id="modelica-diagram">
+    <diagram id="modelica-diagram-view" tag:ui_diagram="modelica_diagram" tag:ui_editing="{editing}" tag:ui_snap="{snap}"
+             tag:ui_zoom_max="{zoom_max}" tag:view_id="{view_id}" tag:document="{document}" tag:aria_label="Diagram of the class" />
+    <node id="modelica-diagram-sheet" tag:class="modelica-diagram-cover">
+      <diagram id="modelica-diagram-class" tag:ui_diagram="modelica_diagram_class" tag:ui_editing="none" tag:aria_label="Icon of the class" />
+      <text id="modelica-diagram-badge">{badge}</text>
+      <text tag:class="modelica-diagram-title">{class_name}</text>
+      <text tag:class="panel-note">{class_kind}</text>
+      <text tag:class="modelica-diagram-line">{description}</text>
+      <text tag:class="panel-note modelica-diagram-line">{facts}</text>
+    </node>
+    <node id="modelica-diagram-message" tag:class="modelica-diagram-cover">
+      <text id="modelica-diagram-message-title" tag:class="modelica-diagram-title">{message_title}</text>
+      <text tag:class="panel-note modelica-diagram-line">{message}</text>
+    </node>
+    <node id="modelica-diagram-tools">
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="modelica_diagram.fit" tag:document="{document}"
+              tag:view_id="{view_id}" tag:ui_tooltip="Show the whole diagram (F)"><text>Fit</text></button>
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="modelica_diagram.zoom" tag:document="{document}"
+              tag:view_id="{view_id}" tag:ui_tooltip="Show the diagram at its usual size"><text>1:1</text></button>
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="modelica_diagram.wires"
+              tag:view_id="{view_id}" tag:shown="{wires_next}" tag:ui_tooltip="Show or hide the wires"><text>Wires</text></button>
+    </node>
+    <node id="modelica-diagram-controls" tag:class="modelica-diagram-list"></node>
+    <node id="modelica-diagram-legend" tag:class="modelica-diagram-list"></node>
+    <text id="modelica-diagram-library">{library}</text>
+  </node>
+</template>

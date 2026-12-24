@@ -30,6 +30,7 @@ const STATE = "modelica_inspector";
 const EXPERIMENTS = "modelica_experiments";
 const DOCUMENTATION = "modelica_documentation";
 const ICON = "modelica_icon";
+const DIAGRAM = "modelica_diagram";
 const ENVIRONMENT = "sandbox_environment";
 const INSPECTOR = "sandbox_inspector";
 const ROVER = "/PhysicalRoverControls/SkidPhysical";
@@ -53,6 +54,27 @@ equation
       Text(extent = {{-90, 40}, {90, 90}}, textString = "%name"),
       Bitmap(extent = {{-40, -60}, {40, 20}}, fileName = "modelica://LunCo/no_such_icon.png")}));
 end Page;`;
+
+// Two parts on a wire and one beside them. Places are the middles of the parts.
+const LOOP = `model Loop "Parts in a row"
+  connector Pin Real v; flow Real i;
+    annotation(Icon(graphics = {Rectangle(extent = {{-100, -100}, {100, 100}}, fillColor = {0, 0, 255}, fillPattern = FillPattern.Solid)}));
+  end Pin;
+  model Part
+    Pin a annotation(Placement(transformation(extent = {{-110, -10}, {-90, 10}})));
+    Pin b annotation(Placement(transformation(extent = {{90, -10}, {110, 10}})));
+  equation
+    a.i + b.i = 0;
+    a.v = b.v;
+    annotation(Icon(graphics = {Rectangle(extent = {{-90, -60}, {90, 60}}), Text(extent = {{-80, -30}, {80, 30}}, textString = "%name")}));
+  end Part;
+  Part first annotation(Placement(transformation(extent = {{-80, -10}, {-60, 10}})));
+  Part second annotation(Placement(transformation(extent = {{-10, -10}, {10, 10}})));
+  Part third annotation(Placement(transformation(extent = {{60, -10}, {80, 10}})));
+equation
+  connect(first.b, second.a) annotation(Line(points = {{-60, 0}, {-10, 0}}, color = {0, 0, 255}));
+  annotation(Diagram(graphics = {Text(extent = {{-40, 40}, {40, 60}}, textString = "A loop")}));
+end Loop;`;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
@@ -245,6 +267,71 @@ fn icon_shows(texts, what) {
         }),
     ])
 }
+
+// Wait until the diagram of the model tab satisfies `accept`.
+fn diagram(accept, what) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let view = this.window_command("diagram", "InspectRuntimeUiDiagrams", #{ surface: DIAGRAM });
+            if view == () { return false; }
+            this.answers += 1;
+            let shown = ();
+            if view.ok == true {
+                for each in view.data.diagrams { if each.diagram == DIAGRAM { shown = each; } }
+            }
+            let ok = shown != () && accept.call(shown);
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            if ok { this.view = shown; }
+            this.checks.push(t_true(ok, what + if ok { "" } else { ": " + if shown == () { view } else { shown } }));
+            true
+        }),
+    ])
+}
+
+// Drag between two points of the diagram last shown.
+fn drag(from, to) { gesture("Primary", from, to) }
+fn gesture(button, from, to) {
+    let steps = [
+        once(|m| {
+            this.drag_button = button;
+            this.drag_from = from.call(this.view);
+            this.drag_to = to.call(this.view);
+        }),
+        drag_step("move", 0.0),
+        drag_step("Pressed", 0.0),
+    ];
+    for part in [0.25, 0.5, 0.75, 1.0] { steps.push(drag_step("move", part)); }
+    steps.push(drag_step("Released", 1.0));
+    seq(steps)
+}
+fn drag_step(action, part) {
+    seq([
+        wait_until(|m| this.window_command("drag", "InjectWindowInput", #{ event: this.drag_event(action, part) }) != ()),
+        answers(6),
+    ])
+}
+fn drag_event(action, part) {
+    let from = this.drag_from;
+    let to = this.drag_to;
+    let at = #{ x: from[0] + (to[0] - from[0]) * part, y: from[1] + (to[1] - from[1]) * part };
+    if action == "move" { return #{ PointerMove: at }; }
+    at.button = this.drag_button;
+    at.state = action;
+    #{ PointerButton: at }
+}
+
+// Hold Control and press a key.
+fn control(key) {
+    seq([
+        input(#{ Key: #{ key: "ControlLeft", state: "Pressed" } }),
+        input(#{ Key: #{ key: key, state: "Pressed" } }),
+        input(#{ Key: #{ key: key, state: "Released" } }),
+        input(#{ Key: #{ key: "ControlLeft", state: "Released" } }),
+    ])
+}
+
+fn near(a, b) { (a - b).abs() < 1.5 }
 
 // Let the window answer `count` times. The simulated clock runs too fast to
 // time the window by.
@@ -460,6 +547,7 @@ fn task(me, ctx) {
         scroll_rows(EXPERIMENTS, 20.0),
         shows(EXPERIMENTS, ["The end time must be greater than the start time."], ["Run"], "a run that ends before it starts is not offered"),
         set_row(EXPERIMENTS, "/setup/end", "2", ""),
+        shows(EXPERIMENTS, ["Run"], [], "a run with a corrected end is offered again"),
         press(EXPERIMENTS, "Run"),
         scroll_rows(EXPERIMENTS, -20.0),
         press_part(EXPERIMENTS, "· done in"),
@@ -526,6 +614,48 @@ fn task(me, ctx) {
         answers(40),
         act("SetViewMode", #{ mode: "icon" }),
         shows(ICON, ["No icon defined for this class"], [], "a class without an icon says so"),
+
+        act("CreateNewScratchModel", #{ name: "Loop", source: LOOP }),
+        answers(40),
+        act("SetViewMode", #{ mode: "diagram" }),
+        diagram(|view| ["first", "second", "third"].all(|part| part in view.nodes) && view.wires.len() == 1
+            && ["first", "second", "third", "A loop"].all(|text| view.texts.some(|shown| shown.text == text)),
+            "the diagram shows the parts with their names, the wire and the text"),
+        answers(20),
+        diagram(|view| true, "and stays"),
+        shot("diagram"),
+        drag(|view| view.nodes.third.center, |view| [view.nodes.third.center[0], view.nodes.third.center[1] - 20.0 * view.zoom]),
+        diagram(|view| near(view.nodes.third.y, -30.0) && near(view.nodes.third.x, 60.0), "a dragged part moves"),
+        answers(60),
+        diagram(|view| near(view.nodes.third.y, -30.0), "and stays there once its source is read again"),
+        drag(|view| view.nodes.second.ports.b, |view| view.nodes.third.ports.a),
+        diagram(|view| view.wires.len() == 2, "a drag between ports connects them"),
+        shot("diagram_edited"),
+        control("KeyZ"),
+        diagram(|view| view.wires.len() == 1, "undo takes the wire back"),
+        control("KeyZ"),
+        diagram(|view| near(view.nodes.third.y, -10.0), "and then the move"),
+        gesture("Secondary", |view| view.wires["first.b > second.a"], |view| view.wires["first.b > second.a"]),
+        shows(DIAGRAM, ["Delete"], [], "a right click on a wire opens its menu"),
+        shot("diagram_menu"),
+        press(DIAGRAM, "Delete"),
+        diagram(|view| view.wires.is_empty(), "the menu's Delete removes the wire"),
+        control("KeyZ"),
+        diagram(|view| view.wires.len() == 1, "and undo brings it back"),
+        refused("DeleteModelicaDiagramElements", #{ view_id: 0, nodes: ["first"], wires: [] }, "no diagram"),
+        input(#{ Key: #{ key: "Escape", state: "Pressed" } }),
+        input(#{ Key: #{ key: "Escape", state: "Released" } }),
+        drag(|view| view.nodes.second.center, |view| view.nodes.second.center),
+        diagram(|view| view.selected_nodes == ["second"], "a click selects a part"),
+        input(#{ Key: #{ key: "Delete", state: "Pressed" } }),
+        input(#{ Key: #{ key: "Delete", state: "Released" } }),
+        diagram(|view| !("second" in view.nodes) && view.wires.is_empty(), "Delete removes it with its wire"),
+        press(DIAGRAM, "Fit"),
+        act("CreateNewScratchModel", #{ name: "Lone", source: "model Lone Real x = 1; end Lone;" }),
+        answers(40),
+        act("SetViewMode", #{ mode: "diagram" }),
+        shows(DIAGRAM, ["Lone"], ["Fitting"], "a class without parts shows what it is"),
+        shot("diagram_sheet"),
 
         act("FocusPanel", #{ id: CONSOLE }),
         table(CONSOLE, |shown| shown.visible_rows.len() > 0 && shown.headings == ["time", "level", "message"]

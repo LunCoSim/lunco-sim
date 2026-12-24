@@ -13,11 +13,12 @@ use super::diagram_draw::{
     DiagramOutline, DiagramPicture, DiagramShape, DiagramStroke, Z_BODY, Z_BODY_BEHIND, near,
 };
 use super::diagram_text::DrawnText;
+use super::diagram_text::HIDE_LABEL_BELOW_PX;
 use super::*;
 use bevy::ecs::system::SystemParam;
 use bevy::text::RemSize;
 use bevy::ui::{ComputedUiRenderTargetInfo, UiGlobalTransform};
-use lunco_canvas::{HIDE_LABEL_BELOW_PX, Pos, Rect as WorldRect};
+use lunco_canvas::{Pos, Rect as WorldRect};
 
 /// Nodes whose HTML is mounted in one frame.
 const MOUNTS_PER_FRAME: usize = 8;

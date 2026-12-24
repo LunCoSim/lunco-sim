@@ -61,8 +61,8 @@ neutral clear-color background.
 
 - USD owns prim identity, hierarchy, references, variants, transforms, ports,
   connections, mount frames, and authored parameters.
-- `lunco-canvas` is a reusable view/projector. Modelica and USD connections use
-  different projectors over the same canvas substrate.
+- `lunco-canvas` is the reusable model of a diagram. Modelica and USD connections
+  use different projectors over it.
 - `DocumentId` is the identity of an open assembly/USD file. The existing
   `DocumentRegistry<UsdDocument>` owns its source, generation, origin, undo
   stack, and lifecycle; the Assembly editor never creates a parallel registry.

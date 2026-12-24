@@ -32,16 +32,17 @@ pub(crate) fn reserve_backdrop(ui: &egui::Ui) -> egui::layers::ShapeIdx {
     ui.painter().add(egui::Shape::Noop)
 }
 
-/// Leave the rest of the tab to the surface, and fill what surrounds it.
+/// Leave the rest of the tab to the surface, and fill what surrounds it. Returns
+/// where the surface is, if this tab shows it.
 pub(crate) fn leave_room(
     ui: &mut egui::Ui,
     ctx: &mut PanelCtx,
     surface: &'static str,
     backdrop: egui::layers::ShapeIdx,
-) {
+) -> Option<egui::Rect> {
     if ui.layer_id().order != egui::Order::Background {
         ui.weak("Dock this tab to use this view.");
-        return;
+        return None;
     }
     let tab = ctx
         .resource::<TabRenderContext>()
@@ -77,7 +78,7 @@ pub(crate) fn leave_room(
         ui.painter()
             .set(backdrop, egui::Shape::rect_filled(body, 0.0, fill));
         ui.weak("Another tab shows this view. Select this model to use it here.");
-        return;
+        return None;
     }
     let page = ui.available_rect_before_wrap();
     let sides = [
@@ -97,6 +98,7 @@ pub(crate) fn leave_room(
     ui.painter().set(backdrop, egui::Shape::Vec(sides.into()));
     let rect = PanelRects::panel_rect_from_ui(ui);
     ctx.resource_scope::<PanelRects, _>(|_, rects| rects.record(PanelId(surface), rect));
+    Some(page)
 }
 
 /// What the surface is to show. `None` while no tab shows it; the surface is

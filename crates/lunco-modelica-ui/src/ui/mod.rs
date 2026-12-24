@@ -503,6 +503,7 @@ impl Plugin for ModelicaUiPlugin {
         app.init_resource::<panels::tab_page::TabPages>();
         panels::documentation::install(app);
         panels::icon_view::install(app);
+        panels::canvas_diagram::install(app);
         app.init_resource::<WorkbenchState>()
             .init_resource::<lunco_modelica_runner::ExperimentDrafts>()
             .init_resource::<ModelicaDocuments>()
@@ -648,7 +649,6 @@ impl Plugin for ModelicaUiPlugin {
             .init_resource::<lunco_experiments_ui::PlotPanelStates>()
             .init_resource::<doc_pin::DocPinState>()
             .init_resource::<lunco_experiments_ui::ActivePlot>()
-            .register_panel(panels::canvas_diagram::CanvasDiagramPanel)
             .init_resource::<panels::canvas_diagram::CanvasDiagramState>()
             .init_resource::<panels::canvas_diagram::PaletteSettings>()
             .init_resource::<panels::canvas_diagram::DiagramProjectionLimits>()

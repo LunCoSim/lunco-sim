@@ -779,6 +779,15 @@ impl Diagram {
         }
     }
 
+    /// Show another part. The pointer then rests on something else.
+    fn look_at(&mut self, center: Pos, zoom: f32) {
+        let viewport = &self.viewport;
+        if (viewport.target_center, viewport.target_zoom) != (center, zoom) {
+            self.hover(None);
+        }
+        self.viewport.snap_to(center, zoom);
+    }
+
     fn node_id(&self, key: &str) -> Option<NodeId> {
         self.nodes
             .iter()
@@ -1390,13 +1399,13 @@ impl Diagram {
             RuntimeUiDiagramRequest::Fit { margin } => {
                 if let Some(bounds) = self.bounds() {
                     let (center, zoom) = self.viewport.fit_values(bounds, screen, margin as f32);
-                    self.viewport.snap_to(center, zoom);
+                    self.look_at(center, zoom);
                 }
             }
             RuntimeUiDiagramRequest::Show { node, margin } => {
                 if let Some(node) = self.node_id(&node).and_then(|id| self.scene.node(id)) {
                     let fitted = self.viewport.fit_values(node.rect, screen, margin as f32);
-                    self.viewport.snap_to(node.rect.center(), fitted.1.min(1.0));
+                    self.look_at(node.rect.center(), fitted.1.min(1.0));
                 }
             }
             RuntimeUiDiagramRequest::View {
@@ -1404,7 +1413,7 @@ impl Diagram {
                 zoom,
             } => {
                 let center = Pos::new(x as f32, y as f32);
-                self.viewport.snap_to(center, zoom as f32);
+                self.look_at(center, zoom as f32);
             }
             RuntimeUiDiagramRequest::Select { nodes, wires, port } => {
                 self.selection.clear();

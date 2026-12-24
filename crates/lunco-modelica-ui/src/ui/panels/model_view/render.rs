@@ -12,9 +12,8 @@ use crate::model_tabs::ModelTabs;
 use crate::model_tabs_types::{ModelViewMode, TabId, TabRenderContext};
 use crate::ui::MODEL_VIEW_KIND;
 use crate::ui::document_context::{ModelicaDocuments, is_generated_document};
-use crate::ui::panels::canvas_diagram::CanvasDiagramPanel;
 use crate::ui::panels::code_editor::{CodeEditorPanel, EditorBufferState};
-use crate::ui::panels::{documentation, icon_view, tab_page};
+use crate::ui::panels::{canvas_diagram, documentation, icon_view, tab_page};
 use lunco_doc::CompileState;
 use lunco_doc_bevy::DocumentDiagnostics;
 use lunco_modelica_runner::resolve_setup_bounds;
@@ -22,7 +21,6 @@ use lunco_workbench_widgets::UiIcon;
 
 pub struct ModelViewPanel {
     code: CodeEditorPanel,
-    canvas: CanvasDiagramPanel,
 }
 
 /// Synchronize the active tab projection after panel paint.
@@ -147,7 +145,6 @@ impl Default for ModelViewPanel {
     fn default() -> Self {
         Self {
             code: CodeEditorPanel,
-            canvas: CanvasDiagramPanel,
         }
     }
 }
@@ -175,7 +172,7 @@ impl InstancePanel for ModelViewPanel {
         world
             .get_resource::<ModelTabs>()
             .and_then(|tabs| tabs.get(instance))
-            .is_some_and(|tab| matches!(tab.view_mode, ModelViewMode::Icon | ModelViewMode::Docs))
+            .is_some_and(|tab| tab.view_mode != ModelViewMode::Text)
     }
 
     fn title(&self, world: &World, instance: u64) -> String {
@@ -334,8 +331,15 @@ impl InstancePanel for ModelViewPanel {
         });
         match new_view_mode {
             ModelViewMode::Text => self.code.render(ui, ctx),
-            ModelViewMode::Canvas => self.canvas.render(ui, ctx),
-            ModelViewMode::Icon => tab_page::leave_room(ui, ctx, icon_view::ICON, backdrop),
+            ModelViewMode::Canvas => {
+                let page = tab_page::leave_room(ui, ctx, canvas_diagram::DIAGRAM, backdrop);
+                if let Some(page) = page {
+                    canvas_diagram::take_drops(ui, ctx, tab_id, page);
+                }
+            }
+            ModelViewMode::Icon => {
+                tab_page::leave_room(ui, ctx, icon_view::ICON, backdrop);
+            }
             ModelViewMode::Docs => {
                 tab_page::leave_room(ui, ctx, documentation::DOCUMENTATION, backdrop);
             }

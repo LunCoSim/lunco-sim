@@ -60,7 +60,7 @@ the timeline as data.
 | Declarative timeline data | Typed step maps with exactly one operation word (`move_to`, `move_to_entity`, `possess`, `brake`, `cmd`, `emit`, `wait`, or `wait_event`), persisted in `<twin>/timelines/*.json`; `RunTimeline`/`Register`/`List`/`Get` (`lunco-scripting-rhai-runtime/src/commands.rs`) | |
 | 1-D transport widget (the seed) | `animation_transport_section` — play/pause/rewind + scrub slider + rate (`lunco-luncosim-edit-inspector-ui/src/inspector.rs`) | |
 | Reactive multi-instance panel host | `VizPanel` / `Panel2DCtx` read-only ctx + `defer` write (`lunco-viz/src/panel.rs,view.rs`) | pattern to copy |
-| Pannable/zoomable 2D paint plane | `lunco-canvas` — Scene/Viewport/Selection/Tool/Layer/Overlay, `click_and_drag`, layered painters | track-canvas base |
+| Pannable/zoomable 2D paint plane | the `<diagram>` element of `lunco-ui`, with the scene, viewport, selection and tools of `lunco-canvas` | track-canvas base |
 | Value-curve lane | `egui_plot` via `LinePlot` (`lunco-viz/src/kinds/line_plot.rs`), time-on-X default | |
 | Per-edit-category colours | `lunco_theme::JournalTokens` (`lunco-theme/src/lib.rs:313`) + `ColorAlpha` | colour keys/markers |
 
@@ -207,7 +207,7 @@ A peer perspective/dock-mode alongside Workbench/Sandbox. Registered like other
 workbench panels (`VizPanel`-style multi-instance host, reactive `PanelCtx` read
 + `defer` write). Contents:
 
-- **Timeline panel** (built on `lunco-canvas`, or direct egui `allocate_painter`
+- **Timeline panel** (an HTML surface with a `<diagram>`,
   like the Modelica diagram):
   - **Ruler** — time axis in seconds/timecode (`stage_time_codes_per_second`),
     frame ticks, current-time readout.
@@ -244,7 +244,7 @@ via `defer`/`ApplyUsdOp` and applied after (per [42-ui-frame-discipline](42-ui-f
 1. **Camera track + sampler** (Decision 2) — keyframed `activeCamera` channel +
    change-gated system firing `SetActiveCamera`. Visible in 3D immediately, no UI
    needed. Migrate `lander_cinematic` cuts off rhai onto the track as the test.
-2. **Timeline panel skeleton** — ruler + playhead on `lunco-canvas` inside a
+2. **Timeline panel skeleton** — ruler + playhead in an HTML surface inside a
    workbench panel; playhead bound to `ControlAnimation`. Read-only first.
 3. **Lanes (read-only)** — render each animated channel's keys + the camera
    track as diamonds from the reader; no editing yet.

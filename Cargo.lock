@@ -5305,12 +5305,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 
 [[package]]
-name = "float_next_after"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8bf7cc16383c4b8d58b9905a8509f02926ce3058053c056376248d958c9df1e8"
-
-[[package]]
 name = "fmi-rs"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8517,9 +8511,7 @@ dependencies = [
 name = "lunco-canvas"
 version = "0.1.0"
 dependencies = [
- "egui",
  "indexmap",
- "lunco-theme",
  "serde",
  "serde_json",
  "smallvec",
@@ -9897,13 +9889,9 @@ name = "lunco-modelica-icon-ui"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "egui",
  "lunco-modelica-ast",
  "lunco-theme",
  "lunco-ui",
- "lyon_geom",
- "lyon_path",
- "lyon_tessellation",
 ]
 
 [[package]]
@@ -12740,38 +12728,6 @@ dependencies = [
  "lunco-telemetry",
  "lunco-twin",
  "lunco-workspace",
-]
-
-[[package]]
-name = "lyon_geom"
-version = "1.0.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4336502e29e32af93cf2dad2214ed6003c17ceb5bd499df77b1de663b9042b92"
-dependencies = [
- "arrayvec",
- "euclid",
- "num-traits",
-]
-
-[[package]]
-name = "lyon_path"
-version = "1.0.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c463f9c428b7fc5ec885dcd39ce4aa61e29111d0e33483f6f98c74e89d8621e"
-dependencies = [
- "lyon_geom",
- "num-traits",
-]
-
-[[package]]
-name = "lyon_tessellation"
-version = "1.0.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e43b7e44161571868f5c931d12583592c223c5583eef86b08aa02b7048a3552"
-dependencies = [
- "float_next_after",
- "lyon_path",
- "num-traits",
 ]
 
 [[package]]

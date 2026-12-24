@@ -94,10 +94,9 @@ worker, UI, or solver state. `lunco-modelica-document` owns the headless
  worker admission; `lunco-modelica-core` owns
  document/runtime synchronization; `lunco-modelica-worker` owns worker and
  simulation seams; `lunco-modelica-ui` owns workbench
- presentation and the `lunica` application facade. The reusable egui graphics
-renderer is isolated in [`lunco-modelica-icon-ui`](../../crates/lunco-modelica-icon-ui/);
-the diagram canvas consumes that package directly, and the Icon view shows its
-pictures.
+ presentation and the `lunica` application facade.
+[`lunco-modelica-icon-ui`](../../crates/lunco-modelica-icon-ui/) turns authored
+graphics into pictures, which the diagram and the Icon view show.
 
 LunCoSim installs `ModelicaCorePlugin` and `ModelicaExecutionPlugin` in
 `LunCoSimSimulationPlugin` for windowed, headless, and offscreen hosts.
@@ -1408,39 +1407,28 @@ same `ModelicaDocument`/operation pipeline:
 
 ## 9. The Modelica diagram editor
 
-The diagram panel (`crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/`)
-renders on top of `lunco-canvas` — the workbench's own canvas
-substrate. The panel is a thin *view* over a `ModelicaDocument`: the
-document is the authoritative state, the canvas scene is a rendered
-projection.
+The diagram (`crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/`) is a view
+of a `ModelicaDocument`: the document is the authoritative state, and each model
+tab keeps a `lunco-canvas` scene projected from it with its own view and
+selection. The HTML surface `modelica_diagram` shows the scene of the tab that
+is shown. Its look is `assets/ui/modelica_diagram.{html,css}`; what a gesture or
+a menu row does is decided by `modelica_diagram_action` in
+`assets/scripting/tools/runtime_ui.rhai`.
 
 ```
-         ModelicaDocument (source + cached AST)
-                   ▲             │
-         AST ops   │             │  changes_since(gen)
-  (drag, connect,  │             │  (TextReplaced,
-   delete, move,   │             │   ComponentAdded, …)
-   paramedit)      │             ▼
-                  CanvasDiagramPanel ◀──── canvas_projection
-                   │
-                   ▼
-                  lunco-canvas Scene  (renders nodes / wires;
-                                       owns pan/zoom/selection)
+  ModelicaDocument ── projecting ──▶ Scene ── publish ──▶ surface `modelica_diagram`
+         ▲                                                        │
+         └──────── ops ◀── edits (commands) ◀── Rhai policy ◀─────┘
 ```
 
 ### 9.1 Sync flow
 
-Each frame:
-
-1. **Open-model rebind** — if `WorkbenchState.open_model.doc` changed,
-   the panel resets the change-stream cursor so the next sync does a
-   clean rebuild.
-2. **Document → scene projection** — if `doc.generation() !=
+1. **Document → scene projection** — if `doc.generation() !=
    last_seen_gen`, parse and project the source on the compute task pool.
    The UI thread only takes short cache/read locks; a root or inheritance
    miss stays in an explicit loading state and is retried from the generic
    source-root completion event. No Modelica parse or inheritance walk is
-   allowed to block canvas painting. The graph, merged icons, traced unit and
+   allowed to block the interface. The graph, merged icons, traced unit and
    semantic zoom previews use the selected document's exact syntax revision.
    When a workspace declaration competes with it, projection uses an isolated
    Rumoca view that gives the selected declarations priority and retains
@@ -1448,20 +1436,21 @@ Each frame:
    Source-root authoring mirrors use shared `AsyncWorkAdmission`; when its
    bounded queue is full, the worker response and exact source snapshot remain
    ordered for retry after capacity or source-operation revision changes.
-3. **Canvas render** — user interaction happens in `lunco-canvas`; it
-   owns pan/zoom/selection/drag state between frames.
-4. **User action → op emission** —
-   - Right-click Add Component → `AddComponent`
-   - Right-click Delete → `RemoveComponent`
-   - Wire draw/disconnect → frame-to-frame wire-set diff →
-     `AddConnection` / `RemoveConnection`
-   - Drag-to-move → one `NodeMoved` event on release → `SetPlacement`
-     with the live icon extent preserved; authored wire waypoints move with
-     their node, while generated routes are recomputed from topology.
-5. **Apply + echo suppression** — pending ops are applied to the
-   `DocumentHost`, `last_seen_gen` is advanced past our own
-   generations so step 2 doesn't rebuild in response to edits we
-   just made.
+2. **Scene → rows** — `publish` turns a changed scene into rows of nodes, ports
+   and wires, and into pictures of the authored graphics. What follows the
+   values of a run is published again only when those change.
+3. **User action → command** — the `<diagram>` element reports what the user
+   did, and the policy turns it into a command such as
+   `MoveModelicaDiagramNodes`, `ConnectModelicaDiagramPorts`,
+   `BendModelicaDiagramWire` or `DeleteModelicaDiagramElements`. A command
+   names the tab it is for with `view_id` and is refused when another one is
+   shown.
+4. **Command → ops** — `edits` changes the scene, translates that into
+   `ModelicaOp`s and applies them to the document. A move keeps the icon's
+   extent; authored bends move with their node, while generated routes are
+   recomputed from topology. A refused edit shows the rows as they were.
+5. **Next projection** — the new generation is projected again, so the scene is
+   always that of the source.
 
 Text edits in the Code Editor flow through the same pipe: the
 editor's debounced commit (≈ 350 ms idle or focus-loss) calls
@@ -1506,37 +1495,33 @@ are undoable and journalled like code-editor edits.
   Generated documents remain read-only because USD plus Rhai is their source
   of truth; the banner's `Duplicate to edit` action creates the normal
   workspace document before a user moves nodes.
-- Dot-grid background, pan/zoom, selection, port hit targets, and routed
-  wire handles come from the generic `lunco-canvas` substrate.
-- Generated diagram overlays (hover cards, wire tooltips, loading/error cards, and the
-  connection legend) are owned by the canvas leaf. Direct painting uses its
-  clip rectangle and an `egui::Area` overlay uses `constrain_to` with that same
-  measured rectangle; no diagram surface may escape into workbench menus,
-  status, inspectors, or neighbouring leaves. The legend intentionally claims
-  input only for its own checkbox; other overlays do not claim pointer input,
-  while intentional Modelica dialogs remain in the shared modal host.
-- The diagram's `Connections` legend is the sole owner-facing control for the
-  per-tab `Show nets` presentation state on that canvas. The legend remains
-  visible while nets are hidden, and the same state controls connection
-  rendering and edge hit-testing while retaining authored scene topology
-  unchanged; it is workbench/egui state because runtime HUI/Rhai has no
-  dynamic diagram graph control contract.
+- Pan and zoom, selection, port hit targets, wire handles, menus and tooltips
+  come from the generic `<diagram>` element of `lunco-ui`, which uses the scene
+  and gestures of `lunco-canvas`.
+- What a class without a diagram is, why it cannot be shown, the connection
+  legend and the controls of inputs lie over the diagram in the same surface, so
+  they stay inside the model tab.
+- The `Wires` button shows or hides the wires of the tab. Hidden wires are not
+  in the rows and cannot be hit; the scene keeps them.
+- Every input of a component that the running model leaves free has a slider,
+  which sends `SetModelInput`. Its range is the declared one, or one around the
+  value it had when the diagram was opened.
+- The context menu of a wire offers eight colours, the thicknesses and the
+  shapes; `StyleModelicaDiagramWire` and the source take any.
 
 ### 9.3 Why our own canvas
 
-The diagram panel uses `lunco-canvas` because it provides:
+The diagram uses `lunco-canvas` because it provides:
 
 - **Ports on every side** — schematic-style placement (top, bottom,
   left, right), not just left/right inputs/outputs.
 - **Acausal connectors** — Modelica electrical / fluid ports are
   bidirectional; node-graph libraries built around `OutPin → InPin`
   edge direction don't fit.
-- **Animation hooks** (see § 9c) — render-side tweens, glow,
-  per-origin policies need access to the draw loop, which a
-  third-party node-graph crate doesn't expose.
+- **No UI toolkit** — it is the model of a diagram only. The `<diagram>` element
+  draws it in one batch, so a scene costs next to nothing while it stands still.
 - **Grid snapping, custom shapes, multi-domain reuse** —
-  `lunco-canvas` is the substrate for non-Modelica diagrams too
-  (mission planner, cosim graphs).
+  the USD connection canvas uses it too.
 
 Alternatives we evaluated and rejected for the workbench-wide
 canvas substrate:
@@ -1548,7 +1533,7 @@ canvas substrate:
 | `egui_graph` | New, less battle-tested |
 | `egui-snarl` | What we started on; lacks port-side and acausal wires; no animation hook surface |
 | Forking `egui-snarl` | ~50–200 LOC patch but ties us to upstream forever |
-| **Custom `lunco-canvas`** | Picked — owned, extensible, animation-ready, no upstream coupling |
+| **Custom `lunco-canvas`** | Picked — owned, extensible, no upstream coupling |
 
 ## 9c. Canvas animation + multi-user roadmap
 
@@ -1789,7 +1774,7 @@ twin-journal doc; not in scope here.
 
 | Panel | Current | Notes |
 |-------|---------|-------|
-| **Diagram** | ✅ Working, authored Modelica icons, routed connections, editable placements | `canvas_diagram/`, on `lunco-canvas` |
+| **Diagram** | ✅ Working, authored Modelica icons, routed connections, editable placements | `canvas_diagram/`, shown by the surface `modelica_diagram` |
 | **Code Editor** | ✅ Working | 423 LOC, plain egui TextEdit |
 | **MSL Palette** | ✅ Working | ~20 MSL components |
 | **Library Browser** | ✅ Working | File tree of available `.mo` files |
@@ -1846,11 +1831,9 @@ properties from a render shader.
 
 **Diagram ↔ Code synchronization**: The Diagram and Code editor share a single `ModelicaDocument`. Edits in either panel flow through the document and update the other on the next frame. Opening a file from the Library Browser populates both views from the same source. See § 5 and § 9 above.
 
-**Acausal connector visual** (in progress on `lunco-canvas`):
+**Acausal connector visual** (in progress):
 Modelica electrical / fluid connectors are acausal — wires shouldn't
-have an arrow direction. The migration off egui-snarl unblocks this;
-the rendering work to drop the directional arrow on connector wires
-is tracked separately on the canvas crate.
+have an arrow direction.
 
 ### P1 — Degrading workflow
 
@@ -1892,7 +1875,7 @@ Feature parity snapshot:
 Rough **80 %** feature parity on the core loop. The gaps are solvable
 within 2–3 months of focused work; the biggest wins come from the
 Document System migration (unlocks live diagram↔code sync) and
-finishing the acausal-connector visuals on `lunco-canvas`.
+finishing the acausal-connector visuals.
 
 ## 13. See also
 
@@ -1907,7 +1890,7 @@ finishing the acausal-connector visuals on `lunco-canvas`.
 - [`../../crates/lunco-modelica-ast/`](../../crates/lunco-modelica-ast/) — normalized Rumoca parse boundary, AST projections, and Modelica lint facts
 - [`../../crates/lunco-modelica-document/src/document/core.rs`](../../crates/lunco-modelica-document/src/document/core.rs) — `ModelicaDocument`, op set, apply pipeline, span-based patch helpers, qualified-path `resolve_class`
 - [`../../crates/lunco-modelica-core/src/pretty.rs`](../../crates/lunco-modelica-core/src/pretty.rs) — subset pretty-printer, `PrettyOptions`
-- [`../../crates/lunco-modelica-ui/src/ui/panels/canvas_projection.rs`](../../crates/lunco-modelica-ui/src/ui/panels/canvas_projection.rs) — diagram panel, sync-from-document, wire/position diffing, scope-aware type lookup
+- [`../../crates/lunco-modelica-ui/src/ui/panels/canvas_projection.rs`](../../crates/lunco-modelica-ui/src/ui/panels/canvas_projection.rs) — diagram projection, sync-from-document, wire/position diffing, scope-aware type lookup
 - [`../../crates/lunco-modelica-ui/src/ui/panels/code_editor.rs`](../../crates/lunco-modelica-ui/src/ui/panels/code_editor.rs) — code editor, debounced commit (`EDIT_DEBOUNCE_SEC`), word-wrap toggle
 
 ### Adjacent docs

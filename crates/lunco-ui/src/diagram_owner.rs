@@ -223,6 +223,8 @@ pub struct RuntimeUiPictureText {
     pub font: f32,
     /// The font is made smaller for a longer text.
     pub width: Option<f32>,
+    /// How the lines of the text are aligned to each other.
+    pub justify: Justify,
 }
 
 impl RuntimeUiPictureText {
@@ -331,6 +333,7 @@ mod tests {
             axis: Vec2::X,
             font: 40.0,
             width: Some(100.0),
+            justify: Justify::Center,
         }];
         let size = Vec2::splat(200.0);
         let tank = RuntimeUiPicture {

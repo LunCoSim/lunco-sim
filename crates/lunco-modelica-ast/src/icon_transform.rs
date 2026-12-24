@@ -47,8 +47,7 @@ pub struct IconTransform {
     pub m: [f32; 6],
     /// Rotation that went into building [`m`](Self::m), preserved
     /// separately because decomposing an arbitrary 2×2 back into
-    /// rotation+mirror+scale is non-unique. Visual code (SVG
-    /// renderer, `paint_graphics`) reads this directly when it needs
+    /// rotation+mirror+scale is non-unique. Visual code (`icon_picture`) reads this directly when it needs
     /// to rotate/mirror its drawing primitives at the rect level
     /// instead of remapping every point through the full matrix.
     #[serde(default)]

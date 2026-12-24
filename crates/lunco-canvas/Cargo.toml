@@ -3,19 +3,9 @@ name = "lunco-canvas"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "LunCoSim's generic canvas — stateful Scene + Viewport + pluggable Tools/Layers/Overlays. Domain-agnostic; drives Modelica diagrams, node-graphs, annotations, and anything else that needs a 2D scene editor."
-
-[features]
-# A default (no-feature) dependency on this crate is egui-free: the data
-# model (Scene / Viewport / Selection / Tool / events) compiles on its own.
-# `ui` turns on the egui presentation layer — Canvas, layers, overlays,
-# and visuals. The Bevy/egui host remains the responsibility of the consumer.
-default = []
-ui = ["dep:egui", "dep:lunco-theme"]
+description = "The generic diagram model behind LunCoSim's diagrams: scene, view, selection, wire routing and editing gestures. Knows no domain and no UI toolkit."
 
 [dependencies]
-egui = { workspace = true, optional = true }
-lunco-theme = { path = "../lunco-theme", optional = true }
 indexmap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

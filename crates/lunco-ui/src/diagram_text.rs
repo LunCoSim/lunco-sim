@@ -12,8 +12,14 @@ use super::*;
 use bevy::ecs::system::SystemParam;
 use bevy::text::{ComputedTextBlock, FontSize, PositionedGlyph, RemSize, TextLayoutInfo};
 use bevy::ui::{ComputedUiRenderTargetInfo, UiTransform, Val2};
-use lunco_canvas::{HIDE_LABEL_BELOW_PX, MIN_LEGIBLE_TEXT_PX, Pos, Rect as WorldRect};
+use lunco_canvas::{Pos, Rect as WorldRect};
 use std::sync::Arc;
+
+/// The smallest size text is drawn at, in logical pixels: a label that would be
+/// smaller keeps this size.
+const MIN_LEGIBLE_TEXT_PX: f32 = 8.0;
+/// Text that would be smaller than this is not drawn.
+pub(super) const HIDE_LABEL_BELOW_PX: f32 = 4.0;
 
 /// Largest rasterized font size in physical pixels; bigger text is scaled up.
 const MAX_FONT_PX: f32 = 160.0;
@@ -21,6 +27,10 @@ const MAX_FONT_PX: f32 = 160.0;
 const WIRE_LABEL_ZOOM: f32 = 0.35;
 /// Texts rasterized in one frame.
 const RASTERS_PER_FRAME: usize = 64;
+/// Step of the size of the element that holds glyphs, in physical pixels.
+const BOX_STEP: f32 = 64.0;
+/// Elements kept to lay out the next changed texts.
+const IDLE: usize = 16;
 /// Frames after which a text without glyphs is taken as empty.
 const RASTER_FRAMES: u8 = 30;
 /// Frames that changed texts wait for their glyphs before the others show.
@@ -130,8 +140,12 @@ pub(super) struct Texts {
     /// The part of the diagram whose texts are written.
     area: WorldRect,
     rasters: HashMap<String, Vec<Raster>>,
+    /// Elements that laid out a text and wait for the next one.
+    idle: Vec<Entity>,
     /// Some of them are not laid out yet.
     rastering: bool,
+    /// Nothing more can be done for the changed texts until they are.
+    awaiting: bool,
     /// Widths of the texts that have to fit, for a font size of 1.
     widths: HashMap<String, f32>,
     waited: u8,
@@ -151,7 +165,9 @@ impl Texts {
             scaled: 1.0,
             area: WorldRect::from_min_max(Pos::new(0.0, 0.0), Pos::new(0.0, 0.0)),
             rasters: default(),
+            idle: default(),
             rastering: false,
+            awaiting: false,
             widths: default(),
             waited: 0,
             samples: default(),
@@ -210,13 +226,24 @@ impl Texts {
     }
 }
 
+/// An element holding the glyphs of texts of one colour.
+#[derive(Component)]
+pub(super) struct Lettering;
+
+type LetteringParts = (
+    &'static mut Node,
+    &'static mut UiTransform,
+    &'static mut TextColor,
+    &'static mut TextLayoutInfo,
+);
+
 #[derive(SystemParam)]
 pub(super) struct Written<'w, 's> {
     commands: Commands<'w, 's>,
     rem: Res<'w, RemSize>,
-    looks: Query<'w, 's, (&'static TextFont, &'static TextColor)>,
-    layouts: Query<'w, 's, &'static TextLayoutInfo>,
-    transforms: Query<'w, 's, &'static mut UiTransform>,
+    looks: Query<'w, 's, (&'static TextFont, &'static TextColor), Without<Lettering>>,
+    layouts: Query<'w, 's, &'static TextLayoutInfo, Without<Lettering>>,
+    lettering: Query<'w, 's, LetteringParts, With<Lettering>>,
 }
 
 /// Write the texts of each diagram.
@@ -268,20 +295,27 @@ pub(super) fn write_texts(
                 size: laid_out.map_or(Vec2::ZERO, |layout| layout.size),
                 glyphs: laid_out.map_or(Vec::new(), |layout| layout.glyphs.clone()),
             }));
-            written.commands.entity(entity).try_despawn();
+            if texts.idle.len() < IDLE {
+                texts.idle.push(entity);
+            } else {
+                written.commands.entity(entity).try_despawn();
+            }
         }
         let covered = texts.area.min.x <= view.min.x
             && texts.area.min.y <= view.min.y
             && texts.area.max.x >= view.max.x
             && texts.area.max.y >= view.max.y;
-        if texts.stale || !covered || texts.zoom != made {
+        let awaiting = texts.awaiting && texts.rastering && texts.waited < PATIENCE;
+        if awaiting {
+            texts.waited += 1;
+        } else if texts.stale || !covered || texts.zoom != made {
             write(diagram, &mut written, view, made, ratio);
         }
         let texts = &mut diagram.drawing.texts;
         if texts.scaled != zoom {
             texts.scaled = zoom;
             for (entity, scale) in &texts.written {
-                if let Ok(mut transform) = written.transforms.get_mut(*entity) {
+                if let Ok((_, mut transform, ..)) = written.lettering.get_mut(*entity) {
                     transform.scale = Vec2::splat(scale * zoom / texts.zoom);
                 }
             }
@@ -341,7 +375,7 @@ fn name_ports(
                 text: part.text.clone(),
                 font: font.clone(),
                 color: part.color,
-                layout: TextLayout::new(Justify::Center, LineBreak::NoWrap),
+                layout: TextLayout::new(part.justify, LineBreak::NoWrap),
                 at: part.center,
                 anchor: Vec2::splat(0.5),
                 size: None,
@@ -473,7 +507,7 @@ fn write(diagram: &mut Diagram, written: &mut Written, view: WorldRect, zoom: f3
             None => {
                 started += 1;
                 texts.rastering = true;
-                let element = written.commands.spawn((
+                let content = (
                     Node {
                         position_type: PositionType::Absolute,
                         width: setting.width.map_or(Val::Auto, px),
@@ -482,15 +516,29 @@ fn write(diagram: &mut Diagram, written: &mut Written, view: WorldRect, zoom: f3
                     Text::new(text.text.clone()),
                     setting.font.clone(),
                     text.layout,
-                    Visibility::Hidden,
-                    Pickable::IGNORE,
-                    // Its look is a copy; the page's font must not replace it.
-                    Styled::Block,
-                    ChildOf(texts.layer),
-                ));
+                );
+                let element = match texts.idle.pop() {
+                    // The glyphs of the last text are not those of this one.
+                    Some(entity) => {
+                        let mut element = written.commands.entity(entity);
+                        element.insert((content, TextLayoutInfo::default()));
+                        entity
+                    }
+                    None => {
+                        let element = written.commands.spawn((
+                            content,
+                            Visibility::Hidden,
+                            Pickable::IGNORE,
+                            // Its look is a copy; the page's font must not replace it.
+                            Styled::Block,
+                            ChildOf(texts.layer),
+                        ));
+                        element.id()
+                    }
+                };
                 known.push(Raster {
                     setting,
-                    glyphs: Err(element.id()),
+                    glyphs: Err(element),
                     age: 0,
                     used: true,
                 });
@@ -532,6 +580,7 @@ fn write(diagram: &mut Diagram, written: &mut Written, view: WorldRect, zoom: f3
                 ..glyph.clone()
             }));
     }
+    texts.awaiting = started < RASTERS_PER_FRAME;
     if missing > 0 && texts.waited < PATIENCE {
         texts.waited += 1;
         texts.stale = true;
@@ -569,7 +618,8 @@ fn write(diagram: &mut Diagram, written: &mut Written, view: WorldRect, zoom: f3
         let half = glyphs.iter().fold(Vec2::ONE, |half, glyph| {
             half.max(glyph.position.abs() + glyph.atlas_info.rect.half_size())
         });
-        let half = half.ceil();
+        // In steps, as a new size costs a layout of the whole surface.
+        let half = (half / BOX_STEP).ceil() * BOX_STEP;
         for glyph in &mut glyphs {
             glyph.position += half;
         }
@@ -594,8 +644,12 @@ fn write(diagram: &mut Diagram, written: &mut Written, view: WorldRect, zoom: f3
         match texts.written.get_mut(index) {
             Some((entity, by)) => {
                 *by = scale;
-                let content = (node, transform, TextColor(color), layout);
-                written.commands.entity(*entity).try_insert(content);
+                if let Ok(mut parts) = written.lettering.get_mut(*entity) {
+                    parts.0.set_if_neq(node);
+                    parts.1.set_if_neq(transform);
+                    parts.2.set_if_neq(TextColor(color));
+                    *parts.3 = layout;
+                }
             }
             None => {
                 let element = written.commands.spawn((
@@ -607,6 +661,7 @@ fn write(diagram: &mut Diagram, written: &mut Written, view: WorldRect, zoom: f3
                     TextColor(color),
                     ComputedTextBlock::default(),
                     layout,
+                    Lettering,
                     Pickable::IGNORE,
                     Styled::Block,
                     ChildOf(texts.layer),

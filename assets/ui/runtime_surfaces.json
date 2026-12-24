@@ -1047,6 +1047,92 @@
       "placement": { "mode": "dock_panel", "panel": "modelica_icon" }
     },
     {
+      "id": "modelica_diagram",
+      "requires": "modelica",
+      "owner": "application",
+      "namespace": "modelica_diagram",
+      "template": "ui/modelica_diagram.html",
+      "stylesheet": "ui/modelica_diagram.css",
+      "interactive": true,
+      "bindings": {
+        "view_id": { "source": "view_id" },
+        "document": { "source": "document" },
+        "editing": { "source": "editing" },
+        "snap": { "source": "snap" },
+        "zoom_max": { "source": "zoom_max" },
+        "message_title": { "source": "message_title" },
+        "message": { "source": "message" },
+        "library": { "source": "library" },
+        "class_name": { "source": "class_name" },
+        "class_kind": { "source": "class_kind" },
+        "badge": { "source": "badge" },
+        "description": { "source": "description" },
+        "facts": { "source": "facts" },
+        "wires_next": { "source": "nets", "map": { "true": "false", "false": "true" } },
+        "message_display": { "source": "message_display", "css": true },
+        "library_display": { "source": "library_display", "css": true },
+        "controls_display": { "source": "controls_display", "css": true },
+        "sheet_display": { "source": "sheet_display", "css": true },
+        "badge_display": { "source": "badge_display", "css": true },
+        "badge_color": { "source": "badge_color", "css": true },
+        "icon_display": { "source": "class_icon_display", "css": true },
+        "message_color": { "source": "message_tone", "css": true, "map": { "danger": "var(--danger-color)", "caution": "var(--muted-color)" } },
+        "library_color": { "source": "library_tone", "css": true, "map": { "danger": "var(--danger-color)", "caution": "var(--muted-color)" } }
+      },
+      "data_sources": [
+        { "source": "nodes", "key": "key" },
+        { "source": "ports", "key": "key" },
+        { "source": "wires", "key": "key" },
+        { "source": "flows", "key": "key" },
+        { "source": "node_menu", "key": "key" },
+        { "source": "wire_menu", "key": "key" },
+        { "source": "canvas_menu", "key": "key" },
+        { "source": "class_icon", "key": "key" },
+        { "source": "class_wires", "key": "key" }
+      ],
+      "collections": [
+        { "source": "controls", "container": "modelica-diagram-controls", "key": "key", "template": "ui/modelica_diagram_control.html" },
+        { "source": "legend", "container": "modelica-diagram-legend", "key": "key", "template": "ui/modelica_diagram_net.html", "css": ["color"] }
+      ],
+      "diagrams": [
+        {
+          "id": "modelica_diagram",
+          "nodes": "nodes",
+          "wires": "wires",
+          "ports": "ports",
+          "labels": "flows",
+          "bends": true,
+          "wire_stub": 4,
+          "zoom_max": 8,
+          "edit_action": "modelica_diagram.change",
+          "select_action": "modelica_diagram.select",
+          "open_action": "modelica_diagram.open",
+          "menu": {
+            "action": "modelica_diagram.menu",
+            "node": "node_menu",
+            "wire": "wire_menu",
+            "canvas": "canvas_menu"
+          },
+          "kinds": {
+            "component": { "width": 20, "height": 20, "resizable": true },
+            "text": { "width": 40, "height": 10, "resizable": true },
+            "plot": { "width": 60, "height": 40, "resizable": true },
+            "backdrop": { "width": 200, "height": 200, "behind": true, "inert": true },
+            "glow": { "width": 200, "height": 200, "inert": true }
+          }
+        },
+        {
+          "id": "modelica_diagram_class",
+          "nodes": "class_icon",
+          "wires": "class_wires",
+          "kinds": {
+            "icon": { "width": 200, "height": 200 }
+          }
+        }
+      ],
+      "placement": { "mode": "dock_panel", "panel": "modelica_diagram" }
+    },
+    {
       "id": "usd_connection_canvas",
       "requires": "scene-editor",
       "title": "Connections",

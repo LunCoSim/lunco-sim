@@ -795,7 +795,7 @@ Energy-flow animation is generic Modelica behavior, not generated-policy code:
 lander `FluidPort` flow variables. Confirm the connector projection reports the
 flow variable and that a non-zero live `instance.p.i` moves dots along the
 rendered edge; zero current must remain visually idle. If dots are absent,
-inspect the flow metadata and node-state keys at the shared canvas owner before
+inspect the flow metadata and node-state keys in `canvas_diagram/live.rs` before
 adding any policy-specific renderer.
 
 ## 1. The request envelope

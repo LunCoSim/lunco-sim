@@ -986,49 +986,34 @@ namespaces are hidden synchronously on `SceneTeardown` so deferred despawns
 cannot leave the outgoing card visible; the next active scene repopulates them,
 while retained application facts such as `camera-status` remain available.
 
-The Modelica diagram's `Show nets` checkbox is the Connections legend's single
-workbench/egui presentation control, backed by the per-tab
-`lunco-canvas::Canvas`. It hides rendered and interactive connection edges
-without changing authored topology. Keep the legend and this dynamic graph
-control in the canvas panel; HUI/Rhai does not provide the dynamic list and
-graph-state contract it would require.
+The Modelica diagram is the surface `modelica_diagram` in the model tab. Its look
+is `assets/ui/modelica_diagram.{html,css}`, its gestures and menus go through
+`modelica_diagram_action` in `assets/scripting/tools/runtime_ui.rhai`, and
+`canvas_diagram/publish.rs` gives it the rows and pictures. The `Wires` button
+hides the wires of the tab, for the pointer too, without changing the model.
 
 For demonstrations, set `DiagramPresentationSettings.show_controls` to false
 through Rhai or Settings → Appearance. This shared, persisted preference removes
 diagram editing/navigation chrome from Modelica and connection views while
 preserving wires, live values and diagnostics. Do not clear topology or remove
-the navigation overlay object to obtain a clean view. Restore the same setting
+the buttons from the HTML to obtain a clean view. Restore the same setting
 after filming if the operator is returning to editing.
 
-Modelica **semantic zoom** is an opt-in native presentation mode in Settings →
+Modelica **semantic zoom** is an opt-in presentation mode in Settings →
 Appearance, or `ConfigureDiagramPresentation { semantic_zoom: true }`. Scrolling
 into a component replaces its icon with its actual nested Modelica diagram,
 recursively; leaf components show their parsed equations and algorithms. Inline
-previews are read-only, retain full instance paths for values, and use the same
-native canvas layers. Double-click still opens the definition for editing. Turn
+previews are read-only and retain full instance paths for values. Double-click still opens the definition for editing. Turn
 it off to restore the ordinary icon view. Preparation is background work under
 the existing diagram node budget; cycles and limits show diagnostic cards. Source epochs invalidate nested previews after cross-file edits.
-At deep zoom, `lunco-theme::presentation::diagram_text_galley` bounds physical
-glyph rasterization and scales meshes to preserve authored text dimensions; use
-that owner for diagram/icon text instead of requesting enormous atlas glyphs.
+The parts of a component are part of its picture, drawn anew at every half
+doubling of the zoom.
 
-Canvas text lives in world space. Labels drawn on a `lunco-canvas` scene (node
-titles, badges, port and wire labels, group titles, card headers) use
-`lunco_canvas::CanvasText`: the caller gives a size in canvas units (usually a
-`TypographyRole`, whose size is its on-screen size at zoom 1), offsets in
-canvas units, and the view scale; the shared path scales the text with the
-geometry, applies the zoomed-out level of detail (`TextLod::Label` titles
-stay at `MIN_LEGIBLE_TEXT_PX` until far too small, then hide; `.detail()` text
-such as ports, badges and values hides instead of outgrowing its layout), cuts
-it with an ellipsis at a width, and bounds glyph rasterization. Callers never pick a
-screen font size or clamp text to a zoom range. Modelica `Text` primitives
-follow the same rule through their authored extent and `fontSize`. Hover
-cards, tooltips and other pointer-anchored overlays are screen UI.
-
-Canvas-owned diagram overlays must stay inside the owning leaf: direct painting
-uses the canvas clip rectangle, while an `egui::Area` uses `constrain_to` with
-the measured leaf rectangle. Non-interactive overlays do not claim pointer
-input, and modal dialogs use the shared `lunco-ui::modal` host.
+Text of a diagram has its size in diagram units and scales with the geometry; the
+`<diagram>` element rasterizes it at its size on screen, keeps labels legible
+when zoomed out and hides them when they are far too small. Set no font size to
+follow the zoom. Modelica `Text` primitives follow the same rule through their
+authored extent and `fontSize`. Tooltips and menus are ordinary screen UI.
 
 ## Adding a Panel
 

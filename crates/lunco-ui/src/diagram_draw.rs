@@ -226,7 +226,7 @@ fn pack(picture: &[DiagramShape]) -> Option<Vec<(Rect, PictureUniform)>> {
     Some(packed)
 }
 
-type Made = (Rect, Handle<DiagramMaterial>);
+type Made = (Rect, DiagramMaterial);
 
 #[derive(Clone, Copy, PartialEq)]
 struct WireLook {
@@ -280,10 +280,17 @@ impl PartialEq for Placed {
     }
 }
 
+/// An element with a material, and the part of the diagram it covers.
+struct Quad {
+    entity: Entity,
+    area: Rect,
+    material: Handle<DiagramMaterial>,
+}
+
 /// Pictures of neighbours drawn together, in their order.
 struct Sheet {
     parts: Vec<Placed>,
-    quads: Vec<Entity>,
+    quads: Vec<Quad>,
 }
 
 /// What a diagram has drawn.
@@ -300,7 +307,7 @@ pub(super) struct Drawing {
     sheets: BTreeMap<i32, Vec<Sheet>>,
     /// The nodes, neighbours together. Empty when to be found.
     pub(super) order: Vec<NodeId>,
-    ghost: Vec<Entity>,
+    ghost: Vec<Quad>,
     /// Frames around the selected nodes.
     marks: Vec<(Entity, WorldRect, f32)>,
     pub(super) size: Vec2,
@@ -402,25 +409,34 @@ pub(super) struct DiagramPainter<'w, 's> {
     materials: ResMut<'w, Assets<DiagramMaterial>>,
 }
 
+fn quad_node(area: Rect) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: px(area.min.x),
+        top: px(area.min.y),
+        width: px(area.width()),
+        height: px(area.height()),
+        ..default()
+    }
+}
+
 impl DiagramPainter<'_, '_> {
-    fn spawn(&mut self, packed: &[Made], parent: Entity, order: i32) -> Vec<Entity> {
-        let quads = packed.iter().map(|(area, material)| {
-            let node = Node {
-                position_type: PositionType::Absolute,
-                left: px(area.min.x),
-                top: px(area.min.y),
-                width: px(area.width()),
-                height: px(area.height()),
-                ..default()
-            };
+    fn spawn(&mut self, packed: Vec<Made>, parent: Entity, order: i32) -> Vec<Quad> {
+        let quads = packed.into_iter().map(|(area, material)| {
+            let material = self.materials.add(material);
             let quad = self.commands.spawn((
-                node,
+                quad_node(area),
                 MaterialNode(material.clone()),
                 ZIndex(order),
                 Pickable::IGNORE,
+                Styled::Block,
                 ChildOf(parent),
             ));
-            quad.id()
+            Quad {
+                entity: quad.id(),
+                area,
+                material,
+            }
         });
         quads.collect()
     }
@@ -453,14 +469,14 @@ impl DiagramPainter<'_, '_> {
         element.id()
     }
 
-    fn clear(&mut self, quads: impl IntoIterator<Item = Entity>) {
+    fn clear(&mut self, quads: impl IntoIterator<Item = Quad>) {
         for quad in quads {
-            self.commands.entity(quad).try_despawn();
+            self.commands.entity(quad.entity).try_despawn();
         }
     }
 
     /// Materials for a picture, with `margin` world units around it.
-    fn make(&mut self, picture: &[DiagramShape], margin: f32, pixel_ratio: f32) -> Vec<Made> {
+    fn make(picture: &[DiagramShape], margin: f32, pixel_ratio: f32) -> Vec<Made> {
         let Some(packed) = pack(picture) else {
             warn_once!("diagram shape with more than {MAX_POINTS} points is not drawn");
             return Vec::new();
@@ -471,12 +487,13 @@ impl DiagramPainter<'_, '_> {
                 let area = area.inflate(margin);
                 picture.header.y = pixel_ratio;
                 picture.area = vec4(area.min.x, area.min.y, area.width(), area.height());
-                (area, self.materials.add(DiagramMaterial { picture }))
+                (area, DiagramMaterial { picture })
             })
             .collect()
     }
 
-    /// Draw the pictures in sheets, making only those anew that differ.
+    /// Draw the pictures in sheets, changing only those that differ. The elements
+    /// of a changed sheet stay: a new one costs a layout of the whole surface.
     fn sheets(
         &mut self,
         sheets: &mut Vec<Sheet>,
@@ -497,18 +514,30 @@ impl DiagramPainter<'_, '_> {
                 .iter()
                 .flat_map(|part| part.picture.iter().map(|shape| shape.moved(part.corner)))
                 .collect();
-            let made = self.make(&shapes, margin, pixel_ratio);
-            let sheet = Sheet {
-                parts: parts.to_vec(),
-                quads: self.spawn(&made, parent, order + index as i32),
-            };
-            match sheets.get_mut(index) {
-                Some(known) => {
-                    let old = std::mem::replace(known, sheet);
-                    self.clear(old.quads);
-                }
-                None => sheets.push(sheet),
+            let mut made = Self::make(&shapes, margin, pixel_ratio);
+            if index == sheets.len() {
+                sheets.push(Sheet {
+                    parts: Vec::new(),
+                    quads: Vec::new(),
+                });
             }
+            let sheet = &mut sheets[index];
+            sheet.parts = parts.to_vec();
+            let surplus = made.len().min(sheet.quads.len());
+            self.clear(sheet.quads.drain(surplus..));
+            let new = made.split_off(surplus);
+            for (quad, (area, material)) in sheet.quads.iter_mut().zip(made) {
+                if quad.area != area {
+                    quad.area = area;
+                    let node = quad_node(area);
+                    self.commands.entity(quad.entity).insert(node);
+                }
+                if let Some(mut known) = self.materials.get_mut(&quad.material) {
+                    *known = material;
+                }
+            }
+            let new = self.spawn(new, parent, order + index as i32);
+            sheet.quads.extend(new);
         }
         for sheet in sheets.drain(count.min(sheets.len())..) {
             self.clear(sheet.quads);
@@ -970,8 +999,8 @@ pub(super) fn draw_diagrams(
         // The wire being drawn, selection frames and the rubber band.
         painter.clear(drawing.ghost.drain(..));
         if !handles.is_empty() {
-            let made = painter.make(&handles, margin, ratio);
-            let handles = painter.spawn(&made, drawing.pictures, Z_MARKS);
+            let made = DiagramPainter::make(&handles, margin, ratio);
+            let handles = painter.spawn(made, drawing.pictures, Z_MARKS);
             drawing.ghost.extend(handles);
         }
         let preview = diagram.tool.preview();
@@ -987,8 +1016,8 @@ pub(super) fn draw_diagrams(
                 .chain([*to_world])
                 .map(vec)
                 .collect();
-            let made = painter.make(&line(points, highlight, WIRE_PX), margin, ratio);
-            let wire = painter.spawn(&made, drawing.pictures, Z_MARKS);
+            let made = DiagramPainter::make(&line(points, highlight, WIRE_PX), margin, ratio);
+            let wire = painter.spawn(made, drawing.pictures, Z_MARKS);
             drawing.ghost.extend(wire);
         }
         if let Some(matching) = matching {
@@ -1004,8 +1033,8 @@ pub(super) fn draw_diagrams(
                     speed: 0.0,
                 })
                 .collect();
-            let made = painter.make(&rings, margin, ratio);
-            let rings = painter.spawn(&made, drawing.pictures, Z_MARKS);
+            let made = DiagramPainter::make(&rings, margin, ratio);
+            let rings = painter.spawn(made, drawing.pictures, Z_MARKS);
             drawing.ghost.extend(rings);
         }
         let mut marks = std::mem::take(&mut drawing.marks);

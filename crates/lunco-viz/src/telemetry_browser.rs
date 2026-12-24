@@ -28,8 +28,7 @@
 //!
 //! ## Getting a channel onto a canvas
 //!
-//! Two doors, both landing on the existing dirty-checked plot node
-//! substrate ([`crate::kinds::canvas_plot_node`]):
+//! Two doors, both ending in a plot node ([`crate::kinds::canvas_plot_node`]):
 //!
 //! * **Drag** — every row is an egui `dnd_drag_source` carrying a
 //!   [`ChannelDragPayload`]. A canvas host accepts it via
@@ -40,8 +39,7 @@
 //! * **Double-click** — queues a [`PlotDropRequest`] with no position
 //!   into the egui context ([`queue_plot_drop`]); the canvas host
 //!   drains it once per frame ([`drain_plot_drops`]) and places the
-//!   node at a default position. Same pattern as
-//!   `canvas_plot_node::drain_input_writes`.
+//!   node at a default position.
 //!
 //! The browser additionally offers "Open as plot tab" on the selected
 //! channel — that path is entirely in-crate (insert a

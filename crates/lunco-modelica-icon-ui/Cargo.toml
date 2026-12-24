@@ -3,14 +3,10 @@ name = "lunco-modelica-icon-ui"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Renders Modelica icon and diagram graphics, in egui or as pictures of HTML diagrams"
+description = "Modelica icon and diagram graphics as pictures of HTML diagrams"
 
 [dependencies]
 bevy = { workspace = true }
-egui = { workspace = true }
-lyon_geom = "1"
-lyon_path = "1"
-lyon_tessellation = "1"
 lunco-modelica-ast = { path = "../lunco-modelica-ast" }
 lunco-theme = { path = "../lunco-theme" }
 lunco-ui = { path = "../lunco-ui" }

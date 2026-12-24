@@ -78,7 +78,7 @@ impl DocumentSessionCodec for ModelicaSessionCodec {
         // animation from writing on every intermediate frame; the
         // content-compare in the persist system catches the rest.
         if let Some(cds) = world.get_resource::<CanvasDiagramState>() {
-            for doc in cds.iter_doc_ids() {
+            for doc in cds.docs() {
                 if let Some(s) = cds.get_for_doc(doc) {
                     let vp = &s.canvas.viewport;
                     let q = |f: f32| (f * 64.0) as i64 as u64;
@@ -100,7 +100,8 @@ impl DocumentSessionCodec for ModelicaSessionCodec {
         let views: HashMap<DocumentId, serde_json::Value> = world
             .get_resource::<CanvasDiagramState>()
             .map(|cds| {
-                cds.iter_doc_ids()
+                cds.docs()
+                    .into_iter()
                     .filter_map(|d| {
                         let registry = world.get_resource::<ModelicaDocuments>()?;
                         let host = registry.host(d)?;
@@ -230,13 +231,9 @@ impl DocumentSessionCodec for ModelicaSessionCodec {
         let Some(mut cds) = world.get_resource_mut::<CanvasDiagramState>() else {
             return;
         };
-        if cds.has_entry(doc) {
-            // Tab already projected (an auto-opened / already-rendered
-            // doc) — snap the live camera now; the initial-projection
-            // path won't re-run for it.
-            if let Some(ds) = cds.get_mut_for_doc(doc) {
-                ds.canvas.viewport.snap_to(view.center, view.zoom);
-            }
+        if let Some(ds) = cds.get_mut_for_doc(doc) {
+            // Already shown: move its view now.
+            ds.canvas.viewport.snap_to(view.center, view.zoom);
         } else {
             // Freshly restored: the tab doesn't exist yet (async open).
             // Stash so `get_mut_for_tab` seeds it and the initial

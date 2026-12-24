@@ -2,10 +2,8 @@
 //! the canvas panel renders.
 //!
 //! Owns the projection helpers + auto-layout settings the canvas
-//! reads. Does **not** render anything itself —
-//! [`crate::ui::panels::canvas_diagram::CanvasDiagramPanel`] is the
-//! rendering panel; this module just produces the data model it
-//! consumes.
+//! reads. [`crate::ui::panels::canvas_diagram`] shows what this module
+//! makes.
 //!
 //! Major surface:
 //! - [`DiagramAutoLayoutSettings`] — grid spacing for un-annotated nodes

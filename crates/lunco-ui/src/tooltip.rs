@@ -2,12 +2,13 @@
 //! surface.
 //!
 //! The hint appears after the pointer has rested on the element, or while the
-//! keyboard focus is on it. Class: `tooltip`.
+//! keyboard focus is on it, but not while a menu is open. Class: `tooltip`.
 
 use super::*;
 use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::picking::events::{PointerOut, PointerOver};
 use bevy::ui::OverrideClip;
+use bevy_ui_widgets::MenuPopup;
 use bevy_ui_widgets::popover::{Popover, PopoverAlign, PopoverPlacement, PopoverSide};
 use std::time::Duration;
 
@@ -133,6 +134,7 @@ fn show_tooltip(
     mut anchors: Query<&mut Node>,
     roots: Query<(Entity, &RuntimeUiSurface)>,
     parents: Query<&ChildOf>,
+    menus: Query<(), With<MenuPopup>>,
     theme: Option<Res<lunco_theme::Theme>>,
 ) {
     let hint = |target: Entity| {
@@ -150,6 +152,9 @@ fn show_tooltip(
                 .then(|| hint(target))
                 .flatten()
         });
+
+    // A menu is opened where the pointer rests, so a hint would cover it.
+    let wanted = wanted.filter(|_| menus.is_empty());
 
     if let Some(shown) = &tooltip.shown {
         let current = wanted

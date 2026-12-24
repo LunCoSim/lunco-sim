@@ -56,12 +56,8 @@ lunco-core = { path = "../lunco-core", optional = true }
 lunco-telemetry = { path = "../lunco-telemetry", optional = true }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene", optional = true }
 lunco-settings = { path = "../lunco-settings", optional = true }
-# Used by `kinds::canvas_plot_node` to implement
-# `lunco_canvas::NodeVisual` so plots can live as first-class nodes
-# inside any `lunco_canvas::Scene` (Simulink-style scope blocks,
-# future dashboard widgets, etc.). Domain crates (lunco-modelica-core
-# today) register the kind with the canvas's `VisualRegistry`.
-lunco-canvas = { path = "../lunco-canvas", features = ["ui"], optional = true }
+# Plots are nodes of a `lunco_canvas::Scene`.
+lunco-canvas = { path = "../lunco-canvas", optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 smallvec = { workspace = true, optional = true }

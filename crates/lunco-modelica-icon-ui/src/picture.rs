@@ -198,6 +198,7 @@ impl Place<'_> {
             text: shown,
             color: self.color(text.text_color.unwrap_or(TEXT_COLOR)),
             center,
+            justify: Justify::Center,
             axis: vec2(cos as f32, -sin as f32),
             font,
             width,

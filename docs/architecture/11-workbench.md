@@ -1630,7 +1630,7 @@ dependency chain. In particular, `lunco-workbench-state` and
    │     - HTML/CSS/Rhai surfaces, dock panels and elements
    │     - placement, styling, input regions, readiness, and semantic actions
    │     - modal queue, log renderer and busy widgets for egui panels
-   │     (Node graphs / diagrams render on `lunco-canvas`)
+   │     (Diagrams are HTML surfaces with a `<diagram>`)
    │         │
    │         ▼
    ├── lunco-input-core + lunco-input-ui  (shared input contract and presentation)

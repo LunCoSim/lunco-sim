@@ -9,11 +9,8 @@
 //!
 //! `Scene` holds **what exists** (identities, positions, connection
 //! topology). It does NOT hold:
-//! - how things *look* (that's a per-node/per-edge `Box<dyn NodeVisual>` /
-//!   `Box<dyn EdgeVisual>` — see [`crate::visual`])
+//! - how things *look* (that's up to who draws the scene)
 //! - how things *interact* (that's `Tool` — see [`crate::tool`])
-//! - how things *animate* (that's carried via `DrawCtx` + the tool's
-//!   frame loop — visuals opt in)
 //!
 //! # Why identifiers are newtyped `u64`s
 //!
@@ -33,12 +30,9 @@
 //! - Copy/paste and undo/redo snapshots — the caller can snapshot a
 //!   `Scene` into a document op without any canvas-specific plumbing.
 //!
-//! `Box<dyn NodeVisual>` can't be serialised directly; instead, every
-//! node stores a **kind id** (`SmolStr`, e.g. `"modelica.icon"`) plus an
-//! opaque, type-erased payload ([`NodeData`] = `Arc<dyn Any + Send +
-//! Sync>`, `#[serde(skip)]`). At load time the crate's `VisualRegistry`
-//! rebuilds the trait object from the kind, downcasting the payload to
-//! its concrete struct. See [`crate::visual::VisualRegistry`].
+//! Every node stores a **kind id** (`SmolStr`, e.g. `"modelica.icon"`) and an
+//! opaque, type-erased payload ([`NodeData`] = `Arc<dyn Any + Send + Sync>`,
+//! `#[serde(skip)]`) for who draws it.
 
 use std::any::Any;
 use std::sync::Arc;
@@ -79,20 +73,14 @@ fn next_revision() -> u64 {
     SCENE_REVISION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Hit-test kind returned by [`Scene::hit_node`]. Mirrors
-/// [`crate::visual::NodeHit`] but is defined here so the scene
-/// module doesn't pull in the visual module just for one enum.
+/// Which part of a node [`Scene::hit_node`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NodeHitKind {
     Body,
     Port(PortId),
 }
 
-/// Hit-test kind for edges — which part of the wire polyline the
-/// pointer is over. Same rationale as [`NodeHitKind`]: defined in the
-/// scene module so geometry-only callers don't have to import
-/// `visual`. The [`crate::visual::EdgeHit`] alias re-exports this for
-/// visual-side users.
+/// Which part of the wire polyline the pointer is over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdgeHitKind {
     /// On the wire but not on a specific handle.
@@ -161,9 +149,7 @@ impl PortId {
 
 /// A 2D point in **world coordinates**.
 ///
-/// We don't reuse `egui::Pos2` here so the crate can be used outside
-/// an egui context (tests, CI tooling, headless layout passes). The
-/// conversion in [`crate::viewport`] is a zero-cost field rename.
+/// Its own type, so the crate depends on no UI toolkit.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Pos {
     pub x: f32,
@@ -246,10 +232,8 @@ impl Rect {
 
 /// A declared connection point on a [`Node`].
 ///
-/// Ports are data, not visuals. The node's [`crate::visual::NodeVisual`]
-/// decides where to paint them and how to hit-test them; the scene
-/// only records identity, local offset (for routing), and an optional
-/// kind string that callers use for validation (e.g. Modelica
+/// The scene records identity, local offset (for routing and hits), and an
+/// optional kind string that callers use for validation (e.g. Modelica
 /// connector-compatibility rules).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Port {
@@ -280,7 +264,7 @@ impl Port {
 /// A node in the scene.
 ///
 /// Identity, world-space rect, port layout, and a kind + opaque data
-/// blob that the visual registry uses to rebuild the visual on load.
+/// blob for who draws it.
 /// Selection state is *not* stored here — it lives in
 /// [`crate::selection::Selection`] so snapshot/restore of scene data
 /// doesn't clobber the user's current highlight.
@@ -288,8 +272,7 @@ impl Port {
 pub struct Node {
     pub id: NodeId,
     pub rect: Rect,
-    /// Kind identifier, e.g. `"modelica.icon"`. Looked up in the
-    /// [`crate::visual::VisualRegistry`] to reconstruct the visual.
+    /// Kind identifier, e.g. `"modelica.icon"`.
     pub kind: SmolStr,
     /// Type-erased per-kind payload. The visual's factory downcasts
     /// to its concrete payload struct (e.g.
@@ -535,12 +518,7 @@ impl Scene {
     /// (the Figma / OS "top window" convention).
     ///
     /// Ports are tested as circles of `port_radius` world-units around
-    /// their `local_offset`; bodies are `Rect::contains`. This matches
-    /// the default [`crate::visual::NodeVisual::hit`] impl, so it's
-    /// correct for any visual that hasn't overridden `hit`. Custom
-    /// visuals with non-rectangular bodies will want to pre-filter
-    /// here then refine via the visual trait — that plumbing lands
-    /// when a real case needs it.
+    /// their `local_offset`; bodies are `Rect::contains`.
     pub fn hit_node(&self, world_pos: Pos, port_radius: f32) -> Option<(NodeId, NodeHitKind)> {
         let radius_sq = port_radius * port_radius;
         for (id, node) in self.nodes.iter().rev() {

@@ -1,191 +1,82 @@
-//! Modelica diagram, rendered via `lunco-canvas`.
-//!
-//! Sole diagram path. The previous egui-snarl-backed `diagram.rs`
-//! has been removed — `lunco-canvas` covers every feature we use.
-//!
-//! # Pipeline
+//! The diagram of a Modelica class, inside its model tab.
 //!
 //! ```text
-//!   ModelicaDocument (AST)                        (lunco-doc)
-//!           │
-//!           ▼
-//!   VisualDiagram  (existing intermediate)        (lunco-modelica-core)
-//!           │  project_scene()
-//!           ▼
-//!   lunco_canvas::Scene   →  Canvas   →  egui
-//!           ▲                  │
-//!           └──── SceneEvent ──┘      → (future) DocumentOp back to ModelicaDocument
+//!   ModelicaDocument ── projecting ──▶ Scene ── publish ──▶ surface `modelica_diagram`
+//!          ▲                                                        │
+//!          └──────── ops ◀── edits (commands) ◀── Rhai policy ◀─────┘
 //! ```
 //!
-//! # What's in B2
-//!
-//! - Read-side projector: `VisualDiagram → Scene` (one-shot on bind,
-//!   rebuilt on doc generation change).
-//! - Rectangle + label visuals; straight-line edges.
-//! - Drag-to-move nodes → mutates the local scene (feedback only —
-//!   doc ops from drag land in B3).
-//! - Pan / zoom / select / rubber-band / Delete / F-to-fit — all via
-//!   the default `Canvas` wiring, nothing to wire here.
-//!
-//! Icon rendering (SVG via `usvg`), animated wires, widget-in-node
-//! plots, and doc-op emission all land later as new visual impls /
-//! in the projector's write-back path — no canvas changes required.
+//! Each tab owns a [`CanvasDocState`]: the scene, the view and the selection.
+//! The shown class is projected into its scene in the background; [`publish`]
+//! turns that into rows and pictures of the HTML surface. What the user does
+//! comes back as commands ([`edits`]) that change the source, and the scene
+//! follows with the next projection.
 
 use bevy::prelude::*;
-use bevy_egui::egui;
-use lunco_canvas::{Canvas, NavBarOverlay, VisualRegistry};
-use lunco_workbench_core::PanelId;
+use lunco_canvas::{Scene, Selection, Viewport};
+use lunco_doc::DocumentId;
+use lunco_modelica_ast::annotations::{CoordinateSystem, GraphicItem, LunCoPlotNode};
 
-pub const CANVAS_DIAGRAM_PANEL_ID: PanelId = PanelId("modelica_canvas_diagram");
-
-// ─── Visuals ────────────────────────────────────────────────────────
+use crate::model_tabs_types::{TabId, TabRenderContext};
 
 mod decorations;
+mod drops;
 pub mod duplicates;
 mod edge;
-mod legend;
+mod edits;
+mod live;
 pub mod loads;
 mod menus;
 mod node;
+mod notes;
 mod ops;
-mod overlays;
-mod paint;
 mod palette;
-mod panel;
+mod pictures;
+mod plots;
 mod port;
+mod projecting;
 mod projection;
+mod publish;
 mod pulse;
+mod rows;
 mod semantic;
-mod theme;
-pub use panel::CanvasDiagramPanel;
-pub use theme::CanvasThemeSnapshot;
+
+pub(crate) use loads::{DrillIntoClassRequested, on_drill_into_class_requested};
+pub(crate) use ops::{ApplyOpsRequested, on_apply_ops_requested};
 // `__register_on_auto_arrange_diagram` is the registrar `#[on_command]` generates
 // next to the handler; `register_commands!` in `ui::commands` names the observer by
 // path, so the generated helper has to travel with it through this re-export.
-pub(crate) use loads::DrillIntoClassRequested;
-pub(crate) use loads::on_drill_into_class_requested;
-pub(crate) use ops::ApplyOpsRequested;
-pub(crate) use ops::on_apply_ops_requested;
-pub use ops::{
-    __register_on_auto_arrange_diagram, active_class_for_doc, active_class_for_doc_ctx,
-    apply_ops_public,
-};
-// Op-application core moved to the egui-free `crate::doc_ops` module.
 pub use crate::doc_ops::{PendingStructuralOps, apply_one_op_as, drain_pending_structural_ops};
-// API-feedback queue data moved to the egui-free `crate::canvas_feedback`.
+pub(crate) use drops::take as take_drops;
 pub use duplicates::{DuplicateBinding, PendingDuplicates, drive_duplicate_loads};
 pub use edge::ConnectionEdgeData;
 pub use loads::drill_into_class;
 pub use node::IconNodeData;
+pub use ops::{
+    __register_on_auto_arrange_diagram, active_class_for_doc, active_class_for_doc_ctx,
+    apply_ops_public,
+};
 pub use palette::{DiagramProjectionLimits, PaletteSettings};
 pub use projection::{ProjectionDependencyWait, ProjectionOutcome, ProjectionTask};
-pub use pulse::{
-    EdgePulseHandle, PulseEntry, PulseHandle, drive_pending_api_connections,
-    drive_pending_api_focus,
-};
-use pulse::{EdgePulseLayer, PulseGlowLayer};
+pub(crate) use publish::DIAGRAM;
+pub use pulse::{Flashing, Pulse, drive_pending_api_connections, drive_pending_api_focus};
 
-use edge::OrthogonalEdgeVisual;
-use node::IconNodeVisual;
-
-fn build_registry() -> VisualRegistry {
-    let mut reg = VisualRegistry::new();
-    // Generic in-canvas viz node kinds (plots today, dashboards /
-    // cameras tomorrow). Lives in lunco-viz so it's reusable from any
-    // domain plugin that wants embedded scopes — Modelica is just the
-    // first integrator.
-    lunco_viz::kinds::canvas_plot_node::register(&mut reg);
-    crate::ui::text_node::register(&mut reg);
-    reg.register_node_kind("modelica.icon", |data: &lunco_canvas::NodeData| {
-        // Downcast to the typed payload the projector boxed (see
-        // `IconNodeData`). Empty payload → render with defaults; the
-        // visual handles a missing icon by showing the type label.
-        let Some(d) = data.downcast_ref::<IconNodeData>() else {
-            return IconNodeVisual::default();
-        };
-        let type_label = d
-            .qualified_type
-            .rsplit('.')
-            .next()
-            .unwrap_or(&d.qualified_type)
-            .to_string();
-        IconNodeVisual {
-            semantic: d.semantic.clone(),
-            value_instance: d.value_instance.clone(),
-            type_label: type_label.clone(),
-            class_name: type_label,
-            partial: d.partial,
-            expandable_connector: d.expandable_connector,
-            icon_graphics: d.icon_graphics.clone(),
-            resolution: d.resolution,
-            resolution_message: d.resolution_message.clone(),
-            parameters: d.parameters.clone(),
-            rotation_deg: d.rotation_deg,
-            mirror_x: d.mirror_x,
-            mirror_y: d.mirror_y,
-            instance_name: d.instance_name.clone(),
-            port_connector_paths: d.port_connector_paths.clone(),
-            port_connector_icons: d.port_connector_icons.clone(),
-            is_conditional: d.is_conditional,
-        }
-    });
-    reg.register_edge_kind("modelica.connection", |data: &lunco_canvas::NodeData| {
-        let Some(d) = data.downcast_ref::<ConnectionEdgeData>() else {
-            return OrthogonalEdgeVisual::default();
-        };
-        let is_causal = matches!(
-            d.kind,
-            lunco_modelica_index::visual_diagram::PortKind::Input
-                | lunco_modelica_index::visual_diagram::PortKind::Output,
-        );
-        // Materialise all flow-variable lookup keys once per projection —
-        // avoids per-frame formatting and supports connectors with more than
-        // one `flow` member (for example a fluid port carrying mass, energy,
-        // and species flows). The visual chooses the first currently-active
-        // physical flow, so direction remains data-driven rather than tied to
-        // one connector field or one domain's variable name.
-        let flow_lookup_keys = d
-            .flow_vars
-            .iter()
-            .map(|fv| {
-                (
-                    format!("{}.{}", d.source_path, fv.name),
-                    format!("{}.{}", d.target_path, fv.name),
-                )
-            })
-            .collect();
-        OrthogonalEdgeVisual {
-            color: d.icon_color,
-            from_dir: d.from_dir,
-            to_dir: d.to_dir,
-            is_causal,
-            source_path: d.source_path.clone(),
-            target_path: d.target_path.clone(),
-            flow_vars: d.flow_vars.clone(),
-            connector_leaf: lunco_modelica_ast::modelica_last_segment(&d.connector_type).to_owned(),
-            flow_lookup_keys,
-            smooth_bezier: d.smooth_bezier,
-            thickness_scale: d.thickness_scale,
-        }
-    });
-    reg
+pub(crate) fn install(app: &mut App) {
+    app.init_resource::<publish::DiagramFeed>().add_systems(
+        Update,
+        publish::publish.run_if(super::log_publication_due()),
+    );
+    edits::install(app);
+    drops::install(app);
 }
 
-// ─── Projection: VisualDiagram → lunco_canvas::Scene ────────────────
-
-/// Modelica diagram coordinates are `(-100..100)` both axes with +Y
-/// up. Width is a fixed 20×20 world-unit box — the typical
-/// Modelica icon extent (`{{-10,-10},{10,10}}`). Dymola/OMEdit
-/// render components at this size by default. Reading the actual
-/// per-component `Icon` annotation extent is a follow-up.
+/// Width of a component without an authored extent: the usual Modelica icon,
+/// `{{-10,-10},{10,10}}`.
 pub(super) const ICON_W: f32 = 20.0;
+
 /// Coordinate-system types + the two conversion functions between
 /// them. Named wrappers around plain `(f32, f32)` so every place
-/// the sign flip happens is explicit and typed — previously we had
-/// ad-hoc `-y` negations scattered across the projector, the op
-/// emitters, and the context-menu handler, and a missing negation
-/// or a double-negation produced the hard-to-diagnose "position is
-/// off" class of bugs.
+/// the sign flip happens is explicit and typed.
 ///
 /// Conventions:
 ///
@@ -238,511 +129,175 @@ pub mod coords {
     }
 }
 
-// ─── Panel state + Bevy resource ───────────────────────────────────
+/// What a class draws in its diagram besides its components: the coordinate
+/// system, the graphics and the plots of its `Diagram` annotation.
+pub type Backdrop = (CoordinateSystem, Vec<GraphicItem>, Vec<LunCoPlotNode>);
 
-/// Per-document canvas state. Each open model tab owns one of
-/// these, keyed by [`lunco_doc::DocumentId`] on [`CanvasDiagramState`]. Holds
-/// the transform + selection + in-flight projection task for that
-/// specific document so switching tabs doesn't leak viewport,
-/// selection, or a stale projection into a neighbour.
-/// Shared handle to the target class's `Diagram(graphics={...})`
-/// annotation — painted as canvas background by
-/// `DiagramDecorationLayer`. Projector updates it each time the
-/// drilled-in class changes.
-pub type BackgroundDiagramHandle = std::sync::Arc<
-    std::sync::RwLock<
-        Option<(
-            lunco_modelica_ast::annotations::CoordinateSystem,
-            Vec<lunco_modelica_ast::annotations::GraphicItem>,
-            Vec<lunco_modelica_ast::annotations::LunCoPlotNode>,
-        )>,
-    >,
->;
+/// The components and wires of a tab's diagram, how it is looked at and what is
+/// selected in it.
+pub struct DiagramCanvas {
+    pub scene: Scene,
+    pub viewport: Viewport,
+    pub selection: Selection,
+    pub show_edges: bool,
+}
 
+impl Default for DiagramCanvas {
+    fn default() -> Self {
+        Self {
+            scene: Scene::new(),
+            viewport: Viewport::default(),
+            selection: Selection::default(),
+            show_edges: true,
+        }
+    }
+}
+
+/// The diagram of one tab.
+#[derive(Default)]
 pub struct CanvasDocState {
-    pub canvas: Canvas,
+    pub canvas: DiagramCanvas,
+    /// The document generation the scene was made from; 0 before the first one.
     pub last_seen_gen: u64,
-    /// Generation that the *canvas scene* already reflects, ahead of
-    /// or equal to the AST projection. Bumped by `apply_ops` when a
-    /// canvas-originated edit has already been applied locally
-    /// (drag → SetPlacement leaves the scene moved; menu Add → a
-    /// synthesised node is inserted into the scene). The project gate
-    /// then skips reprojection while `canvas_acked_gen >= gen`,
-    /// which is what keeps Add and Move feeling instant: no waiting
-    /// for the off-thread parse to complete before the visual
-    /// settles. The next *foreign* edit (typed source change) bumps
-    /// `gen` past `canvas_acked_gen` and the regular projection path
-    /// re-engages.
-    pub canvas_acked_gen: u64,
-    /// Hash of the *projection-relevant* slice of source for the
-    /// scene currently on screen — collapses whitespace, drops
-    /// comments. Cheap-skip: when a doc generation bumps but this
-    /// hash is unchanged (a comment edit, a parameter-default tweak,
-    /// added blank lines), we mark the gen as seen without spawning
-    /// a projection task. Catches the bulk of typing latency.
-    ///
-    /// TODO(partial-reproject): replace this binary skip with an
-    /// AST-diff path. Compare prev vs new `ClassDef.components` /
-    /// `equations` / annotations, emit a sequence of
-    /// `DiagramOp { AddNode | RemoveNode | MoveNode | AddEdge |
-    /// RemoveEdge | RelabelNode }`, and apply each to `canvas.scene`
-    /// in place. Falls back to full reproject on extends/within/
-    /// multi-class changes. Needs (1) Scene mutation API surface
-    /// (move/relabel/add-without-rebuild), (2) `diff_class(old,
-    /// new) -> Vec<DiagramOp>` helper, (3) origin-name as stable
-    /// node identity (already true). 30 % of edits hit the partial
-    /// path — see <follow-up issue> when ready.
+    /// Hash of the part of the source a projection reads. A generation that
+    /// changed only comments or spacing needs no projection.
     pub last_seen_source_hash: u64,
-    /// Set by the [`crate::ui::commands::FitCanvas`] observer; the
-    /// canvas render system consumes it next frame and runs Fit
-    /// against the *actual* widget rect (rather than the hardcoded
-    /// 800×600 the observer would have to use). Cleared after the
-    /// fit lands.
+    /// That hash of the current source, with the generation it is of.
+    pub source_hash: Option<(u64, u64)>,
+    /// Show the whole diagram once it is there.
     pub pending_fit: bool,
-    /// Instance name, viewport fraction and selection intent for the next projected frame.
+    /// Instance name, share of the view and whether to select it, for the next
+    /// projected scene.
     pub pending_component: Option<(String, f32, bool)>,
-    /// Snapshot of the drill-in target that produced the *currently
-    /// rendered* scene. The render trigger compares this against the
-    /// live `DrilledInClassNames[doc_id]`; a difference re-projects.
-    /// Without this, clicking a class in the Twin Browser updated the
-    /// drill-in resource but the canvas kept showing the previous
-    /// target's cached scene — the visible "click did nothing" bug.
+    /// The class the scene was made from.
     pub last_seen_target: Option<String>,
-    /// Root-instance namespace for the currently rendered drilled class.
-    /// Computed with the off-thread projection from the same AST; live
-    /// snapshot painting only uses this resolved value.
+    /// The instance of the shown class inside the simulated model. Its values
+    /// have names below this one.
     pub target_unit_instance: Option<String>,
-    /// Last projection failure for this document/target. A failed projection
-    /// clears the rendered scene and stays visible until the source, target,
-    /// or layout changes; it must never degrade into a blank canvas or a
-    /// fabricated node.
+    /// Why the last projection failed. It stays visible until the source, the
+    /// class or the layout changes.
     pub projection_error: Option<String>,
-    /// Source dependencies that are still loading for the next projection.
-    /// Its busy handle keeps the document lifecycle in Loading until a source
-    /// root change retries the projection or this wait reaches its deadline.
+    /// Source roots the next projection waits for. Its busy handle keeps the
+    /// document in Loading until they are there or the wait is over.
     pub projection_wait: Option<ProjectionDependencyWait>,
-    pub context_menu: Option<PendingContextMenu>,
     pub projection_task: Option<ProjectionTask>,
-    /// Background decoration — the target class's own
-    /// `Diagram(graphics={...})` annotation. Painted by the
-    /// decoration layer registered on `canvas`. Shared via `Arc` so
-    /// the projection code can update the layer's data without
-    /// reaching into `canvas.layers`.
-    pub background_diagram: BackgroundDiagramHandle,
-    /// Per-doc pulse-glow registry. The `drive_pending_api_focus`
-    /// system writes new entries when an API-driven AddComponent's
-    /// node lands in the projected scene; the `PulseGlowLayer` reads
-    /// this every draw and paints a Figma-style outer-glow ring with
-    /// alpha decaying over `PULSE_DURATION`. Shared by `Arc` so both
-    /// sides see the same vec without walking the layer list.
-    pub pulse_handle: PulseHandle,
-    /// Per-doc edge-pulse registry — same shape as `pulse_handle`
-    /// but for newly-added connections. Drives the wire-flash
-    /// rendered by `EdgePulseLayer`.
-    pub edge_pulse_handle: EdgePulseHandle,
-    /// Hot-exit zoom/pan restore: a saved [`lunco_canvas::Viewport`]
-    /// seeded when this tab's entry is created for a *restored* document
-    /// (see [`CanvasDiagramState::stash_pending_view`]). The initial
-    /// projection consumes it (`take`) and `snap_to`s the saved camera
-    /// instead of running fit-to-content, so a reopened diagram looks
-    /// exactly as it did at exit. `None` for normally-opened docs.
-    pub pending_view: Option<lunco_canvas::Viewport>,
-    /// One-shot re-projection request. Set on every open tab when the source library
-    /// standard library finishes loading (web fetches + decodes it
-    /// asynchronously a few seconds after boot). A diagram projected *before*
-    /// source library was resident draws its standard-library components — `FixedHeatFlow`,
-    /// `Gain`, … — as blank placeholder boxes, because neither icon source
-    /// (pre-baked index / engine session) had the class yet. This flag forces
-    /// one in-place re-projection so those icons resolve, **without** resetting
-    /// the camera (a `last_seen_gen = 0` reset would re-fit). Consumed +
-    /// cleared by `spawn_projection_task`.
+    pub backdrop: Option<Backdrop>,
+    /// What flashes after an API edit.
+    pub pulses: Vec<Pulse>,
+    /// The view of a restored session, taken by the first projection instead of
+    /// fitting the diagram.
+    pub pending_view: Option<Viewport>,
+    /// Project once more although nothing changed, keeping the view: a library
+    /// that is now loaded has the icons that were missing.
     pub force_reproject: bool,
     pub semantic_mode: bool,
     pub semantic_epoch: u64,
 }
 
-impl Default for CanvasDocState {
-    fn default() -> Self {
-        let mut canvas = Canvas::new(build_registry());
-        canvas.layers.retain(|layer| layer.name() != "selection");
-        canvas.overlays.push(Box::new(NavBarOverlay::default()));
-        // Diagram decoration layer sits right after the grid so it
-        // paints behind nodes and edges. The decoration data is
-        // shared via `Arc<RwLock>` with `CanvasDocState` so the
-        // projector can swap in a new class's graphics without
-        // walking the layer list.
-        let background_diagram: BackgroundDiagramHandle =
-            std::sync::Arc::new(std::sync::RwLock::new(None));
-        let decoration_idx = canvas
-            .layers
-            .iter()
-            .position(|l| l.name() != "grid")
-            .unwrap_or(canvas.layers.len());
-        canvas.layers.insert(
-            decoration_idx,
-            Box::new(decorations::DiagramDecorationLayer {
-                data: background_diagram.clone(),
-            }),
-        );
-        // Pulse-glow layer goes at the END of the layer list so the
-        // ring paints ON TOP of nodes/edges/selection — matches
-        // Figma's outer-glow which is visible regardless of underlying
-        // chrome. See `docs/architecture/20-domain-modelica.md` § 9c.4.
-        let pulse_handle: PulseHandle = std::sync::Arc::new(std::sync::RwLock::new(Vec::new()));
-        canvas.layers.push(Box::new(PulseGlowLayer {
-            data: pulse_handle.clone(),
-        }));
-        let edge_pulse_handle: EdgePulseHandle =
-            std::sync::Arc::new(std::sync::RwLock::new(Vec::new()));
-        canvas.layers.push(Box::new(EdgePulseLayer {
-            data: edge_pulse_handle.clone(),
-        }));
-        Self {
-            canvas,
-            last_seen_gen: 0,
-            canvas_acked_gen: 0,
-            last_seen_source_hash: 0,
-            pending_fit: false,
-            pending_component: None,
-            last_seen_target: None,
-            target_unit_instance: None,
-            projection_error: None,
-            projection_wait: None,
-            context_menu: None,
-            projection_task: None,
-            background_diagram,
-            pulse_handle,
-            edge_pulse_handle,
-            pending_view: None,
-            force_reproject: false,
-            semantic_mode: false,
-            semantic_epoch: 0,
-        }
-    }
-}
-
-/// Per-panel state carried across frames. Stored as a Bevy resource
-/// so the panel's `render` can pull it out via `world.resource_mut`.
-///
-/// Per-tab key for [`CanvasDiagramState`]. Each tab owns its own
-/// `CanvasDocState` (viewport, selection, scene, projection task)
-/// so two tabs viewing the same `(doc, drilled_class)` can pan,
-/// zoom, and select independently.
-pub type CanvasKey = crate::model_tabs_types::TabId;
-/// Reserved key for the singleton diagram panel when no model-tab render
-/// context is installed. Model tabs allocate ids from one upward.
+/// The diagrams of all tabs. Each tab has its own, so two tabs with the same
+/// class have separate views and selections.
 #[derive(Resource, Default)]
 pub struct CanvasDiagramState {
-    per_tab: std::collections::HashMap<CanvasKey, CanvasDocState>,
-    /// Doc-id sidecar for fast `drop_doc(doc)` and `iter_doc_ids`.
-    /// Updated on every `get_mut_for_tab` insert.
-    tab_doc: std::collections::HashMap<CanvasKey, lunco_doc::DocumentId>,
-    /// Canvas state for the mounted diagram before it has a document.
-    /// This is intentionally separate from document state so an empty
-    /// workbench cannot accidentally mutate or display another document's
-    /// scene.
-    unbound: CanvasDocState,
-    /// Hot-exit camera restore, keyed by document. Populated by
-    /// [`stash_pending_view`](Self::stash_pending_view) when a document
-    /// is restored from the per-Twin workspace-state (its tab doesn't
-    /// exist yet at restore time). When the tab's `CanvasDocState` is
-    /// first created in [`get_mut_for_tab`](Self::get_mut_for_tab) the
-    /// saved viewport is moved onto it; the initial projection then
-    /// `snap_to`s it instead of fitting.
-    pending_view_restore: std::collections::HashMap<lunco_doc::DocumentId, lunco_canvas::Viewport>,
-    /// Reusable slow-frame phase buffer. Diagnostics are continuous render
-    /// work too; retain the capacity rather than allocating a new Vec for
-    /// every canvas paint that crosses a phase threshold.
-    pub(crate) phase_log: Vec<(&'static str, f64)>,
+    tabs: std::collections::BTreeMap<TabId, (DocumentId, CanvasDocState)>,
+    /// Views of restored documents, for the first tab that shows each.
+    pending_view_restore: std::collections::HashMap<DocumentId, Viewport>,
 }
 
 impl CanvasDiagramState {
-    /// Mark every document-bound tab for a one-shot
-    /// re-projection. Called when the source library standard library becomes resident so
-    /// diagrams projected before its icons were available re-resolve them
-    /// (otherwise standard-library components stay as blank boxes until the
-    /// source is next edited). Re-projects in place — no camera reset.
+    /// Project every diagram once more in place.
     pub fn request_reproject_all(&mut self) {
-        for st in self.per_tab.values_mut() {
-            st.force_reproject = true;
+        for (_, state) in self.tabs.values_mut() {
+            state.force_reproject = true;
         }
     }
 
     /// End every source-root wait that includes `root`, which has loaded or
-    /// failed. The wait's status entry ends with it, whether or not its tab is
-    /// painted; the next projection of that tab reads the root's new state.
+    /// failed. The next projection reads the root's new state.
     pub fn end_source_root_waits(&mut self, root: &str) {
-        for st in self.per_tab.values_mut() {
-            if st
-                .projection_wait
-                .as_ref()
-                .is_some_and(|wait| wait.roots.iter().any(|waiting| waiting == root))
-            {
-                st.projection_wait = None;
+        for (_, state) in self.tabs.values_mut() {
+            let wait = state.projection_wait.as_ref();
+            if wait.is_some_and(|wait| wait.roots.iter().any(|waiting| waiting == root)) {
+                state.projection_wait = None;
             }
         }
     }
 
     /// End every source-root wait of `doc` at `generation` with `error`.
-    pub fn reject_source_root_wait(
-        &mut self,
-        doc: lunco_doc::DocumentId,
-        generation: u64,
-        error: &str,
-    ) {
-        for st in self.per_tab.values_mut() {
-            if st
-                .projection_wait
-                .as_ref()
-                .is_some_and(|wait| wait.doc == doc && wait.generation == generation)
-            {
-                st.projection_wait = None;
-                st.projection_error = Some(format!(
+    pub fn reject_source_root_wait(&mut self, doc: DocumentId, generation: u64, error: &str) {
+        for (_, state) in self.tabs.values_mut() {
+            let wait = state.projection_wait.as_ref();
+            if wait.is_some_and(|wait| wait.doc == doc && wait.generation == generation) {
+                state.projection_wait = None;
+                state.projection_error = Some(format!(
                     "Modelica source dependencies could not be admitted: {error}"
                 ));
             }
         }
     }
 
-    /// Document-scoped lookup. Resolves to the first tab viewing
-    /// `doc`, or the shared fallback when `doc` is `None` /
-    /// no tab has been opened yet. Non-render callers (event
-    /// observers, ops layer) still use this; the canvas render path
-    /// keys explicitly by `get_for_tab`.
-    pub fn get(&self, doc: Option<lunco_doc::DocumentId>) -> &CanvasDocState {
-        match doc.and_then(|d| self.first_tab_for(d)) {
-            Some(tab_id) => self.per_tab.get(&tab_id).unwrap_or(&self.unbound),
-            None => &self.unbound,
+    pub fn tab(&self, tab: TabId) -> Option<&CanvasDocState> {
+        self.tabs.get(&tab).map(|(_, state)| state)
+    }
+
+    pub fn tab_mut(&mut self, tab: TabId) -> Option<&mut CanvasDocState> {
+        self.tabs.get_mut(&tab).map(|(_, state)| state)
+    }
+
+    /// The documents that a tab shows as a diagram.
+    pub fn docs(&self) -> std::collections::BTreeSet<DocumentId> {
+        self.tabs.values().map(|(doc, _)| *doc).collect()
+    }
+
+    pub fn doc_of(&self, tab: TabId) -> Option<DocumentId> {
+        self.tabs.get(&tab).map(|(doc, _)| *doc)
+    }
+
+    /// The diagram of a tab, new if the tab had none or showed another document.
+    pub fn get_mut_for_tab(&mut self, tab: TabId, doc: DocumentId) -> &mut CanvasDocState {
+        if self.doc_of(tab) != Some(doc) {
+            let pending_view = self.pending_view_restore.remove(&doc);
+            let state = CanvasDocState {
+                pending_view,
+                ..default()
+            };
+            self.tabs.insert(tab, (doc, state));
         }
+        let (_, state) = self.tabs.get_mut(&tab).expect("the tab was just added");
+        state
     }
 
-    /// Document-scoped mutable lookup; routes to the first tab viewing
-    /// `doc`. **Does not allocate** on a `None`/missing-doc path —
-    /// returns the fallback. Callers that *need* an entry should
-    /// pass an explicit `tab_id` via `get_mut_for_tab`.
-    pub fn get_mut(&mut self, doc: Option<lunco_doc::DocumentId>) -> &mut CanvasDocState {
-        match doc.and_then(|d| self.first_tab_for(d)) {
-            Some(tab_id) => self.per_tab.get_mut(&tab_id).unwrap_or(&mut self.unbound),
-            None => &mut self.unbound,
-        }
-    }
-
-    /// Read-only view scoped to a specific tab.
-    ///
-    /// A tab can be visible before its document-bound state is created. This
-    /// happens during perspective restoration and on the first frame after a
-    /// tab is opened. Such a tab is still an unbound canvas, so reads must use
-    /// the independent unbound state rather than panic or borrow another
-    /// tab's scene. The mutable render lookup creates the tab entry as soon as
-    /// a document is available.
-    pub fn get_for_tab(&self, tab_id: CanvasKey) -> &CanvasDocState {
-        self.per_tab.get(&tab_id).unwrap_or(&self.unbound)
-    }
-
-    /// Mutable per-tab view, creating the entry on first access.
-    /// `doc` is recorded in the sidecar so `drop_doc` /
-    /// `iter_doc_ids` stay cheap.
-    pub fn get_mut_for_tab(
-        &mut self,
-        tab_id: CanvasKey,
-        doc: lunco_doc::DocumentId,
-    ) -> &mut CanvasDocState {
-        self.tab_doc.entry(tab_id).or_insert(doc);
-        // Seed a hot-exit-restored camera onto the *first* tab opened for
-        // a restored doc. `remove` returns `Some` only on that first
-        // entry creation; later calls are a cheap empty-map miss.
-        let restored_view = self.pending_view_restore.remove(&doc);
-        let entry = self.per_tab.entry(tab_id).or_default();
-        if let Some(v) = restored_view {
-            entry.pending_view = Some(v);
-        }
-        entry
-    }
-
-    /// Stash a hot-exit-restored [`lunco_canvas::Viewport`] for `doc`.
-    /// Applied to the doc's first tab when it's created (see
-    /// [`get_mut_for_tab`](Self::get_mut_for_tab)). Called by the Modelica
-    /// session codec on workspace-state restore.
-    pub fn stash_pending_view(&mut self, doc: lunco_doc::DocumentId, view: lunco_canvas::Viewport) {
+    /// Keep the view of a restored document until a tab shows it.
+    pub fn stash_pending_view(&mut self, doc: DocumentId, view: Viewport) {
         self.pending_view_restore.insert(doc, view);
     }
 
-    /// Iterate `(tab_id, doc_id)` for every tab known to the per-tab
-    /// state map. Used by sibling-sync invalidation in `apply_ops` to
-    /// find tabs viewing the just-edited doc.
-    pub fn tab_doc_iter(&self) -> impl Iterator<Item = (CanvasKey, lunco_doc::DocumentId)> + '_ {
-        self.tab_doc.iter().map(|(&tab, &doc)| (tab, doc))
+    /// Drop the diagrams of a document that left the registry.
+    pub fn drop_doc(&mut self, doc: DocumentId) {
+        self.tabs.retain(|_, (of, _)| *of != doc);
+        self.pending_view_restore.remove(&doc);
     }
 
-    /// Render-context lookup: route to the active tab when one is in
-    /// scope (during a panel render), fall back to first-tab
-    /// semantics otherwise (observers, off-render systems).
-    ///
-    /// This is the canonical lookup for code that runs inside the
-    /// canvas render path or any UI handler called from it
-    /// (right-click menus, palette drop, etc.). Outside render the
-    /// `TabRenderContext.tab_id` is `None` and we fall back to the
-    /// first-tab path — matches the document-scoped observer behaviour
-    /// per-doc, which is what observer-time code wants.
-    pub fn get_for_render(
-        &self,
-        render_tab_id: Option<CanvasKey>,
-        doc: Option<lunco_doc::DocumentId>,
-    ) -> &CanvasDocState {
-        match render_tab_id {
-            Some(t) => self.get_for_tab(t),
-            None => self.get(doc),
-        }
+    /// Drop the diagram of a closed tab.
+    pub fn drop_tab(&mut self, tab: TabId) {
+        self.tabs.remove(&tab);
     }
 
-    /// Mutable counterpart of `get_for_render`. When both
-    /// `render_tab_id` and `doc` are populated, allocates a per-tab
-    /// entry; otherwise routes through the document-scoped first-tab path.
-    pub fn get_mut_for_render(
-        &mut self,
-        render_tab_id: Option<CanvasKey>,
-        doc: Option<lunco_doc::DocumentId>,
-    ) -> &mut CanvasDocState {
-        match (render_tab_id, doc) {
-            (Some(t), Some(d)) => self.get_mut_for_tab(t, d),
-            _ => self.get_mut(doc),
-        }
+    /// The diagram of the first tab that shows a document.
+    pub fn get_for_doc(&self, doc: DocumentId) -> Option<&CanvasDocState> {
+        let mut tabs = self.tabs.values();
+        tabs.find(|(of, _)| *of == doc).map(|(_, state)| state)
     }
 
-    /// First TabId viewing `doc`. Determinism is best-effort
-    /// (HashMap iteration); use only for document-scoped operations
-    /// that intentionally fan out to one representative tab.
-    fn first_tab_for(&self, doc: lunco_doc::DocumentId) -> Option<CanvasKey> {
-        self.tab_doc
-            .iter()
-            .find_map(|(tab_id, d)| (*d == doc).then_some(*tab_id))
+    pub fn get_mut_for_doc(&mut self, doc: DocumentId) -> Option<&mut CanvasDocState> {
+        let mut tabs = self.tabs.values_mut();
+        tabs.find(|(of, _)| *of == doc).map(|(_, state)| state)
     }
 
-    /// The existing document-scoped renderer's selected state. Canvas commands
-    /// targeting the visible singleton must address this same projection,
-    /// rather than an unrelated primary model tab on the same document.
-    pub(crate) fn singleton_tab_for(&self, doc: lunco_doc::DocumentId) -> Option<CanvasKey> {
-        self.first_tab_for(doc)
-    }
-
-    /// Drop every per-tab entry for `doc` when its document leaves the registry.
-    pub fn drop_doc(&mut self, doc: lunco_doc::DocumentId) {
-        let to_drop: Vec<CanvasKey> = self
-            .tab_doc
-            .iter()
-            .filter_map(|(t, d)| (*d == doc).then_some(*t))
-            .collect();
-        for t in to_drop {
-            self.per_tab.remove(&t);
-            self.tab_doc.remove(&t);
-        }
-    }
-
-    /// Drop a single tab's canvas state. Called when a tab is
-    /// closed (different from closing a document).
-    pub fn drop_tab(&mut self, tab_id: CanvasKey) {
-        self.per_tab.remove(&tab_id);
-        self.tab_doc.remove(&tab_id);
-    }
-
-    /// Iterate the *distinct* document ids that currently have
-    /// canvas state across any open tab.
-    pub fn iter_doc_ids(&self) -> impl Iterator<Item = lunco_doc::DocumentId> + '_ {
-        let mut seen = std::collections::HashSet::new();
-        self.tab_doc
-            .values()
-            .filter_map(move |d| seen.insert(*d).then_some(*d))
-    }
-
-    /// Read-only state for an explicit doc id, or `None` when no
-    /// tab has been opened on it. Returns whichever tab matched
-    /// first; for one-tab-per-doc consumers (the common case) this
-    /// is the only one anyway.
-    pub fn get_for_doc(&self, doc: lunco_doc::DocumentId) -> Option<&CanvasDocState> {
-        self.first_tab_for(doc).and_then(|t| self.per_tab.get(&t))
-    }
-
-    /// Mutable state for one document, when a tab for that document exists.
-    /// Callers that create UI state must use [`Self::get_mut_for_tab`] with
-    /// the owning tab id instead of silently allocating a shared document
-    /// state.
-    pub fn get_mut_for_doc(&mut self, doc: lunco_doc::DocumentId) -> Option<&mut CanvasDocState> {
-        let tab = self.first_tab_for(doc)?;
-        self.per_tab.get_mut(&tab)
-    }
-
-    /// Has any tab on this doc ever been projected?
-    pub fn has_entry(&self, doc: lunco_doc::DocumentId) -> bool {
-        self.first_tab_for(doc).is_some()
-    }
-
-    /// Has *this specific tab* ever been projected? Renders the
-    /// canvas use this to force a first-paint projection on a
-    /// freshly-mounted tab.
-    pub fn has_entry_for_tab(&self, tab_id: CanvasKey) -> bool {
-        self.per_tab.contains_key(&tab_id)
-    }
-
-    /// Mutable iterator over `(tab_id, doc, state)` triples. Used
-    /// by the inactive-tab projection-cancel system to flip
-    /// `projection_task.cancel` on every non-active tab.
     pub fn iter_mut(
         &mut self,
-    ) -> impl Iterator<Item = (CanvasKey, lunco_doc::DocumentId, &mut CanvasDocState)> + '_ {
-        let tab_doc = &self.tab_doc;
-        self.per_tab.iter_mut().map(move |(tab_id, state)| {
-            let doc = tab_doc
-                .get(tab_id)
-                .copied()
-                .unwrap_or_else(|| lunco_doc::DocumentId::new(0));
-            (*tab_id, doc, state)
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::CanvasDiagramState;
-    use lunco_doc::DocumentId;
-
-    #[test]
-    fn reading_a_tab_before_first_paint_uses_only_unbound_state() {
-        let state = CanvasDiagramState::default();
-        let tab_id = 17;
-        let doc = DocumentId::new(1);
-
-        assert!(!state.has_entry_for_tab(tab_id));
-        let unbound = state.get_for_tab(tab_id) as *const _;
-        let render = state.get_for_render(Some(tab_id), Some(doc)) as *const _;
-        assert_eq!(unbound, render);
-        assert_eq!(state.get_for_tab(tab_id).canvas.scene.node_count(), 0);
-    }
-
-    #[test]
-    fn mutable_render_lookup_binds_tab_without_cross_tab_fallback() {
-        let mut state = CanvasDiagramState::default();
-        let first_tab = 17;
-        let second_tab = 18;
-        let doc = DocumentId::new(1);
-
-        state
-            .get_mut_for_render(Some(first_tab), Some(doc))
-            .last_seen_gen = 42;
-
-        assert!(state.has_entry_for_tab(first_tab));
-        assert_eq!(
-            state
-                .get_for_render(Some(first_tab), Some(doc))
-                .last_seen_gen,
-            42
-        );
-        assert!(!state.has_entry_for_tab(second_tab));
-        assert_eq!(
-            state
-                .get_for_render(Some(second_tab), Some(doc))
-                .last_seen_gen,
-            0
-        );
+    ) -> impl Iterator<Item = (TabId, DocumentId, &mut CanvasDocState)> + '_ {
+        let tabs = self.tabs.iter_mut();
+        tabs.map(|(tab, (doc, state))| (*tab, *doc, state))
     }
 }
 
@@ -781,90 +336,10 @@ pub fn cancel_inactive_projections(
     }
 }
 
-// ─── Animation: pending API-focus queue ────────────────────────────────
-//
-// Implements the `OpOrigin::Api` half of `docs/architecture/20-domain-modelica.md`
-// § 9c.5 (batch focus debounce). When an API caller adds a component,
-// the API command observer writes a `PendingApiFocus` entry; this
-// canvas-side system polls it each frame and, once the named node has
-// landed in the projected scene, calls `viewport.set_target` to ease
-// the camera onto it. The viewport's built-in tween (`set_target` +
-// `tick` in `lunco-canvas/viewport.rs`) handles the actual smoothing
-// — there is no separate animation system here.
-//
-// Why a queue rather than a direct-call observer: `AddComponent`
-// applies synchronously, but the canvas reprojects asynchronously
-// (off-thread parse → `projection_task`), so the new node isn't in
-// `scene` for one or more frames. The queue waits patiently and
-// applies the focus the moment the node appears.
-//
-// Batch debounce: when the queue contains multiple entries within a
-// `BATCH_WINDOW`, the focus collapses to a single FitVisible over the
-// accumulated set instead of ping-ponging between centroids — so a
-// scripted N-component build animates into a single framed shot at
-// the end. See § 9c.5 for the full rationale.
-//
-// TODO(modelica.canvas.add.focus_behavior): make None / Center /
-// FitVisible settings-driven. Today the policy is hardcoded:
-// single-add → Center, batch → FitVisible.
-//
-// TODO(modelica.canvas.add.batch_debounce_ms): expose `BATCH_WINDOW`
-// as a setting.
-//
-// Pulse glow (§ 9c.4): the focus driver below also pushes matched
-// (NodeId, started_at) pairs into the per-doc `PulseHandle`. The
-// `PulseGlowLayer` (registered last in the canvas's layer list, so it
-// paints on top) walks those entries each frame and draws a soft
-// outer ring with alpha decaying linearly over `PULSE_DURATION`.
-//
-// TODO(modelica.canvas.animation.pulse_ms): expose `PULSE_DURATION`
-// as a setting (0 = disable). Today it's hardcoded to 1.0 s.
-
-/// Snapshot of a right-click: where to anchor the popup + what it
-/// was targeted at. Close handling is done via egui's
-/// `clicked_elsewhere()` on the popup's Response — no manual timer.
-#[derive(Debug, Clone)]
-pub struct PendingContextMenu {
-    pub screen_pos: egui::Pos2,
-    /// World position at click time — used when an "Add component"
-    /// entry is selected so the new component lands where the user
-    /// right-clicked, not at (0,0).
-    pub world_pos: lunco_canvas::Pos,
-    pub target: ContextMenuTarget,
-}
-
-#[derive(Debug, Clone)]
-pub enum ContextMenuTarget {
-    Node(lunco_canvas::NodeId),
-    /// Right-click on an edge. `hit` classifies which part of the wire
-    /// the click landed on — Body for plain wire body (delete /
-    /// properties / etc.), Corner for an interior waypoint handle
-    /// (delete bend), Segment for a segment midpoint (insert bend).
-    /// `world_pos` is the click position in world coords; the
-    /// insert-bend handler uses it as the new waypoint's location.
-    Edge(lunco_canvas::EdgeId, lunco_canvas::EdgeHitKind),
-    Empty,
-}
-
-// ─── Panel ─────────────────────────────────────────────────────────
-
-// ─── source library package tree (for nested add-component menu) ──────────────
-
-// ─── Context-menu renderers ────────────────────────────────────────
-
-/// Shorthand used by free helpers that don't already have the
-/// active doc threaded through.
-///
-/// Prefers the per-render-call [`TabRenderContext`](crate::model_tabs_types::TabRenderContext)
-/// so canvas bodies on a split see their own tab, then falls back
-/// to the workspace-wide focused tab. Code paths that aren't part
-/// of a tab body render (event observers, side-panel systems) hit
-/// the fallback.
-pub fn active_doc_from_world(world: &World) -> Option<lunco_doc::DocumentId> {
-    if let Some((doc, _)) = world
-        .get_resource::<crate::model_tabs_types::TabRenderContext>()
-        .and_then(|c| c.current())
-    {
+/// The document of the tab that is being rendered, or else the active one.
+pub fn active_doc_from_world(world: &World) -> Option<DocumentId> {
+    let rendered = world.get_resource::<TabRenderContext>();
+    if let Some((doc, _)) = rendered.and_then(|context| context.current()) {
         return Some(doc);
     }
     world
@@ -872,51 +347,18 @@ pub fn active_doc_from_world(world: &World) -> Option<lunco_doc::DocumentId> {
         .active_document
 }
 
-/// `PanelCtx` sibling of [`active_doc_from_world`] — same precedence,
-/// reading resources through the capability-narrowed panel context.
-pub fn active_doc_from_world_ctx(
-    ctx: &lunco_workbench_core::PanelCtx,
-) -> Option<lunco_doc::DocumentId> {
-    if let Some((doc, _)) = ctx
-        .resource::<crate::model_tabs_types::TabRenderContext>()
-        .and_then(|c| c.current())
-    {
+/// [`active_doc_from_world`] for a panel.
+pub fn active_doc_from_world_ctx(ctx: &lunco_workbench_core::PanelCtx) -> Option<DocumentId> {
+    let rendered = ctx.resource::<TabRenderContext>();
+    if let Some((doc, _)) = rendered.and_then(|context| context.current()) {
         return Some(doc);
     }
-    ctx.resource::<lunco_workspace::WorkspaceResource>()
-        .and_then(|w| w.active_document)
+    ctx.resource::<lunco_workspace::WorkspaceResource>()?
+        .active_document
 }
 
-/// `(doc, drilled_class)` for the currently-rendering tab body, read through the
-/// capability-narrowed [`PanelCtx`](lunco_workbench_core::PanelCtx). Falls back to
-/// `(active_document, DrilledInClassNames[doc])` when no tab body is rendering.
-#[cfg(feature = "ui")]
-pub(super) fn render_target_ctx(
-    ctx: &lunco_workbench_core::PanelCtx,
-) -> Option<(lunco_doc::DocumentId, Option<String>)> {
-    if let Some(tc) = ctx.resource::<crate::model_tabs_types::TabRenderContext>() {
-        if let Some(doc) = tc.doc {
-            return Some((doc, tc.drilled_class.clone()));
-        }
-    }
-    let doc = ctx
-        .resource::<lunco_workspace::WorkspaceResource>()
-        .and_then(|w| w.active_document)?;
-    let drilled = crate::ui::context::drilled_class_for_doc(ctx, doc);
-    Some((doc, drilled))
-}
-
-// Insert a plot scene node anchored at `click_world`. `entity_bits = 0`
-// + empty `signal_path` is the unbound form — the visual draws an
-// empty card the user can resize and bind later from the inspector.
-
-// ─── Drill-in loading overlay ──────────────────────────────────────
-
-// ─── Drill-in ───────────────────────────────────────────────────────
-
-/// User-facing canvas snap settings, read each frame by the canvas
-/// render path and pushed onto [`lunco_canvas::Canvas::snap`]. Off by
-/// default; the Settings menu flips `enabled` and picks the step.
+/// The grid moved nodes stop at. The Settings menu flips `enabled` and picks
+/// the step.
 ///
 /// Step is in Modelica world units (not screen pixels) so the visible
 /// grid spacing stays constant across zooms. Typical choices for the
@@ -945,4 +387,29 @@ impl Default for CanvasSnapSettings {
     }
 }
 
-// ─── Doc-op translation ─────────────────────────────────────────────
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tabs_of_one_document_have_their_own_diagrams() {
+        let mut state = CanvasDiagramState::default();
+        let doc = DocumentId::new(1);
+        assert!(state.tab(17).is_none());
+        state.get_mut_for_tab(17, doc).last_seen_gen = 42;
+        assert_eq!(state.get_mut_for_tab(18, doc).last_seen_gen, 0);
+        assert_eq!(state.tab(17).unwrap().last_seen_gen, 42);
+        state.drop_tab(17);
+        assert!(state.tab(17).is_none());
+        assert!(state.get_for_doc(doc).is_some());
+    }
+
+    #[test]
+    fn a_tab_that_shows_another_document_starts_anew() {
+        let mut state = CanvasDiagramState::default();
+        let [first, second] = [1, 2].map(DocumentId::new);
+        state.get_mut_for_tab(17, first).last_seen_gen = 42;
+        assert_eq!(state.get_mut_for_tab(17, second).last_seen_gen, 0);
+        assert!(state.get_for_doc(first).is_none());
+    }
+}

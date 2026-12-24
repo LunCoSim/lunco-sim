@@ -156,13 +156,6 @@ pub(super) fn resolve_doc_or_active(world: &World, raw: DocumentId) -> Option<Do
     }
 }
 
-pub(super) fn approx_screen_rect() -> lunco_canvas::Rect {
-    lunco_canvas::Rect::from_min_max(
-        lunco_canvas::Pos::new(0.0, 0.0),
-        lunco_canvas::Pos::new(800.0, 600.0),
-    )
-}
-
 fn register_modelica_uri_handler(mut registry: ResMut<lunco_workbench_core::uri::UriRegistry>) {
     registry.register(std::sync::Arc::new(
         crate::ui::uri_handler::ModelicaUriHandler,

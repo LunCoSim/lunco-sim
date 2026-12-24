@@ -1,50 +1,55 @@
-//! Projection task management and polling.
+//! Projects the shown class in the background and puts the result in its tab's
+//! state.
 
-use super::super::projection::{
+use super::projection::{
     ProjectedScene, project_scene, projection_relevant_source_hash, target_unit_instance,
 };
-use super::super::{
+use super::{
     CanvasDiagramState, DiagramProjectionLimits, ProjectionDependencyWait, ProjectionOutcome,
-    ProjectionTask, active_doc_from_world_ctx, decorations, render_target_ctx,
+    ProjectionTask, decorations,
 };
 use crate::model_tabs::ModelTabs;
+use crate::model_tabs_types::TabId;
 use crate::ui::document_context::ModelicaDocuments;
-use bevy_egui::egui;
+use bevy::prelude::*;
 use lunco_canvas::Scene;
-use lunco_doc::Document;
+use lunco_doc::{Document, DocumentId};
 use lunco_modelica_ast::ModelicaDefinitionExt;
-use lunco_workbench_core::PanelCtx;
+use lunco_status_core::status_bus::{BusyScope, StatusBus};
 
-pub(crate) fn poll_and_swap_projection(
-    ui: &mut egui::Ui,
-    ctx: &mut PanelCtx,
-    state: &mut CanvasDiagramState,
-    render_tab_id: Option<crate::model_tabs_types::TabId>,
-) {
-    let active_doc = active_doc_from_world_ctx(ctx);
-    let current_gen_for_deadline = active_doc.and_then(|d| {
-        ctx.resource::<ModelicaDocuments>()
-            .and_then(|r| r.host(d))
-            .map(|h| h.document().generation())
-    });
+/// What a tab shows a diagram of.
+pub(super) struct Target {
+    pub tab: TabId,
+    pub doc: DocumentId,
+    /// The tab's own class, or else the document's.
+    pub class: Option<String>,
+}
 
-    let docstate = state.get_mut_for_render(render_tab_id, active_doc);
+impl Target {
+    pub(super) fn new(world: &World, tab: TabId, doc: DocumentId, class: Option<String>) -> Self {
+        let shared = || world.get_resource::<ModelTabs>()?.shared_drilled_class(doc);
+        let class = class
+            .or_else(shared)
+            .or_else(|| crate::sim_default::default_simulation_class_in(world, doc));
+        Self { tab, doc, class }
+    }
+}
+
+pub(super) fn poll(world: &mut World, state: &mut CanvasDiagramState, target: &Target) {
+    let current_gen_for_deadline = world
+        .resource::<ModelicaDocuments>()
+        .host(target.doc)
+        .map(|host| host.document().generation());
+
+    let docstate = state.get_mut_for_tab(target.tab, target.doc);
     let is_initial_projection = docstate.last_seen_gen == 0;
 
     if docstate.projection_wait.as_ref().is_some_and(|wait| {
-        Some(wait.doc) != active_doc || Some(wait.generation) != current_gen_for_deadline
+        wait.doc != target.doc || Some(wait.generation) != current_gen_for_deadline
     }) {
         docstate.projection_wait = None;
         docstate.projection_error = None;
         docstate.force_reproject = true;
-    }
-
-    if let Some(wait) = docstate.projection_wait.as_ref() {
-        let remaining = wait.deadline.saturating_sub(wait.started_at.elapsed());
-        if !remaining.is_zero() {
-            ui.ctx()
-                .request_repaint_after(remaining.min(std::time::Duration::from_millis(250)));
-        }
     }
 
     let timed_out = docstate
@@ -87,7 +92,6 @@ pub(crate) fn poll_and_swap_projection(
             bevy::log::warn!("[CanvasDiagram] {error}");
             docstate.projection_error = Some(error);
         }
-        ui.ctx().request_repaint();
     }
 
     if docstate.projection_task.as_ref().is_some_and(|task| {
@@ -98,7 +102,6 @@ pub(crate) fn poll_and_swap_projection(
             task.cancel
                 .store(true, std::sync::atomic::Ordering::Relaxed);
         }
-        ui.ctx().request_repaint();
         return;
     }
     let done_task = docstate.projection_task.as_mut().and_then(|t| {
@@ -113,15 +116,6 @@ pub(crate) fn poll_and_swap_projection(
         })
     });
 
-    let done_task = done_task.and_then(|(r#gen, doc, target, source_hash, projected)| {
-        if r#gen < docstate.canvas_acked_gen {
-            docstate.projection_task = None;
-            None
-        } else {
-            Some((r#gen, doc, target, source_hash, projected))
-        }
-    });
-
     if let Some((r#gen, task_doc, target, source_hash, projected)) = done_task {
         let projected = match projected {
             Ok(ProjectionOutcome::Ready(projected)) => projected,
@@ -131,8 +125,8 @@ pub(crate) fn poll_and_swap_projection(
                 docstate.last_seen_gen = r#gen;
                 docstate.last_seen_target = target.clone();
                 docstate.last_seen_source_hash = source_hash;
-                let Some(handle) = ctx
-                    .resource::<crate::engine_resource::ModelicaEngineHandle>()
+                let Some(handle) = world
+                    .get_resource::<crate::engine_resource::ModelicaEngineHandle>()
                     .cloned()
                 else {
                     docstate.projection_error = Some(
@@ -140,7 +134,6 @@ pub(crate) fn poll_and_swap_projection(
                             .to_owned(),
                     );
                     docstate.projection_task = None;
-                    ui.ctx().request_repaint();
                     return;
                 };
                 let unresolved_roots = if let Some(mut engine) = handle.try_lock() {
@@ -155,31 +148,28 @@ pub(crate) fn poll_and_swap_projection(
                     docstate.projection_task = None;
                     docstate.projection_wait = None;
                     docstate.force_reproject = true;
-                    ui.ctx().request_repaint();
                     return;
                 }
                 // The simulation World owns the source-root registry. A refusal
                 // arrives as `ModelicaSourceRootsRejected`; each admitted root
                 // that loads or fails arrives as `SourceRootChanged`.
-                ctx.trigger(lunco_modelica_api::source_roots::AdmitModelicaSourceRoots {
-                    doc: task_doc,
-                    generation: r#gen,
-                    roots: unresolved_roots.clone(),
-                });
+                // The answer finds the wait below in place.
+                world.commands().trigger(
+                    lunco_modelica_api::source_roots::AdmitModelicaSourceRoots {
+                        doc: task_doc,
+                        generation: r#gen,
+                        roots: unresolved_roots.clone(),
+                    },
+                );
                 let pending_roots = unresolved_roots;
-                let deadline = ctx
-                    .resource::<DiagramProjectionLimits>()
+                let deadline = world
+                    .get_resource::<DiagramProjectionLimits>()
                     .map(|limits| limits.max_duration)
                     .unwrap_or(std::time::Duration::from_secs(60));
                 let label = format!("Waiting for Modelica sources: {}", pending_roots.join(", "));
-                let busy =
-                    ctx.resource_scope::<lunco_status_core::status_bus::StatusBus, _>(|_, bus| {
-                        bus.begin(
-                            lunco_status_core::status_bus::BusyScope::Document(task_doc.0),
-                            "projection",
-                            label,
-                        )
-                    });
+                let scope = BusyScope::Document(task_doc.0);
+                let bus = world.get_resource_mut::<StatusBus>();
+                let busy = bus.map(|mut bus| bus.begin(scope, "projection", label));
                 docstate.projection_task = None;
                 docstate.projection_error = None;
                 docstate.projection_wait = busy.map(|busy| {
@@ -198,7 +188,6 @@ pub(crate) fn poll_and_swap_projection(
                         "status reporting is unavailable while Modelica sources load".to_owned(),
                     );
                 }
-                ui.ctx().request_repaint();
                 return;
             }
             Err(error) => {
@@ -216,7 +205,6 @@ pub(crate) fn poll_and_swap_projection(
                 docstate.last_seen_gen = r#gen;
                 docstate.last_seen_target = target;
                 docstate.last_seen_source_hash = source_hash;
-                ui.ctx().request_repaint();
                 return;
             }
         };
@@ -249,39 +237,11 @@ pub(crate) fn poll_and_swap_projection(
             })
             .collect();
 
-        let old_origin_to_id: std::collections::HashMap<String, lunco_canvas::NodeId> = docstate
-            .canvas
-            .scene
-            .nodes()
-            .filter_map(|(id, n)| n.origin.clone().map(|o| (o, *id)))
-            .collect();
-        let new_origin_to_id: std::collections::HashMap<String, lunco_canvas::NodeId> = scene
-            .nodes()
-            .filter_map(|(id, n)| n.origin.clone().map(|o| (o, *id)))
-            .collect();
-        let id_remap: std::collections::HashMap<lunco_canvas::NodeId, lunco_canvas::NodeId> =
-            old_origin_to_id
-                .iter()
-                .filter_map(|(origin, old_id)| {
-                    new_origin_to_id
-                        .get(origin)
-                        .map(|new_id| (*old_id, *new_id))
-                })
-                .collect();
-        docstate
-            .canvas
-            .tool
-            .remap_node_ids(&|old: lunco_canvas::NodeId| id_remap.get(&old).copied());
-
         let mut scene = scene;
-        let (bg_graphics, bg_plot_nodes): (Vec<_>, Vec<_>) = docstate
-            .background_diagram
-            .read()
-            .ok()
-            .and_then(|g| {
-                g.as_ref()
-                    .map(|(_, gfx, plots)| (gfx.clone(), plots.clone()))
-            })
+        let (bg_graphics, bg_plot_nodes) = docstate
+            .backdrop
+            .as_ref()
+            .map(|(_, graphics, plots)| (graphics.clone(), plots.clone()))
             .unwrap_or_default();
         // Tag source-backed plot tiles with the doc this task was
         // spawned for — *not* the world's current active doc. The
@@ -344,52 +304,35 @@ pub(crate) fn poll_and_swap_projection(
                 // fitting, so a reopened diagram looks exactly as at exit.
                 docstate.canvas.viewport.snap_to(saved.center, saved.zoom);
             } else {
-                // Defer the first fit until `render_diagram_canvas` has
-                // produced the actual canvas response rectangle. The panel
-                // UI may have a toolbar, split, or overlay above it, so the
-                // pre-widget `Ui::available_size()` is not a reliable camera
-                // viewport.
                 docstate.pending_fit = true;
             }
         }
-        ui.ctx().request_repaint();
-    } else if docstate.projection_task.is_some() {
-        ui.ctx().request_repaint();
     }
 }
 
-pub(crate) fn trigger_projection_if_needed(
-    ui: &mut egui::Ui,
-    ctx: &mut PanelCtx,
-    state: &mut CanvasDiagramState,
-    render_tab_id: Option<crate::model_tabs_types::TabId>,
-) {
-    let Some(doc_id) = active_doc_from_world_ctx(ctx) else {
-        return;
-    };
-    let r#gen = ctx
-        .resource::<ModelicaDocuments>()
+pub(super) fn start_if_needed(world: &mut World, state: &mut CanvasDiagramState, target: &Target) {
+    let doc_id = target.doc;
+    let r#gen = world
+        .get_resource::<ModelicaDocuments>()
         .and_then(|r| r.host(doc_id))
         .map(|h| h.document().generation())
         .unwrap_or(0);
 
-    let current_source = ctx
-        .resource::<ModelicaDocuments>()
+    let current_source = world
+        .get_resource::<ModelicaDocuments>()
         .and_then(|r| r.host(doc_id))
         .map(|h| h.document().source_arc())
         .unwrap_or_else(|| std::sync::Arc::<str>::from(""));
-    let current_source_hash = projection_relevant_source_hash(&current_source);
-    let live_target = render_target_ctx(ctx)
-        .filter(|(d, _)| *d == doc_id)
-        .and_then(|(_, drilled)| drilled)
-        .or_else(|| {
-            ctx.resource::<ModelTabs>()
-                .and_then(|t| t.shared_drilled_class(doc_id))
-        })
-        .or_else(|| crate::ui::context::default_simulation_class(ctx, doc_id));
+    let docstate = state.get_mut_for_tab(target.tab, doc_id);
+    let current_source_hash = match docstate.source_hash {
+        Some((of, hash)) if of == r#gen => hash,
+        _ => projection_relevant_source_hash(&current_source),
+    };
+    docstate.source_hash = Some((r#gen, current_source_hash));
+    let live_target = target.class.clone();
 
     {
-        let docstate = state.get_mut_for_render(render_tab_id, Some(doc_id));
+        let docstate = state.get_mut_for_tab(target.tab, doc_id);
         if docstate.projection_wait.as_ref().is_some_and(|wait| {
             wait.doc != doc_id
                 || wait.generation != r#gen
@@ -403,25 +346,16 @@ pub(crate) fn trigger_projection_if_needed(
     }
 
     let needs_project = {
-        let docstate = state.get_for_render(render_tab_id, Some(doc_id));
-        // Don't respawn while a projection is already in flight —
-        // otherwise every frame cancels and re-spawns the task,
-        // it never gets to complete, and the canvas stays blank.
+        let docstate = state.get_mut_for_tab(target.tab, doc_id);
         let task_in_flight = docstate.projection_task.is_some();
-        let first_render = !match render_tab_id {
-            Some(t) => state.has_entry_for_tab(t),
-            None => state.has_entry(doc_id),
-        };
-        let gen_advanced = r#gen != docstate.last_seen_gen && r#gen > docstate.canvas_acked_gen;
+        let first_render = docstate.last_seen_gen == 0;
+        let gen_advanced = r#gen != docstate.last_seen_gen;
         let target_changed = live_target != docstate.last_seen_target;
-        let ast_stale = ctx
-            .resource::<ModelicaDocuments>()
+        let ast_stale = world
+            .get_resource::<ModelicaDocuments>()
             .and_then(|r| r.host(doc_id))
             .map(|h| h.document().ast_is_stale())
             .unwrap_or(false);
-        if ast_stale {
-            ui.ctx().request_repaint();
-        }
         // One-shot re-projection requested when source library became resident — forces a
         // re-project so standard-library icons resolve, independent of gen/target.
         let dependency_changed = docstate.semantic_mode
@@ -429,8 +363,8 @@ pub(crate) fn trigger_projection_if_needed(
         let forced = dependency_changed
             || docstate.force_reproject
             || docstate.semantic_mode
-                != ctx
-                    .resource::<lunco_theme::DiagramPresentationSettings>()
+                != world
+                    .get_resource::<lunco_theme::DiagramPresentationSettings>()
                     .is_some_and(|s| s.semantic_zoom);
 
         !task_in_flight
@@ -443,12 +377,10 @@ pub(crate) fn trigger_projection_if_needed(
     };
 
     if needs_project {
-        spawn_projection_task(ctx, state, doc_id, r#gen, render_tab_id);
+        spawn_projection_task(world, state, doc_id, r#gen, target);
     } else {
-        let docstate = state.get_mut_for_render(render_tab_id, Some(doc_id));
-        if r#gen != docstate.last_seen_gen
-            && r#gen > docstate.canvas_acked_gen
-            && current_source_hash == docstate.last_seen_source_hash
+        let docstate = state.get_mut_for_tab(target.tab, doc_id);
+        if r#gen != docstate.last_seen_gen && current_source_hash == docstate.last_seen_source_hash
         {
             docstate.last_seen_gen = r#gen;
         }
@@ -490,14 +422,14 @@ fn missing_source_roots(
 }
 
 fn spawn_projection_task(
-    ctx: &mut PanelCtx,
+    world: &mut World,
     state: &mut CanvasDiagramState,
     doc_id: lunco_doc::DocumentId,
     r#gen: u64,
-    render_tab_id: Option<crate::model_tabs_types::TabId>,
+    target: &Target,
 ) {
     let resolved = {
-        let registry = match ctx.resource::<ModelicaDocuments>() {
+        let registry = match world.get_resource::<ModelicaDocuments>() {
             Some(r) => r,
             None => return,
         };
@@ -508,7 +440,7 @@ fn spawn_projection_task(
             // already 1 — and that placeholder has no parse errors, so
             // `strict_ast()` hands back `Some(empty StoredDefinition)`. The
             // very first canvas render (`first_render`) bypasses the
-            // `ast_stale` guard in `trigger_projection_if_needed` and would
+            // `ast_stale` guard in `start_if_needed` and would
             // otherwise project this empty AST → 0 nodes → `last_seen_gen`
             // pinned to the current generation. The async parse then lands at
             // the SAME generation (parse install doesn't bump it), so
@@ -530,51 +462,40 @@ fn spawn_projection_task(
         None => {
             // Parsing is tracked by the document owner; projection waits for a current AST.
             // Consume the one-shot source library-ready reprojection request too. If we
-            // leave `force_reproject` set, `trigger_projection_if_needed`
+            // leave `force_reproject` set, `start_if_needed`
             // re-enters every frame (forced=true) and we spin here until the
             // AST lands — wasted work each frame. Safe to drop: when the
             // async parse completes it bumps the generation, and
             // first_render/gen_advanced re-spawns the projection with source library now
             // resident, so standard-library icons still resolve.
-            let docstate = state.get_mut_for_render(render_tab_id, Some(doc_id));
+            let docstate = state.get_mut_for_tab(target.tab, doc_id);
             docstate.force_reproject = false;
             return;
         }
     };
-    let (max_nodes, max_duration) = ctx
-        .resource::<DiagramProjectionLimits>()
+    let (max_nodes, max_duration) = world
+        .get_resource::<DiagramProjectionLimits>()
         .map(|l| (l.max_nodes, l.max_duration))
         .unwrap_or((
             crate::ui::panels::canvas_projection::DEFAULT_MAX_DIAGRAM_NODES,
             std::time::Duration::from_secs(60),
         ));
-    let target_class = render_target_ctx(ctx)
-        .filter(|(d, _)| *d == doc_id)
-        .and_then(|(_, drilled)| drilled)
-        .or_else(|| {
-            ctx.resource::<ModelTabs>()
-                .and_then(|t| t.shared_drilled_class(doc_id))
-        })
-        .or_else(|| crate::ui::context::default_simulation_class(ctx, doc_id));
-    let layout = ctx
-        .resource::<crate::ui::panels::canvas_projection::DiagramAutoLayoutSettings>()
+    let target_class = target.class.clone();
+    let layout = world
+        .get_resource::<crate::ui::panels::canvas_projection::DiagramAutoLayoutSettings>()
         .cloned()
         .unwrap_or_default();
 
     {
-        let docstate = state.get_mut_for_render(render_tab_id, Some(doc_id));
+        let docstate = state.get_mut_for_tab(target.tab, doc_id);
         if docstate.last_seen_target != target_class {
             docstate.last_seen_gen = 0;
         }
         docstate.projection_error = None;
         docstate.projection_wait = None;
 
-        let bg_handle = docstate.background_diagram.clone();
-        let diag =
+        docstate.backdrop =
             decorations::diagram_annotation_for_target(ast_arc.as_ref(), target_class.as_deref());
-        if let Ok(mut guard) = bg_handle.write() {
-            *guard = diag;
-        }
 
         if let Some(t) = docstate.projection_task.as_ref() {
             if t.gen_at_spawn != r#gen {
@@ -584,23 +505,21 @@ fn spawn_projection_task(
         docstate.projection_task = None;
     }
 
-    let semantic_zoom = ctx
-        .resource::<lunco_theme::DiagramPresentationSettings>()
+    let semantic_zoom = world
+        .get_resource::<lunco_theme::DiagramPresentationSettings>()
         .is_some_and(|s| s.semantic_zoom);
-    state
-        .get_mut_for_render(render_tab_id, Some(doc_id))
-        .semantic_mode = semantic_zoom;
+    state.get_mut_for_tab(target.tab, doc_id).semantic_mode = semantic_zoom;
     // Editor overlays own exact text; the compiler's parsed-only document
     // entries deliberately do not retain it. Freeze matching generations here.
-    let resident_sources: Vec<_> = ctx
-        .resource::<ModelicaDocuments>()
+    let resident_sources: Vec<_> = world
+        .get_resource::<ModelicaDocuments>()
         .into_iter()
         .flat_map(|registry| registry.iter())
         .filter(|(_, host)| !host.document().ast_is_stale())
         .filter_map(|(document, host)| {
             host.document()
                 .strict_ast()
-                .map(|ast| super::super::semantic::ResidentSource {
+                .map(|ast| super::semantic::ResidentSource {
                     document,
                     source: host.document().source_arc(),
                     ast,
@@ -608,133 +527,124 @@ fn spawn_projection_task(
         })
         .collect();
     let semantic_epoch = lunco_modelica_ast::source_memo::source_epoch();
-    state
-        .get_mut_for_render(render_tab_id, Some(doc_id))
-        .semantic_epoch = semantic_epoch;
+    state.get_mut_for_tab(target.tab, doc_id).semantic_epoch = semantic_epoch;
     let spawned_at = web_time::Instant::now();
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let cancel_for_task = std::sync::Arc::clone(&cancel);
     let target_for_log = target_class.clone();
     let source_hash = projection_relevant_source_hash(&source);
-    let root_model_name = crate::ui::context::simulator_for(ctx, doc_id)
-        .and_then(|entity| ctx.get::<lunco_modelica_runtime::ModelicaModel>(entity))
+    let root_model_name = world
+        .get_resource::<ModelicaDocuments>()
+        .and_then(|registry| registry.simulator_for(doc_id))
+        .and_then(|entity| world.get::<lunco_modelica_runtime::ModelicaModel>(entity))
         .map(|model| model.model_name.clone())
         .or_else(|| lunco_modelica_ast::ast_extract::extract_model_name_from_ast(ast_arc.as_ref()));
-    let engine_handle = ctx
-        .resource::<crate::engine_resource::ModelicaEngineHandle>()
+    let engine_handle = world
+        .get_resource::<crate::engine_resource::ModelicaEngineHandle>()
         .cloned();
     let label = match &target_class {
         Some(t) => format!("Projecting {t}"),
         None => "Projecting…".to_string(),
     };
 
-    // Grab `&mut StatusBus` via a nested `resource_scope` of a
-    // DIFFERENT resource (CanvasDiagramState is already scoped out at
-    // the panel level; we hold the threaded `state` directly). The bus
-    // and the canvas state are disjoint, so this is safe.
-    let task = ctx.resource_scope::<lunco_status_core::status_bus::StatusBus, _>(|_ctx, bus| {
-        lunco_status_core::tracked_task::spawn_tracked_cancellable_result(
-            bus,
-            lunco_status_core::status_bus::BusyScope::Document(doc_id.0),
-            "projection",
-            label,
-            std::sync::Arc::clone(&cancel),
-            async move {
-                use std::sync::atomic::Ordering;
-                if cancel_for_task.load(Ordering::Relaxed) {
-                    return Ok(ProjectionOutcome::Ready(ProjectedScene {
-                        scene: Scene::new(),
-                        target_unit_instance: None,
-                    }));
+    let Some(mut bus) = world.get_resource_mut::<StatusBus>() else {
+        return;
+    };
+    let task = lunco_status_core::tracked_task::spawn_tracked_cancellable_result(
+        &mut bus,
+        BusyScope::Document(doc_id.0),
+        "projection",
+        label,
+        std::sync::Arc::clone(&cancel),
+        async move {
+            use std::sync::atomic::Ordering;
+            if cancel_for_task.load(Ordering::Relaxed) {
+                return Ok(ProjectionOutcome::Ready(ProjectedScene {
+                    scene: Scene::new(),
+                    target_unit_instance: None,
+                }));
+            }
+            bevy::tasks::futures_lite::future::yield_now().await;
+            let requested = target_for_log
+                .clone()
+                .or_else(|| lunco_modelica_ast::ast_extract::extract_model_name_from_ast(&ast_arc))
+                .ok_or_else(|| "the Modelica source contains no diagram target".to_owned())?;
+            let target = ast_arc.qualified_class_name(&requested).ok_or_else(|| {
+                format!("Modelica diagram target `{requested}` is absent from the current source")
+            })?;
+            let handle = engine_handle
+                .as_ref()
+                .ok_or_else(|| "the Modelica engine is unavailable".to_owned())?;
+            let (mut isolated, snapshot_result) = {
+                let mut shared = handle.lock();
+                let mut isolated = shared.isolated_for_document_diagram(doc_id, &ast_arc);
+                let engine = isolated.as_mut().unwrap_or(&mut shared);
+                let result = engine
+                    .diagram_snapshot(&target, crate::diagram::DiagramScope::ComponentGraph)
+                    .map(|snapshot| {
+                        let unit_instance = root_model_name
+                            .as_deref()
+                            .filter(|root| *root != target)
+                            .and_then(|root| {
+                                lunco_modelica_ast::rumoca_adapter::component_declarations(
+                                    engine.session_mut(),
+                                    root,
+                                )
+                                .map(std::sync::Arc::new)
+                            })
+                            .and_then(|members| target_unit_instance(&members, &target));
+                        (snapshot, unit_instance)
+                    });
+                (isolated, result)
+            };
+            let (snapshot, unit_instance) = match snapshot_result {
+                Ok(snapshot) => snapshot,
+                Err(error) => {
+                    let waiting = {
+                        let mut engine = handle.lock();
+                        missing_source_roots(&mut engine, &ast_arc)
+                    };
+                    if !waiting.is_empty() {
+                        return Ok(ProjectionOutcome::WaitingForSourceRoots(waiting));
+                    }
+                    return Err(error);
                 }
-                bevy::tasks::futures_lite::future::yield_now().await;
-                let requested = target_for_log
-                    .clone()
-                    .or_else(|| {
-                        lunco_modelica_ast::ast_extract::extract_model_name_from_ast(&ast_arc)
-                    })
-                    .ok_or_else(|| "the Modelica source contains no diagram target".to_owned())?;
-                let target = ast_arc.qualified_class_name(&requested).ok_or_else(|| {
-                    format!(
-                        "Modelica diagram target `{requested}` is absent from the current source"
-                    )
-                })?;
-                let handle = engine_handle
-                    .as_ref()
-                    .ok_or_else(|| "the Modelica engine is unavailable".to_owned())?;
-                let (mut isolated, snapshot_result) = {
-                    let mut shared = handle.lock();
-                    let mut isolated = shared.isolated_for_document_diagram(doc_id, &ast_arc);
-                    let engine = isolated.as_mut().unwrap_or(&mut shared);
-                    let result = engine
-                        .diagram_snapshot(&target, crate::diagram::DiagramScope::ComponentGraph)
-                        .map(|snapshot| {
-                            let unit_instance = root_model_name
-                                .as_deref()
-                                .filter(|root| *root != target)
-                                .and_then(|root| {
-                                    lunco_modelica_ast::rumoca_adapter::component_declarations(
-                                        engine.session_mut(),
-                                        root,
-                                    )
-                                    .map(std::sync::Arc::new)
-                                })
-                                .and_then(|members| target_unit_instance(&members, &target));
-                            (snapshot, unit_instance)
-                        });
-                    (isolated, result)
-                };
-                let (snapshot, unit_instance) = match snapshot_result {
-                    Ok(snapshot) => snapshot,
-                    Err(error) => {
-                        let waiting = {
-                            let mut engine = handle.lock();
-                            missing_source_roots(&mut engine, &ast_arc)
-                        };
-                        if !waiting.is_empty() {
-                            return Ok(ProjectionOutcome::WaitingForSourceRoots(waiting));
-                        }
-                        return Err(error);
+            };
+            let diagram = crate::ui::panels::canvas_projection::import_model_to_diagram_from_ast(
+                ast_arc,
+                source.as_ref(),
+                std::sync::Arc::new(snapshot),
+                max_nodes,
+                &layout,
+            )?;
+            bevy::tasks::futures_lite::future::yield_now().await;
+            let (mut scene, _) = project_scene(&diagram, handle.try_lock().as_deref_mut());
+            if semantic_zoom {
+                let mut shared;
+                let engine = match isolated.as_mut() {
+                    Some(engine) => engine,
+                    None => {
+                        shared = handle.lock();
+                        &mut *shared
                     }
                 };
-                let diagram =
-                    crate::ui::panels::canvas_projection::import_model_to_diagram_from_ast(
-                        ast_arc,
-                        source.as_ref(),
-                        std::sync::Arc::new(snapshot),
-                        max_nodes,
-                        &layout,
-                    )?;
-                bevy::tasks::futures_lite::future::yield_now().await;
-                let (mut scene, _) = project_scene(&diagram, handle.try_lock().as_deref_mut());
-                if semantic_zoom {
-                    let mut shared;
-                    let engine = match isolated.as_mut() {
-                        Some(engine) => engine,
-                        None => {
-                            shared = handle.lock();
-                            &mut *shared
-                        }
-                    };
-                    super::super::semantic::prepare(
-                        &mut scene,
-                        engine,
-                        max_nodes,
-                        &layout,
-                        &cancel_for_task,
-                        &resident_sources,
-                    )?;
-                }
-                Ok(ProjectionOutcome::Ready(ProjectedScene {
-                    scene,
-                    target_unit_instance: unit_instance,
-                }))
-            },
-        )
-    });
-    let Some(task) = task else { return };
+                super::semantic::prepare(
+                    &mut scene,
+                    engine,
+                    max_nodes,
+                    &layout,
+                    &cancel_for_task,
+                    &resident_sources,
+                )?;
+            }
+            Ok(ProjectionOutcome::Ready(ProjectedScene {
+                scene,
+                target_unit_instance: unit_instance,
+            }))
+        },
+    );
 
-    let docstate = state.get_mut_for_render(render_tab_id, Some(doc_id));
+    let docstate = state.get_mut_for_tab(target.tab, doc_id);
 
     // Consume the one-shot source library-ready re-projection request (if any) — this
     // spawn satisfies it.

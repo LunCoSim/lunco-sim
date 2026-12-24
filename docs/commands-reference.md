@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**405 commands** across **62** crates. All documented.
+**419 commands** across **62** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -34,7 +34,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Modelica modeling & simulation**
 
 - [`lunco-modelica-core`](#lunco-modelica-core) (1 command)
-- [`lunco-modelica-ui`](#lunco-modelica-ui) (31 commands)
+- [`lunco-modelica-ui`](#lunco-modelica-ui) (45 commands)
 
 **Co-simulation**
 
@@ -798,6 +798,32 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `class` | `String` |  Fully-qualified name of the component's class. |
 
+#### `AddModelicaDiagramNode`
+
+ Add a component of a library class.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `class` | `String` |  Qualified class name. |
+| `x` | `f64` |  Its middle; the diagram's Y axis points down. |
+| `y` | `f64` |   |
+
+#### `AddModelicaDiagramPlot`
+
+ Put a plot on the diagram. It belongs to the view, not to the source.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `signal` | `String` |  Empty for a plot that is bound later. |
+| `x` | `f64` |   |
+| `y` | `f64` |   |
+
 #### `AddSignalToPlot`
 
  Add one signal to an existing plot panel.
@@ -824,6 +850,30 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `doc_id` | `DocumentId` |  Document to arrange; unassigned (`0` over the API) = active. |
+
+#### `BendModelicaDiagramWire`
+
+ Bend a wire at these points.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `wire` | `String` |  `<instance>.<port> > <instance>.<port>`. |
+| `points` | `Vec < DiagramWirePoint >` |   |
+
+#### `BindModelicaDiagramPlot`
+
+ Show another signal on a plot, or none.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `key` | `String` |   |
+| `signal` | `String` |   |
 
 #### `ClearConsole`
 
@@ -883,6 +933,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | `qualified` | `Option < String >` |  Class to pick. `None` = the dialog's pre-selected candidate. |
 | `cancel` | `bool` |  Dismiss the picker without running (same as the Cancel button). |
 
+#### `ConnectModelicaDiagramPorts`
+
+ Connect two ports with a `connect` equation.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `from` | `String` |  `<instance>.<port>`. |
+| `to` | `String` |   |
+| `points` | `Vec < DiagramWirePoint >` |  Where the wire bends; it finds its own way without. |
+
 #### `CopyConsole`
 
  Copy all console messages to the clipboard as text.
@@ -896,6 +959,18 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-modelica-ui/src/ui/panels/diagnostics.rs`
 - *fields:* none — call with `CopyModelicaDiagnostics` (no params)
+
+#### `DeleteModelicaDiagramElements`
+
+ Remove components with their connections, texts, plots and wires.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `nodes` | `Vec < String >` |   |
+| `wires` | `Vec < String >` |   |
 
 #### `DragLibraryComponent`
 
@@ -919,6 +994,20 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `source_doc_id` | `DocumentId` |   |
+
+#### `EditModelicaDiagramBend`
+
+ Add a bend to a wire at a point, or remove the one that is there.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `wire` | `String` |   |
+| `x` | `f64` |   |
+| `y` | `f64` |   |
+| `remove` | `bool` |   |
 
 #### `FastRunActiveModel`
 
@@ -1016,6 +1105,17 @@ actually call, with the fields the deserializer actually accepts. See the
 | `width` | `f32` |   |
 | `height` | `f32` |   |
 
+#### `MoveModelicaDiagramNodes`
+
+ Move components, texts and plots of the shown Modelica diagram.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |  The `view_id` of the surface `modelica_diagram`. |
+| `nodes` | `Vec < MovedDiagramNode >` |   |
+
 #### `NewPlotPanel`
 
  Open a new plot panel. With `source` set it duplicates that plot's signal
@@ -1051,6 +1151,17 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `doc_id` | `DocumentId` |   |
 
+#### `OpenModelicaDiagramNode`
+
+ Open the class of a component.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `key` | `String` |   |
+
 #### `PanCanvas`
 
  Pan the diagram canvas by an offset, leaving zoom alone.
@@ -1073,6 +1184,44 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `row` | `String` |  The row's `key`. |
+
+#### `ResizeModelicaDiagramNode`
+
+ Give a component, text or plot another place and size.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `key` | `String` |   |
+| `x` | `f64` |   |
+| `y` | `f64` |   |
+| `width` | `f64` |   |
+| `height` | `f64` |   |
+
+#### `ReverseModelicaDiagramWire`
+
+ Swap the ends of a wire.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `wire` | `String` |   |
+
+#### `SelectModelicaDiagramElements`
+
+ Select these elements and nothing else.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `nodes` | `Vec < String >` |   |
+| `wires` | `Vec < String >` |   |
 
 #### `SetPlotScrubTime`
 
@@ -1133,6 +1282,31 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-modelica-ui/src/ui/panels/workspace.rs`
 - *fields:* none — call with `ShowActiveModel` (no params)
+
+#### `ShowModelicaDiagramWires`
+
+ Show or hide the wires; the source keeps them.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `shown` | `bool` |   |
+
+#### `StyleModelicaDiagramWire`
+
+ Change how a wire is drawn; what is left out stays as it is.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `wire` | `String` |   |
+| `color` | `Option < String >` |  `#rrggbb`. |
+| `thickness` | `Option < f64 >` |  0.05 to 2; 0.25 is the usual one. |
+| `smooth` | `Option < bool >` |   |
 
 #### `TogglePaletteGroup`
 
