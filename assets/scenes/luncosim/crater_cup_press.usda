@@ -12,7 +12,11 @@ def Xform "World" (
 {
     over "Sun"
     {
-        double3 xformOp:rotateXYZ = (-20.0, 64.0, 0.0)
+        double3 xformOp:rotateXYZ = (-14.0, -40.0, 0.0)
+    }
+    def LunCoEnvironment "PressEnvironment"
+    {
+        float lunco:env:bloomIntensity = 0.22
     }
     def DomeLight "RegolithBounce" (
         doc = "Sunlight scattered from the surrounding regolith onto shaded faces."
@@ -23,6 +27,26 @@ def Xform "World" (
     }
     def Scope "PressFinishes"
     {
+        def Material "HullWhite"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </World/PressFinishes/HullWhite/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/rover_hull.wesl@
+                color3f inputs:display_color = (0.800, 0.800, 0.780)
+                color3f inputs:accent_color = (0.86, 0.36, 0.06)
+                color3f inputs:dust_color = (0.36, 0.35, 0.33)
+                float inputs:panel_scale = 0.7
+                float inputs:panel_line = 0.018
+                float inputs:rivet_density = 0.6
+                float inputs:wear = 0.1
+                float inputs:dust_height = 0.3
+                float inputs:dust_amount = 0.45
+                token outputs:surface
+            }
+        }
         def Material "Finish00"
         {
             token outputs:surface
@@ -3990,6 +4014,22 @@ def Xform "World" (
             custom double3 xformOp:rotateXYZ = (0.0, 35, 0.0)
             custom double3 xformOp:scale = (1.0, 1.0, 1.0)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+            over "Looks"
+            {
+                over "OpticalGlass"
+                {
+                    over "Shader"
+                    {
+                        color3f inputs:emissiveColor = (2.6, 1.7, 0.75)
+                    }
+                }
+            }
+            over "Body" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                rel material:binding = </World/PressFinishes/HullWhite>
+            }
         }
         def Xform "HabitatB" (
             references = @lunco://structures/habitat_fsh.usda@
@@ -3999,6 +4039,22 @@ def Xform "World" (
             custom double3 xformOp:rotateXYZ = (0.0, 125, 0.0)
             custom double3 xformOp:scale = (0.86, 0.86, 0.86)
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+            over "Looks"
+            {
+                over "OpticalGlass"
+                {
+                    over "Shader"
+                    {
+                        color3f inputs:emissiveColor = (2.6, 1.7, 0.75)
+                    }
+                }
+            }
+            over "Body" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                rel material:binding = </World/PressFinishes/HullWhite>
+            }
         }
         def Xform "Relay" (
             references = @lunco://structures/comms_mast.usda@
@@ -4087,6 +4143,18 @@ def Xform "World" (
             uniform bool doubleSided = true
             rel material:binding = </World/Scenery/Looks/Lamp>
         }
+        def SphereLight "Mast0Light" (
+            prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+        )
+        {
+            float inputs:intensity = 900000000.0
+            float inputs:radius = 0.2
+            bool inputs:shadow:enable = false
+            color3f inputs:color = (1.0, 0.9, 0.74)
+            float lunco:light:range = 46.0
+            double3 xformOp:translate = (-24, 10.3, 6)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
         def Mesh "Mast1" (
             prepend apiSchemas = ["MaterialBindingAPI"]
         )
@@ -4108,6 +4176,18 @@ def Xform "World" (
             uniform token subdivisionScheme = "none"
             uniform bool doubleSided = true
             rel material:binding = </World/Scenery/Looks/Lamp>
+        }
+        def SphereLight "Mast1Light" (
+            prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+        )
+        {
+            float inputs:intensity = 900000000.0
+            float inputs:radius = 0.2
+            bool inputs:shadow:enable = false
+            color3f inputs:color = (1.0, 0.9, 0.74)
+            float lunco:light:range = 46.0
+            double3 xformOp:translate = (-38.5, 10.3, 11)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
         }
         def Mesh "Mast2" (
             prepend apiSchemas = ["MaterialBindingAPI"]
@@ -4131,6 +4211,18 @@ def Xform "World" (
             uniform bool doubleSided = true
             rel material:binding = </World/Scenery/Looks/Lamp>
         }
+        def SphereLight "Mast2Light" (
+            prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+        )
+        {
+            float inputs:intensity = 900000000.0
+            float inputs:radius = 0.2
+            bool inputs:shadow:enable = false
+            color3f inputs:color = (1.0, 0.9, 0.74)
+            float lunco:light:range = 46.0
+            double3 xformOp:translate = (-39, 10.3, -15)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
         def Mesh "Mast3" (
             prepend apiSchemas = ["MaterialBindingAPI"]
         )
@@ -4152,6 +4244,18 @@ def Xform "World" (
             uniform token subdivisionScheme = "none"
             uniform bool doubleSided = true
             rel material:binding = </World/Scenery/Looks/Lamp>
+        }
+        def SphereLight "Mast3Light" (
+            prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+        )
+        {
+            float inputs:intensity = 900000000.0
+            float inputs:radius = 0.2
+            bool inputs:shadow:enable = false
+            color3f inputs:color = (1.0, 0.9, 0.74)
+            float lunco:light:range = 46.0
+            double3 xformOp:translate = (-26, 10.3, -12)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
         }
         def Mesh "Mast4" (
             prepend apiSchemas = ["MaterialBindingAPI"]
@@ -4175,6 +4279,18 @@ def Xform "World" (
             uniform bool doubleSided = true
             rel material:binding = </World/Scenery/Looks/Lamp>
         }
+        def SphereLight "Mast4Light" (
+            prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+        )
+        {
+            float inputs:intensity = 900000000.0
+            float inputs:radius = 0.2
+            bool inputs:shadow:enable = false
+            color3f inputs:color = (1.0, 0.9, 0.74)
+            float lunco:light:range = 46.0
+            double3 xformOp:translate = (-21, 10.3, -40)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
         def Mesh "Mast5" (
             prepend apiSchemas = ["MaterialBindingAPI"]
         )
@@ -4196,6 +4312,18 @@ def Xform "World" (
             uniform token subdivisionScheme = "none"
             uniform bool doubleSided = true
             rel material:binding = </World/Scenery/Looks/Lamp>
+        }
+        def SphereLight "Mast5Light" (
+            prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+        )
+        {
+            float inputs:intensity = 900000000.0
+            float inputs:radius = 0.2
+            bool inputs:shadow:enable = false
+            color3f inputs:color = (1.0, 0.9, 0.74)
+            float lunco:light:range = 46.0
+            double3 xformOp:translate = (-47, 10.3, -63)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
         }
         def Mesh "Mast6" (
             prepend apiSchemas = ["MaterialBindingAPI"]
@@ -4219,6 +4347,18 @@ def Xform "World" (
             uniform bool doubleSided = true
             rel material:binding = </World/Scenery/Looks/Lamp>
         }
+        def SphereLight "Mast6Light" (
+            prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+        )
+        {
+            float inputs:intensity = 900000000.0
+            float inputs:radius = 0.2
+            bool inputs:shadow:enable = false
+            color3f inputs:color = (1.0, 0.9, 0.74)
+            float lunco:light:range = 46.0
+            double3 xformOp:translate = (-58, 10.3, -30)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
         def Mesh "Mast7" (
             prepend apiSchemas = ["MaterialBindingAPI"]
         )
@@ -4240,6 +4380,18 @@ def Xform "World" (
             uniform token subdivisionScheme = "none"
             uniform bool doubleSided = true
             rel material:binding = </World/Scenery/Looks/Lamp>
+        }
+        def SphereLight "Mast7Light" (
+            prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+        )
+        {
+            float inputs:intensity = 900000000.0
+            float inputs:radius = 0.2
+            bool inputs:shadow:enable = false
+            color3f inputs:color = (1.0, 0.9, 0.74)
+            float lunco:light:range = 46.0
+            double3 xformOp:translate = (-12, 10.3, 26)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
         }
         def Mesh "RadiatorPanels" (
             prepend apiSchemas = ["MaterialBindingAPI"]
@@ -7441,6 +7593,26 @@ def Xform "World" (
         {
             rel material:binding = </World/PressFinishes/Finish24>
         }
+    }
+    over "FieldStation"
+    {
+            over "Looks"
+            {
+                over "OpticalGlass"
+                {
+                    over "Shader"
+                    {
+                        color3f inputs:emissiveColor = (2.6, 1.7, 0.75)
+                    }
+                }
+            }
+            over "Body" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                rel material:binding = </World/PressFinishes/HullWhite>
+            }
+
     }
     over "NightSky"
     {

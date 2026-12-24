@@ -124,6 +124,23 @@ def rocks(nrocks=320):
             }}''')
         k+=1
     return '\n'.join(out),k
+HABLOOK='''            over "Looks"
+            {
+                over "OpticalGlass"
+                {
+                    over "Shader"
+                    {
+                        color3f inputs:emissiveColor = (2.6, 1.7, 0.75)
+                    }
+                }
+            }
+            over "Body" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                rel material:binding = </World/PressFinishes/HullWhite>
+            }
+'''
 def structures():
     items=[("HabitatA","habitat_fsh",(-78,0,-46),35,1.0),("HabitatB","habitat_fsh",(-86,0,-38),125,0.86),("Relay","comms_mast",(-98,0,-78),0,1.0),("Reactor","fsps",(-12,0,-118),20,1.0),("PowerTower","solar_tower",(-72,0,20),-30,1.0)]
     out=[]
@@ -136,7 +153,7 @@ def structures():
             custom double3 xformOp:rotateXYZ = (0.0, {ry}, 0.0)
             custom double3 xformOp:scale = ({s}, {s}, {s})
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
-        }}''')
+{HABLOOK if a=="habitat_fsh" else ""}        }}''')
     return '\n'.join(out)
 
 def _box(P,I,c,size,ry=0.0):
@@ -170,6 +187,8 @@ def _mesh(name,P,I,mat,ind=8,doc=None):
 {pad}    rel material:binding = <{mat}>
 {pad}}}"""
 MASTS=[(-24,6,200),(-38.5,11,160),(-39,-15,20),(-26,-12,-40),(-21,-40,130),(-47,-63,40),(-58,-30,90),(-12,26,180)]
+import os
+FLOOD=float(os.environ.get("FLOOD","900000000"))
 def hardware():
     out=[]
     out.append("""        def Scope "Looks"
@@ -232,6 +251,18 @@ def hardware():
             _box(LP,LI,(lx,H-0.29,lz),(0.3,0.04,0.24),ry)
         out.append(_mesh(f"Mast{k}",P,I,"/World/Scenery/Looks/Truss"))
         out.append(_mesh(f"Mast{k}Lamps",LP,LI,"/World/Scenery/Looks/Lamp"))
+        out.append(f'''        def SphereLight "Mast{k}Light" (
+            prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+        )
+        {{
+            float inputs:intensity = {FLOOD}
+            float inputs:radius = 0.2
+            bool inputs:shadow:enable = false
+            color3f inputs:color = (1.0, 0.9, 0.74)
+            float lunco:light:range = 46.0
+            double3 xformOp:translate = ({x}, {H-0.7}, {z})
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }}''')
     # radiator wall: tilted white panels on a frame
     P=[];I=[];F=[];FI=[]
     bx,bz=-41.0,-20.0

@@ -87,6 +87,7 @@ _L=tree.setdefault('HopperLander',{})
 for n in ['Bus','EquipmentBay','InstrumentDeck','Avionics','Nozzle','AntennaBoom','HighGain']+[f'{a}{k}' for a in ('Shock','BraceX','BraceZ','Foot','PressureVessel','TankBand') for k in range(4)]:
     _L[n]={'__hide__':True}
 _L['__extra__']=scenery.lander()
+tree.setdefault('FieldStation',{})['__extra__']=scenery.HABLOOK.replace('            ','        ',0)
 overs=emit(tree,4)
 
 matdefs=[]
@@ -112,6 +113,7 @@ def hull(name,root,col,panel=1.1,wear=0.14,dust=0.4,accent=(0.86,0.36,0.06)):
                 token outputs:surface
             }}
         }}'''
+matdefs.append(hull('HullWhite','/World/PressFinishes',(0.8,0.8,0.78),panel=0.7,wear=0.1,dust=0.45))
 for k,name in mats.items():
     col,rough,metal=finish(k)
     if metal<0.1 and col[0]>0.6:
@@ -149,7 +151,11 @@ def Xform "World" (
 {{
     over "Sun"
     {{
-        double3 xformOp:rotateXYZ = (-20.0, 64.0, 0.0)
+        double3 xformOp:rotateXYZ = (-14.0, -40.0, 0.0)
+    }}
+    def LunCoEnvironment "PressEnvironment"
+    {{
+        float lunco:env:bloomIntensity = 0.22
     }}
     def DomeLight "RegolithBounce" (
         doc = "Sunlight scattered from the surrounding regolith onto shaded faces."
