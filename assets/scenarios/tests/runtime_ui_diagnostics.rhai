@@ -4,14 +4,15 @@
 // template that does not parse, a stylesheet that does not parse, a bound value
 // with no `map` entry, and a namespace this scene must publish and does not.
 // Only other scenes must publish the fifth, so it must stay silent. The test
-// checks that each fault raises one diagnostic naming its surface and file, then breaks the
+// checks that each fault raises one diagnostic naming its surface and file. Next
+// the manifest names a part that does not exist: the manifest is refused by the
+// part's name, and the checked-in manifest is written back. Then the test breaks the
 // `runtime.ui.surface` projection with a scene policy (`SetRhaiPolicy` authors
 // it under the scene root, `/RuntimeUiDiagnostics/Policies`). It repairs every file
 // through `SaveSourceText` and retires the policy, requires all diagnostics to
 // clear, and finally writes the checked-in broken files back and requires them
-// to be raised again. Last, the manifest names a part that does not exist: the
-// manifest is refused by the part's name, and the checked-in manifest is written
-// back. The constants below are the exact checked-in fixture text.
+// to be raised again, each once in Recent Events. The constants below are the
+// exact checked-in fixture text.
 // The window World serves Recent Events and `SaveSourceText`, so both answer
 // on a later update and every wait counts Recent Events answers.
 const TEST_KIND = "editor";
@@ -188,6 +189,12 @@ fn raised(events, surface) {
     events.filter(|event| event.message.contains("`" + surface + "`")).len()
 }
 
+// How often each broken surface was raised after the event `mark`.
+fn raised_since(events, mark) {
+    let fresh = events.filter(|event| event.sequence > mark);
+    ["diag-template", "diag-stylesheet", "diag-dropped", "diag-unbound"].map(|surface| raised(fresh, surface))
+}
+
 fn broken_checks(tick, events) {
     [
         t_true(names("runtime-ui-template-invalid", "diag-template", "ui/broken.html"),
@@ -201,11 +208,13 @@ fn broken_checks(tick, events) {
         t_true(ui_finding("runtime-ui-surface-unbound", "diag-elsewhere") == () && raised(events, "diag-elsewhere") == 0,
             "a surface expected only in other scenes raises nothing"),
         t_true(ui_findings().len() == 4, "each broken surface gives exactly one diagnostic: " + ui_findings().len()),
-        t_true(raised(events, "diag-template") == 1 && raised(events, "diag-stylesheet") == 1 && raised(events, "diag-unbound") == 1,
-            "each broken file or binding is raised once in Recent Events: "
+        // The Twin's files fail when it opens, and the scene load that follows
+        // retires the Recent Events recorded before it.
+        t_true(raised(events, "diag-template") <= 1 && raised(events, "diag-stylesheet") <= 1 && raised(events, "diag-unbound") == 1,
+            "a broken file or binding is not raised twice in Recent Events: "
                 + [raised(events, "diag-template"), raised(events, "diag-stylesheet"), raised(events, "diag-unbound")]),
-        t_true(raised(events, "diag-dropped") == 1,
-            "a dropped value is raised once, not again for every new value: " + raised(events, "diag-dropped")),
+        t_true(raised(events, "diag-dropped") <= 1,
+            "a dropped value is not raised again for every new value: " + raised(events, "diag-dropped")),
         t_true(sim_tick() > tick, "the simulation keeps advancing while panels are broken"),
         t_true(query("GetReadiness").faulted == false, "a broken optional panel does not fault the app"),
     ]
@@ -242,10 +251,11 @@ fn write_fixture(repaired) {
 
 fn scene_document() {
     for document in query("ListOpenDocuments").open_documents {
-        if document.kind == "usd" && document.origin.kind == "file"
-            && document.origin.path.ends_with("runtime_ui_diagnostics/runner.usda") {
-            return document.doc_id;
-        }
+        if document.kind != "usd" || document.origin.kind != "file" { continue; }
+        // A Windows path separates its folders with a backslash.
+        let path = document.origin.path;
+        path.replace("\\", "/");
+        if path.ends_with("runtime_ui_diagnostics/runner.usda") { return document.doc_id; }
     }
     ()
 }
@@ -257,6 +267,7 @@ fn on_start(me, ctx) {
     this.tick = ();
     this.seen_at = ();
     this.clear_since = ();
+    this.mark = 0;
     this.events = ();
     this.saved = 0;
 }
@@ -362,13 +373,21 @@ fn on_tick(me, ctx) {
         if this.clear_since == () { this.clear_since = this.waited; }
         if this.waited < this.clear_since + 120 { return; }
         this.checks.push(t_true(true, "repaired files and policy withdraw every diagnostic"));
+        this.mark = data.total;
+        this.clear_since = ();
         this.advance("restoring");
         return;
     }
     if this.phase == "restored" {
         if ui_findings().len() < 4 { return; }
+        // Let the dropped binding see several new values before the verdict.
+        if this.clear_since == () { this.clear_since = this.waited; }
+        if this.waited < this.clear_since + 120 { return; }
         this.checks.push(t_true(ui_findings().len() == 4,
             "restoring the broken files raises their diagnostics again"));
+        let counts = raised_since(data.events, this.mark);
+        this.checks.push(t_true(counts == [1, 1, 1, 1],
+            "each broken file, binding and dropped value is raised once in Recent Events: " + counts));
         this.finish("");
     }
 }

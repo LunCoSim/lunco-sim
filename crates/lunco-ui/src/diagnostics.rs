@@ -426,14 +426,14 @@ pub(crate) fn report_runtime_ui_asset_failures(
     }
     for id in templates.read().filter_map(loaded) {
         if let Some(path) = server.get_path(id) {
-            diagnostics.resolve_file(RuntimeUiDiagnosticKind::TemplateInvalid, &path.to_string());
+            diagnostics.resolve_file(RuntimeUiDiagnosticKind::TemplateInvalid, &file_name(&path));
         }
     }
     for id in stylesheets.read().filter_map(loaded) {
         if let Some(path) = server.get_path(id) {
             diagnostics.resolve_file(
                 RuntimeUiDiagnosticKind::StylesheetInvalid,
-                &path.to_string(),
+                &file_name(&path),
             );
         }
     }
@@ -452,7 +452,7 @@ pub(crate) fn report_runtime_ui_asset_failures(
         } else {
             RuntimeUiDiagnosticKind::TemplateInvalid
         };
-        let file = path.to_string();
+        let file = file_name(path);
         let mut surfaces = surfaces_loading(manifest_state.manifest(), path, stylesheet);
         if surfaces.is_empty() {
             surfaces.push(String::new());
@@ -467,6 +467,12 @@ pub(crate) fn report_runtime_ui_asset_failures(
             });
         }
     }
+}
+
+/// The one name of an asset's file. A reload that the Windows file watcher
+/// starts carries a path with backslashes, which names the same file.
+fn file_name(path: &bevy::asset::AssetPath) -> String {
+    path.to_string().replace('\\', "/")
 }
 
 /// Loader reports are written for a terminal: drop ANSI colour sequences and
