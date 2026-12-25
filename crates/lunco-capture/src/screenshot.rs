@@ -3043,8 +3043,10 @@ fn drive_offline_clock(
     // asks for this one, and the next picture is asked for while this one is
     // drawn and read back. A path-traced picture keeps its step until its
     // samples are read back, and a window's screenshot is taken by Bevy in a
-    // frame of its own: those wait for each picture.
-    let eager = capture_target.is_some() && !path_traced;
+    // frame of its own: those wait for each picture. So does a take with no
+    // count of its own: a command ends it, and its sender counts delivered
+    // pictures, so none may be in flight and no step granted past the last.
+    let eager = capture_target.is_some() && !path_traced && limit.is_some();
     let in_flight = if eager { PICTURES_IN_FLIGHT } else { 1 };
     if state.pending_frames.len() >= in_flight {
         did(&profile, DID_AWAIT_READBACK);
@@ -3562,6 +3564,7 @@ mod recording_readiness_tests {
         use bevy::ecs::system::RunSystemOnce;
         let mut world = recorder(settled(0, 10), 10);
         world.insert_resource(OfflineCaptureTarget(Handle::default()));
+        world.insert_resource(OfflineRecordLimit(100));
         count_grants(&mut world);
         world.run_system_once(drive_offline_clock).unwrap();
         world.flush();
@@ -3592,6 +3595,7 @@ mod recording_readiness_tests {
         use bevy::ecs::system::RunSystemOnce;
         let mut world = recorder(settled(0, 10), 10);
         world.insert_resource(OfflineCaptureTarget(Handle::default()));
+        world.insert_resource(OfflineRecordLimit(100));
         count_grants(&mut world);
         for picture in 0..PICTURES_IN_FLIGHT as u64 + 2 {
             world.insert_resource(settled(picture, 10 + 2 * picture));
@@ -3605,6 +3609,26 @@ mod recording_readiness_tests {
             PICTURES_IN_FLIGHT,
             "one grant a requested picture, none while the take waits for a read-back"
         );
+    }
+
+    /// A script that ends a shot counts delivered pictures and then stops the
+    /// take; a stop retires what is in flight.
+    #[test]
+    fn a_take_that_a_command_ends_keeps_its_step_until_the_picture_is_delivered() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = recorder(settled(0, 10), 10);
+        world.insert_resource(OfflineCaptureTarget(Handle::default()));
+        count_grants(&mut world);
+        world.run_system_once(drive_offline_clock).unwrap();
+        world.flush();
+        assert_eq!(pictures_in_flight(&world), 1);
+        assert!(
+            world.resource::<Grants>().0.is_empty(),
+            "no step is granted while the picture is in flight"
+        );
+        world.run_system_once(drive_offline_clock).unwrap();
+        world.flush();
+        assert_eq!(pictures_in_flight(&world), 1);
     }
 
     #[test]
