@@ -5,7 +5,8 @@
 // Joint State panel, an HTML table of live joints, in alternating rounds with a
 // blank panel in the same dock slot, and measures the frame time it adds. A plot
 // tab that charts a rover's speed is measured in that slot too. The
-// Ports panel with its live values, the Environment panel, whose animation clock
+// Ports panel with its live values, the Signals panel as it opens and with a
+// search that opens every group, the Environment panel, whose animation clock
 // runs, and the Inspector of a selected rover are measured against the Command
 // Deck they share their slot with. The limits below hold for the repository's dev
 // profile on a desktop PC. Every measured number is printed as an
@@ -22,7 +23,7 @@ const PASS_P95_LIMIT = 2.0;
 // is what the panel takes today and only catches a step back.
 const PANEL_FIRST_DRAW_LIMIT = 10.0;
 const HTML_PANELS = [["joints", "Joint State", 0.35], ["environment", "Environment", 0.65], ["inspector", "Inspector", 0.55],
-    ["ports", "Ports", 0.25], ["plot", "A plot tab", 0.25]];
+    ["ports", "Ports", 0.25], ["signals", "Signals", 0.25], ["signals_all", "Signals with a search that opens every group", 0.25], ["plot", "A plot tab", 0.25]];
 // The signal grid that makes the measured plot.
 const GRID = 77;
 
@@ -36,7 +37,7 @@ const JOINTS = 12;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["GetReadiness", "InspectSignalGrid", "ListSpawnCatalog", "ListTelemetryChannels", "InterfaceTimings"], required_inputs: [] }
+       query_reads: ["GetReadiness", "InspectSignalGrid", "ListSpawnCatalog", "ListTelemetryChannels", "InterfaceTimings", "ReadExposures"], required_inputs: [] }
 }
 
 fn dec(digits) {
@@ -135,6 +136,18 @@ fn plot_shown() {
     ])
 }
 
+// The Signals panel must list the channels while it is measured.
+fn signals_shown() {
+    wait_until(|m| {
+        let shown = this.window_query("signals", "ReadExposures", #{ surface: "telemetry_browser" });
+        if shown == () || !("surfaces" in shown) || !("telemetry_browser" in shown.surfaces) { return false; }
+        let panel = shown.surfaces.telemetry_browser.properties;
+        if !("rows" in panel) || panel.rows.len() < 20 { return false; }
+        if !("signals_said" in this) { this.signals_said = true; say("Signals | " + panel.rows.len() + " rows listed | " + panel.note); }
+        true
+    })
+}
+
 fn perspective(id) {
     seq([
         once(|m| say("opening " + id)),
@@ -163,6 +176,10 @@ fn compare() {
     steps.push(show("blank"));
     for round in 0..ROUNDS {
         steps += [ show("command_deck"), measure("deck"), show("port_inspector"), measure("ports"),
+                   show("telemetry_browser"), signals_shown(), measure("signals"),
+                   // A search opens every group: every channel with an "e" in its name is listed.
+                   act("SetTelemetryBrowserView", #{ filter: "e" }), wait(SETTLE_S), measure("signals_all"),
+                   act("SetTelemetryBrowserView", #{ filter: "" }),
                    show("sandbox_environment"), measure("environment"),
                    show("sandbox_inspector"), measure("inspector") ];
     }
@@ -203,7 +220,7 @@ fn verdict() {
             id + ": opening it takes no pass longer than " + PANEL_FIRST_DRAW_LIMIT + " ms: " + opening.ms));
     }
     let added = #{};
-    for pair in [["blank", "blank"], ["joints", "blank"], ["plot", "blank"], ["deck", "deck"], ["ports", "deck"], ["environment", "deck"], ["inspector", "deck"]] {
+    for pair in [["blank", "blank"], ["joints", "blank"], ["plot", "blank"], ["deck", "deck"], ["ports", "deck"], ["signals", "deck"], ["signals_all", "deck"], ["environment", "deck"], ["inspector", "deck"]] {
         let key = pair[0];
         let mean = this.typical(key, "frame", "mean_ms");
         added[key] = mean - this.typical(pair[1], "frame", "mean_ms");

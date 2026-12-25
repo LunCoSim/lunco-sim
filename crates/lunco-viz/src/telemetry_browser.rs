@@ -1,50 +1,37 @@
-//! Telemetry channel browser with a persistent incremental presentation index.
+//! The Signals panel: every scalar channel of the [`SignalRegistry`] as a tree,
+//! over a persistent incremental index.
 //!
-//! Lists every scalar channel in the [`SignalRegistry`], grouped by the
-//! subsystem it serves, with unit (from [`crate::signal::SignalMeta`]) and
-//! live latest value. A filter box narrows the list; clicking a row
-//! shows a detail strip with the latest value and a small inline
-//! preview plot (reusing the min-max decimation path in
-//! [`crate::plot_fmt`]).
+//! The channels are grouped by the part of the scene they belong to, with their
+//! unit (from [`crate::signal::SignalMeta`]) and latest value. The panel is a
+//! tree panel of `lunco-ui` (`assets/ui/signals.html`): this module gives it
+//! the rows of the open branches and, for the chosen channel, its latest value
+//! and a small chart.
 //!
 //! ## Change-driven list
 //!
-//! The grouped/sorted catalog is **not** rebuilt every frame. The
-//! registry publishes coalesced descriptor changes. Bounded worker batches
-//! prepare those descriptors, then patch the affected tree paths and alias groups.
-//! Selection filters the persistent index; samples do not enqueue patches.
-//! Latest-value cells are
-//! O(1) `samples.back()` reads per visible row.
+//! The grouped and sorted catalog is not rebuilt when values change. The
+//! registry publishes coalesced descriptor changes; bounded worker batches
+//! prepare those descriptors and patch the affected tree paths and alias
+//! groups. The rows are listed again when the catalog, the search, the scope or
+//! an open branch changes; a sample only replaces the value text of the rows
+//! that are listed, ten times a second while the panel is on screen.
 //!
 //! ## Scoping to the selection
 //!
-//! A channel is owned by the prim it measures — a motor, a battery, a wheel —
-//! while the user selects a VESSEL. "Selected only" therefore filters by an
-//! ANCESTOR test against [`lunco_signal::TelemetryFocus`]
-//! ([`entity_in_focus`]), not by entity equality, which would show nothing for
-//! every rover ever selected. The focus resource is written by whichever app owns
-//! selection (`lunco-scene-selection` mirrors `SelectedEntities` into it); a host
-//! without one leaves it empty and the toggle disabled.
+//! A channel is owned by the prim it measures (a motor, a battery, a wheel)
+//! while the user selects a vessel. "Selected only" therefore filters by an
+//! ancestor test against [`lunco_signal::TelemetryFocus`]
+//! ([`entity_in_focus`]), not by entity equality. The focus resource is written
+//! by whichever app owns selection; a host without one leaves it empty.
 //!
-//! ## Getting a channel onto a canvas
+//! ## Plotting a channel
 //!
-//! Two doors, both ending in a plot node ([`crate::kinds::canvas_plot_node`]):
-//!
-//! * **Drag** — every row is an egui `dnd_drag_source` carrying a
-//!   [`ChannelDragPayload`]. A canvas host accepts it via
-//!   `response.dnd_release_payload::<ChannelDragPayload>()` and
-//!   inserts the node [`plot_node_at`] builds (kind =
-//!   [`crate::kinds::canvas_plot_node::PLOT_NODE_KIND`], payload =
-//!   `PlotNodeData` with `PlotBinding::Pinned`).
-//! * **Double-click** — queues a [`PlotDropRequest`] with no position
-//!   into the egui context ([`queue_plot_drop`]); the canvas host
-//!   drains it once per frame ([`drain_plot_drops`]) and places the
-//!   node at a default position.
-//!
-//! The browser additionally offers "Open as plot tab" on the selected
-//! channel — that path is entirely in-crate (insert a
-//! `VisualizationConfig`, fire `OpenTab { VIZ_PANEL_KIND }`) and works
-//! without any canvas host wiring.
+//! A double click, or "Open as plot tab" in a row's menu, opens the channel in
+//! a plot tab; "Show in HUD" shows it over the scene. A row can be dragged: the
+//! drag names its signal in [`lunco_ui::RuntimeUiHeldSignal`], so a chart that
+//! accepts signals adds it, and a host that draws no chart reads
+//! [`held_channel`] when the pointer is released over it and makes the plot
+//! node [`plot_node_at`] builds.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -53,13 +40,18 @@ use std::{
 
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
-use egui;
-use egui_plot::{Line, Plot, PlotPoints};
-use lunco_core::{Command, on_command, register_commands};
+use lunco_command_contracts::{Ack, OpId};
+use lunco_core::{AppSceneExt, Command, on_command, register_commands};
+use lunco_exposure_core::{EngineExposures, ExposureValue};
 use lunco_settings::SettingsSection;
+use lunco_ui::{
+    RuntimeUiCapabilities, RuntimeUiChartDefinition, RuntimeUiChartSeriesDefinition,
+    RuntimeUiCharts, RuntimeUiFolds, RuntimeUiForms, RuntimeUiHeldSignal, ToggleRuntimeUiRow,
+    TreeAct, TreeMenuItem, TreePanels, TreeRow, TreeText,
+};
 use lunco_usd_bevy_scene::UsdPrimPath;
+use lunco_workbench_core::PanelCtx;
 use lunco_workbench_core::commands::OpenTab;
-use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelMenuGroup, PanelSlot};
 
 use crate::kinds::canvas_plot_node::{PLOT_NODE_KIND, PlotBinding, PlotNodeData};
 use crate::registry::VisualizationRegistry;
@@ -70,11 +62,6 @@ use crate::signal::{
 use crate::view::ViewTarget;
 use crate::viz::{SignalBinding, VisualizationConfig};
 use crate::{LINE_PLOT_KIND, VIZ_PANEL_KIND};
-use lunco_viz_core::VizId;
-
-/// Panel id — new id, not the deleted stub's `"telemetry"`, so stale
-/// saved layouts referencing the tombstone don't resurrect over us.
-pub const TELEMETRY_BROWSER_PANEL_ID: PanelId = PanelId("telemetry_browser");
 
 /// Runtime-authored view intent for the telemetry browser.
 ///
@@ -112,17 +99,11 @@ pub struct TelemetryDisplaySettings {
     /// through the explicit telemetry/API history surfaces.
     #[serde(default)]
     pub show_archived: bool,
-    /// Height in logical pixels for the selected channel's inline graph.
-    #[serde(default = "default_preview_height")]
-    pub preview_height: f32,
     /// Hide the inline graph when a separate plot already presents the signal.
     #[serde(default = "default_show_preview")]
     pub show_preview: bool,
 }
 
-fn default_preview_height() -> f32 {
-    200.0
-}
 fn default_show_preview() -> bool {
     true
 }
@@ -134,7 +115,6 @@ impl Default for TelemetryDisplaySettings {
             zero_threshold: 1.0e-4,
             show_generated_names: false,
             show_archived: false,
-            preview_height: default_preview_height(),
             show_preview: default_show_preview(),
         }
     }
@@ -163,9 +143,10 @@ fn on_set_telemetry_browser_view(
     mut view: ResMut<TelemetryBrowserView>,
     mut state: ResMut<TelemetryBrowserState>,
     mut display: ResMut<TelemetryDisplaySettings>,
+    mut forms: ResMut<RuntimeUiForms>,
 ) {
     let request = trigger.event();
-    state.filter.clone_from(&request.filter);
+    forms.publish_application(SIGNALS, [("search", request.filter.clone())]);
     // A repeated request for the same channel selects it again.
     state.requested_selection = None;
     if !request.signal.is_empty() {
@@ -174,34 +155,20 @@ fn on_set_telemetry_browser_view(
     view.signal = request.signal.clone();
     view.target_gid = request.target_gid;
     if let Some(show) = request.show_internal {
-        state.show_model_variables = show;
-        state.visible_rows_dirty = true;
+        forms.publish_application(SIGNALS, [("internal", show.to_string())]);
     }
-    if let Some(show) = request.show_preview {
+    if let Some(show) = request.show_preview
+        && display.show_preview != show
+    {
         display.show_preview = show;
     }
 }
 
-register_commands!(on_set_telemetry_browser_view);
+register_commands!(on_set_telemetry_browser_view, on_set_telemetry_display);
 
-/// Insert a newly configured visualization after the browser has finished
-/// painting. The panel emits the domain operation; the observer owns the
-/// registry mutation.
-#[derive(Event)]
-pub(crate) struct OpenVisualizationRequested {
-    pub(crate) config: VisualizationConfig,
-}
+// ── What a dragged row carries ───────────────────────────────────────
 
-pub(crate) fn on_open_visualization_requested(
-    trigger: On<OpenVisualizationRequested>,
-    mut registry: bevy::prelude::ResMut<VisualizationRegistry>,
-) {
-    registry.insert(trigger.config.clone());
-}
-
-// ── Drag payload + canvas-host doors ─────────────────────────────────
-
-/// What a browser row drags: enough to mint a `PlotNodeData` with a
+/// What a dragged row carries: enough to mint a `PlotNodeData` with a
 /// `PlotBinding::Pinned` binding on the drop side. Kept plain-data
 /// (entity bits, not `Entity`) to mirror `PlotBinding`'s own encoding.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -219,53 +186,6 @@ impl ChannelDragPayload {
             path: Arc::from(sig.path.as_str()),
         }
     }
-}
-
-/// A queued "make a plot node for this channel" request. `world_pos =
-/// None` means "host picks a default position" (the double-click
-/// path); `Some` carries a canvas world position (a host may also
-/// queue drops itself, e.g. from a context menu).
-#[derive(Clone, Debug, PartialEq)]
-pub struct PlotDropRequest {
-    pub payload: ChannelDragPayload,
-    pub world_pos: Option<[f32; 2]>,
-}
-
-type DropQueue = Arc<std::sync::Mutex<Vec<PlotDropRequest>>>;
-
-fn drop_queue_id() -> egui::Id {
-    egui::Id::new("lunco_viz_telemetry_plot_drops")
-}
-
-fn drop_queue(ctx: &egui::Context) -> DropQueue {
-    crate::scene_state::scene_data(ctx, |d| {
-        if let Some(existing) = d.get_temp(drop_queue_id()) {
-            existing
-        } else {
-            let fresh: DropQueue = Default::default();
-            d.insert_temp(drop_queue_id(), fresh.clone());
-            fresh
-        }
-    })
-}
-
-/// Queue a plot-node creation request (browser double-click, or any
-/// other UI that wants a channel plotted on the active canvas).
-pub fn queue_plot_drop(ctx: &egui::Context, req: PlotDropRequest) {
-    if let Ok(mut q) = drop_queue(ctx).lock() {
-        q.push(req);
-    }
-}
-
-/// Drain pending plot-drop requests. Called by the canvas host once
-/// per frame; it inserts a node per request into its scene (see
-/// [`plot_node_at`]). Draining semantics: requests queued while no
-/// canvas is open stay queued until one drains them or the scene retires.
-pub fn drain_plot_drops(ctx: &egui::Context) -> Vec<PlotDropRequest> {
-    drop_queue(ctx)
-        .lock()
-        .map(|mut q| std::mem::take(&mut *q))
-        .unwrap_or_default()
 }
 
 /// Build the canvas `Node` for a dropped channel — the same shape the
@@ -304,33 +224,11 @@ pub fn plot_node_at(
     }
 }
 
-/// Bind a telemetry drag payload to an existing visualization.
-pub fn bind_dropped_channel(
-    registry: &mut VisualizationRegistry,
-    viz_id: VizId,
-    payload: &ChannelDragPayload,
-) -> bool {
-    let source = SignalRef::new(
-        Entity::from_bits(payload.entity_bits),
-        payload.path.to_string(),
-    );
-    let Some(config) = registry.get_mut(viz_id) else {
-        return false;
-    };
-    if config.inputs.iter().any(|binding| binding.source == source) {
-        return false;
-    }
-    config.inputs.push(SignalBinding::live(source, "y"));
-    true
-}
-
 // ── Cached catalog ───────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
 struct Row {
     sig: SignalRef,
-    /// Reused by visible rows so each repaint only clones a shared path handle.
-    drag_payload: ChannelDragPayload,
     unit: Option<String>,
     description: Option<String>,
     provenance: Option<String>,
@@ -412,7 +310,6 @@ fn snapshot_rows(reg: &SignalRegistry) -> Vec<Row> {
             let meta = reg.meta(sig);
             Row {
                 sig: sig.clone(),
-                drag_payload: ChannelDragPayload::from_signal(sig),
                 unit: meta.and_then(|m| m.unit.clone()),
                 description: meta.and_then(|m| m.description.clone()),
                 provenance: meta.and_then(|m| m.provenance.clone()),
@@ -1120,7 +1017,6 @@ pub(crate) fn prepare_telemetry_catalog(
             let meta = registry.meta(&signal);
             Row {
                 active: registry.is_active(&signal),
-                drag_payload: ChannelDragPayload::from_signal(&signal),
                 unit: meta.and_then(|meta| meta.unit.clone()),
                 description: meta.and_then(|meta| meta.description.clone()),
                 provenance: meta.and_then(|meta| meta.provenance.clone()),
@@ -1466,35 +1362,6 @@ fn presentation_group(presentation: &SignalPresentation) -> Option<&str> {
     }
 }
 
-#[derive(Clone, Copy)]
-struct TelemetryTheme {
-    text: egui::Color32,
-    text_subdued: egui::Color32,
-    warning: egui::Color32,
-    value_padding: f32,
-}
-
-impl From<&lunco_theme::Theme> for TelemetryTheme {
-    fn from(theme: &lunco_theme::Theme) -> Self {
-        Self {
-            text: theme.tokens.text,
-            text_subdued: theme.tokens.text_subdued,
-            warning: theme.tokens.warning,
-            value_padding: theme.spacing.window_padding,
-        }
-    }
-}
-
-fn telemetry_row_label_color(row: &Row, theme: &TelemetryTheme) -> egui::Color32 {
-    if !row.active {
-        theme.text_subdued
-    } else if row.exposure == SignalExposure::Internal {
-        theme.warning
-    } else {
-        theme.text
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct NodeVisibility {
     public: usize,
@@ -1515,8 +1382,8 @@ impl FocusInputs {
 struct VisibilityCache {
     catalog_key: u64,
     focus_key: FocusInputs,
+    /// In lower case.
     filter: String,
-    normalized_filter: String,
     scoped: bool,
     show_archived: bool,
     // TreeNode IDs may repeat under different owners. Node addresses key counts
@@ -1588,562 +1455,6 @@ fn entity_key(entity: Entity) -> String {
 /// The virtual catalog root is never shown.
 fn display_roots(root: &TreeNode) -> impl Iterator<Item = &TreeNode> {
     root.children.values()
-}
-
-/// Reveal the requested native signal through the same collapsing-tree IDs
-/// used by normal pointer navigation. Do this only when selection changes.
-fn reveal_telemetry_channel(
-    ctx: &egui::Context,
-    node: &TreeNode,
-    parent_scope: egui::Id,
-    signal: &SignalRef,
-) -> bool {
-    let branch_id = parent_scope.with(("tb_entity", &node.id));
-    let child_scope = parent_scope.with(branch_id);
-    let mut found = node.rows.iter().any(|row| &row.sig == signal);
-    for child in node.children.values() {
-        found |= reveal_telemetry_channel(ctx, child, child_scope, signal);
-    }
-    if found {
-        let mut state =
-            egui::collapsing_header::CollapsingState::load_with_default_open(ctx, branch_id, true);
-        state.set_open(true);
-        state.store(ctx);
-    }
-    found
-}
-
-enum VisibleTelemetryRow {
-    Group {
-        display_label: Arc<str>,
-        branch_id: egui::Id,
-        depth: usize,
-    },
-    Channel {
-        row: Arc<Row>,
-        depth: usize,
-        stripe: usize,
-    },
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct VisibleTelemetryRowsKey {
-    catalog_key: u64,
-    focus_key: FocusInputs,
-    filter: String,
-    scoped: bool,
-    show_model_variables: bool,
-    show_archived: bool,
-}
-
-impl VisibleTelemetryRowsKey {
-    fn matches(
-        &self,
-        catalog_key: u64,
-        focus_key: &FocusInputs,
-        filter: &str,
-        scoped: bool,
-        show_model_variables: bool,
-        show_archived: bool,
-    ) -> bool {
-        self.catalog_key == catalog_key
-            && &self.focus_key == focus_key
-            && self.filter == filter
-            && self.scoped == scoped
-            && self.show_model_variables == show_model_variables
-            && self.show_archived == show_archived
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn collect_visible_telemetry_rows(
-    ctx: &egui::Context,
-    node: &TreeNode,
-    parent_scope: egui::Id,
-    depth: usize,
-    scoped: bool,
-    show_model_variables: bool,
-    show_archived: bool,
-    filter: &str,
-    counts: &HashMap<usize, NodeVisibility>,
-    rows: &mut Vec<VisibleTelemetryRow>,
-    focused_owners: &HashSet<Entity>,
-) {
-    let visible_count = counts
-        .get(&(node as *const TreeNode as usize))
-        .map_or(0, |count| {
-            if show_model_variables {
-                count.complete
-            } else {
-                count.public
-            }
-        });
-    if visible_count == 0 {
-        return;
-    }
-
-    let branch_id = parent_scope.with(("tb_entity", &node.id));
-    let display_label: Arc<str> = format!("{} ({visible_count})", node.label).into();
-    rows.push(VisibleTelemetryRow::Group {
-        display_label,
-        branch_id,
-        depth,
-    });
-
-    let state = egui::collapsing_header::CollapsingState::load_with_default_open(
-        ctx,
-        branch_id,
-        lunco_workbench_widgets::tree::default_open_at_depth(depth),
-    );
-    // A search shows its matches wherever they are; the operator's own open and
-    // closed branches return when the search is cleared.
-    if filter.is_empty() && !state.is_open() {
-        return;
-    }
-
-    let child_scope = parent_scope.with(branch_id);
-    for child in node.children.values() {
-        collect_visible_telemetry_rows(
-            ctx,
-            child,
-            child_scope,
-            depth + 1,
-            scoped,
-            show_model_variables,
-            show_archived,
-            filter,
-            counts,
-            rows,
-            focused_owners,
-        );
-    }
-    for (stripe, row) in node
-        .rows
-        .iter()
-        .filter(|row| {
-            row_visible(
-                row,
-                scoped,
-                show_model_variables,
-                show_archived,
-                filter,
-                &node.filter_label,
-                focused_owners,
-            )
-        })
-        .enumerate()
-    {
-        rows.push(VisibleTelemetryRow::Channel {
-            row: Arc::clone(row),
-            depth: depth + 1,
-            stripe,
-        });
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_visible_telemetry_row(
-    ui: &mut egui::Ui,
-    entry: &VisibleTelemetryRow,
-    registry: &SignalRegistry,
-    theme: &TelemetryTheme,
-    display_settings: &TelemetryDisplaySettings,
-    row_text_cache: &mut TelemetryRowTextCache,
-    selected: Option<&SignalRef>,
-    clicked: &mut Option<SignalRef>,
-    tree_changed: &mut bool,
-) {
-    let available = ui.available_rect_before_wrap();
-    let visible = available.intersect(ui.clip_rect());
-    let row_width = visible.width().max(0.0);
-    let row_rect = egui::Rect::from_min_size(
-        egui::pos2(visible.left(), available.top()),
-        egui::vec2(row_width, ui.spacing().interact_size.y),
-    );
-    match entry {
-        VisibleTelemetryRow::Group {
-            display_label,
-            branch_id,
-            depth,
-        } => {
-            ui.push_id(("tb_entity_row", branch_id), |ui| {
-                let indent = (ui.spacing().indent * *depth as f32)
-                    .min((row_width - ui.spacing().indent - ui.spacing().interact_size.x).max(0.0));
-                ui.scope_builder(
-                    egui::UiBuilder::new()
-                        .max_rect(row_rect)
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                    |ui| {
-                        ui.add_space(indent);
-                        ui.vertical(|ui| {
-                            let branch_state = lunco_workbench_widgets::tree::branch_header(
-                                ui,
-                                *branch_id,
-                                lunco_workbench_widgets::tree::default_open_at_depth(*depth),
-                                None,
-                                |ui| {
-                                    let width = ui.available_width();
-                                    lunco_workbench_widgets::tree::label(
-                                        ui,
-                                        egui::RichText::new(display_label.as_ref()).strong(),
-                                        width,
-                                        egui::Sense::click(),
-                                    )
-                                    .clicked()
-                                },
-                            );
-                            *tree_changed |= branch_state.changed;
-                        });
-                    },
-                );
-            });
-        }
-        VisibleTelemetryRow::Channel { row, depth, stripe } => {
-            let latest = registry
-                .scalar_history(&row.sig)
-                .and_then(ScalarHistory::back)
-                .map(|sample| sample.value);
-            let label_text =
-                row_text_cache.label_text(row, theme, display_settings.show_generated_names);
-            let value_text = row_text_cache.value_text(row, latest, display_settings, theme);
-            let unit_text = row_text_cache.unit_text(row, theme);
-            ui.push_id(("tb_channel_row", &row.sig), |ui| {
-                if stripe % 2 == 1 {
-                    ui.painter()
-                        .rect_filled(row_rect, 0.0, ui.visuals().faint_bg_color);
-                }
-                // Allocate live values before names and hierarchy indentation.
-                // Deep rows must not move measurements beyond the panel edge.
-                let mut content_rect = row_rect;
-                content_rect.max.x -= theme.value_padding.min(content_rect.width());
-                ui.scope_builder(
-                    egui::UiBuilder::new()
-                        .max_rect(content_rect)
-                        .layout(egui::Layout::right_to_left(egui::Align::Center)),
-                    |ui| {
-                        let value = egui::WidgetText::RichText(value_text).into_galley(
-                            ui,
-                            Some(egui::TextWrapMode::Extend),
-                            f32::INFINITY,
-                            egui::TextStyle::Body,
-                        );
-                        if !unit_text.text().is_empty() {
-                            let unit_width = (ui.available_width()
-                                - value.size().x
-                                - ui.spacing().item_spacing.x)
-                                .max(0.0);
-                            let unit = egui::WidgetText::RichText(unit_text).into_galley(
-                                ui,
-                                Some(egui::TextWrapMode::Truncate),
-                                unit_width,
-                                egui::TextStyle::Body,
-                            );
-                            let unit_response = ui.add(egui::Label::new(unit));
-                            let tip = unit_tooltip(row.unit.as_deref());
-                            if !tip.is_empty() && unit_response.hovered() {
-                                unit_response.on_hover_text(tip);
-                            }
-                        }
-                        ui.add(egui::Label::new(value).extend());
-                        let width = ui.available_width();
-                        let indent = (ui.spacing().indent * *depth as f32)
-                            .min((width - ui.spacing().button_padding.x * 2.0).max(0.0));
-                        let label_width = (width - indent).max(0.0);
-                        let inner = ui.dnd_drag_source(
-                            ui.id().with(("tb_row", &row.sig)),
-                            row.drag_payload.clone(),
-                            |ui| {
-                                lunco_workbench_widgets::tree::selectable_label(
-                                    ui,
-                                    selected == Some(&row.sig),
-                                    egui::WidgetText::RichText(label_text),
-                                    label_width,
-                                )
-                            },
-                        );
-                        let response = inner.inner;
-                        ui.add_space(indent);
-                        if response.double_clicked() {
-                            queue_plot_drop(
-                                ui.ctx(),
-                                PlotDropRequest {
-                                    payload: row.drag_payload.clone(),
-                                    world_pos: None,
-                                },
-                            );
-                            *clicked = Some(row.sig.clone());
-                        } else if response.clicked() {
-                            *clicked = Some(row.sig.clone());
-                        }
-                        attach_row_tooltip(response, row);
-                    },
-                );
-            });
-        }
-    }
-}
-
-/// Attach the source-authored explanation to a single telemetry-row cell.
-/// Called once per row on the drag label only; see the call site for why the
-/// value/unit cells do not each get their own `on_hover_ui` closure.
-fn attach_row_tooltip(response: egui::Response, row: &Row) {
-    response.on_hover_ui(|ui| {
-        ui.label(egui::RichText::new(&row.sig.path).strong().monospace());
-        match &row.presentation {
-            SignalPresentation::Component { group, component } => {
-                ui.label(format!(
-                    "Component: {} ({})",
-                    humanize_identifier(component),
-                    humanize_identifier(group)
-                ));
-            }
-            SignalPresentation::Summary {
-                group,
-                label,
-                formula,
-            } => {
-                ui.label(format!(
-                    "Summary: {} ({})",
-                    humanize_identifier(label),
-                    humanize_identifier(group)
-                ));
-                ui.label(format!("Definition: {formula}"));
-            }
-            SignalPresentation::Scalar => {}
-        }
-        if let Some(description) = &row.description {
-            ui.label(description);
-        } else {
-            ui.label(egui::RichText::new("No description is authored for this value.").weak());
-        }
-        if let Some(unit) = &row.unit {
-            ui.label(egui::RichText::new(format!("Unit: {unit}")).small().weak());
-        }
-        if let Some(provenance) = &row.provenance {
-            ui.label(
-                egui::RichText::new(format!("Declared by: {provenance}"))
-                    .small()
-                    .weak(),
-            );
-        }
-        if let Some(model_class) = &row.model_class {
-            ui.label(format!("Modelica class: {model_class}"));
-        }
-        if let Some(model_variable) = &row.model_variable {
-            ui.label(format!("Modelica variable: {model_variable}"));
-        }
-        if let Some(canonical_name) = &row.canonical_name {
-            if canonical_name != &row.sig.path {
-                ui.label(format!("Canonical USD channel: {canonical_name}"));
-            }
-        }
-        if let Some(source_asset) = &row.source_asset {
-            ui.label(
-                egui::RichText::new(format!("Source: {source_asset}"))
-                    .small()
-                    .weak(),
-            );
-        }
-        if !row.active {
-            ui.label(
-                egui::RichText::new("Publisher despawned; samples are retained for review.").weak(),
-            );
-        }
-        ui.label(egui::RichText::new("Drag to a canvas; double-click to plot.").weak());
-    });
-}
-
-// ── Preview cache ────────────────────────────────────────────────────
-
-/// Same cheap ring-buffer change detector the snapshot producer uses:
-/// length + first/last sample times. Any push/evict/clear moves it.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct HistFingerprint {
-    len: usize,
-    first_t: u64,
-    last_t: u64,
-}
-
-fn hist_fingerprint(h: &ScalarHistory) -> HistFingerprint {
-    HistFingerprint {
-        len: h.len(),
-        first_t: h.front().map_or(0, |s| s.time.to_bits()),
-        last_t: h.back().map_or(0, |s| s.time.to_bits()),
-    }
-}
-
-struct PreviewCache {
-    sig: SignalRef,
-    fp: HistFingerprint,
-    /// Decimated to the preview strip's pixel budget.
-    points: Vec<egui_plot::PlotPoint>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FormattedValueKey {
-    value_bits: u64,
-    significant_digits: u8,
-    zero_threshold_bits: u64,
-    color: egui::Color32,
-}
-
-struct CachedFormattedValue {
-    key: FormattedValueKey,
-    text: Arc<egui::RichText>,
-}
-
-struct CachedRowLabels {
-    descriptor: std::sync::Weak<Row>,
-    label_color: egui::Color32,
-    unit_color: egui::Color32,
-    compact: Arc<egui::RichText>,
-    generated: Arc<egui::RichText>,
-    unit: Arc<egui::RichText>,
-}
-
-/// Reuse row text until its channel descriptor, latest numeric value, or
-/// display colors change. Builder repaints these rows more often than many
-/// telemetry channels produce a new sample.
-#[derive(Default)]
-struct TelemetryRowTextCache {
-    catalog_key: Option<u64>,
-    labels: HashMap<SignalRef, CachedRowLabels>,
-    values: HashMap<SignalRef, CachedFormattedValue>,
-    no_sample: Option<(egui::Color32, Arc<egui::RichText>)>,
-}
-
-impl TelemetryRowTextCache {
-    fn use_catalog(&mut self, catalog: &Catalog) {
-        if self.catalog_key == Some(catalog.key) {
-            return;
-        }
-        self.catalog_key = Some(catalog.key);
-        self.labels
-            .retain(|signal, _| catalog.entries.contains_key(signal));
-        self.values
-            .retain(|signal, _| catalog.entries.contains_key(signal));
-    }
-
-    fn refresh_labels(&mut self, row: &Arc<Row>, theme: &TelemetryTheme) {
-        let label_color = telemetry_row_label_color(row, theme);
-        let unit_color = theme.text_subdued;
-        let rebuild = self.labels.get(&row.sig).is_none_or(|cached| {
-            !std::ptr::eq(cached.descriptor.as_ptr(), Arc::as_ptr(row))
-                || cached.label_color != label_color
-                || cached.unit_color != unit_color
-        });
-        if rebuild {
-            let make_label = |show_generated_names| {
-                let mut label = telemetry_row_label(row, show_generated_names);
-                if !row.active {
-                    label.push_str(" (archived)");
-                }
-                Arc::new(egui::RichText::new(label).color(label_color))
-            };
-            let labels = CachedRowLabels {
-                descriptor: Arc::downgrade(row),
-                label_color,
-                unit_color,
-                compact: make_label(false),
-                generated: make_label(true),
-                unit: Arc::new(
-                    egui::RichText::new(pretty_unit(row.unit.as_deref()))
-                        .small()
-                        .color(unit_color),
-                ),
-            };
-            self.labels.insert(row.sig.clone(), labels);
-        }
-    }
-
-    fn label_text(
-        &mut self,
-        row: &Arc<Row>,
-        theme: &TelemetryTheme,
-        show_generated_names: bool,
-    ) -> Arc<egui::RichText> {
-        self.refresh_labels(row, theme);
-        let cached = self
-            .labels
-            .get(&row.sig)
-            .expect("the telemetry row label cache was populated");
-        Arc::clone(if show_generated_names {
-            &cached.generated
-        } else {
-            &cached.compact
-        })
-    }
-
-    fn unit_text(&mut self, row: &Arc<Row>, theme: &TelemetryTheme) -> Arc<egui::RichText> {
-        self.refresh_labels(row, theme);
-        Arc::clone(
-            &self
-                .labels
-                .get(&row.sig)
-                .expect("the telemetry row label cache was populated")
-                .unit,
-        )
-    }
-
-    fn value_text(
-        &mut self,
-        row: &Row,
-        value: Option<f64>,
-        settings: &TelemetryDisplaySettings,
-        theme: &TelemetryTheme,
-    ) -> Arc<egui::RichText> {
-        let Some(value) = value else {
-            let color = theme.text_subdued;
-            if self
-                .no_sample
-                .as_ref()
-                .is_none_or(|(cached_color, _)| *cached_color != color)
-            {
-                self.no_sample = Some((
-                    color,
-                    Arc::new(egui::RichText::new("—").monospace().color(color)),
-                ));
-            }
-            return Arc::clone(
-                &self
-                    .no_sample
-                    .as_ref()
-                    .expect("the empty telemetry value was cached")
-                    .1,
-            );
-        };
-
-        let key = FormattedValueKey {
-            value_bits: value.to_bits(),
-            significant_digits: settings.significant_digits.clamp(1, 8),
-            zero_threshold_bits: settings.zero_threshold.to_bits(),
-            color: theme.text,
-        };
-        let rebuild = self
-            .values
-            .get(&row.sig)
-            .is_none_or(|cached| cached.key != key);
-        if rebuild {
-            self.values.insert(
-                row.sig.clone(),
-                CachedFormattedValue {
-                    key,
-                    text: Arc::new(
-                        egui::RichText::new(fmt_value(value, settings))
-                            .monospace()
-                            .color(theme.text),
-                    ),
-                },
-            );
-        }
-        Arc::clone(
-            &self
-                .values
-                .get(&row.sig)
-                .expect("the telemetry value cache was populated")
-                .text,
-        )
-    }
 }
 
 // ── Value formatting ─────────────────────────────────────────────────
@@ -2226,48 +1537,50 @@ fn pretty_unit(unit: Option<&str>) -> String {
     display_unit(unit).replace('*', "·")
 }
 
-/// Tooltip text for a channel's unit, including the dimensionless case the
-/// cell renders as blank.
-fn unit_tooltip(unit: Option<&str>) -> &'static str {
-    if display_unit(unit).is_empty() {
-        "dimensionless (a ratio — no unit)"
-    } else {
-        ""
-    }
-}
-
 // ── The panel ────────────────────────────────────────────────────────
 
-/// Telemetry channel browser panel. Registered by
-/// [`crate::LuncoVizPlugin`]; no host wiring needed for the panel
-/// itself. See the module docs for the two plot-creation doors.
-#[derive(Default)]
-pub struct TelemetryBrowserPanel;
+/// Id of the Signals panel, its surface, its form and its exposure namespace.
+const SIGNALS: &str = "telemetry_browser";
+/// Id of the chart of the chosen signal.
+const PREVIEW: &str = "preview";
+/// Values are sampled this often, in seconds.
+const SAMPLE_PERIOD: f32 = 0.1;
+/// The most channels listed at once; closing branches or searching shows the rest.
+const MOST_LISTED: usize = 1000;
+/// The levels of the tree whose branches start open.
+const OPEN_LEVELS: usize = 2;
+/// The prefix of a channel's row key, before the owner's bits and the path.
+const CHANNEL: &str = "signal:";
 
-/// Scene-owned presentation buffers, including while the panel is hidden.
-#[derive(Resource)]
+/// What a channel's row offers in its menu.
+const MENUS: &[TreeMenuItem] = &[
+    TreeMenuItem {
+        list: "channel",
+        key: "plot",
+        label: "Open as plot tab",
+    },
+    TreeMenuItem {
+        list: "channel",
+        key: "hud",
+        label: "Show in HUD",
+    },
+    TreeMenuItem {
+        list: "unowned",
+        key: "plot",
+        label: "Open as plot tab",
+    },
+];
+
+/// Scene-owned presentation state of the Signals panel.
+#[derive(Resource, Default)]
 pub(crate) struct TelemetryBrowserState {
-    filter: String,
-    visibility_cache: Option<VisibilityCache>,
-    visible_rows: Vec<VisibleTelemetryRow>,
-    visible_rows_key: Option<VisibleTelemetryRowsKey>,
-    visible_rows_dirty: bool,
-    row_text_cache: TelemetryRowTextCache,
     selected: Option<SignalRef>,
-    selection_to_reveal: Option<SignalRef>,
     requested_selection: Option<RequestedSignalSelection>,
-    preview: Option<PreviewCache>,
-    /// Narrow the list to [`TelemetryFocus`] — the selected vessel and everything
-    /// under it. On by default: in an editor with a selection, "the thing I clicked"
-    /// is what a telemetry panel is being opened to look at. Ignored (with the
-    /// checkbox disabled) while nothing is selected, so the panel never goes blank
-    /// just because the user hasn't clicked anything yet.
-    focus_only: bool,
-    /// Show the complete generated solver state in addition to canonical
-    /// USD-facing channels. The registry/API always retain both; this is only
-    /// the normal operator tree's presentation mode.
-    show_model_variables: bool,
+    visibility_cache: Option<VisibilityCache>,
+    listing: Option<Listing>,
 }
+
+impl lunco_core::SceneResource for TelemetryBrowserState {}
 
 /// Resolve a persistent view request only when either the request or the
 /// telemetry catalog changes. The channel is selected when the request first
@@ -2279,366 +1592,435 @@ struct RequestedSignalSelection {
     resolved: Option<SignalRef>,
 }
 
-impl Default for TelemetryBrowserState {
-    fn default() -> Self {
-        Self {
-            filter: String::new(),
-            visibility_cache: None,
-            visible_rows: Vec::new(),
-            visible_rows_key: None,
-            visible_rows_dirty: true,
-            row_text_cache: TelemetryRowTextCache::default(),
-            selected: None,
-            selection_to_reveal: None,
-            requested_selection: None,
-            preview: None,
-            focus_only: true,
-            // The operator view starts with the complete generated solver
-            // state. `deduplicated_rows` collapses the public/member alias
-            // pairs, while the checkbox remains available for a concise
-            // operator-only view. A telemetry browser must not hide authored
-            // model state by default.
-            show_model_variables: true,
-        }
+/// What decides which rows are listed. Values do not.
+#[derive(PartialEq)]
+struct ListingKey {
+    catalog_key: u64,
+    focus_key: FocusInputs,
+    filter: String,
+    scoped: bool,
+    internal: bool,
+    show_archived: bool,
+    generated_names: bool,
+    folds: bevy::ecs::change_detection::Tick,
+}
+
+/// The rows of the open branches, with the channel of each row that has one.
+struct Listing {
+    key: ListingKey,
+    rows: Vec<TreeRow>,
+    channels: Vec<Option<Arc<Row>>>,
+    /// Channels left out because [`MOST_LISTED`] were listed.
+    left_out: usize,
+}
+
+fn channel_key(signal: &SignalRef) -> String {
+    format!("{CHANNEL}{}:{}", signal.entity.to_bits(), signal.path)
+}
+
+fn channel_of_key(key: &str) -> Option<SignalRef> {
+    let (bits, path) = key.strip_prefix(CHANNEL)?.split_once(':')?;
+    let entity = Entity::try_from_bits(bits.parse().ok()?)?;
+    Some(SignalRef::new(entity, path))
+}
+
+/// The value and unit shown behind a channel's name.
+fn value_text(row: &Row, latest: Option<f64>, settings: &TelemetryDisplaySettings) -> String {
+    let Some(value) = latest else {
+        return "—".to_owned();
+    };
+    let value = fmt_value(value, settings);
+    match pretty_unit(row.unit.as_deref()) {
+        unit if unit.is_empty() => value,
+        unit => format!("{value} {unit}"),
     }
 }
 
-impl lunco_core::SceneResource for TelemetryBrowserState {
-    fn clear_scene(&mut self) {
-        *self = Self {
-            focus_only: self.focus_only,
-            show_model_variables: self.show_model_variables,
-            ..Default::default()
+/// What the pointer resting on a channel's row says about it.
+fn channel_hint(row: &Row) -> String {
+    let mut lines = vec![row.sig.path.clone()];
+    match &row.presentation {
+        SignalPresentation::Component { group, component } => lines.push(format!(
+            "Component: {} ({})",
+            humanize_identifier(component),
+            humanize_identifier(group)
+        )),
+        SignalPresentation::Summary {
+            group,
+            label,
+            formula,
+        } => {
+            lines.push(format!(
+                "Summary: {} ({})",
+                humanize_identifier(label),
+                humanize_identifier(group)
+            ));
+            lines.push(format!("Definition: {formula}"));
+        }
+        SignalPresentation::Scalar => {}
+    }
+    if let Some(description) = &row.description {
+        lines.push(description.clone());
+    }
+    match display_unit(row.unit.as_deref()) {
+        "" => lines.push("Dimensionless: a ratio without a unit".to_owned()),
+        unit => lines.push(format!("Unit: {unit}")),
+    }
+    if let Some(provenance) = &row.provenance {
+        lines.push(format!("Declared by: {provenance}"));
+    }
+    if let Some(model_class) = &row.model_class {
+        lines.push(format!("Modelica class: {model_class}"));
+    }
+    if let Some(model_variable) = &row.model_variable {
+        lines.push(format!("Modelica variable: {model_variable}"));
+    }
+    if let Some(canonical_name) = &row.canonical_name
+        && canonical_name != &row.sig.path
+    {
+        lines.push(format!("Canonical USD channel: {canonical_name}"));
+    }
+    if let Some(source_asset) = &row.source_asset {
+        lines.push(format!("Source: {source_asset}"));
+    }
+    if !row.active {
+        lines.push("Its publisher is gone; the samples are kept.".to_owned());
+    }
+    lines.push("Drag it onto a plot or a diagram; double-click to plot it.".to_owned());
+    lines.join("\n")
+}
+
+/// Which channels a listing shows.
+struct Shown<'a> {
+    scoped: bool,
+    internal: bool,
+    show_archived: bool,
+    generated_names: bool,
+    filter: &'a str,
+    visibility: &'a VisibilityCache,
+    owned: &'a dyn Fn(&SignalRef) -> bool,
+    is_open: &'a dyn Fn(&str, bool) -> bool,
+}
+
+/// The row key of the branch `node` under the branch `parent`.
+fn branch_key(parent: &str, node: &TreeNode) -> String {
+    format!("{parent}>{}", node.id)
+}
+
+/// List `node` and, while it is open, what it holds.
+fn list_node(node: &TreeNode, parent: &str, depth: usize, shown: &Shown, listing: &mut Listing) {
+    let counts = &shown.visibility.counts;
+    let count = counts.get(&(node as *const TreeNode as usize));
+    let visible = count.map_or(0, |count| {
+        if shown.internal {
+            count.complete
+        } else {
+            count.public
+        }
+    });
+    if visible == 0 {
+        return;
+    }
+    let key = branch_key(parent, node);
+    let first = depth < OPEN_LEVELS;
+    // A search shows its matches wherever they are; the branches the user opened
+    // and closed return when the search is cleared.
+    let open = !shown.filter.is_empty() || (shown.is_open)(&key, first);
+    listing.rows.push(TreeRow {
+        branch: Some(first),
+        search: shown.filter.to_owned(),
+        ..TreeRow::leaf(key.as_str(), depth, format!("{} ({visible})", node.label))
+    });
+    listing.channels.push(None);
+    if !open {
+        return;
+    }
+    for child in node.children.values() {
+        list_node(child, &key, depth + 1, shown, listing);
+    }
+    let focused = &shown.visibility.focused_owners;
+    for row in node.rows.iter().filter(|row| {
+        row_visible(
+            row,
+            shown.scoped,
+            shown.internal,
+            shown.show_archived,
+            shown.filter,
+            &node.filter_label,
+            focused,
+        )
+    }) {
+        if listing.channels.iter().flatten().count() >= MOST_LISTED {
+            listing.left_out += 1;
+            continue;
+        }
+        let class = if !row.active {
+            "muted"
+        } else if row.exposure == SignalExposure::Internal {
+            "internal"
+        } else {
+            ""
         };
+        listing.rows.push(TreeRow {
+            hint: channel_hint(row),
+            class,
+            menu: if (shown.owned)(&row.sig) {
+                "channel"
+            } else {
+                "unowned"
+            },
+            drag: true,
+            search: shown.filter.to_owned(),
+            ..TreeRow::leaf(
+                channel_key(&row.sig),
+                depth + 1,
+                telemetry_row_label(row, shown.generated_names),
+            )
+        });
+        listing.channels.push(Some(Arc::clone(row)));
     }
 }
 
-/// Pixel budget for the inline preview decimation. Fixed (not
-/// measured) so the cache key doesn't churn with panel resizes.
-const PREVIEW_PX_WIDTH: f32 = 240.0;
-
-impl Panel for TelemetryBrowserPanel {
-    fn id(&self) -> PanelId {
-        TELEMETRY_BROWSER_PANEL_ID
+/// The keys of the branches around `signal`, outermost first.
+fn branches_around(node: &TreeNode, parent: &str, signal: &SignalRef) -> Option<Vec<String>> {
+    let key = branch_key(parent, node);
+    if node.rows.iter().any(|row| &row.sig == signal) {
+        return Some(vec![key]);
     }
+    node.children.values().find_map(|child| {
+        let mut around = branches_around(child, &key, signal)?;
+        around.insert(0, key.clone());
+        Some(around)
+    })
+}
 
-    fn title(&self) -> String {
-        "Signals".into()
-    }
-
-    fn default_slot(&self) -> PanelSlot {
-        PanelSlot::SideBrowser
-    }
-
-    fn menu_group(&self) -> PanelMenuGroup {
-        PanelMenuGroup::Analysis
-    }
-
-    fn preferred_perspective(&self) -> Option<lunco_workbench_core::PerspectiveId> {
-        Some(lunco_workbench_core::PerspectiveId::new("analysis"))
-    }
-
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        if ctx
-            .resource_scope::<TelemetryBrowserState, _>(|ctx, state| state.render(ui, ctx))
-            .is_none()
-        {
-            ui.label("Telemetry browser state is unavailable.");
+/// The form field `field` of the panel as a switch that starts as `first`.
+fn switch(forms: &mut RuntimeUiForms, field: &str, first: bool) -> bool {
+    match forms.application_value(SIGNALS, field) {
+        Some(value) => value == "true",
+        None => {
+            forms.publish_application(SIGNALS, [(field, first.to_string())]);
+            first
         }
     }
+}
+
+fn signals_shown(trees: Res<TreePanels>) -> bool {
+    trees.is_shown(SIGNALS)
+}
+
+/// Give the Signals panel its rows, the values in them and what it says about the
+/// chosen signal.
+pub(crate) fn publish_signals(world: &mut World) {
+    world.resource_scope(|world, mut state: Mut<TelemetryBrowserState>| state.publish(world));
+}
+
+/// The parts of the panel beside its tree.
+#[derive(Default)]
+struct Head {
+    text: TreeText,
+    /// The owner the view is pinned to.
+    source: String,
 }
 
 impl TelemetryBrowserState {
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        let Some(theme) = ctx
-            .resource::<lunco_theme::Theme>()
-            .map(TelemetryTheme::from)
-        else {
-            ui.label("Theme not installed.");
-            return;
+    fn publish(&mut self, world: &mut World) {
+        let (filter, selected_only, internal) = {
+            let mut forms = world.resource_mut::<RuntimeUiForms>();
+            let forms = forms.bypass_change_detection();
+            let search = forms.application_value(SIGNALS, "search");
+            (
+                search.unwrap_or_default().trim().to_lowercase(),
+                switch(forms, "selected_only", true),
+                switch(forms, "internal", true),
+            )
         };
-        let subdued = theme.text_subdued;
-        let telemetry_enabled = ctx
-            .resource::<lunco_telemetry::TelemetrySettings>()
-            .map(|settings| settings.enabled);
-        if telemetry_enabled == Some(false) {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    egui::RichText::new(
-                        "Telemetry is off. Turn it on to collect and show channels.",
-                    )
-                    .color(theme.warning),
-                );
-                if ui.button("Turn telemetry on").clicked() {
-                    ctx.trigger(lunco_telemetry::ControlTelemetry {
-                        channel: None,
-                        entity: None,
-                        port: None,
-                        reflect: None,
-                        unit: None,
-                        enabled: Some(true),
-                        rate_hz: None,
-                        retention: None,
-                        atol: None,
-                        rtol: None,
-                        deadband: None,
-                    });
-                }
-            });
-            ui.separator();
+        let settings = world.resource::<TelemetryDisplaySettings>().clone();
+        let telemetry_off = world
+            .get_resource::<lunco_telemetry::TelemetrySettings>()
+            .is_some_and(|settings| !settings.enabled);
+        let mut head = Head::default();
+        if telemetry_off {
+            head.text.problem = "Telemetry is off. Turn it on to collect and show channels.".into();
         }
-        let mut display_settings = ctx.resource_expect::<TelemetryDisplaySettings>().clone();
 
-        // ── Filter box ───────────────────────────────────────────
-        ui.add(
-            lunco_workbench_widgets::text_editor::singleline(&mut self.filter)
-                .hint_text("Filter channels…")
-                .desired_width(f32::INFINITY),
+        let rows = self.rows(
+            world,
+            &filter,
+            selected_only,
+            internal,
+            &settings,
+            &mut head,
         );
-
-        if self.show_model_variables {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    egui::RichText::new("Internal state")
-                        .text_style(lunco_theme::TypographyRole::Label.text_style())
-                        .color(theme.warning),
-                );
-                ui.label(
-                    egui::RichText::new(
-                        "Amber labels are implementation values; hover a row for its exact path.",
-                    )
-                    .color(subdued),
-                );
-            });
+        // A channel that left the list is not the chosen one any more: the
+        // details under the list are those of a row the list shows.
+        let listed = self.listing.as_ref().is_some_and(|listing| {
+            let mut channels = listing.channels.iter().flatten();
+            channels.any(|row| Some(&row.sig) == self.selected.as_ref())
+        });
+        if !listed {
+            self.selected = None;
         }
+        let details = self.details(world, &settings);
+        let selected = self.selected.as_ref().map(channel_key);
 
+        let mut trees = world.resource_mut::<TreePanels>();
+        trees.show(SIGNALS, rows, head.text);
+        trees.select(SIGNALS, selected.into_iter().collect());
+
+        let preview = match &self.selected {
+            Some(signal) if settings.show_preview => vec![RuntimeUiChartDefinition {
+                id: PREVIEW.to_owned(),
+                series: vec![RuntimeUiChartSeriesDefinition {
+                    prim: crate::plot_charts::source_name(signal.entity),
+                    signal: signal.path.clone(),
+                    label: details.label.clone(),
+                    ..default()
+                }],
+                show_latest: true,
+                ..default()
+            }],
+            _ => Vec::new(),
+        };
+        let has_preview = !preview.is_empty();
+        RuntimeUiCharts::publish(world.resource_mut(), SIGNALS, preview);
+
+        let display = display_menu(&settings)
+            .iter()
+            .map(|(key, label)| ExposureValue::row(key, &[("label", label)]))
+            .collect();
+        let mut exposures = world.resource_mut::<EngineExposures>();
+        let mut surface = exposures.writer(SIGNALS);
+        surface.property("telemetry_off", telemetry_off);
+        surface.property("internal_shown", internal);
+        surface.property("has_source", !head.source.is_empty());
+        surface.property("source", head.source);
+        surface.property("display", ExposureValue::Array(display));
+        surface.property("has_signal", self.selected.is_some());
+        surface.property("has_preview", has_preview);
+        surface.property("signal_key", details.key);
+        surface.property("signal_path", details.path);
+        surface.property("signal_value", details.value);
+        surface.property("has_about", !details.about.is_empty());
+        surface.property("signal_about", details.about);
+        surface.property("can_hud", details.can_hud);
+    }
+
+    /// The rows of the tree as far as it is open, with the values of now.
+    fn rows(
+        &mut self,
+        world: &mut World,
+        filter: &str,
+        selected_only: bool,
+        internal: bool,
+        settings: &TelemetryDisplaySettings,
+        head: &mut Head,
+    ) -> Vec<TreeRow> {
         // ── Selection scope ──────────────────────────────────────
-        // The focus resource is written by whichever app owns selection
-        // (`lunco-scene-selection` mirrors `SelectedEntities` into it); absent ⇒ a host
-        // with no selection concept at all, and the toggle simply has nothing to do.
-        let mut source_roots = ctx
-            .resource::<TelemetryFocus>()
+        // The focus resource is written by whichever app owns selection; a host
+        // without one leaves it empty.
+        let mut source_roots = world
+            .get_resource::<TelemetryFocus>()
             .map(|focus| focus.roots.clone())
             .unwrap_or_default();
-        let pinned = ctx
-            .resource::<TelemetryBrowserView>()
-            .and_then(|view| view.target_gid);
-        if let Some(gid) = pinned {
-            let owner = ctx
-                .resource::<lunco_api::registry::ApiEntityRegistry>()
+        let view = world.resource::<TelemetryBrowserView>().clone();
+        if let Some(gid) = view.target_gid {
+            let owner = world
+                .get_resource::<lunco_api::registry::ApiEntityRegistry>()
                 .and_then(|registry| registry.resolve(&gid));
             let Some(owner) = owner else {
-                ui.label("Pinned telemetry source is unavailable.");
-                return;
+                head.text.problem = "The source the view is pinned to is not in the scene.".into();
+                self.listing = None;
+                return Vec::new();
             };
             source_roots = vec![owner];
-            let name = ctx
+            let name = world
                 .get::<UsdPrimPath>(owner)
                 .map(|path| path.path.rsplit('/').next().unwrap_or(&path.path))
                 .unwrap_or("source");
-            ui.label(format!("Source: {name}"));
+            head.source = format!("Source: {name}");
         }
         let has_focus = !source_roots.is_empty();
         let focus_key = FocusInputs::capture(&source_roots, |root| {
-            ctx.get::<UsdPrimPath>(root).map(|path| path.path.clone())
+            world.get::<UsdPrimPath>(root).map(|path| path.path.clone())
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.add_enabled(
-                has_focus,
-                egui::Checkbox::new(
-                    &mut self.focus_only,
-                    if pinned.is_some() {
-                        "Source only"
-                    } else {
-                        "Selected only"
-                    },
-                ),
-            )
-            .on_disabled_hover_text("Select a vessel in the scene to filter its channels")
-            .on_hover_text(
-                "Show only the selected vessel's channels — including every part \
-                 underneath it (motors, battery, wheels).",
-            )
-            .on_disabled_hover_text("Select something in the scene to scope the list.");
-            if !has_focus {
-                ui.label(egui::RichText::new("nothing selected").color(subdued));
-            }
-            ui.checkbox(&mut self.show_model_variables, "Internal variables")
-                .on_hover_text(
-                    "Include generated Modelica inputs, connector values, and component state. \
-                     Canonical USD-facing channels remain visible; implementation rows use the \
-                     shared internal-state styling and keep their exact identity in details.",
-                );
-            ui.checkbox(&mut display_settings.show_archived, "Archived histories")
-                .on_hover_text(
-                    "Include retained channels whose publisher no longer exists. Current \
-                     scene telemetry stays live-only by default; history remains available \
-                     through the telemetry/API history surfaces.",
-                );
-            ui.menu_button("Display", |ui| {
-                ui.label("Latest-value formatting");
-                ui.checkbox(&mut display_settings.show_preview, "Inline graph preview");
-                ui.add(
-                    egui::Slider::new(&mut display_settings.preview_height, 80.0..=400.0)
-                        .text("Preview height (px)"),
-                );
-                ui.add(
-                    egui::Slider::new(&mut display_settings.significant_digits, 1..=8)
-                        .text("significant digits"),
-                );
-                ui.horizontal(|ui| {
-                    ui.label("near-zero as 0");
-                    ui.add(
-                        egui::DragValue::new(&mut display_settings.zero_threshold)
-                            .speed(1.0e-5)
-                            .range(0.0..=1.0e6),
-                    );
-                });
-                ui.checkbox(
-                    &mut display_settings.show_generated_names,
-                    "Show generated names",
-                )
-                .on_hover_text(
-                    "Use exact producer paths in the telemetry browser and graphs for diagnostics.",
-                );
-                ui.label(
-                    egui::RichText::new("Display only; stored samples and plot data stay exact.")
-                        .color(subdued),
-                );
-            });
-        });
-        if ctx.resource_expect::<TelemetryDisplaySettings>() != &display_settings {
-            display_settings.significant_digits = display_settings.significant_digits.clamp(1, 8);
-            display_settings.zero_threshold = if display_settings.zero_threshold.is_finite() {
-                display_settings.zero_threshold.max(0.0)
-            } else {
-                TelemetryDisplaySettings::default().zero_threshold
-            };
-            ctx.set_resource(display_settings.clone());
-        }
-        ui.separator();
+        let registry = world.resource::<SignalRegistry>();
 
-        let Some(registry) = ctx.resource::<SignalRegistry>() else {
-            ui.label(egui::RichText::new("SignalRegistry not installed.").color(subdued));
-            return;
-        };
-
-        // ── Change-driven catalog read ───────────────────────────
-        // Descriptor patches are prepared off-thread; samples and selection
-        // do not invalidate the persistent channel index.
-        let key = catalog_key(registry);
-        if let Some(view) = ctx.resource::<TelemetryBrowserView>() {
-            if view.signal.is_empty() {
-                self.requested_selection = None;
-            } else {
-                let refresh = self.requested_selection.as_ref().is_none_or(|cached| {
-                    cached.signal != view.signal
-                        || cached.target_gid != view.target_gid
-                        || cached.catalog_key != key
-                });
-                if refresh {
-                    let resolved = registry
-                        .iter_scalar()
-                        .map(|(signal, _)| signal)
-                        .find(|signal| {
-                            signal.path == view.signal
-                                && (pinned.is_none()
-                                    || entity_in_focus(signal.entity, &source_roots, |entity| {
-                                        ctx.get::<ChildOf>(entity).map(ChildOf::parent)
-                                    }))
-                        })
-                        .cloned();
-                    let newly_resolved = resolved.is_some()
-                        && self
-                            .requested_selection
-                            .as_ref()
-                            .is_none_or(|previous| previous.resolved != resolved);
-                    if newly_resolved {
-                        self.selection_to_reveal.clone_from(&resolved);
-                        self.selected.clone_from(&resolved);
-                    }
-                    self.requested_selection = Some(RequestedSignalSelection {
-                        signal: view.signal.clone(),
-                        target_gid: view.target_gid,
-                        catalog_key: key,
-                        resolved,
-                    });
-                }
-            }
-        } else {
+        // ── A requested channel ──────────────────────────────────
+        let registry_key = catalog_key(registry);
+        let mut reveal = None;
+        if view.signal.is_empty() {
             self.requested_selection = None;
-        }
-        let Some(build) = ctx.resource::<TelemetryCatalogBuildState>() else {
-            ui.label("Telemetry catalog is unavailable.");
-            return;
-        };
-        let scoped = self.focus_only && has_focus;
-        let catalog = &build.catalog;
-        if let Some(signal) = &self.selection_to_reveal {
-            let scope = egui::Id::new("telemetry_browser_tree");
-            for node in display_roots(&catalog.root) {
-                reveal_telemetry_channel(ui.ctx(), node, scope, signal);
+        } else if self.requested_selection.as_ref().is_none_or(|cached| {
+            cached.signal != view.signal
+                || cached.target_gid != view.target_gid
+                || cached.catalog_key != registry_key
+        }) {
+            let resolved = registry
+                .iter_scalar()
+                .map(|(signal, _)| signal)
+                .find(|signal| {
+                    signal.path == view.signal
+                        && (view.target_gid.is_none()
+                            || entity_in_focus(signal.entity, &source_roots, |entity| {
+                                world.get::<ChildOf>(entity).map(ChildOf::parent)
+                            }))
+                })
+                .cloned();
+            let previous = self.requested_selection.as_ref();
+            if resolved.is_some() && previous.is_none_or(|previous| previous.resolved != resolved) {
+                self.selected.clone_from(&resolved);
+                reveal.clone_from(&resolved);
             }
-            self.visible_rows_dirty = true;
+            self.requested_selection = Some(RequestedSignalSelection {
+                signal: view.signal.clone(),
+                target_gid: view.target_gid,
+                catalog_key: registry_key,
+                resolved,
+            });
         }
 
-        // Cache rows by the published tree, not the pending registry revision.
-        let key = catalog.key;
-        self.row_text_cache.use_catalog(catalog);
-
+        let build = world.resource::<TelemetryCatalogBuildState>();
+        let catalog = &build.catalog;
         if catalog.root.children.is_empty() {
             if !build.pending.is_empty() || build.task.is_some() {
-                ui.label("Preparing telemetry channels…");
-            } else if telemetry_enabled != Some(false) {
-                lunco_workbench_widgets::empty_state(
-                    ui,
-                    lunco_workbench_widgets::UiIcon::Play,
-                    "No telemetry channels yet",
-                    "Run the simulation; channels appear as the scene publishes values.",
-                    &[],
-                );
+                head.text.note = "Preparing telemetry channels…".into();
+            } else {
+                head.text.empty_title = "No telemetry channels yet".into();
+                head.text.empty_note =
+                    "Run the simulation; channels appear as the scene publishes values.".into();
             }
-            return;
+            self.listing = None;
+            return Vec::new();
         }
 
-        // Scoping is applied at RENDER time, not at build time: flipping the
-        // checkbox must not invalidate the catalog, and the "selection has no
-        // channels" case below needs to know the difference between "no channels"
-        // and "none in scope".
+        // Scoping is applied when the rows are listed, not when the catalog is
+        // built: the checkbox must not rebuild the catalog, and "the selection has
+        // no channels" differs from "no channels".
+        let scoped = selected_only && has_focus;
+        let key = catalog.key;
         if self.visibility_cache.as_ref().is_none_or(|cache| {
-            !cache.matches(
-                key,
-                &focus_key,
-                &self.filter,
-                scoped,
-                display_settings.show_archived,
-            )
+            !cache.matches(key, &focus_key, filter, scoped, settings.show_archived)
         }) {
             let mut counts = HashMap::new();
-            let normalized_filter = self.filter.to_lowercase();
-            let focus_roots = source_roots.as_slice();
-            let focused_owners = catalog.focused_owners(focus_roots, |root| {
-                focus_key
-                    .0
-                    .iter()
-                    .find(|(entity, _)| *entity == root)
-                    .and_then(|(_, path)| path.clone())
+            let focused_owners = catalog.focused_owners(&source_roots, |root| {
+                let found = focus_key.0.iter().find(|(entity, _)| *entity == root);
+                found.and_then(|(_, path)| path.clone())
             });
             let root = collect_visibility(
                 &catalog.root,
                 scoped,
-                display_settings.show_archived,
-                &normalized_filter,
+                settings.show_archived,
+                filter,
                 &mut counts,
                 &focused_owners,
             );
             self.visibility_cache = Some(VisibilityCache {
                 catalog_key: key,
                 focus_key: focus_key.clone(),
-                filter: self.filter.clone(),
-                normalized_filter,
+                filter: filter.to_owned(),
                 scoped,
-                show_archived: display_settings.show_archived,
+                show_archived: settings.show_archived,
                 counts,
                 root,
                 focused_owners,
@@ -2647,314 +2029,381 @@ impl TelemetryBrowserState {
         let visibility = self
             .visibility_cache
             .as_ref()
-            .expect("visibility cache was populated for the current catalog");
-        if scoped && visibility.root.focused == 0 {
-            ui.label(
-                egui::RichText::new(
-                    "The selection publishes no telemetry yet — start its simulation or untick \
-                     “Selected only” to inspect the rest of the live scene.",
-                )
-                .color(subdued),
-            );
-            return;
-        }
-        let visible = if self.show_model_variables {
+            .expect("the visibility of the current catalog was just counted");
+        let visible = if internal {
             visibility.root.complete
         } else {
             visibility.root.public
         };
+        if scoped && visibility.root.focused == 0 {
+            head.text.empty_title = "The selection publishes no telemetry yet".into();
+            head.text.empty_note =
+                "Start its simulation, or untick Selected only to see the rest of the scene."
+                    .into();
+            self.listing = None;
+            return Vec::new();
+        }
         if visible == 0 {
-            ui.label(
-                egui::RichText::new(
-                    "No channels match the current display filters. Change the filter or \
-                     untick Selected only.",
-                )
-                .color(subdued),
-            );
-            return;
-        }
-
-        if !self.show_model_variables {
-            let hidden_count = visibility
-                .root
-                .complete
-                .saturating_sub(visibility.root.public);
-            if hidden_count > 0 {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{hidden_count} internal variables hidden — enable Internal variables to inspect the complete model state."
-                    ))
-                    .color(subdued),
-                );
-            }
-        }
-
-        // Deferred row actions — can't mutate `self.selected` while
-        // iterating the catalog snapshot.
-        let mut clicked: Option<SignalRef> = None;
-
-        // Build the open tree's lightweight row index, then let egui construct
-        // widgets only for entries inside the scroll viewport.
-        let visible_rows_stale = self.visible_rows_dirty
-            || !self.visible_rows_key.as_ref().is_some_and(|cache| {
-                cache.matches(
-                    key,
-                    &focus_key,
-                    &visibility.normalized_filter,
-                    scoped,
-                    self.show_model_variables,
-                    display_settings.show_archived,
-                )
-            });
-        if visible_rows_stale {
-            self.visible_rows.clear();
-            let tree_scope = egui::Id::new("telemetry_browser_tree");
-            for node in display_roots(&catalog.root) {
-                collect_visible_telemetry_rows(
-                    ui.ctx(),
-                    node,
-                    tree_scope,
-                    0,
-                    scoped,
-                    self.show_model_variables,
-                    display_settings.show_archived,
-                    &visibility.normalized_filter,
-                    &visibility.counts,
-                    &mut self.visible_rows,
-                    &visibility.focused_owners,
-                );
-            }
-            self.visible_rows_key = Some(VisibleTelemetryRowsKey {
-                catalog_key: key,
-                focus_key,
-                filter: visibility.normalized_filter.clone(),
-                scoped,
-                show_model_variables: self.show_model_variables,
-                show_archived: display_settings.show_archived,
-            });
-            self.visible_rows_dirty = false;
-        }
-
-        // ── Channel list ─────────────────────────────────────────
-        let preview_height = if display_settings.preview_height.is_finite() {
-            display_settings.preview_height.clamp(80.0, 400.0)
-        } else {
-            default_preview_height()
-        };
-        // Reserve the whole detail block, including metadata, axes and button.
-        // The old 150 px budget was smaller than the graph plus its labels.
-        let detail_reserve = if self.selected.is_some() {
-            (if display_settings.show_preview {
-                preview_height
+            head.text.empty_title = "No channels match".into();
+            head.text.empty_note = if has_focus && selected_only {
+                "Change the search or untick Selected only.".into()
             } else {
-                0.0
-            }) + 6.0 * ui.spacing().interact_size.y
-                + 8.0 * ui.spacing().item_spacing.y
-        } else {
-            0.0
+                "Change the search.".into()
+            };
+            self.listing = None;
+            return Vec::new();
+        }
+
+        if let Some(signal) = &reveal {
+            let around = display_roots(&catalog.root)
+                .find_map(|node| branches_around(node, "", signal))
+                .unwrap_or_default();
+            let depths = 0..around.len();
+            let mut folds = world.resource_mut::<RuntimeUiFolds>();
+            for (depth, branch) in depths.zip(&around) {
+                folds.open(SIGNALS, branch, depth < OPEN_LEVELS);
+            }
+        }
+        let build = world.resource::<TelemetryCatalogBuildState>();
+        let catalog = &build.catalog;
+        let visibility = self
+            .visibility_cache
+            .as_ref()
+            .expect("the visibility of the current catalog was just counted");
+        let registry = world.resource::<SignalRegistry>();
+        let listing_key = ListingKey {
+            catalog_key: key,
+            focus_key,
+            filter: filter.to_owned(),
+            scoped,
+            internal,
+            show_archived: settings.show_archived,
+            generated_names: settings.show_generated_names,
+            folds: world.resource_ref::<RuntimeUiFolds>().last_changed(),
         };
-        let row_height = ui.spacing().interact_size.y;
-        let mut tree_changed = false;
-        let mut channel_scroll = egui::ScrollArea::vertical()
-            .id_salt("telemetry_browser_list")
-            .auto_shrink([false, false])
-            .max_height((ui.available_height() - detail_reserve).max(60.0));
-        if let Some(signal) = &self.selection_to_reveal {
-            if let Some(index) = self.visible_rows.iter().position(
-                |row| matches!(row, VisibleTelemetryRow::Channel { row, .. } if &row.sig == signal),
-            ) {
-                channel_scroll = channel_scroll
-                    .vertical_scroll_offset(index.saturating_sub(2) as f32 * row_height);
-                self.selection_to_reveal = None;
+        if self
+            .listing
+            .as_ref()
+            .is_none_or(|listing| listing.key != listing_key)
+        {
+            let folds = world.resource::<RuntimeUiFolds>();
+            let mut listing = Listing {
+                key: listing_key,
+                rows: Vec::new(),
+                channels: Vec::new(),
+                left_out: 0,
+            };
+            let shown = Shown {
+                scoped,
+                internal,
+                show_archived: settings.show_archived,
+                generated_names: settings.show_generated_names,
+                filter,
+                visibility,
+                owned: &|signal| {
+                    registry.global_owner(signal).is_some()
+                        || world
+                            .get::<lunco_core::GlobalEntityId>(signal.entity)
+                            .is_some()
+                },
+                is_open: &|key, first| folds.is_open(SIGNALS, key, first),
+            };
+            for node in display_roots(&catalog.root) {
+                list_node(node, "", 0, &shown, &mut listing);
+            }
+            self.listing = Some(listing);
+        }
+        let listing = self.listing.as_mut().expect("the rows were just listed");
+        for (row, channel) in listing.rows.iter_mut().zip(&listing.channels) {
+            if let Some(channel) = channel {
+                let latest = registry.scalar_history(&channel.sig);
+                let latest = latest
+                    .and_then(ScalarHistory::back)
+                    .map(|sample| sample.value);
+                row.note = value_text(channel, latest, settings);
             }
         }
-        channel_scroll.show_rows(ui, row_height, self.visible_rows.len(), |ui, range| {
-            for row_index in range {
-                render_visible_telemetry_row(
-                    ui,
-                    &self.visible_rows[row_index],
-                    registry,
-                    &theme,
-                    &display_settings,
-                    &mut self.row_text_cache,
-                    self.selected.as_ref(),
-                    &mut clicked,
-                    &mut tree_changed,
-                );
-            }
-        });
-        if tree_changed {
-            self.visible_rows_dirty = true;
-        }
-
-        if let Some(sig) = clicked {
-            self.selected = Some(sig);
-        }
-
-        // ── Detail strip: latest value + inline preview ──────────
-        let selected_is_inactive = self.selected.as_ref().is_some_and(|selected| {
-            !display_settings.show_archived && !registry.is_active(selected)
-        });
-        if selected_is_inactive {
-            self.selected = None;
-            return;
-        }
-        let selected_is_hidden = self.selected.as_ref().is_some_and(|selected| {
-            !self.show_model_variables
-                && registry
-                    .meta(selected)
-                    .is_some_and(|meta| meta.exposure == SignalExposure::Internal)
-        });
-        if selected_is_hidden {
-            self.selected = None;
-            return;
-        }
-        let Some(sel) = self.selected.as_ref() else {
-            return;
-        };
-        ui.separator();
-        let metadata = registry.meta(sel);
-        let unit = metadata.and_then(|m| m.unit.as_deref());
-        let description = metadata.and_then(|m| m.description.as_deref());
-        let hist = registry.scalar_history(sel);
-        let latest = hist.and_then(ScalarHistory::back).copied();
-
-        // Native tab and HUD hosts share VizPanel/LinePlot and measured history.
-        let hud_blocker = crate::ui::graph_hud::signal_entry(ctx, sel).err();
-        let (open_tab, show_hud) = ui
-            .horizontal_wrapped(|ui| {
-                (
-                    ui.button("Open as plot tab").clicked(),
-                    ui.add_enabled(hud_blocker.is_none(), egui::Button::new("Show in HUD"))
-                        .on_hover_text("Show this channel over the scene in View, then add parameters on the card.")
-                        .on_disabled_hover_text(hud_blocker.as_deref().unwrap_or_default())
-                        .clicked(),
-                )
-            })
-            .inner;
-        ui.vertical(|ui| {
-            ui.label(
-                egui::RichText::new(&sel.path)
-                    .strong()
-                    .monospace()
-                    .color(theme.text),
-            );
-            ui.horizontal_wrapped(|ui| {
-                // Time is always SECONDS here — it is the channel's own clock
-                // reading (`lunco_time::domain_time`), not a wall-clock stamp, so
-                // it is labelled with its unit like any other quantity.
-                let text = match latest {
-                    Some(s) => {
-                        let u = pretty_unit(unit.as_deref());
-                        let value = fmt_value(s.value, &display_settings);
-                        let t = fmt_value(s.time, &display_settings);
-                        if u.is_empty() {
-                            format!("{value}   t = {t} s")
-                        } else {
-                            format!("{value} {u}   t = {t} s")
-                        }
-                    }
-                    None => "no samples".to_string(),
-                };
-                ui.label(egui::RichText::new(text).monospace().color(subdued));
-            });
-        });
-        if let Some(description) = description {
-            ui.label(egui::RichText::new(description).color(subdued));
-        }
-        if let Some(metadata) = metadata {
-            if let Some(model_class) = metadata.model_class.as_deref() {
-                let variable = metadata.model_variable.as_deref().unwrap_or("unknown");
-                ui.label(
-                    egui::RichText::new(format!("Modelica: {model_class}.{variable}"))
-                        .small()
-                        .color(subdued),
-                );
-            }
-        }
-
-        // Preview points: re-copied + re-decimated only when the
-        // history fingerprint moved (idle sim = fingerprint compare).
-        if let Some(h) = hist.filter(|_| display_settings.show_preview) {
-            let fp = hist_fingerprint(h);
-            let stale = !matches!(&self.preview, Some(p) if &p.sig == sel && p.fp == fp);
-            if stale {
-                let raw: Vec<[f64; 2]> = h.iter().map(|s| [s.time, s.value]).collect();
-                let points = crate::plot_fmt::decimate_min_max(&raw, PREVIEW_PX_WIDTH, None)
-                    .unwrap_or(raw)
-                    .into_iter()
-                    .map(egui_plot::PlotPoint::from)
-                    .collect();
-                self.preview = Some(PreviewCache {
-                    sig: sel.clone(),
-                    fp,
-                    points,
-                });
-            }
+        let hidden = visibility.root.complete.saturating_sub(visible);
+        let channels = if visible == 1 { "channel" } else { "channels" };
+        head.text.note = if listing.left_out > 0 {
+            format!(
+                "The first {MOST_LISTED} of {visible} channels; close branches or type more of the name"
+            )
+        } else if hidden > 0 {
+            format!("{visible} {channels}; Internal variables shows {hidden} more")
         } else {
-            self.preview = None;
-        }
-        if let Some(p) = &self.preview {
-            if !p.points.is_empty() {
-                let color = crate::signal::color_for_signal(
-                    ctx.resource_expect::<lunco_theme::Theme>(),
-                    &sel.path,
-                );
-                Plot::new(ui.id().with("tb_preview"))
-                    .height(preview_height)
-                    .show_axes([true, true])
-                    .show_grid(true)
-                    .allow_drag(false)
-                    .allow_zoom(false)
-                    .allow_scroll(false)
-                    .allow_boxed_zoom(false)
-                    .sense(egui::Sense::hover())
-                    .show(ui, |plot_ui| {
-                        plot_ui.line(
-                            Line::new(sel.path.as_str(), PlotPoints::from(p.points.as_slice()))
-                                .color(color),
-                        );
-                    });
-            }
-        }
+            format!("{visible} {channels}")
+        };
+        listing.rows.clone()
+    }
 
-        if show_hud {
-            match crate::ui::graph_hud::signal_entry(ctx, sel) {
-                Ok(entry) => ctx.trigger(crate::SetGraphHud {
-                    visible: Some(true),
-                    perspective: Some(lunco_workbench_core::VIEW_PERSPECTIVE_ID.into()),
-                    signals: Some(vec![entry]),
-                    ..Default::default()
-                }),
-                Err(error) => {
-                    ui.label(error);
+    /// What the panel says about the chosen channel.
+    fn details(&self, world: &World, settings: &TelemetryDisplaySettings) -> Details {
+        let Some(signal) = &self.selected else {
+            return Details::default();
+        };
+        let registry = world.resource::<SignalRegistry>();
+        let meta = registry.meta(signal);
+        let unit = meta.and_then(|meta| meta.unit.as_deref());
+        let latest = registry
+            .scalar_history(signal)
+            .and_then(ScalarHistory::back);
+        // The time is the channel's own clock in seconds, not a wall-clock stamp.
+        let value = match latest {
+            Some(sample) => {
+                let value = fmt_value(sample.value, settings);
+                let time = fmt_value(sample.time, settings);
+                match pretty_unit(unit) {
+                    unit if unit.is_empty() => format!("{value}   t = {time} s"),
+                    unit => format!("{value} {unit}   t = {time} s"),
                 }
             }
-        } else if open_tab {
-            let Some(viz_registry) = ctx.resource::<VisualizationRegistry>() else {
-                return;
-            };
-            let cfg = VisualizationConfig {
-                id: viz_registry.allocate_id(),
-                title: display_channel_label(
-                    &sel.path,
-                    metadata.and_then(|meta| meta.group_path.as_deref()),
-                    metadata.and_then(|meta| meta.unit.as_deref()),
-                    display_settings.show_generated_names,
-                ),
-                kind: LINE_PLOT_KIND,
-                view: ViewTarget::Panel2D,
-                inputs: vec![SignalBinding::live(sel.clone(), "y")],
-                style: serde_json::Value::Null,
-            };
-            let instance = cfg.id.raw();
-            ctx.trigger(OpenVisualizationRequested { config: cfg });
-            ctx.trigger(OpenTab {
-                kind: VIZ_PANEL_KIND.as_str().to_owned(),
-                instance,
-            });
+            None => "no samples".to_owned(),
+        };
+        let mut about = Vec::new();
+        if let Some(description) = meta.and_then(|meta| meta.description.as_deref()) {
+            about.push(description.to_owned());
+        }
+        if let Some(class) = meta.and_then(|meta| meta.model_class.as_deref()) {
+            let variable = meta.and_then(|meta| meta.model_variable.as_deref());
+            about.push(format!(
+                "Modelica: {class}.{}",
+                variable.unwrap_or("unknown")
+            ));
+        }
+        Details {
+            key: channel_key(signal),
+            path: signal.path.clone(),
+            label: display_channel_label(
+                &signal.path,
+                meta.and_then(|meta| meta.group_path.as_deref()),
+                unit,
+                settings.show_generated_names,
+            ),
+            value,
+            about: about.join("\n"),
+            can_hud: registry.global_owner(signal).is_some()
+                || world
+                    .get::<lunco_core::GlobalEntityId>(signal.entity)
+                    .is_some(),
         }
     }
+}
+
+#[derive(Default)]
+struct Details {
+    key: String,
+    path: String,
+    label: String,
+    value: String,
+    about: String,
+    can_hud: bool,
+}
+
+/// The items of the Display menu, with a tick on what is in force. The key of an
+/// item is the setting and the value the item gives it.
+fn display_menu(settings: &TelemetryDisplaySettings) -> Vec<(String, String)> {
+    let ticked = |on: bool, label: &str| {
+        if on {
+            format!("✓ {label}")
+        } else {
+            format!("    {label}")
+        }
+    };
+    let switch =
+        |setting: &str, on: bool, label: &str| (format!("{setting}:{}", !on), ticked(on, label));
+    let mut items = vec![
+        switch(
+            "preview",
+            settings.show_preview,
+            "Graph of the chosen signal",
+        ),
+        switch("archived", settings.show_archived, "Archived histories"),
+        switch(
+            "generated",
+            settings.show_generated_names,
+            "Generated names",
+        ),
+    ];
+    for digits in DIGIT_CHOICES {
+        let label = format!("{digits} significant digits");
+        let on = settings.significant_digits == digits;
+        items.push((format!("digits:{digits}"), ticked(on, &label)));
+    }
+    for (key, threshold) in ZERO_CHOICES {
+        let label = match threshold {
+            0.0 => "Show the smallest values".to_owned(),
+            _ => format!("Show 0 below {threshold:e}"),
+        };
+        let on = settings.zero_threshold == threshold;
+        items.push((format!("zero:{key}"), ticked(on, &label)));
+    }
+    items
+}
+
+/// The numbers of significant digits the Display menu offers.
+const DIGIT_CHOICES: [u8; 4] = [3, 4, 6, 8];
+/// The magnitudes below which the Display menu offers to show a value as 0.
+const ZERO_CHOICES: [(&str, f64); 4] = [("0", 0.0), ("1e-6", 1e-6), ("1e-4", 1e-4), ("1e-2", 1e-2)];
+
+/// Change how the Signals panel shows values and how signals are named.
+/// Omitted fields keep their value. Nothing here changes the samples or units.
+#[Command(default, window)]
+pub struct SetTelemetryDisplay {
+    /// Significant digits of a value, 1 to 8.
+    pub significant_digits: Option<u8>,
+    /// A value of a smaller magnitude is shown as 0; zero shows every value.
+    pub zero_threshold: Option<f64>,
+    /// Name channels by the exact paths of their producers, in plots too.
+    pub show_generated_names: Option<bool>,
+    /// List channels whose publisher is gone.
+    pub show_archived: Option<bool>,
+    /// Draw the chosen signal under the list.
+    pub show_preview: Option<bool>,
+}
+
+#[on_command(SetTelemetryDisplay)]
+fn on_set_telemetry_display(
+    trigger: On<SetTelemetryDisplay>,
+    mut display: ResMut<TelemetryDisplaySettings>,
+) -> Result<Ack, String> {
+    let request = trigger.event();
+    let mut next = display.clone();
+    if let Some(digits) = request.significant_digits {
+        if !(1..=8).contains(&digits) {
+            return Err(format!("{digits} significant digits is not 1 to 8"));
+        }
+        next.significant_digits = digits;
+    }
+    if let Some(threshold) = request.zero_threshold {
+        if !threshold.is_finite() || threshold < 0.0 {
+            return Err(format!("{threshold} is not a magnitude"));
+        }
+        next.zero_threshold = threshold;
+    }
+    if let Some(show) = request.show_generated_names {
+        next.show_generated_names = show;
+    }
+    if let Some(show) = request.show_archived {
+        next.show_archived = show;
+    }
+    if let Some(show) = request.show_preview {
+        next.show_preview = show;
+    }
+    if *display != next {
+        *display = next;
+    }
+    Ok(Ack::new(OpId::new()))
+}
+
+/// The channel a drag of a tree's row carries, for a drop that is not on a chart.
+pub fn held_channel(held: &RuntimeUiHeldSignal) -> Option<ChannelDragPayload> {
+    let signal = held.0.as_ref()?;
+    let entity = crate::plot_charts::source_entity_of(&signal.prim)?;
+    Some(ChannelDragPayload::from_signal(&SignalRef::new(
+        entity,
+        signal.signal.as_str(),
+    )))
+}
+
+/// Open `signal` as a plot in a tab of its own.
+fn open_plot_tab(world: &mut World, signal: &SignalRef) {
+    let generated = world
+        .resource::<TelemetryDisplaySettings>()
+        .show_generated_names;
+    let registry = world.resource::<SignalRegistry>();
+    let meta = registry.meta(signal);
+    let title = display_channel_label(
+        &signal.path,
+        meta.and_then(|meta| meta.group_path.as_deref()),
+        meta.and_then(|meta| meta.unit.as_deref()),
+        generated,
+    );
+    let mut plots = world.resource_mut::<VisualizationRegistry>();
+    let id = plots.allocate_id();
+    plots.insert(VisualizationConfig {
+        id,
+        title,
+        kind: LINE_PLOT_KIND,
+        view: ViewTarget::Panel2D,
+        inputs: vec![SignalBinding::live(signal.clone(), "y")],
+        style: serde_json::Value::Null,
+    });
+    world.trigger(OpenTab {
+        kind: VIZ_PANEL_KIND.as_str().to_owned(),
+        instance: id.raw(),
+    });
+}
+
+/// Show `signal` over the scene in the graph HUD of the View perspective.
+fn show_in_hud(world: &mut World, signal: &SignalRef) {
+    let entry = crate::ui::graph_hud::signal_entry(&PanelCtx::new(world), signal);
+    // The menu offers the HUD only for a channel with a stable owner.
+    if let Ok(entry) = entry {
+        world.trigger(crate::SetGraphHud {
+            visible: Some(true),
+            perspective: Some(lunco_workbench_core::VIEW_PERSPECTIVE_ID.into()),
+            signals: Some(vec![entry]),
+            ..Default::default()
+        });
+    }
+}
+
+fn act_on_signal(world: &mut World, key: &str, act: TreeAct) {
+    let Some(signal) = channel_of_key(key) else {
+        if matches!(act, TreeAct::Press | TreeAct::Open) {
+            world.trigger(ToggleRuntimeUiRow {
+                list: SIGNALS.to_owned(),
+                row: key.to_owned(),
+            });
+        }
+        return;
+    };
+    match act {
+        TreeAct::Press | TreeAct::Add => {}
+        TreeAct::Open => open_plot_tab(world, &signal),
+        TreeAct::Menu(item) if item == "plot" => open_plot_tab(world, &signal),
+        TreeAct::Menu(item) if item == "hud" => show_in_hud(world, &signal),
+        TreeAct::Drag => {
+            let generated = world
+                .resource::<TelemetryDisplaySettings>()
+                .show_generated_names;
+            let registry = world.resource::<SignalRegistry>();
+            let meta = registry.meta(&signal);
+            let label = display_channel_label(
+                &signal.path,
+                meta.and_then(|meta| meta.group_path.as_deref()),
+                meta.and_then(|meta| meta.unit.as_deref()),
+                generated,
+            );
+            world.resource_mut::<RuntimeUiHeldSignal>().0 = Some(RuntimeUiChartSeriesDefinition {
+                prim: crate::plot_charts::source_name(signal.entity),
+                signal: signal.path.clone(),
+                label,
+                ..default()
+            });
+            return;
+        }
+        TreeAct::Menu(_) | TreeAct::Rename(_) => return,
+    }
+    world.resource_mut::<TelemetryBrowserState>().selected = Some(signal);
+}
+
+pub(crate) fn install(app: &mut App) {
+    register_all_commands(app);
+    RuntimeUiCapabilities::provide(app, "signals");
+    app.init_scene_resource::<TelemetryBrowserView>()
+        .init_scene_resource::<TelemetryBrowserState>()
+        .add_systems(
+            Update,
+            publish_signals
+                .run_if(signals_shown)
+                .run_if(bevy::time::common_conditions::on_real_timer(
+                    std::time::Duration::from_secs_f32(SAMPLE_PERIOD),
+                ))
+                .before(lunco_ui::TreePanelSet),
+        );
+    lunco_ui::add_tree_panel(app, SIGNALS, MENUS, act_on_signal);
 }
 
 #[cfg(test)]
@@ -3236,163 +2685,9 @@ mod tests {
     }
 
     #[test]
-    fn telemetry_rows_keep_values_visible_at_narrow_widths_and_deep_indents() {
-        let row = Arc::new(Row {
-            sig: SignalRef::new(ent(1), "x"),
-            drag_payload: ChannelDragPayload {
-                entity_bits: ent(1).to_bits(),
-                path: Arc::from("x"),
-            },
-            unit: Some("kg.m2/s2".into()),
-            description: None,
-            provenance: None,
-            group_path: None,
-            model_class: None,
-            model_variable: None,
-            source_asset: None,
-            canonical_name: None,
-            presentation: SignalPresentation::Scalar,
-            exposure: SignalExposure::Public,
-
-            active: true,
-            search_fields: Default::default(),
-        });
-        let label = telemetry_row_label(&row, false);
-        let mut registry = SignalRegistry::default();
-        registry.push_scalar(row.sig.clone(), 0.0, -1234.0);
-        let theme = TelemetryTheme::from(&lunco_theme::Theme::default());
-        let display_settings = TelemetryDisplaySettings::default();
-        let mut row_text_cache = TelemetryRowTextCache::default();
-        let mut clicked = None;
-        let mut tree_changed = false;
-        let egui_context = egui::Context::default();
-        egui_context.all_styles_mut(|style| {
-            lunco_theme::Theme::default()
-                .typography
-                .apply_to_style(style)
-        });
-        let expected_value = row_text_cache
-            .value_text(&row, Some(-1234.0), &display_settings, &theme)
-            .text()
-            .to_owned();
-        let expected_unit = pretty_unit(row.unit.as_deref());
-        for width in [120.0, 180.0, 300.0, 600.0] {
-            for depth in [0, 4, 12] {
-                let entry = VisibleTelemetryRow::Channel {
-                    row: Arc::clone(&row),
-                    depth,
-                    stripe: 0,
-                };
-                let mut input = egui::RawInput::default();
-                input.screen_rect = Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(width, 200.0),
-                ));
-                let mut row_rect = egui::Rect::NOTHING;
-                let mut output = egui_context.run_ui(input, |ui| {
-                    ui.scope_builder(
-                        egui::UiBuilder::new().layout(
-                            egui::Layout::top_down(egui::Align::Min).with_cross_justify(true),
-                        ),
-                        |ui| {
-                            row_rect = ui.available_rect_before_wrap();
-                            // Toolbar controls can widen the scroll content beyond its clip.
-                            ui.set_min_width(width + 150.0);
-                            render_visible_telemetry_row(
-                                ui,
-                                &VisibleTelemetryRow::Group {
-                                    display_label: Arc::from("Deeply nested subsystem"),
-                                    branch_id: egui::Id::new(("nested_group", depth)),
-                                    depth,
-                                },
-                                &registry,
-                                &theme,
-                                &display_settings,
-                                &mut row_text_cache,
-                                None,
-                                &mut clicked,
-                                &mut tree_changed,
-                            );
-                            for row_index in 0..4 {
-                                ui.push_id(row_index, |ui| {
-                                    render_visible_telemetry_row(
-                                        ui,
-                                        &entry,
-                                        &registry,
-                                        &theme,
-                                        &display_settings,
-                                        &mut row_text_cache,
-                                        None,
-                                        &mut clicked,
-                                        &mut tree_changed,
-                                    );
-                                });
-                            }
-                        },
-                    );
-                });
-                output.textures_delta.clear();
-                let cells: Vec<_> = output
-                    .shapes
-                    .iter()
-                    .filter_map(|clipped| match &clipped.shape {
-                        egui::Shape::Text(text)
-                            if text.galley.text() == expected_value
-                                || text.galley.text() == expected_unit =>
-                        {
-                            Some((text, clipped.clip_rect))
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                assert_eq!(cells.len(), 8, "every row must paint its value and unit");
-                for cell in cells {
-                    let cell_rect = egui::Rect::from_min_size(cell.0.pos, cell.0.galley.size());
-                    assert_eq!(
-                        cell.0.galley.rows.len(),
-                        1,
-                        "measurement cells must not wrap"
-                    );
-                    assert!(
-                        row_rect
-                            .intersect(cell.1)
-                            .expand(0.5)
-                            .contains_rect(cell_rect),
-                        "cell {cell_rect:?} clipped at width {width}, depth {depth}"
-                    );
-                    assert!(
-                        cell_rect.right() <= row_rect.right() - theme.value_padding + 0.5,
-                        "measurement cell must keep the theme padding from the panel edge"
-                    );
-                }
-                if depth == 0 && width == 600.0 {
-                    let label_x = output
-                        .shapes
-                        .iter()
-                        .find_map(|clipped| match &clipped.shape {
-                            egui::Shape::Text(text) if text.galley.text() == label => {
-                                Some(text.pos.x)
-                            }
-                            _ => None,
-                        })
-                        .expect("the channel label should be painted");
-                    assert!(
-                        label_x < row_rect.left() + 20.0,
-                        "channel names stay left aligned"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
     fn telemetry_labels_keep_public_names_concise_and_internal_names_distinct() {
         let public = Row {
             sig: SignalRef::new(ent(1), "electrical_power"),
-            drag_payload: ChannelDragPayload {
-                entity_bits: ent(1).to_bits(),
-                path: Arc::from("electrical_power"),
-            },
             unit: None,
             description: None,
             provenance: None,
@@ -3414,19 +2709,12 @@ mod tests {
             ent(1),
             "__member_Traverse_x2f_Rover_x2f_Motor_L0.electrical_power",
         );
-        internal.drag_payload = ChannelDragPayload::from_signal(&internal.sig);
         internal.exposure = SignalExposure::Internal;
         assert_eq!(telemetry_row_label(&internal, false), "electrical power");
         assert_eq!(
             telemetry_row_label(&internal, true),
             "__member_Traverse_x2f_Rover_x2f_Motor_L0.electrical_power"
         );
-    }
-
-    #[test]
-    fn telemetry_browser_starts_with_complete_model_state_visible() {
-        assert!(TelemetryBrowserState::default().show_model_variables);
-        assert!(!TelemetryDisplaySettings::default().show_archived);
     }
 
     #[test]
@@ -3662,36 +2950,46 @@ mod tests {
     }
 
     #[test]
-    fn a_view_command_sets_the_search_once_and_typing_keeps_it() {
+    fn a_view_command_writes_the_search_and_switches_of_the_panel() {
         let mut world = World::new();
         world.init_resource::<TelemetryBrowserView>();
         world.init_resource::<TelemetryBrowserState>();
         world.init_resource::<TelemetryDisplaySettings>();
-        world.init_resource::<lunco_theme::Theme>();
+        world.init_resource::<RuntimeUiForms>();
         world.add_observer(on_set_telemetry_browser_view);
-        let filter = |world: &World| world.resource::<TelemetryBrowserState>().filter.clone();
-        let egui_context = egui::Context::default();
-        let typography = world.resource::<lunco_theme::Theme>().typography.clone();
-        egui_context.all_styles_mut(|style| typography.apply_to_style(style));
-        let paint = |world: &mut World| {
-            let mut output = egui_context.run_ui(egui::RawInput::default(), |ui| {
-                let mut ctx = PanelCtx::new(world);
-                TelemetryBrowserPanel.render(ui, &mut ctx);
-            });
-            output.textures_delta.clear();
+        let field = |world: &World, field: &str| {
+            let forms = world.resource::<RuntimeUiForms>();
+            forms.application_value(SIGNALS, field).map(str::to_owned)
         };
 
         world.trigger(SetTelemetryBrowserView {
             filter: "power".into(),
+            show_internal: Some(false),
+            show_preview: Some(false),
             ..Default::default()
         });
         world.flush();
-        paint(&mut world);
-        assert_eq!(filter(&world), "power");
+        assert_eq!(field(&world, "search").as_deref(), Some("power"));
+        assert_eq!(field(&world, "internal").as_deref(), Some("false"));
+        assert!(!world.resource::<TelemetryDisplaySettings>().show_preview);
+    }
 
-        world.resource_mut::<TelemetryBrowserState>().filter = "motor speed".into();
-        paint(&mut world);
-        assert_eq!(filter(&world), "motor speed");
+    #[test]
+    fn a_row_key_names_its_channel_whatever_the_path_holds() {
+        let signal = SignalRef::new(ent(7), "network:system.Battery/p.v");
+        assert_eq!(channel_of_key(&channel_key(&signal)), Some(signal));
+        assert_eq!(channel_of_key("/Rover/Battery"), None);
+        assert_eq!(channel_of_key("signal:not a number:x"), None);
+    }
+
+    #[test]
+    fn each_display_item_names_the_value_it_sets() {
+        let settings = TelemetryDisplaySettings::default();
+        let items = display_menu(&settings);
+        let keys: Vec<_> = items.into_iter().map(|(key, _)| key).collect();
+        assert!(keys.contains(&format!("preview:{}", !settings.show_preview)));
+        assert!(keys.contains(&"digits:6".to_owned()));
+        assert!(keys.contains(&"zero:0".to_owned()));
     }
 
     #[test]
@@ -3978,21 +3276,6 @@ mod tests {
     }
 
     #[test]
-    fn drop_queue_round_trips() {
-        let ctx = egui::Context::default();
-        let req = PlotDropRequest {
-            payload: ChannelDragPayload {
-                entity_bits: 1,
-                path: Arc::from("x"),
-            },
-            world_pos: None,
-        };
-        queue_plot_drop(&ctx, req.clone());
-        assert_eq!(drain_plot_drops(&ctx), vec![req]);
-        assert!(drain_plot_drops(&ctx).is_empty(), "drain consumes");
-    }
-
-    #[test]
     fn fmt_value_is_four_significant_digits_and_never_rescales() {
         let settings = TelemetryDisplaySettings::default();
         assert_eq!(fmt_value(0.0, &settings), "0");
@@ -4028,10 +3311,6 @@ mod tests {
     fn telemetry_labels_explain_modelica_connector_state() {
         let mut internal = Row {
             sig: SignalRef::new(ent(1), "network_system.Battery.p.v"),
-            drag_payload: ChannelDragPayload {
-                entity_bits: ent(1).to_bits(),
-                path: Arc::from("network_system.Battery.p.v"),
-            },
             unit: Some("V".into()),
             description: Some("Electrical pin voltage".into()),
             provenance: Some("modelica".into()),
@@ -4059,10 +3338,6 @@ mod tests {
         assert_eq!(pretty_unit(Some("1")), "");
         assert_eq!(pretty_unit(Some("")), "");
         assert_eq!(pretty_unit(None), "");
-        assert!(
-            !unit_tooltip(Some("1")).is_empty(),
-            "blank cell must explain itself"
-        );
 
         assert_eq!(pretty_unit(Some("N*m")), "N·m");
         assert_eq!(pretty_unit(Some("m/s")), "m/s");
@@ -4071,6 +3346,5 @@ mod tests {
             "1/s",
             "a rate is not dimensionless"
         );
-        assert!(unit_tooltip(Some("m/s")).is_empty());
     }
 }

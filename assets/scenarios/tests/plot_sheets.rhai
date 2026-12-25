@@ -5,15 +5,20 @@
 // one chart per channel on one time axis, a plot tab shows one plot, and a
 // graph HUD shows the same channels in a window over the scene. The buttons of
 // a plot switch its value axis and open its options, a signal can be added to
-// a plot, and a closed tab or HUD takes its charts with it.
+// a plot, and a closed tab or HUD takes its charts with it. The Signals panel
+// lists the channels as a tree, searches them, describes and draws the chosen
+// one, and a row dragged onto a plot adds its channel there.
 //
 // Negative cases: options for a plot that does not exist, for a plot and a HUD
-// at once, a fifth HUD parameter and a HUD of no width are refused, and a plot
-// that does not exist cannot be configured.
+// at once, a fifth HUD parameter and a HUD of no width are refused, a plot
+// that does not exist cannot be configured, a group of channels cannot be
+// dragged, a row's menu takes only its own items and twelve significant digits
+// are refused.
 const TEST_KIND = "editor";
 
 const PROBE = "/PlotSheets/Probe";
 const GRID = "plots-grid1";
+const SIGNALS = "telemetry_browser";
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
@@ -75,6 +80,15 @@ fn channel(name) {
         if channel.active && channel.source != () && channel.samples.to_float() > 2.0 { return channel; }
     }
     ()
+}
+
+fn middle(rect) { [rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0] }
+
+// What the Signals panel shows, or () while pending.
+fn signals() {
+    let result = this.window_query("signals", "ReadExposures", #{ surface: SIGNALS });
+    if result == () || !("surfaces" in result) || !(SIGNALS in result.surfaces) { return (); }
+    result.surfaces[SIGNALS].properties
 }
 
 // The options window as its owner published it, or () while pending.
@@ -191,25 +205,143 @@ fn on_tick(me, ctx) {
             this.check(true, "its close button closes the options");
             this.next();
         }
-        20 => { if this.accepted("CloseTab", #{ kind: "lunco_viz_panel", instance: this.plot }) != () { this.next(); } }
+        20 => { if this.accepted("FocusPanel", #{ id: SIGNALS }) != () { this.next(); } }
         21 => {
+            // The tree lists the channels of the scene under the parts that own them.
+            let panel = this.signals();
+            if panel == () || !("rows" in panel) || panel.rows.is_empty() || panel.has_note != true { return; }
+            let branches = panel.rows.filter(|row| "open" in row);
+            this.check(!branches.is_empty() && panel.note.contains("channel"), `Signals lists the scene's channels as a tree (${panel.note}, ${branches.map(|row| row.label)})`);
+            this.branch = branches[0].key;
+            this.next();
+        }
+        22 => { if this.accepted("TypeRuntimeUiNode", #{ surface: SIGNALS, label: "Search", text: "position.y" }) != () { this.next(); } }
+        23 => {
+            let panel = this.signals();
+            if panel == () || !("rows" in panel) { return; }
+            let found = panel.rows.filter(|row| row.key.ends_with(":position.y"));
+            let others = panel.rows.filter(|row| row.key.ends_with(":linear_speed"));
+            if found.is_empty() || !others.is_empty() { return; }
+            this.channel = found[0];
+            this.check(found[0].note.contains(" m"), `a search leaves the matching channels, each with its value and unit (${found[0].label}: ${found[0].note})`);
+            this.next();
+        }
+        24 => { if this.accepted("ActOnTreeRow", #{ tree: SIGNALS, row: this.channel.key, act: "press", value: "" }) != () { this.next(); } }
+        25 => {
+            let panel = this.signals();
+            let charts = this.charts(SIGNALS);
+            if panel == () || panel.has_signal != true || !drawn(charts, 1) { return; }
+            this.check(panel.signal_path == "position.y" && panel.signal_value.contains("t = "), `the chosen channel is described under the list (${panel.signal_path}: ${panel.signal_value})`);
+            this.check(charts[0].chart == "preview" && charts[0].unit == "m", "and drawn there in its unit");
+            this.next();
+        }
+        26 => {
+            // Drag the row onto the plot of the open tab, with the real pointer.
+            if !("from" in this) {
+                let rows = this.window_command("drag from", "InspectRuntimeUiNodes", #{ surface: SIGNALS });
+                let plots = this.window_command("drag to", "InspectRuntimeUiNodes", #{ surface: this.sheet });
+                if rows == () || plots == () { return; }
+                if !rows.ok || !plots.ok { throw `InspectRuntimeUiNodes: ${rows}, ${plots}`; }
+                let label = this.channel.label;
+                let row = rows.data.nodes.filter(|node| node.visible && node.text.starts_with(label + " ") && node.text.ends_with(" m"));
+                let plot = plots.data.nodes.filter(|node| node.visible && node.role == "chart");
+                if row.is_empty() || plot.is_empty() { throw `nothing to drag: ${label} among ${rows.data.nodes.filter(|node| node.visible && node.text != "").map(|node| node.text)}, ${plot.len()}`; }
+                this.from = middle(row[0].rect);
+                this.to = middle(plot[0].rect);
+                this.moved = 0;
+            }
+            let from = this.from; let to = this.to;
+            let part = (this.moved - 2).to_float() / 8.0;
+            let at = #{ x: from[0] + (to[0] - from[0]) * part.max(0.0).min(1.0), y: from[1] + (to[1] - from[1]) * part.max(0.0).min(1.0) };
+            let event = if this.moved == 1 || this.moved == 11 {
+                at.button = "Primary"; at.state = if this.moved == 1 { "Pressed" } else { "Released" };
+                #{ PointerButton: at }
+            } else { #{ PointerMove: at } };
+            let sent = this.window_command(`drag ${this.moved}`, "InjectWindowInput", #{ event: event });
+            if sent == () { return; }
+            if !sent.ok { throw `InjectWindowInput: ${sent.error}`; }
+            this.moved += 1;
+            if this.moved == 12 { this.next(); }
+        }
+        27 => {
+            let charts = this.charts(this.sheet);
+            if !drawn(charts, 1) || charts[0].series.len() != 3 { return; }
+            this.check(true, `a channel dragged from Signals onto a plot is added and drawn (${charts[0].series.map(|s| s.label)})`);
+            this.next();
+        }
+        28 => {
+            if !("shot" in this) {
+                if this.ask("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/plot_sheets_signals.png" }) == () { return; }
+                this.shot = true;
+            }
+            if this.refused("branch", "ActOnTreeRow", #{ tree: SIGNALS, row: this.branch, act: "drag", value: "" }, "cannot be dragged", "a group of channels cannot be dragged") { this.next(); }
+        }
+        29 => { if this.accepted("PressRuntimeUiNode", #{ surface: SIGNALS, label: "Open as plot tab" }) != () { this.next(); } }
+        30 => {
+            let bench = this.window_query("bench", "InspectWorkbench", #{});
+            if bench == () { return; }
+            let plot = this.plot;
+            let tabs = bench.docked_instance_tabs.filter(|tab| tab.kind == "lunco_viz_panel" && tab.instance != plot);
+            if tabs.is_empty() { return; }
+            this.opened = tabs[0].instance;
+            this.next();
+        }
+        31 => {
+            let charts = this.charts("plots-" + this.opened);
+            if !drawn(charts, 1) { return; }
+            this.check(charts[0].series.len() == 1 && charts[0].unit == "m", "its button opens the chosen channel in a plot tab of its own");
+            this.next();
+        }
+        32 => { if this.accepted("CloseTab", #{ kind: "lunco_viz_panel", instance: this.opened }) != () { this.next(); } }
+        33 => {
+            if this.refused("digits", "SetTelemetryDisplay", #{ significant_digits: 12 }, "not 1 to 8", "twelve significant digits are refused") { this.next(); }
+        }
+        34 => { if this.accepted("FocusPanel", #{ id: SIGNALS }) != () { this.next(); } }
+        35 => { if this.accepted("SetTelemetryDisplay", #{ show_preview: false, significant_digits: 3 }) != () { this.next(); } }
+        36 => {
+            let panel = this.signals();
+            let nodes = this.ask("InspectRuntimeUiNodes", #{ surface: SIGNALS });
+            if panel == () || nodes == () || nodes.ok != true || panel.has_preview != false { return; }
+            if nodes.data.nodes.some(|node| node.role == "chart" && node.visible) { return; }
+            let ticked = panel.display.filter(|item| item.label.starts_with("✓")).map(|item| item.key);
+            this.check(ticked.contains("digits:3") && !ticked.contains("preview:false") && panel.has_signal == true,
+                `the display settings hide the graph and tick what is in force (${ticked})`);
+            this.next();
+        }
+        37 => { if this.accepted("SetTelemetryDisplay", #{ show_preview: true, significant_digits: 4 }) != () { this.next(); } }
+        38 => { if this.accepted("SetTelemetryBrowserView", #{ filter: "", signal: "linear_speed" }) != () { this.next(); } }
+        39 => {
+            // A requested channel is chosen, and the groups around it are opened.
+            let panel = this.signals();
+            if panel == () || panel.has_signal != true || panel.signal_path != "linear_speed" { return; }
+            let listed = panel.rows.filter(|row| row.key.ends_with(":linear_speed"));
+            let chosen = panel.selected.map(|row| row.key);
+            if listed.is_empty() { return; }
+            this.check(chosen == [listed[0].key], `a view command chooses its channel and shows it in the tree (${chosen})`);
+            this.next();
+        }
+        40 => {
+            if this.refused("menu", "ActOnTreeRow", #{ tree: SIGNALS, row: this.channel.key, act: "menu", value: "erase" }, "has no", "a row's menu takes only its own items") { this.next(); }
+        }
+        41 => { if this.accepted("CloseTab", #{ kind: "lunco_viz_panel", instance: this.plot }) != () { this.next(); } }
+        42 => {
             let charts = this.charts(this.sheet);
             if charts == () || !charts.is_empty() { return; }
             this.check(true, "a closed plot tab takes its chart with it");
             this.next();
         }
-        22 => {
+        43 => {
             let created = this.accepted("CreateGraphHud", #{ here: true });
             if created == () { return; }
             this.hud = created.data.hud;
             this.window = "graph_hud-" + this.hud;
             this.next();
         }
-        23 => {
+        44 => {
             if this.accepted("SetGraphHud", #{ hud: this.hud, signals: [this.height, this.speed], columns: 2,
                 visible: true }) != () { this.next(); }
         }
-        24 => {
+        45 => {
             let charts = this.charts(this.window);
             if !drawn(charts, 2) { return; }
             let huds = this.window_query("huds", "InspectGraphHud", #{});
@@ -225,15 +357,15 @@ fn on_tick(me, ctx) {
             this.check(charts[0].unit == "m" && charts[1].unit == "m/s", "it charts each parameter in its unit");
             this.next();
         }
-        25 => {
+        46 => {
             if this.refused("five", "SetGraphHud", #{ hud: this.hud, signals: [this.height, this.speed, this.height, this.speed, this.height] },
                 "", "a fifth HUD parameter is refused") { this.next(); }
         }
-        26 => {
+        47 => {
             if this.refused("flat", "SetGraphHud", #{ hud: this.hud, width: 0.0 }, "", "a HUD of no width is refused") { this.next(); }
         }
-        27 => { if this.accepted("SetGraphHud", #{ hud: this.hud, width: 420.0, height: 280.0 }) != () { this.next(); } }
-        28 => {
+        48 => { if this.accepted("SetGraphHud", #{ hud: this.hud, width: 420.0, height: 280.0 }) != () { this.next(); } }
+        49 => {
             let huds = this.window_query("huds", "InspectGraphHud", #{});
             if huds == () { return; }
             let id = this.hud;
@@ -242,8 +374,8 @@ fn on_tick(me, ctx) {
             this.check((hud.rect[3] - 280.0).abs() <= 1.0 && hud.signals.len() == 2, `the HUD takes the size it is given and keeps its parameters (${hud.rect})`);
             this.next();
         }
-        29 => { if this.accepted("PressRuntimeUiNode", #{ surface: this.window, label: "Parameters (2)" }) != () { this.next(); } }
-        30 => {
+        50 => { if this.accepted("PressRuntimeUiNode", #{ surface: this.window, label: "Parameters (2)" }) != () { this.next(); } }
+        51 => {
             let options = this.options();
             if options == () || !options.visible || !("rows" in options.properties) || options.properties.title.starts_with("Plot options") { return; }
             let labels = options.properties.rows.map(|row| row.label);
@@ -251,15 +383,15 @@ fn on_tick(me, ctx) {
                 `the Parameters button opens the HUD's options (${options.properties.title}, ${labels})`);
             this.next();
         }
-        31 => { if this.accepted("RemoveGraphHud", #{ hud: this.hud }) != () { this.next(); } }
-        32 => {
+        52 => { if this.accepted("RemoveGraphHud", #{ hud: this.hud }) != () { this.next(); } }
+        53 => {
             let charts = this.charts(this.window);
             let options = this.options();
             if charts == () || options == () || !charts.is_empty() || options.visible { return; }
             this.check(true, "a closed HUD takes its charts and its options with it");
             this.next();
         }
-        33 => { if this.accepted("CloseTab", #{ kind: "signal_grid", instance: 1 }) != () { this.next(); } }
+        54 => { if this.accepted("CloseTab", #{ kind: "signal_grid", instance: 1 }) != () { this.next(); } }
         _ => {
             let charts = this.charts(GRID);
             if charts == () || !charts.is_empty() { return; }

@@ -261,7 +261,8 @@ fn press_part(surface, part) {
     ])
 }
 
-// Set the property row whose key ends with `row`; a `reason` expects a refusal.
+// Set the property row whose key ends with `row`, or holds it when `row` ends
+// with a dash; a `reason` expects a refusal.
 fn set_row(panel, row, value, reason) {
     seq([
         once(|m| { this.answers = 0; this.key = (); }),
@@ -269,7 +270,7 @@ fn set_row(panel, row, value, reason) {
             let form = this.window_command("form", "InspectRuntimeUiForm", #{ form_id: panel });
             if form == () { return false; }
             if form.ok == true {
-                for key in form.data.fields.keys() { if key.ends_with(row) { this.key = key; } }
+                for key in form.data.fields.keys() { if key.ends_with(row) || (row.ends_with("-") && key.contains(row)) { this.key = key; } }
             }
             this.answers += 1;
             if this.key == () && this.answers < TIMEOUT_ANSWERS { return false; }
@@ -699,9 +700,9 @@ fn task(me, ctx) {
             "the options of Graphs list its runs"),
         press(PLOT_OPTIONS, "Clear the time cursor"),
         graph(|chart| chart.picked == (), "the cleared time cursor is gone from the plot"),
-        set_row(PLOT_OPTIONS, "run-0", "false", ""),
+        set_row(PLOT_OPTIONS, "run-", "false", ""),
         graph(|chart| run_curves(chart).is_empty(), "an unticked run is taken out of the plot"),
-        set_row(PLOT_OPTIONS, "run-0", "true", ""),
+        set_row(PLOT_OPTIONS, "run-", "true", ""),
         graph(|chart| !run_curves(chart).is_empty(), "a ticked run is drawn again"),
         act("ShowPlotOptions", #{}),
         act("SetViewMode", #{ doc_id: 0, mode: "docs" }),

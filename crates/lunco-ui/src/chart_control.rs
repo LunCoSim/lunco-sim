@@ -10,7 +10,9 @@
 //!
 //! With `"accepts_signals": true` an element with `tag:ui_signal_prim`,
 //! `tag:ui_signal` and `tag:ui_signal_label` can be dragged onto the chart. The
-//! added series has a legend entry that removes it when pressed.
+//! A drag that begins elsewhere, on a row of a tree say, names its signal in
+//! [`RuntimeUiHeldSignal`]. The added series has a legend entry that removes it
+//! when pressed.
 //! [`SetRuntimeUiChartSignals`] replaces the added series. They last until the
 //! scene closes.
 //!
@@ -272,6 +274,8 @@ pub(super) fn install<M>(app: &mut App, draw_charts: impl IntoSystemSet<M>) {
     register_all_commands(app);
     app.init_scene_resource::<ChartAxes>()
         .init_scene_resource::<ChartCursor>()
+        .init_resource::<RuntimeUiHeldSignal>()
+        .add_systems(Last, forget_held_signal)
         .add_systems(
             Update,
             (
@@ -866,19 +870,39 @@ fn end_signal_drag(
     }
 }
 
+/// The drag ends with the button's release; the charts saw it before this.
+fn forget_held_signal(
+    buttons: Option<Res<ButtonInput<MouseButton>>>,
+    mut held: ResMut<RuntimeUiHeldSignal>,
+) {
+    let pressed = buttons.is_some_and(|buttons| buttons.pressed(MouseButton::Left));
+    if held.0.is_some() && !pressed {
+        held.0 = None;
+    }
+}
+
 /// The chart and signal of a drag over a chart.
 #[derive(SystemParam)]
 struct SignalDrop<'w, 's> {
     commands: Commands<'w, 's>,
     sources: Query<'w, 's, &'static SignalSource>,
+    held: Res<'w, RuntimeUiHeldSignal>,
     charts: Query<'w, 's, (&'static ChartView, &'static Tags), With<ChartDrop>>,
     defined: AllCharts<'w>,
     axes: ResMut<'w, ChartAxes>,
 }
 
 impl SignalDrop<'_, '_> {
+    /// The signal that dragging `source` carries.
+    fn signal(&self, source: Entity) -> Option<&RuntimeUiChartSeriesDefinition> {
+        match self.sources.get(source) {
+            Ok(SignalSource(signal)) => signal.as_ref(),
+            Err(_) => self.held.0.as_ref(),
+        }
+    }
+
     fn refusal(&self, chart: Entity, source: Entity) -> Option<Option<String>> {
-        let signal = self.sources.get(source).ok()?.0.as_ref()?;
+        let signal = self.signal(source)?;
         let (view, _) = self.charts.get(chart).ok()?;
         let found = self.defined.find(&view.surface, &view.chart)?;
         let published = found.declared.is_none();
@@ -905,7 +929,7 @@ fn hold_signal(event: On<PointerDragEnter>, mut drop: SignalDrop) {
 }
 
 fn release_signal(event: On<PointerDragLeave>, mut drop: SignalDrop) {
-    if drop.sources.contains(event.dragged) {
+    if drop.signal(event.dragged).is_some() {
         drop.mark(event.entity, "");
     }
 }
@@ -918,9 +942,9 @@ fn drop_signal(mut event: On<PointerDragDrop>, mut drop: SignalDrop) {
     drop.mark(event.entity, "");
     if refusal.is_none()
         && let Ok((view, _)) = drop.charts.get(event.entity)
-        && let Ok(SignalSource(Some(signal))) = drop.sources.get(event.dropped)
+        && let Some(signal) = drop.signal(event.dropped).cloned()
     {
-        let (surface, chart, signal) = (&view.surface, &view.chart, signal.clone());
+        let (surface, chart) = (&view.surface, &view.chart);
         let published = drop
             .defined
             .find(surface, chart)

@@ -453,10 +453,10 @@ fn run_option_rows(rows: &mut Rows, ctx: &mut PanelCtx, plot: VizId) {
                 })(ctx)
             },
         );
-        for (index, (run, name)) in finished.iter().enumerate() {
+        for (run, name) in &finished {
             let run = *run;
             rows.flag(
-                &format!("run-{index}"),
+                &format!("run-{}", run.0),
                 name,
                 shown(&run),
                 move |ctx, on| {

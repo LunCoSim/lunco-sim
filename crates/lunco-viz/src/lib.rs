@@ -79,9 +79,8 @@ pub use signal::{
 };
 #[cfg(feature = "ui")]
 pub use telemetry_browser::{
-    ChannelDragPayload, PlotDropRequest, SetTelemetryBrowserView, TELEMETRY_BROWSER_PANEL_ID,
-    TelemetryBrowserPanel, TelemetryBrowserView, TelemetryDisplaySettings, bind_dropped_channel,
-    drain_plot_drops, plot_node_at,
+    ChannelDragPayload, SetTelemetryBrowserView, SetTelemetryDisplay, TelemetryBrowserView,
+    TelemetryDisplaySettings, held_channel, plot_node_at,
 };
 #[cfg(feature = "ui")]
 pub use telemetry_sparkline::{
@@ -119,7 +118,7 @@ pub const DEFAULT_SIGNAL_HISTORY: usize = 20_000;
 /// * `VisualizationRegistry` + `VizKindCatalog` resources.
 /// * Built-in `LinePlot` viz kind.
 /// * `VizPanel` as a multi-instance workbench panel.
-/// * [`TelemetryBrowserPanel`] as a singleton side-browser panel.
+/// * The Signals panel ([`telemetry_browser`]).
 ///
 /// Domain plugins (`ModelicaPlugin`, future Avian bridge, …) are
 /// expected to be added *after* this plugin so they see the registry
@@ -143,18 +142,14 @@ impl Plugin for LuncoVizPlugin {
         .init_resource::<VisualizationRegistry>()
         .init_resource::<ui::signal_grid::SignalGrids>()
         .init_scene_resource::<ui::graph_hud::GraphHuds>()
-        .init_scene_resource::<telemetry_browser::TelemetryBrowserView>()
-        .init_scene_resource::<telemetry_browser::TelemetryBrowserState>()
         .init_scene_resource::<telemetry_browser::TelemetryCatalogBuildState>()
         .init_resource::<VizKindCatalog>()
         .register_visualization::<LinePlot>()
         .register_instance_panel(VizPanel)
         .register_instance_panel(ui::signal_grid::SignalGridPanel)
-        .register_panel(TelemetryBrowserPanel)
         .add_systems(lunco_core::SceneTeardown, ui::graph_hud::retire_graph_hud)
         .add_observer(ui::graph_hud::set_all_graph_hud_visibility)
         .add_observer(ui::graph_hud::set_graph_hud_menu_visibility)
-        .add_observer(panel::on_bind_channel_requested)
         .add_observer(plot_charts::edit_plot_signals)
         .init_resource::<plot_options::PlotOptions>()
         .init_resource::<plot_options::PlotOptionRows>()
@@ -177,7 +172,6 @@ impl Plugin for LuncoVizPlugin {
                 .in_set(lunco_workbench_core::view_model::ViewModelSet)
                 .after(lunco_workbench_core::WorkbenchSnapshotPublishSet),
         )
-        .add_observer(telemetry_browser::on_open_visualization_requested)
         .add_systems(
             Update,
             (
@@ -203,7 +197,7 @@ impl Plugin for LuncoVizPlugin {
             .register(ui::graph_hud::InspectGraphHudProvider);
         ui::graph_hud::register_all_commands(app);
         ui::signal_grid::register_all_commands(app);
-        telemetry_browser::register_all_commands(app);
+        telemetry_browser::install(app);
         plot_options::register_all_commands(app);
         kinds::line_plot::register_all_commands(app);
     }

@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**447 commands** across **64** crates. All documented.
+**448 commands** across **64** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -126,7 +126,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-usd-bevy-runtime-core`](#lunco-usd-bevy-runtime-core) (6 commands)
 - [`lunco-usd-core`](#lunco-usd-core) (11 commands)
 - [`lunco-usd-viewport-core`](#lunco-usd-viewport-core) (18 commands)
-- [`lunco-viz`](#lunco-viz) (8 commands)
+- [`lunco-viz`](#lunco-viz) (9 commands)
 - [`lunco-workbench-browser`](#lunco-workbench-browser) (2 commands)
 - [`lunco-workbench-core`](#lunco-workbench-core) (21 commands)
 - [`lunco-workbench-file-ops`](#lunco-workbench-file-ops) (7 commands)
@@ -5749,6 +5749,21 @@ actually call, with the fields the deserializer actually accepts. See the
 | `target_gid` | `Option < lunco_core :: GlobalEntityId >` |  Pin this view to one live owner independently of editor selection. |
 | `show_internal` | `Option < bool >` |  Omission preserves the operator's internal-variable checkbox. |
 | `show_preview` | `Option < bool >` |  Omission preserves the operator's inline preview preference. |
+
+#### `SetTelemetryDisplay`
+
+ Change how the Signals panel shows values and how signals are named.
+ Omitted fields keep their value. Nothing here changes the samples or units.
+
+- *defined in:* `crates/lunco-viz/src/telemetry_browser.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `significant_digits` | `Option < u8 >` |  Significant digits of a value, 1 to 8. |
+| `zero_threshold` | `Option < f64 >` |  A value of a smaller magnitude is shown as 0; zero shows every value. |
+| `show_generated_names` | `Option < bool >` |  Name channels by the exact paths of their producers, in plots too. |
+| `show_archived` | `Option < bool >` |  List channels whose publisher is gone. |
+| `show_preview` | `Option < bool >` |  Draw the chosen signal under the list. |
 
 #### `ShowPlotOptions`
 

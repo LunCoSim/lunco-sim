@@ -23,11 +23,11 @@ fn on_tick(me, ctx) {
     let fault = query("GetReadiness").presentation_fault;
     if (fault == () || bench.preparing) && this.waited < TIMEOUT_ANSWERS { return; }
     this.done = true;
-    let signals = bench.panels.filter(|panel| panel.id == "telemetry_browser");
+    let taken = bench.panels.filter(|panel| panel.id == "tutorial_guidance");
     report_verdict([
-        t_true(fault != () && fault.kind == "runtime-ui-manifest-invalid" && fault.detail.contains("`telemetry_browser`"),
+        t_true(fault != () && fault.kind == "runtime-ui-manifest-invalid" && fault.detail.contains("`tutorial_guidance`"),
             "the taken id is refused by name: " + fault),
-        t_true(signals.len() == 1 && signals[0].title != "My signals", "the compiled panel keeps its id: " + signals),
+        t_true(taken.len() == 1 && taken[0].title != "My guidance", "the compiled panel keeps its id: " + taken),
         t_true(!bench.preparing, "a refused manifest does not hold the workbench"),
     ], "WORKBENCH HTML PANEL INVALID", "WORKBENCH_HTML_PANEL_INVALID");
 }

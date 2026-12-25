@@ -46,13 +46,7 @@ struct SceneUiRetirement {
 }
 
 fn clear_context(ctx: &egui::Context) {
-    ctx.data_mut(|data| {
-        data.remove::<SceneUiData>(storage_id());
-        data.remove_by_type::<egui_plot::PlotMemory>();
-    });
-    if egui::DragAndDrop::has_payload_of_type::<crate::ChannelDragPayload>(ctx) {
-        egui::DragAndDrop::clear_payload(ctx);
-    }
+    ctx.data_mut(|data| data.remove::<SceneUiData>(storage_id()));
 }
 
 impl SceneResource for SceneUiRetirement {
@@ -106,22 +100,20 @@ pub(crate) fn install(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::telemetry_browser::{
-        ChannelDragPayload, PlotDropRequest, drain_plot_drops, queue_plot_drop,
-    };
     use lunco_core::SceneTeardown;
 
-    fn ask_for_plot(ctx: &egui::Context, path: &str) {
-        let payload = ChannelDragPayload {
-            entity_bits: 1,
-            path: Arc::from(path),
-        };
-        let world_pos = None;
-        queue_plot_drop(ctx, PlotDropRequest { payload, world_pos });
+    fn keep(ctx: &egui::Context, name: &str) {
+        scene_data(ctx, |data| data.insert_temp(egui::Id::new(name), 1_u32));
+    }
+
+    fn kept(ctx: &egui::Context, name: &str) -> bool {
+        scene_data(ctx, |data| {
+            data.get_temp::<u32>(egui::Id::new(name)).is_some()
+        })
     }
 
     #[test]
-    fn scene_lifecycle_retires_hidden_widget_data_and_pending_actions() {
+    fn scene_lifecycle_retires_hidden_widget_data() {
         let mut app = App::new();
         let context_entity = app.world_mut().spawn(EguiContext::default()).id();
         install(&mut app);
@@ -135,9 +127,7 @@ mod tests {
         ctx.data_mut(|data| data.insert_temp(app_key, 37_u32));
         // Terminal callbacks can still publish while shutdown is running.
         let terminal_ctx = ctx.clone();
-        app.add_systems(SceneTeardown, move || {
-            ask_for_plot(&terminal_ctx, "terminal.signal");
-        });
+        app.add_systems(SceneTeardown, move || keep(&terminal_ctx, "terminal"));
 
         for _ in 0..3 {
             let retiring_entity = app
@@ -150,7 +140,7 @@ mod tests {
                 .unwrap()
                 .get_mut()
                 .clone();
-            ask_for_plot(&retiring_ctx, "retired.context.signal");
+            keep(&retiring_ctx, "retired context");
             app.world_mut()
                 .entity_mut(retiring_entity)
                 .insert(EguiContext::default());
@@ -160,36 +150,21 @@ mod tests {
                 .unwrap()
                 .get_mut()
                 .clone();
-            ask_for_plot(&replacement_ctx, "replacement.context.signal");
+            keep(&replacement_ctx, "replacement context");
             let buffer = Arc::new(vec![37.0_f64]);
             let weak = Arc::downgrade(&buffer);
             scene_data(&ctx, |data| {
                 data.insert_temp(egui::Id::new("future cache type"), buffer)
             });
-            ask_for_plot(&ctx, "old.signal");
-            egui::DragAndDrop::set_payload(
-                &ctx,
-                ChannelDragPayload {
-                    entity_bits: 1,
-                    path: Arc::from("old.signal"),
-                },
-            );
-            let plot_id = egui::Id::new("scene plot interaction");
-            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                egui_plot::Plot::new("scene plot")
-                    .id(plot_id)
-                    .show(ui, |_| {});
-            });
-            output.textures_delta.clear();
-            assert!(egui_plot::PlotMemory::load(&ctx, plot_id).is_some());
+            keep(&ctx, "old scene");
             lunco_core::run_scene_teardown(app.world_mut());
             assert!(app.world().get_entity(retiring_entity).is_err());
             assert!(
-                drain_plot_drops(&retiring_ctx).is_empty(),
+                !kept(&retiring_ctx, "retired context"),
                 "removed contexts must retire too"
             );
             assert!(
-                drain_plot_drops(&replacement_ctx).is_empty(),
+                !kept(&replacement_ctx, "replacement context"),
                 "replaced contexts must retire too"
             );
             assert!(
@@ -197,13 +172,8 @@ mod tests {
                 "hidden buffers must be dropped without repainting"
             );
             assert!(
-                drain_plot_drops(&ctx).is_empty(),
-                "terminal requests must not reach the next scene"
-            );
-            assert!(!egui::DragAndDrop::has_payload_of_type::<ChannelDragPayload>(&ctx));
-            assert!(
-                egui_plot::PlotMemory::load(&ctx, plot_id).is_none(),
-                "old plot bounds must not hide a restarted clock"
+                !kept(&ctx, "old scene") && !kept(&ctx, "terminal"),
+                "what the old scene kept must not reach the next scene"
             );
             assert_eq!(ctx.data(|data| data.get_temp::<u32>(app_key)), Some(37));
         }

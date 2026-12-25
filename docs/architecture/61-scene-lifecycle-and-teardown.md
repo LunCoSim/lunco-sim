@@ -430,8 +430,7 @@ the same publisher-owned playback release path without deleting run history.
 
 Visualization widgets that only receive an egui context store scene-derived
 data through `lunco-viz::scene_state::scene_data`, a single scoped egui
-`IdTypeMap`. This includes history snapshots, async plot tasks, canvas interest
-and value snapshots, pending input writes and plot-drop requests. The viz owner
+`IdTypeMap`. This includes the history snapshots of sparklines. The viz owner
 tracks Bevy egui context insertion, replacement and removal, including contexts already present
 at plugin installation. Its registered scene resource removes the entire store
 after callbacks and entity retirement, including removed contexts. Hidden

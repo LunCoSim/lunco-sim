@@ -113,10 +113,14 @@ opens the options window (`plot_options`). The scene test
 `scenes/tests/plot_sheets.usda` is the example; it covers units, the shared
 time axis, the buttons, options, HUD size, refused requests and closing.
 
-Telemetry browser rows reserve the measured value and unit at the right edge
-before allocating the channel name and hierarchy indentation. Bound each row
-with an explicit visible rectangle and the theme's window padding at the right
-edge, including in justified parents. Truncate names and bound indentation on
+The Signals panel (`telemetry_browser`, `assets/ui/signals.html`, owner
+`crates/lunco-viz/src/telemetry_browser.rs`) is a tree panel: read its rows,
+note and the chosen channel with `ReadExposures { surface: "telemetry_browser" }`,
+act on a row with `ActOnTreeRow { tree: "telemetry_browser", row, act }`
+(`press`, `open`, `drag`, `menu` with `plot` or `hud`), and type in its
+search with `TypeRuntimeUiNode`. A group's key starts with `>`, a channel's is
+`signal:<entity bits>:<path>`. A row dragged onto a chart that accepts signals
+adds its channel there. `scenes/tests/plot_sheets.usda` is the example.
 narrow panels; keep numeric cells on one line.
 
 For small multiples, use `ConfigureSignalGrid` with an explicit source, signal
@@ -156,13 +160,14 @@ restores automatic colours; omitted fields preserve the existing presentation.
 These settings change presentation only, never the measured source or units.
 
 `SetTelemetryBrowserView` can pin `target_gid` independently of editor selection,
-select and reveal a `signal`, and set `show_internal` or `show_preview`. Hide the
-inline preview when the main Graphs panel already shows that channel. An empty
-signal leaves list navigation to the operator. `filter` sets the search box
-once; the operator's typing owns it afterwards, and a selected `signal` can be
-changed by clicking another row. A missing pinned owner is
-reported visibly. The browser's Display menu controls its inline preview height
-without changing stored history or global UI scale.
+choose and reveal a `signal`, and set `show_internal` or `show_preview`. Hide the
+chart of the chosen channel when the main Graphs panel already shows it. An empty
+signal leaves the choice to the operator. `filter` writes the search box; the
+operator's typing changes it afterwards, and another row can be chosen with a
+click. A missing pinned owner is reported in the panel. `SetTelemetryDisplay`,
+which the panel's Display menu sends, sets the significant digits, the near-zero
+threshold, generated names, archived channels and the chart, without changing
+stored history.
 
 "Line width" in a plot's options window, or `ConfigureLinePlot.line_width`,
 sets curve thickness from 0.5 to 8 logical pixels. It is saved per

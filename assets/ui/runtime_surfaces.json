@@ -1629,6 +1629,37 @@
       "placement": { "mode": "panel", "slot": "left", "group": "builder" }
     },
     {
+      "id": "telemetry_browser",
+      "requires": "signals",
+      "title": "Signals",
+      "owner": "application",
+      "namespace": "telemetry_browser",
+      "template": "ui/signals.html",
+      "stylesheet": "ui/signals.css",
+      "interactive": true,
+      "data_sources": [
+        { "source": "rows", "key": "key" },
+        { "source": "selected", "key": "key" },
+        { "source": "menus", "key": "key" },
+        { "source": "display", "key": "key" }
+      ],
+      "tables": [
+        {
+          "id": "tree",
+          "source": "rows",
+          "tree": { "selected": "selected", "menus": "menus" },
+          "row_class": "class",
+          "columns": [
+            { "field": "label", "header": "" },
+            { "field": "note", "header": "", "width": "7rem", "align": "end" }
+          ],
+          "empty": "Nothing to list.",
+          "row_action": "tree.act"
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "left", "group": "analysis", "perspective": "analysis" }
+    },
+    {
       "id": "port_inspector",
       "requires": "scene-editor",
       "title": "Ports",

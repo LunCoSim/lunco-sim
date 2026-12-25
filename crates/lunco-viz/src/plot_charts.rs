@@ -90,8 +90,8 @@ pub(crate) fn source_name(entity: Entity) -> String {
 /// The entity a chart's source name stands for: [`source_name`], or the path of
 /// a prim.
 pub(crate) fn source_entity(world: &mut World, name: &str) -> Option<Entity> {
-    if let Some(bits) = name.strip_prefix(ENTITY) {
-        return Entity::try_from_bits(bits.parse().ok()?);
+    if name.starts_with(ENTITY) {
+        return source_entity_of(name);
     }
     let mut prims = world.query::<(Entity, &UsdPrimPath)>();
     let mut found = prims
@@ -101,6 +101,11 @@ pub(crate) fn source_entity(world: &mut World, name: &str) -> Option<Entity> {
     let entity = found.next()?;
     // Two loaded stages may hold the same path; then the name says too little.
     found.next().is_none().then_some(entity)
+}
+
+/// The entity of a [`source_name`].
+pub(crate) fn source_entity_of(name: &str) -> Option<Entity> {
+    Entity::try_from_bits(name.strip_prefix(ENTITY)?.parse().ok()?)
 }
 
 /// The name of a signal with its owner: `axle_torque` alone does not tell four

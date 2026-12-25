@@ -39,6 +39,13 @@ impl RuntimeUiCharts {
     }
 }
 
+/// The signal of a drag that began on something other than an element with
+/// `tag:ui_signal`, such as a row of a tree. The owner of the drag names the
+/// signal when the drag begins. It is forgotten when the pointer's button is
+/// released, after a chart under the pointer took it.
+#[derive(Resource, Default)]
+pub struct RuntimeUiHeldSignal(pub Option<RuntimeUiChartSeriesDefinition>);
+
 /// The data of the published charts. Their owners answer its requests.
 #[derive(Resource, Default)]
 pub struct RuntimeUiChartFeeds(pub ChartFeeds);

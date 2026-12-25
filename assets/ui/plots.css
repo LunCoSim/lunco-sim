@@ -12,7 +12,7 @@
 .plot-buttons { display: var(--ui-controls); flex-shrink: 0; align-items: center; column-gap: var(--space-item); }
 .plot-note { display: var(--ui-noted); flex-shrink: 0; font-size: var(--font-caption); color: var(--muted-color); }
 
-.plot-chart { display: flex; flex-direction: column; flex-grow: 1; min-height: 0px; }
+.plot-chart { display: flex; flex-direction: column; flex-grow: 1; min-height: 0px; background-color: transparent; }
 .plot-chart.drop-target { background-color: var(--highlight-color); }
 .plot-chart.drop-refused { background-color: var(--panel-inner); }
 .plot-chart .chart-legend { display: var(--ui-legend); column-gap: 1rem; }

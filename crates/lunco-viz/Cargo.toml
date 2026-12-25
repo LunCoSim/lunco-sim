@@ -16,7 +16,6 @@ ui = [
     "dep:bevy",
     "dep:bevy_egui",
     "dep:egui",
-    "dep:egui_plot",
     "dep:lunco-workbench-core",
     "dep:lunco-workbench-widgets",
     "dep:lunco-theme",
@@ -44,7 +43,6 @@ lunco-command-contracts = { path = "../lunco-command-contracts", optional = true
 bevy = { workspace = true, optional = true }
 bevy_egui = { workspace = true, optional = true }
 egui = { workspace = true, optional = true }
-egui_plot = { workspace = true, optional = true }
 lunco-workbench-core = { path = "../lunco-workbench-core", optional = true }
 lunco-workbench-widgets = { path = "../lunco-workbench-widgets", optional = true }
 lunco-theme = { path = "../lunco-theme", optional = true }

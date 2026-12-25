@@ -143,27 +143,32 @@ telemetry browser and channel dictionary show vector components with a shared
 group and a defined headline formula, without parsing channel names or
 duplicating a derived-value registry.
 
-The telemetry browser snapshots channel metadata and the relevant owner
-hierarchy when `SignalRegistry::catalog_revision` or `TelemetryFocus` changes.
-It sorts and derives the grouped tree on the async-compute pool; sample updates
-do not rebuild the catalog, and panel rendering never waits for a pending tree.
-Rows read their latest values from the shared registry when painted. Lowercased
-filter fields are prepared with the catalog, and descendant visibility counts
-are cached until the catalog, focus, filter, scope, or archived-row setting
-changes; repainting an unchanged tree does not rescan its descendants.
-The panel rebuilds a lightweight index for the expanded groups and paints only
-the group/channel rows inside the scroll viewport; values and interaction
-handlers are not created for offscreen rows.
-Visible row labels, unit labels, and formatted numeric text are retained by
-channel catalog revision; formatted values refresh only when the sample value
-or display settings change. The panel copies only its three used theme tokens,
-not the full theme, and empty-unit help is registered only on hover. Persistent
-requested signal selections are resolved when the request or catalog revision
-changes and reused across repaints; focus roots are inspected without copying
-the selection list.
-Each catalog row retains its drag payload with an `Arc<str>` path, so visible
-row repaints clone only the shared handle; a `String` path is materialized when
-a drop is committed into a visualization or canvas node.
+The Signals panel (`telemetry_browser`, `assets/ui/signals.html`) is a tree
+panel of `lunco-ui`. Its catalog snapshots channel metadata and the relevant
+owner hierarchy when `SignalRegistry::catalog_revision` or `TelemetryFocus`
+changes. It sorts and derives the grouped tree on the async-compute pool; sample
+updates do not rebuild the catalog, and the panel never waits for a pending
+tree. Lowercased filter fields are prepared with the catalog, and descendant
+visibility counts are cached until the catalog, focus, filter, scope or
+archived-row setting changes.
+
+While the panel is on screen, `publish_signals` gives it rows ten times a
+second. The rows are those of the open groups: the groups of the first two
+levels start open, a search opens every group, and at most 1000 channels are
+listed at once, with a note that says so. The rows are listed again only when the
+catalog, the search, the scope, a display setting or an open group changes;
+otherwise only the value text of the listed rows is read from the registry.
+The search, "Selected only" and "Internal variables" are the form fields
+`search`, `selected_only` and `internal` of the form `telemetry_browser`.
+
+The chosen channel is described under the list with its latest value, its
+sample time and a chart (`preview`). A double click or "Open as plot tab"
+opens it in a plot tab, "Show in HUD" shows it over the scene. A row can be
+dragged onto any chart that accepts signals, and onto a Modelica diagram, where
+it becomes a plot node: the drag names its signal in
+`lunco_ui::RuntimeUiHeldSignal`. `SetTelemetryBrowserView` searches, pins a
+source and chooses a channel; `SetTelemetryDisplay` sets the digits, the
+near-zero threshold, generated names, archived channels and the chart.
 A line plot is drawn as a chart of the runtime UI, see "Plot sheets" below. Its
 histories are read at most 20 times per second and reduced on the
 async-compute pool; the chart keeps drawing its latest points while that work
@@ -198,15 +203,11 @@ scenes do not rebuild entity lookup maps or rewrite plot bindings; missing
 identities remain explicitly unresolved until the authoritative scene
 projection publishes them.
 
-Scene-derived widget data uses `scene_state::scene_data`, a scoped egui
-`IdTypeMap`: history buffers, pending plot tasks, canvas snapshots and interests,
-input-write queues and plot-drop requests share one lifetime. `LuncoVizPlugin`
-tracks all Bevy egui context lifetimes; final resource retirement
-removes the entire store, telemetry drag payloads and native plot interaction
-memory after shutdown callbacks, including bounds from the outgoing clock.
-Hidden widgets need no repaint to release their data. New scene-derived entries
-must use this store; layout preferences and visualization configurations
-remain application-owned.
+Scene-derived data of the egui sparklines uses `scene_state::scene_data`, a
+scoped egui `IdTypeMap`. `LuncoVizPlugin` tracks all Bevy egui context
+lifetimes; final resource retirement removes the entire store after shutdown
+callbacks. Hidden widgets need no repaint to release their data. Layout
+preferences and visualization configurations remain application-owned.
 
 ## Crate layout
 
@@ -253,7 +254,6 @@ Not yet implemented (all accommodated by the data model):
 - [ ] Workspace JSON persistence (save / load plot presets)
 - [ ] Shared X-axis / shared cursor across multiple `VizPanel` instances
 - [ ] Event markers (compile / reset / user-defined) as first-class annotations
-- [ ] Drag-from-Telemetry signal binding
 - [ ] **[Rerun](https://rerun.io) sidecar logging** — see "Rerun integration" below
 
 ## Future: Rerun integration (sidecar logger, not embedded)
@@ -356,8 +356,8 @@ lunco-modelica-core     lunco-cosim (Avian bridge)      USD projection packages
 ```
 
 `lunco-viz` depends only on `lunco-workbench` (for the `Panel` /
-`InstancePanel` traits), `lunco-ui` for the charts, and `bevy_egui` with
-`egui_plot` for the signal browser. Nothing viz-side knows about Modelica, USD, Avian, or any
+`InstancePanel` traits), `lunco-ui` for the charts and the Signals panel, and
+`bevy_egui` for the tabs that host them. Nothing viz-side knows about Modelica, USD, Avian, or any
 specific domain.
 
 ## Modelica samples

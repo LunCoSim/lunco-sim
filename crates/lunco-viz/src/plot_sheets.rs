@@ -15,8 +15,6 @@ use lunco_ui::{RuntimeUiCharts, RuntimeUiInstances, instance_surface, tab_page};
 use lunco_viz_core::VizId;
 use lunco_workbench_core::{PanelCtx, PanelId, WorkbenchSnapshot};
 
-use crate::panel::BindChannelRequested;
-
 use crate::kinds::line_plot::LinePlotStyle;
 use crate::panel::VIZ_PANEL_KIND;
 use crate::plot_charts::{self, PlotOverlay, PlotOverlays};
@@ -99,23 +97,9 @@ pub(crate) fn host(ui: &mut egui::Ui, ctx: &mut PanelCtx, sheet: Sheet) -> Optio
     tab_page::leave_room(ui, ctx, surface.as_str(), 0, true, backdrop)
 }
 
-/// Leave the body of a plot's tab to the plot's sheet, and bind a channel that
-/// is dragged out of the signal browser and let go there.
+/// Leave the body of a plot's tab to the plot's sheet.
 pub fn host_plot(ui: &mut egui::Ui, ctx: &mut PanelCtx, plot: VizId) {
-    let Some(page) = host(ui, ctx, Sheet::Plot(plot.raw())) else {
-        return;
-    };
-    let target = ui.interact(
-        page,
-        ui.id().with(("plot_drop_target", plot.raw())),
-        egui::Sense::hover(),
-    );
-    if let Some(payload) = target.dnd_release_payload::<crate::ChannelDragPayload>() {
-        ctx.trigger(BindChannelRequested {
-            viz: plot,
-            payload: (*payload).clone(),
-        });
-    }
+    host(ui, ctx, Sheet::Plot(plot.raw()));
 }
 
 /// One sheet for every open plot or grid tab and for every HUD.

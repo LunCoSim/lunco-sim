@@ -13,20 +13,6 @@ use lunco_workbench_core::{InstancePanel, PanelCtx, PanelId, PanelSlot};
 use crate::registry::VisualizationRegistry;
 use lunco_viz_core::VizId;
 
-/// Bind a dropped telemetry channel to a visualization instance.
-#[derive(Event, Clone, Debug)]
-pub(crate) struct BindChannelRequested {
-    pub(crate) viz: VizId,
-    pub(crate) payload: crate::ChannelDragPayload,
-}
-
-pub(crate) fn on_bind_channel_requested(
-    trigger: On<BindChannelRequested>,
-    mut registry: ResMut<VisualizationRegistry>,
-) {
-    crate::bind_dropped_channel(&mut registry, trigger.viz, &trigger.payload);
-}
-
 /// Multi-instance kind id used by `lunco_workbench` to address
 /// viz-panel instances. Same `kind` value across every viz instance;
 /// the `instance` field is the [`VizId`].

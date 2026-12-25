@@ -93,6 +93,7 @@ pub use actions::*;
 pub use capture::*;
 pub use chart_published::{
     RuntimeUiChartFeeds, RuntimeUiChartPicked, RuntimeUiChartSignalEdit, RuntimeUiCharts,
+    RuntimeUiHeldSignal,
 };
 pub use code_input::{EditRuntimeUiCode, InspectRuntimeUiCode, SelectRuntimeUiCode};
 pub use code_language::{CodeColor, CodeLanguage};

@@ -393,7 +393,7 @@ contract; the others that `InspectWorkbench` lists may change.
 | Cinematic | `cinematic_tools` |
 | Ports | `port_inspector` |
 | Port Details | `port_details` |
-| Telemetry | `telemetry_browser` |
+| Signals | `telemetry_browser` |
 | Graphs (an instance kind) | `modelica_plot` |
 | Joint State | `sandbox_joint_state` |
 | Command Deck | `command_deck` |
@@ -1199,6 +1199,9 @@ Three options let the user work with a chart. The first two need an
   chart. The added series has a legend entry that removes it when pressed. Such a
   chart may start with no `series`. A full chart, or one that already shows the
   signal, refuses it. `SetRuntimeUiChartSignals` replaces the added series.
+  A drag that begins on something else, such as a row of a tree panel, carries
+  the signal its owner puts in the resource `RuntimeUiHeldSignal` when the drag
+  begins; the resource is emptied when the button is released.
 - `"time_axis": "name"`: charts of the surface that name the same axis share the
   time span and the cursor. They need the same `window_s`.
 

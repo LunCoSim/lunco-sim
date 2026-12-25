@@ -93,6 +93,17 @@ struct Offer {
 
 /// The active scalar signals that match `search`, the first [`OFFERED`] of
 /// them, and how many more there are.
+/// The key of the row of `signal`. It names the signal, so an edit of a row that
+/// was read from an earlier list cannot reach another signal.
+fn signal_row(kind: &str, signal: &SignalRef) -> String {
+    format!("{kind}-{}:{}", signal.entity.to_bits(), signal.path)
+}
+
+/// The key of the row of a HUD parameter, which names the parameter.
+fn entry_row(kind: &str, entry: &SignalGridEntry) -> String {
+    format!("{kind}-{}:{}", entry.target_gid, entry.signal)
+}
+
 fn offers(ctx: &PanelCtx, search: &str, internal: bool) -> (Vec<Offer>, usize) {
     let signals = ctx.resource_expect::<SignalRegistry>();
     let needle = search.trim().to_lowercase();
@@ -205,23 +216,28 @@ fn plot_rows(rows: &mut Rows, ctx: &mut PanelCtx, plot: VizId) {
         true,
     ) {
         rows.note("Ticked signals are drawn. A signal can also be dropped on the plot.");
-        for (index, binding) in config.inputs.iter().enumerate() {
+        for binding in &config.inputs {
             let signal = binding.source.clone();
             let label = ctx_label(ctx, binding);
-            rows.flag(&format!("bound-{index}"), &label, true, move |ctx, _| {
-                let signal = signal.clone();
-                edit_plot(plot, move |config| {
-                    config.inputs.retain(|binding| binding.source != signal);
-                })(ctx);
-            });
+            rows.flag(
+                &signal_row("bound", &signal),
+                &label,
+                true,
+                move |ctx, _| {
+                    let signal = signal.clone();
+                    edit_plot(plot, move |config| {
+                        config.inputs.retain(|binding| binding.source != signal);
+                    })(ctx);
+                },
+            );
         }
         let search = rows.search(ctx, "search", "Find a signal");
         let (found, more) = offers(ctx, &search, false);
         let unbound = |offer: &&Offer| !config.inputs.iter().any(|b| b.source == offer.signal);
-        for (index, offer) in found.iter().filter(unbound).enumerate() {
+        for offer in found.iter().filter(unbound) {
             let signal = offer.signal.clone();
             rows.flag(
-                &format!("offer-{index}"),
+                &signal_row("offer", &signal),
                 &offer.label,
                 false,
                 move |ctx, _| {
@@ -460,21 +476,22 @@ fn hud_rows(rows: &mut Rows, ctx: &mut PanelCtx, hud: u64) {
             let mut next = selected.clone();
             next.remove(index);
             rows.flag(
-                &format!("on-{index}"),
+                &entry_row("on", entry),
                 &entry.caption,
                 true,
                 move |ctx, _| choose(ctx, hud, next.clone()),
             );
         }
         let choices = ctx.resource_expect::<GraphHuds>().choices(hud).to_vec();
-        let offer = |rows: &mut Rows, index: usize, entry: SignalGridEntry| {
+        let offer = |rows: &mut Rows, entry: SignalGridEntry| {
             if full || selected.iter().any(|old| same(old, &entry)) {
                 return;
             }
             let mut next = selected.clone();
             let caption = entry.caption.clone();
+            let row = entry_row("offer", &entry);
             next.push(entry);
-            rows.flag(&format!("offer-{index}"), &caption, false, move |ctx, _| {
+            rows.flag(&row, &caption, false, move |ctx, _| {
                 choose(ctx, hud, next.clone())
             });
         };
@@ -492,13 +509,13 @@ fn hud_rows(rows: &mut Rows, ctx: &mut PanelCtx, hud: u64) {
                     Some(entry)
                 })
                 .collect();
-            for (index, entry) in entries.into_iter().enumerate() {
-                offer(rows, index, entry);
+            for entry in entries {
+                offer(rows, entry);
             }
             more_note(rows, more);
         } else {
-            for (index, entry) in choices.into_iter().enumerate() {
-                offer(rows, index, entry);
+            for entry in choices {
+                offer(rows, entry);
             }
         }
     }
