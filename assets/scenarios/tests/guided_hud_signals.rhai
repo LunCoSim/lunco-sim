@@ -6,7 +6,10 @@
 // in metres. Negative cases: a gauge without limits is refused and the card
 // keeps its signals; a signal the probe does not record shows the reason on its
 // card and raises `guided-hud-signal-missing`, while the recorded signals raise
-// nothing. Clearing the cards removes them and the finding.
+// nothing. The card is HTML: its hint, chart and the reason of the lost signal are
+// on screen, its Dock button moves it into the Guidance panel and Float back, and
+// a button of a card that does not exist, or an action it does not have, is
+// refused. Clearing the cards removes them and the finding.
 const TEST_KIND = "editor";
 const TIMEOUT_ANSWERS = 1800;
 const PROBE = "/GuidedHudSignals/Probe";
@@ -48,6 +51,11 @@ fn card(cards, hud) {
     ()
 }
 
+// The visible nodes of `surface` with `role` whose text starts with `text`.
+fn shown(nodes, role, text) {
+    nodes.filter(|node| node.visible && node.role == role && (node.text.starts_with(text) || node.label == text))
+}
+
 fn findings() {
     query("GetDiagnostics", #{ scope: "runtime" }).diagnostics
         .filter(|finding| finding.source == "guided-hud")
@@ -73,7 +81,71 @@ fn on_tick(me, ctx) {
     if seen.ok != true { this.finish("the HUD cannot be inspected: " + seen); return; }
     let probe = card(seen.data.cards, "probe");
     let lost = card(seen.data.cards, "lost");
-    this.last = seen.data.cards;
+    if this.stage == "show" || this.stage == "clear" { this.last = seen.data.cards; }
+    if this.stage == "html" {
+        let seen = this.window_command("nodes", "InspectRuntimeUiNodes", #{ surface: "guided_hud" });
+        if seen == () { return; }
+        if seen.ok != true { this.finish("the cards cannot be inspected: " + seen); return; }
+        let nodes = seen.data.nodes;
+        this.last = nodes.map(|node| node.role + (if node.visible { " " } else { " (hidden) " }) + node.text);
+        if shown(nodes, "text", "Watch the probe fall").len() == 0 || shown(nodes, "text", "last 20 s").len() == 0 { return; }
+        this.checks.push(t_true(shown(nodes, "text", "- - Landing").len() == 1,
+            "the chart names its threshold: " + this.last));
+        this.checks.push(t_true(shown(nodes, "text", "Not available:").len() == 1,
+            "the lost signal says why it is not shown: " + shown(nodes, "text", "Not available:")));
+        this.checks.push(t_true(shown(nodes, "text", "0 to 80.0 m · Threshold 5.00 m").len() == 1,
+            "the gauge names its limits and threshold: " + this.last));
+        this.checks.push(t_true(shown(nodes, "button", "Dock").len() == 2, "each card has its Dock button"));
+        this.stage = "hide";
+        return;
+    }
+    if this.stage == "hide" {
+        if lost.visible {
+            let hidden = this.window_command("hide", "ActOnGuidedHudCard", #{ card: lost.key, act: "hide" });
+            if hidden != () && hidden.ok != true { this.finish("the lost card cannot be hidden: " + hidden); }
+            return;
+        }
+        let pressed = this.window_command("dock", "PressRuntimeUiNode", #{ surface: "guided_hud", label: "Dock" });
+        if pressed == () { return; }
+        this.checks.push(t_true(pressed.ok == true, "the Dock button of the card left is pressed: " + pressed));
+        this.stage = "docked";
+        return;
+    }
+    if this.stage == "docked" {
+        if !probe.docked { return; }
+        let seen = this.window_command("panel", "InspectRuntimeUiNodes", #{ surface: "tutorial_guidance" });
+        if seen == () || seen.ok != true { return; }
+        if shown(seen.data.nodes, "text", "Watch the probe fall").len() == 0 { return; }
+        this.checks.push(t_true(shown(seen.data.nodes, "text", "last 20 s").len() == 1, "the docked card keeps its chart"));
+        this.stage = "float";
+        return;
+    }
+    if this.stage == "float" {
+        let pressed = this.window_command("float", "PressRuntimeUiNode", #{ surface: "tutorial_guidance", label: "Float" });
+        if pressed == () { return; }
+        this.checks.push(t_true(pressed.ok == true, "the Float button is pressed: " + pressed));
+        this.stage = "floated";
+        return;
+    }
+    if this.stage == "floated" {
+        if probe.docked { return; }
+        let nobody = this.window_command("nobody", "ActOnGuidedHudCard", #{ card: "no such card", act: "hide" });
+        if nobody == () { return; }
+        this.checks.push(t_true(nobody.ok != true && nobody.error.contains("no such card"),
+            "a card that does not exist is refused: " + nobody));
+        this.stage = "refuse_press";
+        return;
+    }
+    if this.stage == "refuse_press" {
+        let nothing = this.window_command("nothing", "ActOnGuidedHudCard", #{ card: probe.key, act: "press", action: "launch" });
+        if nothing == () { return; }
+        this.checks.push(t_true(nothing.ok != true && nothing.error.contains("no action"),
+            "an action the card does not have is refused: " + nothing));
+        clear_guided_hud_signals("probe");
+        clear_guided_hud_signals("lost");
+        this.stage = "clear";
+        return;
+    }
     if this.stage == "clear" {
         if probe != () && probe.signals.len() > 0 { return; }
         if findings().len() > 0 { return; }
@@ -83,6 +155,7 @@ fn on_tick(me, ctx) {
         this.finish("");
         return;
     }
+    if this.stage != "show" { this.finish("unknown stage " + this.stage); return; }
     if probe == () || lost == () || probe.signals.len() != 2 { return; }
     let chart = probe.signals[0];
     let gauge = probe.signals[1];
@@ -102,7 +175,5 @@ fn on_tick(me, ctx) {
     let found = findings();
     this.checks.push(t_true(found.len() == 1 && found[0].code == "guided-hud-signal-missing"
         && found[0].message.contains("no.such.signal"), "only the unrecorded signal is reported: " + found));
-    clear_guided_hud_signals("probe");
-    clear_guided_hud_signals("lost");
-    this.stage = "clear";
+    this.stage = "html";
 }

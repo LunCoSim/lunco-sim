@@ -3,7 +3,6 @@
 use crate::GuidedCaller;
 use crate::signals::{GuidedHudSignal, GuidedHudSignals, SignalReport, validate};
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, egui};
 use lunco_command_contracts::{Ack, OpId, Reject};
 use lunco_core::{
     AppSceneExt, Command, DiagnosticSeverity, RuntimeDiagnostic, RuntimeDiagnostics, SceneResource,
@@ -12,10 +11,12 @@ use lunco_core::{
 use lunco_exposure_core::{ChartFeeds, GUIDED_HUD_DIAGNOSTIC_PRODUCER};
 use lunco_scripting_bridge_core::ToolHookBinding;
 use lunco_workbench_core::{
-    HudVisibility, Panel, PanelCtx, PanelId, PanelSlot, PerspectiveId, WorkbenchPanelAppExt,
-    WorkbenchSnapshot, presentation::HelpAnchors,
+    HudVisibility, PanelId, PerspectiveId, WorkbenchSnapshot, presentation::HelpAnchors,
 };
 use std::collections::{BTreeMap, BTreeSet};
+
+mod cards;
+pub use cards::ActOnGuidedHudCard;
 
 /// Host default for the scene HUD's complete hint/objectives/action card.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
@@ -74,14 +75,12 @@ struct HudCard {
 struct HudLayout {
     width: f32,
     text_scale: f32,
-    draggable: bool,
 }
 impl Default for HudLayout {
     fn default() -> Self {
         Self {
             width: 320.0,
             text_scale: 1.0,
-            draggable: false,
         }
     }
 }
@@ -260,71 +259,6 @@ fn set_card_docked(event: On<SetCardDocked>, mut huds: ResMut<GuidedHuds>, mut c
     }
 }
 
-/// The dock uses the same card contents and action lease as the floating HUD.
-struct GuidancePanel;
-impl Panel for GuidancePanel {
-    fn id(&self) -> PanelId {
-        GUIDANCE_PANEL
-    }
-    fn title(&self) -> String {
-        "Guidance".into()
-    }
-    fn default_slot(&self) -> PanelSlot {
-        PanelSlot::RightInspector
-    }
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        let defaults = ctx
-            .resource::<GuidedHudVisibility>()
-            .cloned()
-            .unwrap_or_default();
-        let active = ctx
-            .resource::<WorkbenchSnapshot>()
-            .and_then(|s| s.active_perspective());
-        let theme = ctx
-            .resource::<lunco_theme::Theme>()
-            .cloned()
-            .unwrap_or_else(lunco_theme::Theme::default);
-        let Some(huds) = ctx.resource::<GuidedHuds>() else {
-            return;
-        };
-        let cards: Vec<_> = huds
-            .cards
-            .iter()
-            .filter(|(_, card)| card.docked && card.visible(&defaults, active.as_ref()))
-            .map(|(owner, card)| (owner.clone(), card.clone()))
-            .collect();
-        if cards.is_empty() {
-            ui.label("Dock an instruction card using its Dock button.");
-        }
-        for (owner, card) in cards {
-            ui.push_id(&owner, |ui| {
-                let (controls, pressed) = render_card_header(ui, &card, true);
-                ctx.resource_scope::<HelpAnchors, _>(|_, anchors| {
-                    publish_controls(anchors, &owner, controls)
-                });
-                match pressed {
-                    Some(HeaderAction::Collapse) => ctx.trigger(ToggleCardCollapsed(owner.clone())),
-                    Some(HeaderAction::Dock) => ctx.trigger(SetCardDocked {
-                        owner: owner.clone(),
-                        docked: false,
-                    }),
-                    Some(HeaderAction::Hide) => ctx.trigger(SetCardVisibility {
-                        owner: owner.clone(),
-                        visible: Some(false),
-                    }),
-                    None => {}
-                }
-                if !card.collapsed {
-                    render_card_content(ui, &card, &theme, |event| {
-                        ctx.trigger(event);
-                    });
-                }
-                ui.separator();
-            });
-        }
-    }
-}
-
 fn set_card_visibility(
     event: On<SetCardVisibility>,
     mut huds: ResMut<GuidedHuds>,
@@ -383,13 +317,6 @@ fn set_all_card_visibility(
     }
 }
 
-#[derive(Clone, Copy)]
-enum HeaderAction {
-    Collapse,
-    Dock,
-    Hide,
-}
-
 fn card_anchor(owner: &HudOwner, control: &str) -> Option<String> {
     match &owner.id {
         HudId::Named(name) => Some(format!(
@@ -397,63 +324,6 @@ fn card_anchor(owner: &HudOwner, control: &str) -> Option<String> {
             owner.twin.map(|twin| twin.raw()).unwrap_or(0)
         )),
         _ => None,
-    }
-}
-
-fn render_card_header(
-    ui: &mut egui::Ui,
-    card: &HudCard,
-    docked: bool,
-) -> ([(&'static str, egui::Rect); 3], Option<HeaderAction>) {
-    ui.horizontal_wrapped(|ui| {
-        ui.strong(card_label(card));
-        let collapse = ui
-            .small_button(if card.collapsed { "+" } else { "−" })
-            .on_hover_text(if card.collapsed {
-                "Expand instructions"
-            } else {
-                "Minimize instructions"
-            });
-        let dock = ui
-            .small_button(if docked { "Float" } else { "Dock" })
-            .on_hover_text(if docked {
-                "Return to floating instructions"
-            } else {
-                "Move into the Guidance panel"
-            });
-        let hide = ui
-            .small_button("×")
-            .on_hover_text("Hide HUD · reopen using View → HUDs");
-        let pressed = if collapse.clicked() {
-            Some(HeaderAction::Collapse)
-        } else if dock.clicked() {
-            Some(HeaderAction::Dock)
-        } else if hide.clicked() {
-            Some(HeaderAction::Hide)
-        } else {
-            None
-        };
-        (
-            [
-                ("collapse", collapse.rect),
-                ("dock", dock.rect),
-                ("hide", hide.rect),
-            ],
-            pressed,
-        )
-    })
-    .inner
-}
-
-fn publish_controls(
-    anchors: &mut HelpAnchors,
-    owner: &HudOwner,
-    controls: [(&str, egui::Rect); 3],
-) {
-    for (control, rect) in controls {
-        if let Some(key) = card_anchor(owner, control) {
-            anchors.set(key, rect);
-        }
     }
 }
 
@@ -518,8 +388,8 @@ fn register_hud_menu(world: &mut World) {
 }
 
 pub(crate) fn install(app: &mut App) {
-    app.register_panel(GuidancePanel)
-        .init_scene_resource::<GuidedHuds>()
+    cards::install(app);
+    app.init_scene_resource::<GuidedHuds>()
         .init_resource::<GuidedHudVisibility>()
         .init_resource::<ChartFeeds>()
         .add_systems(Startup, register_hud_menu)
@@ -652,7 +522,6 @@ pub struct SetGuidedHudLayout {
     pub title: Option<String>,
     pub width: Option<f32>,
     pub text_scale: Option<f32>,
-    pub draggable: Option<bool>,
 }
 
 #[on_command(SetGuidedHudLayout)]
@@ -692,9 +561,6 @@ fn on_set_guided_hud_layout(
         }
         if let Some(scale) = cmd.text_scale {
             card.layout.text_scale = scale;
-        }
-        if let Some(draggable) = cmd.draggable {
-            card.layout.draggable = draggable;
         }
     });
     Ok(Ack::new(OpId::new()))
@@ -882,6 +748,8 @@ fn on_set_guided_hud_perspectives(
 
 #[derive(serde::Serialize)]
 struct HudCardReport<'a> {
+    /// The name `ActOnGuidedHudCard` takes.
+    key: String,
     kind: &'static str,
     twin: Option<u64>,
     hud: Option<&'a str>,
@@ -964,6 +832,7 @@ fn on_inspect_guided_hud(
                         .as_ref()
                         .is_some_and(|s| s.is_panel_visible(GUIDANCE_PANEL)));
             HudCardReport {
+                key: owner.key(),
                 kind: match &owner.id {
                     HudId::Named(_) => "scene",
                     HudId::Script(_) => "script",
@@ -1028,202 +897,6 @@ fn on_inspect_guided_hud(
             })).map_err(|e| e.to_string())?,
         }),
     ))
-}
-
-/// Paint the card body identically in either presentation host.
-fn render_card_content(
-    ui: &mut egui::Ui,
-    hud: &HudCard,
-    theme: &lunco_theme::Theme,
-    mut dispatch: impl FnMut(GuidedHudActionRequested),
-) {
-    let show_objectives = !hud.objectives.is_empty();
-    let accent = theme.tokens.accent;
-    if show_objectives {
-        ui.label(
-            egui::RichText::new("OBJECTIVES")
-                .color(accent)
-                .text_style(lunco_theme::TypographyRole::Label.text_style())
-                .strong(),
-        );
-        ui.add_space(2.0);
-        for line in hud.objectives.lines() {
-            // Colour done/failed lines by their leading glyph.
-            let color = match line.chars().next() {
-                Some('✓') => theme.tokens.success,
-                Some('✗') => theme.tokens.error,
-                Some('▸') => theme.tokens.text,
-                _ => theme.tokens.text_subdued,
-            };
-            ui.label(
-                egui::RichText::new(line)
-                    .color(color)
-                    .text_style(lunco_theme::TypographyRole::Body.text_style()),
-            );
-        }
-    }
-    if !hud.hint.is_empty() {
-        if show_objectives {
-            ui.add_space(6.0);
-            ui.separator();
-            ui.add_space(4.0);
-        }
-        ui.label(egui::RichText::new(&hud.hint).color(theme.tokens.text));
-    }
-    if !hud.signals.is_empty() {
-        if !hud.hint.is_empty() || show_objectives {
-            ui.add_space(8.0);
-        }
-        hud.signals.render(ui, theme, hud.layout.text_scale);
-    }
-    if let Some(actions) = &hud.actions {
-        if !hud.hint.is_empty() || show_objectives || !hud.signals.is_empty() {
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(6.0);
-        }
-        ui.push_id(actions.binding, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for action in &actions.items {
-                    let response = ui
-                        .add_enabled(action.enabled, egui::Button::new(&action.label))
-                        .on_disabled_hover_text("Not available yet in this step");
-                    if response.clicked() {
-                        dispatch(GuidedHudActionRequested {
-                            binding: actions.binding,
-                            action: action.id.clone(),
-                        });
-                    }
-                }
-            })
-        });
-    }
-}
-
-/// Draw the persistent objectives/hint card and any authored action buttons,
-/// anchored to the available viewport. Visible cards own pointer input for
-/// their content and user-owned visibility controls. Workbench menus and window controls are rendered in the higher
-/// egui `Foreground` order.
-pub(crate) fn draw_guided_hud(
-    mut egui_ctx: EguiContexts,
-    overlay: Res<GuidedHuds>,
-    visibility: Res<GuidedHudVisibility>,
-    snapshot: Option<Res<WorkbenchSnapshot>>,
-    theme: Option<Res<lunco_theme::Theme>>,
-    panels: Option<Res<lunco_workbench_core::viewport::PanelRects>>,
-    mut anchors: Option<ResMut<HelpAnchors>>,
-    mut commands: Commands,
-) {
-    let active = snapshot.as_ref().and_then(|s| s.active_perspective());
-    let Ok(ctx) = egui_ctx.ctx_mut() else { return };
-    // The scene-specific HUD is a specific-HUD readout: above docked panels and below
-    // the general HUD, UI surfaces, popups, and menus.
-    let screen = ctx.viewport_rect();
-    let theme = theme
-        .map(|t| t.clone())
-        .unwrap_or_else(lunco_theme::Theme::default);
-    let accent = theme.tokens.accent;
-
-    let viewport = panels.as_ref().and_then(|panels| {
-        panels.egui_rect(lunco_workbench_core::viewport::VIEWPORT_PANEL_ID, ctx)
-    });
-    let bounds = viewport.unwrap_or(screen);
-    let mut top = bounds.top() + if viewport.is_some() { 12.0 } else { 44.0 };
-    for (owner, hud) in &overlay.cards {
-        if !hud.visible(&visibility, active.as_ref()) {
-            continue;
-        }
-        if hud.docked
-            && snapshot
-                .as_ref()
-                .is_some_and(|s| s.is_panel_docked(GUIDANCE_PANEL))
-        {
-            continue;
-        }
-        let mut area = lunco_theme::HudTier::Specific
-            .area(ctx, egui::Id::new(("lunco_guided_hud", owner)))
-            .constrain_to(bounds)
-            .interactable(true)
-            .movable(hud.layout.draggable);
-        let position = egui::pos2(bounds.left() + 16.0, top);
-        area = if hud.layout.draggable {
-            area.default_pos(position)
-        } else {
-            area.fixed_pos(position)
-        };
-        let body_height = (bounds.height() * 0.45).max(60.0);
-        let response = area.show(ctx, |ui| {
-            // Area remembers its last measured outer size. Restore the
-            // bounded available height before measuring expanded content,
-            // otherwise a minimized card can trap the scroll viewport
-            // at the collapsed height on every subsequent frame.
-            ui.set_max_height(body_height + 60.0);
-            ui.set_max_width(hud.layout.width.min((bounds.width() - 32.0).max(160.0)));
-            for font in ui.style_mut().text_styles.values_mut() {
-                font.size *= hud.layout.text_scale;
-            }
-            egui::Frame::new()
-                .fill(theme.tokens.surface_raised)
-                .corner_radius(10.0)
-                .stroke(egui::Stroke::new(1.0, accent.linear_multiply(0.6)))
-                .inner_margin(egui::Margin::symmetric(12, 10))
-                .show(ui, |ui| {
-                    let (controls, pressed) = render_card_header(ui, hud, false);
-                    if let Some(anchors) = anchors.as_mut() {
-                        publish_controls(anchors, owner, controls);
-                    }
-                    match pressed {
-                        Some(HeaderAction::Collapse) => {
-                            commands.trigger(ToggleCardCollapsed(owner.clone()))
-                        }
-                        Some(HeaderAction::Dock) => commands.trigger(SetCardDocked {
-                            owner: owner.clone(),
-                            docked: true,
-                        }),
-                        Some(HeaderAction::Hide) => commands.trigger(SetCardVisibility {
-                            owner: owner.clone(),
-                            visible: Some(false),
-                        }),
-                        None => {}
-                    }
-                    if hud.collapsed {
-                        return;
-                    }
-                    egui::ScrollArea::vertical()
-                        .max_height(body_height)
-                        .show(ui, |ui| {
-                            render_card_content(ui, hud, &theme, |event| {
-                                commands.trigger(event);
-                            });
-                        });
-                });
-        });
-        if let HudId::Named(name) = &owner.id {
-            response.response.context_menu(|ui| {
-                let mut layout = hud.layout.clone();
-                ui.label("HUD layout (this scene)");
-                let mut changed = ui
-                    .checkbox(&mut layout.draggable, "Drag to reposition")
-                    .changed();
-                changed |= ui
-                    .add(egui::Slider::new(&mut layout.width, 200.0..=1000.0).text("Width"))
-                    .changed();
-                changed |= ui
-                    .add(egui::Slider::new(&mut layout.text_scale, 0.75..=2.0).text("Text size"))
-                    .changed();
-                if changed {
-                    commands.trigger(SetGuidedHudLayout {
-                        hud: name.clone(),
-                        title: None,
-                        width: Some(layout.width),
-                        text_scale: Some(layout.text_scale),
-                        draggable: Some(layout.draggable),
-                    });
-                }
-            });
-        }
-        top = response.response.rect.bottom() + theme.spacing.item_spacing;
-    }
 }
 
 register_commands!(

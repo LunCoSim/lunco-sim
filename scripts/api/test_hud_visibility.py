@@ -63,6 +63,14 @@ def main() -> None:
             def control(name):
                 return wait_until(session, name, lambda: card().get("controls", {}).get(name), timeout=10)
 
+            def press(state, act):
+                """Do what the card's HTML button does."""
+                key = wait_until(session, "card key", lambda: state().get("key"), timeout=10)
+                command(session, "ActOnGuidedHudCard", card=key, act=act)
+
+            def dock_act(state):
+                return "float" if state().get("docked") else "dock"
+
             def stable_rect(read, description):
                 previous, repeated = None, 0
                 deadline = time.monotonic() + 10
@@ -128,14 +136,14 @@ def main() -> None:
             command(session, "SetHint", hud="visibility-probe", text="A real native guidance card.")
             expect("initial", available=True, visible=True, collapsed=False, title="Test instructions")
             session.capture_screenshot(output / "initial.png")
-            click(control("collapse"))
+            press(card, "collapse")
             expect("minimized", collapsed=True, visible=True)
             session.capture_screenshot(output / "minimized.png")
-            click(control("collapse"))
+            press(card, "collapse")
             expect("expanded", collapsed=False)
             session.capture_screenshot(output / "expanded.png")
 
-            click(control("dock"))
+            press(card, dock_act(card))
             expect("docked into the Guidance panel", docked=True, interactive=True)
 
             def separate_dock_regions():
@@ -160,11 +168,11 @@ def main() -> None:
                        camera_inside_viewport, timeout=10)
             viewport_docked_width = inspect()["regions"]["viewport"][2]
             session.capture_screenshot(output / "docked.png")
-            click(control("collapse"))
+            press(card, "collapse")
             expect("minimized in dock", docked=True, collapsed=True)
-            click(control("collapse"))
+            press(card, "collapse")
             expect("expanded in dock", docked=True, collapsed=False)
-            click(control("dock"))
+            press(card, dock_act(card))
             expect("returned to floating card", docked=False, visible=True)
             def expanded_viewport():
                 regions = inspect().get("regions", {})
@@ -176,7 +184,7 @@ def main() -> None:
                        expanded_viewport, timeout=10)
 
             original = card()["hint"]
-            click(control("hide"))
+            press(card, "hide")
             expect("hidden by user", user_hidden=True, available=True, visible=False, hint=original)
             session.capture_screenshot(output / "hidden.png")
             open_huds("twin")
@@ -238,19 +246,16 @@ def main() -> None:
             session.capture_screenshot(output / "html-restored.png")
             close_huds()
             # Dock the actual authored tutorial, not just the isolated probe.
-            click(wait_until(session, "rover lab dock control",
-                             lambda: lab_card().get("controls", {}).get("dock")))
+            press(lab_card, "dock")
             wait_until(session, "rover guidance and scene visible side by side",
                        lambda: lab_card().get("docked") and separate_dock_regions()
                        and camera_inside_viewport(), timeout=10)
             session.capture_screenshot(output / "rover-lab-docked.png")
-            click(wait_until(session, "rover lab float control",
-                             lambda: lab_card().get("controls", {}).get("dock")))
+            press(lab_card, "float")
             wait_until(session, "rover guidance floated and dock closed",
                        lambda: not lab_card().get("docked") and "guidance" not in inspect().get("regions", {}),
                        timeout=10)
-            click(wait_until(session, "rover lab hide control",
-                             lambda: lab_card().get("controls", {}).get("hide")))
+            press(lab_card, "hide")
             wait_until(session, "rover guidance hidden", lambda: lab_card().get("user_hidden")
                        and not lab_card().get("visible"), timeout=10)
             command(session, "ActivatePerspective", id="analysis")

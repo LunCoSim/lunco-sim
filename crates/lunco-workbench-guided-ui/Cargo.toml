@@ -16,7 +16,7 @@ lunco-scripting-bridge-core = { path = "../lunco-scripting-bridge-core" }
 lunco-tools = { path = "../lunco-tools", features = ["bevy"] }
 lunco-scripting = { path = "../lunco-scripting" }
 lunco-exposure-core = { path = "../lunco-exposure-core" }
-lunco-viz = { path = "../lunco-viz", features = ["ui"] }
+lunco-ui = { path = "../lunco-ui" }
 lunco-viz-core = { path = "../lunco-viz-core" }
 lunco-theme = { path = "../lunco-theme" }
 lunco-workspace = { path = "../lunco-workspace" }

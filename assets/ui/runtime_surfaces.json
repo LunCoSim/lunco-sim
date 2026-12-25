@@ -2035,6 +2035,78 @@
         "width": 380,
         "height": 520
       }
+    },
+    {
+      "id": "guided_hud",
+      "requires": "guidance",
+      "title": "Guidance cards",
+      "owner": "application",
+      "user_dismissible": false,
+      "namespace": "guided_hud",
+      "template": "ui/guidance_stack.html",
+      "stylesheet": "ui/guidance.css",
+      "interactive": true,
+      "gate": "interactive_scene_view",
+      "collections": [
+        {
+          "source": "rows",
+          "container": "guidance-cards",
+          "key": "key",
+          "template": "ui/guidance_line.html",
+          "template_field": "kind",
+          "row_templates": {
+            "head": "ui/guidance_head.html",
+            "heading": "ui/guidance_heading.html",
+            "line_done": "ui/guidance_line_done.html",
+            "line_failed": "ui/guidance_line_failed.html",
+            "line_now": "ui/guidance_line_now.html",
+            "hint": "ui/guidance_hint.html",
+            "chart": "ui/guidance_chart.html",
+            "gauge": "ui/guidance_gauge.html",
+            "signal_missing": "ui/guidance_signal_missing.html",
+            "action": "ui/guidance_action.html",
+            "action_off": "ui/guidance_action_off.html",
+            "foot": "ui/guidance_foot.html"
+          },
+          "css": ["width", "size", "small", "fill", "mark", "marked"]
+        }
+      ],
+      "placement": { "mode": "window", "region": "scene_viewport", "anchor": "top_left", "width": 1032, "height": 2000 }
+    },
+    {
+      "id": "tutorial_guidance",
+      "requires": "guidance",
+      "title": "Guidance",
+      "owner": "application",
+      "namespace": "tutorial_guidance",
+      "template": "ui/guidance_panel.html",
+      "stylesheet": "ui/guidance.css",
+      "interactive": true,
+      "collections": [
+        {
+          "source": "rows",
+          "container": "guidance-cards",
+          "key": "key",
+          "template": "ui/guidance_line.html",
+          "template_field": "kind",
+          "row_templates": {
+            "head": "ui/guidance_head.html",
+            "heading": "ui/guidance_heading.html",
+            "line_done": "ui/guidance_line_done.html",
+            "line_failed": "ui/guidance_line_failed.html",
+            "line_now": "ui/guidance_line_now.html",
+            "hint": "ui/guidance_hint.html",
+            "chart": "ui/guidance_chart.html",
+            "gauge": "ui/guidance_gauge.html",
+            "signal_missing": "ui/guidance_signal_missing.html",
+            "action": "ui/guidance_action.html",
+            "action_off": "ui/guidance_action_off.html",
+            "foot": "ui/guidance_foot.html"
+          },
+          "css": ["width", "size", "small", "fill", "mark", "marked"]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "right" }
     }
   ]
 }

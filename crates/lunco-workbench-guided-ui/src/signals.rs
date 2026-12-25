@@ -2,15 +2,13 @@
 //!
 //! A card's signals ask [`ChartFeeds`] for their history, the same feed that
 //! runtime UI charts draw. When the feed publishes, [`GuidedHudSignals`] takes
-//! what each signal shows, so drawing only paints prepared points.
-
-use std::sync::Arc;
+//! what each signal shows. A card writes it as a row: a chart of the runtime UI
+//! or a gauge.
 
 use bevy::prelude::*;
-use bevy_egui::egui;
 use lunco_exposure_core::{ChartFeeds, ChartSeriesRequest, ChartSpan};
-use lunco_viz::{TelemetrySparklineOptions, render_timed_sparkline};
-use lunco_viz_core::{SteadyRange, axis_range, format_span, with_unit};
+use lunco_ui::{RuntimeUiChartDefinition, RuntimeUiChartReference, RuntimeUiChartSeriesDefinition};
+use lunco_viz_core::{SteadyRange, axis_range, with_unit};
 
 /// Most signals one card shows.
 const MAX_SIGNALS: usize = 6;
@@ -18,8 +16,6 @@ const MAX_SIGNALS: usize = 6;
 const DEFAULT_WINDOW_S: f64 = 60.0;
 /// A gauge shows the newest sample only, so it asks for a short history.
 const GAUGE_WINDOW_S: f64 = 1.0;
-const CHART_HEIGHT: f32 = 56.0;
-const GAUGE_HEIGHT: f32 = 10.0;
 
 /// One recorded signal on a guided HUD card, as a small time chart or a gauge.
 #[derive(Reflect, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -148,8 +144,8 @@ struct SignalView {
     time: Option<[f64; 2]>,
     /// Lowest and highest value shown.
     range: Option<[f64; 2]>,
-    #[serde(skip)]
-    points: Arc<[(f64, f64)]>,
+    /// Samples of the history the signal reads.
+    points: usize,
     /// Why the signal cannot be shown.
     missing: Option<String>,
 }
@@ -212,18 +208,13 @@ impl GuidedHudSignals {
             .map(|shown| SignalReport {
                 signal: &shown.signal,
                 view: &shown.view,
-                points: shown.view.points.len(),
             })
             .collect()
     }
 
-    pub(crate) fn render(&self, ui: &mut egui::Ui, theme: &lunco_theme::Theme, text_scale: f32) {
-        for (index, shown) in self.0.iter().enumerate() {
-            if index > 0 {
-                ui.add_space(theme.spacing.item_spacing);
-            }
-            shown.render(ui, theme, text_scale);
-        }
+    /// What the card writes for each signal.
+    pub(crate) fn rows(&self) -> impl Iterator<Item = SignalRow<'_>> {
+        self.0.iter().map(CardSignal::row)
     }
 }
 
@@ -234,7 +225,26 @@ pub(crate) struct SignalReport<'a> {
     signal: &'a GuidedHudSignal,
     #[serde(flatten)]
     view: &'a SignalView,
-    points: usize,
+}
+
+/// How a card shows one signal.
+pub(crate) enum SignalPart {
+    /// Nothing records the signal; the note says why.
+    Missing,
+    /// A chart of the runtime UI.
+    Chart,
+    /// A bar filled to `fill`, with a tick at `mark`; both from 0 to 1.
+    Gauge { fill: f64, mark: Option<f64> },
+}
+
+/// One signal as a card writes it.
+pub(crate) struct SignalRow<'a> {
+    pub(crate) signal: &'a GuidedHudSignal,
+    /// The newest value with its unit; empty without one.
+    pub(crate) value: String,
+    /// The limits of a gauge, or why there is nothing to show.
+    pub(crate) note: String,
+    pub(crate) part: SignalPart,
 }
 
 impl CardSignal {
@@ -271,82 +281,87 @@ impl CardSignal {
                 |limits| axis.update(limits, last - first < window),
             )
             .map(|(low, high)| [low, high]),
-            points: series.points.clone(),
+            points: series.points.len(),
             missing: None,
         };
     }
 
-    fn render(&self, ui: &mut egui::Ui, theme: &lunco_theme::Theme, text_scale: f32) {
+    fn row(&self) -> SignalRow<'_> {
         let CardSignal { signal, view, .. } = self;
-        let tokens = &theme.tokens;
-        let small = |text: String, color| {
-            egui::RichText::new(text)
-                .color(color)
-                .text_style(lunco_theme::TypographyRole::Label.text_style())
-        };
         let unit = view.unit.as_deref();
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(&signal.label).color(tokens.text));
-            if let Some(value) = view.value {
-                ui.strong(with_unit(value, unit));
-            }
-        });
+        let value = view
+            .value
+            .map_or_else(String::new, |value| with_unit(value, unit));
         if let Some(reason) = &view.missing {
-            ui.label(small(format!("Not available: {reason}"), tokens.error));
-            return;
+            return SignalRow {
+                signal,
+                value,
+                note: format!("Not available: {reason}"),
+                part: SignalPart::Missing,
+            };
         }
-        let (Some(time), Some([low, high])) = (view.time, view.range) else {
-            ui.label(small("Waiting for data".into(), tokens.text_subdued));
-            return;
+        if !signal.is_gauge() {
+            let note = if view.range.is_some() {
+                String::new()
+            } else {
+                "Waiting for data".to_owned()
+            };
+            return SignalRow {
+                signal,
+                value,
+                note,
+                part: SignalPart::Chart,
+            };
+        }
+        let Some((low, high)) = signal.min.zip(signal.max) else {
+            return SignalRow {
+                signal,
+                value,
+                note: "A gauge needs min and max".to_owned(),
+                part: SignalPart::Missing,
+            };
         };
-        let width = ui.available_width();
-        if signal.is_gauge() {
-            let part = |value: f64| ((value - low) / (high - low)).clamp(0.0, 1.0) as f32;
-            let bar = ui.add(
-                egui::ProgressBar::new(view.value.map_or(0.0, part))
-                    .desired_width(width)
-                    .desired_height(GAUGE_HEIGHT * text_scale)
-                    .fill(tokens.accent),
-            );
-            if let Some(threshold) = signal.threshold {
-                let x = egui::lerp(bar.rect.x_range(), part(threshold));
-                ui.painter().vline(
-                    x,
-                    bar.rect.y_range(),
-                    egui::Stroke::new(2.0, tokens.warning),
-                );
-            }
-        } else {
-            render_timed_sparkline(
-                ui,
-                &view.points,
-                time,
-                [low, high],
-                theme,
-                TelemetrySparklineOptions {
-                    width,
-                    height: CHART_HEIGHT * text_scale,
-                    reference_y: signal.threshold,
-                    reference_color: Some(tokens.warning),
-                    line_color: Some(tokens.accent),
-                    ..default()
-                },
-            );
+        let part = |value: f64| ((value - low) / (high - low)).clamp(0.0, 1.0);
+        let mut note = format!("{} to {}", with_unit(low, None), with_unit(high, unit));
+        if let Some(threshold) = signal.threshold {
+            let name = signal.threshold_label.as_deref().unwrap_or("Threshold");
+            note += &format!(" · {name} {}", with_unit(threshold, unit));
         }
-        ui.horizontal_wrapped(|ui| {
-            let mut limits = format!("{} to {}", with_unit(low, None), with_unit(high, unit));
-            if !signal.is_gauge() {
-                limits += &format!(" · last {}", format_span(time[1] - time[0]));
-            }
-            ui.label(small(limits, tokens.text_subdued));
-            if let Some(threshold) = signal.threshold {
-                let name = signal.threshold_label.as_deref().unwrap_or("Threshold");
-                ui.label(small(
-                    format!("{name} {}", with_unit(threshold, unit)),
-                    tokens.warning,
-                ));
-            }
-        });
+        SignalRow {
+            signal,
+            value,
+            note,
+            part: SignalPart::Gauge {
+                fill: view.value.map_or(0.0, part),
+                mark: signal.threshold.map(part),
+            },
+        }
+    }
+}
+
+impl GuidedHudSignal {
+    /// The chart of the runtime UI that draws this signal.
+    pub(crate) fn chart(&self, id: String) -> RuntimeUiChartDefinition {
+        RuntimeUiChartDefinition {
+            id,
+            window_s: Some(self.window()),
+            series: vec![RuntimeUiChartSeriesDefinition {
+                prim: self.prim.clone(),
+                signal: self.signal.clone(),
+                label: self.label.clone(),
+                ..default()
+            }],
+            reference: self.threshold.map(|value| RuntimeUiChartReference {
+                value,
+                label: self
+                    .threshold_label
+                    .clone()
+                    .unwrap_or_else(|| "Threshold".to_owned()),
+            }),
+            y_min: self.min,
+            y_max: self.max,
+            ..default()
+        }
     }
 }
 

@@ -203,11 +203,9 @@ scenes do not rebuild entity lookup maps or rewrite plot bindings; missing
 identities remain explicitly unresolved until the authoritative scene
 projection publishes them.
 
-Scene-derived data of the egui sparklines uses `scene_state::scene_data`, a
-scoped egui `IdTypeMap`. `LuncoVizPlugin` tracks all Bevy egui context
-lifetimes; final resource retirement removes the entire store after shutdown
-callbacks. Hidden widgets need no repaint to release their data. Layout
-preferences and visualization configurations remain application-owned.
+The sparkline of the egui status bar (`render_values_sparkline`) draws a series
+its caller owns and keeps nothing. Layout preferences and visualization
+configurations remain application-owned.
 
 ## Crate layout
 
@@ -221,7 +219,6 @@ visualization framework.
 | `viz`               | `Visualization` trait (a kind's name, roles and views), `VisualizationConfig`, `VizKindId` |
 | `view`              | `ViewTarget`, `ViewKind`, compatibility matrix              |
 | `registry`          | `VisualizationRegistry` (Bevy resource)                     |
-| `scene_state`       | Scene-scoped widget data and final egui retirement         |
 | `panel`             | `VizPanel`: the tab of a plot, keyed by `VizId`             |
 | `kinds::line_plot`  | What a line plot shows: `LinePlotStyle`, `ConfigureLinePlot` |
 | `plot_charts`       | A plot as a runtime UI chart, its feed, and `PlotOverlay` for curves of another owner |

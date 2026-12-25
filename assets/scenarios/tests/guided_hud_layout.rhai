@@ -5,9 +5,9 @@ fn layout(){card().layout}
 fn on_start(me,ctx){
     hint("layout-probe","HUD layout acceptance");
     let checks=[];
-    checks.push(t_true(cmd("SetGuidedHudLayout",#{hud:"layout-probe",title:"Layout acceptance",width:480.0,text_scale:1.25,draggable:true}).ok,"configure named HUD layout"));
+    checks.push(t_true(cmd("SetGuidedHudLayout",#{hud:"layout-probe",title:"Layout acceptance",width:480.0,text_scale:1.25}).ok,"configure named HUD layout"));
     let selected=layout();
-    checks.push(t_true(selected.width==480.0 && selected.text_scale==1.25 && selected.draggable,"inspection publishes applied presentation settings"));
+    checks.push(t_true(selected.width==480.0 && selected.text_scale==1.25,"inspection publishes applied presentation settings"));
     checks.push(t_true(card().title=="Layout acceptance","authored title is exposed without deriving it from the id"));
     checks.push(t_true(!cmd("SetGuidedHudLayout",#{hud:"layout-probe",title:" "}).ok,"blank title is rejected"));
     checks.push(t_true(card().title=="Layout acceptance","title rejection retains the existing title"));

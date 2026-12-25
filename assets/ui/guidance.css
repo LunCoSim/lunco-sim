@@ -1,0 +1,53 @@
+@import "form_controls.css";
+
+/* Guidance cards: floating over the scene (#guidance-stack) and docked (#guidance-panel). */
+
+#guidance-stack { display: flex; flex-direction: column; align-items: flex-start; width: 100%; height: 100%; box-sizing: border-box; padding: 40px 16px 12px 16px; }
+#guidance-panel { background-color: var(--dock-background); }
+
+.guide-cards { display: flex; flex-direction: column; align-items: flex-start; flex-shrink: 1; min-height: 0px; max-width: 100%; max-height: 100%; overflow: scroll; }
+.guide-docked { align-items: stretch; flex-grow: 1; flex-basis: 0px; }
+
+.guide-row {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: var(--ui-width);
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 2px 12px;
+  row-gap: 2px;
+  border-left-width: 1px;
+  border-right-width: 1px;
+  border-color: var(--accent-color);
+  background-color: var(--panel-background);
+}
+.guide-top { margin-top: var(--space-item); padding-top: 8px; border-top-width: 1px; }
+.guide-foot { height: 8px; padding: 0px; border-bottom-width: 1px; }
+
+.guide-head { display: flex; align-items: center; justify-content: space-between; column-gap: var(--space-item); }
+.guide-title { font-size: var(--ui-size); color: var(--text-color); }
+.guide-buttons { display: flex; flex-shrink: 0; align-items: center; column-gap: var(--space-item); }
+
+.guide-heading { margin-top: 4px; font-size: var(--ui-small); color: var(--accent-color); }
+.guide-line { font-size: var(--ui-size); color: var(--muted-color); }
+.guide-done { color: var(--ok-color); }
+.guide-failed { color: var(--danger-color); }
+.guide-now { color: var(--text-color); }
+.guide-hint { width: 100%; margin-top: 4px; font-size: var(--ui-size); color: var(--text-color); }
+
+.guide-signal { display: flex; align-items: center; justify-content: space-between; column-gap: var(--space-item); margin-top: 4px; }
+.guide-label { font-size: var(--ui-size); color: var(--text-color); }
+.guide-value { font-size: var(--ui-size); color: var(--text-color); }
+.guide-note { font-size: var(--ui-small); color: var(--muted-color); }
+.guide-problem { font-size: var(--ui-small); color: var(--danger-color); }
+.guide-chart { display: flex; flex-direction: column; height: 5rem; flex-shrink: 0; }
+.guide-chart .chart-series, .guide-chart .chart-reference, .guide-chart .chart-axis { font-size: var(--ui-small); color: var(--text-color); }
+
+.guide-gauge { display: flex; position: relative; height: 10px; border-width: 1px; border-color: var(--button-border); background-color: var(--panel-inner); }
+.guide-fill { width: var(--ui-fill); height: 100%; background-color: var(--accent-color); }
+.guide-mark { display: var(--ui-marked); position: absolute; left: var(--ui-mark); top: 0px; width: 2px; height: 100%; background-color: var(--caution-color); }
+
+.guide-action { margin-top: 4px; align-self: flex-start; }
+.guide-off { border-color: var(--muted-color); }
+.guide-off text { color: var(--muted-color); }
