@@ -47,6 +47,23 @@ pub struct SceneDatasetRequirements {
     pub artifacts: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     /// Discovery must finish before absence of a declaration can be established.
     pub pending_scopes: std::collections::BTreeSet<String>,
+    /// Those of `artifacts` that the presentation policy lets the scene run
+    /// without. An installed dataset keeps the last decision made for it.
+    pub optional: std::collections::BTreeSet<String>,
+}
+
+impl SceneDatasetRequirements {
+    /// Datasets the scene waits for until they are available.
+    pub fn required(&self) -> impl Iterator<Item = &String> {
+        self.artifacts
+            .keys()
+            .filter(|id| !self.optional.contains(*id))
+    }
+
+    /// Whether the scene waits for `id` until it is available.
+    pub fn requires(&self, id: &str) -> bool {
+        self.artifacts.contains_key(id) && !self.optional.contains(id)
+    }
 }
 impl lunco_core::SceneResource for SceneDatasetRequirements {}
 

@@ -199,8 +199,8 @@ pub struct SceneLoadInFlight {
 }
 
 /// The simulation's preparation of its scene, as a viewer reports it: the
-/// scene being loaded, the USD projection that holds the simulation, and the
-/// first of the operations that hold it. Published by the World that loads the
+/// scene being loaded, the USD projection and the missing data that hold the
+/// simulation, and the first of the operations that hold it. Published by the World that loads the
 /// scene; a presentation World reads its mirror, so the scene-loading notice
 /// has one reader in every host.
 #[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
@@ -209,6 +209,9 @@ pub struct ScenePreparation {
     pub loading_path: Option<String>,
     /// Reason of the USD document projection (or authoring) hold.
     pub projection: Option<String>,
+    /// Reason of the hold for the scene's declared data. The load in flight
+    /// cannot end before that data is available.
+    pub data: Option<String>,
     /// Reason of the first simulation-progress hold, not counting the one for
     /// the window's first frame.
     pub first_blocker: Option<String>,
@@ -241,6 +244,7 @@ fn publish_scene_preparation(
         loading_path: in_flight.as_deref().map(|load| load.path.clone()),
         projection: blocker(SimulationProgressOwner::UsdDocumentProjection)
             .or_else(|| blocker(SimulationProgressOwner::UsdDocumentAuthoring)),
+        data: blocker(SimulationProgressOwner::SceneDatasets),
         first_blocker: preparing.peek().map(|blocker| blocker.reason.clone()),
         blockers: preparing.count(),
     };
@@ -384,7 +388,6 @@ fn record_scene_load_terminal_outcome(
     datasets: (
         Option<Res<lunco_assets_datasets::SceneDatasetRequirements>>,
         Option<Res<lunco_assets_datasets::DatasetRegistry>>,
-        Option<Res<lunco_readiness::presentation::PresentationReadiness>>,
     ),
     mut commands: Commands,
 ) {
@@ -521,19 +524,32 @@ fn record_scene_load_terminal_outcome(
         let root = mount_state.as_deref().and_then(|mount| mount.active_root());
         // A missing dataset the presentation policy marks optional does not
         // hold the load; the scene runs degraded without it.
-        let optional = |id: &str| {
-            datasets.2.as_deref().and_then(|presentation| {
-                presentation.need(lunco_readiness::presentation::kinds::DATASET, id)
-            }) == Some(lunco_readiness::presentation::Need::Optional)
-        };
         if requirements.scene.is_none()
             || requirements.scene != root
             || !requirements.pending_scopes.is_empty()
             || requirements
-                .artifacts
-                .keys()
-                .any(|id| registry.installed(id).is_none() && !optional(id))
+                .required()
+                .any(|id| registry.installed(id).is_none())
         {
+            // Missing data can stay missing for as long as the user likes, so
+            // this wait must not keep another scene from opening.
+            if coordinator.replacement_pending() {
+                pending.outcome = None;
+                if let Some(state) = mount_state.as_deref_mut() {
+                    state.begin_replacement();
+                }
+                clear_scene_entities(&mut commands, &scene_entities);
+                commands.remove_resource::<SceneLoadInFlight>();
+                commands.remove_resource::<FailedSceneLoad>();
+                commands.trigger(SceneTransitionFailed {
+                    id: g.transition_id,
+                    transition,
+                    kind: lunco_core::SceneTransitionFailureKind::Superseded,
+                    error: format!(
+                        "`{display_path}` was waiting for its data when another scene was requested"
+                    ),
+                });
+            }
             return;
         }
     }
@@ -986,7 +1002,7 @@ pub(crate) fn on_scene_transition_failed(
     if coordinator.fail(trigger.event().id) {
         let event = trigger.event();
         let roots = roots.as_deref();
-        if event.kind == lunco_core::SceneTransitionFailureKind::OwnerRetired {
+        if event.kind != lunco_core::SceneTransitionFailureKind::Error {
             info!(
                 "[scene] transition {} withdrawn: {}",
                 event.id.get(),
@@ -1636,6 +1652,81 @@ mod tests {
                 );
                 assert!(app.world().get_entity(root).is_err());
             }
+        }
+    }
+
+    /// Missing data may never arrive, so only a request for another scene ends
+    /// the wait for it; a restart applies to the waiting scene.
+    #[test]
+    fn a_load_waiting_for_data_yields_to_another_scene() {
+        for (request, yields) in [
+            (SceneTransitionRequest::load("other.usda", ""), true),
+            (SceneTransitionRequest::clear(), true),
+            (SceneTransitionRequest::restart(false), false),
+        ] {
+            let stage_handle = Handle::<UsdStageAsset>::default();
+            let stage_id = stage_handle.id();
+            let mut app = App::new();
+            app.init_resource::<SceneTransitionCoordinator>()
+                .init_resource::<lunco_hooks::HookRegistry>()
+                .init_resource::<lunco_core::RuntimeFaults>()
+                .init_resource::<lunco_core::SceneMountState>()
+                .init_resource::<lunco_assets_datasets::DatasetRegistry>()
+                .add_observer(on_scene_transition_failed);
+            install_scene_lifecycle(&mut app);
+            let transition_id = app
+                .world_mut()
+                .resource_mut::<SceneTransitionCoordinator>()
+                .start(SceneTransition::load("scene.usda", "/World"));
+            let root = app
+                .world_mut()
+                .spawn((
+                    UsdSceneRoot,
+                    UsdPrimPath {
+                        stage_handle,
+                        path: "/World".to_owned(),
+                    },
+                ))
+                .id();
+            app.world_mut()
+                .resource_mut::<lunco_core::SceneMountState>()
+                .register_root(root, true);
+            let mut requirements = lunco_assets_datasets::SceneDatasetRequirements {
+                scene: Some(root),
+                ..default()
+            };
+            requirements
+                .artifacts
+                .insert("terrain".to_owned(), Default::default());
+            app.insert_resource(requirements)
+                .insert_resource(SceneLoadInFlight {
+                    transition_id,
+                    path: "scene.usda".to_owned(),
+                    stage_id,
+                    reloads_stage: false,
+                });
+            app.world_mut()
+                .write_message(SceneStageAssetOutcome::Loaded {
+                    transition_id,
+                    stage_id,
+                });
+            app.update();
+            let active = |app: &App| {
+                app.world()
+                    .resource::<SceneTransitionCoordinator>()
+                    .active_id()
+            };
+            assert_eq!(active(&app), Some(transition_id), "{request:?}");
+
+            app.world_mut()
+                .resource_mut::<SceneTransitionCoordinator>()
+                .admit(request.clone());
+            app.update();
+            assert_eq!(active(&app).is_none(), yields, "{request:?}");
+            let coordinator = app.world().resource::<SceneTransitionCoordinator>();
+            assert_eq!(coordinator.has_admitted(), yields, "{request:?}");
+            assert_eq!(app.world().get_entity(root).is_err(), yields);
+            assert!(!app.world().resource::<lunco_core::RuntimeFaults>().active());
         }
     }
 

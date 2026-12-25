@@ -957,13 +957,9 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             lunco_luncosim_runtime::forward_event_to_presentation::<
                 lunco_scripting_bridge_core::ScriptInstanceRetired,
             >(app);
-            // A repaired scene source offers its reload in the window, and a
-            // discovered dataset scope refreshes the provisioning surface.
+            // A repaired scene source offers its reload in the window.
             lunco_luncosim_runtime::forward_event_to_presentation::<
                 lunco_usd_bevy_runtime_core::SceneSourceRepairReady,
-            >(app);
-            lunco_luncosim_runtime::forward_event_to_presentation::<
-                lunco_assets_datasets::DatasetScopeReady,
             >(app);
             lunco_luncosim_runtime::forward_event_to_presentation::<
                 lunco_doc_bevy::DocumentSaveFailed,
@@ -1014,10 +1010,16 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
                 lunco_readiness::ReadinessRegistry,
             >(app);
             // Datasets are provisioned in the simulation; the window's
-            // provisioning surface reads the registry and its scope edges.
+            // provisioning surface reads the registry, the data the scene
+            // needs, and the scope edges. The scene root the requirements name
+            // is the simulation's: the window only tells one scene from
+            // another by it.
             lunco_luncosim_runtime::install_dataset_provisioning(app);
             lunco_luncosim_runtime::mirror_resource_to_presentation::<
                 lunco_assets_datasets::DatasetRegistry,
+            >(app);
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_assets_datasets::SceneDatasetRequirements,
             >(app);
             lunco_luncosim_runtime::forward_event_to_presentation::<
                 lunco_assets_datasets::DatasetScopeReady,

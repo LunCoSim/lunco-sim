@@ -2,7 +2,9 @@
 //! dependency snapshot; the dataset registry owns identity and availability.
 
 use bevy::prelude::*;
-use lunco_assets_datasets::{DatasetRegistry, DatasetScope, SceneDatasetRequirements};
+use lunco_assets_datasets::{
+    DatasetEntry, DatasetRegistry, DatasetScope, SceneDatasetRequirements,
+};
 use lunco_core::{AppSceneExt, SceneResource};
 use lunco_core_runtime::{SimulationProgress, SimulationProgressKey};
 use lunco_readiness::presentation::{Need, PresentationReadiness, kinds};
@@ -31,6 +33,14 @@ struct Inputs {
     decisions: Option<u64>,
 }
 impl SceneResource for Inputs {}
+
+fn names(entries: &[&DatasetEntry]) -> String {
+    entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 fn update(
     mount: Res<lunco_core::SceneMountState>,
@@ -171,28 +181,41 @@ fn update(
         }
         presentation.retain_kind(kinds::DATASET, |id| missing.iter().any(|e| e.id == id));
     }
-    let missing: Vec<_> = missing
-        .iter()
-        .filter(|entry| {
-            presentation
-                .as_deref()
-                .and_then(|p| p.need(kinds::DATASET, &entry.id))
-                != Some(Need::Optional)
+    next.optional = next
+        .artifacts
+        .keys()
+        .filter(|id| {
+            if missing.iter().any(|entry| entry.id == **id) {
+                presentation
+                    .as_deref()
+                    .and_then(|p| p.need(kinds::DATASET, id))
+                    == Some(Need::Optional)
+            } else {
+                requirements.scene == next.scene && requirements.optional.contains(*id)
+            }
         })
-        .map(|entry| entry.name.as_str())
+        .cloned()
         .collect();
+    let (to_request, in_progress): (Vec<_>, Vec<_>) = missing
+        .into_iter()
+        .filter(|entry| next.requires(&entry.id))
+        .partition(|entry| entry.state.needs_request());
     // Recorded without marking `Inputs` changed, which would rescan dependencies.
     inputs.bypass_change_detection().decisions = presentation.as_ref().map(|p| p.decisions());
     let key = SimulationProgressKey::scene_datasets();
-    if !next.pending_scopes.is_empty() || !missing.is_empty() {
-        let reason = if !next.pending_scopes.is_empty() {
-            "Discovering scene data requirements".to_owned()
-        } else {
-            format!(
-                "Scene data required: {}. Open Settings > Data & libraries to download or retry.",
-                missing.join(", ")
-            )
-        };
+    let hold = if !next.pending_scopes.is_empty() {
+        Some("Discovering scene data requirements".to_owned())
+    } else if !to_request.is_empty() {
+        Some(format!(
+            "Scene data required: {}. Open Settings > Data & libraries to get it.",
+            names(&to_request)
+        ))
+    } else if !in_progress.is_empty() {
+        Some(format!("Getting scene data: {}", names(&in_progress)))
+    } else {
+        None
+    };
+    if let Some(reason) = hold {
         if progress.acquire(key, reason.clone()) || *requirements != next {
             commands.trigger(lunco_telemetry_core::TelemetryEvent {
                 name: "SCENE_DATA_REQUIRED".into(),

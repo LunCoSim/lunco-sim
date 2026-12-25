@@ -241,7 +241,8 @@ private dock layout.
    occupies egui's single open-popup slot and menus stay usable while a scene loads. It shows the status source and a
    wrapped full owner-provided message; scene progress is titled “Scene loading…” or
    “Scene unloading…” during a clear transition and uses that concise label in the
-   status strip. The renderer does not infer a phase from free-form text. The popup
+   status strip. A load that waits for its declared data is titled “Scene data” and names
+   that data. The renderer does not infer a phase from free-form text. The popup
    spinner marks ongoing work. The elapsed read-out uses monotonic wall time: during initial
    scene preparation it retains the viewport’s transition start across status-source changes;
    other progress uses the active StatusBus entry’s start. The timer ends with initial

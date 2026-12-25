@@ -9,8 +9,10 @@
 // The negative case: a scene policy (`SetRhaiPolicy`, authored under
 // `/PresentationReadiness/Policies`) makes the required probe required.
 // Readiness must turn false and name it, and the dataset must hold the
-// simulation, while the optional probe stays degraded. Removing the scene
-// policy restores the Twin's rule, and the scene must become ready again.
+// simulation, while the optional probe stays degraded. The window must then
+// open the download prompt for the required probe alone. Removing the scene
+// policy restores the Twin's rule, the prompt must close, and the scene must
+// become ready again.
 const TEST_KIND = "editor";
 
 const TIMEOUT_FRAMES = 3600;
@@ -18,7 +20,7 @@ const POLICY = "PresentationProbe";
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["GetReadiness", "ListOpenDocuments"], required_inputs: [] }
+       query_reads: ["GetReadiness", "ListOpenDocuments", "ReadExposures"], required_inputs: [] }
 }
 
 fn named(items, kind, text) {
@@ -26,6 +28,12 @@ fn named(items, kind, text) {
         if item.kind == kind && (item.label.contains(text) || item.detail.contains(text)) { return true; }
     }
     false
+}
+
+// Keep the download prompt as the window last answered it.
+fn read_prompt() {
+    let answer = this.window_query("prompt", "ReadExposures", #{ surface: "asset-consent" });
+    if answer != () && "surfaces" in answer { this.prompt = answer.surfaces["asset-consent"]; }
 }
 
 fn runner_doc() {
@@ -42,6 +50,7 @@ fn on_start(me, ctx) {
     this.phase = "ready";
     this.checks = [];
     this.waited = 0;
+    this.prompt = ();
 }
 
 fn advance(phase) {
@@ -58,13 +67,15 @@ fn finish(failure) {
 fn on_tick(me, ctx) {
     if this.phase == "done" { return; }
     this.waited += 1;
+    this.read_prompt();
     let ready = query("GetReadiness");
     if this.waited > TIMEOUT_FRAMES {
-        this.finish("timed out in phase " + this.phase + "; readiness: " + ready);
+        this.finish("timed out in phase " + this.phase + "; readiness: " + ready + "; prompt: " + this.prompt);
         return;
     }
     if this.phase == "ready" {
-        if ready.ready != true { return; }
+        if ready.ready != true || this.prompt == () { return; }
+        this.checks.push(t_true(this.prompt.visible == false, "optional datasets open no download prompt"));
         this.checks.push(t_true(named(ready.degraded, "dataset", "optional probe")
             && named(ready.degraded, "dataset", "required probe"),
             "ready lists the missing optional datasets as degraded: " + ready.degraded));
@@ -82,7 +93,11 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == "held" {
-        if !named(ready.presentation, "dataset", "required probe") { return; }
+        if !named(ready.presentation, "dataset", "required probe") || this.prompt.visible != true { return; }
+        let rows = this.prompt.properties.rows;
+        this.checks.push(t_true(rows.len() == 1 && rows[0].label.contains("required probe")
+            && rows[0].action == "request",
+            "the prompt offers the required dataset alone: " + rows));
         this.checks.push(t_true(ready.ready == false, "a missing required dataset keeps readiness false"));
         this.checks.push(t_true(named(ready.degraded, "dataset", "optional probe")
             && !named(ready.presentation, "dataset", "optional probe"),
@@ -101,7 +116,7 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.phase == "restored" {
-        if ready.ready != true { return; }
+        if ready.ready != true || this.prompt.visible != false { return; }
         this.checks.push(t_true(named(ready.degraded, "dataset", "required probe"),
             "retiring the scene policy restores the Twin's rule"));
         this.finish("");

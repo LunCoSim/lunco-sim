@@ -640,7 +640,8 @@ view is open, including its fallback to the latest discrete event; preserve
 the strip click target so it can close the popup. Active progress shows a
 compact notice anchored above the strip as a non-exclusive `UI_ORDER` overlay,
 never an egui popup, so it cannot close a menu the user opens while loading. Scene progress is titled “Scene loading…” or “Scene unloading…” for a
-clear transition; other progress keeps its source label. The complete
+clear transition; a load that waits for its declared data is titled “Scene data” and names that data;
+other progress keeps its source label. The complete
 owner-written message wraps inside the card, and the status strip uses the same
 concise scene label. Show elapsed monotonic wall time in the notice. The initial
 scene viewport start survives phase/status-source changes and restarts only on a

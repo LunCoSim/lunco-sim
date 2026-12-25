@@ -976,6 +976,8 @@ The asset preparation surface receives `required_for_scene` separately from
 `recommended`. Only composed scene dependencies trigger its mandatory readiness
 flow. Queued operations offer cancellation; per-file progress names its source.
 Dismissing the window keeps missing scene data held and never starts transport.
+A dataset the `readiness.presentation` policy marks optional opens no prompt.
+While data is missing another scene can still be opened; the held load ends.
 
 Desktop startup work has its own `startup-assets` namespace and compact
 authored overlay, available on the empty welcome screen. Change the selection

@@ -525,7 +525,11 @@ are presentation work and do not extend this transaction; only the clock waits
 for them. `Last`'s deferred-command flush
 publishes `SceneTransitionCompleted` or `SceneTransitionFailed` and admits any
 pending request; only the following frame's `First` lifecycle phase can execute
-it. A second request therefore cannot replace an in-flight stage, and consumers
+it. A load that waits for missing scene data is the one wait that may never end,
+so a pending `Load` or `Clear` ends it: the owner clears the partial mount and
+publishes a `Superseded` failure edge, which raises no fault. A pending restart
+or runtime reset keeps waiting, because it applies to the scene being loaded.
+In every other case a second request cannot replace an in-flight stage, and consumers
 do not need staging markers, stale-entity guards, retries, or per-frame recovery
 checks. Presentation is a separate admission concern: a missing authored
 camera leaves the loaded scene in an explicit no-camera state and does not turn

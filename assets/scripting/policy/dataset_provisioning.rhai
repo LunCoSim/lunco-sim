@@ -144,8 +144,8 @@ fn simulation_preparation(facts) {
     } else if facts.terrain_views_pending==true {
         terrain=#{title:"Preparing terrain views",detail:"The required files are installed. Terrain is still loading into the scene’s camera views."};
     }
-    if facts.pending==() || facts.blockers==() || facts.world_hold==() {return #{ready:false,fault:false,status:"Waiting for simulation readiness",detail:"",terrain:terrain};}
-    if facts.world_hold || facts.pending.len()>0 || facts.blockers.len()>0 {
+    if facts.pending==() || facts.blockers==() {return #{ready:false,fault:false,status:"Waiting for simulation readiness",detail:"",terrain:terrain};}
+    if facts.pending.len()>0 || facts.blockers>0 {
         return #{ready:false,fault:false,status:"Simulation held during preparation",
             detail:"Preparing terrain collision support and scene models.",terrain:terrain};
     }

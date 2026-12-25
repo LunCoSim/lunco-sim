@@ -114,6 +114,9 @@ pub(crate) fn remember_failed_twin_scene_request(
     mut failed: ResMut<FailedTwinSceneRequestState>,
 ) {
     failed.0 = None;
+    if trigger.event().kind != lunco_core::SceneTransitionFailureKind::Error {
+        return;
+    }
     let lunco_core::SceneTransition::Load { path, root_prim } = &trigger.event().transition else {
         return;
     };

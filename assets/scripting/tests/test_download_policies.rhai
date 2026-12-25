@@ -118,7 +118,7 @@ checks.push(t_true(failed_rebuild.rows[0].ready && failed_rebuild.rows[0].action
     "a failed rebuild preserves verified availability and offers replacement retry"));
 facts.datasets[0].available=false;
 facts.datasets[0].state=#{kind:"installed",detail:()};
-facts.simulation=#{pending:[],world_hold:false,blockers:[],playing:false,fault:(),
+facts.simulation=#{pending:[],blockers:0,playing:false,fault:(),
     terrain_maps_pending:false,terrain_views_pending:false};
 let paused=provisioned_view(facts);
 checks.push(t_true(paused.simulation_status=="Simulation paused" && paused.actions[0].action=="dismiss","completion preserves intentional pause and never starts transport"));
@@ -156,7 +156,7 @@ checks.push(t_true(provisioned_view(facts).simulation_detail.contains("then retr
 facts.datasets[0].inputs_ready=true;
 facts.datasets[0].state=#{kind:"installed",detail:()};
 facts.simulation.pending=["collision support"];
-facts.simulation.world_hold=true;
+facts.simulation.blockers=1;
 let held=provisioned_view(facts);
 checks.push(t_true(held.title=="Preparing simulation" && held.description.contains("still in progress")
     && held.simulation_status.contains("held"),"the window names ongoing simulation preparation after installation"));

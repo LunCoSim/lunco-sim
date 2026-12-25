@@ -629,8 +629,8 @@ the stage that moves it.
       readiness and fault state. The window's loading cover follows it, then
       stays up while the window draws the view's first complete frame, which
       the window World reports in its own `PresentationReadiness`.
-      `ScenePreparation` (the scene load in flight, the USD projection hold
-      and the first simulation-progress hold) is published beside
+      `ScenePreparation` (the scene load in flight, the USD projection hold,
+      the hold for missing scene data and the first simulation-progress hold) is published beside
       `SceneLoadInFlight` and mirrored, so the window's scene-loading notice
       reads the same fact the single-World host reads.
       The window's `ActivePhysicsFrame` is the presentation entity of the

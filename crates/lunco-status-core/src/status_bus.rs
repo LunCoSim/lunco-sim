@@ -285,6 +285,11 @@ pub const USD_PROJECTION_SOURCE: &str = "USD edit";
 /// Runtime preparation holds that are neither scene loading nor USD edits.
 pub const SIMULATION_PREPARATION_SOURCE: &str = "Simulation preparation";
 
+/// The status source for the declared data a scene waits for. It takes the place
+/// of the scene load it holds, whose own progress cannot name what the user has
+/// to do.
+pub const SCENE_DATA_SOURCE: &str = "Scene data";
+
 /// The status source for scene geometry still being generated after structural
 /// projection has completed. Visual-readiness consumers still wait for it.
 pub const SCENE_VISUAL_SOURCE: &str = "scene-visuals";

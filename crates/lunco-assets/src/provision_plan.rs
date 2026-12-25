@@ -110,7 +110,7 @@ pub(crate) fn plan_requests(
         .plan
         .as_ref()
         .ok_or("assets.provision.plan is not installed")?;
-    let required = |id: &str| requirements.is_some_and(|r| r.artifacts.contains_key(id));
+    let required = |id: &str| requirements.is_some_and(|r| r.requires(id));
     let facts = HookValue::map([(
         "requests",
         HookValue::Array(

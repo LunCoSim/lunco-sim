@@ -2535,6 +2535,7 @@ const VISUAL_BUSY_SOURCES: &[&str] = &[
     lunco_status_core::status_bus::TERRAIN_DERIVED_SOURCE,
     lunco_status_core::status_bus::TERRAIN_BUILD_SOURCE,
     lunco_status_core::status_bus::SCENE_SOURCE,
+    lunco_status_core::status_bus::SCENE_DATA_SOURCE,
     lunco_status_core::status_bus::USD_PROJECTION_SOURCE,
     lunco_status_core::status_bus::SIMULATION_PREPARATION_SOURCE,
     lunco_status_core::status_bus::SCENE_VISUAL_SOURCE,

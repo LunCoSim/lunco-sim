@@ -341,6 +341,16 @@ impl SceneTransitionCoordinator {
     pub fn has_admitted(&self) -> bool {
         self.admitted.is_some()
     }
+
+    /// Whether the pending request puts something else in place of the active
+    /// transition. A restart or runtime reset does not: it applies to the scene
+    /// the active transition commits.
+    pub fn replacement_pending(&self) -> bool {
+        matches!(
+            self.pending,
+            Some(SceneTransitionRequest::Load { .. } | SceneTransitionRequest::Clear)
+        )
+    }
 }
 
 impl SceneTransition {
@@ -453,6 +463,9 @@ pub enum SceneTransitionFailureKind {
     /// The Twin that owned the transition closed, for example because another
     /// Twin replaced it. Nothing failed, so no fault is raised.
     OwnerRetired,
+    /// The transition waited for data the user has not provided, and a request
+    /// for another scene took its place. Nothing failed, so no fault is raised.
+    Superseded,
 }
 
 /// A workspace request that will replace the mounted scene has not reached

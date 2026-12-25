@@ -64,6 +64,12 @@ impl DatasetState {
     pub fn is_installed(&self) -> bool {
         matches!(self, Self::Installed)
     }
+
+    /// Whether nothing is working on the dataset, so only a new request can
+    /// deliver it.
+    pub fn needs_request(&self) -> bool {
+        matches!(self, Self::Missing | Self::Cancelled | Self::Failed(_))
+    }
 }
 
 /// Scope that owns a dataset declaration and its cache.
@@ -1679,6 +1685,32 @@ pub struct DatasetInstalled {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn only_idle_missing_or_failed_states_are_requestable() {
+        assert!(DatasetState::Missing.needs_request());
+        assert!(DatasetState::Cancelled.needs_request());
+        assert!(DatasetState::Failed("fixture failure".to_owned()).needs_request());
+        assert!(!DatasetState::Installed.needs_request());
+        assert!(!DatasetState::Queued.needs_request());
+        assert!(
+            !DatasetState::Downloading {
+                source: "Fixture".to_owned(),
+                bytes_done: 1,
+                bytes_total: 2,
+                bytes_per_second: 0,
+                detail: None,
+            }
+            .needs_request()
+        );
+        assert!(
+            !DatasetState::Processing {
+                kind: "fixture".to_owned(),
+            }
+            .needs_request()
+        );
+        assert!(!DatasetState::Cancelling.needs_request());
+    }
 
     const MANIFEST: &str = r#"
 [demo_vectors]

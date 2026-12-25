@@ -705,6 +705,49 @@ fn report_terrain_stream_status(
 }
 
 #[cfg(test)]
+mod scene_status_tests {
+    use super::*;
+    use lunco_status_core::status_bus::{SCENE_DATA_SOURCE, SCENE_SOURCE, StatusBus};
+    use lunco_usd_bevy_runtime_core::scene::ScenePreparation;
+
+    /// The scene load cannot end before its data is available, so its own
+    /// progress would show "loading" for ever.
+    #[test]
+    fn missing_scene_data_is_shown_instead_of_the_load_it_holds() {
+        let mut app = App::new();
+        app.insert_resource(ScenePreparation {
+            loading_path: Some("scene.usda".to_owned()),
+            data: Some("Scene data required: Terrain".to_owned()),
+            ..default()
+        })
+        .init_resource::<lunco_core::SceneTransitionCoordinator>()
+        .insert_resource(StatusBus::default())
+        .add_systems(Update, report_scene_spawn_status);
+        let shown = |app: &App| {
+            app.world()
+                .resource::<StatusBus>()
+                .active_progress()
+                .map(|event| (event.source, event.message.clone(), event.at))
+                .collect::<Vec<_>>()
+        };
+
+        app.update();
+        let first = shown(&app);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].0, SCENE_DATA_SOURCE);
+        assert_eq!(first[0].1, "Scene data required: Terrain");
+        app.update();
+        assert_eq!(shown(&app), first, "the wait keeps its start time");
+
+        app.world_mut().resource_mut::<ScenePreparation>().data = None;
+        app.update();
+        let loading = shown(&app);
+        assert_eq!(loading.len(), 1);
+        assert_eq!(loading[0].0, SCENE_SOURCE);
+    }
+}
+
+#[cfg(test)]
 mod terrain_status_tests {
     use super::*;
 
@@ -982,7 +1025,9 @@ fn report_terrain_generation_status(
 ///   structural projection have drained) and its progress holds. The World that
 ///   loads the scene publishes it; a split window reads its mirror. The load in
 ///   flight covers the gap BEFORE any prim entity exists, which an entity count
-///   alone reads as "nothing to wait for".
+///   alone reads as "nothing to wait for". Missing scene data keeps that load in
+///   flight, so its hold is shown instead, under
+///   [`SCENE_DATA_SOURCE`](lunco_status_core::status_bus::SCENE_DATA_SOURCE).
 /// * `UsdSceneAwaitingStage` entities — prims queued on a stage that has not resolved.
 ///   This covers spawns with no `LoadScene` guard behind them (deferred instance
 ///   and reference spawns), which the resource alone would miss.
@@ -1017,6 +1062,7 @@ fn report_scene_spawn_status(
     const VISUAL_SOURCE: &str = lunco_status_core::status_bus::SCENE_VISUAL_SOURCE;
     const PROJECTION_SOURCE: &str = lunco_status_core::status_bus::USD_PROJECTION_SOURCE;
     const PREPARATION_SOURCE: &str = lunco_status_core::status_bus::SIMULATION_PREPARATION_SOURCE;
+    const DATA_SOURCE: &str = lunco_status_core::status_bus::SCENE_DATA_SOURCE;
     let preparation = preparation.as_deref();
     let in_flight = preparation.and_then(|preparation| preparation.loading_path.as_deref());
     let projection = preparation.and_then(|preparation| preparation.projection.as_deref());
@@ -1056,6 +1102,19 @@ fn report_scene_spawn_status(
             ),
         );
     }
+    // The scene load stays in flight for as long as its data is missing, so the
+    // hold for that data is the progress to show.
+    if let Some(data) = preparation
+        .and_then(|preparation| preparation.data.as_deref())
+        .filter(|_| !clearing)
+    {
+        for source in [SOURCE, VISUAL_SOURCE, PROJECTION_SOURCE, PREPARATION_SOURCE] {
+            bus.remove_progress(source);
+        }
+        bus.set_progress(DATA_SOURCE, data, 0, 0);
+        return;
+    }
+    bus.remove_progress(DATA_SOURCE);
     if clearing
         || in_flight.is_some()
         || projection.is_some()

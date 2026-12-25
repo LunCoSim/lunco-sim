@@ -794,7 +794,7 @@ mod native {
         }
         let required = requirements
             .as_ref()
-            .map(|r| r.artifacts.keys().cloned().collect())
+            .map(|r| r.required().cloned().collect())
             .unwrap_or_default();
         let fingerprint = (
             runtime.revision,

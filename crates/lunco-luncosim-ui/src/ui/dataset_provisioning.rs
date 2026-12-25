@@ -127,13 +127,6 @@ fn scope_kind(scope: &DatasetScope) -> &'static str {
     }
 }
 
-fn needs_provisioning(state: &DatasetState) -> bool {
-    matches!(
-        state,
-        DatasetState::Missing | DatasetState::Cancelled | DatasetState::Failed(_)
-    )
-}
-
 fn required_missing(
     registry: &DatasetRegistry,
     requirements: Option<&SceneDatasetRequirements>,
@@ -141,10 +134,9 @@ fn required_missing(
 ) -> bool {
     registry.entries().iter().any(|entry| {
         &entry.scope == scope
-            && requirements
-                .is_some_and(|requirements| requirements.artifacts.contains_key(&entry.id))
+            && requirements.is_some_and(|requirements| requirements.requires(&entry.id))
             && !entry.available()
-            && needs_provisioning(&entry.state)
+            && entry.state.needs_request()
     })
 }
 
@@ -490,9 +482,7 @@ fn invoke_policy(
                 ),
                 (
                     "required_for_scene",
-                    HookValue::Bool(
-                        requirements.is_some_and(|r| r.artifacts.contains_key(&entry.id)),
-                    ),
+                    HookValue::Bool(requirements.is_some_and(|r| r.requires(&entry.id))),
                 ),
                 ("processed", HookValue::Bool(entry.spec.process.is_some())),
                 (
@@ -713,8 +703,7 @@ pub(crate) fn publish_dataset_provisioning_surface(
     workspace: Option<Res<WorkspaceResource>>,
     windows: Query<(), With<Window>>,
     readiness: Option<Res<lunco_readiness::ReadinessRegistry>>,
-    readiness_state: Option<Res<lunco_readiness::ReadinessState>>,
-    progress: Option<Res<lunco_core_runtime::SimulationProgress>>,
+    preparation: Option<Res<lunco_usd_bevy_runtime_core::scene::ScenePreparation>>,
     transport: Option<Res<lunco_time::TimeTransport>>,
     faults: Option<Res<lunco_core::RuntimeFaults>>,
     terrain_maps: Option<Res<lunco_terrain_surface::TerrainDerivedStatus>>,
@@ -740,23 +729,10 @@ pub(crate) fn publish_dataset_provisioning_surface(
                 .unwrap_or(HookValue::Unit),
         ),
         (
-            "world_hold",
-            readiness_state
-                .as_ref()
-                .map(|s| HookValue::Bool(s.world_hold))
-                .unwrap_or(HookValue::Unit),
-        ),
-        (
             "blockers",
-            progress
+            preparation
                 .as_ref()
-                .map(|p| {
-                    HookValue::Array(
-                        p.blockers()
-                            .map(|b| HookValue::str(b.reason.clone()))
-                            .collect(),
-                    )
-                })
+                .map(|preparation| HookValue::UInt(preparation.blockers as u64))
                 .unwrap_or(HookValue::Unit),
         ),
         (
@@ -796,7 +772,7 @@ pub(crate) fn publish_dataset_provisioning_surface(
     if let Some(requirements) = requirements.as_ref().filter(|r| r.is_changed()) {
         let required = (
             requirements.scene,
-            requirements.artifacts.keys().cloned().collect(),
+            requirements.required().cloned().collect(),
         );
         if state.last_required_datasets.as_ref() != Some(&required) {
             state.last_required_datasets = Some(required);
@@ -1230,27 +1206,5 @@ mod tests {
             interactive_tick,
             "losing the final window refreshes presentation"
         );
-    }
-
-    #[test]
-    fn only_idle_missing_or_failed_states_are_requestable() {
-        assert!(needs_provisioning(&DatasetState::Missing));
-        assert!(needs_provisioning(&DatasetState::Cancelled));
-        assert!(needs_provisioning(&DatasetState::Failed(
-            "fixture failure".to_owned()
-        )));
-        assert!(!needs_provisioning(&DatasetState::Installed));
-        assert!(!needs_provisioning(&DatasetState::Queued));
-        assert!(!needs_provisioning(&DatasetState::Downloading {
-            source: "Fixture".to_owned(),
-            bytes_done: 1,
-            bytes_total: 2,
-            bytes_per_second: 0,
-            detail: None,
-        }));
-        assert!(!needs_provisioning(&DatasetState::Processing {
-            kind: "fixture".to_owned(),
-        }));
-        assert!(!needs_provisioning(&DatasetState::Cancelling));
     }
 }

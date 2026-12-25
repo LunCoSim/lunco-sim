@@ -197,7 +197,7 @@ binds its own rule in its policy manifest, and a policy change re-decides
 every pending item. The headless host has no viewport item, and the offscreen
 recorder keeps its own render gate. The editor scene test
 `scenes/tests/presentation_readiness/runner.usda` covers the optional, required
-and restored cases.
+and restored cases, and the download prompt the window shows for each.
 
 ### GetDiagnostics
 

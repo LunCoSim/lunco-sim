@@ -471,7 +471,9 @@ through the supported full scene lifecycle, including normal physics admission.
 Manifest changes are admitted when the Twin is opened.
 
 The provisioning dialog also consumes typed readiness, runtime-fault, transport
-and simulation-progress snapshots. Required terrain holds ticks through source
+and scene-preparation snapshots. With a window these facts, the dataset registry
+and `SceneDatasetRequirements` are the simulation's, mirrored to the window World
+that draws the dialog. Required terrain holds ticks through source
 preparation, DEM admission and resident collision support. The dialog also reads
 the terrain owner's derived-map and camera-cover progress. Once the files are
 installed it can show **Building terrain maps** or **Preparing terrain views**
@@ -537,9 +539,12 @@ The text-artifact reader uses the same mounted address and starts a waiting
 read on installation.
 
 `ListDatasets.required_for_scene` and the provisioning hook consume that same
-resource. Recommendations do not define scene requirements. The prompt shows
+resource. Its `optional` set names the datasets the `readiness.presentation`
+policy lets the scene run without: they hold nothing and open no prompt.
+Recommendations do not define scene requirements. The prompt shows
 required data. Settings includes required, built-in, recommended and optional
-rows. Closing the prompt keeps a missing scene paused. Required consent has
+rows. Closing the prompt keeps a missing scene paused, and the loading notice
+then names the missing data under **Scene data** instead of the scene load. Required consent has
 no persistent suppression setting. Scene requirements wait for an explicit
 request or an existing operation for the same dataset.
 
