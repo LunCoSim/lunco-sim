@@ -32,7 +32,8 @@ pub use appearance::{
     SurfaceDrawOrder, ViewColorChannel,
 };
 pub use backend::{
-    OfflineImageSampling, RendererSettings, RendererStatus, RenderingBackend, TwinRendererOverride,
+    EnvironmentFiltered, OfflineImageSampling, RendererSettings, RendererStatus, RenderingBackend,
+    TwinRendererOverride,
 };
 pub use camera::{
     BloomLook, CameraRetiring, EditorPreviewCamera, GraphicsCameraDefaults, MsaaLevel, SceneCamera,

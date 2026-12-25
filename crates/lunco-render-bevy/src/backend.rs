@@ -67,6 +67,8 @@ pub(crate) fn build(app: &mut App) {
 
 /// Composite native sorted transparency onto the traced opaque image. Reuse
 /// Bevy's pass and opaque depth; effects never enter the accumulation texture.
+/// While an image ticket gathers samples, only the frame its owner reads is
+/// composited: the frames before it are seen by no one.
 fn composite_path_traced_effects(
     world: &World,
     view: ViewQuery<(
@@ -81,7 +83,7 @@ fn composite_path_traced_effects(
     transparent_phases: Res<ViewSortedRenderPhases<Transparent3d>>,
     context: RenderContext,
 ) {
-    if world.get::<Pathtracer>(view.entity()).is_none() {
+    if world.get::<Pathtracer>(view.entity()).is_none() || !world.resource::<SampleAck>().presents {
         return;
     }
     main_transparent_pass_3d(world, view, transparent_phases, context);
@@ -94,9 +96,8 @@ fn forward_transparent(mode: AlphaMode) -> bool {
     )
 }
 
-/// The authored pose owner may stay active for LOD/transport while its output
-/// is skipped. Bind tracing only to actual color writers, including the
-/// offscreen mirror. Preview cameras are excluded by the owning query.
+/// Bind tracing only to cameras that write their image. Preview cameras are
+/// excluded by the owning query.
 fn writes_scene_image(camera: &Camera) -> bool {
     camera.is_active
         && matches!(
@@ -467,10 +468,10 @@ fn bind_backend(
     }
     for (entity, camera, pathtracer, msaa, usages, hdr, raster, _) in &mut cameras {
         if trace && camera.is_active && next.error.is_none() {
-            // OutputMode::Skip still runs Bevy's prepasses. Active pose owners
-            // and their output mirrors share a render-target texture key, so
-            // they must agree on HDR, samples and usages even though only the
-            // color writer owns a path integrator and sampling receipts.
+            // `CameraOutputMode::Skip` still runs Bevy's prepasses, and the
+            // cameras of one render target share its texture key: they must
+            // agree on HDR, samples and usages even though only the color
+            // writer owns a path integrator and sampling receipts.
             if raster.is_none() {
                 commands.entity(entity).insert(RasterCameraState {
                     msaa: msaa.copied().unwrap_or(Msaa::Off),
@@ -528,6 +529,8 @@ struct SampleAck {
     required: u32,
     submitted: Option<(u64, u32, u32)>,
     error: Option<String>,
+    /// This frame's image is shown or read: a window's, or a ticket's last.
+    presents: bool,
 }
 
 fn extract_sample_request(mut main: ResMut<MainWorld>, mut ack: ResMut<SampleAck>) {
@@ -536,6 +539,7 @@ fn extract_sample_request(mut main: ResMut<MainWorld>, mut ack: ResMut<SampleAck
     if let Some((revision, samples, required)) = ack.submitted.take() {
         sampling.acknowledge(revision, samples, required);
     }
+    ack.presents = !sampling.requested || sampling.presents;
     if !sampling.requested {
         ack.revision = None;
         ack.samples = 0;

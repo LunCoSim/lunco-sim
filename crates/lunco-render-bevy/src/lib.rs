@@ -14,6 +14,7 @@
 
 mod annotations;
 mod backend;
+mod environment_filter;
 mod camera_image;
 mod data_texture;
 mod draw_order;
@@ -226,6 +227,7 @@ impl Plugin for LuncoRenderPlugin {
         scene_camera::build(app);
         scene_view_shadows::build(app);
         backend::build(app);
+        environment_filter::build(app);
         scene_depth::build(app);
         gpu_culling::build(app);
         data_texture::build(app);

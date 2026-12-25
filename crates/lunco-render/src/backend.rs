@@ -100,6 +100,13 @@ impl TwinRendererOverride {
     }
 }
 
+/// The renderer has derived the filtered maps of this entity's generated
+/// environment from this cubemap: they are complete on the card. An owner
+/// whose source does not change can withdraw its request and keep the maps,
+/// so that they are not filtered again in every frame.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnvironmentFiltered(pub bevy::asset::AssetId<bevy::image::Image>);
+
 /// An image ticket held stable while the renderer gathers samples. The capture
 /// owner issues a new revision only after its fixed-step and participant barriers.
 #[derive(Resource, Default, Debug)]
@@ -109,6 +116,10 @@ pub struct OfflineImageSampling {
     pub completed_samples: u32,
     /// The renderer sets this only for a completed matching revision.
     pub ready: bool,
+    /// The frame now extracted is the one whose image the capture owner reads.
+    /// What never enters the accumulation, such as the composite of forward
+    /// effects over the traced image, is needed in that frame only.
+    pub presents: bool,
     pub error: Option<String>,
     /// A take keeps its renderer and sample target until it ends.
     pub capture_settings: Option<RendererSettings>,
@@ -120,6 +131,7 @@ impl lunco_core::SceneResource for OfflineImageSampling {
         self.requested = false;
         self.completed_samples = 0;
         self.ready = false;
+        self.presents = false;
         self.error = None;
         self.capture_settings = None;
     }
@@ -132,7 +144,13 @@ impl OfflineImageSampling {
         self.requested = true;
         self.completed_samples = 0;
         self.ready = false;
+        self.presents = false;
         self.error = None;
+    }
+
+    /// The capture owner reads the image of the frame it is in.
+    pub fn present(&mut self) {
+        self.presents = self.requested;
     }
 
     /// Current ticket, passed through the render extraction boundary.
@@ -144,6 +162,7 @@ impl OfflineImageSampling {
     pub fn clear(&mut self) {
         self.requested = false;
         self.ready = false;
+        self.presents = false;
     }
 
     /// Release the take-level configuration lock as well as its image ticket.

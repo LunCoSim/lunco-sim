@@ -136,8 +136,13 @@ not a new fixed-time sample or a second clock. The renderer's return ends this
 opportunity immediately at the next complete-cycle boundary. Any remaining
 ordinary slice admits ready work without waiting on a participant. When demand or
 the shared count allowance runs out, presentation overlaps the remaining render
-work. The headless realtime host uses the same continuation before presentation
-sampling; it waits for worker receipts only until the ordinary service deadline.
+work. A host without an interactive window of its own (the headless host,
+which is also the simulation thread of a windowed run, and the offscreen
+recorder) declares `HostAwaitsReceipts` and uses the same continuation before
+presentation sampling: it waits for each outstanding worker receipt and runs
+the next admitted cycle until nothing is pending or the ordinary service
+deadline, in every execution mode and for every time source. A recorder's
+grant of the held clock is settled by this one rule.
 Extraction receives any outstanding render world and submits the next frame
 after presentation producers. The fixed-loop diagnostic reads the final debt
 and includes both service phases, with pure waiting outside its timer.

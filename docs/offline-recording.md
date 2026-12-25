@@ -151,15 +151,15 @@ invoke an offscreen run when the acceptance criterion includes shadows, sky, or
 lunar-surface appearance.
 
 Offscreen has no workbench window, but it uses the shared viewport camera
-selection and authored presentation policy. The selected authored camera
-owns the actual planetary LOD and floating render origin; a target-born
-offscreen camera renders that exact pose through its separate capture output.
-Ordinary image cameras are not eligible as presentation pose owners.
-That camera mirrors the source camera's transform, projection, exposure, tonemapping,
-MSAA, and camera-owned environment views (`Skybox` and generated image-based-lighting
-intent); the authored camera remains the pose owner. Derived environment maps are
-rebuilt by Bevy when the source cubemap changes. It does not select a camera by entity
-order. A scene with no valid presentation camera fails the recording readiness contract
+selection and authored presentation policy. The capture image stands in for
+the window: each authored presentation camera holds a lease on it
+(`OffscreenPresentationLease`), and the selected one draws it itself, with its
+own planetary LOD, floating render origin, projection, exposure, tonemapping,
+MSAA and environment. There is no second camera. Ordinary image cameras hold
+no lease and are not eligible for selection. The image of a take is 8-bit and
+is drawn without the HDR intermediate and the bloom of the window's look; the
+path tracer integrates in HDR and owns the format of the camera it traces.
+Selection is never by entity order. A scene with no valid presentation camera fails the recording readiness contract
 and reports the exact camera diagnostic instead of producing an incorrectly framed or
 graded take.
 
@@ -258,15 +258,19 @@ step. Nothing in it is paced by time.
 
 1. **Step.** The recorder grants the held clock `1/fps` (or the time to the
    next `--record-at` entry). The update that applies the grant runs all its
-   fixed cycles: where a cycle awaits a co-simulated model, the update waits
-   for the worker's answer and runs on (`settle_held_recording_clock`), within
-   the host's ordinary service slice of 1/30 s. A long seek to the first
-   `--record-at` time therefore runs about 50 cycles an update, not one.
-2. **Draw once.** The cameras of the capture image are extracted only in the
-   frame that requests a picture (`hold_capture_views`). The authored camera
-   that owns the pose of an `--offscreen` picture writes nothing, and Bevy
-   would still draw all its passes, so it stays out of that frame
-   (`hold_offscreen_pose_owners`); its mirror draws the picture.
+   fixed cycles: where a cycle awaits a co-simulated model, the host waits for
+   the worker's answer and runs on, within its ordinary service slice of
+   1/30 s. This is no rule of the recorder: every host without an interactive
+   window services its admitted simulation time this way
+   (`service_admitted_simulation`, `HostAwaitsReceipts`), whatever the
+   execution mode or time source. A long seek to the first `--record-at` time
+   therefore runs about 50 cycles an update, not one.
+2. **Draw once.** The recorder decides in each frame whether it draws a
+   picture (`admit_capture_views`). In the other frames the cameras of the
+   capture image are switched off for the length of the hand-over to the
+   renderer only (`extract_admitted_views` wraps the render World's
+   extraction): Bevy admits a camera to a frame by `Camera::is_active`, and no
+   schedule of the main World sees the flag changed.
 3. **Grant the next step in the same frame.** The last picture a take asks for
    grants nothing, so the simulation ends on the step of the last picture.
 4. **Read.** The render World waits for the card to finish what that frame
@@ -286,6 +290,7 @@ quality profile, measured on an RTX 5060 Laptop with the card otherwise idle
 | The update settles its grant | 0.09 s, 3.0 | 0.14 s, 3.3 | 0.09 s, 3.5 |
 | The picture's frame grants the next step | 0.05 s, 1.1 | 0.09 s, 1.3 | 0.07 s, 1.4 |
 | The authored camera is not drawn a second time | 0.04 s, 1.1 | 0.06 s, 1.3 | 0.05 s, 1.3 |
+| One camera, one host service (the present design) | 0.03 s, 1.1 | 0.06 s, 1.3 | 0.05 s, 1.3 |
 
 The seek to a first picture at 22 to 27 s of simulation time fell from 35 to
 41 s to under one second. Of the last row a picture's frame spends 7 to 8 ms
@@ -313,15 +318,24 @@ lead-in pictures to cut off afterwards: neither is needed.
 - the cameras a picture draws, with order and target;
 - the mean and longest step of each co-simulated model in its worker.
 
-A path-traced picture is one app frame for each sample. Three 1920x1080
-pictures of the booster catch at 128 samples took 4.7 s each: a sample's frame
-is 3.6 ms in the app's schedules and 29 ms on the card, and under 3 ms of
-render preparation. Of the card's 29 ms the transparent pass takes 8.5 ms, the
-dome light's environment filter 8.8 ms (`lightprobe_*`: Bevy filters the
-generated environment again in every frame), the shadow maps 1.4 ms and the
-acceleration structures 1.2 ms; the rest is the path tracer's own pass, which
-has no timing span yet. The app-frame overhead of a sample is therefore about
-a tenth; the cost of a path-traced picture is the card's.
+A path-traced picture is one app frame for each sample. A 1920x1080 picture
+of the booster catch at 128 samples takes 1.9 s (360 pictures in 11.6
+minutes; 6.8 s a picture and 40.5 minutes before the work described here): a
+sample's frame is 3 ms in the app's schedules and 13 ms on the card. The
+card's share was 30 ms until two costs that no sample needs were taken out of
+it:
+
+- the dome light's environment filter (`lightprobe_*`, 8.8 ms): Bevy filters
+  a generated environment again in every frame. A dome's cubemap does not
+  change, so the dome withdraws its request once the renderer reports the
+  filtered maps complete (`lunco_render::EnvironmentFiltered`) and keeps them.
+  This holds for every renderer, not only the path tracer;
+- the transparent pass (8.5 ms): flames and vapour are composited over the
+  traced image and never enter the accumulation, so only the frame whose image
+  the recorder reads composites them (`OfflineImageSampling::presents`).
+
+What remains is the path tracer's own pass (it has no timing span yet), the
+shadow maps (1.4 ms) and the acceleration structures (1.2 ms).
 
 Rendering is pipelined: the app waits for a frame's render at the end of the
 next frame, and the profile counts that wait for the frame that drew. Measure

@@ -5,7 +5,7 @@
 //! (visibility), and *what rect* it occupies — modelled on an Omniverse
 //! Viewport. [`reconcile_scene_viewport`] is the **single authority** that
 //! turns that into Bevy's per-camera `Camera::is_active` + `Camera::viewport`;
-//! nothing else writes those for presentation pose owners. Contributors only supply data:
+//! nothing else writes those for presentation cameras. Contributors only supply data:
 //! - the switch here rebinds the viewport's active camera;
 //! - the workbench sets visibility + rect from its layout perspective.
 //!
@@ -15,9 +15,10 @@
 //! be selected before a render host has attached its [`RenderTarget`] (as in a
 //! headless run or during projection). The renderer later binds the selected
 //! camera to its presentation surface. Ordinary RTT (`Image`-target) cameras
-//! and the egui `Camera2d` are never selected; an offscreen recorder may keep a
-//! non-writing authored source camera as the selected pose owner while its
-//! image-target mirror renders the take.
+//! and the egui `Camera2d` are never selected. An offscreen recorder has an
+//! image in place of the window: its authored cameras hold a lease on that
+//! image ([`OffscreenPresentationLease`]) and are selected and drawn like
+//! window cameras.
 //!
 //! Switch surfaces, one mechanism — all funnel through [`ActivateCamera`] →
 //! rebind [`SceneViewport::active_camera`](lunco_viewport_core::SceneViewport):
@@ -60,13 +61,14 @@ pub struct ViewportCameraSelection {
     director_revision: u64,
 }
 
-/// Lease on an authored window presentation camera retargeted by the offscreen
-/// host. The exact image target distinguishes pose owners from ordinary RTT
-/// cameras, including cameras using `CameraOutputMode::Skip` for composition.
+/// Lease of an authored presentation camera on the image that an offscreen
+/// host has in place of a window. The camera draws that image itself. The
+/// exact image target distinguishes it from ordinary render-to-texture
+/// cameras, which take no part in viewport camera selection.
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
-pub struct OffscreenPoseOwner(pub bevy::camera::ImageRenderTarget);
+pub struct OffscreenPresentationLease(pub bevy::camera::ImageRenderTarget);
 
-impl OffscreenPoseOwner {
+impl OffscreenPresentationLease {
     pub fn matches_target(&self, target: &RenderTarget) -> bool {
         matches!(target, RenderTarget::Image(image) if image == &self.0)
     }
@@ -737,32 +739,27 @@ fn is_window_render_target(target: &RenderTarget) -> bool {
     matches!(target, RenderTarget::Window(_))
 }
 
-fn is_offscreen_pose_owner(
+fn presents_to_offscreen_image(
     target: &RenderTarget,
-    camera: &Camera,
-    owner: Option<&OffscreenPoseOwner>,
+    lease: Option<&OffscreenPresentationLease>,
 ) -> bool {
-    matches!(camera.output_mode, bevy::camera::CameraOutputMode::Skip)
-        && owner.is_some_and(|owner| owner.matches_target(target))
+    lease.is_some_and(|lease| lease.matches_target(target))
 }
 
+/// The camera presents to what this host shows: its window, or the image an
+/// offscreen host has in its place.
 fn is_viewport_render_target(
     target: &RenderTarget,
-    camera: &Camera,
-    owner: Option<&OffscreenPoseOwner>,
+    lease: Option<&OffscreenPresentationLease>,
 ) -> bool {
-    is_window_render_target(target) || is_offscreen_pose_owner(target, camera, owner)
+    is_window_render_target(target) || presents_to_offscreen_image(target, lease)
 }
 
 fn is_selectable_camera_target(
     target: Option<&RenderTarget>,
-    camera: Option<&Camera>,
-    owner: Option<&OffscreenPoseOwner>,
+    lease: Option<&OffscreenPresentationLease>,
 ) -> bool {
-    target.is_none_or(|target| {
-        is_window_render_target(target)
-            || camera.is_some_and(|camera| is_offscreen_pose_owner(target, camera, owner))
-    })
+    target.is_none_or(|target| is_viewport_render_target(target, lease))
 }
 
 /// Command handler: resolve `SetActiveCamera.name` → a camera entity and fire
@@ -873,7 +870,7 @@ pub fn cycle_active_camera(
             Entity,
             &RenderTarget,
             &Camera,
-            Option<&OffscreenPoseOwner>,
+            Option<&OffscreenPresentationLease>,
             &Name,
             Option<&UsdPrimPath>,
         ),
@@ -910,8 +907,8 @@ pub fn cycle_active_camera(
     };
     let mut cams: Vec<(Entity, &str)> = q_cams
         .iter()
-        .filter(|(_, target, camera, owner, _, _)| {
-            is_viewport_render_target(target, camera, *owner)
+        .filter(|(_, target, _, owner, _, _)| {
+            is_viewport_render_target(target, *owner)
         })
         .filter(|(entity, _, _, _, _, path)| in_scope(*entity, *path))
         .map(|(e, _, _, _, name, _)| (e, name.as_str()))
@@ -946,7 +943,7 @@ pub fn on_activate_camera(
             Option<&RenderTarget>,
             Option<&UsdPrimPath>,
             Option<&Camera>,
-            Option<&OffscreenPoseOwner>,
+            Option<&OffscreenPresentationLease>,
         ),
         With<SceneCamera>,
     >,
@@ -962,8 +959,8 @@ pub fn on_activate_camera(
         // valid in --no-ui/headless runs and while the render host is still
         // binding a projected camera; the reconciler will act when the
         // selected presentation surface exists.
-        Ok((render_target, path, camera, owner)) => {
-            if is_selectable_camera_target(render_target, camera, owner) {
+        Ok((render_target, path, _, owner)) => {
+            if is_selectable_camera_target(render_target, owner) {
                 selection.requested = Some(match path {
                     Some(path) => RequestedCamera::Authored(UsdCameraKey {
                         stage: path.stage_handle.id(),
@@ -983,7 +980,7 @@ pub fn on_activate_camera(
                     selection.owner
                 );
             } else {
-                let message = format!("camera {target:?} is not a presentation pose owner");
+                let message = format!("camera {target:?} is not a presentation camera");
                 record_camera_error(&mut status, message, "camera-selection", &mut commands);
             }
         }
@@ -1008,7 +1005,7 @@ pub fn on_activate_camera(
 ///
 /// Reads the [`SceneViewport`] (active-camera binding + visibility + rect) and
 /// actuates it: the bound camera is active when visible and ready for
-/// presentation; all other presentation pose owners are off. An image-target
+/// presentation; all other presentation cameras are off. An image-target
 /// camera participates only with its exact non-writing lease; ordinary RTT
 /// cameras remain ignored. Also updates the persistent BigSpace
 /// [`OriginAnchor`] to the active camera's `WorldGrid` cell using the
@@ -1034,7 +1031,7 @@ pub fn reconcile_scene_viewport(
             Option<&UsdPrimPath>,
             Has<lunco_render::CameraRetiring>,
             Has<SceneCamera>,
-            Option<&OffscreenPoseOwner>,
+            Option<&OffscreenPresentationLease>,
         ),
         With<Camera3d>,
     >,
@@ -1059,7 +1056,7 @@ pub fn reconcile_scene_viewport(
             Option<&UsdPrimPath>,
             Has<lunco_render::CameraRetiring>,
             Has<SceneCamera>,
-            Option<&OffscreenPoseOwner>,
+            Option<&OffscreenPresentationLease>,
         ),
         With<Camera3d>,
     >,
@@ -1067,17 +1064,17 @@ pub fn reconcile_scene_viewport(
      -> bool {
         q.get(e).is_ok_and(
             |(_, camera, t, has_proj, clusters, _, retiring, scene_camera, owner)| {
-                let is_pose_owner = is_viewport_render_target(t, camera, owner);
+                let presents = is_viewport_render_target(t, owner);
                 let has_render_clusters =
                     clusters.is_none_or(|clusters| clusters.dimensions != UVec3::ZERO);
                 !retiring
-                    && is_pose_owner
+                    && presents
                     && has_proj
                     && scene_camera
                     && camera
                         .physical_viewport_size()
                         .is_some_and(|size| size.x > 0 && size.y > 0)
-                    && (has_render_clusters || is_offscreen_pose_owner(t, camera, owner))
+                    && has_render_clusters
             },
         )
     };
@@ -1112,9 +1109,9 @@ pub fn reconcile_scene_viewport(
     let visible = vp.renders_scene();
     let rect = vp.rect;
 
-    // Only presentation pose owners are actuated here, not writing image views.
+    // Only presentation cameras are actuated here, not other image views.
     for (e, mut cam, target, _, _, _, _, _, owner) in q_cams.iter_mut() {
-        if !is_viewport_render_target(target, &cam, owner) {
+        if !is_viewport_render_target(target, owner) {
             continue;
         }
         // `active` is gated by projection, target, and cluster admission, so an
@@ -1270,7 +1267,7 @@ pub fn update_camera_selection_status(
             &Name,
             &RenderTarget,
             &Camera,
-            Option<&OffscreenPoseOwner>,
+            Option<&OffscreenPresentationLease>,
             Has<LocalEmbodiment>,
         ),
         With<SceneCamera>,
@@ -1283,8 +1280,8 @@ pub fn update_camera_selection_status(
 ) {
     let mut cameras: Vec<(Entity, String, bool)> = q_cams
         .iter()
-        .filter(|(_, _, target, camera, owner, _)| {
-            is_viewport_render_target(target, camera, *owner)
+        .filter(|(_, _, target, _, owner, _)| {
+            is_viewport_render_target(target, *owner)
         })
         .map(|(entity, name, _, _, _, avatar)| (entity, name.as_str().to_string(), avatar))
         .collect();
@@ -3518,7 +3515,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_offscreen_pose_owner_switches_without_actuating_rtt_cameras() {
+    fn selected_offscreen_camera_switches_without_actuating_rtt_cameras() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<SceneViewport>()
@@ -3541,11 +3538,7 @@ mod tests {
         for source in [first, second] {
             app.world_mut()
                 .entity_mut(source)
-                .insert((rt.clone(), OffscreenPoseOwner(image.clone())));
-            app.world_mut()
-                .get_mut::<Camera>(source)
-                .unwrap()
-                .output_mode = bevy::camera::CameraOutputMode::Skip;
+                .insert((rt.clone(), OffscreenPresentationLease(image.clone())));
         }
         for rtt in [writing_rtt, skip_rtt] {
             app.world_mut().entity_mut(rtt).insert(rt.clone());
@@ -3576,7 +3569,7 @@ mod tests {
         assert!(app.world().get::<Camera>(first).unwrap().is_active);
         assert!(!app.world().get::<Camera>(second).unwrap().is_active);
 
-        // A Skip flag alone is not an offscreen lease, even for the same image.
+        // Another camera on the same image holds no lease and is not selected.
         app.world_mut().trigger(ActivateCamera::user(skip_rtt));
         app.update();
         assert_eq!(

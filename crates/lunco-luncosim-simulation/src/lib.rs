@@ -291,12 +291,12 @@ impl Plugin for LunCoSimSimulationPlugin {
         app.add_plugins(lunco_scene_commands::commands::SpawnCommandPlugin);
         app.add_plugins(lunco_scene_camera::SceneCameraCommandPlugin);
         app.add_plugins(lunco_scene_selection::SceneSelectionPlugin);
-        // A held recording clock settles its grant within the update that
-        // applies it, whichever host runs this World.
+        // The pre-presentation continuation boundary that the window host
+        // uses for render overlap; a host that may wait does so here.
         #[cfg(not(target_arch = "wasm32"))]
         app.add_systems(
             RunFixedMainLoop,
-            settle_held_recording_clock.in_set(lunco_core::RuntimeCycleSet::Presentation),
+            service_admitted_simulation.in_set(lunco_core::RuntimeCycleSet::Presentation),
         );
         // Admission, input propagation and physical commit are short, ordered
         // World transactions; their systems are too small to repay worker
@@ -692,7 +692,7 @@ fn track_ground_collider_pending(
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
-mod held_recording_clock_tests {
+mod host_service_tests {
     use super::*;
     use std::time::Duration;
 
@@ -718,9 +718,11 @@ mod held_recording_clock_tests {
         }
     }
 
-    /// The cycles one update runs of a grant of three, with or without the
-    /// in-update settling.
-    fn cycles_in_the_update_after_a_grant(settles: bool) -> (u32, lunco_time::RecordingClockState) {
+    /// A host whose model answers from a worker thread, with or without the
+    /// host's service, and the lease that keeps the worker registered.
+    fn host(
+        serviced: bool,
+    ) -> (App, lunco_core_runtime::completion_readiness::SimulationCompletionLease) {
         let (ask_tx, ask_rx) = crossbeam_channel::unbounded::<()>();
         let (answer_tx, answer_rx) = crossbeam_channel::unbounded::<()>();
         std::thread::spawn(move || {
@@ -742,14 +744,14 @@ mod held_recording_clock_tests {
             .init_resource::<lunco_core::ActiveCommandId>()
             .add_systems(FixedUpdate, ask)
             .add_systems(lunco_core_runtime::SimulationCompletions, admit);
-        if settles {
-            app.add_systems(
-                RunFixedMainLoop,
-                settle_held_recording_clock.in_set(lunco_core::RuntimeCycleSet::Presentation),
-            );
+        app.add_systems(
+            RunFixedMainLoop,
+            service_admitted_simulation.in_set(lunco_core::RuntimeCycleSet::Presentation),
+        );
+        if serviced {
+            app.init_resource::<HostAwaitsReceipts>();
         }
-        // Registered for the life of this host.
-        let _lease = app
+        let lease = app
             .world_mut()
             .resource_mut::<lunco_core_runtime::SimulationCompletionSources>()
             .register(&answer_rx);
@@ -758,33 +760,73 @@ mod held_recording_clock_tests {
             answers: answer_rx,
             asked: 0,
         });
+        (app, lease)
+    }
+
+    fn asked(app: &App) -> u32 {
+        app.world().resource::<Worker>().asked
+    }
+
+    fn awaits_its_model(app: &App) -> bool {
+        app.world().resource::<lunco_core_runtime::SimulationBarrier>().held
+    }
+
+    /// The cycles one update runs of a grant of three under a held clock.
+    fn cycles_in_the_update_after_a_grant(serviced: bool) -> (u32, lunco_time::RecordingClockState) {
+        let (mut app, _lease) = host(serviced);
         app.world_mut()
             .trigger(lunco_time::HoldRecordingClock { held: true });
         app.update();
-        let before = app.world().resource::<Worker>().asked;
+        let before = asked(&app);
         let quantum = app.world().resource::<Time<Fixed>>().timestep();
         app.world_mut().trigger(lunco_time::AdvanceRecordingClock {
             seconds: quantum.as_secs_f64() * 3.0,
         });
         app.update();
         (
-            app.world().resource::<Worker>().asked - before,
+            asked(&app) - before,
             app.world().resource::<lunco_time::RecordingClockState>().clone(),
         )
     }
 
     #[test]
-    fn a_granted_interval_is_stepped_in_one_update_while_a_model_answers_from_its_worker() {
+    fn a_granted_interval_is_stepped_and_settled_in_one_update_while_a_model_answers() {
         let (cycles, state) = cycles_in_the_update_after_a_grant(false);
-        assert_eq!(cycles, 1, "the host alone stops at the first step that awaits its model");
+        assert_eq!(cycles, 1, "the fixed runner stops at the first step that awaits its model");
         assert_eq!(
             state.waits_for,
             Some(lunco_time::RecordingClockWait::Participant)
         );
         let (cycles, state) = cycles_in_the_update_after_a_grant(true);
-        assert_eq!(cycles, 3, "the recorder's update waits for each answer and runs on");
-        assert!(state.settled, "{state:?}");
-        assert_eq!(state.waits_for, None);
+        assert_eq!(cycles, 3, "the host waits for each answer and runs on");
+        assert!(state.settled, "the update ends settled: {state:?}");
+    }
+
+    #[test]
+    fn a_realtime_host_runs_its_pending_cycles_in_one_update() {
+        for (serviced, expected) in [(false, 1), (true, 3)] {
+            let (mut app, _lease) = host(serviced);
+            app.update();
+            // Settle whatever the first update started.
+            while awaits_its_model(&app) {
+                app.world_mut()
+                    .resource_mut::<lunco_core_runtime::SimulationCompletionSources>()
+                    .wait_until_ready_or(std::time::Instant::now() + Duration::from_secs(1));
+                lunco_core_runtime::admit_simulation_completions(app.world_mut());
+            }
+            let before = asked(&app);
+            let quantum = app.world().resource::<Time<Fixed>>().timestep();
+            app.world_mut()
+                .resource_mut::<Time<Virtual>>()
+                .advance_by(quantum * 3);
+            app.world_mut().run_schedule(RunFixedMainLoop);
+            assert_eq!(asked(&app) - before, expected, "serviced: {serviced}");
+            assert_eq!(
+                awaits_its_model(&app),
+                !serviced,
+                "a host that may wait ends its update settled"
+            );
+        }
     }
 }
 
@@ -1075,14 +1117,10 @@ pub struct LunCoSimHeadlessPlugin {
 /// duration that the mode promises. Realtime restores automatic wall-clock
 /// sampling when a live command switches back.
 fn install_dynamic_headless_runner(app: &mut App) {
-    // The same pre-presentation continuation boundary that the window host
-    // uses for render overlap. A headless host can wait for receipts within
-    // the ordinary service deadline without repeating lifecycle and UI-free
+    // A headless host waits for receipts within the ordinary service deadline
+    // (`service_admitted_simulation`), without repeating lifecycle and UI-free
     // application schedules for each coupled interval.
-    app.add_systems(
-        RunFixedMainLoop,
-        service_headless_simulation.in_set(lunco_core::RuntimeCycleSet::Presentation),
-    );
+    app.init_resource::<HostAwaitsReceipts>();
     app.set_runner(|mut app| {
         use bevy::app::PluginsState;
         use std::time::{Duration, Instant};
@@ -1156,52 +1194,30 @@ fn install_dynamic_headless_runner(app: &mut App) {
     });
 }
 
-fn service_headless_simulation(world: &mut World) {
-    if *world.resource::<lunco_core_runtime::SimulationExecutionMode>()
-        != lunco_core_runtime::SimulationExecutionMode::Realtime
-        || !matches!(
-            world.resource::<bevy::time::TimeUpdateStrategy>(),
-            bevy::time::TimeUpdateStrategy::Automatic
-        )
-    {
-        return;
-    }
-    let Some(deadline) = lunco_time::fixed_service_deadline(world) else {
-        return;
-    };
-    while lunco_time::can_service_pending_simulation(world) && std::time::Instant::now() < deadline
-    {
-        lunco_time::service_pending_simulation(world, || std::time::Instant::now() < deadline);
-        if !lunco_time::can_service_pending_simulation(world)
-            || std::time::Instant::now() >= deadline
-        {
-            break;
-        }
-        // A queued causal interval is held on a participant receipt; the
-        // headless host owns bounded waiting, never the shared fixed runner.
-        world
-            .resource_mut::<lunco_core_runtime::SimulationCompletionSources>()
-            .wait_until_ready_or(deadline);
-    }
-}
-
-/// Run the fixed cycles a held recording clock was granted, and admit their
-/// co-simulated steps, within this update.
+/// This host has no interactive frame to keep: its update may wait, within
+/// the service slice, for the receipt of a co-simulated model.
 ///
-/// A recorder holds the clock and grants it one picture's time. The picture
-/// waits until every fixed cycle of that grant has run and every co-simulated
-/// model has returned its step. A model's step is dispatched to a worker and
-/// the next cycle waits for its result, so a host that only looks for results
-/// once an update needs an update for each of them, and a whole update costs
-/// far more than the step. No one waits for a frame of a held clock: the wall
-/// clock does not pace it. So this host waits for each result, up to the
-/// update's service deadline, and goes on with the next cycle at once.
-#[cfg(not(target_arch = "wasm32"))]
-fn settle_held_recording_clock(world: &mut World) {
-    if !world
-        .get_resource::<lunco_time::RecordingClock>()
-        .is_some_and(lunco_time::RecordingClock::held)
-    {
+/// Set by the hosts without a window of their own: the headless host, which
+/// is also the simulation thread of a windowed run, and the offscreen
+/// recorder. A World that draws an interactive window does not set it; its
+/// main thread services ready work only.
+#[derive(Resource, Default)]
+pub struct HostAwaitsReceipts;
+
+/// Service the simulation time this update admitted, within the update.
+///
+/// A cycle that hands a step to a co-simulated model ends with the barrier
+/// held, and the shared fixed runner returns: it never waits. Waiting belongs
+/// to the host ([`HostAwaitsReceipts`]), and this is the one place where a
+/// native host does it, in every execution mode and for every time source.
+/// The host waits for each outstanding receipt and runs the next admitted
+/// cycle, until nothing is pending or the update's service deadline. Pending
+/// cycles therefore do not each cost an application update with its lifecycle
+/// schedules and its publication to the window, and an update ends settled
+/// or at its deadline. A recorder's grant of the held clock is stepped and
+/// settled in the update that applies it, with no rule of its own.
+fn service_admitted_simulation(world: &mut World) {
+    if !world.contains_resource::<HostAwaitsReceipts>() {
         return;
     }
     let Some(deadline) = lunco_time::fixed_service_deadline(world) else {
@@ -1217,7 +1233,7 @@ fn settle_held_recording_clock(world: &mut World) {
             world
                 .resource_mut::<lunco_core_runtime::SimulationCompletionSources>()
                 .wait_until_ready_or(deadline);
-            // Partial receipts keep the barrier held; the loop waits again.
+            // A partial receipt keeps the barrier held; the loop waits again.
             lunco_core_runtime::admit_simulation_completions(world);
             continue;
         }

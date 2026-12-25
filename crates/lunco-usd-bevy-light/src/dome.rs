@@ -578,6 +578,10 @@ pub fn refresh_dome_entity(
 /// The filtered environment is made once, on the dome: the dome carries the
 /// [`GeneratedEnvironmentMapLight`], Bevy derives the filtered maps beside it,
 /// and each camera gets an [`EnvironmentMapLight`] that refers to those maps.
+/// Bevy filters a generated environment again in every frame; a dome's cubemap
+/// does not change, so the dome withdraws the request once the renderer
+/// reports the maps complete ([`lunco_render::EnvironmentFiltered`]) and keeps
+/// them. A new cubemap asks again.
 /// A generated environment on every camera would be filtered and stored once
 /// per camera, about 0.5 GB of card memory each at 2048² faces, so a scene with
 /// fifteen authored cameras would not fit an 8 GB card.
@@ -590,6 +594,7 @@ fn bind_dome_to_cameras(
         Option<&GlobalTransform>,
         Option<&GeneratedEnvironmentMapLight>,
         Option<&EnvironmentMapLight>,
+        Option<&lunco_render::EnvironmentFiltered>,
     )>,
     cameras: Query<
         (Entity, Option<&Skybox>, Option<&EnvironmentMapLight>),
@@ -613,7 +618,7 @@ fn bind_dome_to_cameras(
     // to blend. Bevy exposes one environment-map view per camera, so choosing
     // one by ECS iteration order would make the result depend on spawn order.
     let mut dome_iter = domes.iter();
-    let Some((dome_entity, dome, cube, xform, source, filtered)) = dome_iter.next() else {
+    let Some((dome_entity, dome, cube, xform, source, filtered, done)) = dome_iter.next() else {
         unbind(&mut commands);
         return;
     };
@@ -638,15 +643,22 @@ fn bind_dome_to_cameras(
     // maps when it derives them: drop them so they are derived again. Cameras
     // keep the maps they have until the new ones exist, so the sky does not
     // flash black.
-    let new_source = source.is_none_or(|source| source.environment_map != cube.0);
-    if new_source
+    let complete = filtered.is_some() && done.is_some_and(|done| done.0 == cube.0.id());
+    let new_source = !complete && source.is_none_or(|source| source.environment_map != cube.0);
+    if complete {
+        if source.is_some() {
+            commands
+                .entity(dome_entity)
+                .remove::<GeneratedEnvironmentMapLight>();
+        }
+    } else if new_source
         || source.is_some_and(|source| {
             source.intensity != dome.intensity || source.rotation != rotation
         })
     {
         let mut owner = commands.entity(dome_entity);
         if new_source {
-            owner.remove::<EnvironmentMapLight>();
+            owner.remove::<(EnvironmentMapLight, lunco_render::EnvironmentFiltered)>();
         }
         owner.try_insert(GeneratedEnvironmentMapLight {
             environment_map: cube.0.clone(),
@@ -1159,6 +1171,18 @@ def DomeLight "Dome"
             assert_eq!(light.intensity, 3.0);
             assert!(world.get::<GeneratedEnvironmentMapLight>(camera).is_none());
         }
+
+        // The renderer reports the maps complete: the dome stops asking for
+        // them and the cameras keep them.
+        app.world_mut()
+            .entity_mut(dome)
+            .insert(lunco_render::EnvironmentFiltered(cube.id()));
+        app.update();
+        app.update();
+        let world = app.world();
+        assert!(world.get::<GeneratedEnvironmentMapLight>(dome).is_none());
+        assert_eq!(world.get::<EnvironmentMapLight>(dome).unwrap().specular_map, specular);
+        assert_eq!(world.get::<EnvironmentMapLight>(cameras[0]).unwrap().specular_map, specular);
 
         // A new cubemap has the filtered maps derived again; the cameras keep
         // the ones they have until then.

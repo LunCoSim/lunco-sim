@@ -95,8 +95,9 @@ admitted selected camera can prepare terrain and GPU pipelines behind it;
 interaction and window capture use only the exposed viewport. Terminal failures
 remain visible through the status and diagnostic surfaces. Later runtime edits
 and individual participant waits leave the view available. Offscreen enables the
-same authored selection and origin contract without a workbench; its leased
-non-writing pose owner drives one image-target render consumer. The render-free
+same authored selection and origin contract without a workbench; its capture
+image stands in for the window, and the selected authored camera, which holds
+a lease on that image, draws it. The render-free
 headless host does not require a presentation camera.
 
 ## Live camera observations
@@ -986,7 +987,7 @@ balanced preset bounds concurrent GPU allocations for this gate.
 ## Directional shadow reference frames
 
 A leased scene camera selects the BigSpace grid of its source. The active orbital
-view uses its target body's fixed frame. Observation and capture mirrors use
+view uses its target body's fixed frame. Observation mirrors use
 their own finalized viewpoints. Preview studios use their private render world.
 After BigSpace propagation, the camera binder presents the nearby grid cell
 centre, its absolute grid coordinates and its render orientation to Bevy's

@@ -1843,8 +1843,9 @@ The whole-simulation guarantee remains open because:
     surface present. Presentation retains its exact window/surface leases and
     finishes on the same rendering thread before it accepts the next render
     world; the main thread can overlap its next update with this bounded batch.
-    The headless realtime host services ready receipts and queued cycles within
-    the ordinary deadline instead of restarting an app update for each receipt.
+    A host without an interactive window (`HostAwaitsReceipts`) awaits
+    receipts and services queued cycles within the ordinary deadline instead of
+    restarting an app update for each receipt, in every execution mode.
     While waiting, extraction can admit clock-free
     receipts. Fixed cycles stay before presentation sampling. The timing profile
     records both fixed service phases and the final accumulator, with render

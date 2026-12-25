@@ -249,8 +249,7 @@ impl Plugin for ScreenshotPlugin {
             .init_resource::<OfflineRecordingState>()
             .init_resource::<OfflineVideoSettings>()
             .init_resource::<OfflineVideoSink>()
-            .init_resource::<HeldCaptureViews>()
-            .add_systems(First, release_capture_views)
+            .init_resource::<CaptureViewAdmission>()
             .init_resource::<OfflineRecordingProgress>()
             .init_resource::<OfflineRecordingKeepAwake>()
             .init_resource::<AwakeHold>()
@@ -278,7 +277,7 @@ impl Plugin for ScreenshotPlugin {
                     abort_recording_on_terminal_failure,
                     dispatch_pending_texture_readbacks,
                     drive_offline_clock,
-                    hold_capture_views.in_set(HoldCaptureViewsSet),
+                    admit_capture_views,
                     report_recording_progress,
                     hold_the_computer_awake,
                     profile_frame_end,
@@ -314,6 +313,13 @@ impl Plugin for ScreenshotPlugin {
         {
             let profiled = app.world().contains_resource::<OfflineRecordingProfile>();
             if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
+                if let Some(mut extract) = render_app.take_extract() {
+                    let mut cameras = None;
+                    render_app.set_extract(move |main, render| {
+                        let cameras = cameras.get_or_insert_with(|| main.query());
+                        extract_admitted_views(main, cameras, |main| extract(main, render));
+                    });
+                }
                 render_app
                     .init_resource::<RecordingHoldsTheCard>()
                     .add_systems(bevy::render::ExtractSchedule, extract_recording_pace)
@@ -367,7 +373,7 @@ fn extract_recording_pace(
         .is_some_and(|state| state.active)
         || main_world.contains_resource::<PendingShotStart>();
     holds.drawing = main_world
-        .get_resource::<HeldCaptureViews>()
+        .get_resource::<CaptureViewAdmission>()
         .is_some_and(|held| held.drawing);
     // The render of this frame starts here: the stages are timed from now.
     if let Some(profile) = main_world.get_resource::<OfflineRecordingProfile>() {
@@ -568,7 +574,7 @@ fn profile_frame_start(profile: Option<Res<OfflineRecordingProfile>>) {
 fn profile_frame_end(
     profile: Option<Res<OfflineRecordingProfile>>,
     state: Res<OfflineRecordingState>,
-    held: Res<HeldCaptureViews>,
+    held: Res<CaptureViewAdmission>,
     mut was_active: Local<bool>,
 ) {
     let Some(profile) = profile else { return };
@@ -1602,7 +1608,7 @@ fn on_capture_from_camera(
                 }
             }
         }
-        // Both presentation hosts use the same selected pose owner.
+        // Both presentation hosts use the viewport's selected camera.
         None => match viewport_camera {
             Some(entity) => entity,
             None => {
@@ -1648,7 +1654,6 @@ fn on_capture_from_camera(
                     && receipt.camera.and_then(|entity| capture_views.get(entity).ok()).is_some_and(|(camera, output, demand)| {
                         camera.is_active && matches!(camera.output_mode, bevy::camera::CameraOutputMode::Write { .. })
                             && matches!(output, bevy::camera::RenderTarget::Image(output) if output.handle == target.0)
-                            && matches!(demand.output, lunco_render::camera::SceneViewOutput::Capture { .. })
                             && demand.source == camera_entity
                     })
             });
@@ -2831,40 +2836,33 @@ fn start_recording_when_scene_ready(
     commands.remove_resource::<PendingShotStart>();
 }
 
-/// `Last`: where the recorder decides which views of the capture image the
-/// frame draws. A host that keeps other cameras out of the frame does so
-/// before this set.
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct HoldCaptureViewsSet;
-
-/// The capture views this recorder keeps out of the frame being extracted.
+/// Whether the frame being extracted draws a picture.
 #[derive(Resource, Default)]
-struct HeldCaptureViews {
-    views: Vec<Entity>,
-    /// How many pictures the take had requested when the views were last held.
+struct CaptureViewAdmission {
+    /// How many pictures the take had requested when a frame last drew.
     drawn_for: u64,
     /// The frame being extracted draws a picture, or a sample of one.
     drawing: bool,
 }
 
-/// Draw the capture image only for a picture.
+/// Decide whether this frame draws the capture image.
 ///
 /// A take is a sequence of pictures, each of one settled simulation step. The
 /// app's loop also runs while the simulation steps and while a readback
 /// returns, and a view drawn in those frames is thrown away. While a take runs,
-/// the cameras of the capture image are therefore extracted only in the frame
-/// that requests a picture: the scene is drawn once per picture. They are
-/// switched off after every other system of the frame has run and switched on
-/// again in `First` ([`release_capture_views`]), so no system of the main World
-/// sees them inactive.
+/// the cameras of the capture image are therefore admitted only to the frame
+/// that requests a picture: the scene is drawn once per picture. The decision
+/// is applied where the frame is handed to the renderer
+/// ([`extract_admitted_views`]); no schedule of the main World sees a camera
+/// changed by it.
 ///
 /// A path-traced image needs many draws of one step, so its views stay on.
-fn hold_capture_views(
+fn admit_capture_views(
     state: Res<OfflineRecordingState>,
     capture_target: Option<Res<OfflineCaptureTarget>>,
     renderer: Option<Res<lunco_render::RendererStatus>>,
-    mut held: ResMut<HeldCaptureViews>,
-    mut cameras: Query<(Entity, &mut bevy::camera::Camera, &bevy::camera::RenderTarget)>,
+    mut held: ResMut<CaptureViewAdmission>,
+    cameras: Query<(Entity, &bevy::camera::Camera, &bevy::camera::RenderTarget)>,
     profile: Option<Res<OfflineRecordingProfile>>,
     names: Query<NameOrEntity>,
     mut listed: Local<bool>,
@@ -2907,28 +2905,45 @@ fn hold_capture_views(
             drawn.join(", ")
         );
     }
-    let Some(target) = capture_target else { return };
-    if !state.active || held.drawing {
-        return;
-    }
-    for (entity, mut camera, render_target) in &mut cameras {
-        if camera.is_active
-            && matches!(render_target, bevy::camera::RenderTarget::Image(image) if image.handle == target.0)
-        {
-            camera.is_active = false;
-            held.views.push(entity);
-        }
-    }
 }
 
-/// Give the capture views back to the frame that starts.
-fn release_capture_views(
-    mut held: ResMut<HeldCaptureViews>,
-    mut cameras: Query<&mut bevy::camera::Camera>,
+/// Hand the frame to the renderer with the capture views it does not draw
+/// switched off, and give them back before any system of the main World runs.
+///
+/// `Camera::is_active` is how Bevy admits a camera to a frame, and every one
+/// of its extraction systems reads it. The same flag is the scene's selected
+/// camera for the main World, so it is changed only for the length of the
+/// extraction, without marking the camera as changed.
+fn extract_admitted_views(
+    main: &mut World,
+    cameras: &mut QueryState<(Entity, &mut bevy::camera::Camera, &bevy::camera::RenderTarget)>,
+    extract: impl FnOnce(&mut World),
 ) {
-    for entity in held.views.drain(..) {
-        if let Ok(mut camera) = cameras.get_mut(entity) {
-            camera.is_active = true;
+    let draws_nothing = main
+        .get_resource::<OfflineRecordingState>()
+        .is_some_and(|state| state.active)
+        && !main
+            .get_resource::<CaptureViewAdmission>()
+            .is_some_and(|admission| admission.drawing);
+    let target = main
+        .get_resource::<OfflineCaptureTarget>()
+        .map(|target| target.0.id())
+        .filter(|_| draws_nothing);
+    let mut held = Vec::new();
+    if let Some(target) = target {
+        for (entity, mut camera, render_target) in cameras.iter_mut(main) {
+            if camera.is_active
+                && matches!(render_target, bevy::camera::RenderTarget::Image(image) if image.handle.id() == target)
+            {
+                camera.bypass_change_detection().is_active = false;
+                held.push(entity);
+            }
+        }
+    }
+    extract(main);
+    for entity in held {
+        if let Ok((_, mut camera, _)) = cameras.get_mut(main, entity) {
+            camera.bypass_change_detection().is_active = true;
         }
     }
 }
@@ -3100,6 +3115,7 @@ fn drive_offline_clock(
         }
     }
     // The frame is presentable: ask for its picture.
+    sampling.present();
     state.last_capture_sim_tick = Some(clock.tick);
     state.last_capture_samples = Some(if path_traced {
         sampling.completed_samples
@@ -4012,7 +4028,7 @@ mod recording_readiness_tests {
         let other_image = images.add(Image::default());
         world.insert_resource(OfflineCaptureTarget(image.clone()));
         world.init_resource::<OfflineRecordingState>();
-        world.init_resource::<HeldCaptureViews>();
+        world.init_resource::<CaptureViewAdmission>();
         let capture = world
             .spawn((Camera::default(), RenderTarget::Image(image.into())))
             .id();
@@ -4022,26 +4038,33 @@ mod recording_readiness_tests {
                 RenderTarget::Image(other_image.into()),
             ))
             .id();
+        let mut cameras = world.query();
+        // What the renderer is handed, and what the main World has afterwards.
         let mut frame = |world: &mut World| {
-            world.run_system_once(release_capture_views).unwrap();
-            let seen_by_systems = world.get::<Camera>(capture).unwrap().is_active;
-            world.run_system_once(hold_capture_views).unwrap();
-            (seen_by_systems, world.get::<Camera>(capture).unwrap().is_active)
+            world.run_system_once(admit_capture_views).unwrap();
+            let mut extracted = false;
+            extract_admitted_views(world, &mut cameras, |world| {
+                extracted = world.get::<Camera>(capture).unwrap().is_active;
+                assert!(world.get::<Camera>(other).unwrap().is_active, "other images keep drawing");
+            });
+            let camera = world.entity(capture).get_ref::<Camera>().unwrap();
+            assert!(!camera.is_changed() || camera.is_added(), "the camera is not marked as changed");
+            (extracted, camera.is_active)
         };
 
         assert_eq!(frame(&mut world), (true, true), "no take: every frame is drawn");
+        world.clear_trackers();
 
         world.resource_mut::<OfflineRecordingState>().active = true;
-        assert_eq!(frame(&mut world), (true, false), "the simulation steps: nothing is drawn");
+        assert_eq!(frame(&mut world), (false, true), "the simulation steps: nothing is drawn");
 
         world.resource_mut::<OfflineRecordingState>().requested = 1;
         assert_eq!(frame(&mut world), (true, true), "the frame that asks for a picture draws it");
-        assert_eq!(frame(&mut world), (true, false), "the readback returns: nothing is drawn");
+        assert_eq!(frame(&mut world), (false, true), "the readback returns: nothing is drawn");
 
         world.resource_mut::<OfflineRecordingState>().requested = 2;
         assert_eq!(frame(&mut world), (true, true), "the next picture is drawn in its own frame");
-        assert_eq!(frame(&mut world), (true, false));
-        assert!(world.get::<Camera>(other).unwrap().is_active, "other images keep drawing");
+        assert_eq!(frame(&mut world), (false, true));
 
         world.resource_mut::<OfflineRecordingState>().active = false;
         assert_eq!(frame(&mut world), (true, true), "the take ended");

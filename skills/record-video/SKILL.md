@@ -106,10 +106,10 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
 - There is no workbench window; the shared authored camera policy and viewport
   selection still own the selected pose. A scene without a valid presentation
   camera fails the camera contract rather than capturing black frames.
-- The target-born offscreen camera mirrors the selected authored camera's transform,
-  projection, exposure, tonemapping, MSAA, and camera-owned environment views
-  (`Skybox` plus generated image-based-lighting intent), so PNG/video output uses the
-  same authored grade and DomeLight background as the windowed presentation.
+- The selected authored camera draws the capture image itself, as it would draw a
+  window: same transform, projection, exposure, tonemapping, MSAA and DomeLight
+  background. The image is 8-bit and is drawn without the HDR intermediate and the
+  bloom of the window's look (the path tracer integrates in HDR).
 - `--offscreen --api PORT` (without `--record-offline`) gives a windowless
   interactive instance: `StartOfflineRecording` / `CaptureScreenshot` work over
   HTTP and read the offscreen target.
