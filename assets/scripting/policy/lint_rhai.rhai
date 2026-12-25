@@ -14,9 +14,11 @@ fn finding(rule, severity, subject, message) {
     f
 }
 
+// A `tests/` folder marks a test script, as it does for scenes and spawnable
+// assets. The engine keeps its own in `scenarios/tests/`; a Twin chooses the
+// parent folder.
 fn is_test_scenario(path) {
-    path.contains("assets/scenarios/tests/")
-        || path.contains("scenarios/tests/")
+    path.starts_with("tests/") || path.contains("/tests/")
 }
 
 fn is_lint_policy(path) {
@@ -29,7 +31,7 @@ fn production_on_tick(facts) {
     if is_test_scenario(facts.path) || is_lint_policy(facts.path) { return out; }
     if !facts.source.contains("fn on_tick(") { return out; }
 
-    let message = "declares on_tick outside assets/scenarios/tests — production scenarios must use task/events; reserve on_tick for bounded test verdicts.";
+    let message = "declares on_tick outside a tests/ folder — production scenarios must use task/events; reserve on_tick for bounded test verdicts.";
     out.push(finding(
         "production-rhai-on-tick",
         "error",
