@@ -30,7 +30,8 @@ pipeline into the slim web / Modelica binaries.
   `assets/scripting/policy/render_quality_profiles.rhai`; the companion
   `render.default_quality_profile` policy selects the fresh-settings default.
   Rust validates the typed profile maps and applies them. Existing custom
-  settings remain authoritative. `Low` is
+  settings remain authoritative. A profile requested with `--render-quality`
+  applies to that process and is not saved. `Low` is
   available in the Graphics menu for lower-end machines. `High` is the highest
   shipped renderer budget: it covers shadow maps and casters, the
   horizon-shadow cache, camera MSAA/bloom, sky cubemap resolution, lunar

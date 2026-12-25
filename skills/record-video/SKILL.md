@@ -98,11 +98,9 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
 - `--offscreen` is GPU-full windowless — NOT `--no-ui` (which drops the GPU and
   cannot capture anything).
 - `--render-quality high` selects the highest shipped renderer budget for the
-  process: shadows, sky cubemap, lunar terrain LOD, and tessellation. The run
-  also saves that profile as the user's Graphics setting, so every later run
-  without the flag uses it: pass the flag on every take of a film, and do not
-  try `low` on a machine whose saved setting you mean to keep. USD still
-  owns the authored terrain/sky shader sources; this flag does not swap them.
+  process: shadows, sky cubemap, lunar terrain LOD, and tessellation. It
+  is not saved as the user's Graphics setting, so pass it on every take of a
+  film. USD still owns the authored terrain/sky shader sources; this flag does not swap them.
 - There is no workbench window; the shared authored camera policy and viewport
   selection still own the selected pose. A scene without a valid presentation
   camera fails the camera contract rather than capturing black frames.

@@ -35,6 +35,8 @@ state, not user prefs.)
   handle for another World, whose changes go into the same document.
 - `AppSettingsExt::follow_settings_section::<S>()` — leave storing a section to
   the World that edits it, in a World that only receives a copy.
+- `Settings::hold_for_session(&section)` — keep a command-line choice out of the
+  saved document in every World, until the user changes the section.
 - `ProfileSettings` — built-in profile section.
 - `DownloadSettingsPlugin` / `ensure_download_settings` / `DownloadSettings` — the shared network policy
   used by asset provisioning, browser fetches, scenario HTTP, source libraries, and desktop

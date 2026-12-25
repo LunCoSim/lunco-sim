@@ -1423,10 +1423,10 @@ pub fn estimate_shadow_allocation_bytes(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn valid_profile() -> RenderQualityProfile {
+    pub(crate) fn valid_profile() -> RenderQualityProfile {
         RenderQualityProfile {
             directional_shadow_map_size: 1024,
             point_shadow_map_size: 512,

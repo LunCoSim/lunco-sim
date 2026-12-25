@@ -17,6 +17,7 @@ macro_rules! section {
 section!(WindowSection, "window_section");
 section!(SimulationSection, "simulation_section");
 section!(ReportedSection, "reported_section");
+section!(SessionSection, "session_section");
 
 fn world(settings: Option<Settings>) -> App {
     let mut app = App::new();
@@ -90,4 +91,51 @@ fn changes_in_both_worlds_lose_no_section() {
             "reported_section": 5,
         })
     );
+}
+
+#[test]
+fn a_session_value_is_not_stored_until_the_user_changes_it() {
+    // In memory only: this test reads the document, not the file.
+    let register = |settings: Settings| {
+        let mut app = App::new();
+        app.insert_resource(settings);
+        app.register_settings_section::<SessionSection>();
+        app
+    };
+    let set = |app: &mut App, value: u32| {
+        app.world_mut().resource_mut::<SessionSection>().0 = value;
+        app.update();
+    };
+    let hold = |app: &mut App, value: u32| {
+        app.world_mut()
+            .resource_mut::<Settings>()
+            .hold_for_session(&SessionSection(value))
+            .unwrap();
+        set(app, value);
+    };
+    let stored = |app: &App| app.world().resource::<Settings>().raw(SessionSection::KEY);
+
+    let mut window = register(Settings::default());
+    let mut simulation = register(window.world().resource::<Settings>().shared());
+    set(&mut window, 1);
+    assert_eq!(stored(&window), Some(1.into()));
+
+    // Both Worlds take the session value; neither stores it, and a copy that
+    // arrives again changes nothing.
+    hold(&mut simulation, 7);
+    set(&mut window, 7);
+    set(&mut window, 7);
+    assert_eq!(stored(&window), Some(1.into()));
+
+    // The user's own choice is stored, also when it returns to the value that
+    // was held.
+    set(&mut window, 8);
+    assert_eq!(stored(&window), Some(8.into()));
+    set(&mut window, 7);
+    assert_eq!(stored(&window), Some(7.into()));
+
+    // A new document does not list a held value as the section's default.
+    let mut fresh = register(Settings::default());
+    hold(&mut fresh, 7);
+    assert_eq!(stored(&fresh), None);
 }

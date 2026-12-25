@@ -4,7 +4,7 @@
 //! and headless hosts. GPU recovery is a separate presentation concern.
 
 use bevy::prelude::*;
-use lunco_settings::AppSettingsExt;
+use lunco_settings::{AppSettingsExt, Settings};
 
 use crate::{RenderingQuality, RenderingQualityProfiles, RenderingQualitySettings};
 
@@ -55,12 +55,14 @@ fn initialize_authored_render_quality_profiles(
     time: Res<Time<Real>>,
     profiles: ResMut<RenderingQualityProfiles>,
     settings: ResMut<RenderingQualitySettings>,
+    document: ResMut<Settings>,
     hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     load_authored_render_quality_profiles(
         &hooks,
         profiles,
         settings,
+        document,
         render_policy_context(&time, lunco_core::RuntimePhase::Initialization),
     );
 }
@@ -69,12 +71,14 @@ fn refresh_authored_render_quality_profiles(
     time: Res<Time<Real>>,
     profiles: ResMut<RenderingQualityProfiles>,
     settings: ResMut<RenderingQualitySettings>,
+    document: ResMut<Settings>,
     hooks: Res<lunco_hooks::HookRegistry>,
 ) {
     load_authored_render_quality_profiles(
         &hooks,
         profiles,
         settings,
+        document,
         render_policy_context(&time, lunco_core::RuntimePhase::Preparation),
     );
 }
@@ -86,6 +90,7 @@ fn load_authored_render_quality_profiles(
     hooks: &lunco_hooks::HookRegistry,
     mut profiles: ResMut<RenderingQualityProfiles>,
     mut settings: ResMut<RenderingQualitySettings>,
+    mut document: ResMut<Settings>,
     context: lunco_core::RuntimeExecutionContext,
 ) {
     let previous_preset = settings.preset(&profiles);
@@ -187,17 +192,35 @@ fn load_authored_render_quality_profiles(
         warn!("[render] {error}");
         return;
     }
-    if !settings.is_profile_initialized() || settings.has_requested_profile() {
-        if let Err(error) = settings.initialize_profile(&profiles) {
+    let selected = select_profile(*settings, &profiles, previous_preset, &mut document);
+    settings.set_if_neq(selected);
+}
+
+/// The settings a newly loaded catalog leads to. A requested profile, and its
+/// reloaded values, apply to this session and stay out of the user's saved
+/// Graphics settings.
+fn select_profile(
+    current: RenderingQualitySettings,
+    profiles: &RenderingQualityProfiles,
+    previous_preset: Option<RenderingQuality>,
+    document: &mut Settings,
+) -> RenderingQualitySettings {
+    let mut selected = current;
+    let for_session = current.has_requested_profile() || document.is_held_for_session(&current);
+    if !current.is_profile_initialized() || current.has_requested_profile() {
+        if let Err(error) = selected.initialize_profile(profiles) {
             warn!("[render] could not initialize selected quality profile: {error}");
+            return current;
         }
-    } else if let Some(quality) = previous_preset {
-        if let Some(profile) = profiles.get(quality) {
-            if settings.profile() != profile {
-                settings.apply_profile(profile);
-            }
-        }
+    } else if let Some(profile) = previous_preset.and_then(|quality| profiles.get(quality)) {
+        selected.apply_profile(profile);
     }
+    if for_session && let Err(error) = document.hold_for_session(&selected) {
+        warn!(
+            "[render] could not keep the requested quality profile out of the saved settings: {error}"
+        );
+    }
+    selected
 }
 
 fn render_quality_profiles_stale(
@@ -235,5 +258,69 @@ mod tests {
             assert_eq!(context.producer, None);
             assert!(context.validate().is_ok());
         }
+    }
+
+    fn catalog(low_shadow_map_size: u32) -> RenderingQualityProfiles {
+        let base = crate::quality::tests::valid_profile();
+        let sized = |directional_shadow_map_size| crate::RenderQualityProfile {
+            directional_shadow_map_size,
+            ..base
+        };
+        let mut profiles = RenderingQualityProfiles::default();
+        profiles
+            .install(
+                vec![
+                    (RenderingQuality::Low, sized(low_shadow_map_size)),
+                    (RenderingQuality::Balanced, sized(2048)),
+                    (RenderingQuality::High, sized(4096)),
+                ],
+                RenderingQuality::High,
+                0,
+            )
+            .unwrap();
+        profiles
+    }
+
+    #[test]
+    fn a_requested_profile_and_its_reload_stay_out_of_the_saved_settings() {
+        const KEY: &str = <RenderingQualitySettings as lunco_settings::SettingsSection>::KEY;
+        let mut app = App::new();
+        app.register_settings_section::<RenderingQualitySettings>();
+        let saved = |app: &App| app.world().resource::<Settings>().raw(KEY);
+        let load = |app: &mut App, profiles: &RenderingQualityProfiles, previous| {
+            let current = *app.world().resource::<RenderingQualitySettings>();
+            let selected = select_profile(
+                current,
+                profiles,
+                previous,
+                &mut app.world_mut().resource_mut::<Settings>(),
+            );
+            app.insert_resource(selected);
+            app.update();
+            selected.directional_shadow_map_size
+        };
+
+        // The authored default is saved as before.
+        assert_eq!(load(&mut app, &catalog(512), None), 4096);
+        let high = saved(&app).expect("the default profile is saved");
+
+        app.world_mut()
+            .resource_mut::<RenderingQualitySettings>()
+            .request_profile(RenderingQuality::Low);
+        assert_eq!(load(&mut app, &catalog(512), None), 512);
+        assert_eq!(saved(&app), Some(high.clone()));
+
+        assert_eq!(
+            load(&mut app, &catalog(1024), Some(RenderingQuality::Low)),
+            1024
+        );
+        assert_eq!(saved(&app), Some(high));
+
+        // A choice made in the Graphics panel is saved.
+        app.world_mut()
+            .resource_mut::<RenderingQualitySettings>()
+            .directional_shadow_map_size = 2048;
+        app.update();
+        assert_eq!(saved(&app).unwrap()["directional_shadow_map_size"], 2048);
     }
 }

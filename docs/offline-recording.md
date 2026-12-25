@@ -113,7 +113,7 @@ luncosim --api 4101 --offscreen --render-quality high \
 | `--record-allow-sleep` | Let the computer go to sleep during the take. Without it a take holds the system's sleep inhibitor (`systemd-inhibit` on Linux, `caffeinate` on macOS), because a computer that sleeps loses the graphics device and with it the take. |
 | `--offscreen` | Windowless GPU mode. The scene renders into an offscreen target image; the process exits when the recording drains. Also usable with `--api` for a windowless interactive instance (API `CaptureScreenshot` reads the offscreen target). |
 | `--record-size WxH` | Offscreen target resolution (default 1280x720 — the windowed default, so offscreen takes match windowed ones). |
-| `--render-quality <low\|balanced\|high>` | Explicit renderer quality for this process. `high` is the highest shipped preset and raises shadow, sky-cubemap, lunar-terrain, LOD, and tessellation budgets. It does not replace shader sources authored by the USD scene. |
+| `--render-quality <low\|balanced\|high>` | Explicit renderer quality for this process; the saved Graphics setting stays as it is. `high` is the highest shipped preset and raises shadow, sky-cubemap, lunar-terrain, LOD, and tessellation budgets. It does not replace shader sources authored by the USD scene. |
 
 `CaptureScreenshot` rejects with `CommandRejected` while an offline take is
 pending or active. The recorder owns its capture target for that interval;

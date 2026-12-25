@@ -458,7 +458,8 @@ PERFORMANCE:
                          `fast` uses unlit, texture-free materials and disables
                          HDR, bloom and MSAA. Startup-only; restart to change it.
         --render-quality MODE
-                         Graphics quality override: `low`, `balanced`, or `high`.
+                         Graphics quality for this run: `low`, `balanced`, or `high`.
+                         The saved Graphics setting stays as it is.
                          `high` is the highest shipped quality: it raises the
                          shadow, sky cubemap, lunar terrain, LOD and tessellation
                          budgets. It applies to GPU-backed runs only and does not
@@ -775,7 +776,8 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
 }
 
 /// Queue a process-level quality choice until the authored profile policy has
-/// loaded. Omitting the flag leaves persisted Graphics settings unchanged.
+/// loaded. It applies to this process and is not saved as the user's Graphics
+/// setting.
 fn apply_render_quality_override(app: &mut App, quality: Option<lunco_render::RenderingQuality>) {
     let Some(quality) = quality else {
         return;
@@ -838,8 +840,10 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
     };
     #[cfg(all(target_os = "linux", feature = "package-icons"))]
     crate::desktop_launcher::register_appimage_launcher();
-    // The window World renders, so it applies the render quality and captures
-    // the recording; the recorder grants the simulation's held clock.
+    // Both Worlds project quality-dependent visuals, and the window presents
+    // with the quality settings the simulation mirrors, so both take the
+    // requested quality. The window captures the recording; the recorder
+    // grants the simulation's held clock.
     apply_render_quality_override(&mut app, render_quality);
     GuiOptions::install_recording(
         record_preset,
@@ -870,6 +874,7 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         end,
         move |app| {
             app.insert_resource(scene_loading_cli);
+            apply_render_quality_override(app, render_quality);
             // The workspace and document verbs run where the workspace and
             // document registries live; the window keeps their pickers.
             app.add_plugins(lunco_workbench_file_ops::document_commands::DocumentCommandsPlugin);

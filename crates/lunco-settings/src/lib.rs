@@ -48,6 +48,13 @@
 //! older copy of a section. A section edited in one World and copied to
 //! another is stored by the editing World alone: the World that receives the
 //! copy calls [`AppSettingsExt::follow_settings_section`].
+//!
+//! ## Values for one session
+//!
+//! A command-line choice applies to the running process and is no preference.
+//! Its owner sets the section and calls [`Settings::hold_for_session`], and no
+//! World stores the section while it has that value. The first different value
+//! is the user's own choice: it is stored and ends the hold.
 
 pub mod scoped;
 
@@ -286,6 +293,8 @@ pub fn load_section_from_disk<S: SettingsSection>() -> S {
 #[derive(Default, Debug)]
 struct SettingsDocument {
     raw: BTreeMap<String, serde_json::Value>,
+    /// Section values that apply to this session only and are never stored.
+    session: BTreeMap<&'static str, serde_json::Value>,
     dirty: bool,
 }
 
@@ -337,6 +346,26 @@ impl Settings {
         self.lock().raw.get(key).cloned()
     }
 
+    /// Keep `section`'s value out of the document, in every World of this
+    /// process, until one of them changes the section to another value.
+    pub fn hold_for_session<S: SettingsSection>(
+        &mut self,
+        section: &S,
+    ) -> Result<(), serde_json::Error> {
+        let value = serde_json::to_value(section)?;
+        self.lock().session.insert(S::KEY, value.clone());
+        self.known.insert(S::KEY, value);
+        Ok(())
+    }
+
+    /// Whether `section` has the value held for this session.
+    pub fn is_held_for_session<S: SettingsSection>(&self, section: &S) -> bool {
+        self.lock()
+            .session
+            .get(S::KEY)
+            .is_some_and(|held| serde_json::to_value(section).is_ok_and(|value| value == *held))
+    }
+
     fn lock(&self) -> MutexGuard<'_, SettingsDocument> {
         self.document.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -349,6 +378,14 @@ impl Settings {
         }
         let changed_here = self.known.get(key) != Some(&value);
         let mut document = self.lock();
+        if document.session.get(key) == Some(&value) {
+            drop(document);
+            self.known.insert(key, value);
+            return;
+        }
+        if changed_here {
+            document.session.remove(key);
+        }
         let stored = document.raw.get(key);
         if stored != Some(&value) && (changed_here || stored.is_none()) {
             document.raw.insert(key.to_owned(), value.clone());
@@ -379,7 +416,10 @@ impl Settings {
             Err(_) => return Self::default(),
         };
         match serde_json::from_str(&text) {
-            Ok(raw) => Self::new(SettingsDocument { raw, dirty: false }),
+            Ok(raw) => Self::new(SettingsDocument {
+                raw,
+                ..Default::default()
+            }),
             Err(e) => {
                 // A corrupt/hand-mistyped settings blob used to be parsed to an
                 // empty map and then silently overwritten on the next flush —
@@ -1074,7 +1114,7 @@ mod disk_guard_tests {
     fn stored(key: &str, value: serde_json::Value) -> Settings {
         Settings::new(SettingsDocument {
             raw: BTreeMap::from([(key.to_owned(), value)]),
-            dirty: false,
+            ..Default::default()
         })
     }
 
