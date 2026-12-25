@@ -55,6 +55,9 @@ pub struct ValidationReport {
     /// them (see [`crate::shader_check`]).
     #[serde(skip)]
     pub(crate) shaders: Vec<String>,
+    /// The Rhai sources this asset's programs run (see [`crate::script_check`]).
+    #[serde(skip)]
+    pub(crate) scripts: Vec<String>,
     /// Wires that need their shader file before the lint policy runs (see
     /// [`crate::shader_wires::read_parameters`]).
     #[serde(skip)]
@@ -74,6 +77,7 @@ impl ValidationReport {
             lint_facts: None,
             sysml_analysis: None,
             shaders: Vec::new(),
+            scripts: Vec::new(),
             undeclared_shader_wires: Vec::new(),
         }
     }
@@ -460,12 +464,23 @@ pub fn validate_twin(
             report.path = scene.relative_path.to_string_lossy().replace('\\', "/");
             report
         })
-        .collect();
+        .collect::<Vec<_>>();
+    let mut scenes = scenes;
+    crate::script_check::check_reports(&mut scenes.iter_mut().collect::<Vec<_>>(), Some(&twin.root));
+    let observers = twin
+        .manifest
+        .as_ref()
+        .and_then(|manifest| manifest.verification.as_ref())
+        .map(|verification| verification.cases.iter().map(|case| case.script.clone()).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let mut registry_errors =
+        crate::twin_lint::TwinInspectionInput::capture(tools, &twin).registry_errors;
+    registry_errors.extend(crate::script_check::check_files(&twin.root, observers));
     finish_twin_report(
         reference,
         policy,
         snapshot,
-        crate::twin_lint::TwinInspectionInput::capture(tools, &twin).registry_errors,
+        registry_errors,
         findings,
         scenes,
     )
@@ -727,6 +742,11 @@ fn validate_usd_stage(mut report: ValidationReport, stage: &CanonicalStage) -> V
         Ok(shaders) => report.shaders = shaders,
         Err(error) => report.errors.push(error),
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    match crate::script_check::stage_scripts(&view) {
+        Ok(scripts) => report.scripts = scripts,
+        Err(error) => report.errors.push(error),
+    }
 
     // Every composed wheel must satisfy the ONE reader both wheel kinds spawn
     // through — `Err(missing)` here is exactly the refusal the spawner logs.
@@ -933,16 +953,24 @@ fn validate_stylesheet(
 /// time, not compile time.
 fn validate_rhai(reference: &str, text: &str) -> ValidationReport {
     let report = ValidationReport::new(reference, "rhai");
-    let mut engine = rhai::Engine::new();
     // Preflight and live execution must share the same parser/resource policy.
     // The comparison scenario uses the supported function depth; a bare Rhai
     // engine would reject it before the production scripting engine sees it.
-    lunco_hooks_rhai::rhai_limits::apply(&mut engine);
-    match engine.compile(text) {
-        Ok(_) => report.finish(),
-        // rhai's Display includes "line N, position M".
-        Err(e) => report.error(format!("rhai compile: {e}")),
+    match rhai_compile_error(text) {
+        None => report.finish(),
+        Some(error) => report.error(error),
     }
+}
+
+/// The parse error of a Rhai source, with the parser limits of the running
+/// engine. rhai's Display includes "line N, position M".
+pub(crate) fn rhai_compile_error(text: &str) -> Option<String> {
+    let mut engine = rhai::Engine::new();
+    lunco_hooks_rhai::rhai_limits::apply(&mut engine);
+    engine
+        .compile(text)
+        .err()
+        .map(|error| format!("rhai compile: {error}"))
 }
 
 // ─── CLI ────────────────────────────────────────────────────────────────────
@@ -990,6 +1018,7 @@ pub fn run_cli(
             continue;
         }
         let mut report = validate_asset(hooks, p);
+        crate::script_check::check_reports(&mut [&mut report], None);
         if let Some(check) = shaders {
             crate::shader_check::check_reports(&mut [&mut report], None, check);
         }
@@ -1539,6 +1568,68 @@ def Xform \"Battery\" (\n\
             report.scenes[0].errors.is_empty(),
             "{:?}",
             report.scenes[0].errors
+        );
+    }
+
+    #[test]
+    fn twin_validation_reports_a_script_that_does_not_parse() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let scene = |script: &str| {
+            format!(
+                "#usda 1.0\n(\n    metersPerUnit = 1\n)\n\
+def Scope \"Guide\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{{\n\
+    uniform token info:implementationSource = \"sourceAsset\"\n\
+    uniform asset info:sourceAsset = @../scripts/{script}@\n}}\n"
+            )
+        };
+        for (relative, body) in [
+            (
+                "twin.toml",
+                "name = \"fixture\"\nversion = \"0.1.0\"\n[usd]\nscenes = [\"scenes/*.usda\"]\n\
+[verification]\n[[verification.cases]]\nname = \"Fixture::Checked\"\nscene = \"scenes/good.usda\"\nscript = \"scripts/observer.rhai\"\n"
+                    .to_owned(),
+            ),
+            ("scenes/good.usda", scene("good.rhai")),
+            ("scenes/bad.usda", scene("bad.rhai")),
+            ("scripts/good.rhai", "const FAR = 2.0;\nfn on_tick(me, ctx) { }\n".to_owned()),
+            // A doc comment may only stand before a function.
+            ("scripts/bad.rhai", "/// how far\nconst FAR = 2.0;\nfn on_tick(me, ctx) { }\n".to_owned()),
+            ("scripts/observer.rhai", "fn on_tick(me, ctx) { let x = ; }\n".to_owned()),
+        ] {
+            let path = dir.path().join(relative);
+            lunco_storage::ensure_directory_sync(path.parent().expect("parent")).expect("parent");
+            lunco_storage::write_file_sync(&path, body.as_bytes()).expect("write fixture");
+        }
+
+        let report = validate_twin(
+            &lunco_hooks::HookRegistry::default(),
+            &lunco_tools::ToolRegistry::default(),
+            dir.path().to_str().unwrap(),
+            "warn",
+        );
+
+        assert!(!report.ok, "a script that does not parse fails the Twin");
+        let of = |name: &str| {
+            report
+                .scenes
+                .iter()
+                .find(|scene| scene.path.ends_with(name))
+                .unwrap_or_else(|| panic!("scene {name}: {:?}", report.errors))
+        };
+        assert!(of("good.usda").errors.is_empty(), "{:?}", of("good.usda").errors);
+        let bad = &of("bad.usda").errors;
+        assert!(
+            bad.iter().any(|error| error.starts_with("script scripts/bad.rhai: rhai compile:")
+                && error.contains("line 1")),
+            "{bad:?}"
+        );
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|error| error.starts_with("script scripts/observer.rhai: rhai compile:")),
+            "{:?}",
+            report.errors
         );
     }
 

@@ -16,6 +16,8 @@ mod runtime_ui_lint;
 pub use preparation::QueryPreparationLimits;
 /// Typed, policy-neutral semantic SysML snapshot for authored Rhai tools.
 #[cfg(not(target_arch = "wasm32"))]
+mod script_check;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod shader_check;
 mod shader_wires;
 pub mod sysml_analysis;
