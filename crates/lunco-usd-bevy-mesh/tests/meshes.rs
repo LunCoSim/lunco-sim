@@ -375,6 +375,32 @@ mod mesh_tests {
         );
     }
 
+    /// USD's `st` has its origin at the lower left of a picture, a GPU texture at
+    /// the upper left: the corner with `t = 0` samples the picture's bottom row.
+    #[test]
+    fn st_origin_is_the_lower_left_of_a_picture() {
+        use bevy::mesh::VertexAttributeValues;
+        let __cs = parse(
+            "#usda 1.0\n\
+             def Mesh \"Quad\"\n{\n\
+             point3f[] points = [(0,0,0),(1,0,0),(1,1,0),(0,1,0)]\n\
+             int[] faceVertexCounts = [4]\n\
+             int[] faceVertexIndices = [0,1,2,3]\n\
+             texCoord2f[] primvars:st = [(0,0),(1,0),(1,1),(0,1)]\n}\n",
+        );
+        let reader = __cs.view();
+        let mesh = build_usd_mesh(&reader, &SdfPath::new("/Quad").unwrap()).expect("mesh built");
+        let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+        else {
+            panic!("a UV set");
+        };
+        // Corners 0, 1, 2 and 0, 2, 3: lower left, lower right, upper right, upper left.
+        assert_eq!(
+            uvs,
+            &[[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 1.0], [1.0, 0.0], [0.0, 0.0]]
+        );
+    }
+
     /// Two triangles, no optional attrs → 6 verts, a zeroed UV set, flat normals.
     #[test]
     fn bare_triangles_get_default_uvs() {

@@ -1440,7 +1440,8 @@ fn build_usd_nurbs_patch_mesh_with_tessellation(
 /// length is ignored. `orientation = "leftHanded"` flips the winding (USD
 /// default is right-handed = CCW, which matches Bevy). Missing `normals` are
 /// computed flat; missing `primvars:st` get a zeroed UV set so the standard /
-/// shader material paths don't choke.
+/// shader material paths don't choke. `primvars:st` follows USD: `t = 0` is the
+/// bottom row of a picture. The mesh's UV is the GPU's, `v = 1 - t`.
 ///
 /// Returns `None` if the required topology attributes are absent/empty or the
 /// indices reference out-of-range points (malformed mesh). Rendering only —
@@ -1474,7 +1475,14 @@ pub fn build_usd_mesh(reader: &impl UsdRead, path: &SdfPath) -> Option<Mesh> {
     // colour. That misreads as a material/texture bug, which is the wrong place to
     // look. `None` (rather than empty) keeps the `uvs_per_vertex`/`per_corner` logic
     // below unchanged.
-    let uvs = Some(reader.points2(path, "primvars:st")).filter(|v: &Vec<[f32; 2]>| !v.is_empty());
+    //
+    // USD puts `st = (0, 0)` at the lower left of a picture (UsdUVTexture); a
+    // GPU texture has its origin at the upper left. The mesh carries the GPU's
+    // coordinate, so a picture stands on a USD mesh as it does in every other
+    // USD viewer.
+    let uvs = Some(reader.points2(path, "primvars:st"))
+        .filter(|v: &Vec<[f32; 2]>| !v.is_empty())
+        .map(|st| st.into_iter().map(|[s, t]| [s, 1.0 - t]).collect::<Vec<_>>());
 
     let n_corners = indices.len();
     let normals_per_vertex = normals.as_ref().is_some_and(|n| n.len() == points.len());
