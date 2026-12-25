@@ -293,10 +293,19 @@ pub(crate) fn inspect_input(
             lunco_twin::DocumentRole::RuntimeUi,
             slashed(rel)
         );
+        let path = slashed(rel);
+        let whole = |text: &str| -> Result<String, String> {
+            lunco_twin::DocumentRole::RuntimeUi.check_kind(&declared, text)?;
+            let parts = lunco_twin::document_part_paths(&path, text)?
+                .into_iter()
+                .map(|part| (read_text(Path::new(&part)), part))
+                .collect();
+            crate::runtime_ui_lint::with_parts(text, parts)
+        };
         match read_text(rel) {
-            Ok(text) => match lunco_twin::DocumentRole::RuntimeUi.check_kind(&declared, &text) {
-                Ok(()) => runtime_ui.extend(crate::runtime_ui_lint::manifest_facts(
-                    &slashed(rel),
+            Ok(text) => match whole(&text) {
+                Ok(text) => runtime_ui.extend(crate::runtime_ui_lint::manifest_facts(
+                    &path,
                     &text,
                     &input.files,
                     &read_text,

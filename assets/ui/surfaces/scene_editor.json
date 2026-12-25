@@ -1,0 +1,528 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "sandbox_joint_state",
+      "requires": "scene-editor",
+      "title": "Joint State",
+      "owner": "application",
+      "namespace": "sandbox_joint_state",
+      "template": "ui/joint_state.html",
+      "stylesheet": "ui/joint_state.css",
+      "interactive": true,
+      "bindings": {
+        "vessel": { "source": "vessel" },
+        "count": { "source": "count" },
+        "empty_title": {
+          "source": "state",
+          "map": { "no_vessel": "No vessel selected", "no_joints": "No joints", "joints": "No joints" }
+        },
+        "empty_text": {
+          "source": "state",
+          "map": {
+            "no_vessel": "Select a vessel in the viewport or Entity List to see its joints.",
+            "no_joints": "This vessel has no jointed parts. Select one with wheels, arms or hinges.",
+            "joints": "This vessel has no jointed parts. Select one with wheels, arms or hinges."
+          }
+        }
+      },
+      "data_sources": [{ "source": "joints", "key": "key" }],
+      "tables": [
+        {
+          "id": "joints",
+          "source": "joints",
+          "empty": "No joints",
+          "columns": [
+            { "field": "name", "header": "joint", "width": "14rem" },
+            { "field": "kind", "header": "type", "width": "6rem" },
+            { "field": "angle", "header": "angle rad", "width": "7rem", "align": "end" },
+            { "field": "omega", "header": "speed rad/s", "width": "7rem", "align": "end" },
+            { "field": "target", "header": "target rad/s", "width": "7rem", "align": "end" },
+            { "field": "torque", "header": "torque N m", "width": "7rem", "align": "end" },
+            { "field": "heading", "header": "heading rad", "width": "7rem", "align": "end" }
+          ]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "bottom", "group": "analysis", "perspective": "analysis" }
+    },
+    {
+      "id": "command_deck",
+      "requires": "scene-editor",
+      "title": "Command Deck",
+      "owner": "application",
+      "namespace": "command_deck",
+      "template": "ui/command_deck.html",
+      "stylesheet": "ui/command_deck.css",
+      "interactive": true,
+      "placement": { "mode": "panel", "slot": "right", "group": "builder" }
+    },
+    {
+      "id": "sandbox_inspector",
+      "requires": "scene-editor",
+      "title": "Scene Properties",
+      "owner": "application",
+      "namespace": "sandbox_inspector",
+      "template": "ui/property_panel.html",
+      "stylesheet": "ui/property_panel.css",
+      "interactive": true,
+      "data_sources": [{ "source": "choices", "key": "key" }],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "property-rows",
+          "key": "key",
+          "row_height": 26,
+          "template": "ui/property_value.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
+            "heading": "ui/property_heading.html",
+            "note": "ui/property_note.html",
+            "problem": "ui/property_problem.html",
+            "number": "ui/property_number.html",
+            "slider": "ui/property_slider.html",
+            "vector": "ui/property_vector.html",
+            "color": "ui/property_color.html",
+            "flag": "ui/property_flag.html",
+            "choice": "ui/property_choice.html",
+            "text": "ui/property_text.html",
+            "search": "ui/property_search.html",
+            "action": "ui/property_action.html"
+          },
+          "css": ["mark"]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "right", "group": "builder" }
+    },
+    {
+      "id": "authoring_review",
+      "requires": "scene-editor",
+      "title": "Authoring Review",
+      "owner": "application",
+      "namespace": "authoring_review",
+      "template": "ui/property_panel.html",
+      "stylesheet": "ui/property_panel.css",
+      "interactive": true,
+      "data_sources": [{ "source": "choices", "key": "key" }],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "property-rows",
+          "key": "key",
+          "row_height": 26,
+          "template": "ui/property_value.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
+            "heading": "ui/property_heading.html",
+            "note": "ui/property_note.html",
+            "problem": "ui/property_problem.html",
+            "number": "ui/property_number.html",
+            "slider": "ui/property_slider.html",
+            "vector": "ui/property_vector.html",
+            "color": "ui/property_color.html",
+            "flag": "ui/property_flag.html",
+            "choice": "ui/property_choice.html",
+            "text": "ui/property_text.html",
+            "search": "ui/property_search.html",
+            "action": "ui/property_action.html"
+          },
+          "css": ["mark"]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "right", "group": "editor" }
+    },
+    {
+      "id": "avatar_status",
+      "requires": "simulator",
+      "title": "Camera & Control",
+      "owner": "application",
+      "namespace": "avatar_status",
+      "template": "ui/property_panel.html",
+      "stylesheet": "ui/property_panel.css",
+      "interactive": true,
+      "data_sources": [{ "source": "choices", "key": "key" }],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "property-rows",
+          "key": "key",
+          "row_height": 26,
+          "template": "ui/property_value.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
+            "heading": "ui/property_heading.html",
+            "note": "ui/property_note.html",
+            "problem": "ui/property_problem.html",
+            "number": "ui/property_number.html",
+            "slider": "ui/property_slider.html",
+            "vector": "ui/property_vector.html",
+            "color": "ui/property_color.html",
+            "flag": "ui/property_flag.html",
+            "choice": "ui/property_choice.html",
+            "text": "ui/property_text.html",
+            "search": "ui/property_search.html",
+            "action": "ui/property_action.html"
+          },
+          "css": ["mark"]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "right", "group": "builder" }
+    },
+    {
+      "id": "usd_connection_canvas",
+      "requires": "scene-editor",
+      "title": "Connections",
+      "owner": "application",
+      "namespace": "usd_connection_canvas",
+      "template": "ui/connections.html",
+      "stylesheet": "ui/connections.css",
+      "interactive": true,
+      "bindings": {
+        "view_id": { "source": "view_id" },
+        "document": { "source": "document" },
+        "document_state": { "source": "document_state" },
+        "message": { "source": "message" },
+        "editing": { "source": "editing" },
+        "source_uri": { "source": "source_uri" },
+        "open_inspector": { "source": "open_inspector" },
+        "scene_fill": {
+          "source": "source",
+          "css": true,
+          "map": { "scene": "var(--highlight-color)", "document": "var(--button-background)" }
+        },
+        "document_fill": {
+          "source": "source",
+          "css": true,
+          "map": { "scene": "var(--button-background)", "document": "var(--highlight-color)" }
+        },
+        "topology_fill": {
+          "source": "mode",
+          "css": true,
+          "map": {
+            "topology": "var(--highlight-color)",
+            "interface": "var(--button-background)",
+            "bindings": "var(--button-background)"
+          }
+        },
+        "interface_fill": {
+          "source": "mode",
+          "css": true,
+          "map": {
+            "topology": "var(--button-background)",
+            "interface": "var(--highlight-color)",
+            "bindings": "var(--button-background)"
+          }
+        },
+        "bindings_fill": {
+          "source": "mode",
+          "css": true,
+          "map": {
+            "topology": "var(--button-background)",
+            "interface": "var(--button-background)",
+            "bindings": "var(--highlight-color)"
+          }
+        },
+        "inspector_fill": {
+          "source": "side",
+          "css": true,
+          "map": {
+            "none": "var(--button-background)",
+            "beside": "var(--highlight-color)",
+            "wide": "var(--button-background)"
+          }
+        },
+        "side_width": { "source": "side", "css": true, "map": { "none": "0px", "beside": "24rem", "wide": "100%" } }
+      },
+      "data_sources": [
+        { "source": "choices", "key": "key" },
+        { "source": "nodes", "key": "key" },
+        { "source": "ports", "key": "key" },
+        { "source": "wires", "key": "key" },
+        { "source": "wire_values", "key": "key" },
+        { "source": "node_menu", "key": "key" },
+        { "source": "canvas_menu", "key": "key" }
+      ],
+      "collections": [
+        {
+          "source": "path",
+          "container": "connections-path",
+          "key": "key",
+          "template": "ui/connections_path.html"
+        },
+        {
+          "source": "rows",
+          "container": "property-rows",
+          "key": "key",
+          "row_height": 26,
+          "template": "ui/property_value.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
+            "heading": "ui/property_heading.html",
+            "note": "ui/property_note.html",
+            "problem": "ui/property_problem.html",
+            "number": "ui/property_number.html",
+            "slider": "ui/property_slider.html",
+            "vector": "ui/property_vector.html",
+            "color": "ui/property_color.html",
+            "flag": "ui/property_flag.html",
+            "choice": "ui/property_choice.html",
+            "text": "ui/property_text.html",
+            "search": "ui/property_search.html",
+            "action": "ui/property_action.html"
+          },
+          "css": ["mark"]
+        }
+      ],
+      "diagrams": [
+        {
+          "id": "connections",
+          "nodes": "nodes",
+          "wires": "wires",
+          "ports": "ports",
+          "labels": "wire_values",
+          "trace": true,
+          "feedback_over_nodes": true,
+          "edit_action": "connections.change",
+          "select_action": "connections.select",
+          "open_action": "connections.open",
+          "menu": { "action": "connections.menu", "node": "node_menu", "canvas": "canvas_menu" },
+          "kinds": {
+            "card": {
+              "template": "ui/connections_card.html",
+              "far": "fill",
+              "width": 250,
+              "height": 96,
+              "picture": [6, 6, 36, 36],
+              "css": ["fill", "accent", "tint", "inset", "badge_color", "left_color", "right_color"]
+            },
+            "frame": {
+              "template": "ui/connections_frame.html",
+              "width": 250,
+              "height": 48,
+              "behind": true,
+              "css": ["frame_height", "tint"]
+            }
+          }
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "center", "group": "editor" }
+    },
+    {
+      "id": "sandbox_environment",
+      "requires": "scene-editor",
+      "title": "Environment",
+      "owner": "application",
+      "namespace": "sandbox_environment",
+      "template": "ui/environment.html",
+      "stylesheet": "ui/environment.css",
+      "interactive": true,
+      "bindings": {
+        "sun": { "source": "sun" },
+        "earthshine": { "source": "earthshine" },
+        "playing": { "source": "playing" },
+        "play_label": { "source": "playing", "map": { "true": "Pause", "false": "Play" } },
+        "time_start": { "source": "time_start" },
+        "time_end": { "source": "time_end" },
+        "seed": { "source": "seed" },
+        "legend": { "source": "legend", "css": true }
+      },
+      "data_sources": [{ "source": "pattern_options", "key": "key" }],
+      "placement": { "mode": "panel", "slot": "right", "group": "builder" }
+    },
+    {
+      "id": "entity_list",
+      "requires": "scene-editor",
+      "title": "Entities",
+      "owner": "application",
+      "namespace": "entity_list",
+      "template": "ui/tree_panel.html",
+      "stylesheet": "ui/tree_panel.css",
+      "interactive": true,
+      "data_sources": [{ "source": "rows", "key": "key" }, { "source": "selected", "key": "key" }],
+      "tables": [
+        {
+          "id": "tree",
+          "source": "rows",
+          "tree": { "selected": "selected" },
+          "columns": [{ "field": "label", "header": "" }],
+          "empty": "Nothing matches the search.",
+          "row_action": "tree.act"
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "left", "group": "builder" }
+    },
+    {
+      "id": "port_inspector",
+      "requires": "scene-editor",
+      "title": "Ports",
+      "owner": "application",
+      "namespace": "port_inspector",
+      "template": "ui/ports.html",
+      "stylesheet": "ui/ports.css",
+      "interactive": true,
+      "data_sources": [{ "source": "rows", "key": "key" }, { "source": "selected", "key": "key" }],
+      "tables": [
+        {
+          "id": "tree",
+          "source": "rows",
+          "tree": { "selected": "selected" },
+          "row_class": "class",
+          "columns": [
+            { "field": "label", "header": "" },
+            { "field": "note", "header": "", "width": "6rem", "align": "end" }
+          ],
+          "empty": "Nothing to list.",
+          "row_action": "tree.act"
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "left", "group": "analysis", "perspective": "analysis" }
+    },
+    {
+      "id": "port_details",
+      "requires": "scene-editor",
+      "title": "Port Details",
+      "owner": "application",
+      "namespace": "port_details",
+      "template": "ui/property_panel.html",
+      "stylesheet": "ui/property_panel.css",
+      "interactive": true,
+      "data_sources": [{ "source": "choices", "key": "key" }],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "property-rows",
+          "key": "key",
+          "row_height": 26,
+          "template": "ui/property_value.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
+            "heading": "ui/property_heading.html",
+            "note": "ui/property_note.html",
+            "problem": "ui/property_problem.html",
+            "number": "ui/property_number.html",
+            "slider": "ui/property_slider.html",
+            "vector": "ui/property_vector.html",
+            "color": "ui/property_color.html",
+            "flag": "ui/property_flag.html",
+            "choice": "ui/property_choice.html",
+            "text": "ui/property_text.html",
+            "search": "ui/property_search.html",
+            "action": "ui/property_action.html"
+          },
+          "css": ["mark"]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "right_bottom", "group": "analysis" }
+    },
+    {
+      "id": "usd_prim_tree",
+      "requires": "scene-editor",
+      "title": "Prims",
+      "owner": "application",
+      "namespace": "usd_prim_tree",
+      "template": "ui/tree_panel.html",
+      "stylesheet": "ui/tree_panel.css",
+      "interactive": true,
+      "data_sources": [
+        { "source": "rows", "key": "key" },
+        { "source": "selected", "key": "key" },
+        { "source": "menus", "key": "key" }
+      ],
+      "tables": [
+        {
+          "id": "tree",
+          "source": "rows",
+          "tree": { "selected": "selected", "menus": "menus" },
+          "columns": [
+            { "field": "label", "header": "" },
+            { "field": "note", "header": "", "width": "5rem", "align": "end" }
+          ],
+          "empty": "Nothing matches the search.",
+          "row_action": "tree.act"
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "left", "group": "editor" }
+    },
+    {
+      "id": "spawn_palette",
+      "requires": "scene-editor",
+      "title": "Spawn",
+      "owner": "application",
+      "namespace": "spawn_palette",
+      "template": "ui/spawn.html",
+      "stylesheet": "ui/placeables.css",
+      "interactive": true,
+      "collections": [
+        {
+          "source": "rows",
+          "container": "spawn-rows",
+          "key": "key",
+          "row_height": 28,
+          "template": "ui/spawn_entry.html",
+          "template_field": "kind",
+          "row_templates": { "group": "ui/list_group.html" },
+          "css": ["indent"]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "bottom", "group": "builder" }
+    },
+    {
+      "id": "tools_palette",
+      "requires": "scene-editor",
+      "title": "Tools",
+      "owner": "application",
+      "namespace": "tools_palette",
+      "template": "ui/tools.html",
+      "stylesheet": "ui/tools.css",
+      "interactive": true,
+      "data_sources": [{ "source": "brushes", "key": "key" }, { "source": "script_tools", "key": "key" }],
+      "placement": { "mode": "panel", "slot": "left", "group": "builder" }
+    },
+    {
+      "id": "cinematic_tools",
+      "requires": "scene-editor",
+      "title": "Cinematic",
+      "owner": "application",
+      "namespace": "cinematic_tools",
+      "template": "ui/cinematic.html",
+      "stylesheet": "ui/cinematic.css",
+      "interactive": true,
+      "bindings": {
+        "playing": { "source": "playing" },
+        "play_label": { "source": "playing", "map": { "true": "Pause", "false": "Play" } },
+        "time_start": { "source": "time_start" },
+        "time_end": { "source": "time_end" }
+      },
+      "placement": { "mode": "panel", "slot": "left", "group": "builder" }
+    },
+    {
+      "id": "rover_models",
+      "requires": "simulator",
+      "title": "Programs",
+      "owner": "application",
+      "namespace": "rover_models",
+      "template": "ui/programs.html",
+      "stylesheet": "ui/placeables.css",
+      "interactive": true,
+      "collections": [
+        {
+          "source": "rows",
+          "container": "programs-rows",
+          "key": "key",
+          "row_height": 28,
+          "template": "ui/program_entry.html"
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "left", "group": "builder" }
+    }
+  ]
+}

@@ -424,7 +424,7 @@ pub(crate) fn install(app: &mut App) {
                 update_example_path_catalog,
                 publish_welcome
                     .run_if(welcome_visible)
-                    .run_if(super::log_publication_due()),
+                    .run_if(lunco_exposure_core::publication_due()),
             )
                 .chain(),
         );

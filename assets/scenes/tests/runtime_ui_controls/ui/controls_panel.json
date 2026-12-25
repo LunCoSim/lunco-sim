@@ -1,0 +1,22 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "controls-panel",
+      "title": "controls-panel",
+      "namespace": "controls-panel",
+      "template": "ui/controls.html",
+      "stylesheet": "ui/controls.css",
+      "interactive": true,
+      "bindings": { "title": { "source": "title" } },
+      "data_sources": [{ "source": "parts", "key": "key" }, { "source": "views", "key": "key" }],
+      "placement": {
+        "mode": "window",
+        "anchor": "top_left",
+        "offset": [20, 80],
+        "width": 320,
+        "height": 500
+      }
+    }
+  ]
+}

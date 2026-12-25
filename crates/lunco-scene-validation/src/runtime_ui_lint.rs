@@ -4,7 +4,8 @@
 //! with the runtime UI manifest beside it (`runtime_surfaces.json`, which the
 //! documented layout keeps with its templates and stylesheets) and with each
 //! template that manifest renders under the stylesheet. Rust only reports
-//! what was written: every rule's selector and declarations, the template
+//! what was written, with the surfaces of the manifest's `parts` read as the
+//! manifest's own: every rule's selector and declarations, the template
 //! nodes each selector matches, and whether a matched node holds text. The
 //! authored policy decides which declarations are faults. A manifest or
 //! template that cannot be read is reported as such, so a missing pairing is
@@ -60,7 +61,19 @@ pub(crate) async fn read_companions(
         bytes.and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()))
     };
     let manifest = manifest_path(stylesheet);
-    let manifest_text = text(read(manifest.clone()).await);
+    let mut manifest_text = text(read(manifest.clone()).await);
+    if let Ok(root) = &manifest_text {
+        manifest_text = match lunco_twin::document_part_paths(&manifest, root) {
+            Ok(paths) => {
+                let mut parts = Vec::new();
+                for path in paths {
+                    parts.push((text(read(path.clone()).await), path));
+                }
+                with_parts(root, parts)
+            }
+            Err(error) => Err(error),
+        };
+    }
     let mut templates = Vec::new();
     let paths = match &manifest_text {
         Ok(manifest) => templates_for(manifest, stylesheet),
@@ -80,6 +93,41 @@ pub(crate) async fn read_companions(
         manifest: Some((manifest, manifest_text)),
         templates,
     }
+}
+
+/// The manifest `root` with the surfaces of its parts after its own, as one
+/// manifest text. Each part comes with its text or read error and its path.
+pub(crate) fn with_parts(
+    root: &str,
+    parts: Vec<(Result<String, String>, String)>,
+) -> Result<String, String> {
+    if parts.is_empty() {
+        return Ok(root.to_owned());
+    }
+    let parse = |path: &str, text: &str| -> Result<serde_json::Value, String> {
+        serde_json::from_str(text).map_err(|error| format!("{path}: {error}"))
+    };
+    let mut manifest = parse(MANIFEST_NAME, root)?;
+    let mut surfaces = match manifest.get_mut("surfaces").map(serde_json::Value::take) {
+        Some(serde_json::Value::Array(surfaces)) => surfaces,
+        _ => Vec::new(),
+    };
+    for (text, path) in parts {
+        let text = text.map_err(|error| format!("{path}: {error}"))?;
+        lunco_twin::DocumentRole::RuntimeUi.check_kind(&path, &text)?;
+        if let Some(serde_json::Value::Array(more)) = parse(&path, &text)?
+            .get_mut("surfaces")
+            .map(serde_json::Value::take)
+        {
+            surfaces.extend(more);
+        }
+    }
+    let fields = manifest
+        .as_object_mut()
+        .ok_or_else(|| format!("{MANIFEST_NAME}: the manifest is not an object"))?;
+    fields.remove("parts");
+    fields.insert("surfaces".to_owned(), serde_json::Value::Array(surfaces));
+    Ok(manifest.to_string())
 }
 
 /// Templates the manifest renders under `stylesheet`, as paths in the same
@@ -882,6 +930,21 @@ mod tests {
         .expect("template parses");
         assert_eq!(properties.declared, ["title"]);
         assert_eq!(properties.used, ["action", "title", "count"]);
+    }
+
+    #[test]
+    fn parts_give_their_surfaces_to_the_manifest() {
+        let root = r#"{"kind":"lunco.runtime-ui-manifest.v1","parts":["b.json"],"surfaces":[
+            {"template":"ui/a.html","stylesheet":"ui/a.css"}]}"#;
+        let part = r#"{"kind":"lunco.runtime-ui-manifest.v1","surfaces":[
+            {"template":"ui/b.html","stylesheet":"ui/a.css"}]}"#;
+        let merged = with_parts(root, vec![(Ok(part.to_owned()), "ui/b.json".to_owned())]).unwrap();
+        assert_eq!(
+            templates_for(&merged, "/twin/ui/a.css").unwrap(),
+            ["/twin/ui/a.html", "/twin/ui/b.html"]
+        );
+        let unread = with_parts(root, vec![(Err("gone".to_owned()), "ui/b.json".to_owned())]);
+        assert_eq!(unread.unwrap_err(), "ui/b.json: gone");
     }
 
     #[test]

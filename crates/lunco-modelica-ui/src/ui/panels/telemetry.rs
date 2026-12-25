@@ -32,7 +32,7 @@ pub(crate) fn install(app: &mut App) {
         (populate_telemetry_view_model, publish_model_state)
             .chain()
             .run_if(super::panel_visible(MODEL_STATE))
-            .run_if(super::log_publication_due()),
+            .run_if(lunco_exposure_core::publication_due()),
     );
 }
 

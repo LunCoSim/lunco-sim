@@ -38,13 +38,12 @@ fn publish_inspector(world: &mut World) {
 pub(crate) fn install(app: &mut App) {
     use lunco_core::AppSceneExt;
     app.init_scene_resource::<InspectorParts>();
-    let period = std::time::Duration::from_secs_f32(1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ);
     app.add_systems(
         Update,
         publish_inspector
             .in_set(lunco_workbench_core::view_model::ViewModelSet)
             .after(lunco_workbench_core::WorkbenchSnapshotPublishSet)
             .run_if(inspector_visible)
-            .run_if(bevy::time::common_conditions::on_real_timer(period)),
+            .run_if(lunco_exposure_core::publication_due()),
     );
 }

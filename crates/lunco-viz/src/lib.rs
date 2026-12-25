@@ -155,13 +155,8 @@ impl Plugin for LuncoVizPlugin {
             Update,
             (
                 plot_sheets::sync_sheets,
-                (plot_sheets::publish_sheets, plot_options::publish_options).run_if(
-                    bevy::time::common_conditions::on_real_timer(
-                        std::time::Duration::from_secs_f32(
-                            1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ,
-                        ),
-                    ),
-                ),
+                (plot_sheets::publish_sheets, plot_options::publish_options)
+                    .run_if(lunco_exposure_core::publication_due()),
                 plot_charts::feed_plots,
             )
                 .chain()

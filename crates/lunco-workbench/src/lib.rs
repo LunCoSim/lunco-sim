@@ -1026,13 +1026,6 @@ impl Plugin for WorkbenchPlugin {
     }
 }
 
-/// Runs a panel's publisher at the exposure rate.
-fn panel_publication_due() -> impl FnMut(Res<Time<Real>>) -> bool + Clone {
-    bevy::time::common_conditions::on_real_timer(std::time::Duration::from_secs_f32(
-        1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ,
-    ))
-}
-
 /// Transfer renderer-neutral registrations into the concrete shell once its
 /// layout exists. Registrations made before the shell are retained by the
 /// contract registry until this boundary; registrations made after the shell

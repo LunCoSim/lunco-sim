@@ -11,7 +11,6 @@ use lunco_capture::camera_feed::{
 use lunco_command_contracts::{Ack, OpId, Reject};
 use lunco_core::{Command, MarkClientLocalExt, on_command, register_commands};
 use lunco_core::{GlobalEntityId, SceneResource};
-use lunco_ui::RuntimeUiSurface;
 use lunco_workbench_core::scene::CurrentScenePath;
 use lunco_workbench_core::{PerspectiveId, WorkbenchSnapshot, scene_window_perspective};
 use lunco_workbench_state::{
@@ -118,14 +117,12 @@ fn inspect_camera_hud_windows(
     _: On<InspectCameraHudWindows>,
     feeds: Res<CameraFeeds>,
     state: Res<CameraFeedUiState>,
-    surfaces: Query<(&RuntimeUiSurface, &Visibility)>,
+    surfaces: Res<lunco_ui::RuntimeUiSurfaceRects>,
     anchors: Res<lunco_workbench_core::presentation::HelpAnchors>,
 ) -> Result<Ack, String> {
     let rect = |surface: &str| {
         surfaces
-            .iter()
-            .find(|(root, shown)| root.id() == surface && **shown == Visibility::Visible)
-            .and_then(|(root, _)| root.placed_rect())
+            .get(surface)
             .map(|r| [r.min.x, r.min.y, r.width(), r.height()])
     };
     let views: Vec<_> = feeds

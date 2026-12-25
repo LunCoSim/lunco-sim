@@ -145,7 +145,7 @@ pub(crate) fn install(app: &mut App) {
             Update,
             (
                 sync_texts,
-                publish_code.run_if(super::log_publication_due()),
+                publish_code.run_if(lunco_exposure_core::publication_due()),
             )
                 .chain(),
         );

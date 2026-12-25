@@ -22,15 +22,6 @@ fn panel_visible(
     }
 }
 
-/// Whether the logs shown as HTML tables may be published again, at most once
-/// per exposure period.
-fn log_publication_due()
--> impl FnMut(bevy::prelude::Res<bevy::time::Time<bevy::time::Real>>) -> bool + Clone {
-    bevy::time::common_conditions::on_real_timer(std::time::Duration::from_secs_f32(
-        1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ,
-    ))
-}
-
 pub mod canvas_diagram;
 pub mod canvas_projection;
 pub mod code_editor;

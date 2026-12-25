@@ -83,7 +83,7 @@ pub(crate) fn install(app: &mut App) {
             Update,
             publish_properties
                 .run_if(super::panel_visible(PROPERTIES))
-                .run_if(super::log_publication_due()),
+                .run_if(lunco_exposure_core::publication_due()),
         );
 }
 

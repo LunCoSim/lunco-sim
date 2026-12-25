@@ -37,7 +37,7 @@ fi
 known="$({
     grep -rhoE '"[A-Za-z0-9_.-]+"' assets/scripting assets/scenarios --include='*.rhai' --exclude-dir=tests
     grep -rhoE '"[A-Za-z0-9_.-]+"' crates/*/src --include='*.rs'
-    grep -hoE '"[A-Za-z0-9_.-]+"' assets/ui/runtime_surfaces.json
+    grep -hoE '"[A-Za-z0-9_.-]+"' assets/ui/runtime_surfaces.json assets/ui/surfaces/*.json
 } | tr -d '"' | sort -u)"
 
 unknown="$(awk '

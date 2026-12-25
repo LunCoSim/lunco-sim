@@ -1,0 +1,103 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "camera_view",
+      "requires": "camera-views",
+      "title": "Camera view",
+      "owner": "application",
+      "namespace": "camera_view",
+      "instances": true,
+      "template": "ui/camera_view.html",
+      "stylesheet": "ui/camera_view.css",
+      "interactive": true,
+      "gate": "interactive_scene_view",
+      "draggable": true,
+      "resizable": true,
+      "resize_min_size": [
+        360,
+        180
+      ],
+      "data_sources": [
+        {
+          "source": "cameras",
+          "key": "key"
+        },
+        {
+          "source": "resolutions",
+          "key": "key"
+        }
+      ],
+      "placement": {
+        "mode": "window",
+        "region": "scene_viewport",
+        "anchor": "top_left",
+        "offset": [
+          16,
+          52
+        ],
+        "width": 420,
+        "height": 300
+      }
+    },
+    {
+      "id": "camera_image_controls",
+      "requires": "camera-views",
+      "title": "Camera image",
+      "owner": "application",
+      "namespace": "camera_image_controls",
+      "template": "ui/camera_image_controls.html",
+      "stylesheet": "ui/camera_view.css",
+      "interactive": true,
+      "gate": "interactive_scene_view",
+      "overlay": true,
+      "draggable": true,
+      "data_sources": [
+        {
+          "source": "choices",
+          "key": "key"
+        }
+      ],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "property-rows",
+          "key": "key",
+          "row_height": 26,
+          "template": "ui/property_value.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
+            "heading": "ui/property_heading.html",
+            "note": "ui/property_note.html",
+            "problem": "ui/property_problem.html",
+            "number": "ui/property_number.html",
+            "slider": "ui/property_slider.html",
+            "vector": "ui/property_vector.html",
+            "color": "ui/property_color.html",
+            "flag": "ui/property_flag.html",
+            "choice": "ui/property_choice.html",
+            "text": "ui/property_text.html",
+            "search": "ui/property_search.html",
+            "action": "ui/property_action.html"
+          },
+          "css": [
+            "mark"
+          ]
+        }
+      ],
+      "placement": {
+        "mode": "window",
+        "anchor": "top_right",
+        "offset": [
+          -24,
+          96
+        ],
+        "width": 520,
+        "height": 520,
+        "fit_content": true
+      }
+    }
+  ]
+}

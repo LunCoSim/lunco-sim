@@ -531,8 +531,8 @@ instead of being assigned a fallback owner.
 `ValidateAsset` reads a `.css` file as kind `runtime_ui`
 (`crates/lunco-scene-validation/src/runtime_ui_lint.rs`). A stylesheet alone
 cannot say what it styles, so the facts pair it with the `runtime_surfaces.json`
-beside it (the documented layout keeps the manifest, templates and stylesheets
-together in `ui/`) and with every template that manifest renders under the
+beside it and the parts that manifest names (the documented layout keeps the
+manifest, templates and stylesheets together in `ui/`) and with every template that manifest renders under the
 stylesheet: a surface's own template and its collection row templates, or a
 workspace page's. The companions are read through the same reader as the
 stylesheet: the registered asset reader for `lunco://` and `twin://` sources,
@@ -541,7 +541,7 @@ the admitted bounded file reader for files. Templates are read for element,
 
 ```
 facts.stylesheet   path of the stylesheet
-facts.manifest     #{ path, readable, error } of runtime_surfaces.json, or ()
+facts.manifest     #{ path, readable, error } of runtime_surfaces.json with its parts, or ()
 facts.templates[]  #{ path, readable, error }
 facts.rules[]      #{ selector, line, declarations[] #{ property, value },
                       matches[] #{ template, element, id, classes[], holds_text },

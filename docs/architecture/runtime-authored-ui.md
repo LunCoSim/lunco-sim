@@ -219,8 +219,10 @@ a projection under the current primary mount can supply its runtime state.
 
 The shipped luncosim surfaces live in [`assets/ui/`](../../assets/ui/):
 
-- [`runtime_surfaces.json`](../../assets/ui/runtime_surfaces.json) registers each
-  surface.
+- [`runtime_surfaces.json`](../../assets/ui/runtime_surfaces.json) is the
+  declared manifest. It names its parts, and each file under
+  [`surfaces/`](../../assets/ui/surfaces/) registers the surfaces of one
+  feature (see [manifest parts](#manifest-parts)).
 - `*.html` files describe retained structure and declared properties.
 - `*.css` files describe the presentation and import
   [`runtime_fonts.css`](../../assets/ui/runtime_fonts.css).
@@ -253,7 +255,7 @@ Choose the owner by what the control acts on. The built-in download card is
 application-owned and sets `"overlay": true` to draw above dock panels. This flag
 controls paint order and pointer priority independently of the owner. The
 required-data notice is a system surface, which always draws above both.
-[Shipped manifest entries](../../assets/ui/runtime_surfaces.json)
+[Shipped manifest entries](../../assets/ui/surfaces/system.json)
 
 For an application surface, reserve a dedicated `id` and `namespace` and
 publish the snapshot through `EngineExposures` with
@@ -517,7 +519,29 @@ The fields are:
 | `draggable` | Allows a `window` surface root to move with primary-button dragging. The user position is clamped to the live logical target, keyed by stable `id`, and reset to the authored anchor with a primary-button double click. `viewport`, `panel` and `dock_panel` roots cannot opt in. The shipped `celestial-view` switcher opts in and also has a surface-specific reset in View ▸ HUDs ▸ Built-in HUDs. |
 | `resizable` | Allows a `window` surface root to resize from a descendant tagged `tag:ui_resize_handle="true"`. The runtime clamps the minimum and live-target size and stores it with the Twin's existing layout override. |
 | `resize_min_size` | Optional `[width, height]` logical minimum for a resizable window; defaults to `[320, 200]` and cannot exceed the authored window size. |
-| `placement` | The outer rectangle and its relationship to the workbench. |
+| `placement` | The outer rectangle and its relationship to the workbench. A `window` placement with `"fit_content": true` is as tall as its content, up to the authored `height`; see [placement](#placement-and-workbench-coexistence). |
+
+#### Manifest parts
+
+A manifest can keep its surfaces in several files, so that a feature is added
+by adding files and two features do not edit the same one:
+
+```json
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "parts": ["surfaces/camera.json", "surfaces/guidance.json"]
+}
+```
+
+Each part is a document of the same `kind` with its own `surfaces`, named by
+a path relative to the manifest's folder. The declared document stays the one
+entry point: the surfaces of the parts follow its own in the order named, and
+the result is validated as one manifest, so ids and namespaces are unique
+across parts. A part names no parts of its own. A path that leaves the folder,
+is listed twice or is not a `.json` file, and a part that cannot be read or
+has another `kind`, refuse the whole manifest with a message naming the part.
+Editing a part reloads the manifest like editing the declared file. A Twin's
+manifest takes parts the same way.
 
 The manifest loader rejects unknown fields, duplicate surface IDs/namespaces or
 callbacks, unsafe relative paths, empty contract names, and non-finite or
@@ -1067,6 +1091,24 @@ with `RuntimeUiImages::request`, which reads and decodes it off the main thread
 within a byte budget and reports a failure as text. The owner resolves addresses
 of its own scheme, such as `modelica://`, and calls `retain` with those it still
 shows.
+
+### Boxes that keep a shape
+
+`tag:ui_fit="16/9"` on a node makes it the largest box of that width to height
+ratio that fits inside its parent, whatever the parent's size, and
+`tag:ui_fit="fill"` makes it fill the parent. The value can be a template
+property, so the owner publishes the shape and never a pixel size:
+
+```html
+<property name="aspect">fill</property>
+<node tag:class="camera-frame">
+  <image id="camera-image" tag:class="camera-image" tag:ui_fit="{aspect}" />
+</node>
+```
+
+Give the node `flex-shrink: 0` and let the parent centre it. The runtime sets
+the node's width and height when the parent's size or the tag changes; a value
+that is neither `fill` nor two positive numbers raises `control-invalid`.
 
 ### Recording a key
 
@@ -1741,10 +1783,31 @@ ui.property("state", state_label);
 ui.property("state_color", "var(--ok-color)");
 ```
 
-The actual producer should be scheduled with the engine and protected by
-Bevy change detection or a producer-owned fingerprint. Continuous inputs are
-coalesced to the bounded exposure cadence (`EXPOSURE_UPDATE_HZ`, currently
-20 Hz); discrete lifecycle facts should use an event observer. The preparation
+Schedule the producer with one of the two gates of `lunco-exposure-core`
+instead of writing its condition by hand:
+
+```rust
+// Live values: at most once per exposure period (`EXPOSURE_UPDATE_HZ`, 20 Hz).
+app.add_systems(Update, publish_joints.run_if(lunco_exposure_core::publication_due()));
+
+// Values that all come from resources: only when one of them changed, and
+// while the namespace has nothing published (at the start, after a scene change).
+app.add_systems(
+    Update,
+    publish_workspace.run_if(lunco_exposure_core::republish_when!(
+        WORKSPACE; WorkspaceResource, ModelicaDocuments, WorkbenchSnapshot
+    )),
+);
+```
+
+A publisher behind `republish_when!` does not run while idle. Name every
+resource the publisher reads; when it also has a visibility condition, name
+`WorkbenchSnapshot`, so that showing the panel publishes. A producer with inputs
+the macro cannot name, such as queries, keeps its own fingerprint in a `Local`
+under `publication_due()`. So does one whose result depends on time: a
+publisher that calls `RuntimeUiForms::follow_application` releases a field the
+user has just changed only on a later run. Discrete lifecycle facts should use an event
+observer. The preparation
 owner compares the complete typed facts, telemetry, derived vessel data and
 caller identity before admitting work. Equal snapshots retain their published
 view; advancing the caller's time sample or sequence alone does not rerun a
@@ -1837,7 +1900,20 @@ The four placement modes are:
 | `viewport` | Full-window overlay, useful for HUDs that frame the 3D scene. |
 | `panel` | The surface is a dock panel of its own, declared without Rust or egui. See [HTML dock panels](#html-dock-panels). |
 | `dock_panel` | Surface aligned to a workbench panel that another owner registers, using its authoritative `PanelRects` rectangle and an optional logical-point `inset`. |
-| `window` | Fixed logical-point rectangle anchored at a window corner or center, with an offset and explicit width/height. |
+| `window` | Fixed logical-point rectangle anchored at a window corner or center, with an offset and explicit width/height. With `"fit_content": true` the height follows the content. |
+
+A window that sets `"fit_content": true` is as tall as its children need, and
+no taller than its authored `height`; a child with `overflow-y: scroll` counts
+with all it holds, so the window grows until the limit and scrolls after it.
+The height is measured from the laid out children whenever one of them changes
+size, so the template needs no fixed height and the owner publishes none. It
+cannot be combined with `resizable`, where the user chooses the size.
+
+Rust that needs to know where a surface is reads the resource
+`RuntimeUiSurfaceRects`: `get(id)` gives the logical rectangle of a surface
+that is mounted, visible and placed, and nothing otherwise. It changes only
+when a surface or its visibility does, so a command handler or a change-driven
+system can read it without a query of its own.
 
 Set `interactive: true` only when the surface contains controls that should own
 pointer input. A control becomes an input owner by declaring HUI
@@ -1930,7 +2006,9 @@ with their stylesheets. `scenes/tests/engine_panels.usda` and
    here; leave titles, hints and colours to the HTML.
 2. **Turn buttons into typed commands.** Reuse the command the button sent, or
    add one in the domain crate that returns an error it can report.
-3. **Register the surface** in `assets/ui/runtime_surfaces.json` with the old
+3. **Register the surface** in the file of its feature under
+   `assets/ui/surfaces/`, or in a new file named in the `parts` of
+   `assets/ui/runtime_surfaces.json`, with the old
    panel id as `id` and `namespace`, `"owner": "application"`, `requires`, and a
    `panel` placement with the old slot, group and perspective. Saved layouts,
    perspective policies and tutorial anchors (`panel.<id>`) then keep working.
@@ -1951,7 +2029,10 @@ with their stylesheets. `scenes/tests/engine_panels.usda` and
    that provides its capability, and by editing the HTML and CSS while the app
    runs. Add its behaviour to an authored scene test, and compare
    `InterfaceTimings` before and after with
-   `scenes/tests/interface_cost/runner.usda`.
+   `scenes/tests/interface_cost/runner.usda`. Its `surface <id>` rows give
+   the time of each projection of new values into that surface and, as
+   `count`, how often its values changed: a count that grows while nothing on
+   screen changes is a publisher without a gate.
 
 The window World has no simulation components. A panel that asks "can this be
 controlled" or "is this moving" reads the mirrored role, snapshot or port
@@ -2018,7 +2099,7 @@ On a native desktop session, the Bevy asset watcher reloads runtime UI assets:
 |---|---|---|
 | `assets/ui/*.html` | HUI rebuilds the affected retained surface tree. | No |
 | `assets/ui/*.css` or an imported stylesheet | Flair reparses and reapplies the affected stylesheet. | No |
-| `assets/ui/runtime_surfaces.json` | The manifest bridge replaces the registered surface roots and re-registers actions. | No |
+| `assets/ui/runtime_surfaces.json` or one of its parts | The manifest bridge replaces the registered surface roots and re-registers actions. | No |
 | `assets/ui/runtime_fonts.css` | The stylesheet is reapplied; verify the font asset is available. | No, normally |
 | Rust exposure producer or action observer | Requires a rebuild of the production binary and a controlled session replacement. | Yes |
 | `ReloadShader` | Queues reload for active WESL assets only; bare engine paths resolve the canonical `lunco://` identity, explicit sources stay exact, and an empty path covers every loaded WESL asset. A missing active target fails visibly. | No, but unrelated |
@@ -2156,6 +2237,9 @@ does not declare, and a `{name}` the template uses without declaring it (see
   presentation.
 - Need to inspect the engine side: query `ReadExposures` and compare its
   revision before looking at rendering code.
+- A frame got slower: `ResetInterfaceTimings`, wait, then `InterfaceTimings`
+  and read the `surface <id>` rows to see which surface took new values, how
+  often and for how long.
 
 ## Script-driven HUD cards
 

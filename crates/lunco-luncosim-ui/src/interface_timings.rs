@@ -1,7 +1,8 @@
 //! What the interface costs per frame, read from its tracing spans.
 //!
 //! The workbench marks each egui pass, its shell, its menus and every visible
-//! panel with a span, and its frame limiter with another. [`TimingLayer`] keeps
+//! panel with a span, and its frame limiter with another. The HTML layer marks
+//! each projection of published values into a surface. [`TimingLayer`] keeps
 //! the recent durations of those spans and ignores all others. The query
 //! `InterfaceTimings` reports them and `ResetInterfaceTimings` starts a new
 //! measurement.
@@ -22,6 +23,7 @@ use lunco_api_core::{ApiQuerySchema, ApiValue, api_value};
 
 const PASS: &str = "workbench_ui_pass";
 const PANEL: &str = "workbench_panel_render";
+const SURFACE: &str = "workbench_surface_apply";
 const PACING: &str = "frame_pacing";
 /// Durations kept per name.
 const SAMPLES: usize = 2048;
@@ -89,7 +91,7 @@ pub(crate) struct TimingLayer {
 
 /// Kept with each measured span while it is open.
 struct Measured {
-    /// The panel or reason the span names.
+    /// The panel, surface or reason the span names.
     detail: String,
     entered: Option<Instant>,
     total: Duration,
@@ -100,13 +102,13 @@ struct Detail(String);
 
 impl tracing::field::Visit for Detail {
     fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-        if matches!(field.name(), "panel" | "reason") {
+        if matches!(field.name(), "panel" | "surface" | "reason") {
             self.0 = value.to_owned();
         }
     }
 
     fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-        if matches!(field.name(), "panel" | "reason") {
+        if matches!(field.name(), "panel" | "surface" | "reason") {
             self.0 = format!("{value:?}");
         }
     }
@@ -188,6 +190,8 @@ where
         let part = span.name().trim_start_matches("workbench_");
         let label = if span.name() == PANEL {
             format!("panel {}", measured.detail)
+        } else if span.name() == SURFACE {
+            format!("surface {}", measured.detail)
         } else {
             part.trim_end_matches("_render").replace('_', " ")
         };
@@ -214,7 +218,7 @@ impl ApiQueryProvider for InterfaceTimingsProvider {
     fn schema(&self) -> ApiQuerySchema {
         ApiQuerySchema {
             name: self.name().to_owned(),
-            description: Some("Read what the interface cost since `ResetInterfaceTimings`: `frame` (all work of a window frame, without the frame limiter's wait), `pass` (one egui pass), `shell`, `custom menus`, and `panel <id>` for each egui dock panel body, which includes the empty body around an HTML panel. HTML layout and drawing are part of `frame` only.".to_owned()),
+            description: Some("Read what the interface cost since `ResetInterfaceTimings`: `frame` (all work of a window frame, without the frame limiter's wait), `pass` (one egui pass), `shell`, `custom menus`, and `panel <id>` for each egui dock panel body, which includes the empty body around an HTML panel, and `surface <id>` for each projection of newly published values into an HTML surface, whose `count` is how often its values changed. HTML layout and drawing are part of `frame` only.".to_owned()),
             parameters: Some(Vec::new()),
             exactly_one_of: Vec::new(),
             response: Some("{ timings: [{ name: string, count: u64, mean_ms: f64, median_ms: f64, p95_ms: f64, max_ms: f64 }], slowest_passes: [{ ms: f64, reason: string, parts: [{ name: string, ms: f64 }] }] }. The last 2048 durations of each name count.".to_owned()),

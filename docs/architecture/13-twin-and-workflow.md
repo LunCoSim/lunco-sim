@@ -735,6 +735,14 @@ kind is …`. Another JSON file of the same kind, such as a draft or test copy,
 is never read. The engine scope must declare `input_bindings` and
 `runtime_ui`; a Twin declares only what it overrides or adds.
 
+A `runtime_ui` document may name `"parts"`: further `.json` files of the same
+kind, by a path relative to its folder (`DocumentRole::has_parts`,
+`document_part_paths`). The parts are loaded with the document and delivered
+in its record as `JsonAssetRecord::parts`, each with its text or the reason it
+could not be read; the role's owner merges them
+([manifest parts](runtime-authored-ui.md#manifest-parts)). A part is reached
+only through the declared document and names no parts of its own.
+
 A rejected declaration is reported where it is authored: opening the Twin emits
 one `TWIN_MANIFEST_DOCUMENTS_INVALID` warning listing every problem, and
 `ValidateTwin` reports each one as an error. The production gate is

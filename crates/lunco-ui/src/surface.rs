@@ -212,14 +212,6 @@ impl RuntimeUiSurface {
         &self.layout_id
     }
 
-    /// Where the surface is placed, in logical pixels; `None` until it is
-    /// mounted and placed.
-    pub fn placed_rect(&self) -> Option<egui::Rect> {
-        self.applied_placement
-            .filter(|_| self.mounted)
-            .map(|placement| placement.rect)
-    }
-
     /// Return whether HUI has mounted the retained surface tree.
     pub fn is_mounted(&self) -> bool {
         self.mounted
@@ -228,6 +220,55 @@ impl RuntimeUiSurface {
     /// Return the last resolved outer rectangle, if placement has completed.
     pub fn applied_rect(&self) -> Option<egui::Rect> {
         self.applied_placement.map(|placement| placement.rect)
+    }
+}
+
+/// Where each surface is drawn, by surface id, in logical pixels. A surface
+/// that is hidden, not mounted or not placed yet has no entry. Command and
+/// query handlers read this instead of the surface entities.
+#[derive(Resource, Default, Debug, PartialEq)]
+pub struct RuntimeUiSurfaceRects(HashMap<String, egui::Rect>);
+
+impl RuntimeUiSurfaceRects {
+    /// Where the surface `id` is drawn; `None` while it is not.
+    pub fn get(&self, id: &str) -> Option<egui::Rect> {
+        self.0.get(id).copied()
+    }
+
+    /// Every drawn surface with its rectangle.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, egui::Rect)> {
+        self.0.iter().map(|(id, rect)| (id.as_str(), *rect))
+    }
+}
+
+/// Keep [`RuntimeUiSurfaceRects`] to the surfaces as they are drawn. It reads
+/// the surfaces only when one of them, or what is in sight, has changed.
+pub(crate) fn publish_runtime_ui_surface_rects(
+    changed: Query<
+        (),
+        (
+            With<RuntimeUiSurface>,
+            Or<(Changed<RuntimeUiSurface>, Changed<Visibility>)>,
+        ),
+    >,
+    mut removed: RemovedComponents<RuntimeUiSurface>,
+    roots: Query<(&RuntimeUiSurface, &Visibility)>,
+    mut rects: ResMut<RuntimeUiSurfaceRects>,
+) {
+    let gone = removed.read().count() > 0;
+    if !gone && changed.is_empty() {
+        return;
+    }
+    let drawn = || {
+        roots
+            .iter()
+            .filter(|(root, shown)| root.mounted && **shown == Visibility::Visible)
+            .filter_map(|(root, _)| Some((&root.layout_id, root.applied_placement?.rect)))
+    };
+    let same = drawn().count() == rects.0.len()
+        && drawn().all(|(id, rect)| rects.0.get(id) == Some(&rect));
+    if !same {
+        rects.0 = drawn().map(|(id, rect)| (id.clone(), rect)).collect();
     }
 }
 
@@ -321,6 +362,16 @@ pub(crate) fn spawn_runtime_ui_surface(
     }
     if definition.resizable {
         entity.observe(emit_runtime_ui_surface_resize);
+    }
+    if let RuntimeUiPlacementDefinition::Window {
+        fit_content: true,
+        height,
+        ..
+    } = &definition.placement
+    {
+        entity.insert(fit::FitsContent {
+            max_height: *height,
+        });
     }
 }
 
@@ -708,6 +759,10 @@ pub(crate) fn apply_runtime_ui_exposures(
             continue;
         };
 
+        // `InterfaceTimings` reports each projection as `surface <id>`.
+        let _projection =
+            bevy::log::info_span!("workbench_surface_apply", surface = %surface.layout_id)
+                .entered();
         let mut properties_changed = false;
         let mut style = existing_style.as_deref().cloned().unwrap_or_default();
         let mut style_changed = false;

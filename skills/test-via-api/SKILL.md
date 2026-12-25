@@ -421,7 +421,7 @@ remain on the interaction cadence.
 The native `luncosim` UI watches the retained runtime surfaces under
 `assets/ui/`. Edit a surface's `.html` or `.css` in place and inspect the same
 window; HUI rebuilds the affected template and Flair reapplies the stylesheet
-without a binary rebuild or relaunch. Editing `runtime_surfaces.json` rebuilds
+without a binary rebuild or relaunch. Editing `runtime_surfaces.json` or a part under `surfaces/` rebuilds
 the registered surface roots and action bindings. Rust exposure producers and
 action observers still require a rebuilt production binary.
 

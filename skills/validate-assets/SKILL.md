@@ -227,7 +227,7 @@ the stage, or silently save. See the [model-authoring guide](../../docs/scriptin
 | `.usd`/`.usda`/`.usdc` | byte-layer preparation → **compose the reference closure** → strict `WheelParams::read` on every `PhysxVehicleWheelAPI` prim | yes |
 | `.wesl` | syntax, and the `struct Material` uniform + `//!@` annotations; `luncosim --validate` also compiles the shader with its imports, for this file and for every shader that a USD scene or Twin scene uses. Twin validation checks the syntax of every `.wesl` file in the folder | yes; a missing `struct Material` is a warning |
 | `.rhai` | `rhai::Engine::new().compile()`, nothing executed | yes |
-| `.css` | runtime UI stylesheet split into rules, paired with the `runtime_surfaces.json` beside it and its templates, + authored `lint.runtime_ui` policy (`scale-over-text`, `scale-unchecked`) | yes, for an unbalanced stylesheet; lint findings are warnings |
+| `.css` | runtime UI stylesheet split into rules, paired with the `runtime_surfaces.json` beside it, the parts it names and its templates, + authored `lint.runtime_ui` policy (`scale-over-text`, `scale-unchecked`) | yes, for an unbalanced stylesheet; lint findings are warnings |
 | anything else | `unsupported extension` error | yes |
 
 USD extensions enter the same byte-layer owner. Text layers compose normally.

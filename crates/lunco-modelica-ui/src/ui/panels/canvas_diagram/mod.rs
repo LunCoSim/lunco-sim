@@ -64,7 +64,7 @@ pub use pulse::{Flashing, Pulse, drive_pending_api_connections, drive_pending_ap
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<publish::DiagramFeed>().add_systems(
         Update,
-        publish::publish.run_if(super::log_publication_due()),
+        publish::publish.run_if(lunco_exposure_core::publication_due()),
     );
     edits::install(app);
     drops::install(app);

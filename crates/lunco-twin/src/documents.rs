@@ -6,6 +6,10 @@
 //! its role and checks the document's `kind` as its format version, so two
 //! files of one kind never compete and a draft or test copy may sit beside the
 //! declared file.
+//!
+//! A document of a role with parts ([`DocumentRole::has_parts`]) may be kept in
+//! several files: it names the others in `parts`, and each part is a document
+//! of the same kind that its owner reads with it.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -70,6 +74,12 @@ impl DocumentRole {
         )
     }
 
+    /// Whether a document of this role may name parts: further files of the
+    /// same kind, read with it. See [`document_part_paths`].
+    pub fn has_parts(self) -> bool {
+        matches!(self, DocumentRole::RuntimeUi)
+    }
+
     /// The role named by a `[documents]` key.
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|role| role.key() == key)
@@ -99,6 +109,46 @@ impl std::fmt::Display for DocumentRole {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.key())
     }
+}
+
+/// The files a declared document names in `parts`, as paths in the form of
+/// `document_path`. Each part is a `.json` path relative to the document's
+/// folder that stays inside it; a document without `parts` has none.
+pub fn document_part_paths(document_path: &str, text: &str) -> Result<Vec<String>, String> {
+    let value: serde_json::Value = serde_json::from_str(text)
+        .map_err(|error| format!("{document_path}: the file is not valid JSON: {error}"))?;
+    let Some(parts) = value.get("parts") else {
+        return Ok(Vec::new());
+    };
+    let folder = document_path
+        .rfind('/')
+        .map_or("", |slash| &document_path[..=slash]);
+    let mut paths = Vec::new();
+    for part in parts
+        .as_array()
+        .ok_or_else(|| format!("{document_path}: `parts` must be a list of file paths"))?
+    {
+        let relative = part
+            .as_str()
+            .ok_or_else(|| format!("{document_path}: `parts` must be a list of file paths"))?;
+        let path = Path::new(relative);
+        if relative.is_empty() || relative.contains('\\') || !crate::is_safe_child_path(path) {
+            return Err(format!(
+                "{document_path}: part `{relative}` must be a relative path with `/` that stays inside the document's folder"
+            ));
+        }
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            return Err(format!(
+                "{document_path}: part `{relative}` must be a .json file"
+            ));
+        }
+        let path = format!("{folder}{relative}");
+        if path == document_path || paths.contains(&path) {
+            return Err(format!("{document_path}: part `{relative}` is named twice"));
+        }
+        paths.push(path);
+    }
+    Ok(paths)
 }
 
 /// The engine library's `documents.toml`: its `[documents]` table.
@@ -218,6 +268,29 @@ mod tests {
         ]) {
             assert!(problem.starts_with("twin.toml [documents] "), "{problem}");
             assert!(problem.contains(fragment), "{problem}");
+        }
+    }
+
+    #[test]
+    fn parts_are_paths_beside_the_document() {
+        let parts = |text: &str| document_part_paths("twin://probe/ui/surfaces.json", text);
+        assert_eq!(parts(r#"{"kind":"k"}"#), Ok(Vec::new()));
+        assert_eq!(
+            parts(r#"{"parts":["camera.json","hud/status.json"]}"#),
+            Ok(vec![
+                "twin://probe/ui/camera.json".to_owned(),
+                "twin://probe/ui/hud/status.json".to_owned()
+            ])
+        );
+        for (text, fragment) in [
+            (r#"{"parts":"camera.json"}"#, "must be a list"),
+            (r#"{"parts":["../camera.json"]}"#, "stays inside"),
+            (r#"{"parts":["camera.toml"]}"#, ".json file"),
+            (r#"{"parts":["a.json","a.json"]}"#, "named twice"),
+            (r#"{"parts":["surfaces.json"]}"#, "named twice"),
+        ] {
+            let error = parts(text).unwrap_err();
+            assert!(error.contains(fragment), "{error}");
         }
     }
 

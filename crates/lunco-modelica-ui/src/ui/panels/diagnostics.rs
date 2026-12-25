@@ -169,7 +169,7 @@ pub(crate) fn install(app: &mut App) {
             refresh_diagnostics,
             publish_diagnostics
                 .run_if(diagnostics_visible)
-                .run_if(super::log_publication_due()),
+                .run_if(lunco_exposure_core::publication_due()),
         )
             .chain(),
     );

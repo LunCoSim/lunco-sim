@@ -1,0 +1,227 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "system-menu",
+      "title": "System menu",
+      "owner": "system",
+      "template": "ui/system_menu.html",
+      "stylesheet": "ui/system_menu.css",
+      "namespace": "system-menu",
+      "interactive": true,
+      "modal": true,
+      "dismiss_action": "system.close",
+      "placement": { "mode": "viewport" }
+    },
+    {
+      "id": "system-notice",
+      "title": "System notice",
+      "owner": "system",
+      "template": "ui/system_notice.html",
+      "stylesheet": "ui/system_notice.css",
+      "namespace": "system-notice",
+      "interactive": true,
+      "placement": { "mode": "window", "anchor": "top_center", "offset": [0, 48], "width": 520, "height": 170 }
+    },
+    {
+      "id": "update-notice",
+      "title": "LunCoSim update",
+      "owner": "system",
+      "template": "ui/update_notice.html",
+      "stylesheet": "ui/update_notice.css",
+      "namespace": "update-notice",
+      "bindings": {
+        "text": { "source": "text" },
+        "error": { "source": "error" },
+        "progress_width": { "source": "progress_width", "css": true }
+      },
+      "interactive": true,
+      "placement": { "mode": "window", "anchor": "bottom_right", "offset": [-16, -40], "width": 420, "height": 180 }
+    },
+    {
+      "id": "notifications",
+      "title": "Notifications",
+      "owner": "application",
+      "overlay": true,
+      "user_dismissible": false,
+      "namespace": "notifications",
+      "template": "ui/notifications.html",
+      "stylesheet": "ui/notifications.css",
+      "collections": [
+        {
+          "source": "toasts",
+          "container": "notifications",
+          "key": "key",
+          "template": "ui/notification.html",
+          "template_field": "kind",
+          "row_templates": {
+            "success": "ui/notification_success.html",
+            "warn": "ui/notification_warn.html",
+            "error": "ui/notification_error.html"
+          }
+        }
+      ],
+      "placement": { "mode": "window", "anchor": "top_center", "offset": [0, 56], "width": 640, "height": 280 }
+    },
+    {
+      "id": "asset-consent",
+      "requires": "simulator",
+      "title": "Asset download approval",
+      "user_dismissible": false,
+      "owner": "system",
+      "template": "ui/asset_consent.html",
+      "stylesheet": "ui/asset_consent.css",
+      "namespace": "asset-consent",
+      "bindings": {
+        "title": { "source": "title" },
+        "phase_color": { "source": "phase_color", "css": true },
+        "description": { "source": "description" },
+        "scope_label": { "source": "scope_label" },
+        "simulation_status": { "source": "simulation_status" },
+        "simulation_detail": { "source": "simulation_detail" }
+      },
+      "collections": [
+        {
+          "source": "rows",
+          "container": "asset-consent-rows",
+          "template": "ui/asset_consent_row.html",
+          "key": "id",
+          "css": ["min_height", "status_color"],
+          "scrollbar": "asset-consent-scrollbar"
+        },
+        {
+          "source": "actions",
+          "container": "asset-consent-actions",
+          "template": "ui/asset_consent_action.html",
+          "key": "key"
+        }
+      ],
+      "interactive": true,
+      "modal": false,
+      "dismiss_action": "dismiss",
+      "placement": { "mode": "viewport" }
+    },
+    {
+      "id": "startup-assets",
+      "requires": "simulator",
+      "title": "Startup assets",
+      "user_dismissible": false,
+      "owner": "system",
+      "template": "ui/startup_assets.html",
+      "stylesheet": "ui/startup_assets.css",
+      "namespace": "startup-assets",
+      "bindings": {
+        "title": { "source": "title" },
+        "description": { "source": "description" },
+        "scope_label": { "source": "scope_label" },
+        "phase_color": { "source": "phase_color", "css": true }
+      },
+      "collections": [
+        {
+          "source": "rows",
+          "container": "startup-assets-rows",
+          "template": "ui/startup_assets_row.html",
+          "key": "id",
+          "css": ["status_color"],
+          "scrollbar": "startup-assets-scrollbar"
+        },
+        {
+          "source": "actions",
+          "container": "startup-assets-actions",
+          "template": "ui/asset_consent_action.html",
+          "key": "key"
+        }
+      ],
+      "interactive": true,
+      "placement": { "mode": "viewport" }
+    },
+    {
+      "id": "dialog",
+      "title": "Dialog",
+      "owner": "system",
+      "namespace": "dialog",
+      "template": "ui/dialog.html",
+      "stylesheet": "ui/dialog.css",
+      "interactive": true,
+      "modal": true,
+      "dismiss_action": "dialog.dismiss",
+      "user_dismissible": false,
+      "data_sources": [{ "source": "choices", "key": "key" }],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "dialog-rows",
+          "key": "key",
+          "row_height": 26,
+          "template": "ui/property_value.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
+            "heading": "ui/property_heading.html",
+            "note": "ui/property_note.html",
+            "problem": "ui/property_problem.html",
+            "number": "ui/property_number.html",
+            "slider": "ui/property_slider.html",
+            "vector": "ui/property_vector.html",
+            "color": "ui/property_color.html",
+            "flag": "ui/property_flag.html",
+            "choice": "ui/property_choice.html",
+            "text": "ui/property_text.html",
+            "search": "ui/property_search.html",
+            "action": "ui/property_action.html"
+          },
+          "css": ["mark"]
+        },
+        {
+          "source": "buttons",
+          "container": "dialog-buttons",
+          "key": "key",
+          "template": "ui/dialog_button.html",
+          "template_field": "kind",
+          "row_templates": { "destructive": "ui/dialog_button_destructive.html" }
+        }
+      ],
+      "placement": { "mode": "viewport" }
+    },
+    {
+      "id": "navigation",
+      "title": "Go to…",
+      "owner": "system",
+      "namespace": "navigation",
+      "template": "ui/navigation.html",
+      "stylesheet": "ui/navigation.css",
+      "interactive": true,
+      "modal": true,
+      "dismiss_action": "navigation.close",
+      "data_sources": [{ "source": "categories", "key": "key" }, { "source": "entries", "key": "key" }],
+      "tables": [
+        {
+          "id": "entries",
+          "source": "entries",
+          "empty": "No matching destinations.",
+          "row_action": "navigation.open",
+          "columns": [
+            { "field": "label", "header": "Name", "width": "40%" },
+            { "field": "category", "header": "Where", "width": "6rem" },
+            { "field": "detail", "header": "Path or description" }
+          ]
+        }
+      ],
+      "placement": { "mode": "viewport" }
+    },
+    {
+      "id": "resource",
+      "title": "Resource",
+      "owner": "application",
+      "overlay": true,
+      "user_dismissible": false,
+      "namespace": "resource",
+      "template": "ui/resource.html",
+      "stylesheet": "ui/resource.css",
+      "interactive": true,
+      "dismiss_action": "resource.close",
+      "placement": { "mode": "window", "anchor": "top_center", "offset": [0, 70], "width": 860, "height": 560 }
+    }
+  ]
+}

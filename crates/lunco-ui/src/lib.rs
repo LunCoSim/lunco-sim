@@ -49,6 +49,7 @@ mod diagram_html;
 mod diagram_owner;
 mod diagram_text;
 mod dock_panels;
+mod fit;
 mod folds;
 mod forms;
 mod huds;
@@ -127,7 +128,7 @@ use rows::*;
 use scroll::*;
 use style::*;
 pub use surface::*;
-pub use surface_instances::{RuntimeUiInstances, instance_surface, runtime_ui_surface_rect};
+pub use surface_instances::{RuntimeUiInstances, instance_surface};
 pub use system_layer::SystemLayerAction;
 use system_layer::emit_action;
 pub use table::RenameRuntimeUiRow;
@@ -309,6 +310,7 @@ impl Plugin for RuntimeUiPlugin {
             .init_resource::<lunco_exposure_core::PortReadouts>()
             .init_resource::<diagnostics::RuntimeUiPortReadoutOwners>()
             .init_resource::<RuntimeUiCommandCatalog>()
+            .init_resource::<RuntimeUiSurfaceRects>()
             .init_resource::<style_check::StyleVariableCheck>()
             .add_systems(
                 Update,
@@ -320,6 +322,9 @@ impl Plugin for RuntimeUiPlugin {
                         .after(sync_runtime_ui_manifest)
                         .before(diagnostics::publish_runtime_ui_diagnostics),
                     commands::check_command_controls
+                        .after(bevy_hui::HuiSystems::Build)
+                        .before(diagnostics::publish_runtime_ui_diagnostics),
+                    fit::mark_fit_boxes
                         .after(bevy_hui::HuiSystems::Build)
                         .before(diagnostics::publish_runtime_ui_diagnostics),
                     dock_panels::publish_panel_bodies
@@ -439,9 +444,16 @@ impl Plugin for RuntimeUiPlugin {
                     enable_runtime_ui_scroll_area_overflow
                         .after(bevy_flair::style::StyleSystems::ApplyComputedProperties)
                         .before(bevy::ui::UiSystems::Content),
-                    apply_runtime_ui_placement_after_style
+                    (
+                        fit::fit_windows_to_content,
+                        apply_runtime_ui_placement_after_style,
+                    )
+                        .chain()
                         .after(bevy_flair::style::StyleSystems::ApplyComputedProperties)
                         .after(bevy::ui::UiSystems::Propagate)
+                        .before(bevy::ui::UiSystems::Content),
+                    fit::size_fit_boxes
+                        .after(bevy_flair::style::StyleSystems::ApplyComputedProperties)
                         .before(bevy::ui::UiSystems::Content),
                     sync_runtime_ui_collection_scroll_areas
                         .after(bevy_flair::style::StyleSystems::ApplyComputedProperties)
@@ -459,6 +471,9 @@ impl Plugin for RuntimeUiPlugin {
                     report_runtime_ui_mount_readiness
                         .after(apply_runtime_ui_placement_after_style)
                         .after(bevy::ui::UiSystems::PostLayout),
+                    publish_runtime_ui_surface_rects
+                        .after(apply_runtime_ui_placement_after_style)
+                        .after(report_runtime_ui_mount_readiness),
                 )
                     .in_set(lunco_core::RuntimeCycleSet::Ui),
             );

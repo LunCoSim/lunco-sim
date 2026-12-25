@@ -97,6 +97,7 @@ fn authored_data_source_publication_is_twin_scoped_typed_and_key_safe() {
         Some(TwinId::new(41)),
         Ok(Some(RuntimeUiManifest {
             _kind: lunco_twin::DocumentRole::RuntimeUi.kind().to_owned(),
+            parts: Vec::new(),
             surfaces: vec![definition],
         })),
     );

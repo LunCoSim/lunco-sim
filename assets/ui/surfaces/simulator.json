@@ -1,0 +1,334 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "lunica-schema",
+      "requires": "simulator",
+      "built_in_hud": true,
+      "title": "Modelica schema",
+      "template": "ui/lunica_schema.html",
+      "stylesheet": "ui/lunica_schema.css",
+      "namespace": "lunica-schema",
+      "bindings": {
+        "title": { "source": "title" },
+        "scope": { "source": "scope" },
+        "count": { "source": "count" },
+        "note": { "source": "note" },
+        "slot_0_0_title": { "source": "slot_0_0_title" },
+        "slot_0_0_role": { "source": "slot_0_0_role" },
+        "slot_0_0_visible": { "source": "slot_0_0_visible", "map": { "true": "flex", "false": "none" } },
+        "slot_0_1_title": { "source": "slot_0_1_title" },
+        "slot_0_1_role": { "source": "slot_0_1_role" },
+        "slot_0_1_visible": { "source": "slot_0_1_visible", "map": { "true": "flex", "false": "none" } },
+        "slot_1_0_title": { "source": "slot_1_0_title" },
+        "slot_1_0_role": { "source": "slot_1_0_role" },
+        "slot_1_0_visible": { "source": "slot_1_0_visible", "map": { "true": "flex", "false": "none" } },
+        "slot_1_1_title": { "source": "slot_1_1_title" },
+        "slot_1_1_role": { "source": "slot_1_1_role" },
+        "slot_1_1_visible": { "source": "slot_1_1_visible", "map": { "true": "flex", "false": "none" } },
+        "slot_2_0_title": { "source": "slot_2_0_title" },
+        "slot_2_0_role": { "source": "slot_2_0_role" },
+        "slot_2_0_visible": { "source": "slot_2_0_visible", "map": { "true": "flex", "false": "none" } },
+        "slot_2_1_title": { "source": "slot_2_1_title" },
+        "slot_2_1_role": { "source": "slot_2_1_role" },
+        "slot_2_1_visible": { "source": "slot_2_1_visible", "map": { "true": "flex", "false": "none" } },
+        "slot_3_0_title": { "source": "slot_3_0_title" },
+        "slot_3_0_role": { "source": "slot_3_0_role" },
+        "slot_3_0_visible": { "source": "slot_3_0_visible", "map": { "true": "flex", "false": "none" } },
+        "slot_3_1_title": { "source": "slot_3_1_title" },
+        "slot_3_1_role": { "source": "slot_3_1_role" },
+        "slot_3_1_visible": { "source": "slot_3_1_visible", "map": { "true": "flex", "false": "none" } },
+        "wire_0": { "source": "wire_0" },
+        "wire_0_visible": { "source": "wire_0_visible", "map": { "true": "flex", "false": "none" } },
+        "wire_1": { "source": "wire_1" },
+        "wire_1_visible": { "source": "wire_1_visible", "map": { "true": "flex", "false": "none" } },
+        "wire_2": { "source": "wire_2" },
+        "wire_2_visible": { "source": "wire_2_visible", "map": { "true": "flex", "false": "none" } },
+        "wire_3": { "source": "wire_3" },
+        "wire_3_visible": { "source": "wire_3_visible", "map": { "true": "flex", "false": "none" } },
+        "wire_4": { "source": "wire_4" },
+        "wire_4_visible": { "source": "wire_4_visible", "map": { "true": "flex", "false": "none" } },
+        "wire_5": { "source": "wire_5" },
+        "wire_5_visible": { "source": "wire_5_visible", "map": { "true": "flex", "false": "none" } },
+        "wire_6": { "source": "wire_6" },
+        "wire_6_visible": { "source": "wire_6_visible", "map": { "true": "flex", "false": "none" } },
+        "wire_7": { "source": "wire_7" },
+        "wire_7_visible": { "source": "wire_7_visible", "map": { "true": "flex", "false": "none" } }
+      },
+      "draggable": true,
+      "placement": { "mode": "window", "anchor": "top_center", "offset": [0, 34], "width": 960, "height": 280 }
+    },
+    {
+      "id": "vehicle-control-left",
+      "requires": "simulator",
+      "title": "Vehicle controls (left)",
+      "setting": "ui.vehicle_controls",
+      "setting_default": true,
+      "template": "ui/vehicle_control_compact.html",
+      "stylesheet": "ui/vehicle_control_compact.css",
+      "namespace": "vehicle-control-left",
+      "bindings": {
+        "vehicle": { "source": "vehicle" },
+        "status": { "source": "status" },
+        "status_color": { "source": "status_color", "css": true },
+        "owner": { "source": "owner" },
+        "speed": { "source": "speed" },
+        "position": { "source": "position" },
+        "height": { "source": "height" },
+        "coordinate_frame": { "source": "coordinate_frame" },
+        "angular_velocity": { "source": "angular_velocity" },
+        "simulation_summary": { "source": "simulation_summary" },
+        "telemetry_summary": { "source": "telemetry_summary" },
+        "error": { "source": "error" }
+      },
+      "draggable": true,
+      "placement": { "mode": "window", "anchor": "bottom_left", "offset": [16, -32], "width": 324, "height": 288 }
+    },
+    {
+      "id": "vehicle-control-right",
+      "requires": "simulator",
+      "title": "Vehicle controls (right)",
+      "setting": "ui.vehicle_controls",
+      "setting_default": true,
+      "template": "ui/vehicle_control_compact.html",
+      "stylesheet": "ui/vehicle_control_compact.css",
+      "namespace": "vehicle-control-right",
+      "bindings": {
+        "vehicle": { "source": "vehicle" },
+        "status": { "source": "status" },
+        "status_color": { "source": "status_color", "css": true },
+        "owner": { "source": "owner" },
+        "speed": { "source": "speed" },
+        "position": { "source": "position" },
+        "height": { "source": "height" },
+        "coordinate_frame": { "source": "coordinate_frame" },
+        "angular_velocity": { "source": "angular_velocity" },
+        "simulation_summary": { "source": "simulation_summary" },
+        "telemetry_summary": { "source": "telemetry_summary" },
+        "error": { "source": "error" }
+      },
+      "draggable": true,
+      "placement": { "mode": "window", "anchor": "bottom_right", "offset": [-16, -32], "width": 324, "height": 288 }
+    },
+    {
+      "id": "vessel-hud",
+      "requires": "simulator",
+      "title": "Vehicle status",
+      "template": "ui/vessel_hud.html",
+      "stylesheet": "ui/vessel_hud.css",
+      "namespace": "vessel-hud",
+      "bindings": {
+        "label": { "source": "label" },
+        "program_label": { "source": "program_label" },
+        "runtime_status": { "source": "runtime_status" },
+        "tilt": { "source": "tilt" },
+        "tilt_status": { "source": "tilt_status" },
+        "tilt_limits": { "source": "tilt_limits" },
+        "speed": { "source": "speed" },
+        "altitude": { "source": "altitude" },
+        "height_reference": { "source": "height_reference" },
+        "roll": { "source": "roll" },
+        "pitch": { "source": "pitch" },
+        "heading": { "source": "heading" },
+        "geographic": { "source": "geographic" },
+        "local_position": { "source": "local_position" },
+        "comms_status": { "source": "comms_status" },
+        "comms_peer": { "source": "comms_peer" },
+        "comms_range": { "source": "comms_range" },
+        "comms_elevation": { "source": "comms_elevation" },
+        "tilt_color": { "source": "tilt_color", "css": true },
+        "tilt_marker": { "source": "tilt_marker", "css": true },
+        "caution_width": { "source": "caution_width", "css": true },
+        "danger_start": { "source": "danger_start", "css": true },
+        "danger_width": { "source": "danger_width", "css": true },
+        "comms_color": { "source": "comms_color", "css": true },
+        "program_color": { "source": "program_color", "css": true }
+      },
+      "actions": [],
+      "gate": "interactive_scene_view",
+      "interactive": true,
+      "placement": { "mode": "viewport" }
+    },
+    {
+      "id": "program-browser",
+      "requires": "simulator",
+      "title": "Programs",
+      "template": "ui/program_browser.html",
+      "stylesheet": "ui/program_browser.css",
+      "namespace": "program-browser",
+      "collections": [
+        {
+          "source": "programs",
+          "container": "program-list",
+          "template": "ui/program_browser_row.html",
+          "key": "key"
+        }
+      ],
+      "interactive": true,
+      "placement": { "mode": "window", "anchor": "top_left", "offset": [16, 52], "width": 332, "height": 260 }
+    },
+    {
+      "id": "camera-status",
+      "requires": "simulator",
+      "built_in_hud": true,
+      "title": "Camera status",
+      "template": "ui/camera_status.html",
+      "stylesheet": "ui/camera_status.css",
+      "namespace": "camera-status",
+      "visible_in_perspective": ["sandbox_view"],
+      "setting": "ui.camera_status",
+      "setting_default": true,
+      "interactive": true,
+      "dropdowns": [
+        {
+          "id": "camera-selection",
+          "trigger_action": "camera.picker.toggle",
+          "source": "camera_items",
+          "key": "key",
+          "label": "label",
+          "action": "action",
+          "width_source": "dropdown_width",
+          "max_height_source": "dropdown_max_height",
+          "selected_source": "active_name",
+          "group": "group",
+          "search_hint": "Find a rover or camera…"
+        }
+      ],
+      "gate": "interactive_scene_view",
+      "draggable": true,
+      "placement": {
+        "mode": "window",
+        "region": "scene_viewport",
+        "anchor": "top_right",
+        "offset": [-12, 52],
+        "width": 280,
+        "height": 32
+      }
+    },
+    {
+      "id": "celestial-view",
+      "requires": "simulator",
+      "user_dismissible": false,
+      "title": "Surface view switcher",
+      "template": "ui/view_mode.html",
+      "stylesheet": "ui/view_mode.css",
+      "namespace": "celestial-view",
+      "bindings": {
+        "surface_background": {
+          "source": "active_body_id",
+          "css": true,
+          "map": { "0": "var(--accent-color)", "301": "var(--button-background)", "399": "var(--button-background)" }
+        },
+        "surface_color": {
+          "source": "active_body_id",
+          "css": true,
+          "map": { "0": "var(--active-text-color)", "301": "var(--muted-color)", "399": "var(--muted-color)" }
+        },
+        "moon_background": {
+          "source": "active_body_id",
+          "css": true,
+          "map": { "0": "var(--button-background)", "301": "var(--accent-color)", "399": "var(--button-background)" }
+        },
+        "moon_color": {
+          "source": "active_body_id",
+          "css": true,
+          "map": { "0": "var(--muted-color)", "301": "var(--active-text-color)", "399": "var(--muted-color)" }
+        },
+        "earth_background": {
+          "source": "active_body_id",
+          "css": true,
+          "map": { "0": "var(--button-background)", "301": "var(--button-background)", "399": "var(--accent-color)" }
+        },
+        "earth_color": {
+          "source": "active_body_id",
+          "css": true,
+          "map": { "0": "var(--muted-color)", "301": "var(--muted-color)", "399": "var(--active-text-color)" }
+        },
+        "map_top": { "source": "mission_view_available", "css": true, "map": { "true": "102px", "false": "62px" } },
+        "map_status": { "source": "map_status" },
+        "map_coordinates": { "source": "map_coordinates" },
+        "map_altitude": { "source": "map_altitude" },
+        "map_marker_left": { "source": "map_marker_left", "css": true },
+        "map_marker_top": { "source": "map_marker_top", "css": true }
+      },
+      "actions": [
+        { "callback": "runtime_view_surface", "action": "view.surface" },
+        { "callback": "runtime_view_moon", "action": "view.body.moon" },
+        { "callback": "runtime_view_earth", "action": "view.body.earth" }
+      ],
+      "gate": "view_switcher",
+      "interactive": true,
+      "draggable": true,
+      "placement": {
+        "mode": "window",
+        "region": "scene_viewport",
+        "anchor": "top_center",
+        "offset": [0, 34],
+        "width": 444,
+        "height": 308
+      }
+    },
+    {
+      "id": "terrain-progress",
+      "requires": "simulator",
+      "title": "Terrain preparation",
+      "template": "ui/terrain_progress.html",
+      "stylesheet": "ui/terrain_progress.css",
+      "namespace": "terrain-progress",
+      "bindings": {
+        "title": { "source": "title" },
+        "caption": { "source": "caption" },
+        "progress_width": { "source": "progress_width", "css": true },
+        "progress_text": { "source": "progress_text" }
+      },
+      "actions": [{ "callback": "runtime_terrain_dismiss", "action": "overlay.terrain.dismiss" }],
+      "interactive": true,
+      "draggable": true,
+      "placement": { "mode": "window", "anchor": "top_center", "offset": [0, 96], "width": 360, "height": 196 }
+    },
+    {
+      "id": "scenario-download",
+      "requires": "simulator",
+      "title": "Scenario download",
+      "template": "ui/scenario_download.html",
+      "stylesheet": "ui/scenario_download.css",
+      "namespace": "scenario-download",
+      "bindings": {
+        "title": { "source": "title" },
+        "asset_count": { "source": "asset_count" },
+        "progress_width": { "source": "progress_width", "css": true },
+        "progress_text": { "source": "progress_text" }
+      },
+      "draggable": true,
+      "placement": { "mode": "window", "anchor": "top_center", "offset": [0, 96], "width": 360, "height": 172 }
+    },
+    {
+      "id": "twin-navigation",
+      "requires": "simulator",
+      "title": "Navigate",
+      "namespace": "twin-navigation",
+      "template": "ui/twin_navigation.html",
+      "stylesheet": "ui/twin_navigation.css",
+      "interactive": true,
+      "gate": "interactive_scene_view",
+      "draggable": true,
+      "collections": [
+        {
+          "source": "tools",
+          "container": "twin-navigation-tools",
+          "template": "ui/twin_navigation_tool.html",
+          "key": "id",
+          "css": ["fill"]
+        }
+      ],
+      "placement": {
+        "mode": "window",
+        "region": "scene_viewport",
+        "anchor": "top_right",
+        "offset": [-12, 92],
+        "width": 380,
+        "height": 200
+      }
+    }
+  ]
+}

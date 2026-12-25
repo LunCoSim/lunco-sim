@@ -541,13 +541,8 @@ impl Plugin for ModelicaUiPlugin {
                 Update,
                 (
                     panels::experiments::populate_experiments_view_model,
-                    panels::graphs::publish_run_curves.run_if(
-                        bevy::time::common_conditions::on_real_timer(
-                            std::time::Duration::from_secs_f32(
-                                1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ,
-                            ),
-                        ),
-                    ),
+                    panels::graphs::publish_run_curves
+                        .run_if(lunco_exposure_core::publication_due()),
                     panels::graphs::feed_run_curves,
                 )
                     .chain()

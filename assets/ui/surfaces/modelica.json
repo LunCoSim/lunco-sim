@@ -1,0 +1,492 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "modelica_console",
+      "requires": "modelica",
+      "title": "Console",
+      "owner": "application",
+      "namespace": "modelica_console",
+      "template": "ui/console.html",
+      "stylesheet": "ui/log_panel.css",
+      "interactive": true,
+      "bindings": {
+        "count": { "source": "count" },
+        "empty_title": { "source": "has_messages", "map": { "true": "No messages yet", "false": "No messages yet" } },
+        "empty_text": {
+          "source": "has_messages",
+          "map": {
+            "true": "Compile, save or open a model to see its messages here.",
+            "false": "Compile, save or open a model to see its messages here."
+          }
+        }
+      },
+      "data_sources": [{ "source": "messages", "key": "key" }],
+      "tables": [
+        {
+          "id": "messages",
+          "source": "messages",
+          "empty": "No messages",
+          "row_class": "class",
+          "follow_end": true,
+          "columns": [
+            { "field": "time", "header": "time", "width": "6rem", "align": "end" },
+            { "field": "level", "header": "level", "width": "4rem" },
+            { "field": "text", "header": "message", "width": "fit" }
+          ]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "bottom", "group": "lunica" }
+    },
+    {
+      "id": "modelica_diagnostics",
+      "requires": "modelica",
+      "title": "Diagnostics",
+      "owner": "application",
+      "namespace": "modelica_diagnostics",
+      "template": "ui/diagnostics.html",
+      "stylesheet": "ui/log_panel.css",
+      "interactive": true,
+      "bindings": {
+        "count": { "source": "count" },
+        "status": { "source": "status" },
+        "empty_title": {
+          "source": "state",
+          "map": {
+            "no_model": "No model open",
+            "not_checked": "Not checked yet",
+            "checking": "Checking the model",
+            "passed": "No problems found",
+            "failed": "Checks did not complete"
+          }
+        },
+        "empty_text": {
+          "source": "state",
+          "map": {
+            "no_model": "Open a Modelica model to check it.",
+            "not_checked": "The current source revision has not been checked.",
+            "checking": "Problems appear here when the check finishes.",
+            "passed": "The current source revision passed its checks.",
+            "failed": "The message above says why."
+          }
+        }
+      },
+      "data_sources": [{ "source": "messages", "key": "key" }],
+      "tables": [
+        {
+          "id": "messages",
+          "source": "messages",
+          "empty": "No messages",
+          "row_class": "class",
+          "follow_end": true,
+          "row_action": "diagnostics.open",
+          "columns": [
+            { "field": "time", "header": "time", "width": "6rem", "align": "end" },
+            { "field": "level", "header": "level", "width": "4rem" },
+            { "field": "model", "header": "model", "width": "12rem" },
+            { "field": "at", "header": "line", "width": "5rem", "align": "end" },
+            { "field": "text", "header": "message", "width": "fit" }
+          ]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "bottom", "group": "lunica" }
+    },
+    {
+      "id": "modelica_journal",
+      "requires": "modelica",
+      "title": "Change history",
+      "owner": "application",
+      "namespace": "modelica_journal",
+      "template": "ui/journal.html",
+      "stylesheet": "ui/journal.css",
+      "interactive": true,
+      "bindings": {
+        "count": { "source": "count" },
+        "empty_title": {
+          "source": "state",
+          "map": { "no_document": "No document open", "unchanged": "No changes yet", "changed": "No changes yet" }
+        },
+        "empty_text": {
+          "source": "state",
+          "map": {
+            "no_document": "Open a document to see the changes made to it.",
+            "unchanged": "Edits to this document are listed here as you make them.",
+            "changed": "Edits to this document are listed here as you make them."
+          }
+        }
+      },
+      "data_sources": [{ "source": "entries", "key": "key" }],
+      "tables": [
+        {
+          "id": "entries",
+          "source": "entries",
+          "empty": "No changes",
+          "row_class": "class",
+          "follow_end": true,
+          "columns": [
+            { "field": "time", "header": "time", "width": "6rem", "align": "end" },
+            { "field": "order", "header": "order", "width": "4rem", "align": "end" },
+            { "field": "tag", "header": "kind", "width": "4rem" },
+            { "field": "author", "header": "author", "width": "8rem" },
+            { "field": "summary", "header": "change", "width": "fit" }
+          ]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "bottom", "group": "editor" }
+    },
+    {
+      "id": "modelica_component_palette",
+      "requires": "modelica",
+      "title": "Component Library",
+      "owner": "application",
+      "namespace": "modelica_component_palette",
+      "template": "ui/component_palette.html",
+      "stylesheet": "ui/component_palette.css",
+      "interactive": true,
+      "data_sources": [{ "source": "libraries", "key": "key" }, { "source": "packages", "key": "key" }],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "palette-rows",
+          "key": "key",
+          "row_height": 34,
+          "template": "ui/palette_component.html",
+          "template_field": "kind",
+          "row_templates": { "group": "ui/list_group.html", "note": "ui/palette_note.html" },
+          "css": ["indent"]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "right", "group": "lunica" }
+    },
+    {
+      "id": "modelica_welcome",
+      "requires": "modelica",
+      "title": "Welcome",
+      "owner": "application",
+      "namespace": "modelica_welcome",
+      "template": "ui/welcome.html",
+      "stylesheet": "ui/welcome.css",
+      "interactive": true,
+      "data_sources": [{ "source": "packages", "key": "key" }],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "welcome-rows",
+          "key": "key",
+          "row_height": 40,
+          "template": "ui/welcome_note.html",
+          "template_field": "kind",
+          "row_templates": {
+            "section": "ui/welcome_section.html",
+            "heading": "ui/welcome_heading.html",
+            "path": "ui/welcome_path.html",
+            "model": "ui/welcome_model.html",
+            "problem": "ui/welcome_problem.html",
+            "filter": "ui/welcome_filter.html"
+          },
+          "css": ["mark_border", "mark_fill"]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "center", "group": "lunica" }
+    },
+    {
+      "id": "modelica_workspace",
+      "requires": "modelica",
+      "title": "Modelica Workspace",
+      "owner": "application",
+      "namespace": "modelica_workspace",
+      "template": "ui/modelica_workspace.html",
+      "stylesheet": "ui/modelica_workspace.css",
+      "interactive": true,
+      "bindings": {
+        "title": { "source": "has_model", "map": { "true": "Modelica workspace", "false": "No Modelica model open" } },
+        "guidance": {
+          "source": "has_model",
+          "map": {
+            "true": "Open another source from Twin, or create a model. Model views open in center tabs.",
+            "false": "Choose a model in the Twin browser, open a Modelica file, or start a new model."
+          }
+        },
+        "show_label": { "source": "show_label" }
+      },
+      "placement": { "mode": "panel", "slot": "center", "group": "lunica" }
+    },
+    {
+      "id": "modelica_diagram_inspector",
+      "requires": "modelica",
+      "title": "Component Properties",
+      "owner": "application",
+      "namespace": "modelica_diagram_inspector",
+      "template": "ui/property_panel.html",
+      "stylesheet": "ui/property_panel.css",
+      "interactive": true,
+      "data_sources": [{ "source": "choices", "key": "key" }],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "property-rows",
+          "key": "key",
+          "row_height": 26,
+          "template": "ui/property_value.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
+            "heading": "ui/property_heading.html",
+            "note": "ui/property_note.html",
+            "problem": "ui/property_problem.html",
+            "number": "ui/property_number.html",
+            "slider": "ui/property_slider.html",
+            "vector": "ui/property_vector.html",
+            "color": "ui/property_color.html",
+            "flag": "ui/property_flag.html",
+            "choice": "ui/property_choice.html",
+            "text": "ui/property_text.html",
+            "search": "ui/property_search.html",
+            "action": "ui/property_action.html"
+          },
+          "css": ["mark"]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "right", "group": "lunica" }
+    },
+    {
+      "id": "modelica_inspector",
+      "requires": "modelica",
+      "title": "Model State",
+      "owner": "application",
+      "namespace": "modelica_inspector",
+      "template": "ui/property_panel.html",
+      "stylesheet": "ui/property_panel.css",
+      "interactive": true,
+      "data_sources": [{ "source": "choices", "key": "key" }],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "property-rows",
+          "key": "key",
+          "row_height": 26,
+          "template": "ui/property_value.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
+            "heading": "ui/property_heading.html",
+            "note": "ui/property_note.html",
+            "problem": "ui/property_problem.html",
+            "number": "ui/property_number.html",
+            "slider": "ui/property_slider.html",
+            "vector": "ui/property_vector.html",
+            "color": "ui/property_color.html",
+            "flag": "ui/property_flag.html",
+            "choice": "ui/property_choice.html",
+            "text": "ui/property_text.html",
+            "search": "ui/property_search.html",
+            "action": "ui/property_action.html"
+          },
+          "css": ["mark"]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "right", "group": "lunica" }
+    },
+    {
+      "id": "modelica_experiments",
+      "requires": "modelica",
+      "title": "Experiments",
+      "owner": "application",
+      "namespace": "modelica_experiments",
+      "template": "ui/property_panel.html",
+      "stylesheet": "ui/property_panel.css",
+      "interactive": true,
+      "data_sources": [{ "source": "choices", "key": "key" }],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "property-rows",
+          "key": "key",
+          "row_height": 26,
+          "template": "ui/property_value.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
+            "heading": "ui/property_heading.html",
+            "note": "ui/property_note.html",
+            "problem": "ui/property_problem.html",
+            "number": "ui/property_number.html",
+            "slider": "ui/property_slider.html",
+            "vector": "ui/property_vector.html",
+            "color": "ui/property_color.html",
+            "flag": "ui/property_flag.html",
+            "choice": "ui/property_choice.html",
+            "text": "ui/property_text.html",
+            "search": "ui/property_search.html",
+            "action": "ui/property_action.html"
+          },
+          "css": ["mark"]
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "bottom", "group": "lunica" }
+    },
+    {
+      "id": "modelica_documentation",
+      "requires": "modelica",
+      "owner": "application",
+      "namespace": "modelica_documentation",
+      "template": "ui/documentation.html",
+      "stylesheet": "ui/documentation.css",
+      "interactive": true,
+      "collections": [
+        {
+          "source": "rows",
+          "container": "documentation-rows",
+          "key": "key",
+          "row_height": 28,
+          "template": "ui/documentation_paragraph.html",
+          "template_field": "kind",
+          "row_templates": {
+            "title": "ui/documentation_title.html",
+            "heading": "ui/documentation_heading.html",
+            "subheading": "ui/documentation_subheading.html",
+            "paragraph": "ui/documentation_paragraph.html",
+            "note": "ui/documentation_note.html",
+            "quote": "ui/documentation_quote.html",
+            "code": "ui/documentation_code.html",
+            "rule": "ui/documentation_rule.html",
+            "image": "ui/documentation_image.html",
+            "table": "ui/documentation_table.html",
+            "table_head": "ui/documentation_table_head.html"
+          },
+          "css": ["indent", "width", "display_0", "display_1", "display_2", "display_3", "display_4", "display_5"]
+        }
+      ],
+      "placement": { "mode": "dock_panel", "panel": "modelica_documentation" }
+    },
+    {
+      "id": "modelica_icon",
+      "requires": "modelica",
+      "owner": "application",
+      "namespace": "modelica_icon",
+      "template": "ui/modelica_icon.html",
+      "stylesheet": "ui/modelica_icon.css",
+      "interactive": true,
+      "data_sources": [{ "source": "nodes", "key": "key" }, { "source": "wires", "key": "key" }],
+      "diagrams": [
+        {
+          "id": "modelica_icon",
+          "nodes": "nodes",
+          "wires": "wires",
+          "kinds": { "icon": { "width": 200, "height": 200, "picture": [40, 40, 120, 120] } }
+        }
+      ],
+      "placement": { "mode": "dock_panel", "panel": "modelica_icon" }
+    },
+    {
+      "id": "modelica_code",
+      "requires": "modelica",
+      "owner": "application",
+      "namespace": "modelica_code",
+      "template": "ui/modelica_code.html",
+      "stylesheet": "ui/modelica_code.css",
+      "interactive": true,
+      "placement": { "mode": "dock_panel", "panel": "modelica_code" }
+    },
+    {
+      "id": "modelica_diagram",
+      "requires": "modelica",
+      "owner": "application",
+      "namespace": "modelica_diagram",
+      "template": "ui/modelica_diagram.html",
+      "stylesheet": "ui/modelica_diagram.css",
+      "interactive": true,
+      "bindings": {
+        "view_id": { "source": "view_id" },
+        "document": { "source": "document" },
+        "editing": { "source": "editing" },
+        "snap": { "source": "snap" },
+        "zoom_max": { "source": "zoom_max" },
+        "message_title": { "source": "message_title" },
+        "message": { "source": "message" },
+        "library": { "source": "library" },
+        "class_name": { "source": "class_name" },
+        "class_kind": { "source": "class_kind" },
+        "badge": { "source": "badge" },
+        "description": { "source": "description" },
+        "facts": { "source": "facts" },
+        "wires_next": { "source": "nets", "map": { "true": "false", "false": "true" } },
+        "badge_color": { "source": "badge_color", "css": true },
+        "message_color": {
+          "source": "message_tone",
+          "css": true,
+          "map": { "danger": "var(--danger-color)", "caution": "var(--muted-color)" }
+        },
+        "library_color": {
+          "source": "library_tone",
+          "css": true,
+          "map": { "danger": "var(--danger-color)", "caution": "var(--muted-color)" }
+        }
+      },
+      "data_sources": [
+        { "source": "nodes", "key": "key" },
+        { "source": "ports", "key": "key" },
+        { "source": "wires", "key": "key" },
+        { "source": "flows", "key": "key" },
+        { "source": "node_menu", "key": "key" },
+        { "source": "wire_menu", "key": "key" },
+        { "source": "canvas_menu", "key": "key" },
+        { "source": "class_icon", "key": "key" },
+        { "source": "class_wires", "key": "key" }
+      ],
+      "collections": [
+        {
+          "source": "controls",
+          "container": "modelica-diagram-controls",
+          "key": "key",
+          "template": "ui/modelica_diagram_control.html"
+        },
+        {
+          "source": "legend",
+          "container": "modelica-diagram-legend",
+          "key": "key",
+          "template": "ui/modelica_diagram_net.html",
+          "css": ["color"]
+        }
+      ],
+      "diagrams": [
+        {
+          "id": "modelica_diagram",
+          "nodes": "nodes",
+          "wires": "wires",
+          "ports": "ports",
+          "labels": "flows",
+          "bends": true,
+          "wire_stub": 4,
+          "zoom_max": 8,
+          "edit_action": "modelica_diagram.change",
+          "select_action": "modelica_diagram.select",
+          "open_action": "modelica_diagram.open",
+          "menu": {
+            "action": "modelica_diagram.menu",
+            "node": "node_menu",
+            "wire": "wire_menu",
+            "canvas": "canvas_menu"
+          },
+          "kinds": {
+            "component": { "width": 20, "height": 20, "resizable": true },
+            "text": { "width": 40, "height": 10, "resizable": true },
+            "plot": { "width": 60, "height": 40, "resizable": true },
+            "backdrop": { "width": 200, "height": 200, "behind": true, "inert": true },
+            "glow": { "width": 200, "height": 200, "inert": true }
+          }
+        },
+        {
+          "id": "modelica_diagram_class",
+          "nodes": "class_icon",
+          "wires": "class_wires",
+          "kinds": { "icon": { "width": 200, "height": 200 } }
+        }
+      ],
+      "placement": { "mode": "dock_panel", "panel": "modelica_diagram" }
+    }
+  ]
+}

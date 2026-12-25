@@ -3,8 +3,7 @@
   <property name="title">Camera view</property>
   <property name="feed">0</property>
   <property name="resolution">Res</property>
-  <property name="image_w">100%</property>
-  <property name="image_h">100%</property>
+  <property name="aspect">fill</property>
   <node id="camera-view" tag:class="hud-window">
     <node tag:class="hud-head" tag:ui_drag_handle="true">
       <text tag:class="camera-title">{title}</text>
@@ -24,7 +23,7 @@
     </node>
     <node tag:class="camera-body">
       <text tag:class="camera-empty" tag:ui_show="!bound">Choose a camera to start this view.</text>
-      <node tag:class="camera-image" tag:ui_show="bound" tag:camera_feed="{feed}"></node>
+      <node id="camera-image" tag:class="camera-image" tag:ui_show="bound" tag:ui_fit="{aspect}" tag:camera_feed="{feed}"></node>
     </node>
     <node tag:class="hud-grip" tag:ui_resize_handle="true"></node>
   </node>

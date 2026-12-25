@@ -63,12 +63,7 @@ pub(crate) struct EditorSessionSelection {
     realized: LiveSceneSelection,
 }
 
-/// When a panel's values are due for publication.
-fn publication_due() -> impl FnMut(Res<Time<Real>>) -> bool + Clone {
-    bevy::time::common_conditions::on_real_timer(std::time::Duration::from_secs_f32(
-        1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ,
-    ))
-}
+use lunco_exposure_core::publication_due;
 
 /// Session-owned editor selection. `SelectedEntities` remains the shared ECS
 /// highlight/gizmo projection, while this resource owns which preview lease
@@ -782,8 +777,6 @@ impl Plugin for SceneEditUiPlugin {
         // run at the exposure cadence, and only while the panel has a reader.
         lunco_ui::RuntimeUiCapabilities::provide(app, "scene-editor");
         app.init_scene_resource::<lunco_exposure_core::EngineExposures>();
-        let exposure_period =
-            std::time::Duration::from_secs_f32(1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ);
         app.add_systems(
             Update,
             (
@@ -794,9 +787,7 @@ impl Plugin for SceneEditUiPlugin {
             )
                 .in_set(ViewModelSet)
                 .after(lunco_workbench_core::WorkbenchSnapshotPublishSet)
-                .run_if(bevy::time::common_conditions::on_real_timer(
-                    exposure_period,
-                )),
+                .run_if(publication_due()),
         );
 
         // One generic human-facing evidence surface. It reads the existing

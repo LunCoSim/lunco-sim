@@ -52,7 +52,7 @@ struct DocumentationPage {
 pub(crate) fn install(app: &mut App) {
     app.init_resource::<DocumentationPage>().add_systems(
         Update,
-        publish_documentation.run_if(super::log_publication_due()),
+        publish_documentation.run_if(lunco_exposure_core::publication_due()),
     );
 }
 

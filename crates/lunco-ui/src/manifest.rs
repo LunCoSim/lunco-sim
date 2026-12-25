@@ -8,6 +8,11 @@ use super::*;
 pub struct RuntimeUiManifest {
     #[serde(default, rename = "kind")]
     pub(crate) _kind: String,
+    /// Further manifest files beside this one, whose surfaces follow its own.
+    /// The asset layer reads them; see `lunco_twin::document_part_paths`.
+    #[serde(default)]
+    pub(crate) parts: Vec<String>,
+    #[serde(default)]
     pub surfaces: Vec<RuntimeUiSurfaceDefinition>,
 }
 
@@ -842,6 +847,9 @@ pub enum RuntimeUiPlacementDefinition {
         offset: [f32; 2],
         width: f32,
         height: f32,
+        /// The window is as tall as its content, and at most `height`.
+        #[serde(default)]
+        fit_content: bool,
     },
 }
 
@@ -1244,6 +1252,20 @@ impl RuntimeUiManifest {
                     surface.id
                 ));
             }
+            if surface.resizable
+                && matches!(
+                    surface.placement,
+                    RuntimeUiPlacementDefinition::Window {
+                        fit_content: true,
+                        ..
+                    }
+                )
+            {
+                return Err(format!(
+                    "runtime UI surface `{}` fits its content, so it cannot be resizable",
+                    surface.id
+                ));
+            }
             if surface.resize_min_size.is_some() && !surface.resizable {
                 return Err(format!(
                     "runtime UI surface `{}` declares resize_min_size without resizable",
@@ -1531,19 +1553,45 @@ pub(crate) fn default_user_dismissible() -> bool {
     true
 }
 
-/// Parse a declared `runtime_ui` document whose `kind` its record checked.
+/// Read one manifest file. Each surface remembers the file that declares it.
+fn read_manifest_file(path: &str, source: &str) -> Result<RuntimeUiManifest, String> {
+    let mut manifest = serde_json::from_str::<RuntimeUiManifest>(source)
+        .map_err(|error| format!("{path}: invalid runtime UI manifest: {error}"))?;
+    for surface in &mut manifest.surfaces {
+        surface.source = path.to_owned();
+    }
+    Ok(manifest)
+}
+
+/// Parse a `runtime_ui` document that names no parts.
+#[cfg(test)]
 pub(crate) fn parse_runtime_ui_manifest(
     path: &str,
     source: &str,
 ) -> Result<RuntimeUiManifest, String> {
-    let manifest = serde_json::from_str::<RuntimeUiManifest>(source)
-        .map_err(|error| format!("{path}: invalid runtime UI manifest: {error}"))?;
+    parse_runtime_ui_manifest_parts(path, source, std::iter::empty())
+}
+
+/// Parse a declared `runtime_ui` document and the `parts` it names, each with
+/// its path and its text or read error. The surfaces are checked as one list.
+pub(crate) fn parse_runtime_ui_manifest_parts<'a>(
+    path: &str,
+    source: &str,
+    parts: impl Iterator<Item = (&'a str, Result<&'a str, &'a str>)>,
+) -> Result<RuntimeUiManifest, String> {
+    let mut manifest = read_manifest_file(path, source)?;
+    for (part_path, text) in parts {
+        let text =
+            text.map_err(|error| format!("{part_path}: the file cannot be read: {error}"))?;
+        lunco_twin::DocumentRole::RuntimeUi.check_kind(part_path, text)?;
+        let part = read_manifest_file(part_path, text)?;
+        if !part.parts.is_empty() {
+            return Err(format!("{part_path}: a part of {path} cannot name parts"));
+        }
+        manifest.surfaces.extend(part.surfaces);
+    }
     manifest
         .validate()
         .map_err(|error| format!("{path}: {error}"))?;
-    let mut manifest = manifest;
-    for surface in &mut manifest.surfaces {
-        surface.source = path.to_owned();
-    }
     Ok(manifest)
 }

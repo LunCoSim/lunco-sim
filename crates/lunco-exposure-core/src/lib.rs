@@ -14,6 +14,8 @@ pub const RUNTIME_UI_DIAGNOSTIC_PRODUCER: &str = "runtime-ui";
 /// the World that draws it.
 pub const GUIDED_HUD_DIAGNOSTIC_PRODUCER: &str = "guided-hud";
 
+pub mod publish;
+pub use publish::{publication_due, unpublished};
 pub mod port_readout;
 pub use port_readout::{PortReadoutRequest, PortReadouts};
 pub mod held;

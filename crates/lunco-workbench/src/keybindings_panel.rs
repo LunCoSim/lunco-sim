@@ -764,7 +764,7 @@ pub(super) fn install(app: &mut App) {
     app.add_systems(
         Update,
         publish_keybindings
-            .run_if(panel_publication_due())
+            .run_if(lunco_exposure_core::publication_due())
             .run_if(keybindings_visible)
             .after(WorkbenchSnapshotPublishSet),
     );

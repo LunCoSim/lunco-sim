@@ -46,7 +46,7 @@ pub(crate) fn install(app: &mut App) {
         Update,
         publish_experiments
             .run_if(super::panel_visible(EXPERIMENTS))
-            .run_if(super::log_publication_due()),
+            .run_if(lunco_exposure_core::publication_due()),
     );
 }
 

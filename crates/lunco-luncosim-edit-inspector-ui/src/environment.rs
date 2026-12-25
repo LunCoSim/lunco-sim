@@ -222,13 +222,12 @@ pub(crate) fn install(app: &mut App) {
     lunco_ui::RuntimeUiCapabilities::provide(app, "scene-editor");
     app.init_scene_resource::<EngineExposures>();
     app.init_resource::<RuntimeUiForms>();
-    let period = std::time::Duration::from_secs_f32(1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ);
     app.add_systems(
         Update,
         publish_environment
             .in_set(lunco_workbench_core::view_model::ViewModelSet)
             .after(lunco_workbench_core::WorkbenchSnapshotPublishSet)
             .run_if(environment_visible)
-            .run_if(bevy::time::common_conditions::on_real_timer(period)),
+            .run_if(lunco_exposure_core::publication_due()),
     );
 }

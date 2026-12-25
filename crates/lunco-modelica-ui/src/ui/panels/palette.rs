@@ -440,7 +440,7 @@ pub(crate) fn install(app: &mut App) {
             Update,
             publish_palette
                 .run_if(palette_visible)
-                .run_if(super::log_publication_due()),
+                .run_if(lunco_exposure_core::publication_due()),
         );
 }
 

@@ -102,7 +102,7 @@ pub(crate) fn install(app: &mut App) {
         Update,
         publish_journal
             .run_if(journal_visible)
-            .run_if(super::log_publication_due()),
+            .run_if(lunco_exposure_core::publication_due()),
     );
 }
 

@@ -401,7 +401,7 @@ pub(crate) fn install(app: &mut App) {
             (
                 settle_edits,
                 publish_twin_settings
-                    .run_if(super::panel_publication_due())
+                    .run_if(lunco_exposure_core::publication_due())
                     .run_if(due),
             )
                 .chain()

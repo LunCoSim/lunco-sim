@@ -65,12 +65,7 @@ fn panel_visible(
     move |workbench| workbench.is_some_and(|snapshot| snapshot.is_panel_visible(PanelId(panel)))
 }
 
-/// At most once per exposure period.
-fn publication_due() -> impl FnMut(Res<Time<Real>>) -> bool + Clone {
-    bevy::time::common_conditions::on_real_timer(std::time::Duration::from_secs_f32(
-        1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ,
-    ))
-}
+use lunco_exposure_core::publication_due;
 
 fn retire_closed_twin(
     trigger: On<lunco_workspace::TwinClosed>,

@@ -17,7 +17,11 @@ Use the default `workspace` owner for controls that act on the active Twin or
 scene. The `asset-consent` entry uses this default. Both entries use
 `"overlay": true` to paint above dock panels. Keep the visible card pickable so
 its measured bounds also own pointer input.
-[Manifest examples](runtime_surfaces.json)
+[Manifest examples](surfaces/system.json)
+
+`runtime_surfaces.json` is the declared manifest and only names its parts; the
+surfaces of each feature are in one file under `surfaces/`. Add a surface to
+the file of its feature, or add a file and name it in `parts`.
 
 Application and Twin manifests use the same `lunco.runtime-ui-manifest.v1`
 format. `assets/documents.toml` declares this file for the `runtime_ui` role; a
@@ -229,7 +233,7 @@ On native desktop, the asset watcher handles the following without relaunching:
 |---|---|
 | `*.html` | Rebuilds the affected retained surface tree. |
 | `*.css` or an imported stylesheet | Reapplies Flair styles. |
-| `runtime_surfaces.json` | Replaces registered roots and action mappings. |
+| `runtime_surfaces.json` or a file under `surfaces/` | Replaces registered roots and action mappings. |
 | `runtime_fonts.css` | Reapplies the font stylesheet; verify the font asset exists. |
 
 Use `ReadExposures` to check the namespace, visibility and bound properties

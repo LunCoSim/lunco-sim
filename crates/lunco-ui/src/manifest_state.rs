@@ -377,7 +377,11 @@ pub(crate) fn admit_runtime_ui_manifest(
             return Ok(None);
         };
         let text = document.checked_text()?;
-        let mut manifest = parse_runtime_ui_manifest(&document.asset_uri, text)?;
+        let parts = document.parts.iter().map(|part| {
+            let content = part.content.as_deref().map_err(String::as_str);
+            (part.asset_uri.as_str(), content)
+        });
+        let mut manifest = parse_runtime_ui_manifest_parts(&document.asset_uri, text, parts)?;
         if scope.twin_id.is_none() {
             capabilities.admit(&mut manifest);
         } else if let Some(surface) = manifest.surfaces.iter().find(|s| s.requires.is_some()) {

@@ -673,8 +673,9 @@ impl lunco_api::queries::ApiQueryProvider for InspectGraphHudProvider {
         let grids = world.resource::<SignalGrids>();
         let plots = world.resource::<VisualizationRegistry>();
         let signals = world.resource::<SignalRegistry>();
+        let rects = world.resource::<lunco_ui::RuntimeUiSurfaceRects>();
         let reports: Vec<_> = huds.instances.iter().map(|(id, hud)| {
-            let rect = lunco_ui::runtime_ui_surface_rect(world, &Sheet::Hud(*id).surface());
+            let rect = rects.get(&Sheet::Hud(*id).surface());
             let ([width, height], position) = geometry(layouts, *id);
             let ids = hud.grid.and_then(|grid| grids.plots(grid)).unwrap_or(&[]);
             let entries: Vec<_> = ids.iter().filter_map(|id| plots.get(*id)).filter_map(|config| {

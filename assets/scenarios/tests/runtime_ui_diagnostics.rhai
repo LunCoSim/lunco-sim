@@ -9,7 +9,9 @@
 // it under the scene root, `/RuntimeUiDiagnostics/Policies`). It repairs every file
 // through `SaveSourceText` and retires the policy, requires all diagnostics to
 // clear, and finally writes the checked-in broken files back and requires them
-// to be raised again. The constants below are the exact checked-in fixture text.
+// to be raised again. Last, the manifest names a part that does not exist: the
+// manifest is refused by the part's name, and the checked-in manifest is written
+// back. The constants below are the exact checked-in fixture text.
 // The window World serves Recent Events and `SaveSourceText`, so both answer
 // on a later update and every wait counts Recent Events answers.
 const TEST_KIND = "editor";
@@ -299,6 +301,19 @@ fn on_tick(me, ctx) {
         if this.write_fixture(false) { this.advance("restored"); }
         return;
     }
+    if this.phase == "part_missing" || this.phase == "part_restoring" {
+        let missing = this.phase == "part_missing";
+        let text = if missing {
+            `{"kind": "lunco.runtime-ui-manifest.v1", "parts": ["gone.json"]}`
+        } else {
+            manifest(BROKEN_DROPPED, BROKEN_UNBOUND)
+        };
+        let saved = this.window_command("save", "SaveSourceText", save_params(["ui/runtime_surfaces.json", text]));
+        if saved == () { return; }
+        if saved.ok != true { throw "SaveSourceText of the manifest was rejected: " + saved; }
+        this.advance(if missing { "part_refused" } else { "part_restored" });
+        return;
+    }
     let data = this.window_query("events", "ReadRecentEvents", #{ source: "runtime-ui" });
     if data == () { return; }
     if data.ok == false { throw "ReadRecentEvents failed: " + data; }
@@ -309,6 +324,20 @@ fn on_tick(me, ctx) {
         if this.tick == () { this.tick = sim_tick(); this.seen_at = this.waited; }
         if this.waited < this.seen_at + 120 { return; }
         for check in broken_checks(this.tick, data.events) { this.checks.push(check); }
+        this.advance("part_missing");
+        return;
+    }
+    if this.phase == "part_refused" {
+        let fault = query("GetReadiness").presentation_fault;
+        if fault == () { return; }
+        this.checks.push(t_true(fault.kind == "runtime-ui-manifest-invalid" && fault.detail.contains("ui/gone.json"),
+            "a manifest whose part cannot be read is refused by the part's name: " + fault));
+        this.advance("part_restoring");
+        return;
+    }
+    if this.phase == "part_restored" {
+        if ui_findings().len() < 4 { return; }
+        this.checks.push(t_true(ui_findings().len() == 4, "the manifest without the missing part is admitted again"));
         let set = cmd("SetRhaiPolicy", #{ name: POLICY, seam: "runtime.ui.surface", entry: "project",
             source: `fn project(facts) { #{visible: true, properties: "invalid view model"} }`,
             deterministic: false });
@@ -319,8 +348,8 @@ fn on_tick(me, ctx) {
     if this.phase == "policy" {
         let finding = ui_finding("runtime-ui-policy-failed", "camera-status");
         if finding == () { return; }
-        this.checks.push(t_true(finding.message.contains("runtime_surfaces.json"),
-            "a failed projection policy names its surface and manifest"));
+        this.checks.push(t_true(finding.message.contains("ui/surfaces/simulator.json"),
+            "a failed projection policy names its surface and the manifest part that declares it"));
         this.checks.push(t_true(finding.message.contains("must return"),
             "the policy diagnostic carries the owner's rejection"));
         this.advance("repairing");

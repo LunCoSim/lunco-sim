@@ -36,6 +36,7 @@ impl RuntimeUiPlacement {
                 offset,
                 width,
                 height,
+                ..
             } => Self::Window {
                 anchor: *anchor,
                 region: *region,

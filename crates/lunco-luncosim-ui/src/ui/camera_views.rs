@@ -356,16 +356,14 @@ fn publish_views(
         } else {
             "Res"
         };
-        let unmeasured = exposures
-            .surfaces
-            .get(&surface)
-            .is_none_or(|published| !published.properties.contains_key("image_w"));
+        // An image with a size of its own keeps its shape in the window.
+        let aspect = if feed.match_window {
+            "fill".to_owned()
+        } else {
+            format!("{}/{}", feed.width, feed.height)
+        };
         let mut writer = exposures.writer(&surface);
-        if unmeasured {
-            // The image fills its room until `fit_images` has measured it.
-            writer.property("image_w", "100%");
-            writer.property("image_h", "100%");
-        }
+        writer.property("aspect", aspect);
         writer.property("feed", view.to_string());
         writer.property("title", title);
         writer.property("resolution", resolution);
@@ -379,15 +377,14 @@ fn publish_views(
     }
 }
 
-/// Size each view's image to the room its window has. A view that follows its
-/// window asks for that many pixels once the user stops sizing the window.
-fn fit_images(
+/// A view that follows its window asks for as many pixels as the image has
+/// room for, once the user stops sizing the window.
+fn follow_window_size(
     feeds: Res<CameraFeeds>,
     drawn: Res<CameraFeedNodes>,
     parents: Query<&ChildOf>,
     boxes: Query<&ComputedNode>,
     pointer: Res<ButtonInput<MouseButton>>,
-    mut exposures: ResMut<EngineExposures>,
     mut asked: Local<BTreeMap<u64, ([u32; 2], u64)>>,
     mut commands: Commands,
 ) {
@@ -398,7 +395,7 @@ fn fit_images(
             .is_some_and(|feed| feed.match_window)
     });
     for (view, image) in &drawn.windows {
-        let Some(feed) = feeds.instances.get(view) else {
+        let Some(feed) = feeds.instances.get(view).filter(|feed| feed.match_window) else {
             continue;
         };
         let Some(room) = parents
@@ -413,34 +410,19 @@ fn fit_images(
         if !(pixels.x >= 1.0 && pixels.y >= 1.0) {
             continue;
         }
-        let (width, height) = if feed.match_window {
-            let measured = [pixels.x.round() as u32, pixels.y.round() as u32];
-            let request = (measured, feeds.allocation_revision);
-            if measured == [feed.width, feed.height] {
-                asked.remove(view);
-            } else if !pointer.pressed(MouseButton::Left) && asked.get(view) != Some(&request) {
-                asked.insert(*view, request);
-                commands.trigger(SetCameraFeedResolution {
-                    feed: *view,
-                    match_window: true,
-                    width: Some(measured[0]),
-                    height: Some(measured[1]),
-                });
-            }
-            ("100%".to_owned(), "100%".to_owned())
-        } else {
-            let room = pixels * room.inverse_scale_factor();
-            let ratio = feed.width as f32 / feed.height as f32;
-            let width = room.x.min(room.y * ratio).floor();
-            (
-                format!("{width}px"),
-                format!("{}px", (width / ratio).floor()),
-            )
-        };
-        let surface = surface(*view);
-        let mut writer = exposures.writer(&surface);
-        writer.property("image_w", width);
-        writer.property("image_h", height);
+        let measured = [pixels.x.round() as u32, pixels.y.round() as u32];
+        let request = (measured, feeds.allocation_revision);
+        if measured == [feed.width, feed.height] {
+            asked.remove(view);
+        } else if !pointer.pressed(MouseButton::Left) && asked.get(view) != Some(&request) {
+            asked.insert(*view, request);
+            commands.trigger(SetCameraFeedResolution {
+                feed: *view,
+                match_window: true,
+                width: Some(measured[0]),
+                height: Some(measured[1]),
+            });
+        }
     }
 }
 
@@ -756,5 +738,8 @@ pub(super) fn install(app: &mut App) {
     RuntimeUiCapabilities::provide(app, "camera-views");
     register_all_commands(app);
     app.mark_client_local::<ShowCameraInView>();
-    app.add_systems(Update, (publish_views, fit_images, publish_controls));
+    app.add_systems(
+        Update,
+        (publish_views, follow_window_size, publish_controls),
+    );
 }

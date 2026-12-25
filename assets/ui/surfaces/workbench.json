@@ -1,0 +1,147 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "lunco.workbench.twin_settings",
+      "title": "Twin settings",
+      "owner": "application",
+      "namespace": "lunco.workbench.twin_settings",
+      "template": "ui/twin_settings.html",
+      "stylesheet": "ui/twin_settings.css",
+      "interactive": true,
+      "bindings": {
+        "twin": { "source": "twin" },
+        "problem": { "source": "problem" },
+        "limit_note": { "source": "limit_note" },
+        "list_note": {
+          "source": "list",
+          "map": {
+            "empty": "This Twin has no generic settings.",
+            "no_match": "No settings match the current filter.",
+            "shown": "Generic settings"
+          }
+        }
+      },
+      "data_sources": [{ "source": "scene_options", "key": "key" }, { "source": "guard_options", "key": "key" }],
+      "collections": [
+        {
+          "source": "settings",
+          "container": "twin-settings-rows",
+          "key": "key",
+          "template": "ui/twin_settings_text.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/twin_settings_group.html",
+            "flag": "ui/twin_settings_flag.html",
+            "whole": "ui/twin_settings_whole.html",
+            "number": "ui/twin_settings_number.html"
+          }
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "right", "group": "lunica" }
+    },
+    {
+      "id": "source_editor",
+      "owner": "application",
+      "namespace": "source_editor",
+      "template": "ui/source_editor.html",
+      "stylesheet": "ui/source_panels.css",
+      "interactive": true,
+      "bindings": {
+        "text": { "source": "text" },
+        "tab": { "source": "tab" },
+        "path": { "source": "path" },
+        "message": { "source": "message" },
+        "message_color": {
+          "source": "state",
+          "css": true,
+          "map": {
+            "ready": "var(--muted-color)",
+            "loading": "var(--muted-color)",
+            "saving": "var(--muted-color)",
+            "failed": "var(--danger-color)"
+          }
+        }
+      },
+      "placement": { "mode": "dock_panel", "panel": "source_editor" }
+    },
+    {
+      "id": "lunco.workbench.twin_browser",
+      "requires": "twin-browser",
+      "title": "Twin",
+      "owner": "application",
+      "namespace": "lunco.workbench.twin_browser",
+      "template": "ui/twin_browser.html",
+      "stylesheet": "ui/twin_browser.css",
+      "interactive": true,
+      "data_sources": [
+        { "source": "rows", "key": "key" },
+        { "source": "selected", "key": "key" },
+        { "source": "menus", "key": "key" },
+        { "source": "views", "key": "key" },
+        { "source": "twins", "key": "key" }
+      ],
+      "tables": [
+        {
+          "id": "tree",
+          "source": "rows",
+          "tree": { "selected": "selected", "menus": "menus" },
+          "columns": [
+            { "field": "label", "header": "" },
+            { "field": "note", "header": "", "width": "6rem", "align": "end" }
+          ],
+          "empty": "Nothing matches the search.",
+          "row_action": "tree.act"
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "left", "group": "lunica" }
+    },
+    {
+      "id": "input_keybindings",
+      "title": "Keybindings",
+      "owner": "application",
+      "namespace": "input_keybindings",
+      "template": "ui/keybindings.html",
+      "stylesheet": "ui/keybindings.css",
+      "interactive": true,
+      "data_sources": [{ "source": "commands", "key": "key" }, { "source": "parameter_types", "key": "key" }],
+      "collections": [
+        {
+          "source": "conflicts",
+          "container": "keybindings-conflicts",
+          "key": "key",
+          "template": "ui/keybindings_note.html"
+        },
+        {
+          "source": "intents",
+          "container": "keybindings-intents",
+          "key": "key",
+          "template": "ui/keybindings_binding.html",
+          "template_field": "kind",
+          "row_templates": { "editor": "ui/keybindings_editor.html" }
+        },
+        {
+          "source": "command_shortcuts",
+          "container": "keybindings-commands",
+          "key": "key",
+          "template": "ui/keybindings_command.html"
+        },
+        {
+          "source": "twin_shortcuts",
+          "container": "keybindings-twin",
+          "key": "key",
+          "template": "ui/keybindings_note.html"
+        },
+        {
+          "source": "parameters",
+          "container": "keybindings-parameters",
+          "key": "key",
+          "template": "ui/keybindings_parameter.html",
+          "template_field": "kind",
+          "row_templates": { "flag": "ui/keybindings_parameter_flag.html" }
+        }
+      ],
+      "placement": { "mode": "panel", "slot": "center", "perspective": "input_settings" }
+    }
+  ]
+}

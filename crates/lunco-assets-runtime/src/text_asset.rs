@@ -15,7 +15,10 @@ use bevy::prelude::*;
 use std::collections::HashMap;
 
 use crate::discovery::AssetManifest;
-use lunco_twin::{DocumentDeclarations, DocumentRole, ENGINE_DOCUMENTS_FILENAME, EngineDocuments};
+use lunco_twin::{
+    DocumentDeclarations, DocumentRole, ENGINE_DOCUMENTS_FILENAME, EngineDocuments,
+    document_part_paths,
+};
 
 /// UTF-8 text loaded from the runtime asset tree.
 #[derive(Asset, TypePath, Debug, Clone)]
@@ -68,6 +71,8 @@ pub struct TextAssetEntry {
     pub declared: String,
     /// The asynchronously loaded text.
     pub handle: Handle<TextAsset>,
+    /// The declared document that names this file as a part, for a part.
+    pub part_of: Option<AssetId<TextAsset>>,
 }
 
 /// One declared document in a complete asynchronous JSON scope snapshot.
@@ -80,6 +85,18 @@ pub struct JsonAssetRecord {
     /// Address used to read this source. Twin addresses retain their exact
     /// mount authority; canonicalize through `asset_path::source_uri_for_address`
     /// before exposing or persisting them as source identity.
+    pub asset_uri: String,
+    /// Current authored text, or the asset owner's read diagnostic.
+    pub content: Result<String, String>,
+    /// The files the document names in `parts`, in that order. A `parts` list
+    /// that cannot be read is one part with that diagnostic.
+    pub parts: Vec<JsonAssetPart>,
+}
+
+/// One part of a declared document: a further file of the same kind.
+#[derive(Clone, Debug)]
+pub struct JsonAssetPart {
+    /// Address used to read the part, in the form of the document's.
     pub asset_uri: String,
     /// Current authored text, or the asset owner's read diagnostic.
     pub content: Result<String, String>,
@@ -164,7 +181,7 @@ impl TextAssetCatalog {
     pub fn engine_document(&self, role: DocumentRole) -> Option<&TextAssetEntry> {
         self.entries
             .iter()
-            .find(|entry| entry.twin_id.is_none() && entry.role == role)
+            .find(|entry| entry.twin_id.is_none() && entry.role == role && entry.part_of.is_none())
     }
 }
 
@@ -272,6 +289,7 @@ fn discover_text_assets(
             role: document.role,
             declared,
             handle: asset_server.load::<TextAsset>(path),
+            part_of: None,
         });
     }
     catalog.ready = true;
@@ -282,6 +300,7 @@ fn discover_text_assets(
         &assets,
         &mut readiness,
     );
+    admit_parts(&mut catalog, None, &asset_server, &assets, &mut readiness);
     publish_engine_scope(&catalog, &readiness, &assets, &mut commands);
 }
 
@@ -366,11 +385,19 @@ fn load_twin_text_assets(
             twin_display_name: Some(trigger.event().display_name.clone()),
             role: document.role,
             handle: asset_server.load::<TextAsset>(path),
+            part_of: None,
         });
     }
     if let Some(assets) = assets.as_deref() {
         seed_ready_assets(
             &catalog.entries,
+            Some(twin_id),
+            &asset_server,
+            assets,
+            &mut readiness,
+        );
+        admit_parts(
+            &mut catalog,
             Some(twin_id),
             &asset_server,
             assets,
@@ -431,6 +458,57 @@ fn seed_ready_assets(
     }
 }
 
+/// Load the parts that each loaded document of a scope names, and release the
+/// parts a document names no longer.
+fn admit_parts(
+    catalog: &mut TextAssetCatalog,
+    twin_id: Option<lunco_workspace::TwinId>,
+    asset_server: &AssetServer,
+    assets: &Assets<TextAsset>,
+    readiness: &mut TextAssetReadiness,
+) {
+    let named: Vec<_> = scope_entries(&catalog.entries, twin_id)
+        .filter(|entry| entry.part_of.is_none() && entry.role.has_parts())
+        .filter_map(|entry| {
+            let text = &assets.get(&entry.handle)?.text;
+            // A list that cannot be read has no parts; the snapshot reports it.
+            let parts = document_part_paths(&entry.asset_path, text).unwrap_or_default();
+            Some((entry.clone(), parts))
+        })
+        .collect();
+    for (document, parts) in named {
+        let of_document = |entry: &TextAssetEntry| entry.part_of == Some(document.handle.id());
+        let loaded = catalog.entries.iter().filter(|entry| of_document(entry));
+        if loaded.map(|entry| &entry.asset_path).eq(&parts) {
+            continue;
+        }
+        catalog.entries.retain(|entry| !of_document(entry));
+        for asset_path in parts {
+            let path =
+                match lunco_assets_core::asset_path::load_asset_path(&asset_path, None, None, None)
+                {
+                    Ok(path) => path,
+                    Err(error) => {
+                        warn!("invalid document part `{asset_path}`: {error}");
+                        continue;
+                    }
+                };
+            catalog.entries.push(TextAssetEntry {
+                declared: format!("{}, part `{asset_path}`", document.declared),
+                asset_path,
+                handle: asset_server.load::<TextAsset>(path),
+                part_of: Some(document.handle.id()),
+                ..document.clone()
+            });
+        }
+    }
+    let entries = &catalog.entries;
+    readiness
+        .terminal
+        .retain(|id, _| entries.iter().any(|entry| entry.handle.id() == *id));
+    seed_ready_assets(entries, twin_id, asset_server, assets, readiness);
+}
+
 fn scope_entries(
     entries: &[TextAssetEntry],
     twin_id: Option<lunco_workspace::TwinId>,
@@ -462,20 +540,46 @@ fn publish_json_scope_if_ready(
     {
         return;
     }
+    let read = |entry: &TextAssetEntry| match readiness.terminal.get(&entry.handle.id()) {
+        Some(Ok(())) => assets
+            .and_then(|assets| assets.get(&entry.handle))
+            .map(|asset| asset.text.clone())
+            .ok_or_else(|| "the asset was marked loaded but has no text".into()),
+        Some(Err(error)) => Err(error.clone()),
+        None => Err("asset readiness changed while building the snapshot".into()),
+    };
     let documents = entries
         .iter()
-        .map(|entry| JsonAssetRecord {
-            role: entry.role,
-            declared: entry.declared.clone(),
-            asset_uri: json_asset_uri(entry),
-            content: match readiness.terminal.get(&entry.handle.id()) {
-                Some(Ok(())) => assets
-                    .and_then(|assets| assets.get(&entry.handle))
-                    .map(|asset| asset.text.clone())
-                    .ok_or_else(|| "the asset was marked loaded but has no text".into()),
-                Some(Err(error)) => Err(error.clone()),
-                None => Err("asset readiness changed while building the snapshot".into()),
-            },
+        .filter(|entry| entry.part_of.is_none())
+        .map(|entry| {
+            let content = read(entry);
+            let listed = match &content {
+                Ok(text) if entry.role.has_parts() => {
+                    document_part_paths(&entry.asset_path, text).map(|_| ())
+                }
+                _ => Ok(()),
+            };
+            let parts = match listed {
+                Ok(()) => entries
+                    .iter()
+                    .filter(|part| part.part_of == Some(entry.handle.id()))
+                    .map(|part| JsonAssetPart {
+                        asset_uri: json_asset_uri(part),
+                        content: read(part),
+                    })
+                    .collect(),
+                Err(error) => vec![JsonAssetPart {
+                    asset_uri: json_asset_uri(entry),
+                    content: Err(error),
+                }],
+            };
+            JsonAssetRecord {
+                role: entry.role,
+                declared: entry.declared.clone(),
+                asset_uri: json_asset_uri(entry),
+                content,
+                parts,
+            }
         })
         .collect();
     commands.trigger(JsonAssetScopeChanged {
@@ -489,7 +593,8 @@ fn publish_json_scope_if_ready(
 fn publish_json_asset_changes(
     mut changes: MessageReader<AssetEvent<TextAsset>>,
     mut failures: MessageReader<AssetLoadFailedEvent<TextAsset>>,
-    catalog: Res<TextAssetCatalog>,
+    mut catalog: ResMut<TextAssetCatalog>,
+    asset_server: Option<Res<AssetServer>>,
     assets: Option<Res<Assets<TextAsset>>>,
     mut readiness: ResMut<TextAssetReadiness>,
     mut commands: Commands,
@@ -534,6 +639,9 @@ fn publish_json_asset_changes(
     dirty_scopes.sort_by_key(|scope| scope.map(lunco_workspace::TwinId::raw));
     dirty_scopes.dedup();
     for twin_id in dirty_scopes {
+        if let (Some(asset_server), Some(assets)) = (&asset_server, &assets) {
+            admit_parts(&mut catalog, twin_id, asset_server, assets, &mut readiness);
+        }
         let scope = scope_entries(&catalog.entries, twin_id).next();
         let twin_authority = scope.and_then(|entry| entry.twin_authority.clone());
         let twin_display_name = scope.and_then(|entry| entry.twin_display_name.clone());
@@ -596,6 +704,7 @@ mod tests {
                 role: DocumentRole::RuntimeUi,
                 declared: declared.into(),
                 handle: handle.clone(),
+                part_of: None,
             }],
             engine_declaration: None,
             ready: true,
@@ -643,6 +752,7 @@ mod tests {
             declared: "twin.toml [documents] input_bindings = \"input.json\"".into(),
             asset_uri: "twin://probe/input.json".into(),
             content,
+            parts: Vec::new(),
         };
         let wrong = record(Ok(r#"{"kind":"lunco.tutorial-catalog.v1"}"#.into()))
             .checked_text()

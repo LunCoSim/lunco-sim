@@ -362,6 +362,49 @@ the task contract. The shared `auto_tests.rhai` prelude already owns assertions
 and terminal verdicts; do not add a parallel test DSL unless the Rhai task
 surface demonstrably cannot express a required contract.
 
+### Tests of what the window draws
+
+A test of an HTML surface or a dock panel is a task tree of the nodes in
+`assets/scripting/prelude/ui_test.rhai`. Do not define `ask`, `press`,
+`shown` or a numbered step counter in the test:
+
+```rhai
+fn task(me, ctx) {
+    seq([
+        ui_step("the panel opens", [
+            ui_do("FocusPanel", #{ id: "field-notes" }),
+            ui_see("field-notes", "its headline shows", |view| ui_text(view, "headline") == "Plot 7"),
+        ]),
+        ui_step("the button reports", [
+            ui_press("field-notes", "field-mark"),
+            ui_see("field-notes", "the action arrives", |view| this.actions == ["field.mark"]),
+        ]),
+        ui_finish("FIELD NOTES", "FIELD_NOTES"),
+    ])
+}
+```
+
+| Node | Does |
+|---|---|
+| `ui_step(name, [nodes])` | Names a part of the test; failures carry the name. Insert a step by adding one. |
+| `ui_do(command, params)` | Issues a window command that must be accepted. |
+| `ui_refused(command, params, reason)` | Issues one that must be refused with `reason`: the negative case. |
+| `ui_see(surface, what, \|view\| …)` | Waits until the closure holds for the surface's `InspectRuntimeUiNodes` answer, then records `what` as passed. |
+| `ui_see_docked(surface, what, \|view, bench\| …)` | The same with the `InspectWorkbench` answer; declare that query in `query_reads`. |
+| `ui_press(surface, id)`, `ui_press_label(surface, label)` | Waits until the control is on screen and enabled, then presses it with the pointer. |
+| `ui_key(name)`, `ui_type(text)`, `ui_input(event)` | Keyboard and raw input where the focus is. |
+| `ui_pause(answers)` | Lets the window answer that many times, before a check that something did not happen. |
+| `ui_shot(path)` | Saves a screenshot. |
+| `ui_finish(title, channel)` | Reports the verdict of every recorded check. |
+
+In a closure use `ui_node(view, id)`, `ui_labelled(view, role, label)`,
+`ui_shown(view, id)`, `ui_text(view, id)`, `ui_visible(view)` and
+`ui_inside(rect, area)`; the closure runs with the test state as `this`, so it
+can read what `on_event` collected. A wait counts the window's answers (900,
+or `this.ui_patience`). The first wait that gives up records what the surface
+held and skips the rest, so the verdict arrives at once.
+`assets/scenarios/tests/workbench_html_panel.rhai` is the worked example.
+
 ## Pixel evidence
 
 When a contract is about what a camera shows, measure the rendered window

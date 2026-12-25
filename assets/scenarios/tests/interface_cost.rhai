@@ -22,6 +22,8 @@ const PASS_P95_LIMIT = 2.0;
 // Where a panel is above the budget, or a single reading varies around it, the limit
 // is what the panel takes today and only catches a step back.
 const PANEL_FIRST_DRAW_LIMIT = 10.0;
+// Writing newly published values into one HTML surface, at the median.
+const SURFACE_PROJECTION_LIMIT = 0.25;
 const HTML_PANELS = [["joints", "Joint State", 0.35], ["environment", "Environment", 0.65], ["inspector", "Inspector", 0.55],
     ["ports", "Ports", 0.25], ["signals", "Signals", 0.25], ["signals_all", "Signals with a search that opens every group", 0.25], ["plot", "A plot tab", 0.25],
     ["guidance", "A guidance card over the scene", 0.25]];
@@ -223,6 +225,10 @@ fn verdict() {
         let row = this.read[id][0];
         for name in row.keys() {
             if name != "slowest" { say(id + " | " + name + " | " + numbers(row[name])); }
+            if name.starts_with("surface ") {
+                checks.push(t_true(row[name].median_ms <= SURFACE_PROJECTION_LIMIT,
+                    id + ": " + name + " takes its new values within " + SURFACE_PROJECTION_LIMIT + " ms: " + numbers(row[name])));
+            }
         }
         let opening = this.read["open " + id][0].slowest[0];
         say(id + " | slowest pass while opening | " + opening.ms.dec(1) + " ms " + opening.parts);

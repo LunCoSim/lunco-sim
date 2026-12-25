@@ -74,7 +74,7 @@ pub use document_kind_registry::DocumentKindRegistryPlugin;
 pub use document_kind_registry::{DocumentKindId, DocumentKindMeta, DocumentKindRegistry};
 pub use documents::{
     DeclaredDocument, DocumentDeclarations, DocumentRole, ENGINE_DOCUMENTS_FILENAME,
-    EngineDocuments,
+    EngineDocuments, document_part_paths,
 };
 pub use error::TwinError;
 pub use file_kind::{FileEntry, FileKind};

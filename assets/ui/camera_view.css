@@ -1,11 +1,11 @@
 @import "hud_window.css";
 
-/* A camera view window and the window of image controls. The size of the
-   image comes from its owner as --ui-image-w and --ui-image-h. */
+/* A camera view window and the window of image controls. The image is sized
+   by its `tag:ui_fit`. */
 
 .camera-title { flex-grow: 1; flex-shrink: 1; min-width: 0px; overflow: hidden; -bevy-line-break: no-wrap; font-size: var(--font-section); color: var(--text-color); }
 .camera-body { display: flex; flex-grow: 1; min-height: 0px; align-items: center; justify-content: center; overflow: hidden; }
-.camera-image { width: var(--ui-image-w); height: var(--ui-image-h); flex-shrink: 0; }
+.camera-image { flex-shrink: 0; }
 .camera-empty { font-size: var(--font-body); color: var(--muted-color); }
 #camera-image-controls { background-color: var(--dock-background); }
 #camera-image-controls .property-label { width: 10rem; }

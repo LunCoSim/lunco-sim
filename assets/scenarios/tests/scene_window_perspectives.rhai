@@ -349,10 +349,41 @@ fn on_tick(me, ctx) {
         if this.press("Image") != () { this.next(); }
         return;
     }
-    if this.step == 23 {
+    if this.step == 23 && this.menu == 5 {
         let windows = this.window_command("controls", "InspectCameraHudWindows", #{});
         if windows == () || windows.data.image_controls == () { return; }
         this.check(true, "Image opens the image controls");
+        this.menu = 6;
+        return;
+    }
+    if this.step == 23 && this.menu == 6 {
+        // `tag:ui_fit` keeps the shape of a 480 × 270 image in a window of another shape.
+        let seen = this.window_command("image box", "InspectRuntimeUiNodes",
+            #{ surface: `camera_view-${this.feed}` });
+        if seen == () || seen.ok != true { return; }
+        let image = seen.data.nodes.filter(|node| node.id == "camera-image");
+        this.last = image;
+        if image.len() != 1 || image[0].rect[3] < 1.0 { return; }
+        let shape = image[0].rect[2] / image[0].rect[3];
+        if shape < 1.7 || shape > 1.85 { return; }
+        this.check(true, `the image keeps the shape of its resolution (${image[0].rect})`);
+        this.menu = 7;
+        return;
+    }
+    if this.step == 23 {
+        // `fit_content`: the window is as tall as its rows, below its authored 520.
+        let seen = this.window_command("controls box", "InspectRuntimeUiNodes",
+            #{ surface: "camera_image_controls" });
+        if seen == () || seen.ok != true { return; }
+        let root = seen.data.nodes.filter(|node| node.id == "camera-image-controls");
+        let rows = seen.data.nodes.filter(|node| node.id == "property-rows");
+        this.last = root + rows;
+        if root.len() != 1 || rows.len() != 1 || rows[0].rect[3] < 1.0 { return; }
+        let window = root[0].rect;
+        let held = rows[0].rect;
+        let below = window[1] + window[3] - (held[1] + held[3]);
+        if window[3] >= 519.0 || below < 0.0 || below > 24.0 { return; }
+        this.check(true, `the image controls are as tall as their rows (${window}, ${held})`);
         this.next();
         return;
     }

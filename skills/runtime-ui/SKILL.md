@@ -127,7 +127,7 @@ periodic screenshots or world-space guide crosses.
 
 Project-owned visibility policy belongs in the active Twin manifest's generic
 `[settings]` table. A surface declares `setting` plus `setting_default` in
-`runtime_surfaces.json`; Rhai reads/writes the same scope with
+its manifest entry; Rhai reads/writes the same scope with
 `get_twin_setting`/`set_twin_setting`. Keep user-global diagnostics, theme,
 input visualisation, and window preferences in `lunco-settings`. Missing Twin
 keys use the surface's authored default, so Rust does not grow a field for
@@ -318,6 +318,16 @@ Command and one-shot REPL timing is also generic presentation data. Read the
 values; do not attach a HUD timer to `Time<Virtual>`, count API requests as
 completed script evaluations, or read the command/REPL owners directly.
 
+Schedule a producer behind `lunco_exposure_core::publication_due()` (live
+values, at most 20 Hz) or `lunco_exposure_core::republish_when!(NAMESPACE;
+ResourceA, ResourceB)` (values that all come from resources: runs only when
+one changed or the namespace is empty). Do not write the timer or the
+"did anything change" condition by hand. `InterfaceTimings` lists `surface
+<id>` with the time and count of projections into each surface; test UI
+behaviour with the nodes of `assets/scripting/prelude/ui_test.rhai` (see
+`skills/author-rhai-tests/SKILL.md`). Rust that needs a surface's rectangle
+reads `lunco_ui::RuntimeUiSurfaceRects`.
+
 Producers must use change detection, revisions, or dirty flags. Continuous
 values are coalesced to the current bounded presentation cadence (20 Hz).
 `EngineExposures.revision` changes when a complete surface changes or retires;
@@ -496,6 +506,14 @@ Use the bundled font import for telemetry/status glyphs. Do not rely on Bevy's
 minimal `default_font` or a host-installed fallback.
 
 ### 3. Register bindings, gates, actions, and placement
+
+The application manifest `assets/ui/runtime_surfaces.json` only names its
+`parts`: one file per feature under `assets/ui/surfaces/`. Add the entry to the
+file of its feature, or add a file there and name it in `parts`; a Twin's
+manifest can be split the same way. A window whose height should follow its
+content sets `"fit_content": true` in its placement, and a node that keeps a
+shape inside its parent carries `tag:ui_fit="16/9"` (or a property holding
+`W/H` or `fill`); do not publish pixel sizes for either.
 
 Add a surface entry to the application manifest or a Twin-owned JSON document
 with `kind: "lunco.runtime-ui-manifest.v1"`, declared as
@@ -825,7 +843,7 @@ On native desktop, keep one production `luncosim` process running and edit asset
 |---|---|
 | `assets/ui/*.html` | HUI rebuilds the affected retained surface tree. |
 | `assets/ui/*.css` / imports | Flair reapplies the stylesheet. |
-| `assets/ui/runtime_surfaces.json` | Surface roots and action registrations are rebuilt. |
+| `assets/ui/runtime_surfaces.json`, `assets/ui/surfaces/*.json` | Surface roots and action registrations are rebuilt. |
 | Rust producer/observer | Rebuild the production binary; replace the session through API `Exit`. |
 
 `ReloadShader` reloads WESL. Bare engine paths resolve to `lunco://`; explicit

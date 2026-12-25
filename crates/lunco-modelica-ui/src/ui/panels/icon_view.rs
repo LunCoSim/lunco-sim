@@ -27,8 +27,10 @@ struct Fitted {
 }
 
 pub(crate) fn install(app: &mut App) {
-    app.init_resource::<Fitted>()
-        .add_systems(Update, publish_icon.run_if(super::log_publication_due()));
+    app.init_resource::<Fitted>().add_systems(
+        Update,
+        publish_icon.run_if(lunco_exposure_core::publication_due()),
+    );
 }
 
 struct ShownClass {

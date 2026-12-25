@@ -76,6 +76,12 @@ pub(crate) fn install(app: &mut App) {
         Update,
         publish_workspace
             .run_if(workspace_visible)
-            .run_if(super::log_publication_due()),
+            // Every value is a resource, so the panel costs nothing while idle.
+            .run_if(lunco_exposure_core::republish_when!(
+                WORKSPACE;
+                lunco_workspace::WorkspaceResource,
+                ModelicaDocuments,
+                WorkbenchSnapshot,
+            )),
     );
 }
