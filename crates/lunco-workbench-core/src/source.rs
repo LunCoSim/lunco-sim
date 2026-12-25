@@ -43,7 +43,15 @@ pub struct OpenTwinSource {
     /// Whether opening the source should focus its tab.
     #[serde(default)]
     pub focus: Option<bool>,
+    /// The line to go to, counted from 1; none leaves the caret where it is.
+    #[serde(default)]
+    pub line: Option<u32>,
 }
+
+/// Files whose text in the source editor differs from what is on disk. The editor
+/// owns it; whoever starts work that reads the saved files asks it.
+#[derive(bevy::prelude::Resource, Default, Debug, PartialEq, Eq)]
+pub struct UnsavedSources(pub std::collections::BTreeSet<std::path::PathBuf>);
 
 /// Persist an editable source buffer, optionally refreshing its owning domain.
 ///

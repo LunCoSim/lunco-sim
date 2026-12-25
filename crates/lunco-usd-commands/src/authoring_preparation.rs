@@ -133,6 +133,8 @@ struct PendingEdit {
     command_id: Option<u64>,
     correlation_id: Option<u64>,
     commit: Commit,
+    /// Composes an opened document and commits no edit.
+    composes_only: bool,
     snapshot: UsdDocument,
     completion: Arc<Mutex<Option<Result<StageRecipe, String>>>>,
 }
@@ -218,6 +220,14 @@ fn prepare_unstaged_document(world: &mut World, doc: DocumentId) {
         return;
     }
     run(world, doc, &[], None, None, |_| Ok(Ack::default()));
+    if let Some(edit) = world
+        .resource_mut::<PendingAuthoring>()
+        .edits
+        .values_mut()
+        .find(|edit| edit.lease.document() == doc)
+    {
+        edit.composes_only = true;
+    }
 }
 
 fn release(world: &mut World, operation: u64) {
@@ -358,6 +368,12 @@ fn drain(world: &mut World) {
             .remove(&operation)
             .expect("front edit exists");
         if !edit.lease.is_current(world) {
+            if edit.composes_only {
+                // The document changed, or a scene or preview now composes it.
+                release(world, edit.operation);
+                prepare_unstaged_document(world, edit.lease.document());
+                continue;
+            }
             finish(
                 world,
                 edit,
@@ -679,6 +695,7 @@ fn submit(
             command_id,
             correlation_id,
             commit,
+            composes_only: false,
             snapshot: document,
             completion,
         },
@@ -805,6 +822,7 @@ mod tests {
                 command_id: Some(31),
                 correlation_id: None,
                 completion,
+                composes_only: false,
                 commit: Box::new(move |_| {
                     committed_result.store(true, Ordering::Release);
                     Ok(Ack::new(OpId::new()))
@@ -888,6 +906,7 @@ mod tests {
                 command_id: Some(23),
                 correlation_id: None,
                 completion,
+                composes_only: false,
                 snapshot: UsdDocument::new(doc, "#usda 1.0\n"),
                 commit: Box::new(move |_| {
                     drop(captured);

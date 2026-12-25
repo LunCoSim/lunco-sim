@@ -29,6 +29,7 @@ pub mod busy;
 mod capture;
 mod chart;
 mod chart_control;
+mod chart_published;
 mod checkbox;
 mod choice;
 mod code_input;
@@ -74,6 +75,7 @@ mod show_when;
 mod slider;
 mod style;
 mod surface;
+mod surface_instances;
 mod system_layer;
 pub mod tab_page;
 mod table;
@@ -89,6 +91,10 @@ mod workspace_pages;
 
 pub use actions::*;
 pub use capture::*;
+pub use chart_published::{
+    RuntimeUiChartFeeds, RuntimeUiChartPicked, RuntimeUiChartSignalEdit, RuntimeUiCharts,
+    RuntimeUiHeldSignal,
+};
 pub use code_input::{EditRuntimeUiCode, InspectRuntimeUiCode, SelectRuntimeUiCode};
 pub use code_language::{CodeColor, CodeLanguage};
 pub use code_text::{
@@ -118,6 +124,7 @@ use rows::*;
 use scroll::*;
 use style::*;
 pub use surface::*;
+pub use surface_instances::{RuntimeUiInstances, instance_surface, runtime_ui_surface_rect};
 pub use system_layer::SystemLayerAction;
 use system_layer::emit_action;
 pub use table::RenameRuntimeUiRow;
@@ -286,6 +293,7 @@ impl Plugin for RuntimeUiPlugin {
             .init_resource::<RuntimeUiRenderState>()
             .init_resource::<RuntimeUiPresentationGeneration>()
             .init_resource::<RuntimeUiForms>()
+            .init_resource::<RuntimeUiInstances>()
             .init_resource::<RuntimeUiCapabilities>()
             .init_resource::<lunco_core::PresentationFaults>()
             .init_scene_resource::<EngineExposures>()
@@ -366,8 +374,13 @@ impl Plugin for RuntimeUiPlugin {
             .add_systems(
                 Update,
                 (
-                    sync_runtime_ui_manifest,
-                    sync_runtime_ui_workspace_selection.after(sync_runtime_ui_manifest),
+                    (
+                        sync_runtime_ui_manifest,
+                        surface_instances::sync_runtime_ui_instances,
+                    )
+                        .chain(),
+                    sync_runtime_ui_workspace_selection
+                        .after(surface_instances::sync_runtime_ui_instances),
                     mount_runtime_ui_surfaces
                         .after(sync_runtime_ui_workspace_selection)
                         .before(bevy_hui::HuiSystems::Build),

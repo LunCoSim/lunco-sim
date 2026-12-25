@@ -1,0 +1,14 @@
+<template>
+  <!-- The options of one plot or graph HUD (crates/lunco-viz/src/plot_options.rs). -->
+  <property name="title">Plot options</property>
+  <node id="plot-options" tag:class="hud-window">
+    <node tag:class="hud-head" tag:ui_drag_handle="true">
+      <text tag:class="hud-title">{title}</text>
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="plot.options_close"
+              tag:ui_tooltip="Close"><text>×</text></button>
+    </node>
+    <node tag:class="form-scroll" tag:ui_scroll_area="vertical">
+      <node id="property-rows" tag:class="form-rows"></node>
+    </node>
+  </node>
+</template>

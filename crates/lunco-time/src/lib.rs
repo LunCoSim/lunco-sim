@@ -1402,6 +1402,7 @@ impl Plugin for TimePlugin {
             .init_scene_resource::<TimeTransport>()
             .init_resource::<lunco_core::RuntimeFaults>()
             .init_resource::<PendingScenePause>()
+            .init_resource::<TransportAuthority>()
             .init_resource::<WorldTime>()
             .init_resource::<CelestialTime>()
             .init_resource::<SimulationPresentationTime>()
@@ -1432,6 +1433,15 @@ impl Plugin for TimePlugin {
                 lunco_core::RuntimeCycleSet::Presentation
                     .after(RunFixedMainLoopSystems::FixedMainLoop)
                     .before(RunFixedMainLoopSystems::AfterFixedMainLoop),
+            )
+            .add_systems(
+                First,
+                domain::follow_host_transport
+                    .before(ClockProjectionSet)
+                    .run_if(
+                        resource_changed::<TransportAuthority>
+                            .or_eager(resource_changed::<TimeTransport>),
+                    ),
             )
             .add_systems(First, project_time_transport.in_set(ClockProjectionSet))
             .add_systems(

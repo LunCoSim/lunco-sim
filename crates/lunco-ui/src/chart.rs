@@ -5,7 +5,8 @@
 //! <chart id="moisture-chart" tag:ui_chart="moisture" />
 //! ```
 //!
-//! The surface's manifest declares the chart `moisture`: up to eight series,
+//! The surface's manifest declares the chart `moisture`, or the application
+//! publishes it (`chart_published`): up to sixteen series,
 //! each a prim path and signal path, a time window, an optional reference line
 //! and telemetry event names to mark. The chart asks
 //! [`lunco_exposure_core::ChartFeeds`] for the series; the application's
@@ -15,7 +16,8 @@
 //! one draw. Axis limits with the unit, the time span and the legend are
 //! child text nodes. Colours come from the theme. Classes for the stylesheet:
 //! `chart-legend`, `chart-series`, `chart-reference`, `chart-plot` and
-//! `chart-axis` (with `chart-axis-max`, `chart-axis-min`, `chart-axis-span`).
+//! `chart-axis` (with `chart-axis-max`, `chart-axis-min`, `chart-axis-span` and
+//! `chart-axis-latest`).
 //! Series and the reference line colour their own legend entries; do not set
 //! `color` on `chart-series` or `chart-reference`.
 //! The stylesheet lays out the chart itself, normally
@@ -29,6 +31,7 @@
 //! signals.
 
 use super::chart_control::*;
+use super::chart_published::*;
 use super::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
@@ -38,12 +41,15 @@ use lunco_exposure_core::{
     RUNTIME_UI_DIAGNOSTIC_PRODUCER,
 };
 pub(super) use lunco_viz_core::with_unit;
-use lunco_viz_core::{axis_range, format_span};
+use lunco_viz_core::{axis_range, format_span, format_value};
 use std::collections::BTreeSet;
 
 /// The points of all series fill a 32 KiB uniform; graphics devices guarantee
 /// 64 KiB on desktop.
-pub(super) const MAX_SERIES: usize = 8;
+pub(super) const MAX_SERIES: usize = 16;
+/// The `y` of a point that is a gap.
+const GAP: f32 = -1e30;
+const DEFAULT_LINE_WIDTH: f32 = 1.8;
 const MAX_MARKERS_DRAWN: usize = 16;
 const SHADER: &str = "shaders/runtime_ui_chart.wesl";
 pub(super) const COLOR_NAMES: [&str; 11] = [
@@ -60,34 +66,40 @@ pub(super) const COLOR_NAMES: [&str; 11] = [
     "mechanical",
 ];
 
-/// Normalized chart data for the shader. Points are `(x, y, valid, 0)` with
-/// `x` across the window and `y` up the axis, both in `0..=1`.
+/// Normalized chart data for the shader. Points are `(x, y)`, two to a vector,
+/// with `x` across the window and `y` up the axis, both in `0..=1`.
 #[derive(Clone, Debug, ShaderType)]
 struct ChartUniform {
     /// Series count, marker count, reference `y`, reference shown.
     header: Vec4,
+    /// Half line width, picked `x` or below 0, one signal over another, unused.
+    look: Vec4,
     /// Points per series.
     counts: [Vec4; MAX_SERIES / 4],
+    /// 1 for a dashed series.
+    dashes: [Vec4; MAX_SERIES / 4],
     colors: [Vec4; MAX_SERIES],
     grid: Vec4,
     reference_color: Vec4,
     marker_color: Vec4,
     /// Marker `x` positions, four per vector.
     markers: [Vec4; MAX_MARKERS_DRAWN / 4],
-    points: [Vec4; MAX_SERIES * CHART_MAX_POINTS],
+    points: [Vec4; MAX_SERIES * CHART_MAX_POINTS / 2],
 }
 
 impl Default for ChartUniform {
     fn default() -> Self {
         Self {
             header: Vec4::ZERO,
+            look: Vec4::new(0.0, -1.0, 0.0, 0.0),
             counts: [Vec4::ZERO; MAX_SERIES / 4],
+            dashes: [Vec4::ZERO; MAX_SERIES / 4],
             colors: [Vec4::ZERO; MAX_SERIES],
             grid: Vec4::ZERO,
             reference_color: Vec4::ZERO,
             marker_color: Vec4::ZERO,
             markers: [Vec4::ZERO; MAX_MARKERS_DRAWN / 4],
-            points: [Vec4::ZERO; MAX_SERIES * CHART_MAX_POINTS],
+            points: [Vec4::ZERO; MAX_SERIES * CHART_MAX_POINTS / 2],
         }
     }
 }
@@ -115,6 +127,7 @@ pub(super) struct ChartParts {
     axis_max: Entity,
     axis_min: Entity,
     span: Entity,
+    latest: Entity,
     material: Handle<ChartMaterial>,
     /// The chart definition the legend was built for, with its added series
     /// and which ones are drawn.
@@ -135,8 +148,13 @@ pub(super) struct ChartView {
     pub(super) time: ChartTime,
     range: Option<(f64, f64)>,
     markers: usize,
+    /// The time the chart marks, when its owner picked one.
+    picked: Option<f64>,
     pub(super) series: Vec<ChartSeriesView>,
     axis: [String; 3],
+    latest: String,
+    /// One signal is drawn over another instead of over time.
+    pub(super) over_signal: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -170,7 +188,10 @@ pub(super) fn validate_charts(
         if chart.id.trim().is_empty() || !ids.insert(chart.id.as_str()) {
             return Err(format!("{at}: a chart needs a unique, non-empty id"));
         }
-        if !(chart.window_s.is_finite() && chart.window_s > 0.0) {
+        if chart
+            .window_s
+            .is_some_and(|window| !(window.is_finite() && window > 0.0))
+        {
             return Err(format!(
                 "{at}: window_s must be a positive number of seconds"
             ));
@@ -221,6 +242,22 @@ pub(super) fn validate_charts(
                 "{at}: up to {MAX_MARKERS_DRAWN} non-empty marker event names"
             ));
         }
+        if let Some([low, high]) = chart.y_include
+            && !(low.is_finite() && high.is_finite() && low <= high)
+        {
+            return Err(format!("{at}: y_include must be a finite range"));
+        }
+        if let Some(unit) = &chart.unit
+            && !(unit.scale.is_finite() && unit.scale != 0.0 && unit.offset.is_finite())
+        {
+            return Err(format!("{at}: a unit needs a finite scale other than zero"));
+        }
+        if chart
+            .line_width
+            .is_some_and(|width| !(0.5..=20.0).contains(&width))
+        {
+            return Err(format!("{at}: line_width must be 0.5 to 20"));
+        }
         match (chart.y_min, chart.y_max) {
             (Some(min), Some(max)) if !(min.is_finite() && max.is_finite() && min < max) => {
                 return Err(format!("{at}: y_min must be below y_max"));
@@ -234,17 +271,24 @@ pub(super) fn validate_charts(
     Ok(())
 }
 
-fn request(series: &RuntimeUiChartSeriesDefinition, span: ChartSpan) -> ChartSeriesRequest {
+fn request(
+    chart: &RuntimeUiChartDefinition,
+    series: &RuntimeUiChartSeriesDefinition,
+    span: ChartSpan,
+) -> ChartSeriesRequest {
     ChartSeriesRequest {
         prim: series.prim.clone(),
         signal: series.signal.clone(),
+        x: chart.x.as_ref().map(|x| (x.prim.clone(), x.signal.clone())),
         span,
     }
 }
 
 /// The span a chart shows until the user zooms.
 fn live(chart: &RuntimeUiChartDefinition) -> ChartSpan {
-    ChartSpan::new(chart.window_s, None)
+    chart
+        .window_s
+        .map_or(ChartSpan::WHOLE, |window| ChartSpan::new(window, None))
 }
 
 fn series_subject(
@@ -254,21 +298,13 @@ fn series_subject(
     format!("chart:{}:{}", chart.id, series.label)
 }
 
-pub(super) fn charts_of(
-    manifest: Option<&RuntimeUiManifest>,
-) -> impl Iterator<Item = (&RuntimeUiSurfaceDefinition, &RuntimeUiChartDefinition)> {
-    manifest
-        .into_iter()
-        .flat_map(|manifest| &manifest.surfaces)
-        .flat_map(|surface| surface.charts.iter().map(move |chart| (surface, chart)))
-}
-
-/// Place the composed manifest's chart requests and report the series that
-/// cannot be drawn once the scene has settled.
+/// Place the requests of every chart and report the declared series that cannot
+/// be drawn once the scene has settled.
 fn sync_chart_requests(
-    manifest_state: Res<RuntimeUiManifestState>,
+    charts: AllCharts,
     axes: Res<ChartAxes>,
     feeds: Option<ResMut<ChartFeeds>>,
+    mut published: ResMut<RuntimeUiChartFeeds>,
     mut diagnostics: ResMut<RuntimeUiDiagnostics>,
     mut settlement: diagnostics::SceneSettlement,
     mut reported: Local<BTreeSet<(String, RuntimeUiDiagnosticKind, String)>>,
@@ -279,21 +315,32 @@ fn sync_chart_requests(
     };
     let settled = settlement.settled();
     let settled_changed = std::mem::replace(&mut *was_settled, settled) != settled;
-    let manifest = manifest_state.manifest();
-    let changed = manifest_state.is_changed() || axes.is_changed();
+    let changed = charts.is_changed() || axes.is_changed();
     if changed {
-        let mut requests = BTreeSet::new();
+        let mut asked = [BTreeSet::new(), BTreeSet::new()];
         let mut markers = BTreeSet::new();
-        for (surface, chart) in charts_of(manifest) {
-            for series in axes.series(&surface.id, chart) {
-                requests.insert(request(series, live(chart)));
-                if let Some(span) = axes.zoom(&surface.id, chart) {
-                    requests.insert(request(series, span));
+        for ChartOf {
+            surface,
+            declared,
+            chart,
+        } in charts.iter()
+        {
+            let requests = &mut asked[usize::from(declared.is_none())];
+            for series in axes.series(surface, chart) {
+                requests.insert(request(chart, series, live(chart)));
+                if let Some(span) = axes.zoom(surface, chart) {
+                    requests.insert(request(chart, series, span));
                 }
             }
             markers.extend(chart.markers.iter().cloned());
         }
-        feeds.set_requests(RUNTIME_UI_DIAGNOSTIC_PRODUCER, requests, markers);
+        let [declared, defined] = asked;
+        feeds.set_requests(RUNTIME_UI_DIAGNOSTIC_PRODUCER, declared, markers);
+        if published.0.requests() != &defined {
+            published
+                .0
+                .set_requests(RUNTIME_UI_DIAGNOSTIC_PRODUCER, defined, BTreeSet::new());
+        }
     }
     if !settled && !changed {
         // Until the scene settles, keep what was known.
@@ -304,16 +351,19 @@ fn sync_chart_requests(
     }
     let mut current = BTreeSet::new();
     if settled {
-        for (surface, chart) in charts_of(manifest) {
+        let declared = charts
+            .iter()
+            .filter_map(|found| Some((found.declared?, found.chart)));
+        for (surface, chart) in declared {
             let unit = axes.series(&surface.id, chart).find_map(|series| {
                 feeds
                     .series
-                    .get(&request(series, live(chart)))
+                    .get(&request(chart, series, live(chart)))
                     .map(|data| data.unit.clone())
             });
             for series in axes.series(&surface.id, chart) {
                 let subject = series_subject(chart, series);
-                let request = request(series, live(chart));
+                let request = request(chart, series, live(chart));
                 let (kind, reason) = if let Some(reason) = feeds.missing.get(&request) {
                     (
                         RuntimeUiDiagnosticKind::BindingSourceMissing,
@@ -424,6 +474,11 @@ fn attach_charts(
             "chart-axis chart-axis-span",
             corner(false, false),
         );
+        let latest = label(
+            &mut commands,
+            "chart-axis chart-axis-latest",
+            corner(true, false),
+        );
         commands.entity(entity).insert((
             ChartParts {
                 legend,
@@ -431,6 +486,7 @@ fn attach_charts(
                 axis_max,
                 axis_min,
                 span,
+                latest,
                 material,
                 built_for: None,
                 zoomed: HashMap::new(),
@@ -469,19 +525,24 @@ fn series_color(
     index: usize,
 ) -> egui::Color32 {
     const FIRST: [&str; 4] = ["accent", "ok", "caution", "danger"];
+    if let Some([red, green, blue]) = series.rgb {
+        return egui::Color32::from_rgb(red, green, blue);
+    }
     if let Some(name) = series.color.as_deref().or(FIRST.get(index).copied()) {
         return theme_color(theme, name);
     }
     // The plot palette, without the colours the first series already have.
     let taken = FIRST.map(|name| theme_color(theme, name));
-    let mut free = theme
+    let free: Vec<_> = theme
         .plot
         .series
         .iter()
-        .filter(|color| !taken.contains(color));
-    *free
-        .nth(index - FIRST.len())
-        .unwrap_or(&theme.plot.series_invalid)
+        .filter(|color| !taken.contains(color))
+        .collect();
+    if free.is_empty() {
+        return theme.plot.series_invalid;
+    }
+    *free[(index - FIRST.len()) % free.len()]
 }
 
 /// The values a line shows in a span; those next to it when it has none inside.
@@ -501,31 +562,37 @@ fn visible_values(line: &[(f64, f64)], start: f64, end: f64) -> Vec<f64> {
 #[allow(clippy::too_many_arguments)]
 fn draw_charts(
     mut commands: Commands,
-    manifest_state: Res<RuntimeUiManifestState>,
+    defined: AllCharts,
     axes: Res<ChartAxes>,
     feeds: Option<Res<ChartFeeds>>,
+    published: Res<RuntimeUiChartFeeds>,
     theme: Option<Res<lunco_theme::Theme>>,
     mut materials: ResMut<Assets<ChartMaterial>>,
     roots: Query<(Entity, &RuntimeUiSurface)>,
     parents: Query<&ChildOf>,
     mut charts: Query<(Entity, &Tags, &mut ChartParts, &mut ChartView)>,
     mut texts: Query<&mut Text>,
-    mut seen: Local<Option<u64>>,
+    mut seen: Local<Option<[u64; 2]>>,
 ) {
     let Some(feeds) = feeds else {
         return;
     };
     let theme_changed = theme.as_ref().is_some_and(|theme| theme.is_changed());
     let fresh = charts.iter_mut().any(|(_, _, parts, _)| parts.is_added());
-    if *seen == Some(feeds.data_revision)
-        && !manifest_state.is_changed()
+    let revision = [feeds.data_revision, published.0.data_revision];
+    if *seen == Some(revision)
+        && !defined.is_changed()
         && !axes.is_changed()
         && !theme_changed
         && !fresh
     {
         return;
     }
-    *seen = Some(feeds.data_revision);
+    *seen = Some(revision);
+    let feeds_of = |found: &ChartOf| match found.declared {
+        Some(_) => &*feeds,
+        None => &published.0,
+    };
     let default_theme;
     let theme = match theme.as_deref() {
         Some(theme) => theme,
@@ -534,17 +601,21 @@ fn draw_charts(
             &default_theme
         }
     };
-    let manifest = manifest_state.manifest();
     // Charts on one time axis end at the newest sample of any of them.
     let mut histories = HashMap::<AxisKey, (f64, f64)>::new();
-    for (surface, chart) in charts_of(manifest) {
+    for found in defined.iter() {
+        let (surface, chart) = (found.surface, found.chart);
         let data: Vec<_> = axes
-            .series(&surface.id, chart)
-            .filter_map(|series| feeds.series.get(&request(series, live(chart))))
+            .series(surface, chart)
+            .filter_map(|series| {
+                let request = request(chart, series, live(chart));
+                feeds_of(&found).series.get(&request)
+            })
             .collect();
-        for data in data.iter().filter(|other| other.unit == data[0].unit) {
+        let same = |other: &ChartSeries| chart.mixed_units || other.unit == data[0].unit;
+        for data in data.iter().filter(|other| same(other)) {
             let history = histories
-                .entry(axis_key(&surface.id, chart))
+                .entry(axis_key(surface, chart))
                 .or_insert((f64::INFINITY, f64::NEG_INFINITY));
             history.0 = history.0.min(data.history.0);
             history.1 = history.1.max(data.history.1);
@@ -560,16 +631,16 @@ fn draw_charts(
         let Ok((_, surface)) = roots.get(root) else {
             continue;
         };
-        let Some(chart) = charts_of(manifest)
-            .find(|(definition, chart)| definition.id == surface.layout_id && chart.id == *id)
-            .map(|(_, chart)| chart.clone())
-        else {
+        let Some(found) = defined.find(&surface.layout_id, id) else {
             warn_once!(
-                "[runtime-ui] `<chart tag:ui_chart=\"{id}\">` on surface `{}` names no chart its manifest declares",
+                "[runtime-ui] `<chart tag:ui_chart=\"{id}\">` on surface `{}` names no chart its manifest declares or the application publishes",
                 surface.layout_id
             );
             continue;
         };
+        let feeds = feeds_of(&found);
+        let is_published = found.declared.is_none();
+        let chart = found.chart.clone();
 
         let authored = chart.series.len();
         let mut shown = chart.clone();
@@ -581,18 +652,40 @@ fn draw_charts(
         let data: Vec<_> = shown
             .series
             .iter()
-            .map(|series| feeds.series.get(&request(series, live(&chart))))
+            .map(|series| feeds.series.get(&request(&chart, series, live(&chart))))
             .collect();
-        let unit = data
+        let recorded = data
             .iter()
             .flatten()
             .map(|data| data.unit.clone())
             .next()
             .flatten();
+        let same_unit = data.iter().flatten().all(|data| data.unit == recorded);
         let drawn: Vec<bool> = data
             .iter()
-            .map(|data| data.is_some_and(|data| data.unit == unit))
+            .map(|data| data.is_some_and(|data| chart.mixed_units || data.unit == recorded))
             .collect();
+        let unit = match &chart.unit {
+            Some(unit) => Some(unit.symbol.clone()),
+            None => recorded.filter(|_| same_unit || !chart.mixed_units),
+        };
+        let present = |value: f64| match &chart.unit {
+            Some(unit) => value * unit.scale + unit.offset,
+            None => value,
+        };
+        // Where a value is on the axis, whose ends are `low` and `high`.
+        let on_axis = |value: f64| match chart.log_y {
+            true if value > 0.0 => value.log10(),
+            true => f64::NAN,
+            false => value,
+        };
+        let from_axis = |value: f64| {
+            if chart.log_y {
+                10f64.powf(value)
+            } else {
+                value
+            }
+        };
         let built = (shown.clone(), drawn.clone());
         if parts.built_for.as_ref() != Some(&built) || theme_changed {
             commands.entity(parts.legend).despawn_children();
@@ -600,7 +693,13 @@ fn draw_charts(
                 spawn_legend_entry(
                     &mut commands,
                     parts.legend,
-                    (index >= authored).then(|| (surface.layout_id.clone(), chart.id.clone())),
+                    (index >= authored || is_published && chart.accepts_signals).then(|| {
+                        ChartEntry {
+                            surface: surface.layout_id.clone(),
+                            chart: chart.id.clone(),
+                            published: is_published,
+                        }
+                    }),
                     series,
                     bevy_color(series_color(theme, series, index)),
                     drawn[index],
@@ -619,7 +718,15 @@ fn draw_charts(
             let colors = (0..shown.series.len())
                 .map(|index| bevy_color(series_color(theme, &shown.series[index], index)))
                 .collect::<Vec<_>>();
-            equip_chart(&mut commands, entity, parts.plot, &chart, &colors, theme);
+            equip_chart(
+                &mut commands,
+                entity,
+                parts.plot,
+                &chart,
+                is_published,
+                &colors,
+                theme,
+            );
             parts.built_for = Some(built);
         }
 
@@ -627,7 +734,9 @@ fn draw_charts(
             .get(&axis_key(&surface.layout_id, &chart))
             .copied()
             .filter(|_| drawn.contains(&true));
-        let window = zoom.map_or(chart.window_s, ChartSpan::window);
+        let recorded_span = history.map_or(0.0, |(first, latest)| latest - first);
+        let base = chart.window_s.unwrap_or(recorded_span.max(1e-3));
+        let window = zoom.map_or(base, ChartSpan::window);
         let end = zoom
             .and_then(ChartSpan::end)
             .or(history.map(|history| history.1))
@@ -643,34 +752,82 @@ fn draw_charts(
                 let Some(live) = data[index].filter(|_| drawn[index]) else {
                     return Vec::new();
                 };
+                let shown = |points: &[(f64, f64)], from: f64| {
+                    let inside = points.iter().filter(|(time, _)| *time >= from);
+                    inside
+                        .map(|(time, value)| (*time, present(*value)))
+                        .collect()
+                };
+                if chart.x.is_some() {
+                    return shown(&live.points, f64::NEG_INFINITY);
+                }
                 let Some(zoom) = zoom else {
-                    let inside = live.points.iter().filter(|(time, _)| *time >= start);
-                    return inside.copied().collect();
+                    return shown(&live.points, start);
                 };
                 let key = (series.prim.clone(), series.signal.clone());
-                if let Some(data) = feeds.series.get(&request(series, zoom)) {
+                if let Some(data) = feeds.series.get(&request(&chart, series, zoom)) {
                     parts.zoomed.insert(key.clone(), data.clone());
                 }
-                parts.zoomed.get(&key).unwrap_or(live).points.to_vec()
+                let data = parts.zoomed.get(&key).unwrap_or(live);
+                shown(&data.points, f64::NEG_INFINITY)
             })
             .collect();
+        // The horizontal axis: time, or the values of the other signal.
+        let across = match &chart.x {
+            None => Some((start, end)),
+            Some(_) => axis_range(
+                lines
+                    .iter()
+                    .flatten()
+                    .map(|(x, _)| *x)
+                    .filter(|x| x.is_finite()),
+                None,
+                [None, None],
+                |_| None,
+            ),
+        };
+        let (left, right) = across.unwrap_or((0.0, 1.0));
         let range = axis_range(
             lines
                 .iter()
-                .flat_map(|line| visible_values(line, start, end))
+                .flat_map(|line| visible_values(line, left, right))
+                .map(on_axis)
+                .filter(|value| value.is_finite())
+                .chain(
+                    chart
+                        .y_include
+                        .into_iter()
+                        .flatten()
+                        .map(on_axis)
+                        .filter(|value| value.is_finite() && drawn.contains(&true)),
+                ),
+            chart
+                .reference
+                .as_ref()
+                .map(|reference| on_axis(reference.value))
                 .filter(|value| value.is_finite()),
-            chart.reference.as_ref().map(|reference| reference.value),
-            [chart.y_min, chart.y_max],
+            [chart.y_min, chart.y_max]
+                .map(|limit| limit.map(on_axis).filter(|value| value.is_finite())),
             |limits| {
                 if zoom.is_some() {
                     return None;
                 }
-                let filling = history.is_some_and(|(first, latest)| latest - first < window);
+                let filling = chart.window_s.is_none() || recorded_span < window;
                 parts.value_axis.update(limits, filling)
             },
         );
 
         let mut uniform = ChartUniform::default();
+        uniform.look.x = chart.line_width.unwrap_or(DEFAULT_LINE_WIDTH) / 2.0;
+        uniform.look.z = if chart.x.is_some() { 1.0 } else { 0.0 };
+        if let Some(picked) = chart.picked.filter(|_| chart.x.is_none()) {
+            let at = (picked - left) / (right - left);
+            uniform.look.y = if (0.0..=1.0).contains(&at) {
+                at as f32
+            } else {
+                -1.0
+            };
+        }
         let tokens = &theme.tokens;
         let mut grid = linear(tokens.text_subdued);
         grid.w *= 0.18;
@@ -710,14 +867,19 @@ fn draw_charts(
                 if count == CHART_MAX_POINTS {
                     return;
                 }
-                let x = ((time - start) / window) as f32;
-                let valid = value.is_finite();
-                let y = if valid {
-                    ((value - low) / (high - low)) as f32
+                let x = ((time - left) / (right - left)) as f32;
+                let value = on_axis(value);
+                let y = if value.is_finite() {
+                    (((value - low) / (high - low)) as f32).clamp(-1e6, 1e6)
                 } else {
-                    0.0
+                    GAP
                 };
-                uniform.points[base + count] = Vec4::new(x, y, if valid { 1.0 } else { 0.0 }, 0.0);
+                let pair = &mut uniform.points[(base + count) / 2];
+                if (base + count) % 2 == 0 {
+                    (pair.x, pair.y) = (x, y);
+                } else {
+                    (pair.z, pair.w) = (x, y);
+                }
                 count += 1;
             };
             for &(time, value) in points {
@@ -726,6 +888,8 @@ fn draw_charts(
             // The newest value holds until the chart's newest time.
             let newest = data[index].map_or(f64::INFINITY, |data| data.history.1);
             if let Some(&(time, value)) = points.last()
+                && chart.x.is_none()
+                && !series.ends
                 && time < end
                 && time >= newest
                 && value.is_finite()
@@ -733,6 +897,7 @@ fn draw_charts(
                 push(end, value);
             }
             uniform.counts[slot / 4][slot % 4] = count as f32;
+            uniform.dashes[slot / 4][slot % 4] = if series.dashed { 1.0 } else { 0.0 };
             slot += 1;
         }
         uniform.header.x = slot as f32;
@@ -740,7 +905,7 @@ fn draw_charts(
             .markers
             .iter()
             .flat_map(|name| feeds.markers.get(name).into_iter().flatten().copied())
-            .filter(|time| end.is_finite() && *time >= start && *time <= end)
+            .filter(|time| chart.x.is_none() && end.is_finite() && *time >= start && *time <= end)
             .collect();
         for (index, time) in marker_times
             .iter()
@@ -752,32 +917,55 @@ fn draw_charts(
         }
         uniform.header.y = marker_times.len().min(MAX_MARKERS_DRAWN) as f32;
         if let (Some(reference), Some((low, high))) = (&chart.reference, range) {
-            uniform.header.z = ((reference.value - low) / (high - low)) as f32;
+            uniform.header.z = ((on_axis(reference.value) - low) / (high - low)) as f32;
             uniform.header.w = 1.0;
         }
         if let Some(mut material) = materials.get_mut(&parts.material) {
             material.chart = uniform;
         }
 
-        let span = match zoom.and_then(ChartSpan::end) {
-            Some(_) => format!(
+        let span = match (zoom.and_then(ChartSpan::end), &chart.x) {
+            (_, Some(x)) if across.is_some() => format!(
+                "{} {} to {}",
+                x.label,
+                format_value(left),
+                format_value(right)
+            ),
+            (_, Some(x)) => x.label.clone(),
+            (Some(_), None) => format!(
                 "{} to {}",
                 format_time(start, window),
                 format_time(end, window)
             ),
-            None => format!("last {}", format_span(window)),
+            (None, None) if chart.window_s.is_none() && zoom.is_none() => {
+                history.map_or(String::new(), |(first, latest)| {
+                    format!(
+                        "{} to {}",
+                        format_time(first, window),
+                        format_time(latest, window)
+                    )
+                })
+            }
+            (None, None) => format!("last {}", format_span(window)),
+        };
+        let mut single = series_views.iter().filter(|series| series.drawn);
+        let latest = match (single.next(), single.next()) {
+            (Some(only), None) if chart.show_latest => only
+                .last
+                .map_or(String::new(), |value| with_unit(value, unit.as_deref())),
+            _ => String::new(),
         };
         let axis = match range {
             Some((low, high)) => [
-                with_unit(high, unit.as_deref()),
-                with_unit(low, unit.as_deref()),
+                with_unit(from_axis(high), unit.as_deref()),
+                with_unit(from_axis(low), unit.as_deref()),
                 span,
             ],
             None => [String::new(), String::new(), span],
         };
-        for (node, text) in [parts.axis_max, parts.axis_min, parts.span]
+        for (node, text) in [parts.axis_max, parts.axis_min, parts.span, parts.latest]
             .into_iter()
-            .zip(&axis)
+            .zip(axis.iter().chain([&latest]))
         {
             if let Ok(mut current) = texts.get_mut(node)
                 && current.0 != *text
@@ -791,14 +979,17 @@ fn draw_charts(
             unit,
             time: ChartTime {
                 axis: Some(axis_key(&surface.layout_id, &chart)),
-                base: chart.window_s,
+                base,
                 window,
                 end,
                 live: zoom.is_none_or(|zoom| zoom.end().is_none()),
                 history,
             },
+            latest,
+            over_signal: chart.x.is_some(),
             range,
             markers: marker_times.len(),
+            picked: chart.picked.filter(|_| chart.x.is_none()),
             series: series_views,
             axis,
         };
@@ -840,6 +1031,10 @@ fn on_inspect_runtime_ui_charts(
             ),
             ("markers", HookValue::Int(view.markers as i64)),
             (
+                "picked",
+                view.picked.map_or(HookValue::Unit, HookValue::Float),
+            ),
+            (
                 "axis",
                 HookValue::Array(
                     view.axis
@@ -848,6 +1043,8 @@ fn on_inspect_runtime_ui_charts(
                         .collect(),
                 ),
             ),
+            ("latest", HookValue::str(view.latest.clone())),
+            ("over_signal", HookValue::Bool(view.over_signal)),
             ("plot_size", plot.unwrap_or(HookValue::Unit)),
             (
                 "span",
@@ -920,16 +1117,19 @@ pub(super) fn install(app: &mut App) {
                 ChartElement,
             ));
         });
-    app.init_resource::<ChartFeeds>().add_systems(
-        Update,
-        (
-            sync_chart_requests.after(sync_runtime_ui_manifest),
-            attach_charts
-                .after(resolve_runtime_ui_html_input_attributes)
-                .before(bevy_hui::HuiSystems::Style),
-            draw_charts.after(attach_charts),
-        ),
-    );
+    app.init_resource::<ChartFeeds>()
+        .init_resource::<RuntimeUiCharts>()
+        .init_resource::<RuntimeUiChartFeeds>()
+        .add_systems(
+            Update,
+            (
+                sync_chart_requests.after(sync_runtime_ui_manifest),
+                attach_charts
+                    .after(resolve_runtime_ui_html_input_attributes)
+                    .before(bevy_hui::HuiSystems::Style),
+                draw_charts.after(attach_charts),
+            ),
+        );
     chart_control::install(app, draw_charts);
 }
 
@@ -948,7 +1148,7 @@ mod tests {
         );
         assert!(validate_charts("s", false, &[good.clone()]).is_ok());
         let mut bad = good.clone();
-        bad.window_s = 0.0;
+        bad.window_s = Some(0.0);
         assert!(validate_charts("s", false, &[bad]).is_err());
         let mut bad = good.clone();
         bad.series[0].prim = "A".into();
@@ -983,7 +1183,7 @@ mod tests {
         let mut second = first.clone();
         second.id = "d".into();
         assert!(validate_charts("s", false, &[first.clone(), second.clone()]).is_ok());
-        second.window_s = 5.0;
+        second.window_s = Some(5.0);
         assert!(validate_charts("s", false, &[first, second]).is_err());
     }
 }

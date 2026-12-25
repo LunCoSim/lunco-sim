@@ -81,54 +81,15 @@ analysis, source-document registry, or evidence inputs. Idle document-event
 publishing must preserve registry change detection, so opening USD previews
 does not repeatedly reconstruct the SysML model on subsequent frames.
 
-The windowed **SysML Requirements** panel consumes inline check tables and
-bounded result events. It associates each retained check with its requirement,
-channel, verification, source revision, and simulation tick, then presents its
-ID, kind, component/path, status, explanation, and actual/expected values when
-present. It retains up to 64 display details per requirement, prioritizing
-non-pass checks; aggregate requirement counts remain the status source for
-larger reports. The production scene-test runner returns report schema 2 with
-the standard verdict, a separate runner status, and the source revision observed
-at run start and completion. The UI rejects mismatched source revisions and
-parses this process-boundary payload into the same evidence model used for live
-Twin telemetry; it does not infer verdicts or check details from output text.
-
-The Requirements view separates the inventory of requirement usages,
-definitions, and source files from its status breakdown. Actionable counters
-filter to missing formal `require` criteria, missing `verify` links, unmapped
-Twin tests, or mapped tests without a current result. The virtualized table can
-be sorted by identity, kind, source, evidence, Twin test, model coverage, or
-overall status; the evidence, execution, and coverage columns remain distinct.
-Narrow docks use selectable cards; **All columns** opens the full table. A docked Requirement details panel follows
-the selected row in the right Editor pane. It summarizes the criterion,
-declared subjects, explicit `satisfy` links, resolved verification cases, Twin
-mappings, and evidence, with direct source navigation and a shortcut to the
-full Traceability view. When a `verify` link has no Twin test mapping, the
-detail can open the active Twin's `twin.toml` in the source viewer. Test
-execution remains available only for cases present in the Twin verification
-registry.
-
-**Run selected** executes the unique mapped cases linked from
-the selected requirement. **Run mapped** executes each unique
-Twin-mapped case linked from any requirement once, sequentially, and reports
-progress. Completed suite results retain their source revision and outcome
-counts; **Show failures** filters to failed requirements, and **Rerun failed**
-starts only failed cases. Each failed structured check can open its associated
-requirement declaration. The structured report includes runner-level reasons
-for readiness failures, runtime faults, and exhausted limits. Bounded captured
-process output remains available for diagnostics. Unmapped links and
-requirements without `verify` links remain coverage gaps and are not executed.
-
-The **Traceability** view maps one selected requirement through declared
-subject types, explicit standard `satisfy` relationships, resolved `verify`
-cases, Twin test registration, run status, and structured evidence. Subject
-types are displayed separately from satisfy relationships; missing links stay
-visible and are never inferred. Source-backed requirement, model, and
-verification nodes open at their analyzed lines, and mapped tests can run from
-the map. The **Structure** view provides a filterable, navigable hierarchy of
-packages, parts, items, interfaces, ports, and connections from the same
-analysis revision. It supports source navigation without claiming to provide
-full BDD/IBD diagram authoring.
+The **SysML Requirements** and **Requirement Details** panels show these reports
+beside the model; [24-domain-sysml.md](24-domain-sysml.md) describes them. They
+associate each retained check with its requirement, channel, verification, source
+revision and simulation tick. In the application with a window, the simulation
+sends the `*_EVIDENCE` and `*_EVIDENCE_RESULT` events to the window's World. The
+scene-test runner returns report schema 2 with the standard verdict, a separate
+runner status, and the source revision at the start and the end of the run. The
+panels refuse a result of another revision and read this report into the same
+evidence model as live telemetry; they never infer a verdict from output text.
 
 The panel's overall requirement roll-up is `VERIFIED` only when the analyzed
 source has no parser/resolver diagnostics, a formal `require` criterion exists,
@@ -138,8 +99,8 @@ and all mapped tests pass. `FAILED` is reserved for an observed standard fail;
 and `RUN ERROR` means the runner could not establish a trustworthy result.
 `INVALID MODEL`, `STALE`, `RUNNING`, and `INCOMPLETE` keep source diagnostics,
 old evidence, active work, and missing proof visible. When current evidence
-passes but linked tests have not run, Requirement details points directly to
-the existing **Run mapped test** action. This is a summary of
+passes but linked tests have not run, Requirement Details offers
+**Run the test**. This is a summary of
 authored criteria, emitted evidence, and linked tests; it is not full KerML
 constraint execution.
 

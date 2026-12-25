@@ -21,7 +21,7 @@ use crate::ui::viz::set_signal_plotted;
 use crate::ui::workbench_state::WorkbenchState;
 
 /// Panel id, exposure namespace and form id.
-const MODEL_STATE: &str = "modelica_inspector";
+pub(crate) const MODEL_STATE: &str = "modelica_inspector";
 
 /// The key of the plot that was last used.
 const ACTIVE_PLOT: &str = "active";

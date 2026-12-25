@@ -635,7 +635,13 @@ the stage that moves it.
       reads the same fact the single-World host reads.
       The window's `ActivePhysicsFrame` is the presentation entity of the
       snapshot's physics frame, and, as in the simulation, its `WorldGrid`
-      while none is mirrored. The GUI host forwards
+      while none is mirrored. The first tick waits for the window's first
+      complete frame, so the simulation also names the committed scene's
+      physics frame in the feed, before any snapshot; the window places its
+      camera and terrain in that frame from the start.
+      Port declarations cross once per change of an entity's port topology.
+      Samples cross only for the entities the window reads, only when a value
+      or hold changed, and share the declarations they belong to. The GUI host forwards
       `ScriptInstanceRetired` (the guided HUD, scene views and runtime
       markers retire a script's leases), `SceneSourceRepairReady` and
       `DatasetScopeReady` to their window consumers; a removed
@@ -892,6 +898,9 @@ the stage that moves it.
       history; afterwards it contributes its new `(slot, sample)` pairs. A
       released slot's replica keeps the samples it has, so a plot shown again
       draws its last curve until the whole history replaces it in one step.
+      A recorder that stops publishing, as every signal of a restarting model
+      does, crosses as inactive and its replica keeps its samples; the window
+      drops a channel only when the simulation removes the recorder.
       The simulation scans the
       whole registry only when its `catalog_revision` moves or signal
       owners' identities change; otherwise it visits only the demanded slots,

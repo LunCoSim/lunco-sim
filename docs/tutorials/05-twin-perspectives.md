@@ -115,9 +115,10 @@ let host=#{kind:kind, instance:instance, corner:"bottom_left",
    floating:[host] }
 ```
 
-This reuses the native panel, including real samples, axes, zoom and its context
-menu. It does not duplicate a plot or draw a second chart. Configure graph-only
-typography and hidden controls through `ConfigureLinePlot`; the floating host
+This shows the same plot tab over the scene, with its real samples, axes and
+zoom. It does not duplicate a plot or draw a second chart. Configure graph-only
+typography and hidden controls through `ConfigureLinePlot`, and open the
+plot's options with `ShowPlotOptions`; the floating host
 does not change application UI scale. Singleton diagrams use `panel` instead
 of `kind` and `instance`. Return to the ordinary graph/model perspective for
 editing, or choose **View → Reset Layout** to restore authored placement.

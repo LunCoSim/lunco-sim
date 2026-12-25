@@ -1,21 +1,25 @@
 //! Runtime UI chart plot (`lunco-ui` `chart.rs`).
 //!
-//! Draws up to eight series as anti-aliased polylines, a light grid, dashed
-//! reference line and vertical event markers from normalized points. A point is
-//! `(x, y, valid, 0)` with `x` across the window and `y` up the axis in 0..1;
-//! a segment touching an invalid point is a gap and is not drawn. Each fragment
-//! finds its column's segments by binary search, so the cost per pixel does not
-//! grow with the number of points.
+//! Draws up to sixteen series as anti-aliased polylines, a light grid, dashed
+//! reference line and vertical event markers from normalized points. A point is `(x, y)`
+//! with `x` across the window and `y` up the axis in 0..1, two to a vector;
+//! a segment touching a point with a `y` of -1e30 is a gap and is not drawn.
+//! Over time each fragment finds its column's segments by binary search, so the
+//! cost per pixel does not grow with the number of points. A chart of one signal
+//! over another has no order across, so its fragments look at every segment.
 import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 
-const MAX_SERIES: u32 = 8u;
+const MAX_SERIES: u32 = 16u;
 const POINTS: u32 = 256u;
-const LINE_HALF_WIDTH: f32 = 0.9;
+const GUIDE_HALF_WIDTH: f32 = 0.9;
 
 struct Chart {
     header: vec4<f32>,
-    counts: array<vec4<f32>, 2>,
-    colors: array<vec4<f32>, 8>,
+    // Half line width, picked x or below 0, one signal over another, unused.
+    look: vec4<f32>,
+    counts: array<vec4<f32>, 4>,
+    dashes: array<vec4<f32>, 4>,
+    colors: array<vec4<f32>, 16>,
     grid: vec4<f32>,
     reference_color: vec4<f32>,
     marker_color: vec4<f32>,
@@ -43,11 +47,20 @@ fn over(dst: vec4<f32>, src: vec4<f32>, coverage: f32) -> vec4<f32> {
     return vec4<f32>(rgb, out_a);
 }
 
-fn line_coverage(distance: f32) -> f32 {
-    return 1.0 - smoothstep(LINE_HALF_WIDTH - 0.5, LINE_HALF_WIDTH + 0.5, distance);
+fn coverage(distance: f32, half_width: f32) -> f32 {
+    return 1.0 - smoothstep(half_width - 0.5, half_width + 0.5, distance);
 }
 
-fn point_px(point: vec4<f32>, size: vec2<f32>) -> vec2<f32> {
+fn line_coverage(distance: f32) -> f32 {
+    return coverage(distance, GUIDE_HALF_WIDTH);
+}
+
+fn point_at(index: u32) -> vec2<f32> {
+    let pair = chart.points[index / 2u];
+    return select(pair.xy, pair.zw, index % 2u == 1u);
+}
+
+fn point_px(point: vec2<f32>, size: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(point.x * size.x, (1.0 - point.y) * size.y);
 }
 
@@ -88,24 +101,34 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
                 break;
             }
             let mid = (lo + hi + 1u) / 2u;
-            if (chart.points[base + mid].x <= in.uv.x) {
+            if (point_at(base + mid).x <= in.uv.x) {
                 lo = mid;
             } else {
                 hi = mid - 1u;
             }
         }
-        let first = max(lo, 4u) - 4u;
-        let last = min(lo + 4u, n - 1u);
+        var first = max(lo, 4u) - 4u;
+        var last = min(lo + 4u, n - 1u);
+        if (chart.look.z > 0.5) {
+            first = 0u;
+            last = n - 1u;
+        }
         var best = 1e9;
         for (var i = first; i < last; i++) {
-            let a = chart.points[base + i];
-            let b = chart.points[base + i + 1u];
-            if (a.z < 0.5 || b.z < 0.5) {
+            let a = point_at(base + i);
+            let b = point_at(base + i + 1u);
+            if (a.y < -1e20 || b.y < -1e20) {
                 continue;
             }
             best = min(best, segment_distance(px, point_px(a, size), point_px(b, size)));
         }
-        color = over(color, chart.colors[s], line_coverage(best));
+        let dash = max(step(0.4, fract((px.x + px.y) / 9.0)), 1.0 - chart.dashes[s / 4u][s % 4u]);
+        color = over(color, chart.colors[s], coverage(best, chart.look.x) * dash);
+    }
+
+    if (chart.look.y >= 0.0) {
+        let line = line_coverage(abs(px.x - chart.look.y * size.x));
+        color = over(color, chart.reference_color, line);
     }
     return color;
 }

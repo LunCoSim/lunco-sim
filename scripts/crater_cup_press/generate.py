@@ -87,11 +87,37 @@ _L=tree.setdefault('HopperLander',{})
 for n in ['Bus','EquipmentBay','InstrumentDeck','Avionics','Nozzle','AntennaBoom','HighGain']+[f'{a}{k}' for a in ('Shock','BraceX','BraceZ','Foot','PressureVessel','TankBand') for k in range(4)]:
     _L[n]={'__hide__':True}
 _L['__extra__']=scenery.lander()
+tree.setdefault('FieldStation',{})['__extra__']=scenery.HABLOOK.replace('            ','        ',0)
 overs=emit(tree,4)
 
 matdefs=[]
+def hull(name,root,col,panel=1.1,wear=0.14,dust=0.4,accent=(0.86,0.36,0.06)):
+    """Painted panels with seams, fasteners, chipped edges and dust settling at the foot."""
+    return f'''        def Material "{name}"
+        {{
+            token outputs:surface
+            token outputs:surface.connect = <{root}/{name}/Shader.outputs:surface>
+            def Shader "Shader"
+            {{
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/rover_hull.wesl@
+                color3f inputs:display_color = ({col[0]:.3f}, {col[1]:.3f}, {col[2]:.3f})
+                color3f inputs:accent_color = ({accent[0]}, {accent[1]}, {accent[2]})
+                color3f inputs:dust_color = (0.36, 0.35, 0.33)
+                float inputs:panel_scale = {panel}
+                float inputs:panel_line = 0.018
+                float inputs:rivet_density = 0.6
+                float inputs:wear = {wear}
+                float inputs:dust_height = 0.3
+                float inputs:dust_amount = {dust}
+                token outputs:surface
+            }}
+        }}'''
+matdefs.append(hull('HullWhite','/World/PressFinishes',(0.8,0.8,0.78),panel=0.7,wear=0.1,dust=0.45))
 for k,name in mats.items():
     col,rough,metal=finish(k)
+    if metal<0.1 and col[0]>0.6:
+        matdefs.append(hull(name,'/World/PressFinishes',col)); continue
     matdefs.append(f'''        def Material "{name}"
         {{
             token outputs:surface
@@ -125,13 +151,17 @@ def Xform "World" (
 {{
     over "Sun"
     {{
-        double3 xformOp:rotateXYZ = (-11.0, 64.0, 0.0)
+        double3 xformOp:rotateXYZ = (-14.0, -40.0, 0.0)
+    }}
+    def LunCoEnvironment "PressEnvironment"
+    {{
+        float lunco:env:bloomIntensity = 0.22
     }}
     def DomeLight "RegolithBounce" (
         doc = "Sunlight scattered from the surrounding regolith onto shaded faces."
     )
     {{
-        float inputs:intensity = 1600.0
+        float inputs:intensity = 380.0
         color3f inputs:color = (1.0, 0.97, 0.93)
     }}
     def Scope "PressFinishes"
@@ -140,7 +170,20 @@ def Xform "World" (
     }}
 {ridge}
 {chr(10).join(overs)}
-    over "NightSky" {{ token visibility = "invisible" }}
+    over "NightSky"
+    {{
+        over "Looks"
+        {{
+            over "Starfield"
+            {{
+                over "Shader"
+                {{
+                    float inputs:band_intensity = 0.0
+                    float inputs:brightness = 0.05
+                }}
+            }}
+        }}
+    }}
     over "Court" {{ token visibility = "invisible" }}
     over "Sample1" {{ token visibility = "invisible" }}
     over "Sample2" {{ token visibility = "invisible" }}

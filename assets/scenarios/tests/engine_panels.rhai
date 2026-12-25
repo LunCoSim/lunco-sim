@@ -28,6 +28,9 @@ const COMPONENTS = "modelica_component_palette";
 const PROPERTIES = "modelica_diagram_inspector";
 const STATE = "modelica_inspector";
 const EXPERIMENTS = "modelica_experiments";
+// The sheet of the Graphs tab, which is plot 1, and the window of a plot's options.
+const GRAPHS = "plots-1";
+const PLOT_OPTIONS = "plot_options";
 const DOCUMENTATION = "modelica_documentation";
 const ICON = "modelica_icon";
 const DIAGRAM = "modelica_diagram";
@@ -258,7 +261,8 @@ fn press_part(surface, part) {
     ])
 }
 
-// Set the property row whose key ends with `row`; a `reason` expects a refusal.
+// Set the property row whose key ends with `row`, or holds it when `row` ends
+// with a dash; a `reason` expects a refusal.
 fn set_row(panel, row, value, reason) {
     seq([
         once(|m| { this.answers = 0; this.key = (); }),
@@ -266,7 +270,7 @@ fn set_row(panel, row, value, reason) {
             let form = this.window_command("form", "InspectRuntimeUiForm", #{ form_id: panel });
             if form == () { return false; }
             if form.ok == true {
-                for key in form.data.fields.keys() { if key.ends_with(row) { this.key = key; } }
+                for key in form.data.fields.keys() { if key.ends_with(row) || (row.ends_with("-") && key.contains(row)) { this.key = key; } }
             }
             this.answers += 1;
             if this.key == () && this.answers < TIMEOUT_ANSWERS { return false; }
@@ -283,6 +287,26 @@ fn set_row(panel, row, value, reason) {
         }),
     ])
 }
+
+// Wait until `accept` holds for the chart of the Graphs tab.
+fn graph(accept, what) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let view = this.window_command("charts", "InspectRuntimeUiCharts", #{ surface: GRAPHS });
+            if view == () { return false; }
+            this.answers += 1;
+            let chart = if view.ok == true && !view.data.charts.is_empty() { view.data.charts[0] } else { () };
+            let ok = chart != () && accept.call(chart);
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(ok, what + if ok { "" } else { ": " + chart }));
+            true
+        }),
+    ])
+}
+
+// The curves of finished runs in a chart: their legend names the run.
+fn run_curves(chart) { chart.series.filter(|series| series.label.contains(" · ")) }
 
 fn press(surface, label) { act("PressRuntimeUiNode", #{ surface: surface, label: label }) }
 fn select(path) { act("SelectEntities", #{ entity_ids: [find_path(path)], gizmo: false }) }
@@ -589,6 +613,9 @@ fn task(me, ctx) {
         act("FocusPanel", #{ id: STATE }),
         shows(STATE, ["– Simulation", "Compile", "Filter", "Plot in"], [], "the model state offers to compile the demo"),
         shot("model_state"),
+        // Folded, the parameters leave room for the button in a low dock slot.
+        press(STATE, "– Parameters (7)"),
+        shows(STATE, ["+ Parameters (7)"], ["dragCoeff"], "the pressed heading folds the parameters"),
         press(STATE, "Compile"),
         shows(STATE, ["Time", "Play"], ["Compile"], "the compiled demo has a time and run controls"),
         shot("model_state_run"),
@@ -611,6 +638,11 @@ fn task(me, ctx) {
         scroll_rows(EXPERIMENTS, -20.0),
         shows(EXPERIMENTS, ["Overrides", "mass = 5.5", "Run again", "Copy to setup", "Export CSV…", "Delete run"], ["Cancel run"], "a finished run shows its setup and what can be done with it"),
         shot("experiments"),
+        act("OpenTab", #{ kind: "modelica_plot", instance: 1 }),
+        shows(GRAPHS, ["The runs of this model are not drawn: the open Twin does not own the model."], [],
+            "Graphs says why it leaves out the runs of a library model"),
+        act("FocusPanel", #{ id: EXPERIMENTS }),
+        scroll_rows(EXPERIMENTS, -20.0),
         set_row(EXPERIMENTS, "/name", "Heavy", ""),
         press_part(EXPERIMENTS, "– Heavy · done in"),
         press_part(EXPERIMENTS, "+ Heavy · done in"),
@@ -652,6 +684,27 @@ fn task(me, ctx) {
 
         act("CreateNewScratchModel", #{ name: "Page", source: PAGE }),
         answers(40),
+        act("FocusPanel", #{ id: EXPERIMENTS }),
+        scroll_rows(EXPERIMENTS, 20.0),
+        press(EXPERIMENTS, "Run"),
+        act("OpenTab", #{ kind: "modelica_plot", instance: 1 }),
+        graph(|chart| !run_curves(chart).is_empty() && run_curves(chart).all(|series| series.drawn && series.points > 1),
+            "Graphs draws the variables of the finished run that change most"),
+        shot("graphs"),
+        act("SetPlotScrubTime", #{ plot: 0, time_s: 0.5 }),
+        graph(|chart| chart.picked == 0.5, "the time cursor is marked in the plot"),
+        refused("SetPlotScrubTime", #{ plot: 987654, time_s: 1.0 }, "No plot with id"),
+        act("ShowPlotOptions", #{ plot: 1 }),
+        press_part(PLOT_OPTIONS, "– Signals ("),
+        shows(PLOT_OPTIONS, ["– Runs (1)", "Live signals", "Colour by run", "Export CSV", "Clear the time cursor"], [],
+            "the options of Graphs list its runs"),
+        press(PLOT_OPTIONS, "Clear the time cursor"),
+        graph(|chart| chart.picked == (), "the cleared time cursor is gone from the plot"),
+        set_row(PLOT_OPTIONS, "run-", "false", ""),
+        graph(|chart| run_curves(chart).is_empty(), "an unticked run is taken out of the plot"),
+        set_row(PLOT_OPTIONS, "run-", "true", ""),
+        graph(|chart| !run_curves(chart).is_empty(), "a ticked run is drawn again"),
+        act("ShowPlotOptions", #{}),
         act("SetViewMode", #{ doc_id: 0, mode: "docs" }),
         shows(DOCUMENTATION, ["Page", "A documented model", "Heat flows by Fourier's law & more.", "• one", "1. deep"],
             ["(no documentation)"], "the documentation shows the class and its text"),

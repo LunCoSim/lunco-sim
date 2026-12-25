@@ -300,6 +300,17 @@ impl SessionRegistry {
         freed
     }
 
+    /// Every entity `session` owns, in id order.
+    pub fn gids_of(&self, session: SessionId) -> Vec<u64> {
+        let mut gids: Vec<u64> = self
+            .owners
+            .iter()
+            .filter_map(|(&gid, &owner)| (owner == session).then_some(gid))
+            .collect();
+        gids.sort_unstable();
+        gids
+    }
+
     /// Snapshot the full `(gid, session)` table — the host broadcasts this so
     /// clients hold the same authoritative ownership view.
     pub fn snapshot(&self) -> Vec<(u64, u64)> {
@@ -2037,15 +2048,69 @@ pub struct LocalDriveInput(pub HashMap<u64, (f64, f64)>);
 pub struct BufferedClientInputs {
     pub pending: HashMap<u64, std::collections::BTreeMap<u32, InputFrame>>,
     pub applied: HashMap<u64, u32>,
+    /// The producer of each target's current stream and its highest admitted `seq`.
+    streams: HashMap<u64, (SessionId, u32)>,
+    /// Highest `seq` of each producer's ended streams. Control frames travel on an
+    /// unordered channel and a producer's counter never restarts, so a frame at or
+    /// below this mark was sent under an earlier possession.
+    fences: HashMap<(u64, SessionId), u32>,
+}
+
+/// Whether `seq` may follow `highest`, the last sequence of the same stream
+/// (`0` = none yet). The client and the host admit by this one rule.
+pub fn admit_input_sequence(highest: u32, seq: u32) -> Result<(), String> {
+    if seq == 0 || seq == u32::MAX {
+        return Err("control input sequence must be in 1..u32::MAX".into());
+    }
+    if highest != 0 && seq > highest && seq - highest > MAX_SEQ_JUMP {
+        return Err("control input sequence exceeds the admitted window".into());
+    }
+    Ok(())
+}
+
+/// Number of leading frames that belong to one physical tick. The producer runs
+/// all actions of a tick before one physics step, so the host and the prediction
+/// replay do the same. A frame without a tick (`0`) stands alone.
+pub fn physical_tick_len<'a>(frames: impl IntoIterator<Item = &'a InputFrame>) -> usize {
+    let mut frames = frames.into_iter();
+    let Some(first) = frames.next() else {
+        return 0;
+    };
+    if first.tick == 0 {
+        return 1;
+    }
+    1 + frames
+        .take_while(|frame| frame.tick == first.tick && frame.producer == first.producer)
+        .count()
 }
 
 impl BufferedClientInputs {
     /// Bound each vessel's queue without skipping authoritative input actions.
     pub const MAX_PENDING_PER_TARGET: usize = 256;
+    /// Waiting actions one target keeps between fixed ticks. Arrival jitter
+    /// stays below it; a host that ticks slower than its producer exceeds it and
+    /// consumes the excess in the same tick, so control lag stays at this bound.
+    pub const MAX_WAITING_PER_TARGET: usize = 12;
+
+    /// Waiting actions of one target.
+    pub fn waiting(&self, gid: u64) -> usize {
+        self.pending.get(&gid).map_or(0, |pending| pending.len())
+    }
 
     pub fn push(&mut self, gid: u64, frame: InputFrame) -> Result<(), String> {
-        if frame.seq == 0 || frame.seq == u32::MAX {
-            return Err("network input sequence must be in 1..u32::MAX".into());
+        if self
+            .streams
+            .get(&gid)
+            .is_some_and(|&(producer, _)| producer != frame.producer)
+        {
+            self.end_stream(gid);
+        }
+        if self
+            .fences
+            .get(&(gid, frame.producer))
+            .is_some_and(|&fence| frame.seq <= fence)
+        {
+            return Err("network input belongs to an earlier possession".into());
         }
         let cursor = self.cursor(gid);
         if frame.seq <= cursor {
@@ -2058,15 +2123,15 @@ impl BufferedClientInputs {
             .copied()
             .unwrap_or(cursor)
             .max(cursor);
-        if highest != 0 && frame.seq > highest && frame.seq - highest > MAX_SEQ_JUMP {
-            return Err("network input sequence exceeds the admitted window".into());
-        }
+        admit_input_sequence(highest, frame.seq)?;
         if pending.contains_key(&frame.seq) {
             return Err("network input sequence is already pending".into());
         }
         if pending.len() >= Self::MAX_PENDING_PER_TARGET {
             return Err("network input queue is full".into());
         }
+        let stream = self.streams.entry(gid).or_insert((frame.producer, 0));
+        stream.1 = stream.1.max(frame.seq);
         pending.insert(frame.seq, frame);
         Ok(())
     }
@@ -2075,12 +2140,14 @@ impl BufferedClientInputs {
         self.applied.get(&gid).copied().unwrap_or(0)
     }
 
-    /// Inspect the earliest action without consuming it before owner commit.
-    pub fn peek_for_tick(&self, gid: u64) -> Option<&InputFrame> {
-        self.pending
-            .get(&gid)?
-            .first_key_value()
-            .map(|(_, frame)| frame)
+    /// Inspect the actions of the earliest physical tick without consuming them
+    /// before owner commit.
+    pub fn peek_for_tick(&self, gid: u64) -> Vec<InputFrame> {
+        let Some(pending) = self.pending.get(&gid) else {
+            return Vec::new();
+        };
+        let count = physical_tick_len(pending.values());
+        pending.values().take(count).cloned().collect()
     }
 
     /// Advance only the successfully applied ordered prefix.
@@ -2100,9 +2167,46 @@ impl BufferedClientInputs {
         Ok(())
     }
 
-    pub fn clear_gid(&mut self, gid: u64) {
+    /// End the stream of an endpoint that was deleted or changed hands: drop its
+    /// waiting actions and refuse its late ones.
+    pub fn end_stream(&mut self, gid: u64) {
         self.pending.remove(&gid);
         self.applied.remove(&gid);
+        if let Some((producer, highest)) = self.streams.remove(&gid) {
+            let fence = self.fences.entry((gid, producer)).or_default();
+            *fence = (*fence).max(highest);
+        }
+    }
+
+    /// End the stream unless `owner` produces it.
+    pub fn end_stream_unless_owned(&mut self, gid: u64, owner: Option<SessionId>) {
+        if self
+            .streams
+            .get(&gid)
+            .is_some_and(|&(producer, _)| Some(producer) != owner)
+        {
+            self.end_stream(gid);
+        }
+    }
+
+    /// Targets with a current stream.
+    pub fn stream_gids(&self) -> Vec<u64> {
+        self.streams.keys().copied().collect()
+    }
+
+    /// Forget a disconnected session. Its id is never assigned again.
+    pub fn forget_session(&mut self, session: SessionId) {
+        for gid in self.stream_gids() {
+            if self.streams[&gid].0 == session {
+                self.end_stream(gid);
+            }
+        }
+        self.fences.retain(|&(_, producer), _| producer != session);
+    }
+
+    /// Drop everything at a scene boundary, where producers restart their counters.
+    pub fn clear(&mut self) {
+        *self = Self::default();
     }
 }
 
@@ -2205,18 +2309,6 @@ impl AppliedInputSeq {
                 *slot = AppliedSlot { owner, seq: 0 };
             }
         }
-    }
-
-    /// The gids whose recorded owner no longer matches the registry — i.e. the
-    /// vessels that changed hands since the last sync. Read before
-    /// [`Self::sync_owners`] (which clears the difference) so the caller can also
-    /// drop the previous owner's queued-but-unintegrated inputs.
-    pub fn changed_owner_gids(&self, registry: &SessionRegistry) -> Vec<u64> {
-        self.slots
-            .iter()
-            .filter(|&(&gid, ref slot)| slot.owner != registry.owner_of(gid))
-            .map(|(&gid, _)| gid)
-            .collect()
     }
 
     /// Drop the slot for one gid (despawn).
@@ -3091,11 +3183,11 @@ mod tests {
         reg.release_session(A);
         reg.claim(B, R1).unwrap();
         applied.sync_owners(&reg);
-        buf.clear_gid(R1);
+        buf.end_stream(R1);
         reg.release_session(B);
         reg.claim(A, R1).unwrap();
         applied.sync_owners(&reg);
-        buf.clear_gid(R1);
+        buf.end_stream(R1);
 
         // A's client picks up where ITS counter left off — far past the zeroed slot.
         buf.push(R1, control_frame(5001, vec![("throttle".into(), 1.0)]))
@@ -3103,7 +3195,7 @@ mod tests {
         buf.push(R1, control_frame(5002, vec![("throttle".into(), 1.0)]))
             .unwrap();
         assert!(
-            buf.peek_for_tick(R1).is_some(),
+            !buf.peek_for_tick(R1).is_empty(),
             "the returning owner must be able to drive"
         );
         buf.commit(R1, 5001).unwrap();
@@ -3153,10 +3245,9 @@ mod tests {
         assert_eq!(buf.cursor(R1), 0, "nothing integrated yet");
 
         for expected_seq in 1..=3u32 {
-            let frame = buf
-                .peek_for_tick(R1)
-                .expect("one input per fixed tick")
-                .clone();
+            let mut frames = buf.peek_for_tick(R1);
+            assert_eq!(frames.len(), 1, "one input per fixed tick");
+            let frame = frames.remove(0);
             assert_eq!(buf.cursor(R1), expected_seq - 1);
             assert!(
                 buf.commit(R1, expected_seq + 1).is_err(),
@@ -3178,13 +3269,13 @@ mod tests {
             assert_eq!(steer, Some((expected_seq as f64 - 1.0) * 0.5));
         }
         // The queue consumes an action once; persistent values belong to the port owner.
-        assert!(buf.peek_for_tick(R1).is_none());
+        assert!(buf.peek_for_tick(R1).is_empty());
         assert_eq!(applied.slot(R1).seq, 3);
     }
 
     /// A vessel that changes hands must not hand the new owner the PREVIOUS owner's
     /// queued-but-unintegrated inputs — that would be a control leak, not just a
-    /// stale ack. (`sync_applied_seq_owners` calls `clear_gid` for exactly this.)
+    /// stale ack. (`sync_applied_seq_owners` ends the stream for exactly this.)
     #[test]
     fn buffered_inputs_are_dropped_when_a_vessel_changes_hands() {
         let mut buf = BufferedClientInputs::default();
@@ -3192,9 +3283,9 @@ mod tests {
             .unwrap();
         buf.push(R1, control_frame(2, vec![("throttle".into(), 1.0)]))
             .unwrap();
-        buf.clear_gid(R1);
+        buf.end_stream(R1);
         assert!(
-            buf.peek_for_tick(R1).is_none(),
+            buf.peek_for_tick(R1).is_empty(),
             "A's inputs must not drive B's vessel"
         );
         assert_eq!(buf.cursor(R1), 0);
@@ -3217,15 +3308,78 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(buf.peek_for_tick(R1).unwrap().seq, 1);
+        assert_eq!(buf.peek_for_tick(R1)[0].seq, 1);
         buf.commit(R1, 1).unwrap();
         buf.commit(R1, 3).unwrap();
         assert!(
             buf.push(R1, control_frame(2, vec![("force_x".into(), 4.0)]))
                 .is_err()
         );
-        assert!(buf.peek_for_tick(R1).is_none());
+        assert!(buf.peek_for_tick(R1).is_empty());
         assert_eq!(buf.cursor(R1), 3);
+    }
+
+    #[test]
+    fn a_late_packet_of_an_earlier_possession_is_refused() {
+        let push = |buf: &mut BufferedClientInputs, producer, seq| {
+            let mut frame = control_frame(seq, vec![("throttle".into(), 1.0)]);
+            frame.producer = producer;
+            buf.push(R1, frame)
+        };
+        let mut buf = BufferedClientInputs::default();
+        push(&mut buf, A, 1).unwrap();
+        push(&mut buf, A, 5).unwrap();
+        // A releases the vessel; seq 3 is still on its way when A takes it back.
+        buf.end_stream_unless_owned(R1, None);
+        assert!(push(&mut buf, A, 3).is_err());
+        assert!(push(&mut buf, A, 5).is_err());
+        assert!(buf.peek_for_tick(R1).is_empty());
+        push(&mut buf, A, 6).unwrap();
+        // Another producer starts its own stream at 1, before the owner sync runs.
+        push(&mut buf, B, 1).unwrap();
+        assert_eq!(buf.peek_for_tick(R1)[0].producer, B);
+        buf.end_stream_unless_owned(R1, Some(B));
+        buf.commit(R1, 1).unwrap();
+        assert_eq!(buf.cursor(R1), 1);
+        // A's gap is the baseline of a new stream, not a jump within one.
+        push(&mut buf, A, 6 + MAX_SEQ_JUMP + 1).unwrap();
+        buf.forget_session(A);
+        push(&mut buf, A, 1).unwrap();
+    }
+
+    #[test]
+    fn partial_writes_of_one_tick_are_consumed_together() {
+        let mut buf = BufferedClientInputs::default();
+        for (seq, tick) in [(1, 7), (2, 7), (3, 8), (4, 0), (5, 0)] {
+            let mut frame = control_frame(seq, vec![("steer".into(), 1.0)]);
+            frame.tick = tick;
+            buf.push(R1, frame).unwrap();
+        }
+        let mut groups = Vec::new();
+        loop {
+            let group = buf
+                .peek_for_tick(R1)
+                .iter()
+                .map(|frame| frame.seq)
+                .collect::<Vec<_>>();
+            if group.is_empty() {
+                break;
+            }
+            for &seq in &group {
+                buf.commit(R1, seq).unwrap();
+            }
+            groups.push(group);
+        }
+        assert_eq!(groups, [vec![1, 2], vec![3], vec![4], vec![5]]);
+    }
+
+    #[test]
+    fn sequence_window_accepts_its_boundary_only() {
+        assert!(super::admit_input_sequence(1, 1 + MAX_SEQ_JUMP).is_ok());
+        assert!(super::admit_input_sequence(1, 2 + MAX_SEQ_JUMP).is_err());
+        assert!(super::admit_input_sequence(0, 5000).is_ok());
+        assert!(super::admit_input_sequence(0, 0).is_err());
+        assert!(super::admit_input_sequence(0, u32::MAX).is_err());
     }
 
     #[test]

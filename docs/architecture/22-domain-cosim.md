@@ -381,12 +381,12 @@ Defined in [`01-ontology.md`](01-ontology.md) section 4a:
 - **`PortRegistry`** — the unified scalar-port surface (in `lunco-port-core::ports`) every
   participant reads/writes through; the cosim engine registers the built-in backends.
   `entity_port_infos` adds the same live values with owner-supplied type, unit,
-  bounds, source, authority, and writability for `ReadPorts` and the native
+  bounds, source, authority, and writability for `ReadPorts` and the
   Ports panel. `PortMetadata` stores source and authority as `Cow<'static, str>`:
   static backend labels are borrowed and dynamic labels remain owned. Live write
   validation still derives and checks current metadata; borrowing text does not
   cache permissions, bounds, owner identity or topology. API and lint-hook value
-  projection own their output strings, while the Ports panel borrows labels.
+  projection own their output strings.
   `Unit` admits only finite conversion coefficients and implements reflexive
   equality. Shared `UnitReference` clones therefore use standard `Arc` identity
   equality; independently allocated definitions compare their complete values.

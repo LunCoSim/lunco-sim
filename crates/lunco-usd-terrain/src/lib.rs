@@ -2916,9 +2916,10 @@ def Xform \"Traverse\"\n{\n}\n"
             .register_authority("manifest-scan-fixture", std::env::temp_dir())
             .expect("temporary root is available");
         let root = lunco_assets_core::twin_uri(&twin_authority, "scene.usda");
-        let cs = CanonicalStage::from_recipe(&StageRecipe::from_source(root, &scene))
+        let cs = CanonicalStage::from_recipe(&StageRecipe::from_source(root.clone(), &scene))
             .expect("stage builds");
         let view = cs.view();
+        let origin = bevy::asset::AssetPath::parse(&root);
         let datasets = lunco_assets_datasets::DatasetRegistry::default();
         let registry = lunco_terrain_surface::TerrainLayerParserRegistry::default();
         let mut spec = lunco_obstacle_field::spec::ObstacleFieldSpec::default();
@@ -2937,7 +2938,7 @@ def Xform \"Traverse\"\n{\n}\n"
                 entity,
                 &prim_path,
                 &sdf,
-                None,
+                Some(&origin),
                 &twin_roots,
                 &datasets,
                 &registry,

@@ -103,6 +103,9 @@ pub struct RuntimeUiSurfaceDefinition {
     /// manifest, which several applications share, declares it.
     #[serde(default)]
     pub requires: Option<String>,
+    /// The surface is shown as the copies in [`RuntimeUiInstances`].
+    #[serde(default)]
+    pub instances: bool,
     #[serde(default)]
     pub owner: RuntimeUiSurfaceOwner,
     /// Paint in the workbench overlay pass above docked panels.
@@ -411,13 +414,15 @@ pub struct RuntimeUiDataSourceDefinition {
 }
 
 /// A chart of recent signal history, drawn by `<chart tag:ui_chart="id">`.
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeUiChartDefinition {
     pub id: String,
-    /// Seconds of simulation time shown, ending at the newest sample.
-    pub window_s: f64,
-    /// Up to eight series; they share the chart's unit.
+    /// Seconds of simulation time shown, ending at the newest sample. Omitted,
+    /// the chart shows everything that was recorded.
+    #[serde(default)]
+    pub window_s: Option<f64>,
+    /// Up to sixteen series; they share the chart's unit.
     #[serde(default)]
     pub series: Vec<RuntimeUiChartSeriesDefinition>,
     /// A horizontal line at a fixed value, in the series' unit.
@@ -443,10 +448,46 @@ pub struct RuntimeUiChartDefinition {
     /// cursor.
     #[serde(default)]
     pub time_axis: Option<String>,
+    /// Values the axis always includes, so that a steady signal does not fill
+    /// the plot with its noise.
+    #[serde(default)]
+    pub y_include: Option<[f64; 2]>,
+    /// A logarithmic value axis. Values up to zero are gaps.
+    #[serde(default)]
+    pub log_y: bool,
+    /// Draw the values in another unit than the recorded one.
+    #[serde(default)]
+    pub unit: Option<RuntimeUiChartUnit>,
+    /// Line width in logical pixels.
+    #[serde(default)]
+    pub line_width: Option<f32>,
+    /// Write the newest value of a single line in the plot.
+    #[serde(default)]
+    pub show_latest: bool,
+    /// The signal along the horizontal axis instead of time, which only a chart
+    /// of [`RuntimeUiCharts`] can have. Such a chart does not zoom.
+    #[serde(skip)]
+    pub x: Option<RuntimeUiChartSeriesDefinition>,
+    /// Series in different units are drawn on one axis without a unit.
+    #[serde(skip)]
+    pub mixed_units: bool,
+    /// A time to mark with a vertical line.
+    #[serde(skip)]
+    pub picked: Option<f64>,
+}
+
+/// A unit to draw a chart in: a recorded `v` is drawn as `v * scale + offset`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiChartUnit {
+    pub symbol: String,
+    pub scale: f64,
+    #[serde(default)]
+    pub offset: f64,
 }
 
 /// One charted signal: the prim that records it and its signal path.
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeUiChartSeriesDefinition {
     pub prim: String,
@@ -457,6 +498,14 @@ pub struct RuntimeUiChartSeriesDefinition {
     /// then the theme's plot colours.
     #[serde(default)]
     pub color: Option<String>,
+    #[serde(default)]
+    pub dashed: bool,
+    /// A colour the user chose, before `color`.
+    #[serde(skip)]
+    pub rgb: Option<[u8; 3]>,
+    /// The line ends at its newest sample instead of holding it.
+    #[serde(skip)]
+    pub ends: bool,
 }
 
 /// A table of one data source's rows, drawn by `<table tag:ui_table="id">`.
@@ -1223,6 +1272,7 @@ impl RuntimeUiManifest {
             }
             validate_placement(&surface.placement)?;
             dock_panels::validate(surface)?;
+            surface_instances::validate(surface)?;
 
             for (target, binding) in &surface.bindings {
                 require_non_empty("binding target", target)?;

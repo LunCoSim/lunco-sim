@@ -95,87 +95,50 @@ fields, and the Rhai editor reports them as retryable instead of treating an
 unfinished parse as clean. Source edits themselves only validate and update
 text; they do not parse on the caller's schedule.
 
-The optional `lunco-sysml-ui` application adapter provides a SysML workspace
-with **Requirements**, **Traceability**, and **Structure** views. The
-Structure detail pane lists the selected element's declared parameters with
-their types, source expressions, and resolved constant values. It projects the
-prepared typed analysis through its change-gated view model, preserving collection shape, units
-and native numeric precision. Unassigned and unresolved values are explicit;
-the panel does not evaluate a second expression language or infer inheritance.
-Parameter ownership uses snapshot-scoped element handles, so equal short names
-in different parts do not share values.
+The optional `lunco-sysml-ui` crate shows the analysis in three places. All read
+one change-gated view model of the active Twin, which the window builds from its
+copy of `TwinSysmlAnalyses`; none of them parses source text.
 
-The requirements list defaults to applied usages. **Definitions** includes reusable
-requirement definitions for authoring. The compact table leads with a requirement's
-statement and keeps evidence, test execution and model coverage separate. Usage
-statements inherit only from their uniquely resolved definition when the usage
-has no documentation; the prepared view model supplies the same text to search,
-the list and traceability. **All columns** adds declaration kind, source and
-overall status. The requirement column fills the available dock width and
-follows window and dock changes. Result columns retain their user-resized
-widths; both column sets support sorting and reordering.
-**Passed first** defaults to current-revision passing requirement evidence, with
-column sorting within each group; **Column order** applies column sorting to the
-entire list. Ordering does not alter the independent status dimensions. Summary
-cards use the selected usage/definition scope; inventory counts still identify
-both kinds.
+**SysML Requirements** (`sysml_requirements`) is a table of requirements with
+their overall status and tests. It lists the requirements of the model;
+**Definitions** adds the reusable definitions. The search looks in names,
+statements, files and tests. One selection narrows the list down, such as to
+requirements without a formal `require` criterion, without a verify link, with
+tests that are not mapped or with failed evidence, and says how many each choice
+has. Another one orders it: **Passed first** puts requirements with passing
+evidence of the current source at the top. The order never changes a status.
+Syntax errors, unknown names, duplicate packages and mistakes in the test setup are
+listed above the table, and a press opens the source at the line.
 
-Traceability is a vertically scrollable set of source-backed stages, so its
-subjects, explicit satisfaction, mapped verification and evidence remain reachable
-in an ordinary dock. Structure uses a bounded outline and an independently
-scrollable detail pane; compact docks collapse the outline. Parameters are
-searchable by name, type and value. Values keep the typed projection's precision,
-units and collection shape; source expressions are available on hover and the
-canonical source remains navigable. Contained declarations and the parent action
-navigate the prepared ownership hierarchy without inferring connections.
+**Requirement Details** (`sysml_requirement_details`) shows the requirement chosen
+last: its statement, its source and definition, whether it has a formal
+criterion, its declared subjects, explicit `satisfy` links, each linked
+verification with its scene and result, and each evidence record with its
+channel, verification, simulation tick and checks. A requirement without text of
+its own shows that of its uniquely resolved definition. Missing links are shown
+as missing and never inferred. For any other element it shows the kind, the owner,
+what it contains and its parameters. Parameters keep the units, precision and
+collection shape of the typed analysis; the tooltip has the type and the source
+expression. A value that is unassigned or unresolved says so.
 
-The requirements view browses analyzed Twin sources, jumps from a failed check to
-its requirement declaration, and edits through the canonical `SysmlDocument`
-command/save lifecycle. Requirement evidence, per-case test
-execution, and model coverage (`require` criteria and resolved `verify` links)
-remain separate status dimensions, with independent filters. Evidence detail
-shows channel, verification identity, source revision, simulation tick, and
-check-level verdicts, explanations, and actual/expected values when the observer
-supplies them. Definitions and usages carry distinct visible roles. Syntax,
-unresolved-name, and package-collision diagnostics make the model visibly
-invalid, prevent a `VERIFIED` roll-up, and disable verification actions. The
-view keeps up to 64 detail records per requirement and retains separate
-pass/fail/inconclusive/error counts for larger result sets. A mapped case
-can run from its linked requirement. **Run selected** runs the
-distinct mapped cases for the selected requirement; **Run mapped**
-runs each distinct mapped case once, sequentially, through the production
-headless scene-test runner. A completed suite keeps its source revision, case
-outcomes, and pass/fail/incomplete/cancelled counts. **Show failures** filters
-the list to failed requirements, and **Rerun failed** launches only failed
-cases. The suite can be stopped while it is active.
+**SysML model** is a view of the Twin panel: the packages, parts, items,
+interfaces, ports and connections, one inside another. A press chooses the element
+for Requirement Details; a double click opens its source.
 
-The Requirements overview shows separate usage, definition, and source-file
-counts plus quick filters for missing criteria, missing `verify` links,
-unmapped Twin tests, and tests without a current result. Narrow docks use selectable cards; **All columns** opens a sortable table with
-separate evidence, Twin test execution, model coverage, and overall status columns. A docked Requirement details
-panel stays in the right Editor pane, follows the selected row, and
-summarizes formal criteria, subjects, explicit `satisfy` links, verification
-mappings, and evidence. It links to the full Traceability view and can open the
-active Twin's `twin.toml` when a test mapping is missing. The ID sort follows
-the visible ID, role cells spell out Definition or Usage, and source cells
-show the file name and line. Column headers support independent sorting, drag
-reordering, and divider resizing. The detail summary keeps the selected
-subject and verification-mapping state visible while Engineering trace stays
-collapsible. Missing-verify counts are scoped to usages;
-unmapped counts flag requirement elements with at least one unmapped case, and
-not-run counts flag elements whose mapped cases have no current result.
-Details show a usage statement or, when absent, text from an
-unambiguously resolved definition, with separate source links. Each case
-displays its scene path near **Run mapped test**.
+Sources open in the shared source editor at the declaration
+(`OpenTwinSource` with `line`). Saving the file starts a new analysis: the Twin's
+file watcher reports the changed asset, and the analysis owner reads the source set
+again. The editor keeps the application open while a file has changes that were not
+saved.
 
-Status explanations live on column-heading and status-label hints. **Status
-details** opens aggregate counts on demand; the main workspace does not expand
-a status reference. Summary cards use stacked text and native button focus,
-disabled, and selected states. Their counts describe requirement entries;
-run-button counts describe unique mapped tests. The selected requirement's
-statement precedes source metadata. The application catalog exposes
-**Scenarios → LunCoSim → SysML Requirements**, an authored Rhai tour using the
-active Twin and existing guided-tour commands.
+`RunSysmlTests` runs the tests of the chosen requirement, those that failed last or
+every test that twin.toml maps, each once and one after another, through the
+production headless scene-test runner; `StopSysmlTests` stops them.
+`SelectSysmlRequirement` chooses a requirement and `OpenSysmlProblem` opens a
+problem. A run is refused with the reason while the model has errors, the test
+setup is wrong or a source has unsaved changes, because tests read saved files.
+Evidence keeps up to 64 checks for each requirement, those that did not pass
+first, and separate counts for larger reports.
 
 The runner returns report schema 2 over the child-process boundary. It separates
 the four-state verification verdict from runner completion status and includes
@@ -184,24 +147,9 @@ whose observed revisions do not match the requested source. Runner-level reasons
 for readiness failures, runtime faults, or exhausted limits stay separate from
 authored check results. The UI builds check identities and explanations from
 typed report evidence instead of inferring status from log text. The bounded
-captured output remains available per case. Evidence check details can open the associated
-requirement declaration in the resizable canonical source editor. Requirements without a
+captured output remains available per case. Requirements without a
 resolved `verify` link or a Twin test mapping remain visible as coverage gaps
-and are skipped. Tests read saved Twin files, so running is disabled while an
-indexed SysML document or local source draft has unsaved edits.
-
-The traceability view maps one selected requirement across its declared subject
-types, explicit standard `satisfy` relationships, resolved `verify` cases, Twin
-test registrations, run outcomes, and revision-scoped evidence. It keeps
-subject type declarations distinct from `satisfy` relationships and shows a
-missing relationship as a gap instead of inferring one. Model elements and
-verification declarations open at their analyzed source lines; mapped tests can
-run from the map. The structure view presents the analyzed package, part, item,
-interface, port, and connection hierarchy with text filtering and source
-navigation. Both views use the same prepared analysis snapshot as the
-requirements panel. **Open full traceability** focuses or opens the center
-SysML Requirements panel before switching to its Traceability tab, even when
-another center panel is active.
+and are skipped.
 
 The requirement roll-up is intentionally strict: `VERIFIED` requires a valid
 analyzed model, a formal `require` criterion, all `verify` links mapped to Twin
@@ -214,8 +162,7 @@ supplied verification evidence; it does not imply full KerML constraint
 execution. A missing formal `require` criterion is a model-coverage issue, not a
 test failure.
 
-The panel belongs to the existing workbench Editor level, alongside native
-document tools; it does not add a Twin HUD surface or a new workspace. The
+Both panels belong to the Editor perspective. The
 structure view is a navigable hierarchy, not full BDD/IBD diagram editing or a
 general-purpose SysML editor. The headless document and analysis owners remain
 usable without this UI crate.
@@ -798,8 +745,3 @@ Explicit non-goals, to avoid scope creep:
 - [`20-domain-modelica.md`](20-domain-modelica.md) — Modelica as the behavior realization
 - [`21-domain-usd.md`](21-domain-usd.md) — USD as the geometric realization
 - `specs/013-sysml-integration` — detailed spec (when written)
-
-Source actions reuse the canonical SysML document editor in a resizable opaque
-window. The source area scrolls horizontally and reserves room for save/revert
-controls. `SysmlRequirementsState` owns retained view/draft data; its `TwinClosed`
-observer retires closed-Twin state independently of panel visibility.

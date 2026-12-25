@@ -69,9 +69,13 @@ Analyze places the live viewport in the center and Graphs in the bottom dock,
 with Signals and Ports alongside. Lunica keeps the model workspace central;
 the Modelica view's **Graphs** toolbar button opens the canonical plot in a
 resizable bottom dock on demand, and **View → Lunica → Graphs** provides the
-same entry point. The plot's Variables and Runs pickers select result curves;
-live channels can also be chosen in Signals. Empty plots explain how to add
-data, and mixed-unit plots explain that they share one vertical axis. Author
+same entry point. A Graphs tab is a plot sheet: the finished runs are drawn in
+the same chart as the live signals. Tick result variables in Model State; the
+plot's options window (`ShowPlotOptions`, or "Signals and options" above the
+plot) lists the runs, "Colour by run", the ticked variables, New plot,
+Duplicate and Export CSV. A press in the plot sets the time cursor that
+DynamicSelect diagrams read. An empty plot says how to add data, and curves in
+different units share one axis without a unit. Author
 default placement through `assets/scripting/policy/workbench_perspectives.rhai`;
 increment the perspective revision when changing default placement so saved
 layouts adopt it. Hosts without a live viewport use a central graph. Verify
@@ -82,41 +86,49 @@ share equally sized primary actions, centered as a pair and stacked in narrow
 panels.
 
 For a viewport demonstration, enable **View → HUDs → Built-in HUDs → Telemetry graphs**.
-Use the card's **Parameters** picker to browse source/component groups or
-filter names and descriptions, then choose up to four parameters. The selected
-parameters stay pinned above the groups. Units and Y scales
-stay independent; time axes stay aligned. The browser's **Show in HUD** starts
-with its selected channel. The title-bar history dropdown selects the retained time window;
-**Style** exposes layout and native per-plot appearance controls. Use **+** for
-another independent HUD; drag an edge or corner to resize, and use **×** to close it.
-View → HUDs visibility controls retain parameters while hidden. Built-in and Twin submenus use the same Auto/Show/Hide row; owner registration supplies the inventory. Scene HUD availability follows the interactive main viewport, not an exact perspective ID. Verify actual native camera and image-control rectangles with `InspectCameraHudWindows` and graphs with `InspectGraphHud`. Shared `HudVisibility` rows distinguish user permission from availability in the active perspective. The picker stays
-open while browsing and selecting; **Done** or an outside click dismisses it. Each instance has
+The HUD's **Parameters** button opens the options window: search, then tick up
+to four parameters. Units and value scales stay independent; time axes stay
+aligned. The same window sets the HUD's size, one or two columns and the
+history shown. Use **+** for another independent HUD, drag the title to move
+it and the corner to size it, and **×** to close it.
+View → HUDs visibility controls retain parameters while hidden. Built-in and Twin submenus use the same Auto/Show/Hide row; owner registration supplies the inventory. Scene HUD availability follows the interactive main viewport, not an exact perspective ID. Verify actual native camera and image-control rectangles with `InspectCameraHudWindows` and graphs with `InspectGraphHud`. Shared `HudVisibility` rows distinguish user permission from availability in the active perspective. Each instance has
 its own position, dimensions, visibility and parameters. No document
 or dock tab opens. A Twin calls `SetGraphHud { signals, visible: true }`, where
 signals contain explicit `target_gid`, `signal` and `caption` entries. Pass the
-same entry shape in `choices` to limit the picker to one object. Inspect
-with `InspectGraphHud` (the `huds` collection); style its native plot ids with
+same entry shape in `choices` to limit the options to one object. Inspect
+with `InspectGraphHud` (the `huds` collection); style its plot ids with
 `ConfigureLinePlot`. Omitting `hud` addresses the primary HUD. Allocate others
 with `CreateGraphHud` and close them with `RemoveGraphHud`. A graph window shows
 in View only, unless it was added from the menu or a `+` in another perspective;
 `SetGraphHud { hud, perspective }` moves it.
 Selections validate atomically, retained channels preserve their styles, and
-scene teardown releases the HUD-owned grid and plots. Verify parameter choice,
-units, hide/show, invalid batches, instance isolation, native drag resizing,
-unchanged history and scene retirement with
-`scripts/api/test_graph_hud.py`, plus native-click and screenshot review.
+scene teardown releases the HUD-owned grid and plots.
 
-Telemetry browser rows reserve the measured value and unit at the right edge
-before allocating the channel name and hierarchy indentation. Bound each row
-with an explicit visible rectangle and the theme's window padding at the right
-edge, including in justified parents. Truncate names and bound indentation on
+Plot tabs, signal grid tabs and graph HUDs are HTML plot sheets
+(`crates/lunco-viz/src/plot_sheets.rs`, surfaces `plots` and `graph_hud`,
+one copy each: `plots-<plot id>`, `plots-grid<grid id>`, `graph_hud-<hud id>`).
+Read what they draw with `InspectRuntimeUiCharts { surface }` and press their
+buttons with `PressRuntimeUiNode`. `ShowPlotOptions { plot }` or `{ hud }`
+opens the options window (`plot_options`). The scene test
+`scenes/tests/plot_sheets.usda` is the example; it covers units, the shared
+time axis, the buttons, options, HUD size, refused requests and closing.
+
+The Signals panel (`telemetry_browser`, `assets/ui/signals.html`, owner
+`crates/lunco-viz/src/telemetry_browser.rs`) is a tree panel: read its rows,
+note and the chosen channel with `ReadExposures { surface: "telemetry_browser" }`,
+act on a row with `ActOnTreeRow { tree: "telemetry_browser", row, act }`
+(`press`, `open`, `drag`, `menu` with `plot` or `hud`), and type in its
+search with `TypeRuntimeUiNode`. A group's key starts with `>`, a channel's is
+`signal:<entity bits>:<path>`. A row dragged onto a chart that accepts signals
+adds its channel there. `scenes/tests/plot_sheets.usda` is the example.
 narrow panels; keep numeric cells on one line.
 
 For small multiples, use `ConfigureSignalGrid` with an explicit source, signal
 and caption for every cell. Discover active scalar channels through
 `ListTelemetryChannels`; inspect allocated plot ids with `InspectSignalGrid`.
-Style them through `ConfigureLinePlot`, then reveal registered instance kind
-`signal_grid` in a dock or floating host. The shared grid supports up to 64
+Style them through `ConfigureLinePlot`, then open registered instance kind
+`signal_grid` as a tab, docked or in a floating host a perspective keeps over
+the scene. The shared grid supports up to 64
 channels and reuses native plots, rather than adding an alternate renderer or
 duplicating telemetry. A few cells support explanation; dense views show scope.
 An admitted channel can be plotted before its first sample; its native plot
@@ -131,9 +143,9 @@ are not linked. `ConfigureSignalGrid.sync_time_axes:false` opts out.
 Plot units are offered by the configurer, not inferred by the plot. Give each
 `ConfigureSignalGrid` entry `units:[#{symbol, scale, offset}]` (or set
 `ConfigureLinePlot.y_units`), default first; the plot draws a stored value `v`
-as `v * scale + offset`, labels the Y axis with the selected symbol, transforms
-the reference range, and lists the units in its context menu (`y_unit` selects
-one). Resolve the list from the channel's `unit`/`display_unit` with
+as `v * scale + offset`, labels the value axis with the selected symbol,
+transforms the reference range, and lists the units in its options window
+(`y_unit` selects one). Resolve the list from the channel's `unit`/`display_unit` with
 `engineering_units::plot_units(unit, display_unit)` so the shared UCUM catalog
 stays the only vocabulary; Crater Cup's `plot_units` is the exemplar. Without
 offered units a plot draws the stored unit.
@@ -148,18 +160,20 @@ restores automatic colours; omitted fields preserve the existing presentation.
 These settings change presentation only, never the measured source or units.
 
 `SetTelemetryBrowserView` can pin `target_gid` independently of editor selection,
-select and reveal a `signal`, and set `show_internal` or `show_preview`. Hide the
-inline preview when the main Graphs panel already shows that channel. An empty
-signal leaves list navigation to the operator. A missing pinned owner is
-reported visibly. The browser's Display menu controls its inline preview height
-without changing stored history or global UI scale.
+choose and reveal a `signal`, and set `show_internal` or `show_preview`. Hide the
+chart of the chosen channel when the main Graphs panel already shows it. An empty
+signal leaves the choice to the operator. `filter` writes the search box; the
+operator's typing changes it afterwards, and another row can be chosen with a
+click. A missing pinned owner is reported in the panel. `SetTelemetryDisplay`,
+which the panel's Display menu sends, sets the significant digits, the near-zero
+threshold, generated names, archived channels and the chart, without changing
+stored history.
 
-Use the native line plot toolbar's `Line` control to set curve thickness from
-0.5 to 8 logical pixels. It is saved per visualization in `LinePlotStyle` and
-uses the existing typed edit observer. Keep global UI zoom (the persisted
-interface scale, `workbench_appearance.interface_scale`) at the operator's
-preferred scale; curve width does not change typography or signal samples.
-Verify the saved width and rendered stroke in the actual plot panel.
+"Line width" in a plot's options window, or `ConfigureLinePlot.line_width`,
+sets curve thickness from 0.5 to 8 logical pixels. It is saved per
+visualization in `LinePlotStyle`. Keep global UI zoom (the persisted interface
+scale, `workbench_appearance.interface_scale`) at the operator's preferred
+scale; curve width does not change typography or signal samples.
 
 ## Camera windows and image controls
 
@@ -634,10 +648,12 @@ from free-form text. Terrain tile
 streaming, optional terrain
 refinement, and post-projection scene geometry stay published for readiness
 consumers but drive the workbench loading notice only during an admitted or
-active scene transition. This prevents camera movement after scene load from
-reopening the loading notice. “Recent status details” opens the history popup,
+active scene transition or while the main view is covered. A covered view always
+shows the notice, even when no subsystem reports progress. This prevents camera
+movement after scene load from reopening the loading notice. “Recent status details” opens the history popup,
 which stays open when work completes. The compact notice disappears on
-completion; do not stack it with the history view or auto-close a history view
+completion; do not stack it with the history view, which carries the same summary
+above its list while the view is covered, or auto-close a history view
 the user expanded.
 
 Human-facing source text uses the mounted Twin's display name and relative path.
@@ -836,19 +852,11 @@ Twin browser beside the Prims tab, so document choice and authored
 hierarchy remain visible together.
 Hierarchy rows of egui panels use `lunco_workbench_widgets::tree::{branch, leaf}` and
 `tree::{label, selectable_label}`; depth-based initial expansion uses
-`tree::default_open_at_depth`. The Ports entity browser follows the same
-contract as the Twin, USD stage, Modelica, library, and telemetry trees. Ports
-folds composed paths into short component labels with stage-scoped disclosure
-IDs. Components start folded; Scene uses the existing mounted-stage source
-predicate and All components includes application and preview owners. Keep its
-virtualized rows in hierarchy order; active search reveals matches without changing
-normal expansion. Reserve numeric values and units before names and indentation.
-Use compact magnitudes with exact values/bounds on hover; omit redundant
-dimensionless markers. Prioritize the selected value and controls, with secondary
-metadata in Details. Port selection opens the resizable detail pane; preserve the
-typed Apply/Release actions and sample only visible owners plus the selected port.
-Verify native folding, search/no-match recovery, selection/details, narrow widths,
-and scene retirement in an owned production session. Raw
+`tree::default_open_at_depth`. Ports (`port_inspector`) is a tree panel with live values: its owner hands over the
+rows of open branches only, so that values are read for what can be seen, and lists
+at most 500 ports of a search. Its branches are the parts of the prim path, kept
+apart by stage. The port chosen there is set and released in `port_details`. Show
+compact values with the unit and keep the exact value for the tooltip. Raw
 `CollapsingHeader` is for non-tree sections, not a second tree implementation.
 The Prims rows reuse the Entities selectable-row presentation
 and expose preview-scoped Visible, Invisible, and Contour controls at the
@@ -1182,12 +1190,9 @@ and inspect labels, hidden/disabled admission, focus outline and scene retiremen
 Keep source identity separate from asset-loading lifetime: use
 `AssetFile.source_uri` for catalog IDs, authored program/shader references and
 persisted source tabs; use its `asset_path` only for native loading/cache leases.
-Narrow Requirements docks use readable selectable cards; All columns exposes the
-full table. Verify the source action opens the indexed SysML document.
-
-SysML source navigation reuses its canonical editor in a resizable window. Keep
-retained source drafts in `SysmlRequirementsState` and retire them on `TwinClosed`,
-including hidden panels. Preserve the canonical typed apply/save path.
+To show where something is declared, trigger `OpenTwinSource` with `line`: the
+shared source editor opens the file there. Work that reads saved files checks
+`lunco_workbench_core::source::UnsavedSources` first and says which file to save.
 
 Shader Create/Import returns a terminal result with a stable `source_uri`; use
 that result before applying it. Existing shader files reject creation/import

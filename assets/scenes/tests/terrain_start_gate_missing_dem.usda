@@ -1,0 +1,20 @@
+#usda 1.0
+(
+    defaultPrim = "TerrainStartGateMissingDem"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Terrain whose DEM source does not exist. terrain_start_gate_failure.usda opens it and expects the terrain fault."
+)
+
+def Xform "TerrainStartGateMissingDem" (
+    prepend references = @lunco://scenes/tests/camera_flat_terrain.usda@</CameraFlatTerrain>
+)
+{
+    over "Terrain"
+    {
+        over "DEM"
+        {
+            asset lunco:layer:demSource = @fixtures/terrain_start_gate_absent@
+        }
+    }
+}

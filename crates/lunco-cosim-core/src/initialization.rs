@@ -275,9 +275,9 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<PortRegistry>();
         world.init_resource::<PortHolds>();
-        let source = world
-            .spawn((lunco_port_core::InputPorts::new(&["level"]), Name::new("/Probe")))
-            .id();
+        let mut probe = lunco_port_core::InputPorts::default();
+        probe.values.declare("level".into());
+        let source = world.spawn((probe, Name::new("/Probe"))).id();
         let mut component = SimComponent::default();
         component.inputs.declare("level".into());
         let target = world.spawn(component).id();
@@ -298,7 +298,9 @@ mod tests {
     fn unsampled_source_records_what_initialization_waits_for() {
         let (mut world, source, target) = unsampled_source_world();
         assert_eq!(initialization_inputs(&mut world, target), Ok(None));
-        let wait = world.get::<InitialInputWait>(target).expect("wait reason recorded");
+        let wait = world
+            .get::<InitialInputWait>(target)
+            .expect("wait reason recorded");
         assert_eq!((wait.input.as_str(), wait.source), ("level", source));
         assert!(wait.describe(&world).contains("/Probe.level"));
     }

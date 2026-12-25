@@ -49,7 +49,7 @@ pub(crate) fn feed_charts(world: &mut World, mut state: Local<FeedState>) {
         && let Some(result) = future::block_on(future::poll_once(task))
     {
         state.task = None;
-        publish(world, result);
+        world.resource_mut::<ChartFeeds>().publish(|_| true, result);
     }
     let Some(feeds) = world.get_resource::<ChartFeeds>() else {
         return;
@@ -102,6 +102,13 @@ pub(crate) fn feed_charts(world: &mut World, mut state: Local<FeedState>) {
     let mut work = Vec::new();
     let mut result = FeedResult::new();
     for request in feeds.requests() {
+        if request.x.is_some() {
+            result.insert(
+                request.clone(),
+                Err("only time can be the horizontal axis here".into()),
+            );
+            continue;
+        }
         let entity = match resolve_live_prim(world, root, &request.prim) {
             Ok(entity) => entity,
             Err(reason) => {
@@ -165,31 +172,6 @@ pub(crate) fn feed_charts(world: &mut World, mut state: Local<FeedState>) {
         }
         result
     }));
-}
-
-fn publish(world: &mut World, result: FeedResult) {
-    let mut feeds = world.resource_mut::<ChartFeeds>();
-    let mut series = BTreeMap::new();
-    let mut missing = BTreeMap::new();
-    for (request, outcome) in result {
-        if !feeds.requests().contains(&request) {
-            continue;
-        }
-        match outcome {
-            Ok(Some(data)) => {
-                series.insert(request, data);
-            }
-            Ok(None) => {}
-            Err(reason) => {
-                missing.insert(request, reason);
-            }
-        }
-    }
-    if feeds.series != series || feeds.missing != missing {
-        feeds.series = series;
-        feeds.missing = missing;
-        feeds.data_revision = feeds.data_revision.wrapping_add(1);
-    }
 }
 
 pub(crate) fn record_chart_markers(

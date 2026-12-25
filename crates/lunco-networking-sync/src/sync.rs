@@ -108,6 +108,10 @@ pub struct SnapshotEntry {
 /// drift apart (a field missing from one of them = silently unsent updates).
 pub type PoseDigest = ([u64; 3], u32, u32);
 
+/// One body's last send to one peer: its pose fingerprint and the host's real
+/// time, in seconds, when it left.
+pub type SentPose = (PoseDigest, f64);
+
 /// Pack a unit quaternion into 32 bits (smallest-three): a 2-bit largest-component
 /// index + three 10-bit components over ±1/√2. `q` and `−q` encode identically
 /// (the dropped largest component is reconstructed non-negative). Max component
@@ -236,7 +240,7 @@ pub struct DespawnReplicationMsg {
 /// Current positional codec and ordered-control contract.
 /// Bump for wire shape or semantics changes, including command input ordering.
 /// Only this exact version may enter a session.
-pub const WIRE_VERSION: u32 = 7;
+pub const WIRE_VERSION: u32 = 8;
 
 fn validate_wire_version(version: u32) -> Result<(), String> {
     if version != WIRE_VERSION {
@@ -291,6 +295,10 @@ pub struct InboundClientCtx<'w, 's> {
     // host-side arms are no-ops.
     scenario: crate::scenario_sync::ClientScenarioLifecycle<'w>,
     connection: Res<'w, lunco_core_session::ClientConnection>,
+    // Client: control actions awaiting the acknowledgement snapshots carry.
+    unacked_control: ResMut<'w, UnackedControl>,
+    // Client: the host's reported transport, followed by the time owner.
+    transport_authority: ResMut<'w, lunco_time::TransportAuthority>,
     // Phase-3 asset transfer queues (bundled for the same 16-arg reason). The
     // arms only enqueue; the actual work runs in `crate::scenario_sync` systems.
     // Client fills `incoming_chunks` (host arm is a no-op); host fills
@@ -632,6 +640,43 @@ pub enum SyncEnvelope {
     ScenarioWithdrawn {
         mount_id: u64,
     },
+    /// Host → clients: the session's live transport.
+    TimeTransport(TimeTransportMsg),
+}
+
+/// Host → clients: whether the session's simulation is playing and at what
+/// multiple of real time. Sent to a joining peer and on every change. A client
+/// follows it through [`lunco_time::TransportAuthority`]; a client's own
+/// `SetTimeTransport` reaches the host as a command.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TimeTransportMsg {
+    pub playing: bool,
+    pub rate: f64,
+}
+
+impl TimeTransportMsg {
+    pub fn of(transport: &lunco_time::TimeTransport) -> Self {
+        Self {
+            playing: transport.mode == lunco_time::TransportMode::Playing,
+            rate: transport.rate,
+        }
+    }
+}
+
+/// A client follows its host's transport from joining until leaving; every other
+/// role decides its own.
+fn bind_transport_authority(
+    role: Res<NetworkRole>,
+    mut authority: ResMut<lunco_time::TransportAuthority>,
+) {
+    let follows_host = *role == NetworkRole::Client;
+    if authority.follows_host() != follows_host {
+        *authority = if follows_host {
+            lunco_time::TransportAuthority::host()
+        } else {
+            lunco_time::TransportAuthority::local()
+        };
+    }
 }
 
 // ── Resources (the contract `lunco-networking` touches) ───────────────────────
@@ -668,6 +713,18 @@ pub struct NetworkConfig {
     pub only_if_changed: bool,
     /// Which channel snapshots ride (default best-effort `ControlStream`).
     pub snapshot_channel: SyncChannel,
+    /// Seconds after which a body's unchanged pose is sent to a peer again. The
+    /// snapshot channel does not retransmit, so this is what delivers a resting
+    /// body to a peer that lost its last sample or was not ready for it. Each
+    /// body's period is spread up to half longer so a scene at rest does not
+    /// refresh in one burst.
+    pub snapshot_refresh_secs: f32,
+    /// Seconds between a client's resends of its newest control action for an
+    /// endpoint while the host has not acknowledged it.
+    pub control_resend_secs: f32,
+    /// Seconds after which a client stops resending an unacknowledged control
+    /// action and reports it.
+    pub control_resend_window_secs: f32,
     /// Area-of-interest recompute rate (Hz). Interest changes slowly vs pose, so
     /// this runs far below `replication_hz`.
     pub interest_hz: f32,
@@ -698,6 +755,9 @@ impl Default for NetworkConfig {
             replication_hz: 20.0,
             only_if_changed: true,
             snapshot_channel: SyncChannel::ControlStream,
+            snapshot_refresh_secs: 2.0,
+            control_resend_secs: 0.1,
+            control_resend_window_secs: 5.0,
             interest_hz: 5.0,
             aoi_radius: 1000.0,
             aoi_exit_radius: 1500.0,
@@ -863,6 +923,116 @@ fn is_sequenced_port_control(type_name: &str) -> bool {
     matches!(type_name, "SetPorts" | "ReleasePort" | "ReleaseControl")
 }
 
+/// Client: the newest control action sent for each replicated endpoint, kept until
+/// a snapshot acknowledges its sequence.
+///
+/// The control channel does not retransmit. While an endpoint is driven, every
+/// tick's action replaces the one before it, so a lost action is superseded. The
+/// last action of a burst has no successor: [`resend_unacked_control`] sends that
+/// one again until the host acknowledges it. A resend is the same envelope, so the
+/// host's [`SyncDedup`] absorbs every copy after the first.
+#[derive(Resource, Default)]
+pub struct UnackedControl {
+    /// The connection the actions were sent on; another connection starts empty.
+    connection: Option<Entity>,
+    actions: HashMap<u64, UnackedAction>,
+}
+
+struct UnackedAction {
+    seq: u32,
+    channel: SyncChannel,
+    envelope: SyncEnvelope,
+    first_sent: f64,
+    last_sent: f64,
+}
+
+impl UnackedControl {
+    /// Stop resending `gid`'s action once the host has applied its sequence.
+    /// The newest action carries the highest sequence this client issued, so a
+    /// larger acknowledgement belongs to an earlier owner's stream.
+    fn acknowledge(&mut self, gid: u64, applied_seq: u32) {
+        if self
+            .actions
+            .get(&gid)
+            .is_some_and(|action| action.seq == applied_seq)
+        {
+            self.actions.remove(&gid);
+        }
+    }
+
+    /// Record `action` as `gid`'s newest on `connection`.
+    fn track(&mut self, connection: Option<Entity>, gid: u64, action: UnackedAction) {
+        if self.connection != connection {
+            self.actions.clear();
+            self.connection = connection;
+        }
+        self.actions.insert(gid, action);
+    }
+
+    /// Envelopes due for another send at `now`. Drops every action whose endpoint
+    /// `owned` no longer reports, and every action older than `window_secs`; the
+    /// latter are returned as `(gid, seq)` in the second list.
+    fn due(
+        &mut self,
+        now: f64,
+        resend_secs: f64,
+        window_secs: f64,
+        owned: impl Fn(u64) -> bool,
+    ) -> (Vec<(SyncChannel, SyncEnvelope)>, Vec<(u64, u32)>) {
+        let mut resend = Vec::new();
+        let mut expired = Vec::new();
+        self.actions.retain(|&gid, action| {
+            if !owned(gid) {
+                return false;
+            }
+            if now - action.first_sent >= window_secs {
+                expired.push((gid, action.seq));
+                return false;
+            }
+            if now - action.last_sent >= resend_secs {
+                action.last_sent = now;
+                resend.push((action.channel, action.envelope.clone()));
+            }
+            true
+        });
+        expired.sort_unstable();
+        (resend, expired)
+    }
+}
+
+/// Client: resend each endpoint's newest unacknowledged control action.
+fn resend_unacked_control(
+    role: Res<NetworkRole>,
+    connection: Res<lunco_core_session::ClientConnection>,
+    config: Res<NetworkConfig>,
+    real: Res<Time<Real>>,
+    local: Res<LocalSession>,
+    registry: Res<SessionRegistry>,
+    mut unacked: ResMut<UnackedControl>,
+    mut outbox: ResMut<SyncOutbox>,
+) {
+    if unacked.actions.is_empty() {
+        return;
+    }
+    if *role != NetworkRole::Client || unacked.connection != connection.0 {
+        unacked.actions.clear();
+        return;
+    }
+    let (resend, expired) = unacked.due(
+        real.elapsed_secs_f64(),
+        f64::from(config.control_resend_secs),
+        f64::from(config.control_resend_window_secs),
+        |gid| registry.owns(local.0, gid),
+    );
+    outbox.0.extend(resend);
+    for (gid, seq) in expired {
+        warn!(
+            "[sync] host did not acknowledge control action {seq} for {gid} within {} s; resend stopped",
+            config.control_resend_window_secs
+        );
+    }
+}
+
 /// Replicate only an action accepted at the local co-simulation boundary.
 /// The producer session and dense sequence are assigned by that owner.
 fn capture_port_control(
@@ -871,6 +1041,11 @@ fn capture_port_control(
     local: Res<LocalSession>,
     entities: Res<ApiEntityRegistry>,
     channels: Res<SyncChannelRegistry>,
+    connection: Res<lunco_core_session::ClientConnection>,
+    real: Res<Time<Real>>,
+    // Snapshots acknowledge control only for replicated bodies.
+    replicated: Query<(), With<NetReplicate>>,
+    mut unacked: ResMut<UnackedControl>,
     mut outbox: ResMut<SyncOutbox>,
 ) {
     if *role != NetworkRole::Client {
@@ -929,7 +1104,22 @@ fn capture_port_control(
         data,
     });
     mutation.origin = local.0;
-    outbox.0.push((channel, SyncEnvelope::Command(mutation)));
+    let envelope = SyncEnvelope::Command(mutation);
+    if replicated.contains(receipt.target) {
+        let now = real.elapsed_secs_f64();
+        unacked.track(
+            connection.0,
+            gid.get(),
+            UnackedAction {
+                seq: receipt.frame.seq,
+                channel,
+                envelope: envelope.clone(),
+                first_sent: now,
+                last_sent: now,
+            },
+        );
+    }
+    outbox.0.push((channel, envelope));
 }
 
 /// Global `On<C>` observer: serialize a locally-originated command and enqueue
@@ -1436,6 +1626,8 @@ pub fn drain_sync_inbox(
                     continue;
                 };
                 for entry in s.entries {
+                    ctx.unacked_control
+                        .acknowledge(entry.gid, entry.last_input_seq);
                     ctx.scenario
                         .snapshots
                         .0
@@ -1544,7 +1736,13 @@ pub fn drain_sync_inbox(
             SyncEnvelope::Ownership(o) => {
                 // Clients adopt the host's authoritative who-owns-what table.
                 if !role.is_host() {
-                    registry.replace_all(o.entries.into_iter().map(|(g, s)| (g, SessionId(s))));
+                    if let Some(lost) = lunco_core_session::adopt_host_authority(
+                        &mut registry,
+                        local.0,
+                        o.entries.into_iter().map(|(g, s)| (g, SessionId(s))),
+                    ) {
+                        commands.trigger(lost);
+                    }
                 }
             }
             SyncEnvelope::Profiles(p) => {
@@ -1558,6 +1756,16 @@ pub fn drain_sync_inbox(
                 }
             }
             SyncEnvelope::Ack(_) => { /* MVP is optimistic; acks unused */ }
+            SyncEnvelope::TimeTransport(report) => {
+                // Authority: only the host reports the session transport.
+                if role.is_host() {
+                    continue;
+                }
+                match lunco_time::TransportAuthority::host_reported(report.playing, report.rate) {
+                    Ok(authority) => *ctx.transport_authority = authority,
+                    Err(detail) => warn!("[net] rejected host time transport: {detail}"),
+                }
+            }
             SyncEnvelope::Cursor(c) => {
                 let session_id = if role.is_host() {
                     sender
@@ -2364,14 +2572,17 @@ pub(crate) fn compute_interest_sets(
 /// extracted for testability (no `ServerMultiMessageSender`). Given a peer's interest
 /// `set`, the latest `entries`, and that peer's `digest` of last-sent
 /// `(position_bits, rot_packed, last_input_seq)` per gid, returns the batch to send and
-/// updates `digest` in place: a body is sent if the peer lacks it (soft-enter
-/// baseline) or holds a stale pose/ack; out-of-interest gids are evicted so a later
-/// re-entry re-baselines (soft exit). Velocity is intentionally excluded from the key
+/// updates `digest` in place. A body is sent if the peer lacks it (soft-enter
+/// baseline), holds a stale pose/ack, or was last sent its unchanged pose a refresh
+/// period before `now_secs`; out-of-interest gids are evicted so a later re-entry
+/// re-baselines (soft exit). Velocity is intentionally excluded from the key
 /// (matches `gather_snapshot`'s change test).
 pub fn diff_peer_batch(
     set: &HashSet<u64>,
     entries: &HashMap<u64, SnapshotEntry>,
-    digest: &mut HashMap<u64, PoseDigest>,
+    digest: &mut HashMap<u64, SentPose>,
+    now_secs: f64,
+    refresh_secs: f64,
 ) -> Vec<SnapshotEntry> {
     let mut batch: Vec<SnapshotEntry> = Vec::new();
     for &gid in set {
@@ -2383,13 +2594,24 @@ pub fn diff_peer_batch(
             entry.rot_packed,
             entry.last_input_seq,
         );
-        if digest.get(&gid) != Some(&key) {
+        let current = digest.get(&gid).is_some_and(|&(sent, sent_at)| {
+            sent == key && now_secs - sent_at < snapshot_refresh_period(gid, refresh_secs)
+        });
+        if !current {
             batch.push(entry.clone());
-            digest.insert(gid, key);
+            digest.insert(gid, (key, now_secs));
         }
     }
     digest.retain(|gid, _| set.contains(gid));
     batch
+}
+
+/// Shortest refresh period the host accepts, in seconds.
+pub const MIN_SNAPSHOT_REFRESH_SECS: f64 = 0.25;
+
+/// A body's refresh period: `refresh_secs` lengthened by up to half, by gid.
+fn snapshot_refresh_period(gid: u64, refresh_secs: f64) -> f64 {
+    refresh_secs.max(MIN_SNAPSHOT_REFRESH_SECS) * (1.0 + (gid % 16) as f64 / 32.0)
 }
 
 /// Host: recompute each connected peer's area-of-interest set (B4 **Phase 1** — this
@@ -2414,7 +2636,8 @@ pub fn diff_peer_batch(
 pub fn recompute_interest(
     role: Res<NetworkRole>,
     config: Res<NetworkConfig>,
-    time: Res<Time>,
+    // Real time: a peer that joins a paused host still gets its interest set.
+    time: Res<Time<Real>>,
     mut acc: Local<f32>,
     mut diag_acc: Local<f32>,
     registry: Res<SessionRegistry>,
@@ -3775,6 +3998,8 @@ impl Plugin for SyncPlugin {
         app.init_resource::<SyncOutbox>()
             .init_resource::<SyncInbox>()
             .init_resource::<SyncDedup>()
+            .init_resource::<UnackedControl>()
+            .init_resource::<lunco_time::TransportAuthority>()
             // Wire-fed snapshot inbox (review C7: moved out of core's always-on
             // set — pushed by `drain_sync_inbox` here, drained by the prediction
             // ingest; nothing outside this crate touches it).
@@ -3863,6 +4088,10 @@ impl Plugin for SyncPlugin {
             )
             .add_systems(PreUpdate, block_bevy_inputs)
             .add_systems(
+                PreUpdate,
+                bind_transport_authority.run_if(resource_exists_and_changed::<NetworkRole>),
+            )
+            .add_systems(
                 Update,
                 (
                     drain_sync_inbox,
@@ -3880,6 +4109,7 @@ impl Plugin for SyncPlugin {
                     // to `interest_hz`). The server-side `assemble_and_send_snapshots`
                     // routes pose updates by these sets.
                     recompute_interest,
+                    resend_unacked_control.after(drain_sync_inbox),
                     // Journal plane: both roles stream new journal entries — the
                     // host relays all (fan-out hub), clients send their own edits.
                     // Policies ride this too — a `LunCoPolicy` prim is a USD doc op —
@@ -4865,11 +5095,11 @@ mod aoi {
         let mut digest = HashMap::new();
 
         // First assemble: peer has nothing → both sent (soft-enter baseline).
-        let first = diff_peer_batch(&set, &entries, &mut digest);
+        let first = diff_peer_batch(&set, &entries, &mut digest, 0.0, 2.0);
         assert_eq!(first.len(), 2, "both bodies sent as baseline");
 
         // Nothing changed → empty batch (no redundant resend).
-        let second = diff_peer_batch(&set, &entries, &mut digest);
+        let second = diff_peer_batch(&set, &entries, &mut digest, 0.0, 2.0);
         assert!(second.is_empty(), "unchanged bodies are not re-sent");
     }
 
@@ -4878,12 +5108,12 @@ mod aoi {
         let mut entries = HashMap::from([(1u64, entry(1, 10, 0)), (2u64, entry(2, 20, 0))]);
         let set = HashSet::from([1u64, 2u64]);
         let mut digest = HashMap::new();
-        let _ = diff_peer_batch(&set, &entries, &mut digest); // prime
+        let _ = diff_peer_batch(&set, &entries, &mut digest, 0.0, 2.0); // prime
 
         // gid 1 moves; gid 2's ack advances while its pose is unchanged (stall ack).
         entries.insert(1, entry(1, 11, 0));
         entries.insert(2, entry(2, 20, 5));
-        let batch = diff_peer_batch(&set, &entries, &mut digest);
+        let batch = diff_peer_batch(&set, &entries, &mut digest, 0.0, 2.0);
         let gids: HashSet<u64> = batch.iter().map(|e| e.gid).collect();
         assert_eq!(
             gids,
@@ -4892,29 +5122,129 @@ mod aoi {
         );
 
         // Stable again → quiet.
-        assert!(diff_peer_batch(&set, &entries, &mut digest).is_empty());
+        assert!(diff_peer_batch(&set, &entries, &mut digest, 0.0, 2.0).is_empty());
     }
 
     #[test]
     fn diff_soft_exit_evicts_then_re_enters_with_baseline() {
         let entries = HashMap::from([(1u64, entry(1, 10, 0)), (2u64, entry(2, 20, 0))]);
         let mut digest = HashMap::new();
-        let _ = diff_peer_batch(&HashSet::from([1u64, 2u64]), &entries, &mut digest); // both known
+        let _ = diff_peer_batch(
+            &HashSet::from([1u64, 2u64]),
+            &entries,
+            &mut digest,
+            0.0,
+            2.0,
+        ); // both known
 
         // gid 2 leaves interest → not sent, evicted from the digest (soft exit).
         let only1 = HashSet::from([1u64]);
-        let exit_batch = diff_peer_batch(&only1, &entries, &mut digest);
+        let exit_batch = diff_peer_batch(&only1, &entries, &mut digest, 0.0, 2.0);
         assert!(exit_batch.is_empty(), "soft exit sends nothing");
         assert!(!digest.contains_key(&2), "exited body evicted from digest");
 
         // gid 2 re-enters (unchanged pose) → re-sent as a fresh baseline, NOT silently
         // skipped (its client proxy was frozen and may need re-seeding).
         let both = HashSet::from([1u64, 2u64]);
-        let reenter = diff_peer_batch(&both, &entries, &mut digest);
+        let reenter = diff_peer_batch(&both, &entries, &mut digest, 0.0, 2.0);
         assert_eq!(
             reenter.iter().map(|e| e.gid).collect::<Vec<_>>(),
             vec![2],
             "re-entry re-baselines gid 2"
         );
+    }
+
+    #[test]
+    fn diff_resends_an_unchanged_pose_after_its_refresh_period() {
+        // gid 16 has the shortest period (2.0 s); gid 15 the longest (about 2.94 s).
+        let entries = HashMap::from([(16u64, entry(16, 10, 0)), (15u64, entry(15, 20, 0))]);
+        let set = HashSet::from([16u64, 15u64]);
+        let mut digest = HashMap::new();
+        assert_eq!(
+            diff_peer_batch(&set, &entries, &mut digest, 100.0, 2.0).len(),
+            2
+        );
+        assert!(diff_peer_batch(&set, &entries, &mut digest, 101.9, 2.0).is_empty());
+
+        let gids = |batch: Vec<SnapshotEntry>| batch.iter().map(|e| e.gid).collect::<Vec<_>>();
+        assert_eq!(
+            gids(diff_peer_batch(&set, &entries, &mut digest, 102.0, 2.0)),
+            vec![16],
+            "the two bodies do not refresh in the same batch"
+        );
+        assert_eq!(
+            gids(diff_peer_batch(&set, &entries, &mut digest, 103.0, 2.0)),
+            vec![15]
+        );
+        // A refresh restarts that body's period.
+        assert!(diff_peer_batch(&set, &entries, &mut digest, 103.9, 2.0).is_empty());
+        assert_eq!(
+            gids(diff_peer_batch(&set, &entries, &mut digest, 104.0, 2.0)),
+            vec![16]
+        );
+    }
+
+    // ── UnackedControl (client resend of the newest control action) ─────────────
+
+    fn unacked_action(seq: u32, now: f64) -> UnackedAction {
+        UnackedAction {
+            seq,
+            channel: SyncChannel::ControlStream,
+            envelope: SyncEnvelope::ScenarioWithdrawn {
+                mount_id: seq.into(),
+            },
+            first_sent: now,
+            last_sent: now,
+        }
+    }
+
+    #[test]
+    fn newest_control_action_is_resent_until_its_sequence_is_acknowledged() {
+        let mut unacked = UnackedControl::default();
+        unacked.track(None, 7, unacked_action(41, 10.0));
+        // A newer action for the endpoint replaces the one before it.
+        unacked.track(None, 7, unacked_action(42, 10.0));
+
+        let (resend, expired) = unacked.due(10.125, 0.25, 5.0, |_| true);
+        assert!(resend.is_empty() && expired.is_empty(), "not due yet");
+        let (resend, _) = unacked.due(10.25, 0.25, 5.0, |_| true);
+        assert_eq!(resend.len(), 1);
+        assert!(unacked.due(10.375, 0.25, 5.0, |_| true).0.is_empty());
+
+        // An acknowledgement of an earlier or a foreign sequence keeps it pending.
+        unacked.acknowledge(7, 41);
+        unacked.acknowledge(7, 5000);
+        assert_eq!(unacked.due(10.5, 0.25, 5.0, |_| true).0.len(), 1);
+
+        unacked.acknowledge(7, 42);
+        assert!(unacked.due(10.75, 0.25, 5.0, |_| true).0.is_empty());
+        assert!(unacked.actions.is_empty());
+    }
+
+    #[test]
+    fn unacknowledged_control_stops_on_lost_ownership_window_or_new_connection() {
+        let mut unacked = UnackedControl::default();
+        unacked.track(None, 1, unacked_action(3, 0.0));
+        unacked.track(None, 2, unacked_action(9, 0.0));
+
+        // Endpoint 1 changed hands: dropped without a report.
+        let (resend, expired) = unacked.due(1.0, 0.25, 5.0, |gid| gid == 2);
+        assert_eq!((resend.len(), expired.len()), (1, 0));
+        assert!(!unacked.actions.contains_key(&1));
+
+        // Endpoint 2 was never acknowledged: reported once, then dropped.
+        let (resend, expired) = unacked.due(5.0, 0.25, 5.0, |_| true);
+        assert!(resend.is_empty());
+        assert_eq!(expired, vec![(2, 9)]);
+        assert!(unacked.actions.is_empty());
+
+        // An action of another connection does not outlive it.
+        unacked.track(None, 1, unacked_action(3, 0.0));
+        unacked.track(
+            Some(Entity::from_raw_u32(4).unwrap()),
+            2,
+            unacked_action(1, 0.0),
+        );
+        assert_eq!(unacked.actions.keys().copied().collect::<Vec<_>>(), vec![2]);
     }
 }

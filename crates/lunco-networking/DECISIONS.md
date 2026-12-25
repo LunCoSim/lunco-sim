@@ -61,21 +61,28 @@ The Unreal level-actor vs dynamic-actor split. Content-instanced entities are
 spawned locally on each peer (only their *state* replicates); runtime-born entities
 are spawned by the server, which allocates the id and replicates the spawn.
 
-## D5 — Time-warp in multiplayer: **host-only, applied to all; forbidden when ROS owns a vessel**
-- MVP: only the host may warp/pause; it applies to the whole shared world (server
-  owns the clock). Per-client independent warp is **never** allowed (desyncs by
-  definition).
+## D5 — Time-warp in multiplayer: **one transport, owned by the host, followed by all; forbidden when ROS owns a vessel**
+- The host's `TimeTransport` (play, pause, rate) is the session's. The host
+  reports it to a joining peer and on every change, and every client follows it
+  through `lunco_time::TransportAuthority`. Per-client independent warp is
+  **never** allowed (desyncs by definition).
+- `SetTimeTransport` is a wire command. On a client it is a request: the host
+  authorizes it through `CommandPolicyRegistry`, applies it, and the report
+  carries the result to every peer. No policy is registered for it by default,
+  so every authenticated peer may pause and change the rate; a deployment that
+  restricts this registers a policy for `SetTimeTransport`.
 - When a ROS controller holds authority over a vessel: warp is **forbidden** (a nav
   stack can't be fast-forwarded). Hard rule.
-- Matches KSP (forbids MP warp) / Factorio (speed tied to lockstep, voted).
+- Matches Factorio (one speed for the whole session).
 
 ## D6 — Clock seam: transport and simulation retain their owners
 
 Lightyear's connection timelines pace the transport and synchronize network
 connections. `SimTick` identifies authoritative simulation boundaries and travels
 in LunCoSim's snapshot and control-frame contracts. Connection clocks do not
-replace the simulation clock or independently admit simulation work. Local
-pause/rate and committed scene-generation rules remain at their runtime owners.
+replace the simulation clock or independently admit simulation work. Pause and
+rate remain with the time owner, which follows the host's transport on a client
+(D5); committed scene-generation rules remain at their runtime owner.
 
 ## D7 — Networking is an opt-in Cargo feature
 

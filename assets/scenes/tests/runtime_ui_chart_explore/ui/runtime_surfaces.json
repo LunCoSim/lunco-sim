@@ -99,6 +99,46 @@
               "prim": "/RuntimeUiChart/Twin",
               "signal": "position.y",
               "label": "Twin height"
+            },
+            {
+              "prim": "/RuntimeUiChart/Probe",
+              "signal": "position.x",
+              "label": "Probe x again"
+            },
+            {
+              "prim": "/RuntimeUiChart/Twin",
+              "signal": "position.x",
+              "label": "Twin x again"
+            },
+            {
+              "prim": "/RuntimeUiChart/Probe",
+              "signal": "position.y",
+              "label": "Probe y again"
+            },
+            {
+              "prim": "/RuntimeUiChart/Twin",
+              "signal": "position.y",
+              "label": "Twin y again"
+            },
+            {
+              "prim": "/RuntimeUiChart/Probe",
+              "signal": "position.z",
+              "label": "Probe z again"
+            },
+            {
+              "prim": "/RuntimeUiChart/Twin",
+              "signal": "position.z",
+              "label": "Twin z again"
+            },
+            {
+              "prim": "/RuntimeUiChart/Probe",
+              "signal": "position.y",
+              "label": "Height again"
+            },
+            {
+              "prim": "/RuntimeUiChart/Twin",
+              "signal": "position.y",
+              "label": "Twin height again"
             }
           ]
         },

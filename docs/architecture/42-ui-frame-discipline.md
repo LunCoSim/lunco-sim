@@ -449,7 +449,7 @@ The same ownership rule applies to the measured presentation paths:
   lists are derived from those canonical inputs when they actually change.
 - **Universal port inspection** uses `PortRegistry::port_entities`: each
   registered backend enumerates its own authoritative component/surface
-  candidates, and the registry deduplicates them. The Builder Ports panel must
+  candidates, and the registry deduplicates them. The Ports panel must
   never discover owners by probing every ECS entity against every backend. The
   shared `PortTopologyRevision` is the durable invalidation contract. Lifecycle
   observers publish component membership changes, while change-filtered owner
@@ -461,13 +461,10 @@ The same ownership rule applies to the measured presentation paths:
   `port_entities_with_topology_keys` only after an owner invalidation; it does
   not use the broad `UsdStageRevision` or global entity count as a topology
   signal. Each backend also supplies an identity-only `topology_key` for the
-  rebuilt candidates. The panel virtualizes its fixed-height entity headers and
-  paints a port grid only for an explicitly expanded entity. Its 10 Hz producer
-  reads live values and wire/hold decorations only for those requested entities.
-  A live physics value is not a reason to reconstruct or paint the whole table.
-  The panel's normalized filter result is indexed by topology revision and
-  filter text, so steady egui paints reuse matching entity/port indices instead
-  of lowercasing and rescanning every metadata row.
+  rebuilt candidates. The panel's tree is kept for that generation, the search and the
+  listed sources. Its 10 Hz producer reads values, wires and holds only for the
+  entities in open branches and for the port shown in Port Details, and hands
+  the rows of open branches to `TreePanels`.
 - **Inspector view-model** compares the displayed values and the active-camera
   identity directly. It does not use `lunco_viewport_core::SceneViewport::is_changed()` because the
   camera reconciler legitimately mutably borrows that resource every frame;

@@ -392,7 +392,8 @@ contract; the others that `InspectWorkbench` lists may change.
 | Camera & Control | `avatar_status` |
 | Cinematic | `cinematic_tools` |
 | Ports | `port_inspector` |
-| Telemetry | `telemetry_browser` |
+| Port Details | `port_details` |
+| Signals | `telemetry_browser` |
 | Graphs (an instance kind) | `modelica_plot` |
 | Joint State | `sandbox_joint_state` |
 | Command Deck | `command_deck` |
@@ -1161,10 +1162,10 @@ declares each chart under `charts`:
   "markers": [ "probe.mark" ], "y_min": 0 }
 ```
 
-A chart has up to eight series (the points of all of them fill one 32 KiB GPU
+A chart has up to sixteen series (the points of all of them fill one 32 KiB GPU
 uniform; for more signals use more charts on one time axis), each a prim path and a recorded signal path
 from the signal registry (`ListSignals`), and a window of simulation seconds
-ending at the newest sample. Series share the chart's unit. `color` names a
+ending at the newest sample; without `window_s` it shows everything recorded. Series share the chart's unit. `color` names a
 theme colour (`accent`, `ok`, `caution`, `danger`, `text`, `muted`);
 series without one take the first four of those in order, then the theme's plot
 colours. `reference` draws a dashed horizontal line. `markers` names telemetry events
@@ -1175,8 +1176,13 @@ while the data moves inside it: the limits are round, grow with headroom when a
 value leaves them, and are fitted again when the data needs less than a quarter
 of them. Until the samples span the window, the axis covers at least 0.1 % of
 the values' magnitude, so a tiny drift does not look like a cliff.
-`lunco_viz_core::SteadyRange` owns this rule for HTML charts and for native
-plots with `follow_latest`. A surface with a workspace declares no charts.
+`lunco_viz_core::SteadyRange` owns this rule. A surface with a workspace declares no charts.
+
+Further options change how the values are drawn. `y_include` names two values the
+axis always covers, `log_y` makes it logarithmic (values up to zero are gaps),
+`unit` (`symbol`, `scale`, `offset`) draws `v * scale + offset`, `line_width` is
+in logical pixels, `dashed` belongs to one series, and `show_latest` writes the
+newest value of a single line in the plot (`chart-axis-latest`).
 
 Three options let the user work with a chart. The first two need an
 `interactive` surface:
@@ -1193,10 +1199,20 @@ Three options let the user work with a chart. The first two need an
   chart. The added series has a legend entry that removes it when pressed. Such a
   chart may start with no `series`. A full chart, or one that already shows the
   signal, refuses it. `SetRuntimeUiChartSignals` replaces the added series.
+  A drag that begins on something else, such as a row of a tree panel, carries
+  the signal its owner puts in the resource `RuntimeUiHeldSignal` when the drag
+  begins; the resource is emptied when the button is released.
 - `"time_axis": "name"`: charts of the surface that name the same axis share the
   time span and the cursor. They need the same `window_s`.
 
 Zoom, cursor and added series last until the scene closes.
+
+A plot the user makes is in no manifest. Its owner publishes it as the same
+definition with `RuntimeUiCharts::publish`, and the template of the surface draws
+it with the same `<chart>`. Such a chart can also draw against a signal instead of
+time, mix units, mark a picked time and give a series an exact colour. The owner
+answers the requests in `RuntimeUiChartFeeds` and applies the user's edits, which
+arrive as `RuntimeUiChartSignalEdit` and `RuntimeUiChartPicked`.
 
 The surface asks `ChartFeeds` (`lunco-exposure-core`) for the series. The
 application feeder (`lunco-luncosim-exposures`) resolves each prim in the
@@ -1222,6 +1238,20 @@ test `scenes/tests/runtime_ui_chart/runner.usda`
 negative cases, resizing and the frame time with six charts;
 `runtime_ui_chart_explore` checks zoom, pan, the cursor, a shared axis and
 dropped signals with real input.
+
+### Surfaces with several copies
+
+An application surface with `"instances": true` is shown once for each copy its
+owner names with `RuntimeUiInstances::set`: one for each plot, say. The copy
+`name` of surface `plots` is the surface `plots-name`, with that exposure namespace
+and, in a `dock_panel`, that panel. A surface with instances declares no pages,
+charts or dock tab. The plot sheets are the example: `plots` has one copy per
+open plot or signal grid tab and `graph_hud` one window per graph HUD, each with
+a collection of cells whose `<chart tag:ui_chart="{chart}">` names a chart the
+owner published (`crates/lunco-viz/src/plot_sheets.rs`). A crate that has
+curves of its own for a plot does not draw a second chart: it publishes them as
+a `PlotOverlay` and answers the chart feed's requests for its source names,
+as the Modelica Graphs tabs do for the runs of an experiment.
 
 ### Tables
 
@@ -1261,7 +1291,7 @@ long frame.
 
 Only the rows in view, a few on either side and the focused row exist as nodes.
 Every row therefore has the height of one line in the stylesheet's
-`table-row` and `table-cell`, and a text that needs more lines shows its first.
+`table-row` and `table-cell`, and a text wider than its cell is cut.
 Focus and selection belong to a row's key and stay with it through scrolling
 and publication until the row is gone. Every row is a control: Tab, the pointer
 and the View → HUD controls menu focus it; Up, Down, Page Up, Page Down, Home and
@@ -1510,6 +1540,9 @@ A panel with several tabs shows one page in the tab that is worked in: the egui
 instance panel calls `tab_page::leave_room` and the publisher asks
 `tab_page::shown` which tab that is. The Modelica source, `assets/ui/modelica_code.html`,
 and the generic source editor, `assets/ui/source_editor.html`, work this way.
+A page needs nothing of the dock painted over it, so it shows in a docked tab
+and in a floating host that a perspective keeps over the scene
+(`viewport::SceneHost`); any other floating window says to dock the tab.
 
 ### Twin-authored tabbed workspaces
 

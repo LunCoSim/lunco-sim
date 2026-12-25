@@ -71,6 +71,7 @@ impl GuidedHudSignal {
 
     pub(crate) fn request(&self) -> ChartSeriesRequest {
         ChartSeriesRequest {
+            x: None,
             prim: self.prim.clone(),
             signal: self.signal.clone(),
             span: ChartSpan::new(self.window(), None),

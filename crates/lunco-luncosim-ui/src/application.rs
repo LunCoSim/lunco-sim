@@ -740,6 +740,7 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
     );
 
     if !offscreen {
+        crate::interface_format::install(&mut app);
         crate::viewport_readiness::install(&mut app);
         #[cfg(feature = "package-icons")]
         app.insert_resource(crate::WindowIconBytes(crate::window_icon_bytes()));
@@ -904,6 +905,8 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             lunco_luncosim_runtime::mirror_documents_to_presentation::<
                 lunco_usd_document::document::UsdDocument,
             >(app);
+            #[cfg(feature = "sysml")]
+            mirror_sysml_to_presentation(app);
             // Save outcomes release the window's dirty markers and close flows.
             lunco_luncosim_runtime::forward_event_to_presentation::<lunco_doc_bevy::DocumentSaved>(
                 app,
@@ -973,6 +976,10 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             // preparation that holds the simulation.
             lunco_luncosim_runtime::mirror_resource_to_presentation::<
                 lunco_usd_bevy_runtime_core::scene::ScenePreparation,
+            >(app);
+            // Port writes from the window are sent as this session.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_core_session::LocalSession,
             >(app);
             lunco_luncosim_runtime::mirror_resource_to_presentation::<
                 lunco_core_session::SessionRegistry,
@@ -1294,6 +1301,23 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
     }
 }
 
+/// Feed the window's SysML panels from the simulation, which analyses the sources
+/// of a Twin, holds their documents and runs the checks of a scene.
+#[cfg(all(feature = "sysml", not(target_family = "wasm")))]
+fn mirror_sysml_to_presentation(app: &mut App) {
+    use lunco_telemetry_core::{StampedTelemetryEvent, TelemetryEvent};
+    lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_sysml::TwinSysmlAnalyses>(app);
+    lunco_luncosim_runtime::mirror_documents_to_presentation::<lunco_sysml::SysmlDocument>(app);
+    lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+        StampedTelemetryEvent,
+        TelemetryEvent,
+    >(
+        app,
+        |event, _| lunco_sysml_ui::is_verification_evidence(event).then(|| (**event).clone()),
+        |world, event| lunco_sysml_ui::record_verification_evidence(world, &event),
+    );
+}
+
 /// Feed the window's Modelica workbench from the simulation's engine: its
 /// document replica, source-library, source-root load and resource state, the
 /// experiment registry run results are read from, the engine's session, run and
@@ -1564,6 +1588,7 @@ fn build_split_window_app(
     // This World draws the view, so it owns the view's first complete frame,
     // which keeps the main view covered until it is drawn.
     app.add_plugins(lunco_readiness::presentation::PresentationReadinessPlugin);
+    crate::interface_format::install(&mut app);
     crate::viewport_readiness::install(&mut app);
     // This World renders the frames `EnginePerformance` reports.
     if !app.is_plugin_added::<bevy::diagnostic::FrameTimeDiagnosticsPlugin>() {

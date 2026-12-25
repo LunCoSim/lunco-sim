@@ -6,7 +6,7 @@
 //! It deliberately does not know about Modelica documents, egui widgets, or
 //! a particular workbench.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -18,8 +18,6 @@ use lunco_viz_core::VizId;
 /// surfaces.
 #[derive(Resource, Default, Debug)]
 pub struct ExperimentVisibility {
-    /// Free-text filter for a variable picker.
-    pub var_filter: String,
     /// Plot receiving run/variable toggles. `None` follows [`ActivePlot`].
     pub target_plot: Option<VizId>,
 }
@@ -39,10 +37,6 @@ pub struct PlotPanelState {
     pub auto_show_attempted: bool,
     /// Runs already promoted automatically for this plot.
     pub auto_shown: HashSet<ExperimentId>,
-    /// Whether this plot uses a log10 Y axis.
-    pub log_y: bool,
-    /// Whether the user has explicitly changed [`Self::log_y`].
-    pub log_y_user_set: bool,
     /// Whether colors identify runs instead of variables.
     pub color_by_run: bool,
 }
@@ -200,61 +194,25 @@ impl ActivePlot {
     }
 }
 
-/// Change-gated cache of trajectory points and the variable catalog.
+/// Change-gated cache of the finished runs' curves, in the form charts read.
 ///
 /// The cache is keyed by a Twin and a content signature of its registry. A
 /// host supplies the current Twin because document-to-Twin resolution belongs
 /// to that host, not to this backend-neutral package.
-#[derive(Default)]
-pub struct ExperimentVariableCatalog {
-    groups: BTreeMap<String, Vec<String>>,
-    len: usize,
-}
-
-impl ExperimentVariableCatalog {
-    /// Sorted variable groups for the Graphs picker.
-    pub fn groups(&self) -> &BTreeMap<String, Vec<String>> {
-        &self.groups
-    }
-
-    /// Number of distinct variables in the catalog.
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    /// Whether the catalog contains any variables.
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-}
-
-struct CachedExperimentSeries {
-    points: Arc<Vec<[f64; 2]>>,
-    all_positive: bool,
-}
-
 #[derive(Resource, Default)]
 pub struct ExperimentsViewModel {
     built_for: Option<(TwinId, u64, u64)>,
-    points: HashMap<ExperimentId, HashMap<String, CachedExperimentSeries>>,
-    variable_catalog: Arc<ExperimentVariableCatalog>,
+    points: HashMap<ExperimentId, HashMap<String, Arc<[(f64, f64)]>>>,
 }
 
 impl ExperimentsViewModel {
-    /// Get pre-zipped points and their cached positivity summary for one run
-    /// and variable without allocating a lookup key.
+    /// The `(time, value)` samples of one variable of one run.
     pub fn series_for(
         &self,
         experiment: ExperimentId,
         variable: &str,
-    ) -> Option<(Arc<Vec<[f64; 2]>>, bool)> {
-        let series = self.points.get(&experiment)?.get(variable)?;
-        Some((Arc::clone(&series.points), series.all_positive))
-    }
-
-    /// Get the immutable variable catalog shared with the Graphs picker.
-    pub fn variable_catalog(&self) -> Arc<ExperimentVariableCatalog> {
-        Arc::clone(&self.variable_catalog)
+    ) -> Option<Arc<[(f64, f64)]>> {
+        self.points.get(&experiment)?.get(variable).cloned()
     }
 }
 
@@ -271,7 +229,6 @@ pub fn populate_experiments_view_model(
         if view_model.built_for.is_some() {
             view_model.built_for = None;
             view_model.points.clear();
-            view_model.variable_catalog = Arc::default();
         }
     };
 
@@ -329,10 +286,9 @@ pub fn populate_experiments_view_model(
         return;
     }
 
-    let (points, all_vars) = {
+    let points = {
         let registry = world.resource::<ExperimentRegistry>();
         let mut points = HashMap::new();
-        let mut all_vars = BTreeSet::new();
         for experiment in registry
             .list_for_twin(twin)
             .iter()
@@ -342,52 +298,18 @@ pub fn populate_experiments_view_model(
                 continue;
             };
             for (variable, values) in &result.series {
-                all_vars.insert(variable.clone());
-                let mut all_positive = true;
-                let zipped = Arc::new(
-                    result
-                        .times
-                        .iter()
-                        .zip(values.iter())
-                        .map(|(time, value)| {
-                            all_positive &= *value > 0.0;
-                            [*time, *value]
-                        })
-                        .collect(),
-                );
+                let samples = result.times.iter().copied().zip(values.iter().copied());
                 points
                     .entry(experiment.id)
                     .or_insert_with(HashMap::new)
-                    .insert(
-                        variable.clone(),
-                        CachedExperimentSeries {
-                            points: zipped,
-                            all_positive,
-                        },
-                    );
+                    .insert(variable.clone(), samples.collect());
             }
         }
-        (points, all_vars)
+        points
     };
-
-    let mut groups = BTreeMap::<String, Vec<String>>::new();
-    for variable in all_vars {
-        let (head, tail) = variable
-            .split_once('.')
-            .map_or(("", variable.as_str()), |(head, tail)| (head, tail));
-        groups
-            .entry(head.to_owned())
-            .or_default()
-            .push(tail.to_owned());
-    }
-    let variable_catalog = Arc::new(ExperimentVariableCatalog {
-        len: groups.values().map(Vec::len).sum(),
-        groups,
-    });
 
     let mut view_model = world.resource_mut::<ExperimentsViewModel>();
     view_model.points = points;
-    view_model.variable_catalog = variable_catalog;
     view_model.built_for = Some(key);
 }
 

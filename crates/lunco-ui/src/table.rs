@@ -22,7 +22,7 @@
 //! Only the rows in view, a few on either side and the focused row exist as
 //! nodes; scrolling moves nodes to the rows that come into view. Every row
 //! therefore has the height of one line in the stylesheet's `table-row` and
-//! `table-cell`, and shows the first line of a text that needs more.
+//! `table-cell`, and cuts a text that is wider than its cell.
 //!
 //! Focus and selection belong to a row's key, so they stay with it through
 //! scrolling and republication until the row is gone. Every row is a control:
@@ -158,11 +158,11 @@ fn parse_width(value: &str) -> Option<Val> {
     (number.is_finite() && number > 0.0).then(|| unit(number))
 }
 
-fn justify(align: Option<&str>) -> Justify {
+fn justify(align: Option<&str>) -> JustifyContent {
     match align {
-        Some("center") => Justify::Center,
-        Some("end") => Justify::Right,
-        _ => Justify::Left,
+        Some("center") => JustifyContent::Center,
+        Some("end") => JustifyContent::End,
+        _ => JustifyContent::Start,
     }
 }
 
@@ -271,24 +271,53 @@ fn cell_node(column: &RuntimeUiTableColumn) -> Node {
     match column.width.as_deref().and_then(parse_width) {
         Some(width) => Node {
             width,
+            min_width: Val::Px(0.0),
             flex_shrink: 0.0,
             ..default()
         },
         None => Node {
             flex_grow: 1.0,
             flex_basis: Val::Px(0.0),
+            min_width: Val::Px(0.0),
             ..default()
         },
     }
 }
 
-fn cell_layout(column: &RuntimeUiTableColumn) -> TextLayout {
-    let layout = TextLayout::justify(justify(column.align.as_deref()));
-    if column.width.as_deref() == Some(FIT) {
-        layout.with_no_wrap()
-    } else {
-        layout
-    }
+/// Spawn one cell and return its text. A row is one line high: the text stays
+/// on one line, and the cell around it cuts what does not fit, because a node
+/// clips its children and not its own text.
+fn spawn_cell(
+    commands: &mut Commands,
+    row: Entity,
+    column: &RuntimeUiTableColumn,
+    text: &str,
+    class: &str,
+) -> Entity {
+    let cell = commands
+        .spawn((
+            Node {
+                overflow: Overflow::clip(),
+                justify_content: justify(column.align.as_deref()),
+                ..cell_node(column)
+            },
+            Pickable::IGNORE,
+            ChildOf(row),
+        ))
+        .id();
+    commands
+        .spawn((
+            Node {
+                flex_shrink: 0.0,
+                ..default()
+            },
+            Text::new(text),
+            TextLayout::no_wrap(),
+            ClassList::new(class),
+            Pickable::IGNORE,
+            ChildOf(cell),
+        ))
+        .id()
 }
 
 fn row_node() -> Node {
@@ -310,21 +339,7 @@ fn spawn_cells(
     table
         .columns
         .iter()
-        .map(|column| {
-            commands
-                .spawn((
-                    Node {
-                        overflow: Overflow::clip(),
-                        ..cell_node(column)
-                    },
-                    Text::new(text),
-                    cell_layout(column),
-                    ClassList::new("table-cell"),
-                    Pickable::IGNORE,
-                    ChildOf(row),
-                ))
-                .id()
-        })
+        .map(|column| spawn_cell(commands, row, column, text, "table-cell"))
         .collect()
 }
 
@@ -533,14 +548,13 @@ fn read_tables(
             {
                 commands.entity(parts.header_cells).despawn_children();
                 for column in &table.columns {
-                    commands.spawn((
-                        cell_node(column),
-                        Text::new(column.header.clone()),
-                        cell_layout(column),
-                        ClassList::new("table-heading"),
-                        Pickable::IGNORE,
-                        ChildOf(parts.header_cells),
-                    ));
+                    spawn_cell(
+                        &mut commands,
+                        parts.header_cells,
+                        column,
+                        &column.header,
+                        "table-heading",
+                    );
                 }
                 commands.entity(parts.body).insert(RuntimeUiScrollArea {
                     horizontal: fits(table),
@@ -782,7 +796,9 @@ fn mount_rows(
             .collect();
         for row in std::mem::take(&mut parts.rows) {
             if wanted.contains(row.key.as_str()) {
-                kept.insert(row.key.clone(), row);
+                // Rows should have different keys; a second one of a key is
+                // drawn anew.
+                free.extend(kept.insert(row.key.clone(), row));
             } else if Some(row.entity) == focused {
                 // Its row is gone; focus must not pass to another row.
                 commands.entity(row.entity).try_despawn();

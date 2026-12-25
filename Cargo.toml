@@ -421,7 +421,6 @@ smol_str = { version = "0.3", features = ["serde"] }
 crossbeam-channel = "0.5"
 crossbeam-queue = "0.3"
 bevy_transform_interpolation = "0.6.0"
-egui_plot = "0.37.0"
 rfd = "0.17"
 tempfile = "3.27"
 thiserror = "2.0"

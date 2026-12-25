@@ -305,6 +305,11 @@ pub const MODELICA_SOURCE: &str = "modelica";
 /// participants, so editor transitions cannot clear or replace scene status.
 pub const MODELICA_EDITOR_SOURCE: &str = "modelica-editor";
 
+/// The status source for a covered main view waiting for its scene's first
+/// complete frame. The recorder does not wait for it: it waits for the work
+/// this entry describes, under that work's own source.
+pub const VIEWPORT_SOURCE: &str = "viewport";
+
 /// The status source for renderer configuration and presentation health.
 pub const RENDER_SOURCE: &str = "render";
 

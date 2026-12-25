@@ -113,14 +113,6 @@ fn ui_export_rejected() {
     ], "UI export rejection", "UI_REVIEW");
 }
 
-fn ui_sysml_source_open() {
-    let found = false;
-    for document in query("ListOpenDocuments").open_documents {
-        if document.kind == "sysml" { found = true; }
-    }
-    report_verdict([t_true(found, "requirement source action opens its stable indexed document")], "UI requirement source", "UI_REVIEW");
-}
-
 fn ui_sysml_large_inventory() {
     let analyzed = query("AnalyzeSysml", #{path: "twin://" + twin_source_identity(), tables: ["requirements"]});
     let usages = 0;

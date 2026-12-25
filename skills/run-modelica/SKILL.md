@@ -283,26 +283,22 @@ the simulation. Omit `time_s` to return to the latest sample. An authored Rhai
 presentation can move this cursor per captured frame to replay a completed
 experiment with real recorded values. Keep the selected run and document scope
 explicit; this does not synthesize intermediate physics or invent a new run.
-`ConfigureLinePlot` applies one persisted style
-to both: explicit quantity/unit axis labels, line width, plot-only `text_size`, reference Y bounds and
+`ConfigureLinePlot` sets the plot's saved style, which the live signals and the
+runs share: line width, plot-only `text_size`, reference Y bounds and
 `show_controls=false`. For one explanatory trace, `show_legend=false` avoids
-repeating raw variable names; use `simplified_grid=true` for sparse major guides
-and `caption` for the quantity title. `compact_layout=true` places title and
-horizontal units at the native plot edges, with numeric ticks inside too, reclaiming the outer axis margins.
-Use `show_hover_values=false` to hide pointer crosshairs and value tooltips in
-a presentation while retaining axes and ordinary plot navigation.
+repeating raw variable names; `caption` is the quantity title above the chart.
+Use `show_hover_values=false` to turn off zoom, pan and the pointer readout in
+a presentation.
 Use `series_color:[r,g,b]` for a single-quantity plot's persisted curve colour,
 including completed experiment results. An empty array restores automatic
 colours. Give small multiples distinct colours and retain them across views.
 Use short labels and keep the explanatory narrative separate. Keep source context
 explicit when historical bench results accompany a different live scene. Read back the actual experiment/series selection and
 inspect the image before recording; labels never convert units or samples.
-Use `follow_latest=true` to scroll with new samples while keeping the current
-horizontal window. `time_window_s=5` sets an initial five-second span; subsequent
-user zoom is retained, and zero uses the current span. While following, the value
-axis holds round limits and moves only when a value leaves them. Turning follow off
-restores fit-all. These are viewing controls, independent of telemetry retention.
-For clean Modelica and connection diagrams, dispatch
+`time_window_s=5` shows the last five seconds up to the newest sample, and zero
+shows everything recorded. While a chart follows its newest samples the value
+axis holds round limits and moves only when a value leaves them. This is a
+viewing control, independent of telemetry retention.For clean Modelica and connection diagrams, dispatch
 `ConfigureDiagramPresentation {show_controls:false,use_authored_colors:true,show_hover_values:false}`.
 The shared preferences hide editing and zoom chrome without changing topology,
 models or live values, and keep deliberate dark icons from being inverted by
@@ -1505,10 +1501,9 @@ worker after the automatic class/save transaction. Exercise
 file rename/save/close/reopen, retired declarations and a missing resource.
 
 `show_latest_value:true` adds the last measured value for a single displayed
-trace, with the Y unit, in the upper-right of the compact chart. The title stays
-centered on the same row. It uses the actual series endpoint; multiple traces
-omit that readout to avoid assigning one number to several quantities. For live
-presentation, combine it with `follow_latest:true,time_window_s:5`.
+trace, with its unit, in the chart. It uses the actual series endpoint; multiple
+traces omit that readout to avoid assigning one number to several quantities.
+For live presentation, combine it with `time_window_s:5`.
 
 Canvas navigation commands compose against their destinations: `SetZoom`
 preserves a pending pan/focus target, and `PanCanvas` preserves the requested

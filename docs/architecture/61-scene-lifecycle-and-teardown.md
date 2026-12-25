@@ -175,7 +175,12 @@ through the deferred workspace commit and Twin asset mount, until the active
 Twin loading policy successfully submits `OpenTwinScene` or `ClearScene`. This
 keeps readiness closed across the handoff from workspace ownership to scene
 admission, including when the scan task has completed but its deferred commit
-has not run. Additive workspace scans leave the active simulation ready. Once
+has not run. Additive workspace scans leave the active simulation ready. In an
+application with a window, a scanned Twin commits only after the window has
+drawn its interface once (`InterfaceDrawn`, `PendingTwinOpens::hold_commits`).
+Scene work fills the task pool that compiles render pipelines, so a load that
+started earlier would keep the window, and its loading notice, blank. A
+minimized or absent window releases the commit at once. Once
 the Twin loading policy submits `OpenTwinScene`, the USD owner holds
 `SimulationProgress` from the source request through document preparation and
 stage-input publication. A failed replacement scan or asset mount ends the
@@ -191,12 +196,16 @@ that frame for the scene generation it follows; with no view on screen, or after
 a failed load, there is no frame to wait for. A run without a window starts at
 the structural edge. `SimulationProgress::is_preparing` leaves this hold out:
 the window draws the frame only once the simulation has prepared the scene.
+`scenes/tests/terrain_start_gate.usda` covers the terrain part of this contract on
+load and restart; `terrain_start_gate_failure.usda` covers terrain that fails to
+load.
 CPU mesh builds and other presentation streaming continue independently.
 `SCENE_VISUAL_SOURCE` reports geometry still pending after structural
 projection.
 Visual-readiness consumers keep reading that source after scene admission, while
 the workbench treats terrain and scene-visual progress as a loading notice only
-for an admitted or active scene transition. The gate pauses `Time<Virtual>`;
+for an admitted or active scene transition or while the backdrop is up. The
+notice is shown for as long as the backdrop is, with or without a progress entry. The gate pauses `Time<Virtual>`;
 the outgoing scene's rate resets to 1× at teardown, and the replacement's
 play/pause intent is resolved by the scene-time owner. Physics readiness
 stays in its existing owner and continues to control physics admission; the
@@ -421,8 +430,7 @@ the same publisher-owned playback release path without deleting run history.
 
 Visualization widgets that only receive an egui context store scene-derived
 data through `lunco-viz::scene_state::scene_data`, a single scoped egui
-`IdTypeMap`. This includes history snapshots, async plot tasks, canvas interest
-and value snapshots, pending input writes and plot-drop requests. The viz owner
+`IdTypeMap`. This includes the history snapshots of sparklines. The viz owner
 tracks Bevy egui context insertion, replacement and removal, including contexts already present
 at plugin installation. Its registered scene resource removes the entire store
 after callbacks and entity retirement, including removed contexts. Hidden

@@ -11,7 +11,7 @@
 //!   [`AppVizExt::register_visualization`]. New viz kinds plug in by
 //!   appending to this catalog.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use bevy::prelude::*;
@@ -81,37 +81,6 @@ impl VisualizationRegistry {
 
     pub fn is_empty(&self) -> bool {
         self.instances.is_empty()
-    }
-}
-
-/// One-shot "please auto-fit on next render" requests, keyed by
-/// [`VizId`]. Toolbar buttons insert; viz kinds drain when they
-/// render. Modeled as a side-channel resource (rather than a field on
-/// `VisualizationConfig`) because fit is transient UI state, not
-/// configuration worth persisting in a workspace file.
-#[derive(Resource, Default)]
-pub struct VizFitRequests {
-    pending: HashSet<VizId>,
-}
-
-impl lunco_core::SceneResource for VizFitRequests {}
-
-impl VizFitRequests {
-    pub fn request(&mut self, id: VizId) {
-        self.pending.insert(id);
-    }
-    /// Read-only peek: is a fit pending for `id`? Lets a panel decide
-    /// during its read-only paint whether to reset the plot this frame,
-    /// then clear the request via a deferred mutation ([`take`](Self::take))
-    /// — no `&mut` access needed inside render.
-    pub fn is_pending(&self, id: VizId) -> bool {
-        self.pending.contains(&id)
-    }
-    /// Returns true and consumes the entry if a fit was requested
-    /// for `id`. Idempotent on subsequent renders within the same
-    /// frame.
-    pub fn take(&mut self, id: VizId) -> bool {
-        self.pending.remove(&id)
     }
 }
 

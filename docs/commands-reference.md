@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**442 commands** across **63** crates. All documented.
+**448 commands** across **64** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -120,12 +120,13 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-scripting-rhai-runtime`](#lunco-scripting-rhai-runtime) (12 commands)
 - [`lunco-scripting-rhai-world`](#lunco-scripting-rhai-world) (2 commands)
 - [`lunco-sysml`](#lunco-sysml) (3 commands)
+- [`lunco-sysml-ui`](#lunco-sysml-ui) (4 commands)
 - [`lunco-telemetry`](#lunco-telemetry) (1 command)
 - [`lunco-usd-bevy-camera`](#lunco-usd-bevy-camera) (5 commands)
 - [`lunco-usd-bevy-runtime-core`](#lunco-usd-bevy-runtime-core) (6 commands)
 - [`lunco-usd-core`](#lunco-usd-core) (11 commands)
 - [`lunco-usd-viewport-core`](#lunco-usd-viewport-core) (18 commands)
-- [`lunco-viz`](#lunco-viz) (7 commands)
+- [`lunco-viz`](#lunco-viz) (9 commands)
 - [`lunco-workbench-browser`](#lunco-workbench-browser) (2 commands)
 - [`lunco-workbench-core`](#lunco-workbench-core) (21 commands)
 - [`lunco-workbench-file-ops`](#lunco-workbench-file-ops) (7 commands)
@@ -2441,6 +2442,10 @@ actually call, with the fields the deserializer actually accepts. See the
  exposed on the API/MCP and wrapped by the rhai prelude verbs
  `pause()`/`play()`/`set_rate()`, so a cutscene or a "reload-then-pause"
  one-liner can freeze the world.
+
+ In a process that follows a session host ([`TransportAuthority`]) the command
+ is a request: it is validated here, the session layer carries it to the host,
+ and the transport changes when the host reports its decision.
 
 - *defined in:* `crates/lunco-time/src/domain.rs`
 
@@ -4997,6 +5002,47 @@ actually call, with the fields the deserializer actually accepts. See the
 | `twin_id` | `u64` |  Workspace identity of the mounted Twin. |
 | `relative_paths` | `Vec < String >` |  Complete ordered source selection from the Twin loading policy. |
 
+### `lunco-sysml-ui` <a id="lunco-sysml-ui"></a>
+
+#### `OpenSysmlProblem`
+
+ Open the source of a problem that the SysML Requirements panel lists.
+
+- *defined in:* `crates/lunco-sysml-ui/src/requirements.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `problem` | `u64` |  Which one, counted from 0. |
+
+#### `RunSysmlTests`
+
+ Run tests that the active Twin's twin.toml maps to its SysML verifications, one
+ after another, each in a scene run without a window. Their verdicts and evidence
+ show in the SysML panels.
+
+- *defined in:* `crates/lunco-sysml-ui/src/requirements.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `tests` | `String` |  `chosen` for the tests of the requirement in Requirement Details, `failed`  for those that failed in the last run, `all` for every mapped test. |
+
+#### `SelectSysmlRequirement`
+
+ Show a requirement of the active Twin in the Requirement Details panel.
+
+- *defined in:* `crates/lunco-sysml-ui/src/requirements.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `requirement` | `String` |  Qualified name of the requirement, such as `Rover::powerBudget`. |
+
+#### `StopSysmlTests`
+
+ Stop the SysML tests that run or wait.
+
+- *defined in:* `crates/lunco-sysml-ui/src/requirements.rs`
+- *fields:* none — call with `StopSysmlTests` (no params)
+
 ### `lunco-telemetry` <a id="lunco-telemetry"></a>
 
 #### `ControlTelemetry`
@@ -5596,8 +5642,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `ConfigureLinePlot`
 
- Configure a native plot through the same persisted style used by its UI.
- Omitted fields retain their values; an empty title restores automatic labels.
+ Configure a line plot's saved appearance. Omitted fields keep their values;
+ an empty label restores the automatic one.
 
 - *defined in:* `crates/lunco-viz/src/kinds/line_plot.rs`
 
@@ -5605,22 +5651,19 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `plot` | `u64` |   |
 | `x_label` | `Option < String >` |   |
-| `y_label` | `Option < String >` |   |
 | `y_units` | `Option < Vec < PlotUnit > >` |  Units the plot may present its values in, the default first; an empty  list draws stored units. Replacing the list keeps the selected unit when  it is still offered. |
 | `y_unit` | `Option < String >` |  Select one offered unit by symbol; empty selects the default. |
 | `y_reference_range` | `Option < Vec < f64 > >` |  Empty clears the reference range; otherwise exactly two increasing,  finite values in the plotted signal's units. Autoscaling can expand it. |
 | `line_width` | `Option < f32 >` |   |
+| `log_y` | `Option < bool >` |  A logarithmic value axis. |
 | `series_color` | `Option < Vec < u8 > >` |  Empty restores automatic colours; otherwise exactly three RGB bytes. |
 | `text_size` | `Option < f32 >` |  8–64 logical pixels for plot text only; zero restores the theme. |
 | `show_controls` | `Option < bool >` |   |
 | `show_hover_values` | `Option < bool >` |   |
 | `show_legend` | `Option < bool >` |   |
-| `simplified_grid` | `Option < bool >` |   |
-| `compact_layout` | `Option < bool >` |   |
 | `show_latest_value` | `Option < bool >` |   |
 | `caption` | `Option < String >` |  Empty clears the explanatory caption. |
-| `follow_latest` | `Option < bool >` |   |
-| `time_window_s` | `Option < f64 >` |  Positive seconds sets the requested window; zero restores current-window  following. Omission leaves the setting unchanged. |
+| `time_window_s` | `Option < f64 >` |  Positive seconds shows that much time up to the newest sample; zero  shows everything recorded. Omission leaves the setting unchanged. |
 
 #### `ConfigurePlotBinding`
 
@@ -5658,7 +5701,10 @@ actually call, with the fields the deserializer actually accepts. See the
  Add an independent, initially empty telemetry HUD. Returns its instance id.
 
 - *defined in:* `crates/lunco-viz/src/ui/graph_hud.rs`
-- *fields:* none — call with `CreateGraphHud` (no params)
+
+| Field | Type | Description |
+|---|---|---|
+| `here` | `bool` |  The HUD belongs to the perspective in view instead of the View one. |
 
 #### `RemoveGraphHud`
 
@@ -5703,6 +5749,33 @@ actually call, with the fields the deserializer actually accepts. See the
 | `target_gid` | `Option < lunco_core :: GlobalEntityId >` |  Pin this view to one live owner independently of editor selection. |
 | `show_internal` | `Option < bool >` |  Omission preserves the operator's internal-variable checkbox. |
 | `show_preview` | `Option < bool >` |  Omission preserves the operator's inline preview preference. |
+
+#### `SetTelemetryDisplay`
+
+ Change how the Signals panel shows values and how signals are named.
+ Omitted fields keep their value. Nothing here changes the samples or units.
+
+- *defined in:* `crates/lunco-viz/src/telemetry_browser.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `significant_digits` | `Option < u8 >` |  Significant digits of a value, 1 to 8. |
+| `zero_threshold` | `Option < f64 >` |  A value of a smaller magnitude is shown as 0; zero shows every value. |
+| `show_generated_names` | `Option < bool >` |  Name channels by the exact paths of their producers, in plots too. |
+| `show_archived` | `Option < bool >` |  List channels whose publisher is gone. |
+| `show_preview` | `Option < bool >` |  Draw the chosen signal under the list. |
+
+#### `ShowPlotOptions`
+
+ Show the options of one plot or of one graph HUD in their window. With
+ neither, the window closes.
+
+- *defined in:* `crates/lunco-viz/src/plot_options.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `plot` | `Option < u64 >` |   |
+| `hud` | `Option < u64 >` |   |
 
 ### `lunco-workbench-browser` <a id="lunco-workbench-browser"></a>
 
@@ -5858,6 +5931,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `relative_path` | `String` |  File path relative to that root. |
 | `pinned` | `bool` |  Keep the file open when another preview is selected. |
 | `focus` | `Option < bool >` |  Whether opening the source should focus its tab. |
+| `line` | `Option < u32 >` |  The line to go to, counted from 1; none leaves the caret where it is. |
 
 #### `OpenWebUrl`
 

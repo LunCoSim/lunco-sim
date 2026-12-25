@@ -252,9 +252,10 @@ pub(super) fn commit_local_action(
         } else {
             seq
         };
-        if seq <= previous || seq == u32::MAX {
+        if seq <= previous {
             return Err("client control sequence must increase".into());
         }
+        lunco_core_session::admit_input_sequence(previous, seq)?;
         let tick = if tick == 0 {
             world
                 .get_resource::<lunco_core_runtime::SimTick>()

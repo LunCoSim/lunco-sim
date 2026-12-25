@@ -992,6 +992,10 @@ fn on_set_simulation_rate(
 /// exposed on the API/MCP and wrapped by the rhai prelude verbs
 /// `pause()`/`play()`/`set_rate()`, so a cutscene or a "reload-then-pause"
 /// one-liner can freeze the world.
+///
+/// In a process that follows a session host ([`TransportAuthority`]) the command
+/// is a request: it is validated here, the session layer carries it to the host,
+/// and the transport changes when the host reports its decision.
 #[Command(default, simulation)]
 pub struct SetTimeTransport {
     /// Play (`Some(true)`) / pause (`Some(false)`); `None` leaves it.
@@ -1009,6 +1013,7 @@ pub struct SetTimeTransport {
 fn on_set_time_transport(
     trigger: On<SetTimeTransport>,
     mut transport: ResMut<crate::TimeTransport>,
+    authority: Res<TransportAuthority>,
     mut pending_scene_pause: Option<ResMut<crate::PendingScenePause>>,
     coordinator: Option<Res<lunco_core::SceneTransitionCoordinator>>,
     lifecycle: Res<crate::lifecycle::SimulationLifecycle>,
@@ -1016,10 +1021,15 @@ fn on_set_time_transport(
 ) -> Result<Ack, String> {
     let before = *transport;
     let command = trigger.event();
-    apply_time_transport(&mut transport, command).map_err(|detail| {
+    let mut requested = before;
+    apply_time_transport(&mut requested, command).map_err(|detail| {
         warn!("[time] rejected SetTimeTransport: {detail}");
         detail
     })?;
+    if authority.follows_host() {
+        return Ok(Ack::default());
+    }
+    *transport = requested;
     crate::lifecycle::transport_changed(&lifecycle, before.mode, transport.mode, &mut commands);
     if command.playing == Some(false)
         && coordinator.is_some_and(|state| state.active().is_some() || state.has_admitted())
@@ -1145,6 +1155,83 @@ pub(crate) fn on_scene_transition_completed(
         state.clear_scene();
     }
     pause_retired_scene(transport, pending_scene_pause);
+}
+
+/// Who decides this process's live transport.
+///
+/// The process decides its own by default. A session client follows its host:
+/// the session layer installs [`Self::host`] on joining, replaces it with each
+/// transport the host reports ([`Self::host_reported`]), and restores
+/// [`Self::local`] on leaving.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct TransportAuthority(TransportSource);
+
+#[derive(Debug, Clone, Copy, Default)]
+enum TransportSource {
+    #[default]
+    Local,
+    /// The host's last reported transport; `None` until its first report.
+    Host(Option<crate::TimeTransport>),
+}
+
+impl TransportAuthority {
+    /// This process decides its own transport.
+    pub fn local() -> Self {
+        Self(TransportSource::Local)
+    }
+
+    /// A session host decides, and has not reported its transport yet.
+    pub fn host() -> Self {
+        Self(TransportSource::Host(None))
+    }
+
+    /// A session host decides and reports this transport. A rate outside the
+    /// live transport's bounds is rejected.
+    pub fn host_reported(playing: bool, rate: f64) -> Result<Self, String> {
+        let transport = crate::TimeTransport {
+            mode: if playing {
+                crate::TransportMode::Playing
+            } else {
+                crate::TransportMode::Paused
+            },
+            rate,
+        };
+        transport.validate()?;
+        Ok(Self(TransportSource::Host(Some(transport))))
+    }
+
+    /// Whether a session host decides this process's transport.
+    pub fn follows_host(&self) -> bool {
+        matches!(self.0, TransportSource::Host(_))
+    }
+}
+
+/// Apply the session host's reported transport. A scene that is selecting its
+/// epoch keeps the pause its own lifecycle holds; the report is applied when
+/// that scene's time is installed.
+pub(crate) fn follow_host_transport(
+    authority: Res<TransportAuthority>,
+    scene_time: Option<Res<crate::SceneTimeState>>,
+    mut transport: ResMut<crate::TimeTransport>,
+    lifecycle: Res<crate::lifecycle::SimulationLifecycle>,
+    mut commands: Commands,
+) {
+    let TransportSource::Host(Some(host)) = authority.0 else {
+        return;
+    };
+    if scene_time.is_some_and(|state| state.holds_simulation()) {
+        return;
+    }
+    let before = *transport;
+    if before.mode == host.mode && before.rate.to_bits() == host.rate.to_bits() {
+        return;
+    }
+    *transport = host;
+    crate::lifecycle::transport_changed(&lifecycle, before.mode, host.mode, &mut commands);
+    info!(
+        "[time] following host transport: mode {:?} -> {:?}, rate {:.3} -> {:.3}",
+        before.mode, host.mode, before.rate, host.rate
+    );
 }
 
 fn apply_time_transport(
@@ -1635,6 +1722,7 @@ mod tests {
             .resource_mut::<Time<Fixed>>()
             .accumulate_overstep(std::time::Duration::from_millis(20));
         app.init_resource::<crate::lifecycle::SimulationLifecycle>()
+            .init_resource::<TransportAuthority>()
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
             .add_observer(on_set_time_transport);
@@ -1776,6 +1864,7 @@ mod tests {
             .init_resource::<LastClockT>()
             .init_resource::<lunco_core::RuntimeFaults>();
         app.init_resource::<crate::lifecycle::SimulationLifecycle>()
+            .init_resource::<TransportAuthority>()
             .init_resource::<lunco_core::CommandResults>()
             .init_resource::<lunco_core::ActiveCommandId>()
             .add_observer(on_set_time_transport);
@@ -1924,6 +2013,75 @@ mod tests {
             crate::TransportMode::Paused
         );
         assert!(!app.world().resource::<crate::PendingScenePause>().0);
+    }
+
+    fn host_following_app() -> App {
+        let mut app = App::new();
+        app.insert_resource(crate::TimeTransport::default())
+            .insert_resource(TransportAuthority::host())
+            .init_resource::<crate::SceneTimeState>()
+            .init_resource::<crate::lifecycle::SimulationLifecycle>()
+            .init_resource::<lunco_core::CommandResults>()
+            .init_resource::<lunco_core::ActiveCommandId>()
+            .add_observer(on_set_time_transport)
+            .add_systems(Update, follow_host_transport);
+        app
+    }
+
+    fn transport_of(app: &App) -> (TransportMode, f64) {
+        let transport = app.world().resource::<crate::TimeTransport>();
+        (transport.mode, transport.rate)
+    }
+
+    #[test]
+    fn a_host_follower_changes_transport_on_the_host_report_only() {
+        let mut app = host_following_app();
+        app.world_mut().trigger(SetTimeTransport {
+            playing: Some(false),
+            rate: Some(4.0),
+        });
+        app.update();
+        assert_eq!(
+            transport_of(&app),
+            (TransportMode::Playing, 1.0),
+            "a follower's own command is a request"
+        );
+
+        app.insert_resource(TransportAuthority::host_reported(false, 4.0).unwrap());
+        app.update();
+        assert_eq!(transport_of(&app), (TransportMode::Paused, 4.0));
+
+        app.insert_resource(TransportAuthority::local());
+        app.world_mut().trigger(SetTimeTransport {
+            playing: Some(true),
+            rate: None,
+        });
+        assert_eq!(transport_of(&app), (TransportMode::Playing, 4.0));
+    }
+
+    #[test]
+    fn a_host_report_waits_for_the_scene_that_is_selecting_its_epoch() {
+        let mut app = host_following_app();
+        app.world_mut().resource_mut::<crate::TimeTransport>().mode = TransportMode::Paused;
+        app.world_mut()
+            .resource_mut::<crate::SceneTimeState>()
+            .phase = crate::SceneTimePhase::Loading;
+        app.insert_resource(TransportAuthority::host_reported(true, 8.0).unwrap());
+        app.update();
+        assert_eq!(transport_of(&app), (TransportMode::Paused, 1.0));
+
+        app.world_mut()
+            .resource_mut::<crate::SceneTimeState>()
+            .phase = crate::SceneTimePhase::Ready;
+        app.update();
+        assert_eq!(transport_of(&app), (TransportMode::Playing, 8.0));
+    }
+
+    #[test]
+    fn a_host_report_outside_the_transport_bounds_is_rejected() {
+        assert!(TransportAuthority::host_reported(true, crate::MAX_REALTIME_RATE).is_ok());
+        assert!(TransportAuthority::host_reported(true, crate::MAX_REALTIME_RATE * 2.0).is_err());
+        assert!(TransportAuthority::host_reported(false, f64::NAN).is_err());
     }
 
     #[test]

@@ -31,6 +31,7 @@ fn synthesis_test_context() -> lunco_core::RuntimeExecutionContext {
     }
 }
 
+/// The facts give the partition; instance names and the layout are the policy's.
 const POLICY: &str = r#"
 fn emit(net) {
     let src = "model " + net.model_name + "\n";
@@ -41,7 +42,8 @@ fn emit(net) {
     let unit = net.units[0];
     let first = net.components[0];
     let second = net.components[1];
-    src += "  " + unit.name + " " + unit.instance + ";\n";
+    let instance = "policy_unit";
+    src += "  " + unit.name + " " + instance + ";\n";
     src += "equation\nend " + net.model_name + ";\n\n";
     src += "model " + unit.name + "\n";
     for input in unit.inputs { src += "  input Real " + input + ";\n"; }
@@ -49,55 +51,36 @@ fn emit(net) {
     src += "  " + first.class + " " + first.instance + ";\n";
     src += "  " + second.class + " " + second.instance + ";\n";
     src += "equation\nend " + unit.name + ";\n";
+    let members = [];
+    for path in unit.components {
+        members.push(#{ path: path, x: -60 + 120 * members.len(), y: 0 });
+    }
     #{
         source: src,
-        units: net.units,
-        layout: net.layout,
+        units: [#{
+            name: unit.name,
+            instance: instance,
+            components: unit.components,
+            inputs: unit.inputs,
+            outputs: unit.outputs,
+        }],
+        layout: #{ units: [#{ name: unit.name, x: 0, y: 0 }], members: members },
         source_roots: net.source_roots,
         member_output_aliases: [],
     }
 }
 "#;
 
-const POLICY_WITH_PLAN: &str = r#"
-fn emit(net) {
-    let layout = #{ units: [], members: [] };
-    for unit in net.layout.units {
-        layout.units.push(#{ name: unit.name, x: unit.x + 25, y: unit.y });
-    }
-    for member in net.layout.members {
-        layout.members.push(#{ path: member.path, x: member.x + 40, y: member.y });
-    }
-    let src = "model " + net.model_name + "\n";
-    for input in net.inputs { src += "  input Real " + input + ";\n"; }
-    for output in net.boundary_outputs { src += "  output Real " + output.name + ";\n"; }
-    let unit = net.units[0];
-    let first = net.components[0];
-    let second = net.components[1];
-    let policy_instance = "policy_unit";
-    src += "  " + unit.name + " " + policy_instance + ";\n";
-    src += "equation\nend " + net.model_name + ";\n\n";
-    src += "model " + unit.name + "\n";
-    for input in unit.inputs { src += "  input Real " + input + ";\n"; }
-    for output in unit.outputs { src += "  output Real " + output + ";\n"; }
-    src += "  " + first.class + " " + first.instance + ";\n";
-    src += "  " + second.class + " " + second.instance + ";\n";
-    src += "equation\nend " + unit.name + ";\n\n";
-    #{
-        source: src,
-        units: [#{
-            name: unit.name,
-            instance: policy_instance,
-            components: unit.components,
-            inputs: unit.inputs,
-            outputs: unit.outputs,
-        }],
-        layout: layout,
-        source_roots: net.source_roots,
-        member_output_aliases: [],
-    }
+/// [`POLICY`] with one passage changed. A passage that is gone fails the test
+/// instead of leaving it to check the unchanged policy.
+fn policy_with(from: &str, to: &str) -> String {
+    assert_eq!(
+        POLICY.matches(from).count(),
+        1,
+        "`{from}` is in the policy once"
+    );
+    POLICY.replace(from, to)
 }
-"#;
 
 fn stage(fixture: &str) -> lunco_usd_bevy_stage::canonical::CanonicalStage {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -174,7 +157,7 @@ fn a_rhai_policy_can_be_the_synthesizer() {
 #[test]
 fn a_rhai_policy_can_replace_the_merge_partition_and_layout() {
     let hooks = lunco_hooks::HookRegistry::default();
-    lunco_hooks_rhai::register_rhai_hook(&hooks, "synth.test-plan", "emit", POLICY_WITH_PLAN, true)
+    lunco_hooks_rhai::register_rhai_hook(&hooks, "synth.test-plan", "emit", POLICY, true)
         .expect("policy compiles");
 
     let mut registry = SynthesizerRegistry::default();
@@ -253,10 +236,7 @@ fn a_policy_that_returns_the_wrong_shape_is_an_authoring_error() {
 #[test]
 fn a_policy_must_return_the_complete_synthesis_schema() {
     let hooks = lunco_hooks::HookRegistry::default();
-    let policy = POLICY.replace(
-        "units: net.units,\n        layout: net.layout,\n        source_roots: net.source_roots,\n        member_output_aliases: [],",
-        "member_output_aliases: [],",
-    );
+    let policy = policy_with("units: [#{", "partition: [#{");
     lunco_hooks_rhai::register_rhai_hook(&hooks, "synth.incomplete-plan", "emit", &policy, true)
         .expect("policy compiles");
 
@@ -319,7 +299,7 @@ fn a_policy_with_syntactically_valid_but_incomplete_source_is_rejected() {
 #[test]
 fn a_policy_cannot_extend_the_authored_boundary_surface() {
     let hooks = lunco_hooks::HookRegistry::default();
-    let policy = POLICY.replace(
+    let policy = policy_with(
         "let unit = net.units[0];",
         "src += \"  output Real invented;\\n\";\n    let unit = net.units[0];",
     );
@@ -354,7 +334,7 @@ fn a_policy_cannot_extend_the_authored_boundary_surface() {
 #[test]
 fn a_policy_cannot_promote_an_output_missing_from_the_loaded_class() {
     let hooks = lunco_hooks::HookRegistry::default();
-    let policy = POLICY.replace(
+    let policy = policy_with(
         "member_output_aliases: [],",
         r#"member_output_aliases: [#{ member_path: "/Rig/Battery", output: "not_real", alias: "bad" }],"#,
     );
@@ -388,7 +368,7 @@ fn a_policy_cannot_promote_an_output_missing_from_the_loaded_class() {
 #[test]
 fn a_policy_cannot_overlap_generated_member_layout_positions() {
     let hooks = lunco_hooks::HookRegistry::default();
-    let policy = POLICY_WITH_PLAN.replace("x: member.x + 40, y: member.y", "x: 0, y: 0");
+    let policy = policy_with("x: -60 + 120 * members.len(), y: 0", "x: 0, y: 0");
     lunco_hooks_rhai::register_rhai_hook(&hooks, "synth.overlap-layout", "emit", &policy, true)
         .expect("policy compiles");
 
@@ -442,8 +422,16 @@ fn facts_describe_the_whole_graph() {
     );
     assert_eq!(
         battery
-            .get("constants")
-            .and_then(|v| v.get("voltage_nom"))
+            .get("modifications")
+            .and_then(|v| match v {
+                lunco_hooks::HookValue::Array(entries) =>
+                    entries
+                        .iter()
+                        .find(|entry| entry.get("name").and_then(|v| v.as_str())
+                            == Some("voltage_nom")),
+                _ => None,
+            })
+            .and_then(|entry| entry.get("value"))
             .and_then(|v| v.as_f64()),
         Some(24.0)
     );

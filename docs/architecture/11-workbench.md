@@ -247,7 +247,8 @@ private dock layout.
    other progress uses the active StatusBus entry’s start. The timer ends with initial
    readiness or a fault. Determinate progress remains in the status strip without
    adding a redundant progress track to the card. “Recent status details” and the status
-   strip open the recent-history popup, which replaces the notice while it is open. History renders discrete events only; it
+   strip open the recent-history popup, which replaces the notice while it is open. While the main view
+   is covered, the popup carries the same progress summary above its list. The list renders discrete events only; it
    never inserts live progress rows. While history is open, the strip hides its entire
    event summary, including discrete-history fallback, so the event list stays stable;
    the empty strip area remains clickable to close the popup.
@@ -255,7 +256,9 @@ private dock layout.
    ownership; the enclosing layout response supplies the popup anchor.
    Terrain streaming, derived terrain, and post-projection scene-visual progress remain on StatusBus for
    visual-readiness consumers, but drive the loading notice only while a scene
-   transition is admitted or active. This prevents camera-driven terrain streaming from
+   transition is admitted or active or the main view is covered (`SceneViewport::loading_since`).
+   A covered view always has a notice: when no subsystem reports progress, as during a Twin scan,
+   the notice and the strip report the scene load itself. This prevents camera-driven terrain streaming from
    reopening the scene-loading notice after the scene has loaded. Completion removes the
    compact notice; an expanded history popup remains open until the user closes it.
    The persisted Terrain setting “Record terrain streaming in Recent Events” is off
@@ -301,6 +304,13 @@ binding and viewport reconciliation, before extraction. A ray-traced scene's
 storage-binding usage must reach the UI camera in that same render frame.
 An explicit viewport binding change also wakes synchronization, even if both
 cameras already exist and neither camera's components changed.
+
+Each MSAA and HDR combination has its own render pipelines, and egui draws
+nothing until its own is compiled. While no scene camera is bound, the desktop
+application therefore gives the workbench cameras the format that the Graphics
+settings give a scene camera (`lunco-luncosim-ui/src/interface_format.rs`), so
+the first camera of a load does not blank the interface. A scene whose own
+look differs from those settings still changes the format.
 
 When no window `Camera3d` is active at all (a central-content perspective, the
 Modelica workbench, or the short handoff while a selected camera is being
@@ -421,9 +431,11 @@ high-resolution sleep and a short final spin; a frame that overruns starts the
 next slot from its own end, so pacing never produces catch-up bursts. Pacing
 evens out frames that finish early and keeps sustained load below the
 processor's power limit; it cannot shorten a frame whose work exceeds the
-slot. Continuous pacing demand (offline recording, `--no-throttle`) and
-`SimulationExecutionMode::MaxSpeed` run unpaced, and unfocused windows keep
-the host's reactive update modes.
+slot. While a scene load covers the main view, the window draws only its
+interface at about 15 FPS, whatever the target, so the loading notice moves and
+the processor is left to the load. Continuous pacing demand (offline recording,
+`--no-throttle`) and `SimulationExecutionMode::MaxSpeed` run unpaced, and
+unfocused windows keep the host's reactive update modes.
 
 ### 3.2 Contract-only integrations
 
@@ -854,7 +866,7 @@ A panel's default slot derives from its `default_slot()` (and `id` substring con
 |----------|--------------|----------|
 | Navigation | Left side | Twin browser |
 | Inspector | Right side | Properties, Modelica Inspector, Component Palette |
-| Detail | Lower-right pane | Requirement details |
+| Detail | Lower-right pane | Requirement Details |
 | Tool | Bottom | Diagram Editor |
 | Output | Bottom | Console, Plots, Telemetry, Diagnostics |
 
@@ -903,7 +915,7 @@ endpoint along that boundary. Captions appear only when the actual row spacing
 permits readable text; the inspector retains all original endpoint identities.
 Parallel feedback bindings share geometric lanes by node pair and wire kind;
 the graph and inspector retain each original edge and port identity.
-SysML Requirements and Requirement details share the upper-right tab group
+SysML Requirements and Requirement Details share the upper-right tab group
 with Inspector; details follows the selected requirement. Change History
 occupies the lower-right pane.
 When a lower-right panel is present, the default split gives it about 62% of
@@ -1297,23 +1309,22 @@ Every row offers Auto, Show and Hide with a separate availability/visibility
 status. Auto resets the owner's preference; native application preferences
 persist, while Twin and allocated window overrides are scene-scoped.
 The Telemetry graphs controls call `SetGraphHud` over
-`lunco-viz`'s registered scene resource. A searchable Parameters picker selects
-up to four measured channels through the shared native grid mutation owner;
-source filtering and an explicit internal-variable option keep discovery usable.
-The browser's **Show in HUD** action starts with its selected channel. Each
-quantity retains an independent unit and Y scale, with linked time axes.
-The card's History and Style controls use existing native plot appearance
-commands. No document or tab opens and no additional history is recorded.
+`lunco-viz`'s registered scene resource. A HUD is one copy of the runtime
+surface `graph_hud`, a draggable and resizable window over the scene; its
+plots are the same plot sheet that draws plot tabs and signal grid tabs
+(`crates/lunco-viz/README.md`). The **Parameters** button opens the options
+window (`ShowPlotOptions`), where up to four measured channels are chosen
+through the shared grid mutation owner, with the HUD's size, columns and
+history. Each quantity keeps its own unit and value scale, on one time axis.
+No document or tab opens and no additional history is recorded.
 `GraphHuds` owns independent HUD identities, each with its own grid, parameter
-selection, visibility and measured native window geometry. `CreateGraphHud`
-allocates another instance; `RemoveGraphHud` releases only its grid and plots.
-The title-bar **×** dispatches removal; View → HUDs visibility toggles retain
-the instance and selection. The picker dismisses only on Done or an outside click.
-The native egui window owns move/resize gestures; typed measurements publish
-actual dimensions before queued user intents so a size preset remains pending.
-Each instance scopes its picker cache and UI identity separately. Scene teardown
-releases every HUD-owned grid and plot, including while hidden. These native
-windows use the measured View scene area and exclude offline capture.
+selection and visibility; position and size are the surface's entry in
+`RuntimeSurfaceLayouts`. `CreateGraphHud`
+allocates another instance; `RemoveGraphHud` releases only its grid, plots and
+layout. The title's **×** dispatches removal; View → HUDs visibility toggles retain
+the instance and selection. Scene teardown
+releases every HUD-owned grid and plot, including while hidden. A new HUD is
+placed in the measured scene area; HUDs are excluded from offline capture.
 View → HUDs → Built-in HUDs includes **+ Add camera view** with the current view count and
 eight-view limit, so the first view can be opened without an existing camera
 window. The new view then uses its toolbar to select a live camera. Each camera
@@ -1884,22 +1895,11 @@ existing owners. Native acceptance is in `scripts/api/test_ui_review.py`;
 
 SysML source navigation matches analysis facts using the stable logical Twin
 source identity. The analysis owner resolves the current lease from that identity; UI code does
-not receive the temporary mount token. Requirements keeps search visible and moves secondary
-filters/columns into an explicit expandable section, with active narrowing shown
-in its title. Coverage summary and source navigation remain separate tasks.
+not receive the temporary mount token.
 
-Requirements uses virtualized selectable cards when its compact dock cannot fit useful table
-columns. Cards show bounded statement previews; details retain the complete text. Search stays visible; All columns restores the detailed resizable table.
-The details panel keeps source actions and the complete evidence/test breakdown.
-
-SysML source actions open the canonical document editor in a large resizable
-window. The editor retains one buffer and the existing typed SysML apply/save
-commands; it reserves space for save/revert controls and supports horizontal
-source scrolling. `SysmlRequirementsState` owns retained browser/draft state.
-Its `TwinClosed` observer retires closed-Twin drafts even while the panel is hidden.
-
-Close editor is disabled while a local draft needs saving or discarding, with
-an explanation on the disabled control.
+Its sources open in the shared source editor, at the line of the declaration. That
+editor publishes the files with unsaved text as `UnsavedSources`, which holds back
+SysML test runs and closing the application.
 
 The live Connections scenario-access overlay uses the typed
 `SetConnectionRuntimeInteractions { view_id, enabled }` command from both its

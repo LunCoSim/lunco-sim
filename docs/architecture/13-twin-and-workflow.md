@@ -212,12 +212,12 @@ We classify them by *how they're edited*, not by where they live:
 | **File reference** | No — opaque container | External tool only (Photoshop, Blender, a text editor) | `*.png`, `*.glb`, `*.wav`, `*.pdf`, `*.md` |
 | **Endpoint** *(future)* | N/A — remote, live | Connection config in `twin.toml`; not stored in Twin | FMI slave URL, telemetry stream, Nucleus server |
 
-`OpenTwinSource { twin_root, relative_path, pinned, focus }` opens an editable
-Twin-relative source buffer. `SaveSourceText { twin_root, relative_path, text,
+`OpenTwinSource { twin_root, relative_path, pinned, focus, line }` opens an editable
+Twin-relative source buffer, at `line` when it is given. `SaveSourceText { twin_root, relative_path, text,
 update }` saves that buffer; the command accepts only a registered Twin and a
 file already open in its Source Editor. `update = true` reopens the saved asset
 through the normal file owner so its Rhai or shader source is reloaded. Domain
-documents such as Modelica, USD, and SysML continue to use their own editors
+documents such as Modelica and USD continue to use their own editors
 and document journals for normal authoring. A Twin `.usda` layer can also be
 opened explicitly in the Source Editor for precise authored-text changes; that
 path saves the selected layer text instead of serializing the composed USD

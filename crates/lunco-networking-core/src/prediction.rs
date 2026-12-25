@@ -1036,9 +1036,15 @@ fn lead_owned_rover_render(
     }
 }
 
-/// Commit one earliest authenticated action per vessel and fixed tick.
-/// The co-simulation owner applies both backend values and persistent holds;
-/// the acknowledgement advances only after that whole action succeeds.
+/// Commit the authenticated actions of one producer tick per vessel and fixed
+/// tick. The co-simulation owner applies both backend values and persistent holds;
+/// the acknowledgement advances only after each whole action succeeds.
+///
+/// A vessel whose queue holds more than
+/// [`MAX_WAITING_PER_TARGET`](lunco_core_session::BufferedClientInputs::MAX_WAITING_PER_TARGET)
+/// actions commits further producer ticks in the same fixed tick, in order, until
+/// it is back at that bound. An action that cannot be committed ends its own
+/// vessel's stream; the other vessels and the simulation continue.
 pub fn apply_buffered_client_inputs(world: &mut World) {
     if world.resource::<lunco_core_session::NetworkRole>() != &lunco_core_session::NetworkRole::Host
     {
@@ -1052,36 +1058,71 @@ pub fn apply_buffered_client_inputs(world: &mut World) {
         .collect::<Vec<_>>();
     gids.sort_unstable();
     for gid in gids {
-        let Some(frame) = world
-            .resource::<lunco_core_session::BufferedClientInputs>()
-            .peek_for_tick(gid)
-            .cloned()
-        else {
-            continue;
-        };
+        loop {
+            let frames = world
+                .resource::<lunco_core_session::BufferedClientInputs>()
+                .peek_for_tick(gid);
+            if frames.is_empty() {
+                break;
+            }
+            if let Err(detail) = commit_producer_tick(world, gid, &frames) {
+                end_rejected_stream(world, gid, detail);
+                break;
+            }
+            if world
+                .resource::<lunco_core_session::BufferedClientInputs>()
+                .waiting(gid)
+                <= lunco_core_session::BufferedClientInputs::MAX_WAITING_PER_TARGET
+            {
+                break;
+            }
+        }
+    }
+}
+
+fn commit_producer_tick(
+    world: &mut World,
+    gid: u64,
+    frames: &[lunco_core_session::InputFrame],
+) -> Result<(), String> {
+    for frame in frames {
         let target = world
             .resource::<lunco_api::registry::ApiEntityRegistry>()
-            .resolve(&lunco_core::GlobalEntityId::from_raw(gid));
-        let result = target
-            .ok_or_else(|| format!("network input target {gid} no longer exists"))
-            .and_then(|target| lunco_cosim::apply_network_control_frame(world, target, &frame));
-        if let Err(detail) = result {
-            reject_control_frame(world, gid, detail);
-            return;
-        }
-        if let Err(detail) = world
+            .resolve(&lunco_core::GlobalEntityId::from_raw(gid))
+            .ok_or_else(|| format!("network input target {gid} no longer exists"))?;
+        lunco_cosim::apply_network_control_frame(world, target, frame)?;
+        world
             .resource_mut::<lunco_core_session::BufferedClientInputs>()
-            .commit(gid, frame.seq)
-        {
-            reject_control_frame(world, gid, detail);
-            return;
-        }
+            .commit(gid, frame.seq)?;
         world
             .resource_mut::<lunco_core_session::AppliedInputSeq>()
             .record(gid, Some(frame.producer), frame.seq);
     }
+    Ok(())
 }
 
+/// End one vessel's remote control stream after an action it queued could not be
+/// committed. Its waiting actions are dropped, its producer's earlier sequences
+/// are refused, and its controller holds are released so it does not keep the
+/// last admitted input. The producer's next action starts a new stream.
+fn end_rejected_stream(world: &mut World, gid: u64, detail: String) {
+    world
+        .resource_mut::<lunco_core_session::BufferedClientInputs>()
+        .end_stream(gid);
+    let target = world
+        .resource::<lunco_api::registry::ApiEntityRegistry>()
+        .resolve(&lunco_core::GlobalEntityId::from_raw(gid));
+    if let Some(target) = target {
+        world.trigger(lunco_cosim_core::commands::ReleaseControlInputs { target });
+    }
+    world.trigger(lunco_core::RuntimeError {
+        name: "network-control-frame".into(),
+        message: format!("control stream for {gid} ended: {detail}"),
+    });
+}
+
+/// A replayed control frame the local prediction cannot apply leaves the client's
+/// physics state between two ticks, so the client holds its own physics.
 fn reject_control_frame(world: &mut World, gid: u64, detail: String) {
     let message = format!("control frame for {gid} rejected: {detail}");
     world.trigger(lunco_core::RuntimeError {
@@ -1348,7 +1389,20 @@ fn collect_assembly_links(
     out
 }
 
-/// Advance physics exactly one deterministic tick, replaying `input` — the same
+/// Split recorded inputs into the physical ticks that produced them.
+fn physical_ticks(
+    mut frames: &[lunco_core_session::InputFrame],
+) -> Vec<&[lunco_core_session::InputFrame]> {
+    let mut ticks = Vec::new();
+    while !frames.is_empty() {
+        let (tick, rest) = frames.split_at(lunco_core_session::physical_tick_len(frames));
+        ticks.push(tick);
+        frames = rest;
+    }
+    ticks
+}
+
+/// Advance physics exactly one deterministic tick, replaying its `inputs` — the same
 /// (actuation → solve) pair a live fixed tick performs, and nothing else.
 ///
 /// Mirrors avian's `run_physics_schedule`: we cannot call that (it is a system inside
@@ -1359,9 +1413,11 @@ fn collect_assembly_links(
 fn replay_one_tick(
     world: &mut World,
     chassis: Entity,
-    input: &lunco_core_session::InputFrame,
+    inputs: &[lunco_core_session::InputFrame],
 ) -> Result<(), String> {
-    lunco_cosim::replay_control_frame(world, chassis, input)?;
+    for input in inputs {
+        lunco_cosim::replay_control_frame(world, chassis, input)?;
+    }
 
     let dt = world.resource::<Time<Fixed>>().delta();
 
@@ -1541,7 +1597,8 @@ pub fn rollback_owned_prediction(world: &mut World) {
                 }
             }
 
-            let steps = unacked.len().min(MAX_REPLAY_STEPS);
+            let ticks = physical_ticks(&unacked);
+            let steps = ticks.len().min(MAX_REPLAY_STEPS);
             if !apply_states(world, &restore) {
                 return;
             }
@@ -1549,8 +1606,8 @@ pub fn rollback_owned_prediction(world: &mut World) {
             world
                 .resource_mut::<lunco_core_runtime::RollbackInProgress>()
                 .0 = true;
-            for input in unacked.iter().take(steps) {
-                if let Err(detail) = replay_one_tick(world, chassis, input) {
+            for inputs in ticks.iter().take(steps) {
+                if let Err(detail) = replay_one_tick(world, chassis, inputs) {
                     world
                         .resource_mut::<lunco_core_runtime::RollbackInProgress>()
                         .0 = false;
@@ -1573,15 +1630,15 @@ pub fn rollback_owned_prediction(world: &mut World) {
             debug!(
                 "[rollback] gid={gid} ack={ack} dpos={dpos:.3}m drot={drot:.3}rad replayed={steps} \
                  (unacked={}) links={} frozen={}",
-                unacked.len(),
+                ticks.len(),
                 pred.links.len(),
                 frozen.len()
             );
-            if unacked.len() > MAX_REPLAY_STEPS {
+            if ticks.len() > MAX_REPLAY_STEPS {
                 warn!(
-                    "[rollback] gid={gid}: {} unacked inputs exceeds cap {MAX_REPLAY_STEPS} — \
+                    "[rollback] gid={gid}: {} unacked ticks exceed cap {MAX_REPLAY_STEPS} — \
                      snapped without full replay (latency too high?)",
-                    unacked.len()
+                    ticks.len()
                 );
             }
         }
@@ -2700,10 +2757,13 @@ mod tests {
         assert!(predicts_locally(true, 1_000, 5, PREDICT_GRACE_TICKS));
     }
 
-    #[test]
-    fn buffered_control_frames_commit_in_stable_target_order_once() {
-        #[derive(Resource, Default)]
-        struct AppliedTargets(Vec<u64>);
+    #[derive(Resource, Default)]
+    struct AppliedTargets(Vec<u64>);
+
+    const PRODUCER: lunco_command_contracts::SessionId = lunco_command_contracts::SessionId(7);
+
+    /// A host whose port backend records the target of every committed write.
+    fn consumer_app() -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_plugins(lunco_cosim::CoSimPlugin);
@@ -2716,6 +2776,8 @@ mod tests {
             .init_resource::<lunco_port_core::ports::PortTopologyRevision>()
             .init_resource::<lunco_cosim_core::PortHolds>()
             .init_resource::<lunco_cosim_core::CosimDiagnostics>()
+            .init_resource::<lunco_core::RuntimeFaults>()
+            .init_resource::<lunco_physics::PhysicsHolds>()
             .init_resource::<AppliedTargets>();
         app.world_mut()
             .resource_mut::<lunco_port_core::ports::PortRegistry>()
@@ -2752,38 +2814,49 @@ mod tests {
                     world.resource_mut::<AppliedTargets>().0.push(gid);
                 }),
             });
-        let producer = lunco_command_contracts::SessionId(7);
-        for gid in [30, 10, 20, 5] {
-            let entity = app
-                .world_mut()
-                .spawn(lunco_core::GlobalEntityId::from_raw(gid))
-                .id();
-            app.world_mut()
-                .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
-                .assign(entity, lunco_core::GlobalEntityId::from_raw(gid));
-            app.world_mut()
-                .resource_mut::<lunco_core_session::SessionRegistry>()
-                .claim(producer, gid)
-                .unwrap();
-            app.world_mut()
-                .resource_mut::<BufferedClientInputs>()
-                .push(
-                    gid,
-                    lunco_core_session::InputFrame {
-                        seq: 1,
-                        tick: 1,
-                        producer,
-                        action: lunco_core_session::PortControlAction::Writes(vec![(
-                            "frame".into(),
-                            gid as f64,
-                        )]),
-                        control_levels: Vec::new(),
-                        input_values: Vec::new(),
-                    },
-                )
-                .unwrap();
-        }
         app.add_systems(FixedFirst, super::apply_buffered_client_inputs);
+        app
+    }
+
+    fn spawn_owned_endpoint(app: &mut App, gid: u64) {
+        let entity = app
+            .world_mut()
+            .spawn(lunco_core::GlobalEntityId::from_raw(gid))
+            .id();
+        app.world_mut()
+            .resource_mut::<lunco_api::registry::ApiEntityRegistry>()
+            .assign(entity, lunco_core::GlobalEntityId::from_raw(gid));
+        app.world_mut()
+            .resource_mut::<lunco_core_session::SessionRegistry>()
+            .claim(PRODUCER, gid)
+            .unwrap();
+    }
+
+    /// Queue one write whose producer tick equals its sequence.
+    fn push_write(app: &mut App, gid: u64, seq: u32) -> Result<(), String> {
+        app.world_mut().resource_mut::<BufferedClientInputs>().push(
+            gid,
+            lunco_core_session::InputFrame {
+                seq,
+                tick: u64::from(seq),
+                producer: PRODUCER,
+                action: lunco_core_session::PortControlAction::Writes(vec![(
+                    "frame".into(),
+                    gid as f64,
+                )]),
+                control_levels: Vec::new(),
+                input_values: Vec::new(),
+            },
+        )
+    }
+
+    #[test]
+    fn buffered_control_frames_commit_in_stable_target_order_once() {
+        let mut app = consumer_app();
+        for gid in [30, 10, 20, 5] {
+            spawn_owned_endpoint(&mut app, gid);
+            push_write(&mut app, gid, 1).unwrap();
+        }
         app.world_mut().run_schedule(FixedFirst);
         assert_eq!(app.world().resource::<AppliedTargets>().0, [5, 10, 20, 30]);
         for gid in [5, 10, 20, 30] {
@@ -2800,6 +2873,75 @@ mod tests {
             [5, 10, 20, 30],
             "held values are not replayed by the network queue"
         );
+    }
+
+    #[test]
+    fn a_backed_up_queue_is_consumed_down_to_its_bound() {
+        const BOUND: usize = BufferedClientInputs::MAX_WAITING_PER_TARGET;
+        let mut app = consumer_app();
+        spawn_owned_endpoint(&mut app, 10);
+        spawn_owned_endpoint(&mut app, 20);
+        // A host that ticked slower than this producer: five ticks behind the bound.
+        for seq in 1..=(BOUND as u32 + 5) {
+            push_write(&mut app, 10, seq).unwrap();
+        }
+        push_write(&mut app, 20, 1).unwrap();
+        push_write(&mut app, 20, 2).unwrap();
+
+        app.world_mut().run_schedule(FixedFirst);
+        let ack = |app: &App, gid| {
+            app.world()
+                .resource::<lunco_core_session::AppliedInputSeq>()
+                .ack(gid)
+        };
+        let waiting = |app: &App, gid| app.world().resource::<BufferedClientInputs>().waiting(gid);
+        assert_eq!((ack(&app, 10), waiting(&app, 10)), (5, BOUND));
+        assert_eq!(
+            (ack(&app, 20), waiting(&app, 20)),
+            (1, 1),
+            "a queue within the bound keeps one producer tick per fixed tick"
+        );
+
+        app.world_mut().run_schedule(FixedFirst);
+        assert_eq!((ack(&app, 10), waiting(&app, 10)), (6, BOUND - 1));
+    }
+
+    #[test]
+    fn an_uncommittable_action_ends_only_its_own_stream() {
+        #[derive(Resource, Default)]
+        struct Errors(Vec<String>);
+        let mut app = consumer_app();
+        app.init_resource::<Errors>().add_observer(
+            |error: On<lunco_core::RuntimeError>, mut errors: ResMut<Errors>| {
+                errors.0.push(error.event().message.clone());
+            },
+        );
+        spawn_owned_endpoint(&mut app, 10);
+        // Endpoint 5 was deleted after its producer queued two actions.
+        push_write(&mut app, 5, 1).unwrap();
+        push_write(&mut app, 5, 2).unwrap();
+        push_write(&mut app, 10, 1).unwrap();
+
+        app.world_mut().run_schedule(FixedFirst);
+        assert_eq!(app.world().resource::<AppliedTargets>().0, [10]);
+        assert_eq!(app.world().resource::<BufferedClientInputs>().waiting(5), 0);
+        assert_eq!(app.world().resource::<Errors>().0.len(), 1);
+        assert!(!app.world().resource::<lunco_core::RuntimeFaults>().active());
+        assert!(
+            !app.world()
+                .resource::<lunco_physics::PhysicsHolds>()
+                .is_held()
+        );
+
+        assert!(
+            push_write(&mut app, 5, 2).is_err(),
+            "a late action of the ended stream is refused"
+        );
+        spawn_owned_endpoint(&mut app, 5);
+        push_write(&mut app, 5, 3).unwrap();
+        push_write(&mut app, 10, 2).unwrap();
+        app.world_mut().run_schedule(FixedFirst);
+        assert_eq!(app.world().resource::<AppliedTargets>().0, [10, 5, 10]);
     }
 }
 
@@ -3041,7 +3183,8 @@ mod pose_write_tests {
         let identity_r = [0.0, 0.0, 0.0, 1.0];
         for k in 0..7u64 {
             let tick = 12 + k * 3; // 12,15,…,30  ⇒ gen_t 0.20,0.25,…,0.50
-            let gen_t = lunco_core_runtime::SimulationTimeline::default().seconds_at(lunco_core_runtime::SimTick(tick));
+            let gen_t = lunco_core_runtime::SimulationTimeline::default()
+                .seconds_at(lunco_core_runtime::SimTick(tick));
             let x = (gen_t * 100.0) as f32;
             world
                 .resource_mut::<IncomingSnapshots>()

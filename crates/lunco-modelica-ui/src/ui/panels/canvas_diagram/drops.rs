@@ -17,9 +17,6 @@ use super::publish::{DIAGRAM, DiagramFeed};
 use crate::model_tabs_types::TabId;
 use crate::ui::panels::palette::{ClearComponentDragPayload, ComponentDragPayload};
 
-/// Where a channel goes that is put on the diagram without a place.
-const PLOT_AT: Pos = Pos::new(20.0, 20.0);
-
 /// The component held over the diagram, drawn there until it is let go.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Held {
@@ -104,19 +101,14 @@ pub(crate) fn take(ui: &egui::Ui, ctx: &mut PanelCtx, tab: TabId, page: egui::Re
         ctx.trigger(Hold(None));
     }
 
-    let asked = lunco_viz::drain_plot_drops(ui.ctx()).into_iter();
-    let asked = asked.map(|request| {
-        let at = request.world_pos.map(|[x, y]| Pos::new(x, y));
-        (at.unwrap_or(PLOT_AT), request.payload)
-    });
-    let mut channels: Vec<_> = asked.collect();
+    // A row dragged out of the Signals panel and let go here.
     if released
         && let Some(at) = at
-        && let Some(channel) = egui::DragAndDrop::take_payload::<ChannelDragPayload>(ui.ctx())
+        && let Some(channel) = ctx
+            .resource::<lunco_ui::RuntimeUiHeldSignal>()
+            .and_then(lunco_viz::held_channel)
     {
-        channels.push((at, (*channel).clone()));
-    }
-    if !channels.is_empty() {
+        let channels = vec![(at, channel)];
         ctx.trigger(DropChannels { tab, channels });
     }
 }

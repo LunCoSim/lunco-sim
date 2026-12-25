@@ -10,6 +10,21 @@
 // Return the result of the command an action issues: the action then ends with
 // that command's outcome, and the user is told why it failed.
 
+// An item of the Display menu of the Signals panel. Its key is the setting and
+// the value the item gives it, as "digits:6".
+fn signals_display(key) {
+    let at = key.index_of(":");
+    if at < 0 { throw "the Display menu has no item " + key; }
+    let setting = key.sub_string(0, at);
+    let value = key.sub_string(at + 1);
+    if setting == "preview" { return cmd("SetTelemetryDisplay", #{ show_preview: value == "true" }); }
+    if setting == "archived" { return cmd("SetTelemetryDisplay", #{ show_archived: value == "true" }); }
+    if setting == "generated" { return cmd("SetTelemetryDisplay", #{ show_generated_names: value == "true" }); }
+    if setting == "digits" { return cmd("SetTelemetryDisplay", #{ significant_digits: parse_int(value) }); }
+    if setting == "zero" { return cmd("SetTelemetryDisplay", #{ zero_threshold: parse_float(value) }); }
+    throw "the Display menu has no item " + key;
+}
+
 fn on_action(ctx) {
     if ctx == () || ctx.action == () || ctx.action == "" {
         return #{ ok: true, handled: false };
@@ -41,6 +56,15 @@ fn on_action(ctx) {
     if action == "edit_code" {
         return cmd("EditRuntimeUiCode", #{ surface: parameters.surface, id: parameters.id, command: parameters.command });
     }
+    if action == "plot.options" { return cmd("ShowPlotOptions", #{ plot: parse_int(parameters.plot) }); }
+    if action == "plot.options_close" { return cmd("ShowPlotOptions", #{}); }
+    if action == "plot.log" { return cmd("ConfigureLinePlot", #{ plot: parse_int(parameters.plot), log_y: parameters.on == "true" }); }
+    if action == "signals.menu" { return cmd("ActOnTreeRow", #{ tree: "telemetry_browser", row: parameters.row, act: "menu", value: parameters.item }); }
+    if action == "signals.telemetry_on" { return cmd("ControlTelemetry", #{ enabled: true }); }
+    if action == "signals.display" { return signals_display(parameters.key); }
+    if action == "graph_hud.options" { return cmd("ShowPlotOptions", #{ hud: parse_int(parameters.hud) }); }
+    if action == "graph_hud.add" { return cmd("CreateGraphHud", #{ here: true }); }
+    if action == "graph_hud.close" { return cmd("RemoveGraphHud", #{ hud: parse_int(parameters.hud) }); }
     if action.starts_with("modelica_diagram.") { return modelica_diagram_action(action.sub_string(17), parameters); }
     if action == "request" {
         return assets::request(parameters.id);
@@ -72,6 +96,10 @@ fn on_action(ctx) {
     if action == "welcome.press" { return cmd("PressWelcomeRow", #{ row: parameters.row }); }
     if action == "welcome.folder" { return cmd("ShowOpenFolderPicker", #{}); }
     if action == "row.toggle" { return cmd("ToggleRuntimeUiRow", #{ list: parameters.list, row: parameters.row }); }
+    if action == "sysml.select" { return cmd("SelectSysmlRequirement", #{ requirement: parameters.key }); }
+    if action == "sysml.run" { return cmd("RunSysmlTests", #{ tests: parameters.tests }); }
+    if action == "sysml.stop" { return cmd("StopSysmlTests", #{}); }
+    if action == "sysml.problem" { return cmd("OpenSysmlProblem", #{ problem: parse_int(parameters.key) }); }
     if action == "twin.choose" { return cmd("OpenTwin", #{ path: "" }); }
     if action == "twin.view" { return cmd("SetBrowserSection", #{ id: parameters.key }); }
     if action == "twin.menu" {

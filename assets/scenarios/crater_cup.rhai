@@ -360,8 +360,7 @@ fn on_event(me, evt, ctx) {
             if grid.grid != 1 { continue; }
             for plot in grid.plots {
                 required(cmd("ConfigureLinePlot", #{plot:plot, line_width:2.0, text_size:13.0,
-                    x_label:"Time (s)", show_controls:false, show_legend:false, compact_layout:true,
-                    simplified_grid:true, show_latest_value:true, follow_latest:true, time_window_s:20.0}));
+                    show_controls:false, show_legend:false, show_latest_value:true, time_window_s:20.0}));
             }
         }
         return;

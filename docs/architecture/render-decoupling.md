@@ -955,11 +955,10 @@ owned by the `lunco-luncosim` application shell, while
 renderer-independent domain composition is installed by
 `lunco-luncosim-simulation`; the simulation crates contain no GUI conditionals.
 
-Graph and camera HUDs share `lunco_theme::hud_window_frame`, the graph HUD's
-single toolbar, native resize/move behavior, `+` and `×` controls. Camera source
-selection occupies the graph parameter-picker position; resolution occupies
-the history-window position and Style configures its image. Camera titles are
-in that toolbar rather than a second native title bar.
+Camera HUDs draw in `lunco_theme::hud_window_frame` with one toolbar: source
+selection, resolution, Style for the image, `+` and `×`. Camera titles are
+in that toolbar rather than a second native title bar. Graph HUDs are runtime
+UI window surfaces with the same `+` and `×` controls.
 
 Live line-plot decimation uses the visible time interval and absolute-time
 buckets. Appending samples or sliding the time window preserves every completed

@@ -1245,7 +1245,7 @@ pub(super) fn parse_policy_layout(
 /// The composed network, as a map an authored policy can read.
 ///
 /// Deliberately the WHOLE graph, flat and self-describing: member identity,
-/// class, constants, acausal edges, causal edges, and the wrapper boundary.
+/// class, input and parameter values (`modifications`), acausal edges, causal edges, and the wrapper boundary.
 /// Unit facts contain only the USD-derived partition and boundary; generated
 /// Modelica instance names and presentation layout are policy outputs. A
 /// policy that needs another authored fact is a reason to extend this function
