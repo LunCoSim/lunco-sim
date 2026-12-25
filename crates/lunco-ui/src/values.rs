@@ -11,9 +11,9 @@
 //!
 //! Values belong to the Twin that set them. They survive a scene change, are
 //! never shown for another Twin and are dropped when their Twin closes. A
-//! namespace that only programs of one scene wrote is shown in that scene: in
-//! the next one its values can still be read, and the first write there shows
-//! all of them again. The publisher holds them through [`HeldProperties`], so
+//! namespace that only programs of one scene feed is shown in that scene: in
+//! the next one its values can still be read, and the first write of a program
+//! there shows all of them again. The publisher holds them through [`HeldProperties`], so
 //! a surface policy that replaces the namespace gets them back at once.
 
 use super::*;
@@ -121,8 +121,8 @@ fn timestamp_text(at: &DateTime<Utc>, format: &str) -> String {
 /// The values of one namespace and how long they are shown.
 #[derive(Debug, Default)]
 struct ScreenValues {
-    /// The scene whose programs alone wrote here, by generation. `None` once
-    /// a writer that outlives scenes did: the API, a user or a Twin program.
+    /// The scene whose programs alone feed this screen, by generation. `None`
+    /// when it is shown in every scene.
     scene: Option<u64>,
     values: BTreeMap<String, StoredValue>,
 }
@@ -134,22 +134,48 @@ pub struct RuntimeUiValues {
     namespaces: BTreeMap<String, ScreenValues>,
 }
 
-/// The generation of the scene whose program issued a command.
-fn writer_scene(origin: Option<CommandOrigin>) -> Option<u64> {
-    let Some(CommandOrigin::Rhai { context, .. }) = origin else {
-        return None;
-    };
-    context
-        .route
-        .filter(|route| route.scope == RuntimeScope::Twin && route.generation != 0)
-        .map(|route| route.generation)
+/// Who sets a screen value, as far as it decides how long the screen shows.
+#[derive(Clone, Copy, Debug)]
+enum Writer {
+    /// A program of the scene with this generation.
+    Scene(u64),
+    /// A program that outlives scenes.
+    Twin,
+    /// A user or the API: changes a value but does not feed the screen.
+    Visitor,
+}
+
+impl Writer {
+    fn of(origin: Option<CommandOrigin>) -> Self {
+        let Some(CommandOrigin::Rhai { context, .. }) = origin else {
+            return Self::Visitor;
+        };
+        match context.route {
+            Some(route) if route.scope == RuntimeScope::Twin && route.generation != 0 => {
+                Self::Scene(route.generation)
+            }
+            _ => Self::Twin,
+        }
+    }
+
+    /// The scene a namespace is shown in after this write; `held` is the one
+    /// before it, or `None` when the namespace held no value.
+    fn shown_in(self, held: Option<Option<u64>>) -> Option<u64> {
+        match (self, held) {
+            (Self::Scene(scene), None) => Some(scene),
+            // A late write of a retired scene does not take the screen back.
+            (Self::Scene(scene), Some(held)) => held.map(|held| held.max(scene)),
+            (Self::Visitor, Some(held)) => held,
+            (Self::Visitor, None) | (Self::Twin, _) => None,
+        }
+    }
 }
 
 impl RuntimeUiValues {
     fn write(
         &mut self,
         namespace: &str,
-        scene: Option<u64>,
+        writer: Writer,
         values: BTreeMap<String, StoredValue>,
     ) -> Result<(), String> {
         let held = self.namespaces.get(namespace);
@@ -162,11 +188,7 @@ impl RuntimeUiValues {
                 "a namespace holds at most {MAX_VALUES_PER_NAMESPACE} screen values"
             ));
         }
-        let scene = match held {
-            // A late write of a retired scene does not take the namespace back.
-            Some(held) => held.scene.zip(scene).map(|(held, scene)| held.max(scene)),
-            None => scene,
-        };
+        let scene = writer.shown_in(held.map(|held| held.scene));
         let held = self.namespaces.entry(namespace.to_owned()).or_default();
         held.scene = scene;
         held.values.extend(values);
@@ -262,8 +284,8 @@ fn on_set_runtime_ui_values(
             ..default()
         };
     }
-    let scene = writer_scene(command.as_deref().and_then(ActiveCommandId::origin));
-    store.write(&event.namespace, scene, validated)?;
+    let writer = Writer::of(command.as_deref().and_then(ActiveCommandId::origin));
+    store.write(&event.namespace, writer, validated)?;
     Ok(Ack::new(OpId::new()))
 }
 
@@ -403,20 +425,21 @@ mod tests {
             owner: twin,
             ..default()
         };
-        store.write("panel", Some(1), tab("soil")).unwrap();
-        store.write("caption", Some(1), tab("a")).unwrap();
-        store.write("caption", None, tab("b")).unwrap();
-        store.write("caption", Some(1), tab("c")).unwrap();
+        store.write("panel", Writer::Scene(1), tab("soil")).unwrap();
+        store.write("panel", Writer::Visitor, tab("crops")).unwrap();
+        store.write("caption", Writer::Scene(1), tab("a")).unwrap();
+        store.write("caption", Writer::Twin, tab("b")).unwrap();
+        store.write("caption", Writer::Scene(1), tab("c")).unwrap();
         assert_eq!(store.held_values(twin, Some(1)).len(), 2);
 
         let next: Vec<_> = store.held_values(twin, Some(2)).into_keys().collect();
         assert_eq!(next, [("caption".to_owned(), "tab".to_owned())]);
-        assert_eq!(store.namespaces["panel"].values, tab("soil"));
+        assert_eq!(store.namespaces["panel"].values, tab("crops"));
 
         let title = BTreeMap::from([("title".to_owned(), StoredValue::Text("Plan".into()))]);
-        store.write("panel", Some(2), title).unwrap();
+        store.write("panel", Writer::Scene(2), title).unwrap();
         assert_eq!(store.held_values(twin, Some(2)).len(), 3);
-        store.write("panel", Some(1), tab("late")).unwrap();
+        store.write("panel", Writer::Scene(1), tab("late")).unwrap();
         assert_eq!(store.held_values(twin, Some(2)).len(), 3);
     }
 
