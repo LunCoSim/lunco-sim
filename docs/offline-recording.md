@@ -41,6 +41,20 @@ area is not an error: no ray can hit it, and its corners get a stand-in normal
 in the ray-tracing copy of the mesh. Hidden or zero-intensity lights do not
 contribute to the selected scene view.
 
+What the path tracer draws of a scene:
+
+| In the scene | Path tracer |
+|---|---|
+| `UsdPreviewSurface`: colour, roughness, metallic, emission, normal, as values or as `UsdUVTexture` pictures | traced. Roughness and metallic come from one picture, green and blue (the glTF packing); other wiring is refused when the scene loads |
+| `doubleSided` | traced on both sides. A camera ray passes through the back of a one-sided surface, as the rasterizer culls it; any other ray that meets a back is shaded with the normal turned round |
+| `primvars:st` | USD's: `t = 0` is the bottom row of the picture |
+| A see-through WESL surface (`lunco:surface:additive`, opacity) | drawn over the traced picture, stopped by the traced opaque surfaces. Rays do not see it: no reflection, no shadow, no light from it |
+| An opaque or alpha-tested WESL surface, also LunCoSim's own globe | refused with the prim's path. Hide the prim (`visibility = "invisible"`) and give the tracer a standard material in its place |
+| `DistantLight`, `DomeLight` with a latlong picture | traced. A WESL surface reads the same directional lights as under the rasterizer |
+| Point, spot and rectangle lights, order-independent transparency | refused |
+| Distance | rays reach 10^9 m, so the Moon is geometry like anything else |
+| A fine picture far away | sampled at full size (no mip levels yet), so it is grain until enough samples are gathered: raise `render.samples_per_pixel` |
+
 After each logical image's fixed-step and participant barriers, the recorder
 issues a fresh sampling revision and holds virtual time. The renderer gathers
 samples for that revision; only a matching acknowledgement can admit the image.

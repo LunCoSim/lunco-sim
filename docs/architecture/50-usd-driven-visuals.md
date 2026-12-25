@@ -559,6 +559,19 @@ the shader must stop each ray at the opaque surface. The bound itself neither
 writes depth nor represents the emitting surface. See the plume architecture's
 occlusion contract for camera-inside, orthographic and MSAA handling.
 
+**What an additive WESL surface returns.** `lunco:surface:additive` blends with
+premultiplied alpha: the picture becomes `rgb + behind * (1 - alpha)`. The
+fragment shader chooses what that means:
+
+| Returned | Effect | Use |
+|---|---|---|
+| `vec4(light, 0.0)` | the light is added, everything behind stays | flames, glow, a sky drawn over black space |
+| `vec4(light, 1.0 - clear)` | the light is added and what is behind is dimmed to `clear` | smoke, dust, haze, mist |
+| `vec4(colour, 1.0)` | replaces everything drawn behind it and before it | almost never wanted: a far sky sphere that returns 1 hides the Moon and every flame drawn earlier |
+
+Under the path tracer "behind" is the traced picture, so alpha 1 also removes
+the traced objects beyond the surface.
+
 **Order of see-through surfaces.** Opaque surfaces are drawn first. Then the
 see-through ones (`primvars:displayOpacity` below 1, `lunco:surface:additive`, or
 a preview surface with opacity) are drawn back to front by the view depth of
