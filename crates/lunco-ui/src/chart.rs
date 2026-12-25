@@ -148,6 +148,8 @@ pub(super) struct ChartView {
     pub(super) time: ChartTime,
     range: Option<(f64, f64)>,
     markers: usize,
+    /// The time the chart marks, when its owner picked one.
+    picked: Option<f64>,
     pub(super) series: Vec<ChartSeriesView>,
     axis: [String; 3],
     latest: String,
@@ -987,6 +989,7 @@ fn draw_charts(
             over_signal: chart.x.is_some(),
             range,
             markers: marker_times.len(),
+            picked: chart.picked.filter(|_| chart.x.is_none()),
             series: series_views,
             axis,
         };
@@ -1027,6 +1030,10 @@ fn on_inspect_runtime_ui_charts(
                 }),
             ),
             ("markers", HookValue::Int(view.markers as i64)),
+            (
+                "picked",
+                view.picked.map_or(HookValue::Unit, HookValue::Float),
+            ),
             (
                 "axis",
                 HookValue::Array(

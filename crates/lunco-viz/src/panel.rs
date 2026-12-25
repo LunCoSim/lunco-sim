@@ -76,21 +76,6 @@ impl InstancePanel for VizPanel {
             });
             return;
         }
-        let sheet = crate::plot_sheets::Sheet::Plot(instance);
-        let Some(page) = crate::plot_sheets::host(ui, ctx, sheet) else {
-            return;
-        };
-        // A channel dragged out of the signal browser is bound where it is let go.
-        let target = ui.interact(
-            page,
-            ui.id().with(("viz_drop_target", instance)),
-            egui::Sense::hover(),
-        );
-        if let Some(payload) = target.dnd_release_payload::<crate::ChannelDragPayload>() {
-            ctx.trigger(BindChannelRequested {
-                viz: VizId(instance),
-                payload: (*payload).clone(),
-            });
-        }
+        crate::plot_sheets::host_plot(ui, ctx, VizId(instance));
     }
 }

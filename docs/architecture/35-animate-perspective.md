@@ -59,9 +59,9 @@ the timeline as data.
 | Event bus (jump-target source) | `TelemetryEvent { name, source, … }`; `SENSOR_ENTER`/`SENSOR_EXIT` carry sensor and body identity; `TriggerZone` adds named geofence pulses; `emit()`/`wait_for()` | |
 | Declarative timeline data | Typed step maps with exactly one operation word (`move_to`, `move_to_entity`, `possess`, `brake`, `cmd`, `emit`, `wait`, or `wait_event`), persisted in `<twin>/timelines/*.json`; `RunTimeline`/`Register`/`List`/`Get` (`lunco-scripting-rhai-runtime/src/commands.rs`) | |
 | 1-D transport widget (the seed) | `animation_transport_section` — play/pause/rewind + scrub slider + rate (`lunco-luncosim-edit-inspector-ui/src/inspector.rs`) | |
-| Reactive multi-instance panel host | `VizPanel` / `Panel2DCtx` read-only ctx + `defer` write (`lunco-viz/src/panel.rs,view.rs`) | pattern to copy |
+| Reactive multi-instance panel host | `VizPanel`, a tab per plot whose sheet `plot_sheets` publishes (`lunco-viz/src/panel.rs,plot_sheets.rs`) | pattern to copy |
 | Pannable/zoomable 2D paint plane | the `<diagram>` element of `lunco-ui`, with the scene, viewport, selection and tools of `lunco-canvas` | track-canvas base |
-| Value-curve lane | `egui_plot` via `LinePlot` (`lunco-viz/src/kinds/line_plot.rs`), time-on-X default | |
+| Value-curve lane | a `<chart>` of `lunco-ui`, which draws a `LinePlot` (`lunco-viz/src/plot_charts.rs`), time-on-X default | |
 | Per-edit-category colours | `lunco_theme::JournalTokens` (`lunco-theme/src/lib.rs:313`) + `ColorAlpha` | colour keys/markers |
 
 The **data + write-back + journaling + playhead** substrate is in place. What

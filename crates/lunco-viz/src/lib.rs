@@ -21,7 +21,6 @@
 #[cfg(feature = "ui")]
 pub mod kinds;
 #[cfg(feature = "ui")]
-pub mod multi_series_plot;
 #[cfg(feature = "ui")]
 pub mod panel;
 #[cfg(feature = "ui")]
@@ -65,9 +64,13 @@ pub use lunco_viz_core::VizId;
 #[cfg(feature = "ui")]
 pub use panel::{VIZ_PANEL_KIND, VizPanel};
 #[cfg(feature = "ui")]
-pub use plot_options::ShowPlotOptions;
+pub use plot_charts::{PlotOverlay, PlotOverlays, is_scene_source, plot_of};
 #[cfg(feature = "ui")]
-pub use registry::{AppVizExt, VisualizationRegistry, VizFitRequests, VizKindCatalog};
+pub use plot_options::{PlotOptionRows, ShowPlotOptions};
+#[cfg(feature = "ui")]
+pub use plot_sheets::{PlotTabKinds, host_plot};
+#[cfg(feature = "ui")]
+pub use registry::{AppVizExt, VisualizationRegistry, VizKindCatalog};
 pub use signal::{
     PersistedSignalRef, ScalarHistory, ScalarHistorySnapshot, ScalarSample,
     SignalDescriptorsChanged, SignalExposure, SignalMeta, SignalPresentation, SignalRef,
@@ -87,7 +90,7 @@ pub use telemetry_sparkline::{
     telemetry_history_stats, telemetry_values_stats,
 };
 #[cfg(feature = "ui")]
-pub use view::{Panel2DCtx, ViewKind, ViewTarget};
+pub use view::{ViewKind, ViewTarget};
 #[cfg(feature = "ui")]
 pub use viz::{RoleSpec, SignalBinding, Visualization, VisualizationConfig, VizKindId};
 
@@ -144,7 +147,6 @@ impl Plugin for LuncoVizPlugin {
         .init_scene_resource::<telemetry_browser::TelemetryBrowserState>()
         .init_scene_resource::<telemetry_browser::TelemetryCatalogBuildState>()
         .init_resource::<VizKindCatalog>()
-        .init_scene_resource::<VizFitRequests>()
         .register_visualization::<LinePlot>()
         .register_instance_panel(VizPanel)
         .register_instance_panel(ui::signal_grid::SignalGridPanel)
@@ -152,11 +154,12 @@ impl Plugin for LuncoVizPlugin {
         .add_systems(lunco_core::SceneTeardown, ui::graph_hud::retire_graph_hud)
         .add_observer(ui::graph_hud::set_all_graph_hud_visibility)
         .add_observer(ui::graph_hud::set_graph_hud_menu_visibility)
-        .add_observer(kinds::line_plot::on_line_plot_edit_requested)
-        .add_observer(kinds::line_plot::on_line_plot_fit_requested)
         .add_observer(panel::on_bind_channel_requested)
         .add_observer(plot_charts::edit_plot_signals)
         .init_resource::<plot_options::PlotOptions>()
+        .init_resource::<plot_options::PlotOptionRows>()
+        .init_resource::<plot_charts::PlotOverlays>()
+        .init_resource::<plot_sheets::PlotTabKinds>()
         .add_systems(
             Update,
             (

@@ -1176,8 +1176,7 @@ while the data moves inside it: the limits are round, grow with headroom when a
 value leaves them, and are fitted again when the data needs less than a quarter
 of them. Until the samples span the window, the axis covers at least 0.1 % of
 the values' magnitude, so a tiny drift does not look like a cliff.
-`lunco_viz_core::SteadyRange` owns this rule for HTML charts and for native
-plots with `follow_latest`. A surface with a workspace declares no charts.
+`lunco_viz_core::SteadyRange` owns this rule. A surface with a workspace declares no charts.
 
 Further options change how the values are drawn. `y_include` names two values the
 axis always covers, `log_y` makes it logarithmic (values up to zero are gaps),
@@ -1246,7 +1245,10 @@ and, in a `dock_panel`, that panel. A surface with instances declares no pages,
 charts or dock tab. The plot sheets are the example: `plots` has one copy per
 open plot or signal grid tab and `graph_hud` one window per graph HUD, each with
 a collection of cells whose `<chart tag:ui_chart="{chart}">` names a chart the
-owner published (`crates/lunco-viz/src/plot_sheets.rs`).
+owner published (`crates/lunco-viz/src/plot_sheets.rs`). A crate that has
+curves of its own for a plot does not draw a second chart: it publishes them as
+a `PlotOverlay` and answers the chart feed's requests for its source names,
+as the Modelica Graphs tabs do for the runs of an experiment.
 
 ### Tables
 

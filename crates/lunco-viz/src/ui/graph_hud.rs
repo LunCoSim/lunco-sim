@@ -445,9 +445,6 @@ fn configure_hud(
                 style.show_legend = false;
                 style.show_hover_values = false;
                 style.show_latest_value = true;
-                style.compact_layout = true;
-                style.simplified_grid = true;
-                style.follow_latest = true;
                 style.time_window_s = window;
                 let colour = known_colours
                     .iter()
@@ -688,7 +685,7 @@ impl lunco_api::queries::ApiQueryProvider for InspectGraphHudProvider {
                     "caption": config.title.clone(), "unit": signals.meta(&binding.source).and_then(|meta| meta.unit.clone()),
                     "active": signals.is_active(&binding.source), "samples": signals.scalar_history(&binding.source).map(|history| history.len()),
                     "line_width": style.line_width, "text_size": style.text_size, "time_window_s": style.time_window_s,
-                    "series_color": style.series_color, "show_controls": style.show_controls, "compact_layout": style.compact_layout,
+                    "series_color": style.series_color, "show_controls": style.show_controls,
                 }))
             }).collect();
             api_value!({"hud": *id, "visible": hud.visibility_override.unwrap_or(true),

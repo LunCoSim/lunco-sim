@@ -34,6 +34,17 @@ pub struct ShowPlotOptions {
     pub hud: Option<u64>,
 }
 
+/// Rows other owners add to the options of a plot, between its signals and
+/// its appearance: the runs a domain draws in the plot, say.
+#[derive(Resource, Default)]
+pub struct PlotOptionRows(Vec<fn(&mut Rows, &mut PanelCtx, VizId)>);
+
+impl PlotOptionRows {
+    pub fn add(&mut self, rows: fn(&mut Rows, &mut PanelCtx, VizId)) {
+        self.0.push(rows);
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Subject {
     Plot(VizId),
@@ -260,6 +271,11 @@ fn plot_rows(rows: &mut Rows, ctx: &mut PanelCtx, plot: VizId) {
                 })(ctx);
             },
         );
+    }
+
+    let added = ctx.resource_expect::<PlotOptionRows>().0.clone();
+    for add in added {
+        add(rows, ctx, plot);
     }
 
     if rows.section("look", "Appearance", true) {

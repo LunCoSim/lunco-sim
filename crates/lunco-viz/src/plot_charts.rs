@@ -3,7 +3,8 @@
 //! [`VisualizationConfig`] and [`LinePlotStyle`] say what a plot shows. This
 //! module turns one into the chart a surface draws, answers the charts'
 //! requests from the [`SignalRegistry`] and applies what the user drops on a
-//! chart or removes from it.
+//! chart or removes from it. Another owner adds curves that are no signals of
+//! the scene with a [`PlotOverlay`].
 
 use std::collections::BTreeMap;
 
@@ -31,6 +32,55 @@ use crate::viz::{SignalBinding, VisualizationConfig};
 const ENTITY: &str = "entity:";
 /// The most series one chart draws.
 pub(crate) const MAX_SERIES: usize = 16;
+
+/// Whether a chart's source name stands for an owner of signals in the scene:
+/// [`source_name`] or the path of a prim. Any other name belongs to the owner
+/// of a [`PlotOverlay`].
+pub fn is_scene_source(source: &str) -> bool {
+    source.starts_with(ENTITY) || source.starts_with('/')
+}
+
+/// Curves another owner adds to a plot: ones that are no signals of the scene,
+/// such as the finished runs of an experiment.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlotOverlay {
+    /// Drawn after the plot's signals. A series' `prim` is a source name of
+    /// the owner's own, not a scene source; the owner answers the requests for
+    /// it in [`RuntimeUiChartFeeds`].
+    pub series: Vec<RuntimeUiChartSeriesDefinition>,
+    /// The plot's own signals are left out.
+    pub signals_hidden: bool,
+    /// Said in place of the curves while the plot has none.
+    pub note: Option<String>,
+    /// A time to mark with a vertical line.
+    pub picked: Option<f64>,
+}
+
+/// The overlays of the plots, by the owner that publishes them.
+#[derive(Resource, Default)]
+pub struct PlotOverlays(BTreeMap<&'static str, BTreeMap<u64, PlotOverlay>>);
+
+impl PlotOverlays {
+    /// Replace everything `owner` adds to plots.
+    pub fn publish(
+        mut this: Mut<Self>,
+        owner: &'static str,
+        overlays: impl IntoIterator<Item = (VizId, PlotOverlay)>,
+    ) {
+        let overlays: BTreeMap<u64, PlotOverlay> = overlays
+            .into_iter()
+            .map(|(plot, overlay)| (plot.raw(), overlay))
+            .collect();
+        if this.0.get(owner) != Some(&overlays) {
+            this.0.insert(owner, overlays);
+        }
+    }
+
+    /// What is added to `plot`.
+    pub fn of(&self, plot: VizId) -> Option<&PlotOverlay> {
+        self.0.values().find_map(|plots| plots.get(&plot.raw()))
+    }
+}
 
 /// The name a chart has for the owner of a signal.
 pub(crate) fn source_name(entity: Entity) -> String {
@@ -124,7 +174,7 @@ pub(crate) fn chart_id(plot: VizId) -> String {
 }
 
 /// The plot a chart draws.
-pub(crate) fn plot_of(chart: &str) -> Option<VizId> {
+pub fn plot_of(chart: &str) -> Option<VizId> {
     chart.strip_prefix("plot-")?.parse().ok().map(VizId)
 }
 
@@ -136,15 +186,18 @@ pub(crate) fn shown_bindings(config: &VisualizationConfig) -> impl Iterator<Item
         .filter(|binding| binding.role == "y" && binding.visible)
 }
 
-/// The chart of a plot, and how many of its signals do not fit. `time_axis`
+/// The chart of a plot, and how many of its curves do not fit. `time_axis`
 /// names the axis the chart shares with others.
 pub(crate) fn chart(
     world: &World,
     config: &VisualizationConfig,
     style: &LinePlotStyle,
     time_axis: Option<String>,
+    overlay: Option<&PlotOverlay>,
 ) -> (RuntimeUiChartDefinition, usize) {
+    let hidden = overlay.is_some_and(|overlay| overlay.signals_hidden);
     let mut series: Vec<_> = shown_bindings(config)
+        .filter(|_| !hidden)
         .map(|binding| {
             let mut series = series(world, &binding.source, binding_label(world, binding));
             if let Some(rgb) = style.series_color {
@@ -156,6 +209,9 @@ pub(crate) fn chart(
             series
         })
         .collect();
+    if let Some(overlay) = overlay {
+        series.extend(overlay.series.iter().cloned());
+    }
     let left_out = series.len().saturating_sub(MAX_SERIES);
     series.truncate(MAX_SERIES);
     let x = style.x_signal.as_ref().map(|signal| {
@@ -183,6 +239,7 @@ pub(crate) fn chart(
         line_width: Some(style.line_width),
         show_latest: style.show_latest_value,
         mixed_units: true,
+        picked: overlay.and_then(|overlay| overlay.picked),
         x,
         ..default()
     };
@@ -195,6 +252,9 @@ pub(crate) fn edit_plot_signals(edit: On<RuntimeUiChartSignalEdit>, mut commands
     let Some(plot) = plot_of(&edit.chart) else {
         return;
     };
+    if !is_scene_source(&edit.signal.prim) {
+        return;
+    }
     commands.queue(move |world: &mut World| {
         let Some(entity) = source_entity(world, &edit.signal.prim) else {
             warn!(
@@ -255,7 +315,9 @@ pub(crate) fn feed_plots(world: &mut World, mut state: Local<FeedState>) {
     {
         state.task = None;
         let mut feeds = world.resource_mut::<RuntimeUiChartFeeds>();
-        feeds.0.publish(|_| true, result);
+        feeds
+            .0
+            .publish(|request| is_scene_source(&request.prim), result);
     }
     let revision = Some(world.resource::<RuntimeUiChartFeeds>().0.revision());
     let signals_changed = Some(world.resource_ref::<SignalRegistry>().last_changed());
@@ -271,7 +333,11 @@ pub(crate) fn feed_plots(world: &mut World, mut state: Local<FeedState>) {
     (state.revision, state.signals_changed) = (revision, signals_changed);
     state.started = Some(now);
     let feeds = &world.resource::<RuntimeUiChartFeeds>().0;
-    let requests: Vec<_> = feeds.requests().iter().cloned().collect();
+    let asked = feeds.requests().iter();
+    let requests: Vec<_> = asked
+        .filter(|request| is_scene_source(&request.prim))
+        .cloned()
+        .collect();
     state.waiting = false;
     if requests.is_empty() {
         return;
@@ -355,7 +421,7 @@ mod tests {
     fn a_chart_draws_the_first_sixteen_signals_and_counts_the_others() {
         let world = world();
         let style = LinePlotStyle::default();
-        let (chart, left_out) = chart(&world, &plot(18), &style, Some("grid".into()));
+        let (chart, left_out) = chart(&world, &plot(18), &style, Some("grid".into()), None);
         assert_eq!((chart.series.len(), left_out), (MAX_SERIES, 2));
         assert_eq!(plot_of(&chart.id), Some(VizId(3)));
         assert!(chart.interactive && chart.time_axis.is_some());
@@ -369,9 +435,33 @@ mod tests {
             x_label: Some("Angle".into()),
             ..default()
         };
-        let (chart, _) = chart(&world, &plot(2), &style, Some("grid".into()));
+        let (chart, _) = chart(&world, &plot(2), &style, Some("grid".into()), None);
         assert_eq!(chart.x.as_ref().map(|x| x.label.as_str()), Some("Angle"));
         assert!(!chart.interactive && chart.time_axis.is_none());
+    }
+
+    #[test]
+    fn an_overlay_adds_its_curves_and_can_hide_the_signals() {
+        let world = world();
+        let style = LinePlotStyle::default();
+        let run = RuntimeUiChartSeriesDefinition {
+            prim: "run:1".into(),
+            signal: "height".into(),
+            label: "Run 1 · height".into(),
+            ..default()
+        };
+        let mut overlay = PlotOverlay {
+            series: vec![run.clone()],
+            picked: Some(2.0),
+            ..default()
+        };
+        let (chart, _) = chart(&world, &plot(2), &style, None, Some(&overlay));
+        assert_eq!(chart.series.len(), 3);
+        assert_eq!((chart.series.last(), chart.picked), (Some(&run), Some(2.0)));
+        overlay.signals_hidden = true;
+        let (chart, _) = super::chart(&world, &plot(2), &style, None, Some(&overlay));
+        assert_eq!(chart.series, [run]);
+        assert!(!is_scene_source("run:1") && is_scene_source("/Rover"));
     }
 
     #[test]

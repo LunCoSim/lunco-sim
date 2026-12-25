@@ -1,56 +1,33 @@
 # One time viewport for related charts
 
-The native signal grid compared a Modelica history retained from time zero
-with a body sensor enabled after settling. Each line plot independently padded
-its five-second window from its first sample. The numerical timestamps were
-correct, but simultaneous events appeared at different horizontal positions.
+A signal grid can compare a Modelica history retained from time zero with a
+body sensor enabled after settling. Drawn alone, each plot fits its window to
+its own first sample, so simultaneous events appear at different horizontal
+positions although the timestamps are correct.
 
 ## Ownership and scope
 
 `lunco-viz` owns this display mechanism. `SignalRegistry` remains the only
-history owner. `SignalGridPanel` combines the first/last timestamps of its
-visible time-series bindings and passes a typed `SharedTimeAxis` through the
-ordinary `VizPanel`/`Panel2DCtx` render context. It does not copy, resample,
-shift or generate measurements. Endpoint reads are constant-time per binding;
-the existing plot-style cache is reused during paint.
-
-`LinePlot` uses that common interval for its existing follow-latest behavior
-and uses egui_plot's public X-axis/cursor linking. Y scales and units remain
-independent. Phase-space plots retain their own X source. Standalone plots
-receive no group context and keep their existing behavior.
+history owner. A grid with `sync_time_axes` gives every time-series chart of
+its sheet the same `time_axis` name; the charts of `lunco-ui` that share a name
+show one span, zoom and pan together and mark the cursor's time in each other.
+Nothing copies, resamples, shifts or generates measurements. Y scales and units
+remain independent, and a plot over a signal keeps its own X source. A plot in
+a tab of its own has an axis of its own.
 
 `ConfigureSignalGrid.sync_time_axes` defaults to true for a new grid; an
 omitted value preserves an existing choice. Authored callers can set false.
-`InspectSignalGrid` exposes that choice and the common native time span.
-Individual appearance and following-window settings still use
-`ConfigureLinePlot`; no second style or telemetry pipeline is introduced.
+`InspectSignalGrid` reports the choice and the common time span. Appearance and the time
+window still use `ConfigureLinePlot`; there is no second style or telemetry
+pipeline.
 
-The grid's composition survives scene replacement through its existing
-binding lifecycle. The shared interval is recomputed from current bindings;
-there is no stale copied history to retire. This is view math and native plot
-composition, not scenario policy; the authored configuration selects whether
-the axes are linked. No new hook or dependency patch is required.
+The grid's composition survives scene replacement through its existing binding
+lifecycle. The shared span is derived from the current bindings, so there is no
+copied history to retire. This is view math, not scenario policy; the authored
+configuration selects whether the axes are linked.
 
 ## Verification
 
-The focused interval regression first failed for a late-starting sensor and
-an idle channel, then passed with a union over all visible histories. It also
-checks reversed input order, empty input and negative time origins.
-
-An egui plot regression checks the actual five-second viewport against that
-shared interval. The UI-feature Cargo runs passed five following/compact-label
-tests and two interval tests. The production debug build completed successfully.
-Directed native launch take v59 shows all four charts before the boost, matching
-horizontal time coordinates through the event, and independent Y scales/units.
-Opening, boost and final moving images were inspected, followed by the first
-and last held images. No loading card or hover readout appears in those images.
-Native receipts verify 246 moving images at one completed 60 Hz cycle per image
-and 834 analysis images at one fixed tick. The observed launch time remains
-0.6166667 s; view composition does not change the measured result.
-
-The owned process used engine HEAD `64c571294` plus this patch and binary SHA256
-`925a2ec86f3a48b24255d26fcbc6108ef6c840f3feb7e28f3f403bc8639cff77`.
-The campaign retains source hashes, verification, sampled images and its
-shared-axis capture plan. The native grid inspection reports four plots,
-`sync_time_axes:true`, and common history span `[0,6.1]`. Full-film motion and
-listening acceptance remain separate from this directed UI verification.
+`plot_sheets` (scene test) opens a grid and checks that its charts are drawn
+from the grid's plots; `a_plot_over_a_signal_has_no_time_axis` and its sibling
+unit tests in `plot_charts.rs` check which charts get the shared axis.

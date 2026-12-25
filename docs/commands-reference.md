@@ -5642,8 +5642,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `ConfigureLinePlot`
 
- Configure a native plot through the same persisted style used by its UI.
- Omitted fields retain their values; an empty title restores automatic labels.
+ Configure a line plot's saved appearance. Omitted fields keep their values;
+ an empty label restores the automatic one.
 
 - *defined in:* `crates/lunco-viz/src/kinds/line_plot.rs`
 
@@ -5651,7 +5651,6 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `plot` | `u64` |   |
 | `x_label` | `Option < String >` |   |
-| `y_label` | `Option < String >` |   |
 | `y_units` | `Option < Vec < PlotUnit > >` |  Units the plot may present its values in, the default first; an empty  list draws stored units. Replacing the list keeps the selected unit when  it is still offered. |
 | `y_unit` | `Option < String >` |  Select one offered unit by symbol; empty selects the default. |
 | `y_reference_range` | `Option < Vec < f64 > >` |  Empty clears the reference range; otherwise exactly two increasing,  finite values in the plotted signal's units. Autoscaling can expand it. |
@@ -5662,12 +5661,9 @@ actually call, with the fields the deserializer actually accepts. See the
 | `show_controls` | `Option < bool >` |   |
 | `show_hover_values` | `Option < bool >` |   |
 | `show_legend` | `Option < bool >` |   |
-| `simplified_grid` | `Option < bool >` |   |
-| `compact_layout` | `Option < bool >` |   |
 | `show_latest_value` | `Option < bool >` |   |
 | `caption` | `Option < String >` |  Empty clears the explanatory caption. |
-| `follow_latest` | `Option < bool >` |   |
-| `time_window_s` | `Option < f64 >` |  Positive seconds sets the requested window; zero restores current-window  following. Omission leaves the setting unchanged. |
+| `time_window_s` | `Option < f64 >` |  Positive seconds shows that much time up to the newest sample; zero  shows everything recorded. Omission leaves the setting unchanged. |
 
 #### `ConfigurePlotBinding`
 

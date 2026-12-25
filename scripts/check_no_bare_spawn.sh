@@ -34,9 +34,8 @@ crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/layout.rs 1
 crates/lunco-luncosim-edit-ui/src/ui/entity_list.rs 1
 # Curve views publish their own status per request.
 crates/lunco-luncosim-edit-ui/src/script_tools.rs 1
-# Plots keep drawing the last points while new ones are built.
-crates/lunco-viz/src/multi_series_plot.rs 1
-crates/lunco-viz/src/kinds/line_plot.rs 2
+# Plots keep drawing the last points while new ones are read.
+crates/lunco-viz/src/plot_charts.rs 1
 # The browser says "Preparing telemetry channels…" until its first rows.
 crates/lunco-viz/src/telemetry_browser.rs 1
 # The task is the operating system's own file dialog.

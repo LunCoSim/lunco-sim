@@ -3,7 +3,8 @@
 //! A sheet shows the charts of one plot tab, one grid tab or one HUD. The
 //! manifest declares two surfaces with instances, [`PLOTS`] for the tabs and
 //! [`GRAPH_HUD`] for the windows; each sheet is a copy of one of them. A tab's
-//! panel only leaves room for its sheet.
+//! panel only leaves room for its sheet, with [`host_plot`]. [`PlotTabKinds`]
+//! names the kinds of tab that show one plot each.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -14,9 +15,11 @@ use lunco_ui::{RuntimeUiCharts, RuntimeUiInstances, instance_surface, tab_page};
 use lunco_viz_core::VizId;
 use lunco_workbench_core::{PanelCtx, PanelId, WorkbenchSnapshot};
 
+use crate::panel::BindChannelRequested;
+
 use crate::kinds::line_plot::LinePlotStyle;
 use crate::panel::VIZ_PANEL_KIND;
-use crate::plot_charts;
+use crate::plot_charts::{self, PlotOverlay, PlotOverlays};
 use crate::ui::graph_hud::GraphHuds;
 use crate::ui::signal_grid::{SIGNAL_GRID_KIND, SignalGrids};
 use crate::viz::VisualizationConfig;
@@ -26,6 +29,38 @@ use crate::{SignalRegistry, VisualizationRegistry};
 pub(crate) const PLOTS: &str = "plots";
 /// The surface of the graph HUD windows.
 pub(crate) const GRAPH_HUD: &str = "graph_hud";
+
+/// The kinds of tab whose instance is a plot's id and whose body is that
+/// plot's sheet. The plot tabs of this crate are one; a domain adds its own.
+#[derive(Resource)]
+pub struct PlotTabKinds(Vec<PanelId>);
+
+impl Default for PlotTabKinds {
+    fn default() -> Self {
+        Self(vec![VIZ_PANEL_KIND])
+    }
+}
+
+impl PlotTabKinds {
+    pub fn add(&mut self, kind: PanelId) {
+        if !self.0.contains(&kind) {
+            self.0.push(kind);
+        }
+    }
+
+    /// The plots that have a tab, in dock order.
+    fn plots(&self, layout: &WorkbenchSnapshot) -> Vec<u64> {
+        let mut plots = Vec::new();
+        for kind in &self.0 {
+            for plot in layout.instances_in_order(*kind) {
+                if !plots.contains(&plot) {
+                    plots.push(plot);
+                }
+            }
+        }
+        plots
+    }
+}
 
 /// What a sheet shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -64,16 +99,36 @@ pub(crate) fn host(ui: &mut egui::Ui, ctx: &mut PanelCtx, sheet: Sheet) -> Optio
     tab_page::leave_room(ui, ctx, surface.as_str(), 0, true, backdrop)
 }
 
+/// Leave the body of a plot's tab to the plot's sheet, and bind a channel that
+/// is dragged out of the signal browser and let go there.
+pub fn host_plot(ui: &mut egui::Ui, ctx: &mut PanelCtx, plot: VizId) {
+    let Some(page) = host(ui, ctx, Sheet::Plot(plot.raw())) else {
+        return;
+    };
+    let target = ui.interact(
+        page,
+        ui.id().with(("plot_drop_target", plot.raw())),
+        egui::Sense::hover(),
+    );
+    if let Some(payload) = target.dnd_release_payload::<crate::ChannelDragPayload>() {
+        ctx.trigger(BindChannelRequested {
+            viz: plot,
+            payload: (*payload).clone(),
+        });
+    }
+}
+
 /// One sheet for every open plot or grid tab and for every HUD.
 pub(crate) fn sync_sheets(
     layout: Res<WorkbenchSnapshot>,
+    kinds: Res<PlotTabKinds>,
     huds: Res<GraphHuds>,
     mut instances: ResMut<RuntimeUiInstances>,
 ) {
-    if !layout.is_changed() && !huds.is_changed() {
+    if !layout.is_changed() && !huds.is_changed() && !kinds.is_changed() {
         return;
     }
-    let plots = layout.instances_in_order(VIZ_PANEL_KIND).into_iter();
+    let plots = kinds.plots(&layout).into_iter();
     let grids = layout.instances_in_order(SIGNAL_GRID_KIND).into_iter();
     let tabs = plots
         .map(Sheet::Plot)
@@ -102,11 +157,24 @@ fn layout_of(world: &World, sheet: Sheet) -> (Vec<VizId>, usize, bool) {
 }
 
 /// What a plot says in place of its curves.
-fn waiting_note(world: &World, config: &VisualizationConfig) -> &'static str {
+fn waiting_note(
+    world: &World,
+    config: &VisualizationConfig,
+    overlay: Option<&PlotOverlay>,
+) -> String {
+    if overlay.is_some_and(|overlay| !overlay.series.is_empty()) {
+        return String::new();
+    }
     let signals = world.resource::<SignalRegistry>();
-    let mut shown = plot_charts::shown_bindings(config).peekable();
+    let hidden = overlay.is_some_and(|overlay| overlay.signals_hidden);
+    let mut shown = plot_charts::shown_bindings(config)
+        .filter(|_| !hidden)
+        .peekable();
     if shown.peek().is_none() {
-        return "No signals yet. Drop one here, or choose them in the options.";
+        let note = overlay.and_then(|overlay| overlay.note.clone());
+        return note.unwrap_or_else(|| {
+            "No signals yet. Drop one here, or choose them in the options.".into()
+        });
     }
     let recorded = |history: &crate::ScalarHistory| !history.is_empty();
     if shown.any(|binding| {
@@ -114,9 +182,9 @@ fn waiting_note(world: &World, config: &VisualizationConfig) -> &'static str {
             .scalar_history(&binding.source)
             .is_some_and(recorded)
     }) {
-        ""
+        String::new()
     } else {
-        "Waiting for telemetry…"
+        "Waiting for telemetry…".into()
     }
 }
 
@@ -151,11 +219,12 @@ fn publish_sheet(world: &mut World, sheet: Sheet) {
     let mut charts = Vec::with_capacity(configs.len());
     let mut cells = Vec::with_capacity(configs.len());
     for (config, style) in configs.iter().zip(&styles) {
-        let (chart, left_out) = plot_charts::chart(world, config, style, axis.clone());
+        let overlay = world.resource::<PlotOverlays>().of(config.id);
+        let (chart, left_out) = plot_charts::chart(world, config, style, axis.clone(), overlay);
         let caption = style.caption.clone().unwrap_or_default();
-        let mut note = waiting_note(world, config).to_owned();
+        let mut note = waiting_note(world, config, overlay);
         if left_out > 0 {
-            note = format!("{left_out} more signals are not drawn: a plot draws 16.");
+            note = format!("{left_out} more curves are not drawn: a plot draws 16.");
         }
         let across = chart.x.as_ref().map_or("time", |x| x.label.as_str());
         cells.push(ExposureValue::row(
@@ -204,7 +273,7 @@ fn publish_sheet(world: &mut World, sheet: Sheet) {
 /// Publish the sheets that are on screen, and take down the others' charts.
 pub(crate) fn publish_sheets(world: &mut World, mut published: Local<BTreeSet<Sheet>>) {
     let layout = world.resource::<WorkbenchSnapshot>();
-    let plots = layout.instances_in_order(VIZ_PANEL_KIND).into_iter();
+    let plots = world.resource::<PlotTabKinds>().plots(layout).into_iter();
     let grids = layout.instances_in_order(SIGNAL_GRID_KIND).into_iter();
     let mut sheets: Vec<(Sheet, bool)> = plots
         .map(Sheet::Plot)

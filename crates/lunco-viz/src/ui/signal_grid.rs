@@ -151,15 +151,13 @@ pub(super) fn configure_signal_grid(
                     entry.target_gid.get()
                 ));
             }
-            let meta = signals.meta(&source);
             let caption = if entry.caption.trim().is_empty() {
                 crate::humanize_identifier(&entry.signal)
             } else {
                 entry.caption.clone()
             };
             validate_plot_units(&entry.units)?;
-            let unit = meta.and_then(|m| m.unit.clone());
-            Ok((source, caption, unit, entry.units.clone()))
+            Ok((source, caption, entry.units.clone()))
         })
         .collect::<Result<Vec<_>, String>>()?;
     let previous = grids
@@ -168,7 +166,7 @@ pub(super) fn configure_signal_grid(
         .map(|g| g.plots.clone())
         .unwrap_or_default();
     let mut plots = Vec::with_capacity(resolved.len());
-    for (source, caption, unit, units) in resolved {
+    for (source, caption, units) in resolved {
         let existing = previous.iter().copied().find(|id| {
             registry
                 .get(*id)
@@ -188,9 +186,6 @@ pub(super) fn configure_signal_grid(
         config.title = caption.clone();
         let mut style = LinePlotStyle::load(&config);
         style.caption = Some(caption);
-        if existing.is_none() && units.is_empty() {
-            style.y_label = unit;
-        }
         style.set_units(units);
         style.save(&mut config);
         registry.insert(config);

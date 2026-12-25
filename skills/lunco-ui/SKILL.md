@@ -69,9 +69,13 @@ Analyze places the live viewport in the center and Graphs in the bottom dock,
 with Signals and Ports alongside. Lunica keeps the model workspace central;
 the Modelica view's **Graphs** toolbar button opens the canonical plot in a
 resizable bottom dock on demand, and **View → Lunica → Graphs** provides the
-same entry point. The plot's Variables and Runs pickers select result curves;
-live channels can also be chosen in Signals. Empty plots explain how to add
-data, and mixed-unit plots explain that they share one vertical axis. Author
+same entry point. A Graphs tab is a plot sheet: the finished runs are drawn in
+the same chart as the live signals. Tick result variables in Model State; the
+plot's options window (`ShowPlotOptions`, or "Signals and options" above the
+plot) lists the runs, "Colour by run", the ticked variables, New plot,
+Duplicate and Export CSV. A press in the plot sets the time cursor that
+DynamicSelect diagrams read. An empty plot says how to add data, and curves in
+different units share one axis without a unit. Author
 default placement through `assets/scripting/policy/workbench_perspectives.rhai`;
 increment the perspective revision when changing default placement so saved
 layouts adopt it. Hosts without a live viewport use a central graph. Verify
@@ -119,7 +123,8 @@ For small multiples, use `ConfigureSignalGrid` with an explicit source, signal
 and caption for every cell. Discover active scalar channels through
 `ListTelemetryChannels`; inspect allocated plot ids with `InspectSignalGrid`.
 Style them through `ConfigureLinePlot`, then open registered instance kind
-`signal_grid` as a dock tab; over the scene, use a graph HUD. The shared grid supports up to 64
+`signal_grid` as a tab, docked or in a floating host a perspective keeps over
+the scene. The shared grid supports up to 64
 channels and reuses native plots, rather than adding an alternate renderer or
 duplicating telemetry. A few cells support explanation; dense views show scope.
 An admitted channel can be plotted before its first sample; its native plot
@@ -134,9 +139,9 @@ are not linked. `ConfigureSignalGrid.sync_time_axes:false` opts out.
 Plot units are offered by the configurer, not inferred by the plot. Give each
 `ConfigureSignalGrid` entry `units:[#{symbol, scale, offset}]` (or set
 `ConfigureLinePlot.y_units`), default first; the plot draws a stored value `v`
-as `v * scale + offset`, labels the Y axis with the selected symbol, transforms
-the reference range, and lists the units in its context menu (`y_unit` selects
-one). Resolve the list from the channel's `unit`/`display_unit` with
+as `v * scale + offset`, labels the value axis with the selected symbol,
+transforms the reference range, and lists the units in its options window
+(`y_unit` selects one). Resolve the list from the channel's `unit`/`display_unit` with
 `engineering_units::plot_units(unit, display_unit)` so the shared UCUM catalog
 stays the only vocabulary; Crater Cup's `plot_units` is the exemplar. Without
 offered units a plot draws the stored unit.
@@ -159,12 +164,11 @@ changed by clicking another row. A missing pinned owner is
 reported visibly. The browser's Display menu controls its inline preview height
 without changing stored history or global UI scale.
 
-Use the native line plot toolbar's `Line` control to set curve thickness from
-0.5 to 8 logical pixels. It is saved per visualization in `LinePlotStyle` and
-uses the existing typed edit observer. Keep global UI zoom (the persisted
-interface scale, `workbench_appearance.interface_scale`) at the operator's
-preferred scale; curve width does not change typography or signal samples.
-Verify the saved width and rendered stroke in the actual plot panel.
+"Line width" in a plot's options window, or `ConfigureLinePlot.line_width`,
+sets curve thickness from 0.5 to 8 logical pixels. It is saved per
+visualization in `LinePlotStyle`. Keep global UI zoom (the persisted interface
+scale, `workbench_appearance.interface_scale`) at the operator's preferred
+scale; curve width does not change typography or signal samples.
 
 ## Camera windows and image controls
 

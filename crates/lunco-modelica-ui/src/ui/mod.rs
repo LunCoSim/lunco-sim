@@ -480,6 +480,8 @@ impl Plugin for ModelicaUiPlugin {
             .add_observer(panels::experiments::on_rerun_experiment_requested)
             .add_observer(panels::experiments::on_set_experiment_run_target_requested)
             .add_observer(panels::graphs::on_export_graph_requested)
+            .add_observer(panels::graphs::on_plot_picked)
+            .add_observer(panels::graphs::on_run_curve_removed)
             .add_observer(panels::model_view::on_sync_model_tab_requested)
             .add_observer(clear_modelica_selection_on_twin_closed)
             .init_resource::<LogBuffer>()
@@ -535,7 +537,23 @@ impl Plugin for ModelicaUiPlugin {
             // arrays + the variable catalog from `ExperimentsViewModel`,
             // rebuilt only when the twin's run set / sample totals change.
             .init_resource::<lunco_experiments_ui::ExperimentsViewModel>()
-            .add_systems(Update, panels::experiments::populate_experiments_view_model)
+            .add_systems(
+                Update,
+                (
+                    panels::experiments::populate_experiments_view_model,
+                    panels::graphs::publish_run_curves.run_if(
+                        bevy::time::common_conditions::on_real_timer(
+                            std::time::Duration::from_secs_f32(
+                                1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ,
+                            ),
+                        ),
+                    ),
+                    panels::graphs::feed_run_curves,
+                )
+                    .chain()
+                    .in_set(lunco_workbench_core::view_model::ViewModelSet)
+                    .after(lunco_workbench_core::WorkbenchSnapshotPublishSet),
+            )
             .insert_resource(crate::package_tree::PackageTreeCache::new())
             .add_systems(Update, browser_dispatch::drain_browser_actions)
             .add_systems(
@@ -575,6 +593,7 @@ impl Plugin for ModelicaUiPlugin {
             .add_systems(Startup, register_settings_submenu)
             .add_systems(Startup, register_edit_menu)
             .register_instance_panel(panels::graphs::ModelicaPlotPanel)
+            .add_systems(Startup, panels::graphs::install_plot_tabs)
             .init_resource::<lunco_experiments_ui::ExperimentVisibility>()
             .init_resource::<lunco_experiments_ui::PlotPanelStates>()
             .init_resource::<doc_pin::DocPinState>()
