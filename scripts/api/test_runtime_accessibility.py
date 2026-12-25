@@ -124,7 +124,7 @@ def main():
             # In particular an empty feed inventory must not suppress it.
             assert not execute(session, "InspectCameraFeeds")["views"]
             press_named("Image controls…")
-            wait_for(session, lambda: any(name == "Camera image controls" for _, name in tree()),
+            wait_for(session, lambda: any(name.startswith("Image of ") or name == "Camera image" for _, name in tree()),
                      "main camera image controls with no feeds")
             session.capture_screenshot(area / "main-camera-image-controls.png")
             print("PASS: main camera image controls open without a camera feed", flush=True)

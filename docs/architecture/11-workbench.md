@@ -1327,7 +1327,13 @@ releases every HUD-owned grid and plot, including while hidden. A new HUD is
 placed in the measured scene area; HUDs are excluded from offline capture.
 View → HUDs → Built-in HUDs includes **+ Add camera view** with the current view count and
 eight-view limit, so the first view can be opened without an existing camera
-window. The new view then uses its toolbar to select a live camera. Each camera
+window. The new view then uses its toolbar to select a live camera. A camera view
+window is a copy of the HTML surface `camera_view`
+(`crates/lunco-luncosim-ui/src/ui/camera_views.rs`): the **Camera** menu lists the
+scene cameras by vehicle and runs `ShowCameraInView`, the resolution menu runs
+`SetCameraFeedResolution`, **Image** opens the image controls, a property panel
+in the surface `camera_image_controls`, and `+` runs `AddCameraView`. Its
+position and size are in `RuntimeSurfaceLayouts`, like a graph HUD's. Each camera
 and graph window shows in one perspective only: the one it was added in from the
 menu or a window's `+`. Windows created with `CreateCameraFeed`, `CreateGraphHud`
 or the browser's **Show in HUD** belong to the View perspective until

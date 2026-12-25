@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**449 commands** across **64** crates. All documented.
+**452 commands** across **64** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -104,7 +104,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
 - [`lunco-luncosim-runtime`](#lunco-luncosim-runtime) (3 commands)
 - [`lunco-luncosim-services`](#lunco-luncosim-services) (2 commands)
-- [`lunco-luncosim-ui`](#lunco-luncosim-ui) (16 commands)
+- [`lunco-luncosim-ui`](#lunco-luncosim-ui) (19 commands)
 - [`lunco-modelica-api`](#lunco-modelica-api) (11 commands)
 - [`lunco-modelica-runtime`](#lunco-modelica-runtime) (1 command)
 - [`lunco-modelica-source-roots`](#lunco-modelica-source-roots) (1 command)
@@ -3610,6 +3610,14 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ### `lunco-luncosim-ui` <a id="lunco-luncosim-ui"></a>
 
+#### `AddCameraView`
+
+ Open a camera view in the perspective in view. Choose its camera in the
+ view, or with SetCameraFeed.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/camera_feed.rs`
+- *fields:* none — call with `AddCameraView` (no params)
+
 #### `ApplyBehaviourSource`
 
  Copy the running source of the selected script into the scene document.
@@ -3639,6 +3647,13 @@ actually call, with the fields the deserializer actually accepts. See the
 - *defined in:* `crates/lunco-luncosim-ui/src/ui/rhai_repl_panel.rs`
 - *fields:* none — call with `ClearRhaiConsole` (no params)
 
+#### `CloseCameraImageSettings`
+
+ Close the image controls.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/camera_feed.rs`
+- *fields:* none — call with `CloseCameraImageSettings` (no params)
+
 #### `DismissDatasetProvisioning`
 
  Dismiss the current dataset provisioning notice for the named presentation
@@ -3663,7 +3678,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `InspectCameraHudWindows`
 
- Inspect the camera HUD windows actually drawn during the last UI pass.
+ Where the camera view windows, the image controls and the open list of the
+ main camera selector are on screen.
 
 - *defined in:* `crates/lunco-luncosim-ui/src/ui/camera_feed.rs`
 - *fields:* none — call with `InspectCameraHudWindows` (no params)
@@ -3725,13 +3741,26 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `ShowCameraImageSettings`
 
- Open live image controls. Omitted source follows the selected main camera.
+ Open the image controls of one camera view, or of one scene camera. With
+ neither, they follow the selected main camera.
 
 - *defined in:* `crates/lunco-luncosim-ui/src/ui/camera_feed.rs`
 
 | Field | Type | Description |
 |---|---|---|
 | `source` | `Option < GlobalEntityId >` |   |
+| `feed` | `Option < u64 >` |   |
+
+#### `ShowCameraInView`
+
+ Show a scene camera in a camera view. The view is named after the camera.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/camera_views.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `feed` | `u64` |   |
+| `camera` | `GlobalEntityId` |   |
 
 #### `ToggleDatasetDetails`
 

@@ -211,8 +211,10 @@ Windowed LunCoSim supports up to eight live camera windows. Call
 `CreateCameraFeed` for an independent id, then
 `SetCameraFeed { feed, source: <exact camera gid>, label, width, height }`.
 Omitted `feed` selects primary view 1. `RemoveCameraFeed` releases a window;
-`InspectCameraFeeds` reports all selections. Native windows provide a camera
-picker, resolution menu, new-view button, move, resize and close. Use
+`InspectCameraFeeds` reports all selections. Each view's window is a copy of
+the HTML surface `camera_view` with a camera menu, a resolution menu, image
+controls, a new-view button, move, resize and close; probe it as
+`camera_view-<feed>` with `InspectRuntimeUiNodes`. Use
 `SetCameraFeedResolution { feed, match_window, width, height }` for fixed pixels
 or live image-area matching. The menu also copies the app window's current
 physical dimensions. Omitted dimensions in `SetCameraFeed` preserve the view's

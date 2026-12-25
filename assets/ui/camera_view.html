@@ -1,0 +1,30 @@
+<template>
+  <!-- A camera view: a window over the scene with a camera's live image (crates/lunco-luncosim-ui/src/ui/camera_views.rs). -->
+  <property name="title">Camera view</property>
+  <property name="feed">0</property>
+  <property name="resolution">Res</property>
+  <property name="image_w">100%</property>
+  <property name="image_h">100%</property>
+  <node id="camera-view" tag:class="hud-window">
+    <node tag:class="hud-head" tag:ui_drag_handle="true">
+      <text tag:class="camera-title">{title}</text>
+      <node tag:class="hud-buttons">
+        <menu tag:ui_label="Camera" tag:ui_source="cameras" tag:ui_action="camera_view.source" tag:feed="{feed}"
+              tag:ui_tooltip="Choose the camera this view shows" />
+        <menu tag:ui_label="{resolution}" tag:aria_label="Resolution" tag:ui_source="resolutions" tag:ui_action="camera_view.resolution" tag:feed="{feed}"
+              tag:ui_tooltip="Render resolution. Window follows the size of this view." />
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="camera_view.image" tag:feed="{feed}"
+                tag:ui_tooltip="Exposure, depth and sensor noise of this view"><text>Image</text></button>
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="camera_view.add"
+                tag:ui_tooltip="New camera view (up to eight)"><text>+</text></button>
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="camera_view.close" tag:feed="{feed}"
+                tag:ui_tooltip="Close this view"><text>×</text></button>
+      </node>
+    </node>
+    <node tag:class="camera-body">
+      <text tag:class="camera-empty" tag:ui_show="!bound">Choose a camera to start this view.</text>
+      <node tag:class="camera-image" tag:ui_show="bound" tag:camera_feed="{feed}"></node>
+    </node>
+    <node tag:class="hud-grip" tag:ui_resize_handle="true"></node>
+  </node>
+</template>

@@ -212,6 +212,14 @@ impl RuntimeUiSurface {
         &self.layout_id
     }
 
+    /// Where the surface is placed, in logical pixels; `None` until it is
+    /// mounted and placed.
+    pub fn placed_rect(&self) -> Option<egui::Rect> {
+        self.applied_placement
+            .filter(|_| self.mounted)
+            .map(|placement| placement.rect)
+    }
+
     /// Return whether HUI has mounted the retained surface tree.
     pub fn is_mounted(&self) -> bool {
         self.mounted

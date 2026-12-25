@@ -5,9 +5,22 @@ use bevy_hui::prelude::Tags;
 use lunco_capture::camera_feed::CameraFeeds;
 use lunco_core::{DiagnosticSeverity, RuntimeDiagnostic, RuntimeDiagnostics};
 use lunco_render::camera_image::CameraImagePresentation;
-use lunco_ui::{RuntimeUiImagePending, RuntimeUiSurface};
+use lunco_ui::{RuntimeUiImagePending, RuntimeUiSurface, instance_surface};
+use std::collections::{BTreeMap, BTreeSet};
 
 const PRODUCER: &str = "camera-feed-runtime-ui";
+/// The surface of the camera view windows; each view has a copy of it.
+pub(super) const VIEW_SURFACE: &str = "camera_view";
+
+/// Where the camera views are drawn.
+#[derive(Resource, Default, PartialEq)]
+pub(super) struct CameraFeedNodes {
+    /// The views a visible node of an authored surface shows. Such a view has
+    /// no window of its own.
+    pub(super) authored: BTreeSet<u64>,
+    /// The image node of each view's own window.
+    pub(super) windows: BTreeMap<u64, Entity>,
+}
 
 #[derive(Component)]
 struct BoundCameraFeedImage;
@@ -18,6 +31,7 @@ struct BoundCameraMarker {
 }
 
 pub(super) fn install(app: &mut App) {
+    app.init_resource::<CameraFeedNodes>();
     app.add_systems(
         PostUpdate,
         bind_camera_feed_images
@@ -136,8 +150,9 @@ fn bind_camera_feed_images(
     mut commands: Commands,
     feeds: Option<Res<CameraFeeds>>,
     receipts: Query<&CameraImagePresentation>,
-    roots: Query<(), With<RuntimeUiSurface>>,
+    roots: Query<&RuntimeUiSurface>,
     parents: Query<&ChildOf>,
+    mut drawn: ResMut<CameraFeedNodes>,
     nodes: Query<
         (
             Entity,
@@ -153,6 +168,8 @@ fn bind_camera_feed_images(
     mut diagnostics: ResMut<RuntimeDiagnostics>,
 ) {
     let mut findings = Vec::new();
+    let mut found = CameraFeedNodes::default();
+    let window_prefix = instance_surface(VIEW_SURFACE, "");
     for (entity, tags, name, visible, image, owned, pending) in &nodes {
         let source = tags.tags().get("camera_feed");
         if tags.tags().contains_key("camera_marker") {
@@ -163,9 +180,11 @@ fn bind_camera_feed_images(
         }
         let mut current = entity;
         let mut admitted = false;
+        let mut window = false;
         loop {
-            if roots.contains(current) {
+            if let Ok(root) = roots.get(current) {
                 admitted = true;
+                window = root.id().starts_with(&window_prefix);
                 break;
             }
             let Ok(parent) = parents.get(current) else {
@@ -182,10 +201,17 @@ fn bind_camera_feed_images(
                 .remove::<(ImageNode, BoundCameraFeedImage, RuntimeUiImagePending)>();
             continue;
         };
-        let selected = source
-            .parse::<u64>()
-            .ok()
-            .and_then(|id| feeds.as_ref()?.instances.get(&id));
+        let view = source.parse::<u64>().ok();
+        match view {
+            Some(view) if window => {
+                found.windows.insert(view, entity);
+            }
+            Some(view) if visible.get() => {
+                found.authored.insert(view);
+            }
+            _ => {}
+        }
+        let selected = view.and_then(|id| feeds.as_ref()?.instances.get(&id));
         let ready_image = selected
             .filter(|feed| feed.image_ready(&receipts))
             .and_then(|feed| feed.image.as_ref());
@@ -235,6 +261,9 @@ fn bind_camera_feed_images(
                 });
             }
         }
+    }
+    if *drawn != found {
+        *drawn = found;
     }
     let current: Vec<_> = diagnostics
         .findings

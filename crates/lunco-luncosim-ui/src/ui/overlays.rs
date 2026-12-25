@@ -154,7 +154,7 @@ fn register_hud_settings_menu(world: &mut World) {
                     )
                     .clicked()
                 {
-                    ctx.trigger(super::camera_feed::AddCameraHud);
+                    ctx.trigger(super::camera_feed::AddCameraView {});
                 }
             });
         } else {

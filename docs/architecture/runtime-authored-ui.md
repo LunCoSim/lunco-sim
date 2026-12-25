@@ -695,8 +695,8 @@ regions cannot occupy the Guidance dock. Camera status uses the host
 `interactive_scene_view` gate rather than a fixed perspective identity; a
 Twin-authored scene perspective can retain camera selection. Native camera image
 controls, graph HUDs and camera windows share the same interactive scene
-visibility condition; camera window and selector popup bounds are published by
-their actual renderers and available through `InspectCameraHudWindows`.
+visibility condition; `InspectCameraHudWindows` reports where the camera view
+windows and the image controls are on screen.
 
 Surface policy is authored in Twin Rhai where it is project-specific. Do not
 persist live progress, current selection, or network state in the Twin merely
@@ -2278,7 +2278,9 @@ negative cases. Independent camera image windows are owned by
 [`lunco-capture`](render-decoupling.md#live-camera-observations), with exact
 camera selection and per-view render targets. An admitted HUI surface may bind
 the same native GPU image using `<node tag:camera_feed="1">`. This suppresses
-the duplicate floating camera window while that authored image is visible.
+the duplicate floating camera window while that authored image is visible. The
+floating window is itself such a surface: a copy of `camera_view` for each view,
+whose image node carries the same tag.
 The app binds the existing image handle; there is no image-file round trip,
 additional renderer, camera pose writer or alternate hit-test system.
 
