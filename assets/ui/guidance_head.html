@@ -1,0 +1,16 @@
+<template>
+<!-- The title of a guidance card with its buttons. -->
+<node tag:class="guide-row guide-top">
+  <node tag:class="guide-head">
+    <text tag:class="guide-title">{text}</text>
+    <node tag:class="guide-buttons">
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="guidance.card" tag:card="{card}" tag:act="collapse"
+              tag:ui_tooltip="{collapse_tip}"><text>{collapse}</text></button>
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="guidance.card" tag:card="{card}" tag:act="{dock_act}"
+              tag:ui_tooltip="{dock_tip}"><text>{dock}</text></button>
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="guidance.card" tag:card="{card}" tag:act="hide"
+              tag:ui_tooltip="Hide HUD · reopen using View → HUDs"><text>×</text></button>
+    </node>
+  </node>
+</node>
+</template>

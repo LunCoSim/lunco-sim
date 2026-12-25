@@ -1,21 +1,15 @@
-//! Generic retained-telemetry sparkline.
+//! A sparkline of a series of values, for the egui status bar.
 //!
-//! Retained telemetry signals and application-owned scalar histories use the
-//! same painter. Each caller supplies history from its owning runtime resource;
-//! this widget keeps only derived display points and statistics.
+//! The caller owns the series and passes it each frame; nothing is kept here.
 
-use std::sync::Arc;
-
-use egui::{Color32, Id, Response, Sense, Stroke, Ui, Vec2};
+use egui::{Color32, Response, Sense, Stroke, Ui, Vec2};
 use lunco_theme::Theme;
 
 use crate::plot_fmt::decimate_min_max;
-use crate::signal::{ScalarHistory, SignalRef, SignalRegistry};
 
-/// Optional reference line and sizing policy for a telemetry sparkline.
+/// Optional reference line and sizing policy for a sparkline.
 #[derive(Clone, Copy, Debug)]
 pub struct TelemetrySparklineOptions {
-    pub id: Id,
     pub width: f32,
     pub height: f32,
     pub reference_y: Option<f64>,
@@ -27,7 +21,6 @@ pub struct TelemetrySparklineOptions {
 impl Default for TelemetrySparklineOptions {
     fn default() -> Self {
         Self {
-            id: Id::new("telemetry_sparkline"),
             width: 96.0,
             height: 18.0,
             reference_y: None,
@@ -37,22 +30,13 @@ impl Default for TelemetrySparklineOptions {
     }
 }
 
-/// Retained statistics for a scalar channel's current history window.
+/// Statistics of the values a sparkline shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TelemetrySparklineStats {
     pub min: f64,
     pub max: f64,
     pub p99: f64,
     pub latest: f64,
-}
-
-/// Calculate display statistics without changing the retained signal history.
-pub fn telemetry_history_stats(history: &ScalarHistory) -> Option<TelemetrySparklineStats> {
-    let values = history
-        .iter()
-        .map(|sample| sample.value)
-        .collect::<Vec<_>>();
-    telemetry_values_stats(&values)
 }
 
 /// Calculate display statistics for an ordered slice of scalar measurements.
@@ -79,104 +63,6 @@ pub fn telemetry_values_stats(values: &[f64]) -> Option<TelemetrySparklineStats>
         p99,
         latest: latest.expect("finite values have a latest sample"),
     })
-}
-
-/// Read cached statistics for a retained signal without rebuilding its history.
-pub fn cached_telemetry_sparkline_stats(
-    ctx: &egui::Context,
-    id: Id,
-    signal: &SignalRef,
-) -> Option<TelemetrySparklineStats> {
-    crate::scene_state::scene_data(ctx, |data| {
-        data.get_temp::<Arc<CachedSparkline>>(id.with("history"))
-            .filter(|cached| cached.signal == *signal)
-            .and_then(|cached| cached.stats)
-    })
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct HistoryFingerprint {
-    len: usize,
-    first_time: u64,
-    last_time: u64,
-    last_value: u64,
-}
-
-fn history_fingerprint(history: &ScalarHistory) -> HistoryFingerprint {
-    HistoryFingerprint {
-        len: history.len(),
-        first_time: history.front().map_or(0, |sample| sample.time.to_bits()),
-        last_time: history.back().map_or(0, |sample| sample.time.to_bits()),
-        last_value: history.back().map_or(0, |sample| sample.value.to_bits()),
-    }
-}
-
-#[derive(Clone)]
-struct CachedSparkline {
-    signal: SignalRef,
-    fingerprint: HistoryFingerprint,
-    width: u32,
-    points: Vec<[f64; 2]>,
-    stats: Option<TelemetrySparklineStats>,
-}
-
-/// Paint a compact line for one retained scalar telemetry channel.
-///
-/// The history is copied and decimated only when the channel's retained
-/// fingerprint or the pixel width changes. Stable UI frames reuse the cached
-/// screen-ready points; the `SignalRegistry` remains the sole sample owner.
-pub fn render_telemetry_sparkline(
-    ui: &mut Ui,
-    registry: Option<&SignalRegistry>,
-    signal: &SignalRef,
-    theme: &Theme,
-    options: TelemetrySparklineOptions,
-) -> (Response, Option<TelemetrySparklineStats>) {
-    let (rect, response) = ui.allocate_exact_size(
-        Vec2::new(options.width.max(1.0), options.height.max(1.0)),
-        Sense::hover(),
-    );
-    let Some(history) = registry.and_then(|registry| registry.scalar_history(signal)) else {
-        return (response, None);
-    };
-    let fingerprint = history_fingerprint(history);
-    let width = rect.width().round().max(1.0) as u32;
-    let cache_id = options.id.with("history");
-    let cached = crate::scene_state::scene_data(ui.ctx(), |data| {
-        data.get_temp::<Arc<CachedSparkline>>(cache_id)
-            .filter(|cached| {
-                cached.signal == *signal
-                    && cached.fingerprint == fingerprint
-                    && cached.width == width
-            })
-    });
-    let cached = cached.unwrap_or_else(|| {
-        let raw: Vec<[f64; 2]> = history
-            .iter()
-            .map(|sample| [sample.time, sample.value])
-            .collect();
-        let points = decimate_min_max(&raw, rect.width(), None).unwrap_or(raw);
-        let cached = Arc::new(CachedSparkline {
-            signal: signal.clone(),
-            fingerprint,
-            width,
-            points,
-            stats: telemetry_history_stats(history),
-        });
-        crate::scene_state::scene_data(ui.ctx(), |data| data.insert_temp(cache_id, cached.clone()));
-        cached
-    });
-
-    paint_sparkline(
-        ui,
-        rect,
-        &cached.points,
-        cached.stats,
-        &signal.path,
-        theme,
-        options,
-        response,
-    )
 }
 
 /// Render a sparkline from an application-level series retained by its owner.
@@ -209,26 +95,6 @@ pub fn render_values_sparkline(
         options,
         response,
     )
-}
-
-/// Draw `(time, value)` samples in given limits, `[start, end]` and `[low,
-/// high]`. A sample that is not finite is a gap in the line.
-pub fn render_timed_sparkline(
-    ui: &mut Ui,
-    points: &[(f64, f64)],
-    time: [f64; 2],
-    values: [f64; 2],
-    theme: &Theme,
-    options: TelemetrySparklineOptions,
-) -> Response {
-    let (rect, response) = ui.allocate_exact_size(
-        Vec2::new(options.width.max(1.0), options.height.max(1.0)),
-        Sense::hover(),
-    );
-    let points: Vec<[f64; 2]> = points.iter().map(|&(time, value)| [time, value]).collect();
-    let line_color = options.line_color.unwrap_or(theme.tokens.accent);
-    paint_line(ui, rect, &points, time, values, line_color, theme, options);
-    response
 }
 
 fn paint_sparkline(
@@ -334,24 +200,4 @@ fn paint_line(
         Stroke::new(0.5, theme.tokens.text_subdued.gamma_multiply(0.55)),
         egui::StrokeKind::Inside,
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::signal::ScalarSample;
-
-    #[test]
-    fn history_stats_are_generic_and_keep_native_values() {
-        let mut history = ScalarHistory::new(8);
-        for value in [1.0, 2.0, 3.0, 100.0] {
-            history.push(ScalarSample { time: value, value });
-        }
-
-        let stats = telemetry_history_stats(&history).expect("history statistics");
-        assert_eq!(stats.min, 1.0);
-        assert_eq!(stats.max, 100.0);
-        assert_eq!(stats.latest, 100.0);
-        assert_eq!(stats.p99, 100.0);
-    }
 }

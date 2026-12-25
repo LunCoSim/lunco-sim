@@ -226,9 +226,13 @@ live depth/noise controls, follow [camera windows](../lunco-ui/SKILL.md#camera-w
 Run `scripts/api/test_camera_views.py --port <free-port>` for the windowed
 pixel and world-fixed-sky gate. Capture only after the view reports `ready`.
 
-Named guided cards accept `SetGuidedHudLayout { hud, title, width, text_scale,
-draggable }`. Layout is scene scoped and exposed in `InspectGuidedHud`; invalid
-bounds reject before mutation. A card's context menu changes the same settings.
+Named guided cards accept `SetGuidedHudLayout { hud, title, width, text_scale }`.
+Layout is scene scoped and exposed in `InspectGuidedHud`; invalid bounds reject
+before mutation. The cards are HTML (`assets/ui/guidance_*.html`, surfaces
+`guided_hud` and `tutorial_guidance`): find their nodes with
+`InspectRuntimeUiNodes` and press their buttons with `PressRuntimeUiNode` or
+`ActOnGuidedHudCard { card, act, action }`, where `card` is the `key` that
+`InspectGuidedHud` reports.
 Twin Rhai owns which telemetry lines to publish, and can retain chosen groups
 through existing Twin settings. `guided_hud_layout.rhai` covers layout admission
 and rejection. HUI control surfaces remain configurable through their Twin

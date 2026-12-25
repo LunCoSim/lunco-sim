@@ -1353,9 +1353,11 @@ preferences for guidance, general authored runtime HUDs and camera windows.
 of current HUDs; showing overrides the default HUD permission but does not
 override perspective, exposure or lifecycle gates.
 Essential overlays and modal/dock-panel workflow surfaces remain
-lifecycle-controlled. Guidance cards share one content renderer and action
-lease between their floating card and the **Guidance** dock, with minimize,
-hide and float/dock controls. Opening the first right-side dock in a
+lifecycle-controlled. Guidance cards are HTML: the floating cards are the rows
+of the surface `guided_hud`, stacked at the top left of the scene, and the
+docked ones the rows of the **Guidance** panel (`tutorial_guidance`). Both use
+the row templates `assets/ui/guidance_*.html` and one action lease, with
+minimize, hide and float/dock buttons that run `ActOnGuidedHudCard`. Opening the first right-side dock in a
 scene-only perspective materializes the scene viewport as its own central
 leaf and splits the inspector beside it; the guidance panel cannot become
 a full-window replacement for the scene. Floating or hiding the final docked

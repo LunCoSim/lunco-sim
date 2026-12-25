@@ -62,6 +62,8 @@ fn on_action(ctx) {
     if action == "signals.menu" { return cmd("ActOnTreeRow", #{ tree: "telemetry_browser", row: parameters.row, act: "menu", value: parameters.item }); }
     if action == "signals.telemetry_on" { return cmd("ControlTelemetry", #{ enabled: true }); }
     if action == "signals.display" { return signals_display(parameters.key); }
+    if action == "guidance.card" { return cmd("ActOnGuidedHudCard", #{ card: parameters.card, act: parameters.act }); }
+    if action == "guidance.press" { return cmd("ActOnGuidedHudCard", #{ card: parameters.card, act: "press", action: parameters.item }); }
     if action == "graph_hud.options" { return cmd("ShowPlotOptions", #{ hud: parse_int(parameters.hud) }); }
     if action == "graph_hud.add" { return cmd("CreateGraphHud", #{ here: true }); }
     if action == "graph_hud.close" { return cmd("RemoveGraphHud", #{ hud: parse_int(parameters.hud) }); }

@@ -124,7 +124,7 @@ fn on_start(me, ctx) {
     }
     hud_perspectives("lunar_rover_lab", []);
     if !is_unattended() {
-        lab_require(cmd("SetGuidedHudLayout", #{hud: "lunar_rover_lab", title: "Lunar Rover Lab", width: 360.0, text_scale: 1.0, draggable: true}));
+        lab_require(cmd("SetGuidedHudLayout", #{hud: "lunar_rover_lab", title: "Lunar Rover Lab", width: 360.0, text_scale: 1.0}));
         lab_require(cmd("ActivatePerspective", #{id: "sandbox_view"}));
         lab_camera(this.doc);
         let marker = find_path("/RoverLab/Flag");

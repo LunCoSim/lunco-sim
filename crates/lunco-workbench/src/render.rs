@@ -1991,7 +1991,6 @@ pub(crate) fn render_status_bar_inner(
         if perf_enabled {
             let perf_width = status_bar_perf_width(ui.available_width(), right_widths.perf);
             if perf_width > 0.0 {
-                let sparkline_id = ui.id().with("engine_frame_time");
                 ui.allocate_ui_with_layout(
                     egui::vec2(perf_width, 18.0),
                     egui::Layout::right_to_left(egui::Align::Center),
@@ -2025,7 +2024,6 @@ pub(crate) fn render_status_bar_inner(
                             "engine.frame_time",
                             theme,
                             TelemetrySparklineOptions {
-                                id: sparkline_id,
                                 width: sparkline_width,
                                 height: 18.0,
                                 reference_y: Some(16.67),

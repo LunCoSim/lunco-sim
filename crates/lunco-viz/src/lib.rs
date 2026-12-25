@@ -34,8 +34,6 @@ mod plot_sheets;
 #[cfg(feature = "ui")]
 pub mod registry;
 #[cfg(feature = "ui")]
-mod scene_state;
-#[cfg(feature = "ui")]
 mod shared_time_axis;
 pub mod signal;
 #[cfg(feature = "ui")]
@@ -84,9 +82,8 @@ pub use telemetry_browser::{
 };
 #[cfg(feature = "ui")]
 pub use telemetry_sparkline::{
-    TelemetrySparklineOptions, TelemetrySparklineStats, cached_telemetry_sparkline_stats,
-    render_telemetry_sparkline, render_timed_sparkline, render_values_sparkline,
-    telemetry_history_stats, telemetry_values_stats,
+    TelemetrySparklineOptions, TelemetrySparklineStats, render_values_sparkline,
+    telemetry_values_stats,
 };
 #[cfg(feature = "ui")]
 pub use view::{ViewKind, ViewTarget};
@@ -133,7 +130,6 @@ impl Plugin for LuncoVizPlugin {
         if !app.is_plugin_added::<lunco_signal::SignalRegistryPlugin>() {
             app.add_plugins(lunco_signal::SignalRegistryPlugin);
         }
-        scene_state::install(app);
         app.insert_resource(SignalRegistry::with_default_capacity(
             DEFAULT_SIGNAL_HISTORY,
         ))
