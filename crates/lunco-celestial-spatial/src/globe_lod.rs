@@ -1036,6 +1036,7 @@ pub(crate) struct GlobeLodUpdateSignals<'w, 's> {
     tiles: Query<'w, 's, &'static GlobeTiles>,
     ready: Query<'w, 's, (), Added<ShaderLookReady>>,
     changed_visibility: Query<'w, 's, (), Changed<Visibility>>,
+    changed_inherited_visibility: Query<'w, 's, (), Changed<InheritedVisibility>>,
     removed_ready: RemovedComponents<'w, 's, ShaderLookReady>,
     removed_handoff: RemovedComponents<'w, 's, GlobeHandoff>,
 }
@@ -1071,6 +1072,14 @@ pub(crate) fn globe_lod_update_due(
         tiles
             .collar_entity
             .is_some_and(|entity| signals.changed_visibility.contains(entity))
+    }) {
+        return true;
+    }
+
+    // The authored body prim was hidden or shown.
+    if signals.lods.iter().any(|lod| {
+        lod.authored_look_source
+            .is_some_and(|source| signals.changed_inherited_visibility.contains(source))
     }) {
         return true;
     }
@@ -1475,6 +1484,28 @@ fn camera_position_in_surface_grid(
         .map(|(position, _)| position)
 }
 
+/// Whether the prim that declares the body is shown.
+///
+/// The globe is what that prim images: USD `visibility = "invisible"` on the
+/// body, or on a prim above it, hides the globe with everything else under the
+/// prim. The tiles hang on the body's surface grid and not under the prim, so
+/// its visibility does not reach them by inheritance; the reconciler carries
+/// it. A body without an authored prim is always shown.
+fn authored_body_is_shown(lod: &GlobeLod, inherited: &Query<&InheritedVisibility>) -> bool {
+    lod.authored_look_source
+        .and_then(|source| inherited.get(source).ok())
+        .is_none_or(|shown| shown.get())
+}
+
+/// A tile is drawn when its body is shown and the tile is part of the cover.
+fn tile_visibility(body_shown: bool, in_cover: bool) -> Visibility {
+    if body_shown && in_cover {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    }
+}
+
 /// Per-frame: stream each body's cube-sphere tile set against the camera.
 pub(crate) fn update_globe_lod(
     mut commands: Commands,
@@ -1493,6 +1524,7 @@ pub(crate) fn update_globe_lod(
     q_spatial: Query<(Option<&CellCoord>, &Transform)>,
     material_ready: Query<(), With<ShaderLookReady>>,
     visibility: Query<&Visibility>,
+    inherited_visibility: Query<&InheritedVisibility>,
     mut bodies: Query<(Entity, &GlobeLod, &mut GlobeTiles, Option<&GlobeHandoff>)>,
 ) {
     // The presentation owner binds the camera for both window and image
@@ -1981,12 +2013,9 @@ pub(crate) fn update_globe_lod(
         // Visibility is one exact quadtree partition. This is the critical LOD
         // invariant: no coplanar parent/child overlap (z-fighting/brightness
         // squares), and no newly-created but materially-unready replacement.
+        let body_shown = authored_body_is_shown(lod, &inherited_visibility);
         for (coord, entity) in &tiles.resident {
-            let target = if draw.contains(coord) {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            };
+            let target = tile_visibility(body_shown, draw.contains(coord));
             if visibility
                 .get(*entity)
                 .is_ok_and(|current| *current == target)
@@ -2000,11 +2029,7 @@ pub(crate) fn update_globe_lod(
         if let Some(entity) = tiles.collar_entity
             && handoff.is_some_and(|handoff| handoff.terrain_source().is_none())
         {
-            let target = if material_ready.contains(entity) {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            };
+            let target = tile_visibility(body_shown, material_ready.contains(entity));
             if !visibility
                 .get(entity)
                 .is_ok_and(|current| *current == target)
@@ -2563,6 +2588,36 @@ mod tests {
         assert!((just_outside - edge).abs() < 0.001);
         assert!(collar.height_at(125.0, 0.0) > globe.height_at(125.0, 0.0));
         assert_eq!(collar.height_at(200.0, 0.0), globe.height_at(200.0, 0.0));
+    }
+
+    /// `visibility = "invisible"` on the body's prim hides its globe: the
+    /// tiles are not under the prim, so the reconciler carries the prim's
+    /// visibility to them.
+    #[test]
+    fn an_invisible_body_prim_draws_no_tile() {
+        use bevy::ecs::system::SystemState;
+
+        let mut world = World::new();
+        let shown = world.spawn(InheritedVisibility::VISIBLE).id();
+        let hidden = world.spawn(InheritedVisibility::HIDDEN).id();
+        let lod = |source| GlobeLod {
+            radius_m: 1.0,
+            surface_grid: Entity::PLACEHOLDER,
+            look: lunco_materials::ShaderLook::new("shaders/blueprint.wesl"),
+            authored_look_source: source,
+            res: 8,
+            max_lod: 1,
+            lod_distance_factor: 1.0,
+        };
+        let mut state = SystemState::<Query<&InheritedVisibility>>::new(&mut world);
+        let inherited = state.get(&world).expect("a query is always valid");
+        assert!(authored_body_is_shown(&lod(Some(shown)), &inherited));
+        assert!(!authored_body_is_shown(&lod(Some(hidden)), &inherited));
+        assert!(authored_body_is_shown(&lod(None), &inherited), "a body of the host has no prim to hide");
+
+        assert_eq!(tile_visibility(true, true), Visibility::Inherited);
+        assert_eq!(tile_visibility(true, false), Visibility::Hidden);
+        assert_eq!(tile_visibility(false, true), Visibility::Hidden, "no tile of a hidden body is drawn");
     }
 
     #[test]
