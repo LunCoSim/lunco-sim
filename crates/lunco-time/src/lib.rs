@@ -39,7 +39,7 @@ pub use stepping::{SimulationStepControl, StepReply, StepSimulation, fixed_cycle
 pub mod recording_clock;
 pub use recording_clock::{
     AdvanceRecordingClock, HoldRecordingClock, PresentCompletedTick, RecordingClock,
-    RecordingClockSet, RecordingClockState,
+    RecordingClockSet, RecordingClockState, RecordingClockWait,
 };
 
 mod realtime;

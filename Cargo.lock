@@ -9454,6 +9454,7 @@ dependencies = [
  "bevy",
  "bevy_transform_interpolation",
  "big_space",
+ "crossbeam-channel",
  "lunco-assets-catalog",
  "lunco-assets-datasets",
  "lunco-assets-runtime",

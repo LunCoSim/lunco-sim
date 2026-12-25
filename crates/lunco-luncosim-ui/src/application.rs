@@ -582,6 +582,8 @@ struct GuiOptions {
     record_preset: lunco_capture::screenshot::OfflineVideoPreset,
     /// `--record-allow-sleep` was not given: a take keeps the computer awake.
     record_keep_awake: bool,
+    /// `--record-profile`: a take reports where a picture's time goes.
+    record_profile: bool,
     recording: Option<lunco_capture::screenshot::OfflineRecordingRequest>,
     record_limit: Option<lunco_capture::screenshot::OfflineRecordLimit>,
     startup_scene: Option<String>,
@@ -596,6 +598,7 @@ impl GuiOptions {
             render_quality: parse_render_quality(args)?,
             record_preset: parse_record_preset(args)?,
             record_keep_awake: !args.iter().any(|arg| arg == "--record-allow-sleep"),
+            record_profile: args.iter().any(|arg| arg == "--record-profile"),
             recording,
             record_limit,
             startup_scene: lunco_luncosim_runtime::startup_scene_arg(args)?,
@@ -607,18 +610,82 @@ impl GuiOptions {
     fn install_recording(
         preset: lunco_capture::screenshot::OfflineVideoPreset,
         keep_awake: bool,
+        profile: bool,
         recording: Option<lunco_capture::screenshot::OfflineRecordingRequest>,
         record_limit: Option<lunco_capture::screenshot::OfflineRecordLimit>,
         app: &mut App,
     ) {
         app.insert_resource(lunco_capture::screenshot::OfflineVideoSettings { preset });
         app.insert_resource(lunco_capture::screenshot::OfflineRecordingKeepAwake(keep_awake));
+        if profile {
+            // The render passes time themselves on the card only when asked to.
+            app.insert_resource(lunco_capture::screenshot::OfflineRecordingProfile::default());
+            if !app.is_plugin_added::<bevy::render::diagnostic::RenderDiagnosticsPlugin>() {
+                app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+            }
+            app.add_systems(Last, report_model_steps_of_a_take);
+        }
         if let Some(request) = recording {
             app.insert_resource(request);
         }
         if let Some(limit) = record_limit {
             app.insert_resource(limit);
         }
+    }
+}
+
+/// `--record-profile`: what a step of each co-simulated model cost its worker
+/// during the take, in the World that simulates them.
+fn report_model_steps_of_a_take(
+    state: Res<lunco_capture::screenshot::OfflineRecordingState>,
+    steps: Option<Res<lunco_modelica_runtime::ModelicaStepDiagnostics>>,
+    names: Query<&Name>,
+    mut at_start: Local<Option<bevy::platform::collections::HashMap<Entity, (u64, u64)>>>,
+) {
+    let Some(steps) = steps else { return };
+    match (state.active, at_start.as_ref()) {
+        (true, None) => {
+            *at_start = Some(
+                steps
+                    .participants()
+                    .map(|(model, cost)| (model, (cost.samples, cost.total_worker_step_duration_ns)))
+                    .collect(),
+            );
+        }
+        (false, Some(before)) => {
+            let mut models: Vec<(String, f64, u64, f64, f64)> = steps
+                .participants()
+                .filter_map(|(model, cost)| {
+                    let (samples, total) = before.get(&model).copied().unwrap_or_default();
+                    let taken = cost.samples.checked_sub(samples).filter(|taken| *taken > 0)?;
+                    let spent = cost.total_worker_step_duration_ns.saturating_sub(total);
+                    Some((
+                        names
+                            .get(model)
+                            .map_or_else(|_| format!("{model}"), |name| name.to_string()),
+                        spent as f64 / 1.0e6 / taken as f64,
+                        taken,
+                        cost.max_worker_step_duration_ns as f64 / 1.0e6,
+                        cost.max_response_latency_ns as f64 / 1.0e6,
+                    ))
+                })
+                .collect();
+            models.sort_by(|a, b| b.1.total_cmp(&a.1));
+            if !models.is_empty() {
+                let list: Vec<String> = models
+                    .iter()
+                    .map(|(name, mean, steps, longest, answer)| {
+                        format!("{name} {mean:.2} over {steps} steps (longest of the run {longest:.1}, longest wait for its answer {answer:.1})")
+                    })
+                    .collect();
+                info!(
+                    "[offline-record] profile: a step of each co-simulated model in its worker, ms: {}",
+                    list.join(", ")
+                );
+            }
+            *at_start = None;
+        }
+        _ => {}
     }
 }
 
@@ -631,6 +698,7 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
         render_quality,
         record_preset,
         record_keep_awake,
+        record_profile,
         recording,
         record_limit,
         startup_scene,
@@ -665,6 +733,7 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
     GuiOptions::install_recording(
         record_preset,
         record_keep_awake,
+        record_profile,
         recording,
         record_limit,
         &mut app,
@@ -752,6 +821,7 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         render_quality,
         record_preset,
         record_keep_awake,
+        record_profile,
         recording,
         record_limit,
         startup_scene,
@@ -773,6 +843,7 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
     GuiOptions::install_recording(
         record_preset,
         record_keep_awake,
+        record_profile,
         recording,
         record_limit,
         &mut app,

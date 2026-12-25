@@ -64,6 +64,7 @@ lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 
 [dev-dependencies]
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
+crossbeam-channel.workspace = true
 lunco-usd-bevy-stage = { path = "../lunco-usd-bevy-stage" }
 
 [features]

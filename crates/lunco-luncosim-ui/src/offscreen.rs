@@ -92,6 +92,12 @@ impl Plugin for LunCoSimOffscreenPlugin {
         app.insert_resource(lunco_capture::screenshot::ExitAfterRecording);
 
         app.add_systems(Startup, setup_offscreen_target);
+        app.init_resource::<HeldPoseOwners>()
+            .add_systems(First, release_offscreen_pose_owners)
+            .add_systems(
+                Last,
+                hold_offscreen_pose_owners.before(lunco_capture::screenshot::HoldCaptureViewsSet),
+            );
         app.add_systems(
             PostUpdate,
             retarget_cameras_to_offscreen.before(lunco_viewport_core::SceneViewportSet::Reconcile),
@@ -306,6 +312,57 @@ fn retarget_cameras_to_offscreen(
 #[cfg(feature = "api-transport")]
 #[derive(Component)]
 struct OffscreenRenderCamera(Entity);
+
+/// The authored cameras this host keeps out of the frame being extracted.
+#[cfg(feature = "api-transport")]
+#[derive(Resource, Default)]
+struct HeldPoseOwners(Vec<Entity>);
+
+/// Draw the scene once for the capture image, not twice.
+///
+/// The authored camera owns the pose and writes nothing: the image is drawn by
+/// its mirror, which clears it first. Bevy still draws every pass of a camera
+/// that does not write, shadow maps included, so the scene was drawn twice for
+/// each picture and one of the two thrown away. The authored camera is
+/// therefore switched off after every other system of the frame has run, while
+/// its mirror draws, and switched on again in `First`
+/// ([`release_offscreen_pose_owners`]): the main World's systems keep seeing
+/// it as the active camera.
+#[cfg(feature = "api-transport")]
+fn hold_offscreen_pose_owners(
+    mut held: ResMut<HeldPoseOwners>,
+    mirrors: Query<(&OffscreenRenderCamera, &Camera)>,
+    mut owners: Query<
+        &mut Camera,
+        (
+            With<lunco_usd_bevy_camera::camera_switch::OffscreenPoseOwner>,
+            Without<OffscreenRenderCamera>,
+        ),
+    >,
+) {
+    for (mirror, mirror_camera) in &mirrors {
+        if !mirror_camera.is_active {
+            continue;
+        }
+        if let Ok(mut owner) = owners.get_mut(mirror.0)
+            && owner.is_active
+            && matches!(owner.output_mode, bevy::camera::CameraOutputMode::Skip)
+        {
+            owner.is_active = false;
+            held.0.push(mirror.0);
+        }
+    }
+}
+
+/// Give the authored cameras back to the frame that starts.
+#[cfg(feature = "api-transport")]
+fn release_offscreen_pose_owners(mut held: ResMut<HeldPoseOwners>, mut cameras: Query<&mut Camera>) {
+    for entity in held.0.drain(..) {
+        if let Ok(mut camera) = cameras.get_mut(entity) {
+            camera.is_active = true;
+        }
+    }
+}
 
 #[cfg(feature = "api-transport")]
 fn skybox_matches(left: &bevy::light::Skybox, right: &bevy::light::Skybox) -> bool {
@@ -634,4 +691,52 @@ fn parse_record_size() -> (u32, u32) {
         }
     }
     (1280, 720)
+}
+
+#[cfg(all(test, feature = "api-transport"))]
+mod pose_owner_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use lunco_usd_bevy_camera::camera_switch::OffscreenPoseOwner;
+
+    #[test]
+    fn the_authored_camera_stays_out_of_the_frame_its_mirror_draws() {
+        let mut world = World::new();
+        world.init_resource::<HeldPoseOwners>();
+        let target = bevy::camera::ImageRenderTarget::from(Handle::<Image>::default());
+        let authored = |world: &mut World| {
+            world
+                .spawn((
+                    Camera {
+                        output_mode: bevy::camera::CameraOutputMode::Skip,
+                        ..default()
+                    },
+                    OffscreenPoseOwner(target.clone()),
+                ))
+                .id()
+        };
+        let drawn = authored(&mut world);
+        let idle = authored(&mut world);
+        let mirror = world.spawn((Camera::default(), OffscreenRenderCamera(drawn))).id();
+        let idle_mirror = world
+            .spawn((
+                Camera {
+                    is_active: false,
+                    ..default()
+                },
+                OffscreenRenderCamera(idle),
+            ))
+            .id();
+        let active = |world: &World, camera| world.get::<Camera>(camera).unwrap().is_active;
+
+        world.run_system_once(hold_offscreen_pose_owners).unwrap();
+        assert!(!active(&world, drawn), "its mirror draws the picture");
+        assert!(active(&world, mirror));
+        assert!(active(&world, idle), "no mirror draws for it in this frame");
+        assert!(!active(&world, idle_mirror));
+
+        world.run_system_once(release_offscreen_pose_owners).unwrap();
+        assert!(active(&world, drawn), "the next frame's systems see the authored camera");
+        assert!(world.resource::<HeldPoseOwners>().0.is_empty());
+    }
 }
