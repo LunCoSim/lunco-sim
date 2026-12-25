@@ -466,6 +466,27 @@ where
     id
 }
 
+/// Run the command `command` with `params` for the user of this window and
+/// return its id. The dispatcher checks the name and the parameters; its
+/// outcome in `CommandResults` is `Pending` until then, and until the World
+/// that runs the command has answered.
+pub fn submit_named_user_command(world: &mut World, command: String, params: ApiValue) -> u64 {
+    let id = world.resource_mut::<ApiIdCounter>().next_id();
+    world
+        .resource_mut::<lunco_core::CommandResults>()
+        .insert(id, lunco_core::CommandOutcome::Pending);
+    world.trigger(ApiCommandEvent {
+        command,
+        params,
+        id,
+        correlation_id: None,
+        origin: Some(lunco_core::CommandOrigin::LocalUser {
+            session_id: lunco_command_contracts::SessionId::LOCAL,
+        }),
+    });
+    id
+}
+
 fn with_command_context(
     world: &mut World,
     active: lunco_core::ActiveCommandId,

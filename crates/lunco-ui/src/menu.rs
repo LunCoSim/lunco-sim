@@ -8,7 +8,8 @@
 //! Source rows carry `key` and `label`; a row whose `disabled` is `true` is
 //! shown but cannot be chosen. A row with `opens` shows the rows whose `list`
 //! is that name instead, below a row that leads back. Choosing an item emits
-//! `ui_action` with the menu's tags and the item's `key`, and stores nothing.
+//! `ui_action` with the menu's tags, the item's `key` and its fields as `choice`, or
+//! runs `ui_command` with them, and stores nothing.
 //! The keyboard opens the menu with Enter, Space or an arrow, moves with Up,
 //! Down, Home and End, chooses with Enter or Space and closes with Escape.
 //! Classes: `menu`, `menu-label`, `menu-popup`, `menu-item`, `menu-item-label`,
@@ -123,11 +124,15 @@ fn draw_menus(
                 .id(),
         };
         commands.entity(label).insert(Text::new(text.clone()));
-        let missing = ["ui_source", "ui_action"]
-            .into_iter()
-            .find(|name| !tags.tags().contains_key(*name));
-        let fault = missing.map(|name| format!("it needs tag:{name}"));
-        faults.set(entity, &tags, "menu", fault.as_deref());
+        let named = tags.tags();
+        let fault = if !named.contains_key("ui_source") {
+            Some("it needs tag:ui_source")
+        } else if !named.contains_key("ui_action") && !named.contains_key("ui_command") {
+            Some("it needs tag:ui_action or tag:ui_command")
+        } else {
+            None
+        };
+        faults.set(entity, &tags, "menu", fault);
         let name = tags.tags().get("aria_label").unwrap_or(&text).clone();
         let mut control = commands.entity(entity);
         if shown.is_none() {
@@ -203,7 +208,7 @@ pub(super) fn drive_menu(
             item.observe(lead(menu, [lists.clone(), vec![list]].concat()));
         } else if enabled {
             item.observe(move |_: On<Activate>, mut writer: FieldWriter| {
-                writer.report(menu, "key", HookValue::str(key.clone()));
+                writer.report_chosen(menu, &key);
             });
         }
     }

@@ -40,6 +40,7 @@ mod code_text_tests;
 mod code_view;
 mod collections;
 mod color;
+mod commands;
 mod controls;
 mod diagnostics;
 mod diagram;
@@ -74,6 +75,7 @@ pub use shortcut::RuntimeUiShortcutRecording;
 mod show_when;
 mod slider;
 mod style;
+mod style_check;
 mod surface;
 mod surface_instances;
 mod system_layer;
@@ -102,6 +104,7 @@ pub use code_text::{
     RuntimeUiCodeTexts,
 };
 pub use collections::*;
+pub use commands::{RuntimeUiCommand, RuntimeUiCommandCatalog};
 pub use diagnostics::{RuntimeUiDiagnostic, RuntimeUiDiagnosticKind, RuntimeUiDiagnostics};
 pub use diagram_draw::{DiagramOutline, DiagramShape, DiagramStroke};
 pub use diagram_owner::{
@@ -305,12 +308,20 @@ impl Plugin for RuntimeUiPlugin {
             .init_scene_resource::<RuntimeUiDiagnostics>()
             .init_resource::<lunco_exposure_core::PortReadouts>()
             .init_resource::<diagnostics::RuntimeUiPortReadoutOwners>()
+            .init_resource::<RuntimeUiCommandCatalog>()
+            .init_resource::<style_check::StyleVariableCheck>()
             .add_systems(
                 Update,
                 (
                     diagnostics::reconcile_runtime_ui_surface_diagnostics
                         .after(sync_runtime_ui_manifest),
                     diagnostics::report_runtime_ui_asset_failures,
+                    style_check::check_style_variables
+                        .after(sync_runtime_ui_manifest)
+                        .before(diagnostics::publish_runtime_ui_diagnostics),
+                    commands::check_command_controls
+                        .after(bevy_hui::HuiSystems::Build)
+                        .before(diagnostics::publish_runtime_ui_diagnostics),
                     dock_panels::publish_panel_bodies
                         .after(apply_runtime_ui_exposures)
                         .after(diagnostics::reconcile_runtime_ui_surface_diagnostics)

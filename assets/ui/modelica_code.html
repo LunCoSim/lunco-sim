@@ -2,10 +2,10 @@
   <property name="text">none</property>
   <node id="modelica-code" tag:class="panel">
     <node tag:class="panel-bar">
-      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="edit_code" tag:surface="modelica_code"
-              tag:id="modelica-code-text" tag:command="select_all" tag:ui_tooltip="Select the whole text (Ctrl+A)"><text>Select all</text></button>
-      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="edit_code" tag:surface="modelica_code"
-              tag:id="modelica-code-text" tag:command="find" tag:ui_tooltip="Find in the text (Ctrl+F)"><text>Find</text></button>
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="EditRuntimeUiCode" tag:arg_surface="modelica_code"
+              tag:arg_id="modelica-code-text" tag:arg_command="select_all" tag:ui_tooltip="Select the whole text (Ctrl+A)"><text>Select all</text></button>
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="EditRuntimeUiCode" tag:arg_surface="modelica_code"
+              tag:arg_id="modelica-code-text" tag:arg_command="find" tag:ui_tooltip="Find in the text (Ctrl+F)"><text>Find</text></button>
       <text id="modelica-code-read-only" tag:ui_show="read_only" tag:class="panel-note">Read-only library source. Duplicate the model to edit it.</text>
     </node>
     <code id="modelica-code-text" tag:ui_code="{text}" tag:aria_label="Source of the model" />

@@ -53,21 +53,11 @@ fn on_action(ctx) {
     }
     if action == "console.run" { return cmd("RunRhaiConsole", #{}); }
     if action == "console.clear_answers" { return cmd("ClearRhaiConsole", #{}); }
-    if action == "edit_code" {
-        return cmd("EditRuntimeUiCode", #{ surface: parameters.surface, id: parameters.id, command: parameters.command });
-    }
-    if action == "plot.options" { return cmd("ShowPlotOptions", #{ plot: parse_int(parameters.plot) }); }
-    if action == "plot.options_close" { return cmd("ShowPlotOptions", #{}); }
-    if action == "plot.log" { return cmd("ConfigureLinePlot", #{ plot: parse_int(parameters.plot), log_y: parameters.on == "true" }); }
     if action == "signals.menu" { return cmd("ActOnTreeRow", #{ tree: "telemetry_browser", row: parameters.row, act: "menu", value: parameters.item }); }
     if action == "signals.telemetry_on" { return cmd("ControlTelemetry", #{ enabled: true }); }
     if action == "signals.display" { return signals_display(parameters.key); }
     if action == "guidance.card" { return cmd("ActOnGuidedHudCard", #{ card: parameters.card, act: parameters.act }); }
     if action == "guidance.press" { return cmd("ActOnGuidedHudCard", #{ card: parameters.card, act: "press", action: parameters.item }); }
-    if action == "graph_hud.options" { return cmd("ShowPlotOptions", #{ hud: parse_int(parameters.hud) }); }
-    if action == "graph_hud.add" { return cmd("CreateGraphHud", #{ here: true }); }
-    if action == "graph_hud.close" { return cmd("RemoveGraphHud", #{ hud: parse_int(parameters.hud) }); }
-    if action.starts_with("camera_view.") { return camera_view_action(action, parameters); }
     if action.starts_with("modelica_diagram.") { return modelica_diagram_action(action.sub_string(17), parameters); }
     if action == "request" {
         return assets::request(parameters.id);
@@ -194,28 +184,6 @@ fn on_action(ctx) {
     if ctx.application { throw "This button has an unknown action: " + action; }
     if !emit("runtime.ui.action", ctx) { throw "Runtime UI action could not be published"; }
     #{ ok: true, handled: true }
-}
-
-// A press in a camera view window or in the image controls.
-fn camera_view_action(action, parameters) {
-    if action == "camera_view.add" { return cmd("AddCameraView", #{}); }
-    if action == "camera_view.image_close" { return cmd("CloseCameraImageSettings", #{}); }
-    let feed = parse_int(parameters.feed);
-    if action == "camera_view.close" { return cmd("RemoveCameraFeed", #{ feed: feed }); }
-    if action == "camera_view.image" { return cmd("ShowCameraImageSettings", #{ feed: feed }); }
-    if action == "camera_view.source" {
-        return cmd("ShowCameraInView", #{ feed: feed, camera: parse_int(parameters.key) });
-    }
-    if action == "camera_view.resolution" {
-        if parameters.key == "match" {
-            return cmd("SetCameraFeedResolution", #{ feed: feed, match_window: true });
-        }
-        let size = parameters.key.split("x");
-        return cmd("SetCameraFeedResolution", #{
-            feed: feed, match_window: false, width: parse_int(size[0]), height: parse_int(size[1]),
-        });
-    }
-    throw `unknown camera view action ${action}`;
 }
 
 // An edit in the Environment panel. `setting` names a field of the command.

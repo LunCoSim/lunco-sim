@@ -9,7 +9,14 @@
 // slider without a range and a checkbox whose form value is no boolean take no
 // input and raise `control-invalid`, a disabled menu item is refused, and a
 // checkbox over a form the Twin never published stores nothing and raises
-// `form-missing`. A screenshot is saved under target/scene-tests/. The window
+// `form-missing`. A second menu runs a typed command itself: its `ui_command`
+// takes its fields from the chosen row, as the types the command declares. A
+// template property takes the published value of its name beside the declared
+// bindings. More negative cases: a button that names a command that does not
+// exist and one that names a field its command does not have raise
+// `control-invalid` without a press, and a stylesheet that reads a variable
+// nothing defines raises `style-variable-unknown`; both are among the issues of
+// the surface. A screenshot is saved under target/scene-tests/. The window
 // World serves the surface, so every wait counts its answers.
 const TEST_KIND = "editor";
 
@@ -19,7 +26,7 @@ const HINT = "Starts the pump at the well";
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["GetDiagnostics"], required_inputs: [] }
+       query_reads: ["GetDiagnostics", "InspectCameraFeeds"], required_inputs: [] }
 }
 
 // A window command's result, or () while it is pending.
@@ -156,7 +163,7 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.step == 0.5 {
-        let titled = this.ask("title", "SetRuntimeUiValues", #{ namespace: SURFACE, values: #{ title: #{ Text: "Well settings" } } });
+        let titled = this.ask("title", "SetRuntimeUiValues", #{ namespace: SURFACE, values: #{ title: #{ Text: "Well settings" }, note: #{ Text: "By name" } } });
         if titled != () && titled.ok == true { this.step = 1; }
         return;
     }
@@ -166,7 +173,15 @@ fn on_tick(me, ctx) {
             #{ key: "well", label: "Well", disabled: "true" },
             #{ key: "valve", label: "Valve" },
         ] });
-        if set != () && set.ok == true { this.next(); }
+        if set != () && set.ok == true { this.step = 1.5; }
+        return;
+    }
+    if this.step == 1.5 {
+        let set = this.ask("views", "SetRuntimeUiDataSource", #{ namespace: SURFACE, source: "views", items: [
+            #{ key: "Wide", label: "Wide", width: "640", height: "360" },
+            #{ key: "Tall", label: "Tall", width: "360", height: "640" },
+        ] });
+        if set != () && set.ok == true { this.step = 2; }
         return;
     }
     let view = this.inspect();
@@ -247,6 +262,7 @@ fn on_tick(me, ctx) {
         12 => {
             if !this.press(#{ label: "Pump" }) || last == () || item(view, "Pump").visible { return; }
             this.check(count == 1 && last.action == "controls.add" && last.parameters.key == "pump", "a pressed item reports its key and closes the menu: " + this.actions);
+            this.check(last.parameters.choice.label == "Pump", "it reports the fields of the chosen row: " + last.parameters);
             this.next();
         }
         13 => {
@@ -319,6 +335,32 @@ fn on_tick(me, ctx) {
         24 => {
             if !this.press(#{ id: "controls-lost" }) || finding("runtime-ui-form-missing", "unpublished") == () { return; }
             this.check(node(view, "controls-lost").text == "false", "a checkbox over an unpublished form stores nothing and reports it");
+            this.next();
+        }
+        25 => {
+            let wrong = finding("runtime-ui-control-invalid", "controls-wrong");
+            let field = finding("runtime-ui-control-invalid", "controls-field");
+            let style = finding("runtime-ui-style-variable-unknown", "var(--ui-note_tone)");
+            if wrong == () || field == () || style == () { return; }
+            this.check(wrong.message.contains("no command `NoSuchCommand`"), "a button that names no command is reported unpressed: " + wrong.message);
+            this.check(field.message.contains("no field `widht`"), "so is one that names no field of its command: " + field.message);
+            this.check(style.message.contains("`-` for each `_`"), "a style variable nothing defines is reported with its cause: " + style.message);
+            let kinds = view.issues.map(|issue| issue.kind);
+            this.check(kinds.contains("control-invalid") && kinds.contains("style-variable-unknown"), "the issues of the surface hold both: " + kinds);
+            this.check(node(view, "controls-note").text == "By name", "a property takes the published value of its name beside the bindings");
+            this.next();
+        }
+        26 => {
+            if !this.press(#{ id: "controls-view" }) || !item(view, "Tall").visible { return; }
+            this.next();
+        }
+        27 => {
+            if !this.press(#{ label: "Tall" }) { return; }
+            let feeds = this.ask("feeds", "InspectCameraFeeds", #{});
+            if feeds == () || feeds.ok != true { return; }
+            let views = feeds.data.views.filter(|view| view.label == "Tall");
+            if views.is_empty() { return; }
+            this.check(views[0].width == 360 && views[0].height == 640, "a menu runs its command with the chosen row's fields as numbers: " + views[0]);
             this.finish("");
         }
     }

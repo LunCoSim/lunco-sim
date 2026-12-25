@@ -234,7 +234,7 @@ fn drive_select(
         if enabled {
             item.observe(move |_: On<Activate>, mut writer: FieldWriter| {
                 writer.store(select, &key);
-                writer.report(select, "key", HookValue::str(key.clone()));
+                writer.report_chosen(select, &key);
             });
         }
     }

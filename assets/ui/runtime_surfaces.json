@@ -2054,15 +2054,6 @@
         180
       ],
       "bindings": {
-        "title": {
-          "source": "title"
-        },
-        "feed": {
-          "source": "feed"
-        },
-        "resolution": {
-          "source": "resolution"
-        },
         "image_w": {
           "source": "image_w",
           "css": true

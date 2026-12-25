@@ -7,15 +7,19 @@
 # application's Rust or UI manifest. An action such as `connections.fit` may also be split there into
 # `"connections."` and `"fit"`. Actions built from {properties} are not checked.
 #
-# The app reports an unknown action when its button is pressed; this check finds
-# it without pressing anything. Only text is read, so nothing is built.
+# Every command a shipped HTML file names with `tag:command` or `tag:ui_command`
+# must be a command type of a crate.
+#
+# The app reports an unknown action when its button is pressed and an unknown
+# command when its control is drawn; this check finds both without running the
+# app. Only text is read, so nothing is built.
 #
 # Usage:
 #   scripts/check_ui_actions.sh
 #
 # Exit codes:
 #   0  — every action is known
-#   1  — an action is unknown, or no actions were found
+#   1  — an action or a command is unknown, or no actions were found
 # ============================================================================
 
 set -euo pipefail
@@ -50,4 +54,16 @@ if [ -n "$unknown" ]; then
     echo "── UI action check FAILED ──"
     exit 1
 fi
-echo "── UI action check passed ($(wc -l <<<"$actions") actions) ──"
+commands="$(grep -rhoE 'tag:(ui_)?command="[^"{}]+"' assets/ui --include='*.html' | sed 's/^[^"]*"//; s/"$//' | sort -u)"
+missing=0
+for command in $commands; do
+    if ! grep -rqE "^pub struct $command( |;|\\{|\$)" crates/*/src --include='*.rs'; then
+        printf '  FAIL  %-32s %s\n' "$command" "$(grep -rlE "command=\"$command\"" assets/ui --include='*.html' | tr '\n' ' ')"
+        missing=1
+    fi
+done
+if [ "$missing" = 1 ]; then
+    echo "── UI action check FAILED: no such command ──"
+    exit 1
+fi
+echo "── UI action check passed ($(wc -l <<<"$actions") actions, $(wc -w <<<"$commands") commands) ──"

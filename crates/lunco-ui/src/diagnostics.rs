@@ -37,6 +37,9 @@ pub enum RuntimeUiDiagnosticKind {
     /// A control's authored settings or form value are unusable, so it takes no
     /// input.
     ControlInvalid,
+    /// The stylesheet reads a variable that nothing defines, so the rule that
+    /// reads it does not apply.
+    StyleVariableUnknown,
 }
 
 impl RuntimeUiDiagnosticKind {
@@ -52,6 +55,7 @@ impl RuntimeUiDiagnosticKind {
             Self::DataRejected => "data-rejected",
             Self::FormMissing => "form-missing",
             Self::ControlInvalid => "control-invalid",
+            Self::StyleVariableUnknown => "style-variable-unknown",
         }
     }
 }
@@ -109,6 +113,21 @@ impl lunco_core::SceneResource for RuntimeUiDiagnostics {
 use lunco_exposure_core::RUNTIME_UI_DIAGNOSTIC_PRODUCER as PRODUCER;
 
 impl RuntimeUiDiagnostics {
+    /// The diagnostics of `surface`, or of the surface it is a copy of. An
+    /// empty name means every surface.
+    pub(crate) fn of_surface<'a>(
+        &'a self,
+        surface: &'a str,
+    ) -> impl Iterator<Item = &'a RuntimeUiDiagnostic> {
+        self.iter().filter(move |entry| {
+            surface.is_empty()
+                || entry.surface == surface
+                || surface
+                    .strip_prefix(entry.surface.as_str())
+                    .is_some_and(|copy| copy.starts_with('-') && !entry.surface.is_empty())
+        })
+    }
+
     /// Current diagnostics, ordered by surface, kind and subject.
     pub fn iter(&self) -> impl Iterator<Item = &RuntimeUiDiagnostic> {
         self.entries.values()
@@ -178,7 +197,11 @@ impl RuntimeUiDiagnostics {
     }
 
     /// Replace every diagnostic of `kind` with the currently observed set.
-    fn replace_kind(&mut self, kind: RuntimeUiDiagnosticKind, current: Vec<RuntimeUiDiagnostic>) {
+    pub(crate) fn replace_kind(
+        &mut self,
+        kind: RuntimeUiDiagnosticKind,
+        current: Vec<RuntimeUiDiagnostic>,
+    ) {
         let keep: HashSet<_> = current.iter().map(RuntimeUiDiagnostic::key).collect();
         self.entries
             .retain(|key, _| key.1 != kind || keep.contains(key));
