@@ -661,10 +661,6 @@ impl Plugin for LunCoSimUiPlugin {
                         .in_set(lunco_workbench_core::ApplicationOverlayRenderSet)
                         .run_if(not(recording_offline))
                         .run_if(interactive_scene_view_visible),
-                    lunco_viz::draw_graph_hud
-                        .in_set(lunco_workbench_core::ApplicationOverlayRenderSet)
-                        .run_if(not(recording_offline))
-                        .run_if(interactive_scene_view_visible),
                     celestial_time::draw_celestial_time
                         .in_set(lunco_workbench_core::ApplicationOverlayRenderSet)
                         .run_if(not(recording_offline))

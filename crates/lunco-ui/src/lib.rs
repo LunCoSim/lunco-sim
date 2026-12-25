@@ -123,7 +123,7 @@ use rows::*;
 use scroll::*;
 use style::*;
 pub use surface::*;
-pub use surface_instances::{RuntimeUiInstances, instance_surface};
+pub use surface_instances::{RuntimeUiInstances, instance_surface, runtime_ui_surface_rect};
 pub use system_layer::SystemLayerAction;
 use system_layer::emit_action;
 pub use table::RenameRuntimeUiRow;

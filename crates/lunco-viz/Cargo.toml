@@ -28,6 +28,9 @@ ui = [
     "dep:lunco-api-core",
     "dep:lunco-usd-bevy-scene",
     "dep:lunco-settings",
+    "dep:lunco-ui",
+    "dep:lunco-exposure-core",
+    "dep:lunco-workbench-state",
     "dep:serde",
     "dep:serde_json",
     "dep:smallvec",
@@ -56,6 +59,10 @@ lunco-core = { path = "../lunco-core", optional = true }
 lunco-telemetry = { path = "../lunco-telemetry", optional = true }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene", optional = true }
 lunco-settings = { path = "../lunco-settings", optional = true }
+# Plots are drawn by the runtime UI's charts.
+lunco-ui = { path = "../lunco-ui", optional = true }
+lunco-exposure-core = { path = "../lunco-exposure-core", optional = true }
+lunco-workbench-state = { path = "../lunco-workbench-state", optional = true }
 # Plots are nodes of a `lunco_canvas::Scene`.
 lunco-canvas = { path = "../lunco-canvas", optional = true }
 serde = { workspace = true, optional = true }

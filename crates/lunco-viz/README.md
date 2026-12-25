@@ -4,24 +4,17 @@ Domain-agnostic visualization framework for LunCoSim.
 
 ## Viewport telemetry HUD
 
-Turn on a graph HUD in **View → HUDs → Built-in HUDs → Telemetry graphs** in View. On the card, open
-**Parameters** to browse sources and component groups, optionally filter names,
-descriptions and source paths, and select up to four parameters. Selected
-parameters stay pinned above the groups. Each uses its own native plot,
-unit and Y scale, with a shared time axis. Internal model variables are an
-explicit picker option. The telemetry browser's **Show in HUD** action starts
-with its selected parameter. No document or dock tab opens.
+Turn on a graph HUD in **View → HUDs → Built-in HUDs → Telemetry graphs** in View. In its title,
+**Parameters** opens the options window: tick up to four measured parameters,
+found with the search. Each has its own chart, unit and value scale; the charts
+share one time axis. No document or dock tab opens.
 
-The presentation uses compact captions, current values, sparse grids, thick
-curves and a short following history, as in the Roadster native analysis
-scenarios. The title-bar history dropdown chooses 5/15/30/60 seconds or all retained data. **Style**
-provides card-size presets, one/two-column layout and each plot's ordinary
-appearance controls: caption, colour, line width, text size, ranges and follow
-mode. Drag empty header space to move it and drag an edge or corner to resize.
-The title-bar **+** creates an independent HUD; **×** closes and releases that
-instance. Up to eight HUDs can coexist. The Settings menu lists their individual
-visibility controls, which retain selections while hidden. The parameter picker
-stays open while browsing or selecting; use **Done** or click outside to dismiss it.
+The HUD is the window surface `graph_hud` (`assets/ui/graph_hud.html`), one
+copy per HUD, drawn over the scene. Drag its title to move it and its corner to
+size it. The options window offers three sizes, one or two columns and the
+history shown. The title's **+** makes another HUD and **×** closes this one. Up
+to eight HUDs can coexist. View → HUDs lists their visibility controls, which
+keep the selection while hidden.
 
 A Twin uses the same typed command. Omitting `hud` selects the primary HUD
 (identity 1), creating it on first use:
@@ -36,9 +29,9 @@ cmd("SetGraphHud", #{visible: true, signals: [
 Use `CreateGraphHud {}` to allocate another instance; its acknowledgement data
 contains `hud`. Pass that identity in `SetGraphHud { hud, ... }`. Explicit
 unknown identities reject. `RemoveGraphHud { hud }` closes one instance.
-Optional paired `x` and `y` set its logical-pixel position; widths and heights
-apply through the native resize owner, which also publishes operator drag
-measurements. Each HUD has independent parameter selection, layout and history
+Optional paired `x` and `y` set its logical-pixel position, and `width` and
+`height` its size; both are the surface's saved window layout, the same one a
+drag changes. Each HUD has independent parameter selection, layout and history
 window. A parameter keeps its chosen colour when added to another HUD.
 A HUD shows in one perspective only: View, unless it was added from the menu or
 a `+` in another one. `perspective` moves it; an unregistered name rejects.
@@ -55,19 +48,31 @@ height must be finite and at least 320 × 240 logical pixels.
 `InspectGraphHud` returns a `huds` collection containing instance identity,
 parameters, units, native plot ids, appearance, visibility and painted bounds. `ConfigureLinePlot` styles those ids directly;
 changing parameters retains the identity and style of channels still selected.
-The HUD shares `ConfigureSignalGrid`'s mutation owner and renderer, the native
-picker catalog, and `SignalRegistry` history. It records no second measurement
-stream. Its grid and plots retire at scene teardown, including while hidden.
-The workbench's `HelpAnchors::scene_area` supplies the measured scene area;
-`hud.graph.<id>` reports each painted window. The application draws it outside
-offline recording.
+The HUD shares `ConfigureSignalGrid`'s mutation owner, the plot sheet that
+draws grids and plot tabs, and `SignalRegistry` history. It records no second
+measurement stream. Its grid and plots retire at scene teardown, including
+while hidden. The workbench's `HelpAnchors::scene_area` supplies the scene
+area a new HUD is placed in.
 
-Run `python3 scripts/api/test_graph_hud.py --port <free-port>` with a built
-production binary (`LUNCOSIM_BIN`). Its authored Rhai verdicts cover parameter
-selection, independent units, style retention, atomic rejection, history and
-document/tab preservation, instance isolation, native drag resizing, rendering
-bounds and scene retirement. Inspect the
-captures in `target/graph-hud-evidence/` for visual acceptance.
+The scene test `scenes/tests/plot_sheets.usda` covers a grid tab, a plot tab
+and a HUD: units, the shared time axis, the buttons, the options window, size,
+refused selections and what closing releases.
+`scenes/tests/scene_window_perspectives.usda` covers the perspective a HUD
+belongs to.
+
+## Plot sheets
+
+A plot tab (`lunco_viz_panel`), a signal grid tab (`signal_grid`) and a graph
+HUD are the same thing drawn in three places: a sheet of plots. `plot_sheets`
+publishes one copy of the surface `plots` per open tab and of `graph_hud` per
+HUD, each with one cell per plot (`assets/ui/plot_cell.html`). `plot_charts`
+turns a plot's bindings and `LinePlotStyle` into a chart of `lunco-ui` and
+answers the charts' requests from `SignalRegistry` on the compute pool, at most
+20 times a second. A chart draws 16 signals; a plot with more says how many it
+leaves out. A signal dropped on a chart, or removed in its legend, edits the
+plot's bindings. `ShowPlotOptions { plot }` or `{ hud }` opens the options
+window, a property panel (`plot_options`); with neither it closes. A sheet
+needs a docked tab: a tab torn off into a floating window says so.
 
 ## Native signal grids
 
@@ -86,9 +91,9 @@ channels. These example paths only exist when their physics publisher is active.
 
 `InspectSignalGrid` returns each grid's ordered native plot ids. Apply ordinary
 `ConfigureLinePlot` settings to those ids before revealing a view. Registered
-instance kind `signal_grid`, instance equal to `grid`, works in docks or the
-shared borderless floating hosts. The grid keeps each plot's native history,
-source-reconnection, transform, follow-window and appearance owner. It creates
+instance kind `signal_grid`, instance equal to `grid`, opens as a dock tab;
+for plots over the scene use a graph HUD. The grid keeps each plot's history,
+source reconnection and appearance owner. It creates
 no measurements and does not derive acceleration in the presentation layer.
 Keep a few readable channels for explanation; dense grids are overview views.
 

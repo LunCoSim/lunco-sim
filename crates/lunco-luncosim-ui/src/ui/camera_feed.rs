@@ -541,7 +541,7 @@ fn restore_graph_view(world: &mut World, view: &WorkspaceGraphViewState) {
     let before = lunco_viz::graph_hud_workspace_ids(world)
         .into_iter()
         .collect::<std::collections::BTreeSet<_>>();
-    world.trigger(lunco_viz::CreateGraphHud {});
+    world.trigger(lunco_viz::CreateGraphHud { here: false });
     let Some(id) = lunco_viz::graph_hud_workspace_ids(world)
         .into_iter()
         .find(|id| !before.contains(id))

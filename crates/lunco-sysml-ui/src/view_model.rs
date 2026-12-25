@@ -8,8 +8,8 @@ use lunco_doc_bevy::DocumentRegistry;
 use lunco_scene_runner::SceneTestRunReport;
 use lunco_sysml::{SysmlDocument, TwinSysmlAnalyses, TwinSysmlAnalysisState};
 use lunco_sysml_ast::{
-    SysmlAnalysis, SysmlDiagnosticKind, SysmlElement, SysmlElementHandle,
-    SysmlRequirementConstraintKind, SysmlRequirementRecord, SysmlValue,
+    SysmlAnalysis, SysmlElement, SysmlElementHandle, SysmlRequirementConstraintKind,
+    SysmlRequirementRecord, SysmlValue,
 };
 use lunco_sysml_ir::VerificationVerdict;
 use lunco_telemetry_core::{StampedTelemetryEvent, TelemetryEvent, TelemetryValue};
@@ -104,7 +104,6 @@ pub(crate) struct VerificationCaseView {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ParserDiagnosticView {
-    pub kind: SysmlDiagnosticKind,
     pub logical_uri: String,
     pub line: usize,
     pub message: String,
@@ -421,7 +420,6 @@ fn build_view_model(
             .diagnostics()
             .iter()
             .map(|diagnostic| ParserDiagnosticView {
-                kind: diagnostic.kind,
                 logical_uri: diagnostic.file.clone(),
                 line: line_for_offset(
                     analysis

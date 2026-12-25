@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**446 commands** across **64** crates. All documented.
+**447 commands** across **64** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -126,7 +126,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-usd-bevy-runtime-core`](#lunco-usd-bevy-runtime-core) (6 commands)
 - [`lunco-usd-core`](#lunco-usd-core) (11 commands)
 - [`lunco-usd-viewport-core`](#lunco-usd-viewport-core) (18 commands)
-- [`lunco-viz`](#lunco-viz) (7 commands)
+- [`lunco-viz`](#lunco-viz) (8 commands)
 - [`lunco-workbench-browser`](#lunco-workbench-browser) (2 commands)
 - [`lunco-workbench-core`](#lunco-workbench-core) (21 commands)
 - [`lunco-workbench-file-ops`](#lunco-workbench-file-ops) (7 commands)
@@ -5656,6 +5656,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `y_unit` | `Option < String >` |  Select one offered unit by symbol; empty selects the default. |
 | `y_reference_range` | `Option < Vec < f64 > >` |  Empty clears the reference range; otherwise exactly two increasing,  finite values in the plotted signal's units. Autoscaling can expand it. |
 | `line_width` | `Option < f32 >` |   |
+| `log_y` | `Option < bool >` |  A logarithmic value axis. |
 | `series_color` | `Option < Vec < u8 > >` |  Empty restores automatic colours; otherwise exactly three RGB bytes. |
 | `text_size` | `Option < f32 >` |  8–64 logical pixels for plot text only; zero restores the theme. |
 | `show_controls` | `Option < bool >` |   |
@@ -5704,7 +5705,10 @@ actually call, with the fields the deserializer actually accepts. See the
  Add an independent, initially empty telemetry HUD. Returns its instance id.
 
 - *defined in:* `crates/lunco-viz/src/ui/graph_hud.rs`
-- *fields:* none — call with `CreateGraphHud` (no params)
+
+| Field | Type | Description |
+|---|---|---|
+| `here` | `bool` |  The HUD belongs to the perspective in view instead of the View one. |
 
 #### `RemoveGraphHud`
 
@@ -5749,6 +5753,18 @@ actually call, with the fields the deserializer actually accepts. See the
 | `target_gid` | `Option < lunco_core :: GlobalEntityId >` |  Pin this view to one live owner independently of editor selection. |
 | `show_internal` | `Option < bool >` |  Omission preserves the operator's internal-variable checkbox. |
 | `show_preview` | `Option < bool >` |  Omission preserves the operator's inline preview preference. |
+
+#### `ShowPlotOptions`
+
+ Show the options of one plot or of one graph HUD in their window. With
+ neither, the window closes.
+
+- *defined in:* `crates/lunco-viz/src/plot_options.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `plot` | `Option < u64 >` |   |
+| `hud` | `Option < u64 >` |   |
 
 ### `lunco-workbench-browser` <a id="lunco-workbench-browser"></a>
 

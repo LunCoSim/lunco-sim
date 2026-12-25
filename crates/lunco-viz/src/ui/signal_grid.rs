@@ -10,7 +10,6 @@ use lunco_workbench_core::{InstancePanel, PanelCtx, PanelId, PanelSlot};
 use serde::{Deserialize, Serialize};
 
 use crate::kinds::line_plot::{LINE_PLOT_KIND, LinePlotStyle, PlotUnit, validate_plot_units};
-use crate::panel::VizPanel;
 use crate::view::ViewTarget;
 use crate::viz::{SignalBinding, VisualizationConfig};
 use crate::{SignalRef, SignalRegistry, VisualizationRegistry, VizId};
@@ -69,6 +68,13 @@ impl SignalGrids {
 
     pub(super) fn plots(&self, id: u64) -> Option<&[VizId]> {
         self.0.get(&id).map(|grid| grid.plots.as_slice())
+    }
+
+    /// The plots of a grid in reading order, its columns and whether the plots
+    /// share one time axis.
+    pub(crate) fn layout(&self, id: u64) -> Option<(&[VizId], usize, bool)> {
+        let grid = self.0.get(&id)?;
+        Some((&grid.plots, grid.columns, grid.sync_time_axes))
     }
 
     pub(super) fn columns(&self, id: u64) -> Option<u32> {
@@ -213,21 +219,6 @@ pub(super) fn configure_signal_grid(
     Ok(Ack::new(OpId::new()))
 }
 
-fn cell_rect(
-    bounds: egui::Rect,
-    columns: usize,
-    count: usize,
-    index: usize,
-    gap: f32,
-) -> egui::Rect {
-    let rows = count.div_ceil(columns);
-    let size = (bounds.size() - egui::vec2((columns - 1) as f32, (rows - 1) as f32) * gap)
-        / egui::vec2(columns as f32, rows as f32);
-    let offset = egui::vec2((index % columns) as f32, (index / columns) as f32)
-        * (size + egui::Vec2::splat(gap));
-    egui::Rect::from_min_size(bounds.min + offset, size)
-}
-
 pub(crate) struct SignalGridPanel;
 
 impl InstancePanel for SignalGridPanel {
@@ -244,46 +235,20 @@ impl InstancePanel for SignalGridPanel {
             .map(|g| g.title.clone())
             .unwrap_or_else(|| "Signal grid".into())
     }
+    fn shows_retained_body(&self, world: &World, instance: u64) -> bool {
+        world
+            .get_resource::<SignalGrids>()
+            .is_some_and(|grids| grids.0.contains_key(&instance))
+    }
     fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx, instance: u64) {
-        let Some(grid) = ctx
+        let prepared = ctx
             .resource::<SignalGrids>()
-            .and_then(|g| g.0.get(&instance))
-            .cloned()
-        else {
+            .is_some_and(|grids| grids.0.contains_key(&instance));
+        if !prepared {
             ui.label("Prepare the signal grid before opening this view.");
             return;
-        };
-        let bounds = ui.available_rect_before_wrap();
-        let time_axis = if grid.sync_time_axes {
-            ctx.resource::<VisualizationRegistry>()
-                .zip(ctx.resource::<SignalRegistry>())
-                .and_then(|(plots, signals)| grid_time_span(&grid, plots, signals, Some(ui.ctx())))
-                .map(|span_s| crate::view::SharedTimeAxis {
-                    group: ui.id().with(("signal_grid_time", instance)),
-                    span_s,
-                })
-        } else {
-            None
-        };
-        let rows = grid.plots.len().div_ceil(grid.columns);
-        let gap = 8.0_f32
-            .min(bounds.width() / (grid.columns as f32 * 4.0))
-            .min(bounds.height() / (rows as f32 * 4.0));
-        for (index, plot) in grid.plots.iter().enumerate() {
-            let rect = cell_rect(bounds, grid.columns, grid.plots.len(), index, gap);
-            if rect.width() < 8.0 || rect.height() < 8.0 {
-                continue;
-            }
-            let mut child = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(rect)
-                    .id_salt((instance, index)),
-            );
-            // The ordinary plot owns history caching, transforms, labels,
-            // follow-latest and typed appearance controls in every cell.
-            VizPanel.render_with_time_axis(&mut child, ctx, plot.raw(), time_axis);
         }
-        ui.allocate_rect(bounds, egui::Sense::hover());
+        crate::plot_sheets::host(ui, ctx, crate::plot_sheets::Sheet::Grid(instance));
     }
 }
 
@@ -293,21 +258,12 @@ fn grid_time_span(
     grid: &SignalGrid,
     plots: &VisualizationRegistry,
     signals: &SignalRegistry,
-    context: Option<&egui::Context>,
 ) -> Option<[f64; 2]> {
     crate::shared_time_axis::shared_time_span(
         grid.plots
             .iter()
             .filter_map(|id| plots.get(*id))
-            .filter(|plot| {
-                context
-                    .map_or_else(
-                        || LinePlotStyle::load(plot),
-                        |context| LinePlotStyle::load_cached(context, plot),
-                    )
-                    .x_signal
-                    .is_none()
-            })
+            .filter(|plot| LinePlotStyle::load(plot).x_signal.is_none())
             .flat_map(|plot| plot.inputs.iter())
             .filter(|binding| binding.visible && binding.role == "y")
             .filter_map(|binding| signals.scalar_history(&binding.source))
@@ -362,7 +318,7 @@ impl lunco_api::queries::ApiQueryProvider for InspectSignalGridProvider {
             "plots": grid.plots.iter().map(|id| id.raw()).collect::<Vec<_>>(),
             "plot_units": plot_units(&grid.plots),
             "sync_time_axes": grid.sync_time_axes,
-            "time_span_s": grid_time_span(grid, world.resource::<VisualizationRegistry>(), world.resource::<SignalRegistry>(), None)
+            "time_span_s": grid_time_span(grid, world.resource::<VisualizationRegistry>(), world.resource::<SignalRegistry>())
         })).collect::<Vec<_>>()}),
         ))
     }
@@ -415,22 +371,9 @@ mod tests {
     }
 
     #[test]
-    fn grid_cells_do_not_overlap_and_fill_four_and_sixty_channel_views() {
-        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0));
-        for (columns, count) in [(2, 4), (6, 60)] {
-            validate_shape(columns as u32, count).unwrap();
-            let rects: Vec<_> = (0..count)
-                .map(|i| cell_rect(bounds, columns, count, i, 8.0))
-                .collect();
-            for (i, rect) in rects.iter().enumerate() {
-                assert!(bounds.contains_rect(*rect));
-                assert!(rect.width() > 0.0 && rect.height() > 0.0);
-                for other in &rects[..i] {
-                    assert!(!rect.intersects(*other));
-                }
-            }
-            assert_eq!(rects[0].min, bounds.min);
-            assert_eq!(rects.last().unwrap().max, bounds.max);
+    fn a_grid_has_one_to_sixty_four_channels_in_up_to_eight_columns() {
+        for (columns, count) in [(2, 4), (6, 60), (1, 1), (8, 64)] {
+            validate_shape(columns, count).unwrap();
         }
         for (columns, count) in [(0, 4), (3, 2), (9, 60), (2, 65), (1, 0)] {
             assert!(validate_shape(columns, count).is_err());

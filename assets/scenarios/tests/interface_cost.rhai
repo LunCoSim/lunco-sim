@@ -3,7 +3,8 @@
 // The test opens each compiled perspective beside a spawned rover and reads
 // `InterfaceTimings` for a few seconds of settled frames. It then shows the
 // Joint State panel, an HTML table of live joints, in alternating rounds with a
-// blank panel in the same dock slot, and measures the frame time it adds. The
+// blank panel in the same dock slot, and measures the frame time it adds. A plot
+// tab that charts a rover's speed is measured in that slot too. The
 // Ports panel with its live values, the Environment panel, whose animation clock
 // runs, and the Inspector of a selected rover are measured against the Command
 // Deck they share their slot with. The limits below hold for the repository's dev
@@ -21,7 +22,9 @@ const PASS_P95_LIMIT = 2.0;
 // is what the panel takes today and only catches a step back.
 const PANEL_FIRST_DRAW_LIMIT = 10.0;
 const HTML_PANELS = [["joints", "Joint State", 0.35], ["environment", "Environment", 0.65], ["inspector", "Inspector", 0.55],
-    ["ports", "Ports", 0.25]];
+    ["ports", "Ports", 0.25], ["plot", "A plot tab", 0.25]];
+// The signal grid that makes the measured plot.
+const GRID = 77;
 
 const PERSPECTIVES = ["sandbox_view", "analysis", "rover_build", "editor", "systems", "modelica_analyze"];
 const SETTLE_S = 2.0;
@@ -33,7 +36,7 @@ const JOINTS = 12;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["GetReadiness", "ListSpawnCatalog", "InterfaceTimings"], required_inputs: [] }
+       query_reads: ["GetReadiness", "InspectSignalGrid", "ListSpawnCatalog", "ListTelemetryChannels", "InterfaceTimings"], required_inputs: [] }
 }
 
 fn dec(digits) {
@@ -89,6 +92,49 @@ fn joints_shown() {
     })
 }
 
+// Make a plot of a rover's speed; its id is kept in `this.plot`.
+fn make_plot() {
+    seq([
+        wait_until(|m| {
+            for channel in query("ListTelemetryChannels", #{ name: "linear_speed" }).channels {
+                if channel.active && channel.source != () && channel.samples.to_float() > 2.0 {
+                    this.speed = #{ target_gid: channel.source, signal: channel.name, caption: "Speed" };
+                    return true;
+                }
+            }
+            false
+        }),
+        wait_until(|m| {
+            let made = this.window_command("grid", "ConfigureSignalGrid", #{ grid: GRID, title: "Cost", columns: 1, signals: [this.speed] });
+            if made == () { return false; }
+            if made.ok != true { throw "ConfigureSignalGrid failed: " + made; }
+            true
+        }),
+        wait_until(|m| {
+            let grids = this.window_query("grids", "InspectSignalGrid", #{});
+            if grids == () { return false; }
+            for grid in grids.grids { if grid.grid == GRID { this.plot = grid.plots[0]; } }
+            "plot" in this
+        }),
+    ])
+}
+
+// The plot tab must draw its curve while it is measured.
+fn plot_shown() {
+    seq([
+        wait_until(|m| {
+            let opened = this.window_command("plot tab", "OpenTab", #{ kind: "lunco_viz_panel", instance: this.plot });
+            opened != () && opened.ok == true
+        }),
+        wait(SETTLE_S),
+        wait_until(|m| {
+            let charts = this.window_command("charts", "InspectRuntimeUiCharts", #{ surface: "plots-" + this.plot });
+            if charts == () || charts.ok != true || charts.data.charts.is_empty() { return false; }
+            charts.data.charts[0].series.all(|series| series.drawn && series.points > 1)
+        }),
+    ])
+}
+
 fn perspective(id) {
     seq([
         once(|m| say("opening " + id)),
@@ -103,12 +149,15 @@ fn perspective(id) {
 fn compare() {
     let steps = [
         act("ActivatePerspective", #{ id: "analysis" }),
+        make_plot(),
     ];
     for round in 0..ROUNDS {
         steps += [
             show("blank"), measure("blank"),
             show("sandbox_joint_state"), joints_shown(), measure("joints"),
             act("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/interface_cost.png" }),
+            plot_shown(), measure("plot"),
+            act("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/interface_cost_plot.png" }),
         ];
     }
     steps.push(show("blank"));
@@ -154,7 +203,7 @@ fn verdict() {
             id + ": opening it takes no pass longer than " + PANEL_FIRST_DRAW_LIMIT + " ms: " + opening.ms));
     }
     let added = #{};
-    for pair in [["blank", "blank"], ["joints", "blank"], ["deck", "deck"], ["ports", "deck"], ["environment", "deck"], ["inspector", "deck"]] {
+    for pair in [["blank", "blank"], ["joints", "blank"], ["plot", "blank"], ["deck", "deck"], ["ports", "deck"], ["environment", "deck"], ["inspector", "deck"]] {
         let key = pair[0];
         let mean = this.typical(key, "frame", "mean_ms");
         added[key] = mean - this.typical(pair[1], "frame", "mean_ms");

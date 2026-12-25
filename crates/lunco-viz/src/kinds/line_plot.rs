@@ -288,21 +288,10 @@ fn component_parameter_label_with_meta(
             )
         })
         .unwrap_or_else(|| "Unnamed entity".to_string());
-    let channel = crate::signal::display_channel_label(
-        &signal.path,
-        meta.and_then(|metadata| metadata.group_path.as_deref()),
-        meta.and_then(|metadata| metadata.unit.as_deref()),
-        wb.resource_expect::<crate::telemetry_browser::TelemetryDisplaySettings>()
-            .show_generated_names,
-    );
-    if meta
-        .and_then(|metadata| metadata.group_path.as_deref())
-        .is_some()
-    {
-        format!("{owner} · {channel}")
-    } else {
-        format!("[{owner}.{channel}]")
-    }
+    let generated = wb
+        .resource_expect::<crate::telemetry_browser::TelemetryDisplaySettings>()
+        .show_generated_names;
+    crate::plot_charts::owned_label(&owner, signal, meta, generated)
 }
 
 /// Operator-facing label for a binding, with its unit appended when the
@@ -1311,6 +1300,8 @@ pub struct ConfigureLinePlot {
     /// finite values in the plotted signal's units. Autoscaling can expand it.
     pub y_reference_range: Option<Vec<f64>>,
     pub line_width: Option<f32>,
+    /// A logarithmic value axis.
+    pub log_y: Option<bool>,
     /// Empty restores automatic colours; otherwise exactly three RGB bytes.
     pub series_color: Option<Vec<u8>>,
     /// 8–64 logical pixels for plot text only; zero restores the theme.
@@ -1407,6 +1398,9 @@ fn configure_line_plot(
     }
     if let Some(width) = request.line_width {
         style.line_width = width;
+    }
+    if let Some(log) = request.log_y {
+        style.log_y = log;
     }
     if let Some(color) = request.series_color.as_deref() {
         style.series_color = match color {
@@ -2004,6 +1998,7 @@ mod tests {
                 y_unit: Some("Cel".into()),
                 y_reference_range: Some(vec![190.0, 310.0]),
                 line_width: Some(4.0),
+                log_y: None,
                 series_color: Some(vec![255, 195, 105]),
                 text_size: Some(24.0),
                 show_controls: Some(false),

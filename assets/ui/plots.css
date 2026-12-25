@@ -1,0 +1,34 @@
+@import "property_panel.css";
+
+/* Plot tabs, signal grids, graph HUDs and the options window. A cell's size,
+   text size and hidden parts come from its row as --ui-* variables. */
+
+.plot-sheet { display: flex; flex-direction: column; width: 100%; height: 100%; background-color: var(--dock-background); }
+.plot-cells { display: flex; flex-direction: row; flex-wrap: wrap; flex-grow: 1; min-height: 0px; align-content: flex-start; }
+.plot-cell { display: flex; width: var(--ui-width); height: var(--ui-height); padding: 2px; box-sizing: border-box; }
+.plot-box { display: flex; flex-direction: column; flex-grow: 1; min-width: 0px; min-height: 0px; }
+.plot-head { display: var(--ui-head); flex-shrink: 0; align-items: center; justify-content: space-between; column-gap: var(--space-item); }
+.plot-caption { font-size: var(--ui-text); color: var(--text-color); }
+.plot-buttons { display: var(--ui-controls); flex-shrink: 0; align-items: center; column-gap: var(--space-item); }
+.plot-note { display: var(--ui-noted); flex-shrink: 0; font-size: var(--font-caption); color: var(--muted-color); }
+
+.plot-chart { display: flex; flex-direction: column; flex-grow: 1; min-height: 0px; }
+.plot-chart.drop-target { background-color: var(--highlight-color); }
+.plot-chart.drop-refused { background-color: var(--panel-inner); }
+.plot-chart .chart-legend { display: var(--ui-legend); column-gap: 1rem; }
+.chart-series, .chart-reference, .chart-axis, .chart-readout-value { font-size: var(--ui-text); color: var(--text-color); }
+.chart-axis { color: var(--muted-color); }
+.chart-series.undrawn { color: var(--muted-color); }
+
+.hud-window {
+  display: flex; flex-direction: column; width: 100%; height: 100%; padding: var(--space-panel); row-gap: var(--space-item);
+  box-sizing: border-box; background-color: var(--panel-background); border-width: 1px; border-color: var(--button-border);
+  border-radius: var(--radius-window); color: var(--text-color); font-size: var(--font-body);
+}
+.hud-head { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; column-gap: var(--space-item); }
+.hud-title { font-size: var(--font-section); color: var(--text-color); }
+.hud-buttons { display: flex; align-items: center; column-gap: var(--space-item); }
+.hud-grip { position: absolute; right: 0px; bottom: 0px; width: 14px; height: 14px; border-right-width: 2px; border-bottom-width: 2px; border-color: var(--muted-color); }
+.hud-grip:hover { border-color: var(--accent-color); }
+#plot-options .property-label { width: 15rem; }
+#plot-options { background-color: var(--dock-background); }

@@ -1871,6 +1871,139 @@
         }
       ],
       "placement": { "mode": "panel", "slot": "center", "perspective": "input_settings" }
+    },
+    {
+      "id": "plots",
+      "title": "Plot",
+      "owner": "application",
+      "namespace": "plots",
+      "instances": true,
+      "template": "ui/plot_sheet.html",
+      "stylesheet": "ui/plots.css",
+      "interactive": true,
+      "collections": [
+        {
+          "source": "cells",
+          "container": "plot-cells",
+          "template": "ui/plot_cell.html",
+          "key": "key",
+          "css": [
+            "width",
+            "height",
+            "head",
+            "controls",
+            "legend",
+            "noted",
+            "text"
+          ]
+        }
+      ],
+      "placement": {
+        "mode": "dock_panel",
+        "panel": "plots"
+      }
+    },
+    {
+      "id": "graph_hud",
+      "requires": "simulator",
+      "title": "Telemetry",
+      "owner": "application",
+      "namespace": "graph_hud",
+      "instances": true,
+      "template": "ui/graph_hud.html",
+      "stylesheet": "ui/plots.css",
+      "interactive": true,
+      "gate": "interactive_scene_view",
+      "draggable": true,
+      "resizable": true,
+      "resize_min_size": [
+        320,
+        240
+      ],
+      "collections": [
+        {
+          "source": "cells",
+          "container": "plot-cells",
+          "template": "ui/plot_cell.html",
+          "key": "key",
+          "css": [
+            "width",
+            "height",
+            "head",
+            "controls",
+            "legend",
+            "noted",
+            "text"
+          ]
+        }
+      ],
+      "placement": {
+        "mode": "window",
+        "region": "scene_viewport",
+        "anchor": "bottom_right",
+        "offset": [
+          -16,
+          -16
+        ],
+        "width": 640,
+        "height": 360
+      }
+    },
+    {
+      "id": "plot_options",
+      "title": "Plot options",
+      "owner": "application",
+      "namespace": "plot_options",
+      "template": "ui/plot_options.html",
+      "stylesheet": "ui/plots.css",
+      "interactive": true,
+      "overlay": true,
+      "draggable": true,
+      "data_sources": [
+        {
+          "source": "choices",
+          "key": "key"
+        }
+      ],
+      "collections": [
+        {
+          "source": "rows",
+          "container": "property-rows",
+          "key": "key",
+          "row_height": 26,
+          "template": "ui/property_value.html",
+          "template_field": "kind",
+          "row_templates": {
+            "group": "ui/property_group.html",
+            "item": "ui/property_item.html",
+            "heading": "ui/property_heading.html",
+            "note": "ui/property_note.html",
+            "problem": "ui/property_problem.html",
+            "number": "ui/property_number.html",
+            "slider": "ui/property_slider.html",
+            "vector": "ui/property_vector.html",
+            "color": "ui/property_color.html",
+            "flag": "ui/property_flag.html",
+            "choice": "ui/property_choice.html",
+            "text": "ui/property_text.html",
+            "search": "ui/property_search.html",
+            "action": "ui/property_action.html"
+          },
+          "css": [
+            "mark"
+          ]
+        }
+      ],
+      "placement": {
+        "mode": "window",
+        "anchor": "top_right",
+        "offset": [
+          -24,
+          96
+        ],
+        "width": 380,
+        "height": 520
+      }
     }
   ]
 }

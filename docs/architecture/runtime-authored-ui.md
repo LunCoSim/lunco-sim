@@ -1243,7 +1243,10 @@ An application surface with `"instances": true` is shown once for each copy its
 owner names with `RuntimeUiInstances::set`: one for each plot, say. The copy
 `name` of surface `plots` is the surface `plots-name`, with that exposure namespace
 and, in a `dock_panel`, that panel. A surface with instances declares no pages,
-charts or dock tab.
+charts or dock tab. The plot sheets are the example: `plots` has one copy per
+open plot or signal grid tab and `graph_hud` one window per graph HUD, each with
+a collection of cells whose `<chart tag:ui_chart="{chart}">` names a chart the
+owner published (`crates/lunco-viz/src/plot_sheets.rs`).
 
 ### Tables
 
@@ -1532,6 +1535,9 @@ A panel with several tabs shows one page in the tab that is worked in: the egui
 instance panel calls `tab_page::leave_room` and the publisher asks
 `tab_page::shown` which tab that is. The Modelica source, `assets/ui/modelica_code.html`,
 and the generic source editor, `assets/ui/source_editor.html`, work this way.
+A page needs nothing of the dock painted over it, so it shows in a docked tab
+and in a floating host that a perspective keeps over the scene
+(`viewport::SceneHost`); any other floating window says to dock the tab.
 
 ### Twin-authored tabbed workspaces
 

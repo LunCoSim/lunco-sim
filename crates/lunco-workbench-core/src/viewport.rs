@@ -134,3 +134,23 @@ mod tests {
         assert!(rects.get_instance(USD_PREVIEW, 1).is_none());
     }
 }
+
+/// A floating panel host that the shell keeps over the scene. A retained
+/// surface can be drawn in it: nothing of the dock is behind it.
+pub struct SceneHost;
+
+impl SceneHost {
+    fn key(ui: &Ui) -> egui::Id {
+        egui::Id::new("lunco.scene_host").with(ui.layer_id())
+    }
+
+    /// Say that the layer `ui` draws in is such a host.
+    pub fn mark(ui: &Ui) {
+        ui.data_mut(|data| data.insert_temp(Self::key(ui), true));
+    }
+
+    /// Whether `ui` draws in such a host.
+    pub fn hosts(ui: &Ui) -> bool {
+        ui.data(|data| data.get_temp(Self::key(ui)).unwrap_or(false))
+    }
+}

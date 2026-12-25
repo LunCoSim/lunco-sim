@@ -15,7 +15,7 @@ pub struct RuntimeUiInstances(BTreeMap<String, BTreeMap<String, Option<String>>>
 impl RuntimeUiInstances {
     /// Replace the copies of the surface `template`: instance name and title.
     pub fn set(
-        instances: &mut ResMut<Self>,
+        mut instances: Mut<Self>,
         template: &str,
         copies: impl IntoIterator<Item = (String, Option<String>)>,
     ) {
@@ -56,6 +56,18 @@ impl RuntimeUiInstances {
             })
             .collect()
     }
+}
+
+/// Where the surface `id` is drawn, in logical pixels; `None` while it is not.
+pub fn runtime_ui_surface_rect(world: &World, id: &str) -> Option<egui::Rect> {
+    let mut roots = world.try_query::<(&RuntimeUiSurface, &Visibility)>()?;
+    roots
+        .iter(world)
+        .find(|(root, shown)| {
+            root.layout_id == id && root.mounted && **shown == Visibility::Visible
+        })
+        .and_then(|(root, _)| root.applied_placement)
+        .map(|placement| placement.rect)
 }
 
 /// The surface id of the copy `instance` of `template`.

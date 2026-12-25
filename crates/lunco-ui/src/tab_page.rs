@@ -1,13 +1,14 @@
 //! HTML surfaces inside the tabs of an instance panel. The dock does not paint
 //! such a tab: the panel leaves a gap in it, and the surface, placed in the
 //! `dock_panel` of its own name, is drawn there. There is one page of each
-//! surface, so one tab shows it at a time.
+//! surface, so one tab shows it at a time. A floating host over the scene shows
+//! a page the same way; any other floating window does not.
 
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy_egui::egui;
 use lunco_exposure_core::EngineExposures;
-use lunco_workbench_core::viewport::PanelRects;
+use lunco_workbench_core::viewport::{PanelRects, SceneHost};
 use lunco_workbench_core::{DockBodyFill, PanelCtx, PanelId};
 
 /// The tab a surface is shown in.
@@ -39,7 +40,8 @@ pub fn leave_room(
     worked_in: bool,
     backdrop: egui::layers::ShapeIdx,
 ) -> Option<egui::Rect> {
-    if ui.layer_id().order != egui::Order::Background {
+    let floats = ui.layer_id().order != egui::Order::Background;
+    if floats && !SceneHost::hosts(ui) {
         ui.weak("Dock this tab to use this view.");
         return None;
     }
@@ -79,9 +81,13 @@ pub fn leave_room(
             egui::pos2(body.max.x, page.max.y),
         ),
     ];
-    let sides = sides
-        .map(|(min, max)| egui::Shape::rect_filled(egui::Rect::from_min_max(min, max), 0.0, fill));
-    ui.painter().set(backdrop, egui::Shape::Vec(sides.into()));
+    // Only a dock leaf has a body to fill around the page.
+    if !floats {
+        let sides = sides.map(|(min, max)| {
+            egui::Shape::rect_filled(egui::Rect::from_min_max(min, max), 0.0, fill)
+        });
+        ui.painter().set(backdrop, egui::Shape::Vec(sides.into()));
+    }
     let rect = PanelRects::panel_rect_from_ui(ui);
     ctx.resource_scope::<PanelRects, _>(|_, rects| rects.record(PanelId(surface), rect));
     Some(page)

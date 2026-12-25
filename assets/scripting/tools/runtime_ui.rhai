@@ -41,6 +41,12 @@ fn on_action(ctx) {
     if action == "edit_code" {
         return cmd("EditRuntimeUiCode", #{ surface: parameters.surface, id: parameters.id, command: parameters.command });
     }
+    if action == "plot.options" { return cmd("ShowPlotOptions", #{ plot: parse_int(parameters.plot) }); }
+    if action == "plot.options_close" { return cmd("ShowPlotOptions", #{}); }
+    if action == "plot.log" { return cmd("ConfigureLinePlot", #{ plot: parse_int(parameters.plot), log_y: parameters.on == "true" }); }
+    if action == "graph_hud.options" { return cmd("ShowPlotOptions", #{ hud: parse_int(parameters.hud) }); }
+    if action == "graph_hud.add" { return cmd("CreateGraphHud", #{ here: true }); }
+    if action == "graph_hud.close" { return cmd("RemoveGraphHud", #{ hud: parse_int(parameters.hud) }); }
     if action.starts_with("modelica_diagram.") { return modelica_diagram_action(action.sub_string(17), parameters); }
     if action == "request" {
         return assets::request(parameters.id);

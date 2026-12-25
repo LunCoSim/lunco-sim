@@ -1309,23 +1309,22 @@ Every row offers Auto, Show and Hide with a separate availability/visibility
 status. Auto resets the owner's preference; native application preferences
 persist, while Twin and allocated window overrides are scene-scoped.
 The Telemetry graphs controls call `SetGraphHud` over
-`lunco-viz`'s registered scene resource. A searchable Parameters picker selects
-up to four measured channels through the shared native grid mutation owner;
-source filtering and an explicit internal-variable option keep discovery usable.
-The browser's **Show in HUD** action starts with its selected channel. Each
-quantity retains an independent unit and Y scale, with linked time axes.
-The card's History and Style controls use existing native plot appearance
-commands. No document or tab opens and no additional history is recorded.
+`lunco-viz`'s registered scene resource. A HUD is one copy of the runtime
+surface `graph_hud`, a draggable and resizable window over the scene; its
+plots are the same plot sheet that draws plot tabs and signal grid tabs
+(`crates/lunco-viz/README.md`). The **Parameters** button opens the options
+window (`ShowPlotOptions`), where up to four measured channels are chosen
+through the shared grid mutation owner, with the HUD's size, columns and
+history. Each quantity keeps its own unit and value scale, on one time axis.
+No document or tab opens and no additional history is recorded.
 `GraphHuds` owns independent HUD identities, each with its own grid, parameter
-selection, visibility and measured native window geometry. `CreateGraphHud`
-allocates another instance; `RemoveGraphHud` releases only its grid and plots.
-The title-bar **×** dispatches removal; View → HUDs visibility toggles retain
-the instance and selection. The picker dismisses only on Done or an outside click.
-The native egui window owns move/resize gestures; typed measurements publish
-actual dimensions before queued user intents so a size preset remains pending.
-Each instance scopes its picker cache and UI identity separately. Scene teardown
-releases every HUD-owned grid and plot, including while hidden. These native
-windows use the measured View scene area and exclude offline capture.
+selection and visibility; position and size are the surface's entry in
+`RuntimeSurfaceLayouts`. `CreateGraphHud`
+allocates another instance; `RemoveGraphHud` releases only its grid, plots and
+layout. The title's **×** dispatches removal; View → HUDs visibility toggles retain
+the instance and selection. Scene teardown
+releases every HUD-owned grid and plot, including while hidden. A new HUD is
+placed in the measured scene area; HUDs are excluded from offline capture.
 View → HUDs → Built-in HUDs includes **+ Add camera view** with the current view count and
 eight-view limit, so the first view can be opened without an existing camera
 window. The new view then uses its toolbar to select a live camera. Each camera

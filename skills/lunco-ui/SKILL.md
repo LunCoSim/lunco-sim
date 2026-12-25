@@ -82,29 +82,32 @@ share equally sized primary actions, centered as a pair and stacked in narrow
 panels.
 
 For a viewport demonstration, enable **View → HUDs → Built-in HUDs → Telemetry graphs**.
-Use the card's **Parameters** picker to browse source/component groups or
-filter names and descriptions, then choose up to four parameters. The selected
-parameters stay pinned above the groups. Units and Y scales
-stay independent; time axes stay aligned. The browser's **Show in HUD** starts
-with its selected channel. The title-bar history dropdown selects the retained time window;
-**Style** exposes layout and native per-plot appearance controls. Use **+** for
-another independent HUD; drag an edge or corner to resize, and use **×** to close it.
-View → HUDs visibility controls retain parameters while hidden. Built-in and Twin submenus use the same Auto/Show/Hide row; owner registration supplies the inventory. Scene HUD availability follows the interactive main viewport, not an exact perspective ID. Verify actual native camera and image-control rectangles with `InspectCameraHudWindows` and graphs with `InspectGraphHud`. Shared `HudVisibility` rows distinguish user permission from availability in the active perspective. The picker stays
-open while browsing and selecting; **Done** or an outside click dismisses it. Each instance has
+The HUD's **Parameters** button opens the options window: search, then tick up
+to four parameters. Units and value scales stay independent; time axes stay
+aligned. The same window sets the HUD's size, one or two columns and the
+history shown. Use **+** for another independent HUD, drag the title to move
+it and the corner to size it, and **×** to close it.
+View → HUDs visibility controls retain parameters while hidden. Built-in and Twin submenus use the same Auto/Show/Hide row; owner registration supplies the inventory. Scene HUD availability follows the interactive main viewport, not an exact perspective ID. Verify actual native camera and image-control rectangles with `InspectCameraHudWindows` and graphs with `InspectGraphHud`. Shared `HudVisibility` rows distinguish user permission from availability in the active perspective. Each instance has
 its own position, dimensions, visibility and parameters. No document
 or dock tab opens. A Twin calls `SetGraphHud { signals, visible: true }`, where
 signals contain explicit `target_gid`, `signal` and `caption` entries. Pass the
-same entry shape in `choices` to limit the picker to one object. Inspect
-with `InspectGraphHud` (the `huds` collection); style its native plot ids with
+same entry shape in `choices` to limit the options to one object. Inspect
+with `InspectGraphHud` (the `huds` collection); style its plot ids with
 `ConfigureLinePlot`. Omitting `hud` addresses the primary HUD. Allocate others
 with `CreateGraphHud` and close them with `RemoveGraphHud`. A graph window shows
 in View only, unless it was added from the menu or a `+` in another perspective;
 `SetGraphHud { hud, perspective }` moves it.
 Selections validate atomically, retained channels preserve their styles, and
-scene teardown releases the HUD-owned grid and plots. Verify parameter choice,
-units, hide/show, invalid batches, instance isolation, native drag resizing,
-unchanged history and scene retirement with
-`scripts/api/test_graph_hud.py`, plus native-click and screenshot review.
+scene teardown releases the HUD-owned grid and plots.
+
+Plot tabs, signal grid tabs and graph HUDs are HTML plot sheets
+(`crates/lunco-viz/src/plot_sheets.rs`, surfaces `plots` and `graph_hud`,
+one copy each: `plots-<plot id>`, `plots-grid<grid id>`, `graph_hud-<hud id>`).
+Read what they draw with `InspectRuntimeUiCharts { surface }` and press their
+buttons with `PressRuntimeUiNode`. `ShowPlotOptions { plot }` or `{ hud }`
+opens the options window (`plot_options`). The scene test
+`scenes/tests/plot_sheets.usda` is the example; it covers units, the shared
+time axis, the buttons, options, HUD size, refused requests and closing.
 
 Telemetry browser rows reserve the measured value and unit at the right edge
 before allocating the channel name and hierarchy indentation. Bound each row
@@ -115,8 +118,8 @@ narrow panels; keep numeric cells on one line.
 For small multiples, use `ConfigureSignalGrid` with an explicit source, signal
 and caption for every cell. Discover active scalar channels through
 `ListTelemetryChannels`; inspect allocated plot ids with `InspectSignalGrid`.
-Style them through `ConfigureLinePlot`, then reveal registered instance kind
-`signal_grid` in a dock or floating host. The shared grid supports up to 64
+Style them through `ConfigureLinePlot`, then open registered instance kind
+`signal_grid` as a dock tab; over the scene, use a graph HUD. The shared grid supports up to 64
 channels and reuses native plots, rather than adding an alternate renderer or
 duplicating telemetry. A few cells support explanation; dense views show scope.
 An admitted channel can be plotted before its first sample; its native plot

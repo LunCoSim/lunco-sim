@@ -1,29 +1,32 @@
-//! Scene-scoped demonstration HUD over the native signal grid and plot controls.
+//! Graph HUDs: windows over the scene that chart a few chosen parameters.
+//!
+//! A HUD owns a signal grid for the life of the scene. Its window is a copy of
+//! the `graph_hud` surface; the user's placement of it is kept with the other
+//! runtime surfaces in [`RuntimeSurfaceLayouts`].
 
-use bevy::{ecs::system::SystemState, prelude::*};
-use bevy_egui::EguiContexts;
+use bevy::prelude::*;
 use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{Command, GlobalEntityId, SceneResource, on_command, register_commands};
 use lunco_workbench_core::{
-    InstancePanel, MenuCtx, PanelCtx, PerspectiveId, WorkbenchSnapshot, presentation::HelpAnchors,
+    MenuCtx, PanelCtx, PerspectiveId, WorkbenchSnapshot, presentation::HelpAnchors,
     scene_window_perspective,
 };
+use lunco_workbench_state::{RuntimeSurfaceLayout, RuntimeSurfaceLayouts};
 use std::collections::BTreeMap;
 
-use super::signal_grid::{
-    ConfigureSignalGrid, SignalGridPanel, SignalGrids, configure_signal_grid,
-};
-use crate::kinds::line_plot::{
-    ConfigureLinePlot, LinePlotStyle, render_appearance_menu, toolbar_signal_catalog,
-};
-use crate::{SignalExposure, SignalGridEntry, SignalRef, SignalRegistry, VisualizationRegistry};
+use super::signal_grid::{ConfigureSignalGrid, SignalGrids, configure_signal_grid};
+use crate::kinds::line_plot::LinePlotStyle;
+use crate::plot_sheets::Sheet;
+use crate::{SignalGridEntry, SignalRef, SignalRegistry, VisualizationRegistry};
 
-const MAX_PARAMETERS: usize = 4;
-/// Disabled reason for a parameter picker row once the HUD is full.
-const PARAMETER_LIMIT_HINT: &str =
-    "This HUD already shows its maximum parameters; remove one first";
+/// The most parameters one HUD charts.
+pub(crate) const MAX_PARAMETERS: usize = 4;
 const MAX_HUDS: usize = 8;
 const PRIMARY_HUD: u64 = 1;
+/// The size of a HUD the user has not sized, as its surface declares it.
+const DEFAULT_SIZE: [f32; 2] = [640.0, 360.0];
+/// The smallest HUD, as its surface declares it.
+const MIN_SIZE: [f32; 2] = [320.0, 240.0];
 
 /// Choose measured parameters and control their native viewport graphs.
 /// Omitted fields retain state; an empty signal list clears the selection.
@@ -56,10 +59,6 @@ struct GraphHud {
     perspective: Option<PerspectiveId>,
     grid: Option<u64>,
     choices: Vec<SignalGridEntry>,
-    size: egui::Vec2,
-    position: Option<egui::Pos2>,
-    apply_size: bool,
-    apply_position: bool,
 }
 
 impl Default for GraphHud {
@@ -69,10 +68,6 @@ impl Default for GraphHud {
             perspective: None,
             grid: None,
             choices: Vec::new(),
-            size: egui::vec2(640.0, 360.0),
-            position: None,
-            apply_size: true,
-            apply_position: false,
         }
     }
 }
@@ -116,6 +111,39 @@ impl GraphHuds {
         self.revision = self.revision.wrapping_add(1);
         Ok(id)
     }
+
+    pub(crate) fn ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.instances.keys().copied()
+    }
+
+    /// The grid of the HUD's charts, once it has parameters.
+    pub(crate) fn grid(&self, hud: u64) -> Option<u64> {
+        self.instances.get(&hud)?.grid
+    }
+
+    /// The channels the HUD's caller limits the choice to.
+    pub(crate) fn choices(&self, hud: u64) -> &[SignalGridEntry] {
+        self.instances.get(&hud).map_or(&[], |hud| &hud.choices)
+    }
+
+    /// Whether the HUD is switched on and belongs to the perspective in view.
+    pub(crate) fn is_shown(&self, hud: u64, layout: &WorkbenchSnapshot) -> bool {
+        self.instances.get(&hud).is_some_and(|hud| {
+            hud.visibility_override.unwrap_or(true)
+                && layout.shows_scene_window(hud.perspective.as_ref())
+        })
+    }
+}
+
+/// The size and, once it was placed, the position of a HUD's window.
+fn geometry(layouts: &RuntimeSurfaceLayouts, hud: u64) -> ([f32; 2], Option<[f32; 2]>) {
+    match layouts.get(&Sheet::Hud(hud).surface()) {
+        Some(layout) => (
+            layout.size.unwrap_or(DEFAULT_SIZE),
+            Some([layout.left, layout.top]),
+        ),
+        None => (DEFAULT_SIZE, None),
+    }
 }
 
 /// One graph HUD's selected channels and window layout.
@@ -134,8 +162,9 @@ pub struct GraphHudSnapshot {
 
 /// Capture persisted graph selections through the grid and plot owners.
 pub fn workspace_snapshots(world: &World) -> Vec<GraphHudSnapshot> {
-    let (Some(huds), Some(grids), Some(plots), Some(signals)) = (
+    let (Some(huds), Some(layouts), Some(grids), Some(plots), Some(signals)) = (
         world.get_resource::<GraphHuds>(),
+        world.get_resource::<RuntimeSurfaceLayouts>(),
         world.get_resource::<SignalGrids>(),
         world.get_resource::<VisualizationRegistry>(),
         world.get_resource::<SignalRegistry>(),
@@ -171,18 +200,19 @@ pub fn workspace_snapshots(world: &World) -> Vec<GraphHudSnapshot> {
                     })
                 })
                 .collect();
+            let ([width, height], position) = geometry(layouts, *id);
             GraphHudSnapshot {
                 id: *id,
                 visible: hud.visibility_override.unwrap_or(true),
                 columns,
                 signals: selected,
-                width: hud.size.x,
-                height: hud.size.y,
+                width,
+                height,
                 perspective: hud
                     .perspective
                     .as_ref()
                     .map(|perspective| perspective.as_str().to_owned()),
-                position: hud.position.map(|position| [position.x, position.y]),
+                position,
             }
         })
         .collect()
@@ -190,9 +220,12 @@ pub fn workspace_snapshots(world: &World) -> Vec<GraphHudSnapshot> {
 
 /// Cheap change signal for per-project workspace persistence.
 pub fn workspace_revision(world: &World) -> u64 {
+    let placed = world
+        .get_resource::<RuntimeSurfaceLayouts>()
+        .map_or(0, RuntimeSurfaceLayouts::revision);
     world
         .get_resource::<GraphHuds>()
-        .map_or(0, |huds| huds.revision)
+        .map_or(0, |huds| huds.revision.wrapping_add(placed))
 }
 
 /// Current HUD identities, used to map newly restored windows.
@@ -205,7 +238,10 @@ pub fn workspace_ids(world: &World) -> Vec<u64> {
 
 /// Add an independent, initially empty telemetry HUD. Returns its instance id.
 #[Command(default, window)]
-pub struct CreateGraphHud {}
+pub struct CreateGraphHud {
+    /// The HUD belongs to the perspective in view instead of the View one.
+    pub here: bool,
+}
 
 /// Close one HUD and release only its native grid and plots.
 #[Command(default, window)]
@@ -214,26 +250,17 @@ pub struct RemoveGraphHud {
 }
 
 #[on_command(CreateGraphHud)]
-fn on_create_graph_hud(_: On<CreateGraphHud>, mut huds: ResMut<GraphHuds>) -> Result<Ack, String> {
-    let id = huds.open(None)?;
+fn on_create_graph_hud(
+    trigger: On<CreateGraphHud>,
+    layout: Res<WorkbenchSnapshot>,
+    mut huds: ResMut<GraphHuds>,
+) -> Result<Ack, String> {
+    let perspective = trigger.here.then(|| layout.active_perspective()).flatten();
+    let id = huds.open(perspective)?;
     Ok(Ack::with_data(
         OpId::new(),
         lunco_api_core::api_value!({"hud": id}),
     ))
-}
-
-/// A graph HUD added from the UI, owned by the perspective it was added in.
-#[derive(Event)]
-pub(crate) struct AddGraphHud;
-
-pub(crate) fn add_graph_hud(
-    _: On<AddGraphHud>,
-    layout: Res<WorkbenchSnapshot>,
-    mut huds: ResMut<GraphHuds>,
-) {
-    if let Err(error) = huds.open(layout.active_perspective()) {
-        warn!("[graph-hud] {error}");
-    }
 }
 
 #[on_command(RemoveGraphHud)]
@@ -242,11 +269,13 @@ fn on_remove_graph_hud(
     mut huds: ResMut<GraphHuds>,
     mut grids: ResMut<SignalGrids>,
     mut plots: ResMut<VisualizationRegistry>,
+    mut layouts: ResMut<RuntimeSurfaceLayouts>,
 ) -> Result<Ack, String> {
     let hud = huds
         .instances
         .remove(&trigger.hud)
         .ok_or("graph HUD is unavailable")?;
+    layouts.reset(&Sheet::Hud(trigger.hud).surface());
     huds.revision = huds.revision.wrapping_add(1);
     if let Some(grid) = hud.grid {
         grids.remove(grid, &mut plots);
@@ -264,6 +293,8 @@ fn on_set_graph_hud(
     mut huds: ResMut<GraphHuds>,
     theme: Res<lunco_theme::Theme>,
     layout: Res<WorkbenchSnapshot>,
+    anchors: Option<Res<HelpAnchors>>,
+    mut layouts: ResMut<RuntimeSurfaceLayouts>,
 ) -> Result<Ack, String> {
     let request = trigger.event();
     let id = request.hud.unwrap_or(PRIMARY_HUD);
@@ -300,6 +331,26 @@ fn on_set_graph_hud(
         &theme,
         &known_colours,
     )?;
+    if let Some((size, position)) = placement(request, geometry(&layouts, id))? {
+        // A HUD that was never placed starts in the corner of the scene, where
+        // its surface is anchored.
+        let padding = theme.spacing.window_padding;
+        let corner = anchors
+            .as_deref()
+            .and_then(HelpAnchors::scene_area)
+            .map(|area| area.shrink(padding).right_bottom() - egui::Vec2::from(size));
+        let [left, top] = position
+            .or(corner.map(|corner| [corner.x, corner.y]))
+            .unwrap_or_default();
+        layouts.set(
+            Sheet::Hud(id).surface(),
+            RuntimeSurfaceLayout {
+                left,
+                top,
+                size: Some(size),
+            },
+        );
+    }
     huds.instances.insert(id, hud);
     if previous.as_ref() != huds.instances.get(&id) {
         huds.revision = huds.revision.wrapping_add(1);
@@ -318,20 +369,6 @@ fn configure_hud(
     theme: &lunco_theme::Theme,
     known_colours: &[(SignalRef, [u8; 3])],
 ) -> Result<(), String> {
-    let position = match (request.x, request.y) {
-        (None, None) => None,
-        (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Some(egui::pos2(x, y)),
-        _ => return Err("HUD position requires finite x and y coordinates together".into()),
-    };
-    let size = egui::vec2(
-        request.width.unwrap_or(hud.size.x),
-        request.height.unwrap_or(hud.size.y),
-    );
-    if !size.is_finite() || size.x < 320.0 || size.y < 240.0 {
-        return Err(
-            "graph HUD dimensions must be finite and at least 320 × 240 logical pixels".into(),
-        );
-    }
     if let Some(entries) = &request.signals {
         if entries.len() > MAX_PARAMETERS {
             return Err(format!(
@@ -449,15 +486,33 @@ fn configure_hud(
     if let Some(visible) = request.visible {
         hud.visibility_override = Some(visible);
     }
-    if request.width.is_some() || request.height.is_some() {
-        hud.apply_size = true;
-    }
-    hud.size = size;
-    if let Some(position) = position {
-        hud.position = Some(position);
-        hud.apply_position = true;
-    }
     Ok(())
+}
+
+/// The size and position a request asks for, given the ones the window has;
+/// `None` when it asks for neither.
+fn placement(
+    request: &SetGraphHud,
+    (size, position): ([f32; 2], Option<[f32; 2]>),
+) -> Result<Option<([f32; 2], Option<[f32; 2]>)>, String> {
+    let asked = match (request.x, request.y) {
+        (None, None) => None,
+        (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Some([x, y]),
+        _ => return Err("HUD position requires finite x and y coordinates together".into()),
+    };
+    let size = [
+        request.width.unwrap_or(size[0]),
+        request.height.unwrap_or(size[1]),
+    ];
+    if !size.iter().all(|side| side.is_finite()) || size[0] < MIN_SIZE[0] || size[1] < MIN_SIZE[1] {
+        return Err(
+            "graph HUD dimensions must be finite and at least 320 × 240 logical pixels".into(),
+        );
+    }
+    if asked.is_none() && request.width.is_none() && request.height.is_none() {
+        return Ok(None);
+    }
+    Ok(Some((size, asked.or(position))))
 }
 
 /// Retire hidden HUD plots at the same boundary as their scene-owned selection.
@@ -471,35 +526,6 @@ pub(crate) fn retire_graph_hud(
             grids.remove(grid, &mut plots);
         }
     }
-}
-
-/// Native window geometry is the presentation owner's measured layout fact.
-#[derive(Event)]
-pub(crate) struct GraphHudMeasured {
-    id: u64,
-    rect: egui::Rect,
-}
-
-pub(crate) fn on_graph_hud_measured(trigger: On<GraphHudMeasured>, mut huds: ResMut<GraphHuds>) {
-    let Some(hud) = huds.instances.get_mut(&trigger.id) else {
-        return;
-    };
-    if !trigger.rect.is_finite() {
-        return;
-    }
-    // Consume the placement request even when the window lands exactly as requested.
-    if hud.apply_size || hud.apply_position {
-        hud.apply_size = false;
-        hud.apply_position = false;
-    }
-    let size = trigger.rect.size();
-    let position = Some(trigger.rect.min);
-    if hud.size == size && hud.position == position {
-        return;
-    }
-    hud.size = size;
-    hud.position = position;
-    huds.revision = huds.revision.wrapping_add(1);
 }
 
 /// Construct the ordinary native grid entry from a live channel's identity.
@@ -526,8 +552,12 @@ pub(crate) fn signal_entry(
     })
 }
 
-fn selected_entries(ctx: &PanelCtx<'_>, hud: &GraphHud) -> Result<Vec<SignalGridEntry>, String> {
-    let Some(grid) = hud.grid else {
+/// The parameters a HUD charts, in order.
+pub(crate) fn selected_entries(
+    ctx: &PanelCtx<'_>,
+    hud: u64,
+) -> Result<Vec<SignalGridEntry>, String> {
+    let Some(grid) = ctx.resource_expect::<GraphHuds>().grid(hud) else {
         return Ok(Vec::new());
     };
     let grids = ctx.resource_expect::<SignalGrids>();
@@ -612,554 +642,7 @@ pub fn graph_hud_menu_ui(ui: &mut egui::Ui, ctx: &mut MenuCtx<'_>, available: bo
         }
     }
     if ui.button("+ New graph HUD").clicked() {
-        ctx.trigger(AddGraphHud);
-    }
-}
-
-/// Pick among the channels the HUD's caller offered.
-fn choice_picker(
-    ui: &mut egui::Ui,
-    choices: &[SignalGridEntry],
-    selected: &[SignalGridEntry],
-) -> Option<Vec<SignalGridEntry>> {
-    let mut changed = None;
-    ui.set_width(280.0);
-    for choice in choices {
-        let existing = selected
-            .iter()
-            .position(|old| old.target_gid == choice.target_gid && old.signal == choice.signal);
-        let mut checked = existing.is_some();
-        let enabled = checked || selected.len() < MAX_PARAMETERS;
-        if ui
-            .add_enabled(enabled, egui::Checkbox::new(&mut checked, &choice.caption))
-            .on_disabled_hover_text(PARAMETER_LIMIT_HINT)
-            .clicked()
-        {
-            let mut next = selected.to_vec();
-            match existing {
-                Some(index) => {
-                    next.remove(index);
-                }
-                None => next.push(choice.clone()),
-            }
-            changed = Some(next);
-        }
-    }
-    changed
-}
-
-/// Browse the shared native catalog by source and composed component path.
-fn parameter_picker(
-    ui: &mut egui::Ui,
-    ctx: &PanelCtx<'_>,
-    hud_id: u64,
-    selected: &[SignalGridEntry],
-) -> Option<Vec<SignalGridEntry>> {
-    use lunco_workbench_widgets::tree;
-    let key = egui::Id::new(("graph_hud_parameter_picker", hud_id));
-    let (mut search, mut internal) = crate::scene_state::scene_data(ui.ctx(), |data| {
-        data.get_temp::<(String, bool)>(key).unwrap_or_default()
-    });
-    ui.set_width(400.0_f32.min(ui.ctx().content_rect().width() - 32.0));
-    ui.label(egui::RichText::new("Parameters").strong());
-    ui.label(
-        egui::RichText::new(format!("{} of {MAX_PARAMETERS} selected", selected.len()))
-            .weak()
-            .small(),
-    );
-    let mut changed = None;
-    if !selected.is_empty() {
-        for (index, entry) in selected.iter().enumerate() {
-            ui.horizontal(|ui| {
-                ui.label(&entry.caption);
-                if ui
-                    .small_button("×")
-                    .on_hover_text("Remove this parameter")
-                    .clicked()
-                {
-                    let mut next = selected.to_vec();
-                    next.remove(index);
-                    changed = Some(next);
-                }
-            });
-        }
-        ui.separator();
-    }
-    ui.add(
-        lunco_workbench_widgets::text_editor::singleline(&mut search)
-            .hint_text("Filter names, components or descriptions…")
-            .desired_width(f32::INFINITY),
-    );
-    ui.checkbox(&mut internal, "Include internal variables");
-    let signals = ctx.resource_expect::<SignalRegistry>();
-    let catalog = toolbar_signal_catalog(ui.ctx(), signals);
-    let search_lower = search.to_lowercase();
-    let mut groups = BTreeMap::<(String, u64), BTreeMap<String, Vec<_>>>::new();
-    for item in &catalog.signals {
-        // A model that restarts publishes nothing until its solver is ready;
-        // its parameters stay listed. Those of a removed source do not.
-        if !signals.is_active(&item.source)
-            && ctx.get::<GlobalEntityId>(item.source.entity).is_none()
-        {
-            continue;
-        }
-        if !internal
-            && item.meta.as_ref().is_some_and(|meta| {
-                meta.exposure == SignalExposure::Internal
-                    || meta
-                        .canonical_name
-                        .as_ref()
-                        .is_some_and(|name| name != &item.source.path)
-            })
-        {
-            continue;
-        }
-        let owner = lunco_core::entity_display_name(
-            ctx.get::<Name>(item.source.entity),
-            ctx.get::<lunco_core::markers::Callsign>(item.source.entity),
-            ctx.get::<lunco_core::CatalogEntryId>(item.source.entity),
-        );
-        let owner = if owner.is_empty() {
-            "Global signals".into()
-        } else {
-            owner
-        };
-        let component = item
-            .meta
-            .as_ref()
-            .and_then(|meta| meta.group_path.clone())
-            .unwrap_or_default();
-        if !search_lower.is_empty()
-            && !item.source.path.to_lowercase().contains(&search_lower)
-            && !item
-                .hint
-                .as_ref()
-                .is_some_and(|hint| hint.to_lowercase().contains(&search_lower))
-            && !component.to_lowercase().contains(&search_lower)
-            && !owner.to_lowercase().contains(&search_lower)
-        {
-            continue;
-        }
-        groups
-            .entry((owner, item.source.entity.to_bits()))
-            .or_default()
-            .entry(component)
-            .or_default()
-            .push(item);
-    }
-    let contains_selected = |items: &[&crate::kinds::line_plot::ToolbarSignal]| {
-        items.iter().any(|item| {
-            signal_entry(ctx, &item.source).is_ok_and(|entry| {
-                selected
-                    .iter()
-                    .any(|old| old.target_gid == entry.target_gid && old.signal == entry.signal)
-            })
-        })
-    };
-    ui.separator();
-    egui::ScrollArea::vertical()
-        .max_height(300.0)
-        .show(ui, |ui| {
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-            for ((owner, entity_bits), components) in &groups {
-                let count = components.values().map(Vec::len).sum::<usize>();
-                let owner_selected = components.values().any(|items| contains_selected(items));
-                tree::branch(
-                    ui,
-                    key.with(("owner", entity_bits)),
-                    owner_selected,
-                    (!search_lower.is_empty()).then_some(true),
-                    |ui| {
-                        tree::label(
-                            ui,
-                            format!("{} ({count})", crate::humanize_identifier(owner)),
-                            ui.available_width(),
-                            egui::Sense::click(),
-                        )
-                        .clicked()
-                    },
-                    |ui| {
-                        for (path, items) in components {
-                            let component = path
-                                .rsplit('/')
-                                .find(|part| !part.is_empty())
-                                .map(crate::humanize_identifier)
-                                .unwrap_or_else(|| "Signals".into());
-                            tree::branch(
-                                ui,
-                                key.with(("component", entity_bits, path)),
-                                contains_selected(items),
-                                (!search_lower.is_empty()).then_some(true),
-                                |ui| {
-                                    tree::label(
-                                        ui,
-                                        format!("{component} ({})", items.len()),
-                                        ui.available_width(),
-                                        egui::Sense::click(),
-                                    )
-                                    .on_hover_text(path)
-                                    .clicked()
-                                },
-                                |ui| {
-                                    for item in items {
-                                        let entry = signal_entry(ctx, &item.source);
-                                        let existing = entry.as_ref().ok().and_then(|entry| {
-                                            selected.iter().position(|old| {
-                                                old.target_gid == entry.target_gid
-                                                    && old.signal == entry.signal
-                                            })
-                                        });
-                                        let mut checked = existing.is_some();
-                                        let label = entry
-                                            .as_ref()
-                                            .map(|entry| entry.caption.as_str())
-                                            .unwrap_or(&item.source.path);
-                                        let unit = item
-                                            .meta
-                                            .as_ref()
-                                            .and_then(|meta| meta.unit.as_deref())
-                                            .filter(|unit| !unit.is_empty())
-                                            .unwrap_or("—");
-                                        let active = signals.is_active(&item.source);
-                                        let ready = signals
-                                            .scalar_history(&item.source)
-                                            .is_some_and(|history| !history.is_empty());
-                                        let enabled = entry.is_ok()
-                                            && active
-                                            && ready
-                                            && (checked || selected.len() < MAX_PARAMETERS);
-                                        let text = format!("{label}  [{unit}]");
-                                        tree::leaf(ui, |ui| {
-                                            let response = ui
-                                                .add_enabled(
-                                                    enabled,
-                                                    egui::Checkbox::new(&mut checked, text),
-                                                )
-                                                .on_hover_text(
-                                                    item.hint
-                                                        .as_deref()
-                                                        .unwrap_or(&item.source.path),
-                                                )
-                                                .on_disabled_hover_text(match &entry {
-                                                    Err(reason) => reason.as_str(),
-                                                    Ok(_) if !active => {
-                                                        "This parameter is not reporting now"
-                                                    }
-                                                    Ok(_) if !ready => {
-                                                        "No samples recorded yet for this channel"
-                                                    }
-                                                    Ok(_) => PARAMETER_LIMIT_HINT,
-                                                });
-                                            if response.clicked() {
-                                                let mut next = selected.to_vec();
-                                                if let Some(index) = existing {
-                                                    next.remove(index);
-                                                } else if let Ok(entry) = entry {
-                                                    next.push(entry);
-                                                }
-                                                changed = Some(next);
-                                            }
-                                        });
-                                    }
-                                },
-                            );
-                        }
-                    },
-                );
-            }
-            if groups.is_empty() {
-                ui.label("No active parameters match this filter.");
-            }
-        });
-    ui.separator();
-    ui.horizontal(|ui| {
-        if ui
-            .add_enabled(!selected.is_empty(), egui::Button::new("Clear selection"))
-            .on_disabled_hover_text("No parameters are selected")
-            .clicked()
-        {
-            changed = Some(Vec::new());
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Done").clicked() {
-                ui.close();
-            }
-        });
-    });
-    crate::scene_state::scene_data(ui.ctx(), |data| data.insert_temp(key, (search, internal)));
-    changed
-}
-
-fn controls(ui: &mut egui::Ui, ctx: &mut PanelCtx<'_>, hud_id: u64, hud: &GraphHud) {
-    let entries = selected_entries(ctx, hud);
-    let plots: Vec<_> = hud
-        .grid
-        .and_then(|grid| ctx.resource_expect::<SignalGrids>().plots(grid))
-        .unwrap_or(&[])
-        .iter()
-        .filter_map(|id| {
-            ctx.resource_expect::<VisualizationRegistry>()
-                .get_shared(*id)
-        })
-        .collect();
-    let mut requested = None;
-    ui.horizontal(|ui| {
-        egui::containers::menu::MenuButton::new(format!("Parameters ({})", plots.len()))
-            .config(
-                egui::menu::MenuConfig::new()
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
-            )
-            .ui(ui, |ui| match &entries {
-                Ok(entries) if !hud.choices.is_empty() => {
-                    requested = choice_picker(ui, &hud.choices, entries);
-                }
-                Ok(entries) => requested = parameter_picker(ui, ctx, hud_id, entries),
-                Err(error) => {
-                    ui.label(error);
-                    if ui.button("Clear selection").clicked() {
-                        requested = Some(Vec::new());
-                    }
-                }
-            });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .small_button("×")
-                .on_hover_text("Close this HUD")
-                .clicked()
-            {
-                ctx.trigger(RemoveGraphHud { hud: hud_id });
-            }
-            if ui
-                .small_button("+")
-                .on_hover_text("New independent graph HUD")
-                .clicked()
-            {
-                ctx.trigger(AddGraphHud);
-            }
-            ui.menu_button("Style", |ui| {
-                ui.label("Drag the edges or corner to resize this HUD.");
-                ui.label("Card size");
-                for (label, width, height) in [
-                    ("Compact", 420.0, 280.0),
-                    ("Standard", 640.0, 360.0),
-                    ("Wide", 900.0, 360.0),
-                ] {
-                    if ui.button(label).clicked() {
-                        ctx.trigger(SetGraphHud {
-                            hud: Some(hud_id),
-                            width: Some(width),
-                            height: Some(height),
-                            ..Default::default()
-                        });
-                    }
-                }
-                if let Ok(entries) = &entries {
-                    if entries.len() > 1 {
-                        let columns = hud
-                            .grid
-                            .and_then(|grid| ctx.resource_expect::<SignalGrids>().columns(grid));
-                        ui.separator();
-                        ui.horizontal(|ui| {
-                            ui.label("Columns");
-                            for count in 1..=2 {
-                                if ui
-                                    .selectable_label(columns == Some(count), count.to_string())
-                                    .clicked()
-                                {
-                                    ctx.trigger(SetGraphHud {
-                                        hud: Some(hud_id),
-                                        signals: Some(entries.clone()),
-                                        columns: Some(count),
-                                        ..Default::default()
-                                    });
-                                }
-                            }
-                        });
-                    }
-                }
-                ui.separator();
-                for config in &plots {
-                    ui.menu_button(&config.title, |ui| {
-                        let style = LinePlotStyle::load_cached(ui.ctx(), config);
-                        let span = style.time_window_s.or_else(|| {
-                            let signals = ctx.resource_expect::<SignalRegistry>();
-                            config
-                                .inputs
-                                .first()
-                                .and_then(|binding| signals.scalar_history(&binding.source))
-                                .and_then(|history| {
-                                    Some(history.back()?.time - history.front()?.time)
-                                })
-                                .filter(|span| *span > 0.0)
-                        });
-                        if let Some(span) = span {
-                            render_appearance_menu(ui, ctx, config.id.raw(), &style, span);
-                        } else {
-                            ui.label("Waiting for measured history.");
-                        }
-                    });
-                }
-            });
-            if !plots.is_empty() {
-                let window = LinePlotStyle::load_cached(ui.ctx(), &plots[0]).time_window_s;
-                let uniform = plots.iter().all(|config| {
-                    LinePlotStyle::load_cached(ui.ctx(), config).time_window_s == window
-                });
-                let label = if !uniform {
-                    "Mixed history".into()
-                } else {
-                    window.map_or_else(|| "All history".into(), |seconds| format!("{seconds:.0} s"))
-                };
-                ui.menu_button(label, |ui| {
-                    ui.label("History window");
-                    for seconds in [5.0, 15.0, 30.0, 60.0, 0.0] {
-                        let active = uniform && window == (seconds > 0.0).then_some(seconds);
-                        let label = if seconds == 0.0 {
-                            "All retained data".into()
-                        } else {
-                            format!("{seconds:.0} seconds")
-                        };
-                        if ui.selectable_label(active, label).clicked() {
-                            for config in &plots {
-                                ctx.trigger(ConfigureLinePlot {
-                                    plot: config.id.raw(),
-                                    time_window_s: Some(seconds),
-                                    follow_latest: Some(true),
-                                    ..Default::default()
-                                });
-                            }
-                            ui.close();
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("Choose the history window for all parameters");
-            }
-        });
-    });
-    if let Some(entries) = requested {
-        ctx.trigger(SetGraphHud {
-            hud: Some(hud_id),
-            signals: Some(entries),
-            ..Default::default()
-        });
-    }
-}
-
-/// Paint independent native windows over the shared measured scene area.
-pub fn draw_graph_hud(world: &mut World, state: &mut SystemState<EguiContexts>) {
-    let layout = world.resource::<WorkbenchSnapshot>();
-    let huds: Vec<_> = world
-        .resource::<GraphHuds>()
-        .instances
-        .iter()
-        .filter(|(_, hud)| {
-            hud.visibility_override.unwrap_or(true)
-                && layout.shows_scene_window(hud.perspective.as_ref())
-        })
-        .map(|(id, hud)| (*id, hud.clone()))
-        .collect();
-    if huds.is_empty() {
-        return;
-    }
-    let ctx = {
-        let Ok(mut contexts) = state.get_mut(world) else {
-            return;
-        };
-        let Ok(ctx) = contexts.ctx_mut() else { return };
-        ctx.clone()
-    };
-    let Some(viewport) = world
-        .get_resource::<HelpAnchors>()
-        .and_then(HelpAnchors::scene_area)
-    else {
-        return;
-    };
-    let theme = world.resource::<lunco_theme::Theme>();
-    let scene_path = world
-        .get_resource::<lunco_workbench_core::scene::CurrentScenePath>()
-        .map(|path| path.0.clone())
-        .unwrap_or_default();
-    let padding = theme.spacing.window_padding;
-    let frame = lunco_theme::hud_window_frame(theme);
-    let bounds = viewport.shrink(padding);
-    if bounds.width() < 320.0 || bounds.height() < 240.0 {
-        return;
-    }
-    // One tier parent keeps native focus ordering between its window children.
-    let hud_layer =
-        lunco_theme::HudTier::Specific.layer(&ctx, egui::Id::new("lunco_graph_hud_windows"));
-    let mut intents = Vec::new();
-    for (index, (id, hud)) in huds.iter().enumerate() {
-        let size = hud.size.min(bounds.size());
-        let window_id = egui::Id::new(("lunco_graph_hud", scene_path.as_str(), id));
-        let mut window = egui::Window::new(format!("Telemetry {id}"))
-            .id(window_id)
-            .title_bar(false)
-            .collapsible(false)
-            .order(lunco_theme::HudTier::ORDER)
-            .constrain_to(bounds)
-            .default_pos(
-                bounds.right_bottom() - size - egui::Vec2::splat(index as f32 * padding * 3.0),
-            )
-            .default_size(size)
-            .min_size([320.0, 240.0])
-            .max_size(bounds.size())
-            .resizable(true)
-            .frame(frame);
-
-        // A requested size is applied once through the native resize owner;
-        // subsequent frames keep the operator's native drag-resize interaction.
-        if hud.apply_size {
-            window = window.fixed_size(size);
-        }
-        if hud.apply_position {
-            if let Some(position) = hud.position {
-                window = window.current_pos(position);
-            }
-        }
-        let mut panel = PanelCtx::new(world);
-        let response = window.show(&ctx, |ui| {
-            ui.set_min_size(ui.available_size());
-            controls(ui, &mut panel, *id, hud);
-            ui.add_space(padding);
-            if let Some(grid) = hud.grid {
-                SignalGridPanel.render(ui, &mut panel, grid);
-            } else {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(padding * 3.0);
-                    ui.heading("Your simulation, in graphs");
-                    ui.label("Choose up to four measured parameters above.");
-                    ui.label(
-                        egui::RichText::new(
-                            "Browse sources and components. Drag this window to position it.",
-                        )
-                        .weak(),
-                    );
-                });
-            }
-        });
-        intents.push(panel.take_intents());
-        if let Some(response) = response {
-            ctx.set_sublayer(hud_layer, response.response.layer_id);
-            world.trigger(GraphHudMeasured {
-                id: *id,
-                rect: response.response.rect,
-            });
-            if let Some(mut anchors) = world.get_resource_mut::<HelpAnchors>() {
-                anchors.set(format!("hud.graph.{id}"), response.response.rect);
-            }
-            if let Some(mut gate) =
-                world.get_resource_mut::<lunco_workbench_core::scene_pick::ScenePickGate>()
-            {
-                gate.record_chrome_panel(response.response.rect, response.response.rect);
-            }
-        }
-    }
-    // Measurements precede user intents so a size preset requested this frame
-    // remains pending for the next native-window pass.
-    for intent in intents {
-        intent.apply(world);
+        ctx.trigger(CreateGraphHud { here: true });
     }
 }
 
@@ -1187,13 +670,15 @@ impl lunco_api::queries::ApiQueryProvider for InspectGraphHudProvider {
     fn execute(&self, world: &World, _: &lunco_api_core::ApiValue) -> lunco_api::ApiQueryResult {
         use lunco_api_core::api_value;
         let huds = world.resource::<GraphHuds>();
+        let layouts = world.resource::<RuntimeSurfaceLayouts>();
         let anchors = world.get_resource::<HelpAnchors>();
         let viewport = anchors.and_then(HelpAnchors::scene_area);
         let grids = world.resource::<SignalGrids>();
         let plots = world.resource::<VisualizationRegistry>();
         let signals = world.resource::<SignalRegistry>();
         let reports: Vec<_> = huds.instances.iter().map(|(id, hud)| {
-            let rect = anchors.and_then(|anchors| anchors.get(&format!("hud.graph.{id}")));
+            let rect = lunco_ui::runtime_ui_surface_rect(world, &Sheet::Hud(*id).surface());
+            let ([width, height], position) = geometry(layouts, *id);
             let ids = hud.grid.and_then(|grid| grids.plots(grid)).unwrap_or(&[]);
             let entries: Vec<_> = ids.iter().filter_map(|id| plots.get(*id)).filter_map(|config| {
                 let binding = config.inputs.first()?;
@@ -1209,8 +694,8 @@ impl lunco_api::queries::ApiQueryProvider for InspectGraphHudProvider {
             api_value!({"hud": *id, "visible": hud.visibility_override.unwrap_or(true),
                 "perspective": scene_window_perspective(hud.perspective.as_ref()), "grid": hud.grid,
                 "plots": ids.iter().map(|id| id.raw()).collect::<Vec<_>>(), "signals": entries,
-                "columns": hud.grid.and_then(|grid| grids.columns(grid)), "width": hud.size.x, "height": hud.size.y,
-                "position": hud.position.map(|position| [position.x, position.y]), "rendered": hud.visibility_override.unwrap_or(true) && rect.is_some(),
+                "columns": hud.grid.and_then(|grid| grids.columns(grid)), "width": width, "height": height,
+                "position": position, "rendered": hud.visibility_override.unwrap_or(true) && rect.is_some(),
                 "rect": rect.map(|r| [r.min.x, r.min.y, r.width(), r.height()]),
                 "viewport": viewport.map(|r| [r.min.x, r.min.y, r.width(), r.height()]),
             })

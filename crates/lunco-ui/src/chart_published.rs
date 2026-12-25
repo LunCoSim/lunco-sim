@@ -21,7 +21,7 @@ pub struct RuntimeUiCharts(BTreeMap<String, Vec<RuntimeUiChartDefinition>>);
 
 impl RuntimeUiCharts {
     /// Replace the charts of `surface`; none retires them.
-    pub fn publish(charts: &mut ResMut<Self>, surface: &str, next: Vec<RuntimeUiChartDefinition>) {
+    pub fn publish(mut charts: Mut<Self>, surface: &str, next: Vec<RuntimeUiChartDefinition>) {
         let known = charts.0.get(surface).map_or(&[][..], Vec::as_slice);
         if known == next {
             return;
