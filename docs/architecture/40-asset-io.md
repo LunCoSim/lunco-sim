@@ -291,7 +291,10 @@ The GUI and a headless process install the same provisioning through
 plugin plus the application's dataset-plan and download-prepare policy
 binding). A headless process opts in with `--datasets` (`luncosim --no-ui`,
 `luncosim test` and `luncosim test-twin` take it); a
-plain server carries no download or processing workers. With it,
+plain server carries no download or processing workers. A test run has nobody
+to answer a download prompt: with the flag it requests the pinned datasets its
+scene requires, and without it, or when a dataset cannot be fetched, the run
+ends at once with no verdict and names the missing data. With the flag,
 `scripts/api/twin_datasets.py --twin <path> --missing` lists a Twin's datasets
 and fetches every missing one through `ListDatasets` and `RequestDataset`.
 

@@ -129,6 +129,15 @@ jobs:
         run: |
           target/nightly/squashfs-root/usr/bin/luncosim test --datasets --readiness-timeout 1200 \
             --scene scenes/tests/annotated_rocket_stage.usda
+      # Without the star map only the sandbox scenes fail, and they name it, so a
+      # failed download must not stop the other scenes.
+      - name: Download the star map of the sandbox scenes
+        continue-on-error: true
+        env:
+          LUNCO_ASSET_ROOT: ${{ github.workspace }}/assets
+        run: |
+          target/nightly/squashfs-root/usr/bin/luncosim test --datasets --readiness-timeout 600 \
+            --scene scenes/tests/sandbox_smoke.usda
       - name: Run the scenes
         env:
           LUNCO_ASSET_ROOT: ${{ github.workspace }}/assets
