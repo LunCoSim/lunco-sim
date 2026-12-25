@@ -3464,7 +3464,8 @@ fn read_standard_material(
             }
         }
 
-        // metallic
+        // metallic. A connected picture gives the value; the factor it is
+        // multiplied by is then 1, not the value of an unconnected input.
         let metallic_input = load_tex("inputs:metallic", false)?;
         let metallic_texture = metallic_input.handle();
         if metallic_input.is_unconnected() {
@@ -3474,6 +3475,8 @@ fn read_standard_material(
             )? {
                 metallic = m;
             }
+        } else {
+            metallic = 1.0;
         }
 
         // roughness. `inputs:roughness` ONLY — `inputs:perceptual_roughness` is
@@ -3487,6 +3490,42 @@ fn read_standard_material(
                 "inputs:roughness",
             )? {
                 roughness = r;
+            }
+        } else {
+            roughness = 1.0;
+        }
+
+        // The renderer reads both from one picture, packed as glTF packs them:
+        // roughness in green, metallic in blue. Any other wiring would draw a
+        // different channel than the one authored, so it is refused.
+        let wired = |input: &str| {
+            reader.connection_source(&shader_path, input).and_then(|source| {
+                source
+                    .rsplit_once('.')
+                    .map(|(prim, output)| (prim.to_owned(), output.to_owned()))
+            })
+        };
+        let roughness_wire = wired("inputs:roughness");
+        let metallic_wire = wired("inputs:metallic");
+        for (input, wire, channel) in [
+            ("inputs:roughness", &roughness_wire, "outputs:g"),
+            ("inputs:metallic", &metallic_wire, "outputs:b"),
+        ] {
+            if wire.as_ref().is_some_and(|(_, output)| output != channel) {
+                error!(
+                    "[usd-bevy] {} texture `{input}` rejected: it must read `{channel}` of a picture with roughness in green and metallic in blue",
+                    sdf_path.as_str()
+                );
+                return Err(MaterialReadError::new(input));
+            }
+        }
+        if let (Some((rough, _)), Some((metal, _))) = (&roughness_wire, &metallic_wire) {
+            if rough != metal {
+                error!(
+                    "[usd-bevy] {} texture `inputs:metallic` rejected: roughness and metallic must read one picture",
+                    sdf_path.as_str()
+                );
+                return Err(MaterialReadError::new("inputs:metallic"));
             }
         }
 

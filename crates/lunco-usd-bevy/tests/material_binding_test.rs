@@ -462,6 +462,71 @@ fn only_a_presenting_host_requests_textures() {
     );
 }
 
+const PACKED_STAGE: &str = r#"#usda 1.0
+( defaultPrim = "World" )
+def Xform "World"
+{
+    def Material "Look"
+    {
+        token outputs:surface.connect = </World/Look/Surface.outputs:surface>
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.6, 0.6, 0.6)
+            float inputs:roughness.connect = </World/Look/Packed.outputs:g>
+            float inputs:metallic.connect = </World/Look/Packed.outputs:b>
+            token outputs:surface
+        }
+        def Shader "Packed"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @lunco://textures/packed.png@
+            token inputs:sourceColorSpace = "raw"
+            float outputs:g
+            float outputs:b
+        }
+    }
+    def Cube "Body" ( apiSchemas = ["MaterialBindingAPI"] )
+    {
+        rel material:binding = </World/Look>
+        double size = 2.0
+    }
+}
+"#;
+
+/// A connected picture gives roughness and metallic their values: the factors
+/// it is multiplied by are 1, not the values of unconnected inputs (metallic 0
+/// would switch the picture off).
+#[test]
+fn a_roughness_and_metallic_picture_is_not_scaled_away() {
+    let look = material_in(Host::Window, PACKED_STAGE, "/World/Body")
+        .expect("the packed look projects");
+    assert!(look.textures.metallic_roughness.is_some(), "the picture is requested");
+    assert!((look.metallic - 1.0).abs() < 1e-6, "metallic factor {}", look.metallic);
+    assert!(
+        (look.perceptual_roughness - 1.0).abs() < 1e-6,
+        "roughness factor {}",
+        look.perceptual_roughness
+    );
+}
+
+/// The renderer reads roughness from green and metallic from blue of one
+/// picture; a network wired otherwise would be drawn from the wrong channel.
+#[test]
+fn roughness_and_metallic_read_their_own_channels() {
+    for (from, to) in [
+        ("roughness.connect = </World/Look/Packed.outputs:g>", "roughness.connect = </World/Look/Packed.outputs:r>"),
+        ("metallic.connect = </World/Look/Packed.outputs:b>", "metallic.connect = </World/Look/Packed.outputs:g>"),
+    ] {
+        let miswired = PACKED_STAGE.replace(from, to);
+        assert_ne!(miswired, PACKED_STAGE);
+        assert!(
+            material_in(Host::Window, &miswired, "/World/Body").is_none(),
+            "`{to}` must reject the look"
+        );
+    }
+}
+
 /// A host that skips the image still rejects a texture that names no file.
 #[test]
 fn a_texture_without_a_file_is_rejected_in_every_host() {
