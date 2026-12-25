@@ -9,6 +9,7 @@ description = "Pure mutation, session, acknowledgement, and rejection contracts"
 lunco-id = { path = "../lunco-id" }
 lunco-hooks = { path = "../lunco-hooks" }
 serde = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

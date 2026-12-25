@@ -31,6 +31,7 @@ bincode = { workspace = true }
 # FNV-1a fold for the web OPFS grid-cache key (version + meta + tif + job) —
 # the same fast-key tier the other derived-data caches use.
 lunco-hash = { path = "../lunco-hash" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 # Web Worker transport (main-thread client + the worker bin). Gated to wasm so
 # native builds don't pull the browser bindings.

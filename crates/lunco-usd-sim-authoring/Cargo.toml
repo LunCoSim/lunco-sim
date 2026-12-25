@@ -14,6 +14,7 @@ bevy_math = { workspace = true }
 lunco-hooks = { path = "../lunco-hooks" }
 lunco-mobility = { path = "../lunco-mobility" }
 openusd = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

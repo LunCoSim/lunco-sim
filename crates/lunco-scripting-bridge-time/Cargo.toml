@@ -12,6 +12,7 @@ lunco-core = { path = "../lunco-core" }
 lunco-physics = { path = "../lunco-physics" }
 lunco-scripting-bridge-core = { path = "../lunco-scripting-bridge-core" }
 lunco-time = { path = "../lunco-time" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

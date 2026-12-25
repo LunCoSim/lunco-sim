@@ -1,4 +1,4 @@
-@import "property_panel.css";
+@import "hud_window.css";
 
 /* Plot tabs, signal grids, graph HUDs and the options window. A cell's size,
    text size and hidden parts come from its row as --ui-* variables. */
@@ -20,15 +20,5 @@
 .chart-axis { color: var(--muted-color); }
 .chart-series.undrawn { color: var(--muted-color); }
 
-.hud-window {
-  display: flex; flex-direction: column; width: 100%; height: 100%; padding: var(--space-panel); row-gap: var(--space-item);
-  box-sizing: border-box; background-color: var(--panel-background); border-width: 1px; border-color: var(--button-border);
-  border-radius: var(--radius-window); color: var(--text-color); font-size: var(--font-body);
-}
-.hud-head { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; column-gap: var(--space-item); }
-.hud-title { font-size: var(--font-section); color: var(--text-color); }
-.hud-buttons { display: flex; align-items: center; column-gap: var(--space-item); }
-.hud-grip { position: absolute; right: 0px; bottom: 0px; width: 14px; height: 14px; border-right-width: 2px; border-bottom-width: 2px; border-color: var(--muted-color); }
-.hud-grip:hover { border-color: var(--accent-color); }
 #plot-options .property-label { width: 15rem; }
 #plot-options { background-color: var(--dock-background); }

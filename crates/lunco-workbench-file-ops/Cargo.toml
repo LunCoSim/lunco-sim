@@ -18,6 +18,7 @@ lunco-storage = { path = "../lunco-storage" }
 lunco-twin = { path = "../lunco-twin", features = ["bevy"] }
 lunco-workbench-file-dialog = { path = "../lunco-workbench-file-dialog" }
 lunco-workspace = { path = "../lunco-workspace" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tempfile = { workspace = true }

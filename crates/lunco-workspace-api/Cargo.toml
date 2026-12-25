@@ -15,6 +15,7 @@ lunco-settings = { path = "../lunco-settings" }
 lunco-telemetry = { path = "../lunco-telemetry" }
 lunco-twin = { path = "../lunco-twin" }
 lunco-workspace = { path = "../lunco-workspace" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

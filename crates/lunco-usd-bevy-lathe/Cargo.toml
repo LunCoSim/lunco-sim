@@ -13,6 +13,7 @@ lunco-render = { path = "../lunco-render" }
 lunco-usd-geometry = { path = "../lunco-usd-geometry" }
 openusd = { workspace = true }
 truck-geometry = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

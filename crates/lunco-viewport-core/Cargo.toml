@@ -9,6 +9,7 @@ description = "Renderer-independent measured viewport geometry"
 # `Camera` and `Ray3d` are part of Bevy's camera facade; declare that feature
 # here instead of relying on a render/UI consumer to unify it transitively.
 bevy = { workspace = true, features = ["bevy_camera"] }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

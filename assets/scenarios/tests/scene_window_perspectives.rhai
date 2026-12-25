@@ -7,8 +7,14 @@
 // return with the same source, size and position. Every window stays inside
 // the scene area, so none covers a panel.
 //
-// The negative case: a perspective that does not exist is refused, and the
-// window stays where it was.
+// The camera window is then used as a user does: its title names the camera,
+// its Camera menu offers the scene cameras by vehicle and ticks the one in
+// view, its Resolution menu sets the view's resolution, Image opens the image
+// controls, and × releases the view and closes its controls.
+//
+// The negative cases: a perspective that does not exist is refused, and the
+// window stays where it was; a camera cannot be shown in a view that does not
+// exist.
 const TEST_KIND = "editor";
 
 
@@ -34,6 +40,20 @@ fn overlap(a, b) {
         && a[1] < b[1] + b[3] - 1.0 && b[1] < a[1] + a[3] - 1.0
 }
 
+// The nodes of `role` that are on screen and show `text`.
+fn shown(nodes, role, text) {
+    nodes.filter(|node| node.visible && node.role == role && node.text == text)
+}
+
+// Press a node of the camera window with the pointer; `()` while it is pending.
+fn press(label) {
+    let pressed = this.window_command(`press ${label}`, "PressRuntimeUiNode",
+        #{ surface: `camera_view-${this.feed}`, label: label });
+    if pressed == () { return (); }
+    this.check(pressed.ok == true, `the pointer presses ${label} in the camera window (${pressed})`);
+    pressed
+}
+
 fn same_rect(a, b) {
     for i in 0..4 { if (a[i] - b[i]).abs() > 1.0 { return false; } }
     true
@@ -47,6 +67,7 @@ fn on_start(me, ctx) {
     this.shown = ();
     this.closing = ();
     this.clean = false;
+    this.last = ();
 }
 
 // Close every scene window; true once none is left. The Twin saves its open
@@ -125,7 +146,7 @@ fn finish() {
 fn on_tick(me, ctx) {
     if this.done { return; }
     if this.window_overdue(2400) {
-        this.check(false, `timed out in step ${this.step}`);
+        this.check(false, `timed out in step ${this.step}: ${this.last}`);
         this.finish();
         return;
     }
@@ -251,6 +272,121 @@ fn on_tick(me, ctx) {
         let feeds = this.window_command("feeds", "InspectCameraFeeds", #{});
         if feeds == () { return; }
         this.check(row(feeds.data.views, "feed", this.feed).source == camera, "the camera window keeps its source");
+        this.next();
+        return;
+    }
+    if this.step == 15 || this.step == 16 {
+        // The graph windows lie over the camera window; the pointer needs it free.
+        let hud = if this.step == 15 { this.graph } else { this.analyze };
+        if this.accepted("RemoveGraphHud", #{ hud: hud }) != () { this.next(); }
+        return;
+    }
+    if this.step == 17 {
+        let seen = this.window_command("camera nodes", "InspectRuntimeUiNodes",
+            #{ surface: `camera_view-${this.feed}` });
+        if seen == () || seen.ok != true { return; }
+        let nodes = seen.data.nodes;
+        if shown(nodes, "text", "Eye").len() == 0 { return; }
+        this.check(shown(nodes, "menu", "Res").len() == 1, "a view of fixed resolution says so on its menu");
+        this.check(seen.data.issues.len() == 0, `the camera window has no layout issue (${seen.data.issues})`);
+        this.menu = 0;
+        this.next();
+        return;
+    }
+    if this.step == 18 && this.menu < 5 {
+        // Camera, then the group of the scene's own cameras, then the camera.
+        let seen = this.window_command(`camera menu ${this.menu}`, "InspectRuntimeUiNodes",
+            #{ surface: `camera_view-${this.feed}` });
+        if seen == () || seen.ok != true { return; }
+        let nodes = seen.data.nodes;
+        this.last = nodes.filter(|node| node.visible).map(|node| `${node.role} ${node.text}`);
+        if this.menu == 0 || this.menu == 2 || this.menu == 4 {
+            let label = ["Camera", "", "Scene views", "", "✓ Eye"][this.menu];
+            if this.press(label) != () { this.menu += 1; }
+            return;
+        }
+        if this.menu == 1 {
+            if shown(nodes, "button", "Scene views").len() == 0 { return; }
+            this.check(shown(nodes, "button", "Rover").len() == 1,
+                "the Camera menu offers the cameras by vehicle");
+        } else {
+            if shown(nodes, "button", "✓ Eye").len() == 0 { return; }
+            this.check(shown(nodes, "button", "Back").len() == 1, "a group of cameras leads back to the groups");
+        }
+        this.menu += 1;
+        return;
+    }
+    if this.step == 18 {
+        if this.press("Resolution") != () { this.next(); }
+        return;
+    }
+    if this.step == 19 {
+        let seen = this.window_command("resolution rows", "InspectRuntimeUiNodes",
+            #{ surface: `camera_view-${this.feed}` });
+        if seen == () || seen.ok != true { return; }
+        this.last = seen.data.nodes.filter(|node| node.visible).map(|node| `${node.role} ${node.text}`);
+        if shown(seen.data.nodes, "button", "480 × 270").len() == 0 { return; }
+        this.check(shown(seen.data.nodes, "button", "✓ 640 × 360").len() == 1,
+            "the menu ticks the resolution in use");
+        this.next();
+        return;
+    }
+    if this.step == 20 {
+        if this.press("480 × 270") != () { this.next(); }
+        return;
+    }
+    if this.step == 21 {
+        let feeds = this.window_command("resized", "InspectCameraFeeds", #{});
+        if feeds == () { return; }
+        let view = row(feeds.data.views, "feed", this.feed);
+        if view.width != 480 { return; }
+        this.check(view.height == 270 && !view.match_window && view.source == camera,
+            `the resolution chosen in the menu is the view's (${view.width} × ${view.height})`);
+        this.next();
+        return;
+    }
+    if this.step == 22 {
+        if this.press("Image") != () { this.next(); }
+        return;
+    }
+    if this.step == 23 {
+        let windows = this.window_command("controls", "InspectCameraHudWindows", #{});
+        if windows == () || windows.data.image_controls == () { return; }
+        this.check(true, "Image opens the image controls");
+        this.next();
+        return;
+    }
+    if this.step == 24 {
+        if this.accepted("EditPropertyRow", #{ panel: "camera_image_controls",
+            row: `view-${this.feed}//mode`, value: "depth" }) != () { this.next(); }
+        return;
+    }
+    if this.step == 25 {
+        let feeds = this.window_command("depth", "InspectCameraFeeds", #{});
+        if feeds == () { return; }
+        if row(feeds.data.views, "feed", this.feed).effects.mode != "Depth" { return; }
+        this.check(true, "the image controls change the image of their view");
+        this.next();
+        return;
+    }
+    if this.step == 26 {
+        let refused = this.window_command("no view", "ShowCameraInView", #{ feed: 9999, camera: camera });
+        if refused == () { return; }
+        this.check(!refused.ok && refused.error.contains("no camera view 9999"),
+            `negative case, a camera is not shown in a view that does not exist (${refused.error})`);
+        this.next();
+        return;
+    }
+    if this.step == 27 {
+        if this.press("×") != () { this.next(); }
+        return;
+    }
+    if this.step == 28 {
+        let windows = this.window_command("closed", "InspectCameraHudWindows", #{});
+        if windows == () { return; }
+        if row(windows.data.views, "feed", this.feed) != () { return; }
+        if windows.data.image_controls != () { return; }
+        this.check(true, "× releases the view and closes its image controls");
         this.next();
         return;
     }

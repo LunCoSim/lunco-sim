@@ -7,6 +7,7 @@ description = "Stable C ABI and typed wire helpers for LunCoSim native hook prov
 
 [dependencies]
 lunco-hooks = { path = "../lunco-hooks" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

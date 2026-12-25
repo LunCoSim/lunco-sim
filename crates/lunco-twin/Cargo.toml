@@ -33,6 +33,7 @@ smol_str = { workspace = true }
 # the rumoca pipeline) keep zero-Bevy footprint. It needs only the ECS/app
 # substrate, declared directly so no render or window feature is inherited.
 bevy = { version = "0.20.0", default-features = false, optional = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [features]
 default = []

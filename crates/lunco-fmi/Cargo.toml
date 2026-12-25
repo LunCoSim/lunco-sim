@@ -19,6 +19,7 @@ lunco-hash = { path = "../lunco-hash" }
 lunco-storage = { path = "../lunco-storage" }
 crossbeam-channel.workspace = true
 serde.workspace = true
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Schema interpretation and generated native bindings have separate owners.

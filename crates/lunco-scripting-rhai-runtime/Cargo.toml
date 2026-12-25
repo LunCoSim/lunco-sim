@@ -38,6 +38,7 @@ lunco-twin-journal = { path = "../lunco-twin-journal" }
 lunco-workspace = { path = "../lunco-workspace" }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
 lunco-scripting-rhai-world = { path = "../lunco-scripting-rhai-world", default-features = false, features = ["rhai"] }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [features]
 default = ["rhai"]

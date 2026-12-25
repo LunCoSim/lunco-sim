@@ -103,6 +103,8 @@ it runs this same search before writing anything.
 - A behaviour change needs a test. A green gate needs a negative fixture.
 - If you change what an architecture doc describes, update that doc in the
   same PR. If you add or rename a crate, update `docs/crates-index.md`.
+- If you change a dependency or its features, run `scripts/unify_features.sh`
+  and commit the result (see [`AGENTS.md`](AGENTS.md)).
 - Never report a result you did not observe.
 
 ## License

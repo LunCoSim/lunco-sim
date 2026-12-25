@@ -13,6 +13,7 @@ lunco-sysml-ast = { path = "../lunco-sysml-ast" }
 lunco-sysml-ir = { path = "../lunco-sysml-ir" }
 lunco-sysml-modelica = { path = "../lunco-sysml-modelica" }
 rhai = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

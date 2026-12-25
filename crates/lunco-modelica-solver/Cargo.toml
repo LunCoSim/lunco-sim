@@ -14,6 +14,7 @@ rumoca-ir-solve = { workspace = true }
 rumoca-solver = { workspace = true }
 rumoca-solver-rk45 = { workspace = true }
 rumoca-sim = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 rumoca-compile = { workspace = true }

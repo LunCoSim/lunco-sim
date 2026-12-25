@@ -27,6 +27,7 @@ lunco-storage = { path = "../lunco-storage" }
 lunco-workspace = { path = "../lunco-workspace" }
 lunco-workbench-file-dialog = { path = "../lunco-workbench-file-dialog" }
 serde = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

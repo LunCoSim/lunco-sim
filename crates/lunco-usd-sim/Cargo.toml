@@ -51,6 +51,7 @@ lunco-physics = { path = "../lunco-physics" }
 avian3d = { workspace = true }
 big_space = { workspace = true }
 web-time = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

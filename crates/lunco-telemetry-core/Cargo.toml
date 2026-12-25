@@ -12,6 +12,7 @@ lunco-core-runtime = { path = "../lunco-core-runtime" }
 lunco-time = { path = "../lunco-time" }
 log = "0.4"
 serde = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

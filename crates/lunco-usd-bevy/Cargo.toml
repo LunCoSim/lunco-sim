@@ -35,6 +35,7 @@ lunco-core = { path = "../lunco-core" }
 lunco-render = { path = "../lunco-render" }
 big_space = { workspace = true }
 web-time = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 lunco-usd-compose = { path = "../lunco-usd-compose" }

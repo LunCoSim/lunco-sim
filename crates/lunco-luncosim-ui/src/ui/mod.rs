@@ -22,6 +22,7 @@ use lunco_workbench_core::{
 
 mod camera_feed;
 mod camera_feed_images;
+mod camera_views;
 /// Surface ⇄ Moon ⇄ Earth view-mode switcher (site-anchored scenes only).
 mod celestial_time;
 mod code_panel;
@@ -437,6 +438,7 @@ impl Plugin for LunCoSimUiPlugin {
         #[cfg(not(target_family = "wasm"))]
         crate::debug_console::install(app);
         camera_feed::install(app);
+        camera_views::install(app);
         if !app.is_plugin_added::<lunco_embodiment_core::roles::EmbodimentCorePlugin>() {
             app.add_plugins(lunco_embodiment_core::roles::EmbodimentCorePlugin);
         }
@@ -657,10 +659,6 @@ impl Plugin for LunCoSimUiPlugin {
             .add_systems(
                 bevy_egui::EguiPrimaryContextPass,
                 (
-                    camera_feed::draw_camera_feed
-                        .in_set(lunco_workbench_core::ApplicationOverlayRenderSet)
-                        .run_if(not(recording_offline))
-                        .run_if(interactive_scene_view_visible),
                     celestial_time::draw_celestial_time
                         .in_set(lunco_workbench_core::ApplicationOverlayRenderSet)
                         .run_if(not(recording_offline))

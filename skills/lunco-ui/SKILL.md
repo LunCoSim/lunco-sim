@@ -183,18 +183,19 @@ camera. Start the first independent camera view from **View → HUDs → Built-i
 camera view**; the menu shows the active count out of eight and disables the
 action at the limit. A camera window shows only in the perspective it was added
 in; views created by `CreateCameraFeed` show in View (`sandbox_view`) until
-`SetCameraHudPerspective { feed, perspective }` moves them. Each camera window keeps source, resolution and **Style**
-controls on one toolbar line, with the graph HUD frame and `+`/`×` buttons.
-Its image controls affect only that feed. Fixed color exposure (EV100), depth
+`SetCameraHudPerspective { feed, perspective }` moves them. Each camera window is a copy of the HTML surface
+`camera_view` (`assets/ui/camera_view.html`, owner `crates/lunco-luncosim-ui/src/ui/camera_views.rs`): its head has
+the **Camera** menu (`ShowCameraInView { feed, camera }`), the resolution menu, **Image** and the `+`/`×` buttons.
+**Image** opens the image controls of that view in the window `camera_image_controls`, a property panel
+(`ShowCameraImageSettings { feed }`, `CloseCameraImageSettings`); they affect only that feed. Fixed color exposure (EV100), depth
 range, noise, seed, animation, quantization and shader asset are live typed settings.
-Reset EV restores the inherited value without disabling fixed exposure. The main camera's fixed EV100 takes precedence over **Settings → General →
+**Reset to … EV100** restores the inherited value without disabling fixed exposure. The main camera's fixed EV100 takes precedence over **Settings → General →
 Fixed viewport exposure** (also in Graphics → Camera look). The main image
 controls must open even when no independent feed exists.
 See [camera image controls](../../docs/architecture/render-decoupling.md#camera-image-controls)
 for owners, shader bindings, physical scope and completion events. Verify both
 actual rendered depth/noise and negative `SetCameraImageEffects` admissions;
-a successful allocation is not pixel evidence. UI draft/search state belongs
-to the scene resource. Camera and graph windows restore their per-scene source,
+a successful allocation is not pixel evidence. Camera and graph windows restore their per-scene source,
 selection, size and position from the active Twin's `.lunco/workspace.json`.
 Settings → Project controls **Save and restore View layout** and **Reset saved View layout**.
 Camera selection/viewing never toggles physical power.

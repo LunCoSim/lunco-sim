@@ -9,6 +9,7 @@ description = "Bevy adapter for the lunco-tools registry: dispatches behaviour-t
 lunco-tools = { path = "../lunco-tools", features = ["bevy"] }
 lunco-core = { path = "../lunco-core" }
 bevy = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

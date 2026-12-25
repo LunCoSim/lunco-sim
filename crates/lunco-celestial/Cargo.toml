@@ -12,6 +12,7 @@ bevy = { workspace = true }
 lunco-celestial-data = { path = "../lunco-celestial-data" }
 lunco-time = { path = "../lunco-time" }
 serde = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

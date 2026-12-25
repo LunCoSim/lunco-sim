@@ -63,11 +63,8 @@ pub fn runtime_ui_surface_rect(world: &World, id: &str) -> Option<egui::Rect> {
     let mut roots = world.try_query::<(&RuntimeUiSurface, &Visibility)>()?;
     roots
         .iter(world)
-        .find(|(root, shown)| {
-            root.layout_id == id && root.mounted && **shown == Visibility::Visible
-        })
-        .and_then(|(root, _)| root.applied_placement)
-        .map(|placement| placement.rect)
+        .find(|(root, shown)| root.layout_id == id && **shown == Visibility::Visible)
+        .and_then(|(root, _)| root.placed_rect())
 }
 
 /// The surface id of the copy `instance` of `template`.

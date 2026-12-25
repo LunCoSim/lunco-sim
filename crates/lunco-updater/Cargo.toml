@@ -13,6 +13,7 @@ lunco-status-core = { path = "../lunco-status-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 ureq = { workspace = true, features = ["rustls", "gzip"] }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 velopack = { version = "=1.2.110-ge826545", features = ["public-utils"] }

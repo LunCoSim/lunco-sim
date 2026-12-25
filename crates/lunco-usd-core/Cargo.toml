@@ -17,6 +17,7 @@ lunco-twin = { path = "../lunco-twin", features = ["bevy"] }
 lunco-usd-compose = { path = "../lunco-usd-compose" }
 lunco-usd-document = { path = "../lunco-usd-document" }
 serde = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

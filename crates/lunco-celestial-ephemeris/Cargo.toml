@@ -10,6 +10,7 @@ lunco-celestial = { path = "../lunco-celestial", default-features = false }
 celestial-ephemeris = { workspace = true }
 celestial-time = { workspace = true }
 celestial-core = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

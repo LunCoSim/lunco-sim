@@ -18,6 +18,7 @@ lunco-api-client = { path = "../lunco-api-client" }
 lunco-api-contracts = { path = "../lunco-api-contracts" }
 lunco-storage = { path = "../lunco-storage" }
 serde_json = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

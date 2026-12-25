@@ -29,6 +29,7 @@ lunco-storage = { path = "../lunco-storage" }
 lunco-tools-bevy = { path = "../lunco-tools-bevy" }
 lunco-viewport-core = { path = "../lunco-viewport-core" }
 web-time = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

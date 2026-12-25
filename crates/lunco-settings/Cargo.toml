@@ -17,6 +17,7 @@ dirs = "5"
 # never raw `std::fs` (clippy-banned, wasm-incompatible) or `web_sys`. The
 # wasm `localStorage` access lives behind `lunco_storage::WebStorage`.
 lunco-storage = { path = "../lunco-storage" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

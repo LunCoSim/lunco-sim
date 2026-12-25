@@ -8,6 +8,7 @@ description = "Typed scene command payloads shared by scene editors and runtime 
 [dependencies]
 bevy.workspace = true
 lunco-core = { path = "../lunco-core" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

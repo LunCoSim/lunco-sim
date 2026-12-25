@@ -348,23 +348,17 @@ def main() -> None:
             camera_source = int(command(session, "RunRhai", code='print(find_path(current_camera_name()));')["stdout"].strip())
             def exposure():
                 return command(session, "InspectCameraImageEffects", source=camera_source).get("exposure_ev100")
-            exp_rect = wait_until(session, "actual fixed EV control", lambda: camera_windows().get("exposure_controls"), timeout=10)
+            # The image controls are a property panel: the checkbox is pressed
+            # with the pointer, the rows are edited by their keys.
+            rows = f"camera-{camera_source}//"
             if exposure() is None:
-                click([exp_rect[0], exp_rect[1], 20, 18])
+                command(session, "PressRuntimeUiNode", surface="camera_image_controls", label="Fixed color exposure")
             initial_ev = wait_until(session, "fixed exposure selected", lambda: [exposure()] if exposure() is not None else None, timeout=10)[0]
-            exp_rect = wait_until(session, "visible numeric EV field", lambda: camera_windows().get("exposure_controls"), timeout=10)
-            x, y = exp_rect[0] + 40, exp_rect[1] + exp_rect[3] - 9
-            command(session, "InjectWindowInput", event={"PointerMove": {"x": x, "y": y}})
-            command(session, "InjectWindowInput", event={"PointerButton": {"button": "Primary", "state": "Pressed", "x": x, "y": y}})
-            time.sleep(.12)
-            command(session, "InjectWindowInput", event={"PointerMove": {"x": x + 35, "y": y}})
-            time.sleep(.12)
-            command(session, "InjectWindowInput", event={"PointerButton": {"button": "Primary", "state": "Released", "x": x + 35, "y": y}})
-            wait_until(session, "EV changed through native HUD", lambda: exposure() is not None and exposure() != initial_ev, timeout=10)
+            command(session, "EditPropertyRow", panel="camera_image_controls", row=rows + "exposure", value=str(initial_ev + 1.5))
+            wait_until(session, "EV changed through the image controls", lambda: exposure() is not None and exposure() != initial_ev, timeout=10)
             session.capture_screenshot(output / "crater-ev-edited.png")
-            exp_rect = wait_until(session, "EV reset row", lambda: camera_windows().get("exposure_controls"), timeout=10)
-            click([exp_rect[0] + 95, exp_rect[1] + exp_rect[3] - 18, 65, 18])
-            wait_until(session, "EV restored to inherited default by Reset EV", lambda: exposure() == initial_ev, timeout=10)
+            command(session, "EditPropertyRow", panel="camera_image_controls", row=rows + "reset-exposure", value="")
+            wait_until(session, "EV restored to the inherited default by its reset row", lambda: exposure() == initial_ev, timeout=10)
             session.capture_screenshot(output / "crater-ev-reset.png")
             command(session, "ActivatePerspective", id="modelica_analyze")
             wait_until(session, "native scene HUD windows unavailable outside a scene view",

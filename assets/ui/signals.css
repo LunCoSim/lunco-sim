@@ -4,6 +4,6 @@
 .table-row-internal .table-cell { color: var(--caution-color); }
 
 .signal-details { display: flex; flex-direction: column; flex-shrink: 0; row-gap: var(--space-item); padding-top: var(--space-item); }
-.signal-path { font-size: var(--font-tree); font-family: var(--font-mono); color: var(--text-color); }
-.signal-value { font-size: var(--font-tree); font-family: var(--font-mono); color: var(--muted-color); }
+.signal-path { font-size: var(--font-tree); color: var(--text-color); }
+.signal-value { font-size: var(--font-tree); color: var(--muted-color); }
 .signal-chart { display: flex; flex-direction: column; height: 9rem; flex-shrink: 0; }

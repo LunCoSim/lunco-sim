@@ -1,35 +1,46 @@
-//! Independent camera windows over the capture owner's live render targets.
-use bevy::camera::Exposure;
+//! The camera views of a scene: which perspective shows each, whether it is
+//! switched on, and their place in the saved workspace. Their windows are in
+//! `camera_views`.
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiTextureHandle, egui};
+use bevy_egui::egui;
 use lunco_capture::camera_feed::{
     CameraFeeds, CreateCameraFeed, MAX_CAMERA_FEEDS, RemoveCameraFeed, SetCameraFeed,
-    SetCameraFeedResolution, SetCameraImageEffects,
+    SetCameraFeedResolution,
 };
 use lunco_command_contracts::{Ack, OpId, Reject};
 use lunco_core::{Command, MarkClientLocalExt, on_command, register_commands};
-use lunco_core::{
-    GlobalEntityId, SceneResource, entity_display_name,
-    markers::{Callsign, CatalogEntryId},
-};
-use lunco_render::camera_image::{CameraImageEffects, CameraImageMode};
+use lunco_core::{GlobalEntityId, SceneResource};
+use lunco_ui::RuntimeUiSurface;
 use lunco_workbench_core::scene::CurrentScenePath;
 use lunco_workbench_core::{PerspectiveId, WorkbenchSnapshot, scene_window_perspective};
 use lunco_workbench_state::{
-    WorkspaceCameraViewState, WorkspaceGraphSignalState, WorkspaceGraphViewState,
-    WorkspaceRuntimeViewSnapshot, WorkspaceStateViewProvider,
+    RuntimeSurfaceLayout, RuntimeSurfaceLayouts, WorkspaceCameraViewState,
+    WorkspaceGraphSignalState, WorkspaceGraphViewState, WorkspaceRuntimeViewSnapshot,
+    WorkspaceStateViewProvider,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Open live image controls. Omitted source follows the selected main camera.
+use super::camera_views;
+
+/// Open the image controls of one camera view, or of one scene camera. With
+/// neither, they follow the selected main camera.
 #[Command(default, window)]
 pub struct ShowCameraImageSettings {
     pub source: Option<GlobalEntityId>,
+    pub feed: Option<u64>,
 }
-/// Inspect the camera HUD windows actually drawn during the last UI pass.
+/// Close the image controls.
+#[Command(default, window)]
+pub struct CloseCameraImageSettings {}
+/// Where the camera view windows, the image controls and the open list of the
+/// main camera selector are on screen.
 #[Command(default, window)]
 pub struct InspectCameraHudWindows {}
+/// Open a camera view in the perspective in view. Choose its camera in the
+/// view, or with SetCameraFeed.
+#[Command(default, window)]
+pub struct AddCameraView {}
 
 /// Choose the one perspective that shows a camera view's window. A view with no
 /// choice belongs to the View perspective.
@@ -57,11 +68,17 @@ fn set_camera_hud_perspective(
     Ok(Ack::new(OpId::new()))
 }
 
-/// A camera view added from the UI, owned by the perspective it was added in.
-#[derive(Event)]
-pub(super) struct AddCameraHud;
-
-fn add_camera_hud(_: On<AddCameraHud>, mut commands: Commands) {
+#[on_command(AddCameraView)]
+fn add_camera_view(
+    _: On<AddCameraView>,
+    feeds: Res<CameraFeeds>,
+    mut commands: Commands,
+) -> Result<Ack, Reject> {
+    if feeds.instances.len() >= MAX_CAMERA_FEEDS {
+        return Err(Reject::InvalidOp(format!(
+            "all {MAX_CAMERA_FEEDS} camera views are open; close one first"
+        )));
+    }
     commands.queue(|world: &mut World| {
         let Some(id) = create_camera_feed(world) else {
             return;
@@ -76,6 +93,7 @@ fn add_camera_hud(_: On<AddCameraHud>, mut commands: Commands) {
         state.perspectives.insert(id, perspective);
         state.bump_revision();
     });
+    Ok(Ack::new(OpId::new()))
 }
 
 /// Create one feed and return its identity, or `None` when the owner rejects it.
@@ -99,12 +117,15 @@ fn create_camera_feed(world: &mut World) -> Option<u64> {
 fn inspect_camera_hud_windows(
     _: On<InspectCameraHudWindows>,
     feeds: Res<CameraFeeds>,
-    anchors: Res<lunco_workbench_core::presentation::HelpAnchors>,
     state: Res<CameraFeedUiState>,
+    surfaces: Query<(&RuntimeUiSurface, &Visibility)>,
+    anchors: Res<lunco_workbench_core::presentation::HelpAnchors>,
 ) -> Result<Ack, String> {
-    let rect = |key: &str| {
-        anchors
-            .get(key)
+    let rect = |surface: &str| {
+        surfaces
+            .iter()
+            .find(|(root, shown)| root.id() == surface && **shown == Visibility::Visible)
+            .and_then(|(root, _)| root.placed_rect())
             .map(|r| [r.min.x, r.min.y, r.width(), r.height()])
     };
     let views: Vec<_> = feeds
@@ -115,7 +136,7 @@ fn inspect_camera_hud_windows(
                 "feed": *id,
                 "enabled": state.visibility_overrides.get(id).copied().unwrap_or(true),
                 "perspective": state.perspective_of(*id),
-                "rect": rect(&format!("hud.camera.feed.{id}")),
+                "rect": rect(&camera_views::surface(*id)),
             })
         })
         .collect();
@@ -123,9 +144,10 @@ fn inspect_camera_hud_windows(
         OpId::new(),
         lunco_api_core::api_value!({
             "views": views,
-            "image_controls": rect("hud.camera.image_controls"),
-            "exposure_controls": rect("hud.camera.image_controls.exposure"),
-            "selector_popup": rect("hud.runtime.dropdown.camera-status::camera-selection"),
+            "image_controls": rect(camera_views::CONTROLS),
+            "selector_popup": anchors
+                .get("hud.runtime.dropdown.camera-status::camera-selection")
+                .map(|r| [r.min.x, r.min.y, r.width(), r.height()]),
         }),
     ))
 }
@@ -133,12 +155,13 @@ fn inspect_camera_hud_windows(
 pub(super) fn install(app: &mut App) {
     register_all_commands(app);
     app.mark_client_local::<ShowCameraImageSettings>();
+    app.mark_client_local::<CloseCameraImageSettings>();
     app.mark_client_local::<InspectCameraHudWindows>();
     app.mark_client_local::<SetCameraHudPerspective>();
+    app.mark_client_local::<AddCameraView>();
     app.init_resource::<PendingRuntimeViewRestore>()
         .init_resource::<SignalDescriptorRestoreCursor>()
         .add_systems(Update, restore_pending_runtime_views)
-        .add_observer(add_camera_hud)
         .add_observer(set_camera_hud_visibility)
         .add_observer(set_all_camera_hud_visibility)
         .add_observer(request_camera_view_restore_on_identity)
@@ -334,7 +357,7 @@ fn restore_camera_views(world: &mut World, views: &[WorkspaceCameraViewState]) {
         .keys()
         .copied()
         .collect();
-    for (index, view) in views.iter().enumerate() {
+    for view in views {
         let source = view.source.map(GlobalEntityId::from_raw);
         if source.is_some_and(|source| {
             !world
@@ -392,30 +415,24 @@ fn restore_camera_views(world: &mut World, views: &[WorkspaceCameraViewState]) {
             width: Some(view.width),
             height: Some(view.height),
         });
-        if view.position.is_some() || view.size.is_some() {
-            let position = view.position.unwrap_or([
-                16.0 + (index % 3) as f32 * 445.0,
-                640.0 + (index / 3) as f32 * 310.0,
-            ]);
-            let size = view.size.unwrap_or([420.0, 300.0]);
-            let layout = CameraFeedWindowLayout { position, size };
-            if !layout
-                .position
-                .iter()
-                .chain(layout.size.iter())
-                .all(|value| value.is_finite())
-                || size[0] < 360.0
-                || size[1] < 180.0
-            {
+        if let Some([left, top]) = view.position {
+            let size = view.size.unwrap_or(camera_views::DEFAULT_SIZE);
+            let layout = RuntimeSurfaceLayout {
+                left,
+                top,
+                size: Some(size),
+            };
+            let [min_width, min_height] = camera_views::MIN_SIZE;
+            if !layout.is_finite() || size[0] < min_width || size[1] < min_height {
                 warn!(
                     "[workspace-view-state] camera view {} has invalid saved window geometry; using the default layout",
                     view.id
                 );
                 continue;
             }
-            let mut state = world.resource_mut::<CameraFeedUiState>();
-            state.layouts.insert(id, layout);
-            state.bump_revision();
+            world
+                .resource_mut::<RuntimeSurfaceLayouts>()
+                .set(camera_views::surface(id), layout);
         }
     }
 }
@@ -581,102 +598,67 @@ fn show_image_settings(
     trigger: On<ShowCameraImageSettings>,
     registry: Res<lunco_api::registry::ApiEntityRegistry>,
     cameras: Query<&Projection>,
+    feeds: Res<CameraFeeds>,
     mut state: ResMut<CameraFeedUiState>,
 ) -> Result<Ack, Reject> {
-    if let Some(source) = cmd.source {
-        if !registry
-            .resolve(&source)
-            .is_some_and(|entity| cameras.contains(entity))
+    let subject = match (cmd.feed, cmd.source) {
+        (Some(_), Some(_)) => {
+            return Err(Reject::InvalidOp(
+                "name a camera view or a camera source, not both".into(),
+            ));
+        }
+        (Some(feed), None) if !feeds.instances.contains_key(&feed) => {
+            return Err(Reject::InvalidOp(format!("no camera view {feed} exists")));
+        }
+        (Some(feed), None) => ImageSubject::View(feed),
+        (None, Some(source))
+            if !registry
+                .resolve(&source)
+                .is_some_and(|entity| cameras.contains(entity)) =>
         {
             return Err(Reject::InvalidOp(
                 "Image settings require a live camera source".into(),
             ));
         }
-    }
-    state.main_source = cmd.source;
-    state.main_open = true;
+        (None, source) => ImageSubject::Camera(source),
+    };
+    state.image = Some(subject);
+    Ok(Ack::new(OpId::new()))
+}
+
+#[on_command(CloseCameraImageSettings)]
+fn close_image_settings(
+    _: On<CloseCameraImageSettings>,
+    mut state: ResMut<CameraFeedUiState>,
+) -> Result<Ack, Reject> {
+    state.image = None;
     Ok(Ack::new(OpId::new()))
 }
 register_commands!(
     show_image_settings,
+    close_image_settings,
     inspect_camera_hud_windows,
-    set_camera_hud_perspective
+    set_camera_hud_perspective,
+    add_camera_view
 );
+
+/// What the image controls are about.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum ImageSubject {
+    /// One camera view.
+    View(u64),
+    /// One scene camera; `None` follows the selected main camera.
+    Camera(Option<GlobalEntityId>),
+}
 
 #[derive(Resource, Default)]
 pub(super) struct CameraFeedUiState {
-    last_match_request: BTreeMap<u64, ([u32; 2], u64)>,
-    shader_drafts: BTreeMap<(bool, u64), String>,
-    searches: BTreeMap<u64, String>,
-    main_open: bool,
-    main_source: Option<GlobalEntityId>,
-    layouts: BTreeMap<u64, CameraFeedWindowLayout>,
+    image: Option<ImageSubject>,
     visibility_overrides: BTreeMap<u64, bool>,
     perspectives: BTreeMap<u64, PerspectiveId>,
     revision: u64,
-    catalog: Option<std::sync::Arc<CameraFeedCatalog>>,
 }
 impl SceneResource for CameraFeedUiState {}
-
-struct CameraFeedCatalog {
-    identities: Vec<(GlobalEntityId, String)>,
-    source_groups: BTreeMap<String, String>,
-    candidates: Vec<(GlobalEntityId, String, String)>,
-    owner_labels: BTreeMap<String, String>,
-}
-
-impl CameraFeedCatalog {
-    fn new(
-        identities: Vec<(GlobalEntityId, String)>,
-        source_groups: BTreeMap<String, String>,
-    ) -> Self {
-        let paths: Vec<_> = identities.iter().map(|(_, path)| path.clone()).collect();
-        let labels = lunco_camera_core::camera_display_labels(&paths);
-        let owner_paths: Vec<_> = source_groups
-            .values()
-            .cloned()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let owner_labels: BTreeMap<_, _> = owner_paths
-            .iter()
-            .cloned()
-            .zip(lunco_camera_core::camera_display_labels(&owner_paths))
-            .collect();
-        let group = |path: &str| {
-            source_groups
-                .get(path)
-                .and_then(|owner| owner_labels.get(owner))
-                .map(String::as_str)
-                .unwrap_or("Scene views")
-        };
-        let mut candidates: Vec<_> = identities
-            .iter()
-            .zip(labels)
-            .map(|((id, path), label)| (*id, path.clone(), label))
-            .collect();
-        candidates.sort_by(|a, b| {
-            group(&a.1)
-                .cmp(group(&b.1))
-                .then(a.2.cmp(&b.2))
-                .then(a.1.cmp(&b.1))
-        });
-        Self {
-            identities,
-            source_groups,
-            candidates,
-            owner_labels,
-        }
-    }
-
-    fn group(&self, path: &str) -> &str {
-        self.source_groups
-            .get(path)
-            .and_then(|owner| self.owner_labels.get(owner))
-            .map(String::as_str)
-            .unwrap_or("Scene views")
-    }
-}
 
 #[derive(Event)]
 struct SetCameraHudVisibility {
@@ -754,13 +736,34 @@ pub(super) fn camera_hud_menu_ui(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct CameraFeedWindowLayout {
-    position: [f32; 2],
-    size: [f32; 2],
-}
-
 impl CameraFeedUiState {
+    pub(super) fn image_subject(&self) -> Option<ImageSubject> {
+        self.image
+    }
+
+    pub(super) fn close_image(&mut self) {
+        self.image = None;
+    }
+
+    /// The views this state says something about.
+    pub(super) fn views(&self) -> impl Iterator<Item = u64> + '_ {
+        self.visibility_overrides
+            .keys()
+            .chain(self.perspectives.keys())
+            .copied()
+    }
+
+    /// Forget the views `keep` refuses.
+    pub(super) fn retain_views(&mut self, keep: impl Fn(&u64) -> bool) {
+        self.visibility_overrides.retain(|view, _| keep(view));
+        self.perspectives.retain(|view, _| keep(view));
+    }
+
+    /// Whether the view is switched on and belongs to the perspective in view.
+    pub(super) fn is_shown(&self, id: u64, layout: &WorkbenchSnapshot) -> bool {
+        self.visibility_overrides.get(&id) != Some(&false) && self.shown_in(id, Some(layout))
+    }
+
     fn perspective_of(&self, id: u64) -> &str {
         scene_window_perspective(self.perspectives.get(&id))
     }
@@ -827,6 +830,9 @@ impl WorkspaceStateViewProvider for RuntimeViewStateProvider {
         if let Some(state) = world.get_resource::<CameraFeedUiState>() {
             hash_u64(&mut revision, state.revision);
         }
+        if let Some(layouts) = world.get_resource::<RuntimeSurfaceLayouts>() {
+            hash_u64(&mut revision, layouts.revision());
+        }
         hash_u64(
             &mut revision,
             lunco_viz::graph_hud_workspace_revision(world),
@@ -859,8 +865,8 @@ impl WorkspaceStateViewProvider for RuntimeViewStateProvider {
                     .iter()
                     .map(|(id, feed)| {
                         let layout = world
-                            .get_resource::<CameraFeedUiState>()
-                            .and_then(|state| state.layouts.get(id));
+                            .get_resource::<RuntimeSurfaceLayouts>()
+                            .and_then(|layouts| layouts.get(&camera_views::surface(*id)));
                         WorkspaceCameraViewState {
                             id: *id,
                             source: feed.source.map(|source| source.get()),
@@ -872,8 +878,8 @@ impl WorkspaceStateViewProvider for RuntimeViewStateProvider {
                                 .get_resource::<CameraFeedUiState>()
                                 .and_then(|state| state.perspectives.get(id))
                                 .map(|perspective| perspective.as_str().to_owned()),
-                            position: layout.map(|layout| layout.position),
-                            size: layout.map(|layout| layout.size),
+                            position: layout.map(|layout| [layout.left, layout.top]),
+                            size: layout.and_then(|layout| layout.size),
                         }
                     })
                     .collect()
@@ -937,7 +943,6 @@ impl WorkspaceStateViewProvider for RuntimeViewStateProvider {
             world.trigger(lunco_viz::RemoveGraphHud { hud });
         }
         if let Some(mut state) = world.get_resource_mut::<CameraFeedUiState>() {
-            state.layouts.clear();
             state.perspectives.clear();
             state.bump_revision();
         }
@@ -959,400 +964,6 @@ fn hash_bytes(hash: &mut u64, bytes: &[u8]) {
         *hash ^= u64::from(*byte);
         *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-}
-
-pub(super) fn draw_camera_feed(
-    mut contexts: EguiContexts,
-    scene_path: Res<CurrentScenePath>,
-    feeds: Res<CameraFeeds>,
-    images: Res<Assets<Image>>,
-    theme: Res<lunco_theme::Theme>,
-    cameras: Query<
-        (
-            &GlobalEntityId,
-            &Name,
-            Option<&Callsign>,
-            Option<&CatalogEntryId>,
-            Option<&CameraImageEffects>,
-            Option<&Exposure>,
-        ),
-        With<Projection>,
-    >,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    mut state: ResMut<CameraFeedUiState>,
-    mut commands: Commands,
-    selection: Res<lunco_usd_bevy_camera::camera_switch::CameraSelectionStatus>,
-    viewport_exposure: Res<lunco_render::camera::ViewportExposureSettings>,
-    exposures: Query<&Exposure>,
-    authored_images: Query<(&bevy_hui::prelude::Tags, &InheritedVisibility)>,
-    mut anchors: ResMut<lunco_workbench_core::presentation::HelpAnchors>,
-    mut pick_gate: ResMut<lunco_workbench_core::scene_pick::ScenePickGate>,
-    workbench: Res<WorkbenchSnapshot>,
-) {
-    state
-        .visibility_overrides
-        .retain(|id, _| feeds.instances.contains_key(id));
-    state
-        .perspectives
-        .retain(|id, _| feeds.instances.contains_key(id));
-    let previous_layout_count = state.layouts.len();
-    state
-        .layouts
-        .retain(|id, _| feeds.instances.contains_key(id));
-    if previous_layout_count != state.layouts.len() {
-        state.bump_revision();
-    }
-    state
-        .last_match_request
-        .retain(|id, _| feeds.instances.contains_key(id));
-    state
-        .searches
-        .retain(|id, _| feeds.instances.contains_key(id));
-    state.shader_drafts.retain(|(source, id), _| {
-        if *source {
-            cameras.iter().any(|(gid, ..)| gid.get() == *id)
-        } else {
-            feeds.instances.contains_key(id)
-        }
-    });
-    if state.main_open {
-        let source = cameras.iter().find(|(id, name, ..)| {
-            state.main_source.map_or_else(
-                || selection.active_name.as_deref() == Some(name.as_str()),
-                |source| source == **id,
-            )
-        });
-        let Ok(ctx) = contexts.ctx_mut() else {
-            return;
-        };
-        let mut open = state.main_open;
-        let response = egui::Window::new("Camera image controls")
-            .id(egui::Id::new("camera-image-controls"))
-            .open(&mut open)
-            .default_width(390.0)
-            .show(ctx, |ui| {
-                if let Some((source, name, callsign, catalog, settings, exposure)) = source {
-                    ui.strong(entity_display_name(Some(name), callsign, catalog));
-                    ui.label(name.as_str());
-                    let mut effects = settings.cloned().unwrap_or_default();
-                    let draft = state
-                        .shader_drafts
-                        .entry((true, source.get()))
-                        .or_insert_with(|| effects.shader.clone());
-                    let inherited = viewport_exposure
-                        .ev100
-                        .unwrap_or_else(|| f64::from(exposure.copied().unwrap_or_default().ev100));
-                    let (changed, exposure_rect) =
-                        image_controls(ui, &mut effects, draft, inherited);
-                    anchors.set_static("hud.camera.image_controls.exposure", exposure_rect);
-                    if changed {
-                        commands.trigger(SetCameraImageEffects {
-                            feed: None,
-                            source: Some(*source),
-                            settings: effects,
-                        });
-                    }
-                } else {
-                    ui.label("Select a main camera to edit its image.");
-                }
-            });
-        if let Some(response) = response {
-            let rect = response.response.rect;
-            anchors.set_static("hud.camera.image_controls", rect);
-            pick_gate.record_chrome_panel(rect, rect);
-        }
-        state.main_open = open;
-    }
-    let embedded: std::collections::BTreeSet<u64> = authored_images
-        .iter()
-        .filter(|(_, visibility)| visibility.get())
-        .filter_map(|(tags, _)| tags.tags().get("camera_feed")?.parse().ok())
-        .collect();
-    // Retire per-feed drafts before the visibility check, but do not prepare
-    // a dropdown for a hidden or author-embedded camera view. The main
-    // camera image controls have already been drawn independently.
-    if feeds.instances.keys().all(|id| {
-        embedded.contains(id)
-            || state.visibility_overrides.get(id) == Some(&false)
-            || !state.shown_in(*id, Some(&workbench))
-    }) {
-        return;
-    }
-    // The windows stay inside the scene area, so they never cover a panel.
-    let Some(scene) = anchors.scene_area() else {
-        return;
-    };
-    let bounds = scene.shrink(theme.spacing.window_padding);
-    let min_size = egui::vec2(360.0, 180.0);
-    if bounds.width() < min_size.x || bounds.height() < min_size.y {
-        return;
-    }
-    let catalog_current = state.catalog.as_ref().is_some_and(|catalog| {
-        catalog.source_groups == selection.camera_group_paths
-            && cameras
-                .iter()
-                .map(|(id, name, ..)| (*id, name.as_str()))
-                .eq(catalog
-                    .identities
-                    .iter()
-                    .map(|(id, path)| (*id, path.as_str())))
-    });
-    if !catalog_current {
-        state.catalog = Some(std::sync::Arc::new(CameraFeedCatalog::new(
-            cameras
-                .iter()
-                .map(|(id, name, ..)| (*id, name.as_str().to_owned()))
-                .collect(),
-            selection.camera_group_paths.clone(),
-        )));
-    }
-    let catalog = std::sync::Arc::clone(state.catalog.as_ref().expect("catalog admitted"));
-    let candidates = &catalog.candidates;
-    for (index, (id, feed)) in feeds.instances.iter().enumerate() {
-        // An authored HUD owns presentation of this same native image.
-        if embedded.contains(id)
-            || state.visibility_overrides.get(id) == Some(&false)
-            || !state.shown_in(*id, Some(&workbench))
-        {
-            continue;
-        }
-        let target = feed.image.as_ref().and_then(|handle| {
-            images.get(handle).map(|image| {
-                let texture = contexts.add_image(EguiTextureHandle::Weak(handle.id()));
-                (texture, image.width() as f32 / image.height() as f32)
-            })
-        });
-        let selected = candidates
-            .iter()
-            .find(|(source, _, _)| feed.source == Some(*source));
-        let title = if feed.source.is_none() {
-            format!("Camera view {id}")
-        } else if feed.label.starts_with('/') {
-            selected.map_or_else(|| feed.label.clone(), |(_, _, label)| label.clone())
-        } else {
-            feed.label.clone()
-        };
-        let Ok(ctx) = contexts.ctx_mut() else {
-            return;
-        };
-        let mut open = true;
-        let layout = state.layouts.get(id).copied();
-        // At most eight views: this is a bounded rendering/layout conversion.
-        let column = (index % 3) as f32;
-        let row = (index / 3) as f32;
-        let response = egui::Window::new(&title).id(egui::Id::new(("live-camera-feed", scene_path.0.as_str(), id)))
-            .default_size(layout.map_or(egui::vec2(420.0,300.0), |layout| egui::vec2(layout.size[0], layout.size[1]))).min_size(min_size).max_size(bounds.size()).default_pos(layout.map_or(bounds.min+egui::vec2(column*445.0,624.0+row*310.0), |layout| egui::pos2(layout.position[0], layout.position[1])))
-            .constrain_to(bounds)
-            .title_bar(false).collapsible(false).order(lunco_theme::HudTier::ORDER)
-            .frame(lunco_theme::hud_window_frame(&theme)).resizable(true).show(ctx,|ui| {
-                ui.horizontal(|ui| {ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui| {
-                    if ui.small_button("×").on_hover_text("Close this HUD").clicked(){open=false;}
-                    if ui.add_enabled(feeds.instances.len()<MAX_CAMERA_FEEDS,egui::Button::new("+").small())
-                        .on_hover_text("New independent camera HUD (up to eight)")
-                        .on_disabled_hover_text("All camera HUDs are open; close one first").clicked(){commands.trigger(AddCameraHud);}
-                    let mut effects=feed.effects.clone();
-                    ui.menu_button("Style",|ui| {
-                        let draft=state.shader_drafts.entry((false,*id)).or_insert_with(||effects.shader.clone());
-                        let exposure = feed.render_camera().and_then(|camera| exposures.get(camera).ok());
-                        if image_controls(ui,&mut effects,draft, f64::from(exposure.copied().unwrap_or_default().ev100)).0 {
-                            commands.trigger(SetCameraImageEffects{feed:Some(*id),source:None,settings:effects.clone()});
-                        }
-                    });
-                    let label=if feed.resolution_error.is_some(){"Res !"}else if feed.match_window{"Window"}else{"Res"};
-                    let menu=ui.menu_button(label,|ui| {
-                        ui.strong("Render resolution");
-                        ui.weak(format!("Current: {} × {} pixels",feed.width,feed.height));
-                        if let Some(error)=&feed.resolution_error {ui.colored_label(ui.visuals().error_fg_color,error);}
-                        if ui.selectable_label(feed.match_window,"Match view window (live)").clicked() {
-                            state.last_match_request.remove(id);
-                            commands.trigger(SetCameraFeedResolution{feed:*id,match_window:true,width:None,height:None});ui.close();
-                        }
-                        if let Ok(window)=windows.single() {
-                            let (width,height)=(window.physical_width(),window.physical_height());
-                            if ui.button(format!("Use app window: {width} × {height}")).clicked() {
-                                commands.trigger(SetCameraFeedResolution{feed:*id,match_window:false,width:Some(width),height:Some(height)});ui.close();
-                            }
-                        }
-                        ui.separator();
-                        for (width,height) in [(480,270),(640,360),(1280,720),(1920,1080),(2560,1440),(3840,2160)] {
-                            if ui.selectable_label(!feed.match_window && feed.width==width && feed.height==height,format!("{width} × {height}")).clicked() {
-                                commands.trigger(SetCameraFeedResolution{feed:*id,match_window:false,width:Some(width),height:Some(height)});ui.close();
-                            }
-                        }
-                    });
-                    menu.response.on_hover_text(feed.resolution_error.as_deref().unwrap_or("Render resolution; Window matches this view's image area in physical pixels"));
-                    let selected_text=selected.map_or("Choose camera…",|(_,_,label)|label.as_str());
-                    let selected_text=format!("Camera · {selected_text}");
-                    egui::ComboBox::from_id_salt(("camera-picker",id)).selected_text(selected_text)
-                        .width(ui.available_width()).wrap_mode(egui::TextWrapMode::Truncate).show_ui(ui,|ui| {
-                        let search=state.searches.entry(*id).or_default();
-                        ui.add(
-                            lunco_workbench_widgets::text_editor::singleline(search)
-                                .hint_text("Find rover or camera…"),
-                        );
-                        let filter=search.to_lowercase();let mut previous=None;
-                        for (source,path,label) in candidates {
-                            let owner=catalog.group(path);
-                            if !filter.is_empty() && !format!("{owner} {path} {label}").to_lowercase().contains(&filter){continue;}
-                            if previous.as_ref()!=Some(&owner){ui.separator();ui.strong(owner);previous=Some(owner);}
-                            if ui.selectable_label(feed.source==Some(*source),label).on_hover_text(path).clicked()
-                                && feed.source!=Some(*source) {
-                                commands.trigger(SetCameraFeed {feed:Some(*id),source:Some(*source),label:label.clone(),width:None,height:None,minimum_scene_items:None});
-                            }
-                        }
-                    }).response.on_hover_text(&title);
-                });});
-                ui.add_space(theme.spacing.window_padding);
-                let available=ui.available_size();
-                if feed.match_window && available.x>0.0 && available.y>0.0 {
-                    // Logical UI points become physical render-target pixels only here.
-                    let physical=available*ctx.pixels_per_point();
-                    if physical.x.is_finite() && physical.y.is_finite() && physical.x<(u32::MAX as f32) && physical.y<(u32::MAX as f32) {
-                        let measured=[physical.x.round() as u32,physical.y.round() as u32];
-                        if measured==[feed.width,feed.height] {state.last_match_request.remove(id);}
-                        else if !ui.input(|i|i.pointer.any_down()) && state.last_match_request.get(id)!=Some(&(measured,feeds.allocation_revision)) {
-                            state.last_match_request.insert(*id,(measured,feeds.allocation_revision));
-                            commands.trigger(SetCameraFeedResolution{feed:*id,match_window:true,width:Some(measured[0]),height:Some(measured[1])});
-                        }
-                    }
-                } else {state.last_match_request.remove(id);}
-                if let Some((texture,ratio))=target {
-                    let size=if feed.match_window {available} else {let width=available.x.min(available.y*ratio);egui::vec2(width,width/ratio)};
-                    if size.x>0.0 && size.y>0.0 {ui.image((texture,size));}
-                } else {ui.weak("Select a camera to start this view.");}
-
-            });
-        if let Some(response) = response {
-            let rect = response.response.rect;
-            anchors.set(format!("hud.camera.feed.{id}"), rect);
-            pick_gate.record_chrome_panel(rect, rect);
-            let measured = CameraFeedWindowLayout {
-                position: [rect.min.x, rect.min.y],
-                size: [rect.width(), rect.height()],
-            };
-            if measured
-                .position
-                .iter()
-                .chain(measured.size.iter())
-                .all(|value| value.is_finite())
-                && state.layouts.get(id) != Some(&measured)
-            {
-                state.layouts.insert(*id, measured);
-                state.bump_revision();
-            }
-        }
-        if !open {
-            commands.trigger(RemoveCameraFeed { feed: *id });
-        }
-    }
-}
-
-fn image_controls(
-    ui: &mut egui::Ui,
-    effects: &mut CameraImageEffects,
-    shader: &mut String,
-    inherited_ev100: f64,
-) -> (bool, egui::Rect) {
-    ui.set_max_width(390.0);
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        changed |= ui
-            .selectable_value(&mut effects.mode, CameraImageMode::Color, "Color")
-            .changed();
-        changed |= ui
-            .selectable_value(&mut effects.mode, CameraImageMode::Depth, "Depth")
-            .changed();
-    });
-    let exposure = ui.scope(|ui| {
-        lunco_workbench_widgets::fixed_exposure_ev100(
-            ui,
-            "Fixed color exposure",
-            &mut effects.exposure_ev100,
-            inherited_ev100,
-        )
-    });
-    changed |= exposure.inner;
-    if effects.mode == CameraImageMode::Depth {
-        ui.weak("Opaque axial depth · metres · near red → yellow → far green; sky black");
-        ui.horizontal(|ui| {
-            ui.label("Near");
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut effects.near_m)
-                        .speed(0.1)
-                        .suffix(" m")
-                        .range(0.0..=effects.far_m - 0.001),
-                )
-                .changed();
-            ui.label("Far");
-            changed |= ui
-                .add(
-                    egui::DragValue::new(&mut effects.far_m)
-                        .speed(1.0)
-                        .suffix(" m")
-                        .range(effects.near_m + 0.001..=1.0e7),
-                )
-                .changed();
-        });
-    }
-    ui.separator();
-    ui.strong("Sensor noise");
-    for (label, value) in [
-        ("Read noise σ", &mut effects.read_noise),
-        ("Shot noise", &mut effects.shot_noise),
-        ("Row noise", &mut effects.row_noise),
-        ("Dropout fraction", &mut effects.dropout),
-    ] {
-        changed |= ui
-            .add(
-                egui::Slider::new(value, 0.0..=1.0)
-                    .text(label)
-                    .fixed_decimals(3),
-            )
-            .changed();
-    }
-    changed |= ui
-        .checkbox(&mut effects.animated, "Animate noise")
-        .changed();
-    ui.horizontal(|ui| {
-        ui.label("Seed");
-        changed |= ui.add(egui::DragValue::new(&mut effects.seed)).changed();
-    });
-    let mut quantized = effects.quantization_levels > 0;
-    if ui.checkbox(&mut quantized, "Quantize intensity").changed() {
-        effects.quantization_levels = if quantized { 256 } else { 0 };
-        changed = true;
-    }
-    if quantized {
-        changed |= ui
-            .add(
-                egui::DragValue::new(&mut effects.quantization_levels)
-                    .range(2..=65536)
-                    .suffix(" levels"),
-            )
-            .changed();
-    }
-    if ui.button("Clear noise").clicked() {
-        effects.read_noise = 0.0;
-        effects.shot_noise = 0.0;
-        effects.row_noise = 0.0;
-        effects.dropout = 0.0;
-        effects.quantization_levels = 0;
-        changed = true;
-    }
-    ui.collapsing("Shader workflow", |ui| {
-        ui.weak("Edit a library WESL shader, then ReloadShader to update live views.");
-        ui.add(lunco_workbench_widgets::text_editor::singleline(shader));
-        if ui.button("Apply shader asset").clicked() {
-            effects.shader = shader.clone();
-            changed = true;
-        }
-    });
-    if let Err(error) = effects.validate() {
-        ui.colored_label(ui.visuals().error_fg_color, error);
-        return (false, exposure.response.rect);
-    }
-    (changed, exposure.response.rect)
 }
 
 #[cfg(test)]

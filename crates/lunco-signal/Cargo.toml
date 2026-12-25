@@ -12,6 +12,7 @@ description = "The signal model — what timeseries data looks like BEFORE any v
 bevy = { workspace = true }
 lunco-core = { path = "../lunco-core" }
 serde = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

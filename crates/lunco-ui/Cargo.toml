@@ -59,6 +59,7 @@ web-time = { workspace = true }
 unicode-segmentation = "1.13"
 # Reads caret positions from the layouts that Bevy makes with it.
 parley = { version = "0.11.1", default-features = false, features = ["std"] }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

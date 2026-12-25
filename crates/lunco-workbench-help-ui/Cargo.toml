@@ -12,6 +12,7 @@ lunco-core = { path = "../lunco-core" }
 lunco-ui = { path = "../lunco-ui" }
 lunco-workbench-core = { path = "../lunco-workbench-core" }
 lunco-workbench-layout = { path = "../lunco-workbench-layout" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

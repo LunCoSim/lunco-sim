@@ -8,6 +8,7 @@ description = "Twin-scoped avatar safety policy and collision contracts for LunC
 [dependencies]
 bevy = { workspace = true }
 lunco-workspace = { path = "../lunco-workspace" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

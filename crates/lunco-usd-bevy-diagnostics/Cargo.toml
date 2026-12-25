@@ -16,6 +16,7 @@ lunco-settings = { path = "../lunco-settings" }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
 openusd = { workspace = true }
 wgpu-types = "30"
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

@@ -10,6 +10,7 @@ bevy = { workspace = true, features = ["keyboard"] }
 leafwing-input-manager = { workspace = true }
 lunco-embodiment-core = { path = "../lunco-embodiment-core" }
 lunco-core = { path = "../lunco-core" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

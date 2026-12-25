@@ -51,6 +51,7 @@ futures-lite = { workspace = true }
 lunco-tools = { path = "../lunco-tools", features = ["bevy"] }
 lunco-sysml-rhai = { path = "../lunco-sysml-rhai", optional = true }
 lunco-scene-validation = { path = "../lunco-scene-validation", optional = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [features]
 default = ["rhai"]

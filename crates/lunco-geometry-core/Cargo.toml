@@ -9,6 +9,7 @@ description = "Precision-preserving geometry kernels shared by authored tools an
 bevy_math = { workspace = true }
 bevy_reflect = { workspace = true }
 serde = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

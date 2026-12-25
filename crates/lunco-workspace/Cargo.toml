@@ -35,6 +35,7 @@ serde_json = { workspace = true }
 # list (bevy_render/bevy_winit/wayland/x11) — that keeps this crate headless and
 # lets the `WorkspaceResource` binding + session events live with the data.
 bevy = { version = "0.20.0", default-features = false, features = ["bevy_log"] }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 tempfile = { workspace = true }

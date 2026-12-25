@@ -25,6 +25,7 @@ geotiff-core = "0.7"
 # GDAL_METADATA is XML; the workspace's XML reader/writer handles escaping and
 # attributes instead of a hand-rolled parser. Pure Rust, wasm-safe.
 quick-xml = "0.39"
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

@@ -19,6 +19,7 @@ lunco-telemetry-core = { path = "../lunco-telemetry-core" }
 lunco-workspace = { path = "../lunco-workspace" }
 lunco-status-core = { path = "../lunco-status-core" }
 lunco-twin = { path = "../lunco-twin" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

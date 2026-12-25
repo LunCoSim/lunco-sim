@@ -5685,6 +5685,7 @@ dependencies = [
  "serde",
  "serde_json",
  "syn 2.0.118",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8056,6 +8057,7 @@ dependencies = [
  "lunco-telemetry-core",
  "lunco-workspace",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8065,6 +8067,7 @@ dependencies = [
  "lunco-api-contracts",
  "serde_json",
  "ureq",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8073,6 +8076,7 @@ version = "0.1.0-dev"
 dependencies = [
  "lunco-api-core",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8081,6 +8085,7 @@ version = "0.1.0-dev"
 dependencies = [
  "serde",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8090,6 +8095,7 @@ dependencies = [
  "lunco-hooks",
  "lunco-telemetry-core",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8110,6 +8116,7 @@ dependencies = [
  "tokio",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8138,6 +8145,7 @@ dependencies = [
  "rayon",
  "tiff",
  "toml 1.1.2+spec-1.1.0",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8152,6 +8160,7 @@ dependencies = [
  "lunco-storage",
  "rhai",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8178,6 +8187,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8199,6 +8209,7 @@ dependencies = [
  "sha2 0.11.0",
  "tempfile",
  "toml 1.1.2+spec-1.1.0",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8222,6 +8233,7 @@ dependencies = [
  "thiserror 2.0.18",
  "tiff",
  "toml 1.1.2+spec-1.1.0",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8229,6 +8241,7 @@ name = "lunco-assets-path"
 version = "0.1.0-dev"
 dependencies = [
  "percent-encoding",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8262,6 +8275,7 @@ dependencies = [
  "web-time",
  "wesl",
  "wgpu",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8285,6 +8299,7 @@ dependencies = [
  "tempfile",
  "toml 1.1.2+spec-1.1.0",
  "wasm-bindgen-futures",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8294,6 +8309,7 @@ dependencies = [
  "lunco-settings",
  "serde",
  "ureq",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8323,6 +8339,7 @@ dependencies = [
  "lunco-time",
  "lunco-usd-bevy-scene",
  "lunco-viewport-core",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8358,6 +8375,7 @@ dependencies = [
  "lunco-time",
  "lunco-viewport-core",
  "lunco-workspace",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8368,6 +8386,7 @@ dependencies = [
  "big_space",
  "lunco-camera-core",
  "lunco-environment",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8386,6 +8405,7 @@ dependencies = [
  "lunco-interaction-core",
  "lunco-spatial",
  "lunco-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8394,6 +8414,7 @@ version = "0.1.0-dev"
 dependencies = [
  "bevy",
  "lunco-workspace",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8418,11 +8439,15 @@ dependencies = [
  "lunco-viewport-core",
  "lunco-workbench-core",
  "lunco-workspace",
+ "workspace-hack",
 ]
 
 [[package]]
 name = "lunco-behavior"
 version = "0.1.0"
+dependencies = [
+ "workspace-hack",
+]
 
 [[package]]
 name = "lunco-camera-celestial"
@@ -8436,6 +8461,7 @@ dependencies = [
  "lunco-core",
  "lunco-environment",
  "lunco-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8445,6 +8471,7 @@ dependencies = [
  "bevy",
  "lunco-core",
  "lunco-hooks",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8459,6 +8486,7 @@ dependencies = [
  "lunco-time",
  "serde",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8470,6 +8498,7 @@ dependencies = [
  "serde_json",
  "smallvec",
  "smol_str 0.3.6",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8491,6 +8520,7 @@ dependencies = [
  "lunco-tools-bevy",
  "lunco-viewport-core",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8501,11 +8531,15 @@ dependencies = [
  "lunco-celestial-data",
  "lunco-time",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
 name = "lunco-celestial-data"
 version = "0.1.0-dev"
+dependencies = [
+ "workspace-hack",
+]
 
 [[package]]
 name = "lunco-celestial-ephemeris"
@@ -8516,6 +8550,7 @@ dependencies = [
  "celestial-ephemeris",
  "celestial-time",
  "lunco-celestial",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8557,6 +8592,7 @@ dependencies = [
  "lunco-viewport-core",
  "serde",
  "toml 1.1.2+spec-1.1.0",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8567,6 +8603,7 @@ dependencies = [
  "big_space",
  "lunco-celestial",
  "lunco-spatial",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8576,6 +8613,7 @@ dependencies = [
  "lunco-hooks",
  "lunco-id",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8595,6 +8633,7 @@ dependencies = [
  "leafwing-input-manager",
  "lunco-core",
  "lunco-embodiment-core",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8618,6 +8657,7 @@ dependencies = [
  "lunco-time",
  "serde",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8633,6 +8673,7 @@ dependencies = [
  "lunco-id",
  "lunco-runtime-context",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8645,6 +8686,7 @@ dependencies = [
  "lunco-hooks",
  "lunco-tools",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8663,6 +8705,7 @@ dependencies = [
  "lunco-time",
  "lunco-workspace",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8688,6 +8731,7 @@ dependencies = [
  "lunco-spatial",
  "lunco-telemetry-core",
  "lunco-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8698,6 +8742,7 @@ dependencies = [
  "lunco-core",
  "lunco-port-core",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8708,6 +8753,7 @@ dependencies = [
  "lunco-command-contracts",
  "lunco-id",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8720,6 +8766,7 @@ dependencies = [
  "lunco-twin-journal",
  "serde",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8727,6 +8774,7 @@ name = "lunco-embodiment-core"
 version = "0.1.0-dev"
 dependencies = [
  "bevy",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8751,6 +8799,7 @@ dependencies = [
  "lunco-render",
  "lunco-spatial",
  "wgpu-types",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8767,6 +8816,7 @@ dependencies = [
  "uuid",
  "web-sys",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8776,6 +8826,7 @@ dependencies = [
  "bevy",
  "lunco-experiments",
  "lunco-viz-core",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8784,6 +8835,7 @@ version = "0.1.0-dev"
 dependencies = [
  "bevy",
  "lunco-core",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8807,6 +8859,7 @@ dependencies = [
  "roxmltree 0.21.1",
  "serde",
  "tempfile",
+ "workspace-hack",
  "zip 9.0.5",
 ]
 
@@ -8817,6 +8870,7 @@ dependencies = [
  "bevy_math",
  "bevy_reflect",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8827,6 +8881,7 @@ dependencies = [
  "lunco-celestial-data",
  "quick-xml 0.39.4",
  "tiff",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8853,6 +8908,7 @@ dependencies = [
  "tempfile",
  "ureq",
  "webbrowser",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8862,6 +8918,7 @@ dependencies = [
  "cid",
  "multihash-codetable",
  "sha2 0.11.0",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8872,6 +8929,7 @@ dependencies = [
  "inventory",
  "lunco-runtime-context",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8881,6 +8939,7 @@ dependencies = [
  "libloading 0.8.9",
  "lunco-hooks",
  "lunco-hooks-plugin-api",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8888,6 +8947,7 @@ name = "lunco-hooks-plugin-api"
 version = "0.1.0"
 dependencies = [
  "lunco-hooks",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8899,6 +8959,7 @@ dependencies = [
  "rhai",
  "serde_json",
  "toml 1.1.2+spec-1.1.0",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8907,6 +8968,7 @@ version = "0.1.0-dev"
 dependencies = [
  "getrandom 0.2.17",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8921,6 +8983,7 @@ dependencies = [
  "lunco-telemetry-core",
  "serde",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8937,6 +9000,7 @@ dependencies = [
  "lunco-workbench-core",
  "lunco-workbench-widgets",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8946,6 +9010,7 @@ dependencies = [
  "bevy",
  "lunco-api-core",
  "lunco-core",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -8955,6 +9020,7 @@ dependencies = [
  "bevy",
  "lunco-doc",
  "lunco-hooks",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9013,6 +9079,7 @@ dependencies = [
  "lunco-assets-core",
  "lunco-assets-runtime",
  "lunco-settings",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9038,6 +9105,7 @@ dependencies = [
  "lunco-usd-bevy-scene",
  "lunco-usd-bevy-stage",
  "lunco-viewport-core",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9069,6 +9137,7 @@ dependencies = [
  "lunco-viewport-core",
  "lunco-workbench-core",
  "transform-gizmo-bevy",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9086,6 +9155,7 @@ dependencies = [
  "lunco-scene-selection",
  "lunco-usd-bevy-scene",
  "lunco-viewport-core",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9136,6 +9206,7 @@ dependencies = [
  "lunco-viewport-core",
  "lunco-workbench-core",
  "openusd",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9221,6 +9292,7 @@ dependencies = [
  "openusd",
  "serde",
  "toml 1.1.2+spec-1.1.0",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9256,6 +9328,7 @@ dependencies = [
  "lunco-usd-bevy-stage",
  "lunco-workspace",
  "openusd",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9283,6 +9356,7 @@ dependencies = [
  "lunco-usd-bevy-scene",
  "lunco-usd-bevy-stage",
  "lunco-usd-sim-cosim",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9350,6 +9424,7 @@ dependencies = [
  "lunco-usd-sim-domain",
  "lunco-workspace",
  "openusd",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9359,6 +9434,7 @@ dependencies = [
  "lunco-luncosim-core",
  "lunco-luncosim-runtime",
  "mimalloc",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9399,6 +9475,7 @@ dependencies = [
  "lunco-workspace-api",
  "serde_json",
  "tempfile",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9458,6 +9535,7 @@ dependencies = [
  "lunco-usd-terrain",
  "lunco-workspace",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9605,6 +9683,7 @@ dependencies = [
  "thiserror 2.0.18",
  "wesl",
  "wgpu-types",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9628,6 +9707,7 @@ dependencies = [
  "rumoca-ir-solve",
  "rumoca-sim",
  "rumoca-solver",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9665,6 +9745,7 @@ dependencies = [
  "serde",
  "uuid",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9698,6 +9779,7 @@ dependencies = [
  "tar",
  "tempfile",
  "web-time",
+ "workspace-hack",
  "zstd 0.13.3",
 ]
 
@@ -9714,6 +9796,7 @@ dependencies = [
  "rumoca-phase-parse",
  "serde",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9736,6 +9819,7 @@ dependencies = [
  "rumoca-ir-dae",
  "tempfile",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9795,6 +9879,7 @@ dependencies = [
  "serde",
  "serde_json",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9839,6 +9924,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9849,6 +9935,7 @@ dependencies = [
  "lunco-modelica-ast",
  "lunco-theme",
  "lunco-ui",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9865,6 +9952,7 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9888,6 +9976,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9913,6 +10002,7 @@ dependencies = [
  "rumoca-sim",
  "rumoca-solver",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9938,6 +10028,7 @@ dependencies = [
  "rumoca-ir-dae",
  "serde",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9953,6 +10044,7 @@ dependencies = [
  "rumoca-sim",
  "rumoca-solver",
  "rumoca-solver-rk45",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9979,6 +10071,7 @@ dependencies = [
  "rumoca-compile",
  "rumoca-core",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -9992,6 +10085,7 @@ dependencies = [
  "lunco-modelica-runtime",
  "lunco-signal",
  "lunco-telemetry",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10084,6 +10178,7 @@ dependencies = [
  "bevy",
  "lunco-core",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10132,6 +10227,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "web-time",
+ "workspace-hack",
  "zstd 0.13.3",
 ]
 
@@ -10194,6 +10290,7 @@ dependencies = [
  "lunco-physics",
  "lunco-port-core",
  "lunco-spatial",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10204,6 +10301,7 @@ dependencies = [
  "lunco-hash",
  "serde",
  "sha2 0.11.0",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10255,6 +10353,7 @@ dependencies = [
  "uuid",
  "wasm-bindgen-futures",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10265,6 +10364,7 @@ dependencies = [
  "lunco-core",
  "lunco-exposure-core",
  "lunco-status-core",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10285,6 +10385,7 @@ dependencies = [
  "rand_chacha 0.10.0",
  "serde",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10312,6 +10413,7 @@ version = "0.1.0-dev"
 dependencies = [
  "bevy",
  "lunco-engineering-values",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10321,6 +10423,7 @@ dependencies = [
  "lunco-hash",
  "lunco-storage",
  "tempfile",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10333,6 +10436,7 @@ dependencies = [
  "lunco-hooks",
  "lunco-settings",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10345,6 +10449,7 @@ dependencies = [
  "lunco-settings",
  "serde",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10354,6 +10459,7 @@ dependencies = [
  "bevy",
  "lunco-api",
  "lunco-api-core",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10381,6 +10487,7 @@ dependencies = [
  "lunco-viewport-core",
  "naga",
  "wesl",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10395,6 +10502,7 @@ dependencies = [
  "lunco-settings",
  "lunco-status-core",
  "wgpu",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10405,6 +10513,7 @@ dependencies = [
  "lunco-api-contracts",
  "lunco-storage",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10413,6 +10522,7 @@ version = "0.1.0"
 dependencies = [
  "bevy_reflect",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10446,6 +10556,7 @@ dependencies = [
  "lunco-workspace",
  "openusd",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10461,6 +10572,7 @@ dependencies = [
  "lunco-scene-selection",
  "lunco-spatial",
  "lunco-usd-bevy-scene",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10488,6 +10600,7 @@ dependencies = [
  "lunco-workspace",
  "tempfile",
  "wasm-bindgen-futures",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10496,6 +10609,7 @@ version = "0.1.0-dev"
 dependencies = [
  "bevy",
  "lunco-core",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10541,6 +10655,7 @@ dependencies = [
  "lunco-workspace",
  "openusd",
  "openusd-schemas",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10568,6 +10683,7 @@ dependencies = [
  "lunco-usd-document",
  "openusd",
  "openusd-schemas",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10616,6 +10732,7 @@ dependencies = [
  "lunco-workspace",
  "serde",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10629,6 +10746,7 @@ dependencies = [
  "lunco-signal",
  "lunco-telemetry-core",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10686,6 +10804,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10712,6 +10831,7 @@ dependencies = [
  "pyo3",
  "serde",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10734,6 +10854,7 @@ dependencies = [
  "lunco-tools",
  "lunco-workspace",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10755,6 +10876,7 @@ dependencies = [
  "lunco-scripting-bridge-core",
  "lunco-spatial",
  "lunco-viewport-core",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10767,6 +10889,7 @@ dependencies = [
  "lunco-physics",
  "lunco-scripting-bridge-core",
  "lunco-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10784,6 +10907,7 @@ dependencies = [
  "lunco-usd-bevy-twin",
  "lunco-usd-document",
  "openusd",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10808,6 +10932,7 @@ dependencies = [
  "lunco-scripting-rhai-world",
  "lunco-tools",
  "rhai",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10825,6 +10950,7 @@ dependencies = [
  "lunco-hooks-rhai",
  "lunco-telemetry-core",
  "rhai",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10860,6 +10986,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10911,6 +11038,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "url",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10928,6 +11056,7 @@ dependencies = [
  "lunco-tools",
  "lunco-ui",
  "lunco-workspace",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10939,6 +11068,7 @@ dependencies = [
  "lunco-storage",
  "serde",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10948,6 +11078,7 @@ dependencies = [
  "bevy",
  "lunco-core",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10957,6 +11088,7 @@ dependencies = [
  "bevy",
  "big_space",
  "lunco-core",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10969,6 +11101,7 @@ dependencies = [
  "lunco-telemetry-core",
  "lunco-workspace",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10990,6 +11123,7 @@ dependencies = [
  "wasm-bindgen-test",
  "web-sys",
  "windows-sys 0.61.2",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11017,6 +11151,7 @@ dependencies = [
  "lunco-workbench-file-dialog",
  "lunco-workspace",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11030,6 +11165,7 @@ dependencies = [
  "sysmlv2-semantics",
  "sysmlv2-stdlib",
  "sysmlv2-syntax",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11041,6 +11177,7 @@ dependencies = [
  "lunco-sysml-ast",
  "serde",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11051,6 +11188,7 @@ dependencies = [
  "lunco-sysml-ast",
  "lunco-sysml-ir",
  "rumoca-phase-parse",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11059,6 +11197,7 @@ version = "0.1.0"
 dependencies = [
  "lunco-sysml-ast",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11073,6 +11212,7 @@ dependencies = [
  "lunco-sysml-ir",
  "lunco-sysml-modelica",
  "rhai",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11096,6 +11236,7 @@ dependencies = [
  "lunco-workbench-browser",
  "lunco-workbench-core",
  "lunco-workspace",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11117,6 +11258,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11129,6 +11271,7 @@ dependencies = [
  "lunco-core-runtime",
  "lunco-time",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11150,6 +11293,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11157,6 +11301,7 @@ name = "lunco-terrain-core"
 version = "0.1.0-dev"
 dependencies = [
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11167,6 +11312,7 @@ dependencies = [
  "bevy_mesh",
  "lunco-materials",
  "lunco-terrain-core",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11213,6 +11359,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wgpu-types",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11227,6 +11374,7 @@ dependencies = [
  "lunco-assets-runtime",
  "lunco-settings",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11241,6 +11389,7 @@ dependencies = [
  "lunco-core-runtime",
  "lunco-hooks",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11249,6 +11398,7 @@ version = "0.1.0"
 dependencies = [
  "bevy_ecs",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11258,6 +11408,7 @@ dependencies = [
  "bevy",
  "lunco-core",
  "lunco-tools",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11267,6 +11418,7 @@ dependencies = [
  "lunco-hooks-rhai",
  "lunco-tools",
  "rhai",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11287,6 +11439,7 @@ dependencies = [
  "toml 1.1.2+spec-1.1.0",
  "uuid",
  "walkdir",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11299,6 +11452,7 @@ dependencies = [
  "serde",
  "serde_json",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11345,6 +11499,7 @@ dependencies = [
  "serde_json",
  "unicode-segmentation",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11359,6 +11514,7 @@ dependencies = [
  "serde_json",
  "ureq",
  "velopack",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11370,6 +11526,7 @@ dependencies = [
  "lunco-cosim-core",
  "lunco-usd-bevy-stage",
  "openusd",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11384,6 +11541,7 @@ dependencies = [
  "openusd-build",
  "openusd-schemas",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11408,6 +11566,7 @@ dependencies = [
  "lunco-usd-compose",
  "openusd",
  "openusd-schemas",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11419,6 +11578,7 @@ dependencies = [
  "lunco-physics",
  "openusd",
  "openusd-schemas",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11432,6 +11592,7 @@ dependencies = [
  "lunco-physics",
  "lunco-spatial",
  "lunco-usd-bevy-scene",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11446,6 +11607,7 @@ dependencies = [
  "lunco-usd-bevy-stage",
  "openusd",
  "openusd-schemas",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11459,6 +11621,7 @@ dependencies = [
  "lunco-usd-avian-contracts",
  "lunco-usd-avian-filters",
  "lunco-usd-bevy-scene",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11478,6 +11641,7 @@ dependencies = [
  "openusd",
  "openusd-schemas",
  "tempfile",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11494,6 +11658,7 @@ dependencies = [
  "lunco-usd-bevy-stage",
  "openusd",
  "openusd-schemas",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11516,6 +11681,7 @@ dependencies = [
  "openusd",
  "openusd-schemas",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11531,6 +11697,7 @@ dependencies = [
  "lunco-usd-bevy-scene",
  "lunco-usd-bevy-stage",
  "openusd",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11546,6 +11713,7 @@ dependencies = [
  "lunco-usd-bevy-scene",
  "lunco-usd-bevy-stage",
  "openusd",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11574,6 +11742,7 @@ dependencies = [
  "lunco-viewport-core",
  "openusd",
  "openusd-schemas",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11588,6 +11757,7 @@ dependencies = [
  "lunco-usd-bevy-stage",
  "lunco-usd-compose",
  "openusd",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11604,6 +11774,7 @@ dependencies = [
  "lunco-usd-bevy-stage",
  "openusd",
  "wgpu-types",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11617,6 +11788,7 @@ dependencies = [
  "lunco-usd-geometry",
  "openusd",
  "truck-geometry",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11639,6 +11811,7 @@ dependencies = [
  "openusd",
  "openusd-schemas",
  "wgpu-types",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11656,6 +11829,7 @@ dependencies = [
  "openusd",
  "openusd-schemas",
  "parry3d-f64",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11679,6 +11853,7 @@ dependencies = [
  "lunco-usd-sim-domain-api",
  "lunco-usd-sim-shader",
  "lunco-usd-sim-telemetry",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11727,6 +11902,7 @@ dependencies = [
  "openusd-schemas",
  "serde",
  "tempfile",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11744,6 +11920,7 @@ dependencies = [
  "lunco-workspace",
  "openusd",
  "tempfile",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11758,6 +11935,7 @@ dependencies = [
  "lunco-usd-data",
  "openusd",
  "openusd-schemas",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11768,6 +11946,7 @@ dependencies = [
  "lunco-core",
  "lunco-engineering-values",
  "lunco-port-core",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11786,6 +11965,7 @@ dependencies = [
  "openusd-schemas",
  "serde",
  "tempfile",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11801,6 +11981,7 @@ dependencies = [
  "lunco-usd-document",
  "lunco-workspace",
  "openusd",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11839,6 +12020,7 @@ dependencies = [
  "openusd-schemas",
  "serde_json",
  "tempfile",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11854,6 +12036,7 @@ dependencies = [
  "openusd-schemas",
  "tempfile",
  "url",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11868,6 +12051,7 @@ dependencies = [
  "lunco-usd-document",
  "lunco-workspace",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11896,6 +12080,7 @@ dependencies = [
  "openusd-schemas",
  "serde",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11909,6 +12094,7 @@ dependencies = [
  "bevy_mesh",
  "spade",
  "truck-geometry",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11927,6 +12113,7 @@ dependencies = [
  "lunco-usd-viewport-core",
  "lunco-workbench-core",
  "openusd",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11948,6 +12135,7 @@ dependencies = [
  "lunco-usd-document",
  "openusd",
  "openusd-schemas",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -11989,6 +12177,7 @@ dependencies = [
  "openusd",
  "openusd-schemas",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12003,6 +12192,7 @@ dependencies = [
  "lunco-usd-bevy-stage",
  "openusd",
  "openusd-schemas",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12027,6 +12217,7 @@ dependencies = [
  "lunco-usd-sim-core",
  "lunco-usd-sim-shader",
  "openusd",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12039,6 +12230,7 @@ dependencies = [
  "lunco-core",
  "lunco-mobility",
  "lunco-physics",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12083,6 +12275,7 @@ dependencies = [
  "lunco-usd-sim-core",
  "lunco-usd-sim-domain",
  "openusd",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12112,6 +12305,7 @@ dependencies = [
  "lunco-usd-bevy-stage",
  "lunco-usd-sim-core",
  "lunco-usd-sim-cosim",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12148,6 +12342,7 @@ dependencies = [
  "openusd",
  "rumoca-phase-parse",
  "web-time",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12162,6 +12357,7 @@ dependencies = [
  "lunco-modelica-document",
  "lunco-modelica-runtime",
  "lunco-usd-sim-domain",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12179,6 +12375,7 @@ dependencies = [
  "lunco-usd-compose",
  "lunco-usd-sim-core",
  "openusd",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12195,6 +12392,7 @@ dependencies = [
  "lunco-telemetry",
  "lunco-time",
  "lunco-usd-bevy-scene",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12222,6 +12420,7 @@ dependencies = [
  "lunco-usd-core",
  "lunco-usd-document",
  "openusd",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12257,6 +12456,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12272,6 +12472,7 @@ dependencies = [
  "lunco-usd-document",
  "lunco-viewport-core",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12310,6 +12511,7 @@ dependencies = [
  "openusd",
  "tempfile",
  "wasm-bindgen-futures",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12329,6 +12531,7 @@ dependencies = [
  "lunco-viewport-core",
  "lunco-workbench-core",
  "lunco-workbench-widgets",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12336,6 +12539,7 @@ name = "lunco-viewport-core"
 version = "0.1.0-dev"
 dependencies = [
  "bevy",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12364,6 +12568,7 @@ dependencies = [
  "serde",
  "serde_json",
  "smallvec",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12371,6 +12576,7 @@ name = "lunco-viz-core"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12381,6 +12587,7 @@ dependencies = [
  "js-sys",
  "wasm-bindgen",
  "web-sys",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12434,6 +12641,7 @@ dependencies = [
  "serde",
  "serde_json",
  "url",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12453,6 +12661,7 @@ dependencies = [
  "lunco-ui",
  "lunco-workbench-core",
  "lunco-workspace",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12468,6 +12677,7 @@ dependencies = [
  "lunco-interaction-core",
  "lunco-viewport-core",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12480,6 +12690,7 @@ dependencies = [
  "lunco-ui",
  "lunco-workbench-browser",
  "lunco-workspace",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12495,6 +12706,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12514,6 +12726,7 @@ dependencies = [
  "lunco-workbench-file-dialog",
  "lunco-workspace",
  "tempfile",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12538,6 +12751,7 @@ dependencies = [
  "lunco-workbench-widgets",
  "lunco-workspace",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12550,6 +12764,7 @@ dependencies = [
  "lunco-ui",
  "lunco-workbench-core",
  "lunco-workbench-layout",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12562,6 +12777,7 @@ dependencies = [
  "lunco-workbench-core",
  "lunco-workbench-state",
  "serde_json",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12577,6 +12793,7 @@ dependencies = [
  "lunco-theme",
  "lunco-workbench-core",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12593,6 +12810,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12615,6 +12833,7 @@ dependencies = [
  "lunco-workbench-core",
  "lunco-workspace",
  "wasm-bindgen-futures",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12623,6 +12842,7 @@ version = "0.1.0-dev"
 dependencies = [
  "egui",
  "lunco-theme",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12634,6 +12854,7 @@ dependencies = [
  "lunco-core",
  "lunco-settings",
  "serde",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12644,6 +12865,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-test",
  "web-sys",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -12667,6 +12889,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml_edit 0.25.12+spec-1.1.0",
+ "workspace-hack",
  "zip 9.0.5",
 ]
 
@@ -12683,6 +12906,7 @@ dependencies = [
  "lunco-telemetry",
  "lunco-twin",
  "lunco-workspace",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -19806,6 +20030,199 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-wlr",
+]
+
+[[package]]
+name = "workspace-hack"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "aho-corasick",
+ "anyhow",
+ "approx 0.5.1",
+ "arboard",
+ "arrayvec",
+ "async-task",
+ "bevy",
+ "bevy_a11y",
+ "bevy_app",
+ "bevy_asset",
+ "bevy_clipboard",
+ "bevy_color",
+ "bevy_core_pipeline",
+ "bevy_curve",
+ "bevy_diagnostic",
+ "bevy_ecs",
+ "bevy_egui",
+ "bevy_image",
+ "bevy_input",
+ "bevy_input_focus",
+ "bevy_internal",
+ "bevy_light",
+ "bevy_math",
+ "bevy_mesh",
+ "bevy_pbr",
+ "bevy_picking",
+ "bevy_platform",
+ "bevy_reflect",
+ "bevy_reflect_derive",
+ "bevy_render",
+ "bevy_shape",
+ "bevy_tasks",
+ "bevy_text",
+ "bevy_time",
+ "bevy_transform",
+ "bevy_ui",
+ "bevy_utils",
+ "bevy_window",
+ "bevy_winit",
+ "bitflags 2.13.0",
+ "blake3",
+ "block-buffer 0.12.1",
+ "bstr",
+ "bumpalo",
+ "bytemuck",
+ "byteorder",
+ "cc",
+ "codespan-reporting",
+ "concurrent-queue",
+ "constant_time_eq 0.4.2",
+ "crossbeam-channel",
+ "crossbeam-queue",
+ "crossbeam-utils",
+ "data-encoding",
+ "derive_more",
+ "derive_more-impl",
+ "digest 0.11.3",
+ "disqualified",
+ "downcast-rs 2.0.2",
+ "ecolor",
+ "egui",
+ "either",
+ "emath",
+ "epaint",
+ "erased-serde",
+ "event-listener",
+ "event-listener-strategy",
+ "faer",
+ "faer-traits",
+ "fastrand",
+ "fixedbitset",
+ "flate2",
+ "font-types 0.12.7",
+ "form_urlencoded",
+ "futures-core",
+ "futures-lite",
+ "futures-task",
+ "futures-util",
+ "gemm",
+ "gemm-c32",
+ "gemm-c64",
+ "gemm-common",
+ "gemm-f32",
+ "gemm-f64",
+ "getrandom 0.2.17",
+ "getrandom 0.3.4",
+ "getrandom 0.4.3",
+ "gimli",
+ "glam 0.33.12",
+ "half",
+ "harfrust",
+ "hashbrown 0.16.1",
+ "hashbrown 0.17.1",
+ "http",
+ "httparse",
+ "icu_locale_core",
+ "icu_provider",
+ "image",
+ "indexmap",
+ "itertools 0.14.0",
+ "kurbo",
+ "libc",
+ "linebender_resource_handle",
+ "linux-raw-sys 0.12.1",
+ "litemap",
+ "log",
+ "memchr",
+ "miniz_oxide",
+ "mio",
+ "naga-types",
+ "nix 0.31.3",
+ "nom 7.1.3",
+ "nonmax",
+ "num-complex",
+ "num-traits",
+ "once_cell",
+ "openusd",
+ "percent-encoding",
+ "phf_shared",
+ "potential_utf",
+ "private-gemm-x86",
+ "proc-macro2",
+ "quote",
+ "rand 0.10.2",
+ "rand 0.8.6",
+ "rand_core 0.6.4",
+ "raw-window-handle",
+ "regex",
+ "regex-automata",
+ "regex-syntax",
+ "rhai",
+ "rhai_codegen",
+ "rumoca-eval-solve",
+ "rustc-hash 1.1.0",
+ "rustix 1.1.4",
+ "scopeguard",
+ "serde",
+ "serde_core",
+ "serde_json",
+ "simd-adler32",
+ "skrifa 0.44.0",
+ "slab",
+ "slotmap",
+ "smallvec",
+ "smol_str 0.2.2",
+ "spade",
+ "stable_deref_trait",
+ "strict-num",
+ "syn 1.0.109",
+ "syn 2.0.118",
+ "syn 3.0.8",
+ "textwrap",
+ "thiserror 2.0.18",
+ "tinystr",
+ "toml_datetime 1.1.1+spec-1.1.0",
+ "toml_edit 0.25.12+spec-1.1.0",
+ "toml_parser",
+ "toml_writer",
+ "tracing",
+ "tracing-core",
+ "ttf-parser",
+ "twox-hash 2.1.2",
+ "typenum",
+ "ureq",
+ "url",
+ "uuid",
+ "variadics_please",
+ "wayland-backend",
+ "wayland-protocols",
+ "wayland-sys",
+ "wgpu",
+ "wgpu-core",
+ "wgpu-hal",
+ "wgpu-types",
+ "wide 1.7.1",
+ "winit",
+ "winnow 1.0.3",
+ "writeable",
+ "xkbcommon-dl",
+ "yoke",
+ "zerocopy",
+ "zerofrom",
+ "zerotrie",
+ "zerovec",
+ "zip 9.0.5",
+ "zstd-sys",
 ]
 
 [[package]]

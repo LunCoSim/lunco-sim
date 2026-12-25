@@ -18,6 +18,7 @@ lunco-id = { path = "../lunco-id" }
 # component until that component is migrated as a whole.
 lunco-hash = { path = "../lunco-hash" }
 lunco-engineering-values = { path = "../lunco-engineering-values" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

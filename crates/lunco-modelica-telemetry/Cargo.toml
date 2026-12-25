@@ -13,6 +13,7 @@ lunco-doc-bevy = { path = "../lunco-doc-bevy" }
 lunco-modelica-runtime = { path = "../lunco-modelica-runtime" }
 lunco-signal = { path = "../lunco-signal" }
 lunco-telemetry = { path = "../lunco-telemetry" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

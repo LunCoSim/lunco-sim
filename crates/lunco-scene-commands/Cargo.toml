@@ -58,5 +58,6 @@ lunco-time = { path = "../lunco-time" }
 lunco-usd-avian = { path = "../lunco-usd-avian" }
 lunco-usd-avian-filters = { path = "../lunco-usd-avian-filters" }
 lunco-assets-core = { path = "../lunco-assets-core" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 [lints]
 workspace = true

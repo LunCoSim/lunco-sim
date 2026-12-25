@@ -14,6 +14,7 @@ openusd = { workspace = true }
 lunco-core = { path = "../lunco-core" }
 lunco-usd-compose = { path = "../lunco-usd-compose" }
 lunco-usd-bevy-stage = { path = "../lunco-usd-bevy-stage" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 

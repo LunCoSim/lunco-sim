@@ -10,6 +10,7 @@ bevy = { workspace = true }
 lunco-modelica-ast = { path = "../lunco-modelica-ast" }
 lunco-theme = { path = "../lunco-theme" }
 lunco-ui = { path = "../lunco-ui" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

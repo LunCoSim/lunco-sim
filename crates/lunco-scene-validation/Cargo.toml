@@ -56,6 +56,7 @@ rhai = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 quick-xml = "0.39"
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 tempfile = { workspace = true }

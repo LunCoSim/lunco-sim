@@ -9,6 +9,7 @@ description = "Typed transport-independent LunCoSim API values and contracts"
 lunco-hooks = { path = "../lunco-hooks" }
 lunco-telemetry-core = { path = "../lunco-telemetry-core" }
 serde = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

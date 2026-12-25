@@ -10,6 +10,7 @@ bevy = { workspace = true }
 lunco-core = { path = "../lunco-core" }
 lunco-exposure-core = { path = "../lunco-exposure-core" }
 lunco-status-core = { path = "../lunco-status-core" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

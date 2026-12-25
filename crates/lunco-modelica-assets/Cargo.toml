@@ -16,6 +16,7 @@ path = "src/bin/modelica_library_indexer.rs"
 [dependencies]
 # The Bevy derive macros resolve `bevy` from the plain dependency table.
 bevy = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # This package is a native asset/tool boundary. Its wasm target keeps an empty

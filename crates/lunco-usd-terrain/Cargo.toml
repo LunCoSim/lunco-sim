@@ -36,6 +36,7 @@ lunco-doc = { path = "../lunco-doc" }
 # The canonical change-journal (`JournalResource`): an authored edit is ONE undo
 # step / one journal change set.
 lunco-doc-bevy = { path = "../lunco-doc-bevy" }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 lunco-usd-compose = { path = "../lunco-usd-compose" }

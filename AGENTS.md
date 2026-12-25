@@ -191,6 +191,14 @@ package checks after changing skill metadata or packaging.
   metadata, and no Rust-side default may hide missing metadata.
 - A movable mounted part needs both a rigid body and a joint; hierarchy is not
   attachment. The `nested-body-no-joint` lint guards this.
+- After adding, removing, or changing a dependency or its features in any
+  manifest, run `scripts/unify_features.sh` (needs `cargo install cargo-hakari
+  --locked`) and commit the regenerated `crates/workspace-hack` and
+  `Cargo.lock`; `scripts/unify_features.sh --check` reports a stale list. The
+  generated crate gives every member the same outside-crate features on Linux,
+  so `cargo test -p <crate>` reuses the application build. Never edit its
+  managed section by hand. A new opt-in feature that must stay off in a normal
+  build is excluded in `.config/hakari.toml`.
 - Edit schema sources and regenerate with `cargo run -p lunco-usd-authoring --example gen_schema -j 4 --`; update
   `docs/crates-index.md` for crate changes. Persist user preferences through
   `lunco-settings`/`lunco-storage`, not new per-feature files. Do not use JSON

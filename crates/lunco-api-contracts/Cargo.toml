@@ -8,6 +8,7 @@ description = "Pure wire contracts shared by LunCoSim API transports and clients
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true

@@ -16,6 +16,7 @@ lunco-settings = { path = "../lunco-settings" }
 serde = { workspace = true }
 cssparser = "0.37"
 cssparser-color = "0.5"
+workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]
 workspace = true
