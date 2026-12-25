@@ -433,10 +433,22 @@ fn layout_issues(view: &ProbeView, nodes: &[ProbeNode], window: Option<Vec2>) ->
 fn on_inspect_runtime_ui_nodes(
     trigger: On<InspectRuntimeUiNodes>,
     view: ProbeView,
+    diagnostics: Res<RuntimeUiDiagnostics>,
 ) -> Result<Ack, String> {
-    let nodes = view.collect(&trigger.event().surface);
+    let surface = &trigger.event().surface;
+    let nodes = view.collect(surface);
     let window = view.window().map(|(size, _)| size);
-    let issues = layout_issues(&view, &nodes, window);
+    let mut issues = layout_issues(&view, &nodes, window);
+    // What is wrong with the surface as authored, beside how it is laid out.
+    issues.extend(diagnostics.of_surface(surface).map(|diagnostic| {
+        HookValue::map([
+            ("kind", HookValue::str(diagnostic.kind.name())),
+            ("surface", HookValue::str(diagnostic.surface.clone())),
+            ("id", HookValue::str("")),
+            ("label", HookValue::str(diagnostic.subject.clone())),
+            ("detail", HookValue::str(diagnostic.reason.clone())),
+        ])
+    }));
     let rows = nodes.iter().map(|node| {
         HookValue::map([
             ("surface", HookValue::str(node.surface.clone())),

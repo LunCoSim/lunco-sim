@@ -294,46 +294,38 @@ pub(crate) fn apply_runtime_ui_workspace_page_exposures(
             &mut style,
             &mut style_changed,
         );
-        if page.bindings.is_empty() {
-            for (name, value) in &exposure.properties {
-                if let Some(rendered) = value.scalar_render() {
-                    apply_runtime_ui_property(
-                        name,
-                        rendered,
-                        false,
-                        &mut properties,
-                        &mut style,
-                        &mut properties_changed,
-                        &mut style_changed,
-                    );
-                }
-            }
-        } else {
-            for (target, binding) in &page.bindings {
-                let Some(value) = exposure.properties.get(binding.source_key().as_ref()) else {
+        apply_named_properties(
+            &page.bindings,
+            exposure,
+            &mut properties,
+            &mut style,
+            &mut properties_changed,
+            &mut style_changed,
+        );
+        for (target, binding) in &page.bindings {
+            let Some(value) = exposure.properties.get(binding.source_key().as_ref()) else {
+                continue;
+            };
+            let Some(source_value) = value.scalar_render() else {
+                continue;
+            };
+            let rendered = if binding.map.is_empty() {
+                source_value
+            } else {
+                let Some(mapped) = binding.map.get(&source_value) else {
                     continue;
                 };
-                let Some(source_value) = value.scalar_render() else {
-                    continue;
-                };
-                let rendered = if binding.map.is_empty() {
-                    source_value
-                } else {
-                    let Some(mapped) = binding.map.get(&source_value) else {
-                        continue;
-                    };
-                    mapped.clone()
-                };
-                apply_runtime_ui_property(
-                    target,
-                    rendered,
-                    binding.css,
-                    &mut properties,
-                    &mut style,
-                    &mut properties_changed,
-                    &mut style_changed,
-                );
-            }
+                mapped.clone()
+            };
+            apply_runtime_ui_property(
+                target,
+                rendered,
+                binding.css,
+                &mut properties,
+                &mut style,
+                &mut properties_changed,
+                &mut style_changed,
+            );
         }
         if style_changed {
             commands.entity(entity).try_insert(style);

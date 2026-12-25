@@ -712,66 +712,58 @@ pub(crate) fn apply_runtime_ui_exposures(
         let mut style = existing_style.as_deref().cloned().unwrap_or_default();
         let mut style_changed = false;
         theme.apply(surface.owner, &mut style, &mut style_changed);
-        if surface.bindings.is_empty() {
-            for (name, value) in &exposure.properties {
-                if let Some(rendered) = value.scalar_render() {
-                    apply_runtime_ui_property(
-                        name,
-                        rendered,
-                        false,
-                        &mut properties,
-                        &mut style,
-                        &mut properties_changed,
-                        &mut style_changed,
-                    );
-                }
-            }
-        } else {
-            for (target, binding) in &surface.bindings {
-                let source = binding.source_key();
-                let Some(value) = exposure.properties.get(source.as_ref()) else {
-                    continue;
-                };
-                let dropped = |reason: String| RuntimeUiDiagnostic {
-                    surface: surface.layout_id.clone(),
-                    kind: RuntimeUiDiagnosticKind::ValueDropped,
-                    file: surface.source.clone(),
-                    subject: target.clone(),
-                    reason,
-                };
-                let Some(source_value) = value.scalar_render() else {
+        apply_named_properties(
+            &surface.bindings,
+            exposure,
+            &mut properties,
+            &mut style,
+            &mut properties_changed,
+            &mut style_changed,
+        );
+        for (target, binding) in &surface.bindings {
+            let source = binding.source_key();
+            let Some(value) = exposure.properties.get(source.as_ref()) else {
+                continue;
+            };
+            let dropped = |reason: String| RuntimeUiDiagnostic {
+                surface: surface.layout_id.clone(),
+                kind: RuntimeUiDiagnosticKind::ValueDropped,
+                file: surface.source.clone(),
+                subject: target.clone(),
+                reason,
+            };
+            let Some(source_value) = value.scalar_render() else {
+                diagnostics.report(dropped(format!(
+                    "binding `{target}` reads `{source}`, a {}; bind a scalar value",
+                    diagnostics::value_shape(value)
+                )));
+                continue;
+            };
+            let rendered = if binding.map.is_empty() {
+                source_value
+            } else {
+                let Some(mapped) = binding.map.get(&source_value) else {
                     diagnostics.report(dropped(format!(
-                        "binding `{target}` reads `{source}`, a {}; bind a scalar value",
-                        diagnostics::value_shape(value)
+                        "binding `{target}` has no map entry for `{source_value}` from `{source}`"
                     )));
                     continue;
                 };
-                let rendered = if binding.map.is_empty() {
-                    source_value
-                } else {
-                    let Some(mapped) = binding.map.get(&source_value) else {
-                        diagnostics.report(dropped(format!(
-                            "binding `{target}` has no map entry for `{source_value}` from `{source}`"
-                        )));
-                        continue;
-                    };
-                    mapped.clone()
-                };
-                diagnostics.resolve(
-                    &surface.layout_id,
-                    RuntimeUiDiagnosticKind::ValueDropped,
-                    target,
-                );
-                apply_runtime_ui_property(
-                    target,
-                    rendered,
-                    binding.css,
-                    &mut properties,
-                    &mut style,
-                    &mut properties_changed,
-                    &mut style_changed,
-                );
-            }
+                mapped.clone()
+            };
+            diagnostics.resolve(
+                &surface.layout_id,
+                RuntimeUiDiagnosticKind::ValueDropped,
+                target,
+            );
+            apply_runtime_ui_property(
+                target,
+                rendered,
+                binding.css,
+                &mut properties,
+                &mut style,
+                &mut properties_changed,
+                &mut style_changed,
+            );
         }
 
         if style_changed {
@@ -784,6 +776,34 @@ pub(crate) fn apply_runtime_ui_exposures(
             surface.has_projected_exposure = true;
         }
         surface.bypass_change_detection().applied_revision = revision;
+    }
+}
+
+/// Give every template property the published value of its own name. A
+/// property a binding targets takes its value from the binding instead.
+pub(crate) fn apply_named_properties(
+    bindings: &HashMap<String, RuntimeUiBindingDefinition>,
+    exposure: &lunco_exposure_core::ExposureSurface,
+    properties: &mut TemplateProperties,
+    style: &mut InlineStyle,
+    properties_changed: &mut bool,
+    style_changed: &mut bool,
+) {
+    for (name, value) in &exposure.properties {
+        if bindings.contains_key(name) {
+            continue;
+        }
+        if let Some(rendered) = value.scalar_render() {
+            apply_runtime_ui_property(
+                name,
+                rendered,
+                false,
+                properties,
+                style,
+                properties_changed,
+                style_changed,
+            );
+        }
     }
 }
 

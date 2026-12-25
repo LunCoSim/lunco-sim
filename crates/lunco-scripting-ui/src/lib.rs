@@ -7,8 +7,13 @@
 //! [`RuntimeUiAction`] and calls [`run_action_policy`] for the rest; any other
 //! application adds [`RuntimeUiPolicyPlugin`].
 //!
+//! A control that names a command instead raises a [`RuntimeUiCommand`], which
+//! this crate runs for the user; [`RuntimeUiCommandCatalog`] holds the commands
+//! of this application, which `lunco-ui` checks such controls against.
+//!
 //! An action ends with the outcome of the command its policy returns. A failure
-//! is shown to the user as a notification, so no button fails silently.
+//! of it, or of a control's own command, is shown to the user as a notification,
+//! so no button fails silently.
 
 use std::collections::BTreeMap;
 
@@ -20,7 +25,7 @@ use lunco_scripting_bridge_core::{ToolHookBinding, ToolHookBindingRetention};
 use lunco_scripting_rhai_runtime::commands::RunRhaiToolHook;
 use lunco_telemetry_core::TelemetryValue;
 use lunco_tools::ToolRegistry;
-use lunco_ui::RuntimeUiAction;
+use lunco_ui::{RuntimeUiAction, RuntimeUiCommand, RuntimeUiCommandCatalog};
 
 const TOOL: &str = "runtime_ui";
 const HOOK: &str = "on_action";
@@ -35,13 +40,16 @@ impl Plugin for RuntimeUiPolicyPlugin {
     }
 }
 
-/// Follows the actions handed to [`run_action_policy`] and shows those that fail.
+/// Follows the actions handed to [`run_action_policy`] and the commands that
+/// controls run, and shows those that fail.
 pub struct ActionOutcomesPlugin;
 
 impl Plugin for ActionOutcomesPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(NotificationSurfacePlugin)
             .init_resource::<RunningActions>()
+            .add_observer(on_runtime_ui_command)
+            .add_systems(PostStartup, publish_command_catalog)
             .add_systems(
                 Update,
                 report_failed_actions.run_if(|running: Res<RunningActions>| !running.0.is_empty()),
@@ -73,6 +81,50 @@ fn report_failed_actions(
         }
         false
     });
+}
+
+/// Give `lunco-ui` the commands of this application, to check the controls
+/// that name one.
+fn publish_command_catalog(
+    registry: Res<AppTypeRegistry>,
+    visibility: Option<Res<lunco_api::ApiVisibility>>,
+    mut catalog: ResMut<RuntimeUiCommandCatalog>,
+) {
+    let commands = lunco_api::discover_commands(&registry.read(), visibility.as_deref());
+    catalog.set(commands.into_iter().map(|command| {
+        let fields = command.fields.into_iter();
+        (
+            command.name,
+            fields.map(|field| (field.name, field.type_name)).collect(),
+        )
+    }));
+}
+
+/// Run the command a control names, for the user.
+fn on_runtime_ui_command(
+    trigger: On<RuntimeUiCommand>,
+    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
+    scene: Option<Res<SceneTransitionCoordinator>>,
+    mut commands: Commands,
+) {
+    let command = trigger.event();
+    if let Err(error) = command
+        .scope
+        .validate(workspace.as_deref(), scene.as_deref())
+    {
+        warn!("[runtime-ui] {error}");
+        return;
+    }
+    match command.parameters.clone() {
+        Ok(parameters) => {
+            let name = command.command.clone();
+            commands.queue(move |world: &mut World| {
+                let id = lunco_api::executor::submit_named_user_command(world, name, parameters);
+                world.resource_mut::<RunningActions>().0.push(id);
+            });
+        }
+        Err(fault) => report_runtime_ui_failure(&mut commands, &fault),
+    }
 }
 
 fn on_runtime_ui_action(

@@ -81,6 +81,8 @@ pub(crate) fn sync_runtime_ui_theme_colors(
     }
 }
 
+const DOCK_BACKGROUND: &str = "--dock-background";
+
 /// The theme variables a retained root's stylesheets read.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct SurfaceTheme<'w> {
@@ -117,7 +119,7 @@ impl SurfaceTheme<'_> {
             .as_deref()
             .filter(|_| !system)
             .map_or(theme.tokens.overlay_backdrop, |dock| dock.0);
-        set_style_variable(style, changed, "--dock-background", css_color(dock));
+        set_style_variable(style, changed, DOCK_BACKGROUND, css_color(dock));
     }
 
     /// The style a retained root mounts with.
@@ -133,6 +135,13 @@ pub(crate) fn apply_runtime_theme(
     style: &mut InlineStyle,
     changed: &mut bool,
 ) {
+    for (name, value) in runtime_theme_values(theme) {
+        set_style_variable(style, changed, name, value);
+    }
+}
+
+/// The variables a theme gives every surface root, with their values.
+fn runtime_theme_values(theme: &lunco_theme::Theme) -> Vec<(&'static str, String)> {
     let tokens = &theme.tokens;
     let values = [
         ("--panel-background", css_color(tokens.overlay_backdrop)),
@@ -174,9 +183,16 @@ pub(crate) fn apply_runtime_theme(
         ("--font-code", typography.code),
     ]
     .map(|(name, size)| (name, format!("{size}px")));
-    for (name, value) in values.into_iter().chain(sizes) {
-        set_style_variable(style, changed, name, value);
-    }
+    values.into_iter().chain(sizes).collect()
+}
+
+/// The name of every variable the runtime gives a surface root.
+pub(crate) fn runtime_style_variables() -> HashSet<&'static str> {
+    runtime_theme_values(&lunco_theme::Theme::default())
+        .into_iter()
+        .map(|(name, _)| name)
+        .chain([DOCK_BACKGROUND])
+        .collect()
 }
 
 fn set_style_variable(style: &mut InlineStyle, changed: &mut bool, name: &str, value: String) {

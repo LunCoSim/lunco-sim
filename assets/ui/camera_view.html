@@ -9,15 +9,16 @@
     <node tag:class="hud-head" tag:ui_drag_handle="true">
       <text tag:class="camera-title">{title}</text>
       <node tag:class="hud-buttons">
-        <menu tag:ui_label="Camera" tag:ui_source="cameras" tag:ui_action="camera_view.source" tag:feed="{feed}"
+        <menu tag:ui_label="Camera" tag:ui_source="cameras" tag:ui_command="ShowCameraInView" tag:arg_feed="{feed}" tag:arg_camera="$key"
               tag:ui_tooltip="Choose the camera this view shows" />
-        <menu tag:ui_label="{resolution}" tag:aria_label="Resolution" tag:ui_source="resolutions" tag:ui_action="camera_view.resolution" tag:feed="{feed}"
+        <menu tag:ui_label="{resolution}" tag:aria_label="Resolution" tag:ui_source="resolutions" tag:ui_command="SetCameraFeedResolution"
+              tag:arg_feed="{feed}" tag:arg_match_window="$choice.match_window" tag:arg_width="$choice.width" tag:arg_height="$choice.height"
               tag:ui_tooltip="Render resolution. Window follows the size of this view." />
-        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="camera_view.image" tag:feed="{feed}"
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="ShowCameraImageSettings" tag:arg_feed="{feed}"
                 tag:ui_tooltip="Exposure, depth and sensor noise of this view"><text>Image</text></button>
-        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="camera_view.add"
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="AddCameraView"
                 tag:ui_tooltip="New camera view (up to eight)"><text>+</text></button>
-        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="camera_view.close" tag:feed="{feed}"
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="RemoveCameraFeed" tag:arg_feed="{feed}"
                 tag:ui_tooltip="Close this view"><text>×</text></button>
       </node>
     </node>

@@ -99,6 +99,14 @@ string. This permits Twin-defined actions and dynamic controls without
 registering one Rust callback per item. Do not use JavaScript or encode action
 payloads as JSON.
 
+When a press is exactly one typed command, name the command instead and write
+no Rhai: `tag:command="RemoveCameraFeed" tag:arg_feed="{feed}"` on a pressed
+element, `tag:ui_command` on a menu, select, choice, slider or input. An
+argument is its text or a parameter of the press (`$key`, `$value`,
+`$choice.<field>` of the chosen row) and is read as the field's type. An unknown
+command or field raises `control-invalid` as soon as the control is drawn. See
+[Controls that run a command](../../docs/architecture/runtime-authored-ui.md#controls-that-run-a-command).
+
 Collection hosts retain the Rhai-authored row order, clip their list, and
 consume wheel input at the host boundary. They own row lifecycle only; do not
 add a per-surface Rust list resource or a fixed row-count view model.
@@ -139,7 +147,7 @@ simulation. Choose the owner by what the value is:
 |---|---|---|
 | Selected tab, open form, chosen date, caption, a shown number | Twin screen value, held until the Twin closes | `SetRuntimeUiValues`, `InspectRuntimeUiValues`, `ClearRuntimeUiValues` |
 | What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm`; pick with `<select>` (a list) or `<choice>` (inline options: segmented control, or a toggle over two rows) over a data source; `<checkbox>` for on/off and `<slider>` for a number in a range; `<number>` for an exact number with a unit, `<vector>` for two to four of them, `<color>` for a colour, `<shortcut>` to record a key |
-| A list of commands behind one button | Twin data source | `<menu tag:ui_source="id" tag:ui_action="id">`; the action carries the row's `key` |
+| A list of commands behind one button | Twin data source | `<menu tag:ui_source="id" tag:ui_action="id">`; the action carries the row's `key` and its fields as `choice`. With `tag:ui_command` the row's fields are the command's arguments |
 | Option lists and rows | Twin data source | `SetRuntimeUiDataSource`; show rows with a manifest table and `<table tag:ui_table="id">` |
 | Nodes and wires the user arranges and connects | Twin data sources; the Twin answers every edit by publishing again | `diagrams` + `<diagram tag:ui_diagram="id">`, `InspectRuntimeUiDiagrams` |
 | A preference that should persist, a workspace page | Twin setting | `set_twin_setting`, `selection_setting` |
@@ -437,7 +445,7 @@ layout. To show an element only sometimes, write `tag:ui_show="state=ready|faile
 (or `state!=idle`, `busy`, `!busy`) on it: it reads a published property or a
 field of its row, and needs no `<property>`, binding or CSS.
 Use that flag for authored CSS values, never labels, descriptions, or error
-messages. An omitted bindings map projects text only. Keep
+messages. A property bound by its name is text only. Keep
 the manifest-owned outer rectangle separate from CSS-owned internal layout:
 
 ```css
@@ -885,7 +893,12 @@ For a markup/style-only change:
    no `map` entry) and `runtime-ui-binding-source-missing` (a `port` binding
    whose prim or port the scene does not have) and
    `runtime-ui-control-invalid` (a checkbox, slider or menu with unusable
-   settings or form value, which takes no input). A finding is raised once in Recent Events, with no
+   settings or form value, which takes no input, or a control that names a
+   command or a field that does not exist) and
+   `runtime-ui-style-variable-unknown` (a stylesheet reads `var(--name)` and
+   nothing defines it). `InspectRuntimeUiNodes` lists the diagnostics of the
+   inspected surface among its `issues`, so a test that requires no issues
+   also requires no diagnostics. A finding is raised once in Recent Events, with no
    on-screen notice, and is withdrawn when the file or binding is repaired.
    A stylesheet with any CSS error fails to load rather than half-applying.
 

@@ -747,11 +747,10 @@ Later global exposure revisions do not invalidate that initial projection:
 live producers may publish after the UI update phase. Property updates keep
 using the revision fast path independently of the presentation lifecycle.
 
-Bindings are deliberately explicit. A target property must first be declared
-by the template; otherwise the bridge ignores it. If `bindings` is omitted, the
-bridge tries every exposure property against a template property with the same
-name. This is convenient for small surfaces, but explicit bindings are easier
-to review when a capability is shared by several interfaces.
+A property must first be declared by the template; otherwise the bridge ignores
+its value. Every declared property takes the exposure property of its own name.
+A binding is for the rest: a `map`, a CSS variable, a port or another name. A
+property that a binding targets takes its value from the binding only.
 
 #### Script-owned screen values
 
@@ -844,6 +843,38 @@ node. Other `tag:*` values form a typed `HookValue` map on the event. The
 runtime transports this map without concatenating it into the action name;
 Rhai owns the interpretation. This supports Twin-defined actions without
 JavaScript or a JSON payload.
+
+#### Controls that run a command
+
+A control whose press means exactly one typed command names the command instead
+of an action, and no Rhai forwards it:
+
+```html
+<button on_press="runtime_ui_authored_action" tag:command="RemoveCameraFeed" tag:arg_feed="{feed}"/>
+<menu tag:ui_source="resolutions" tag:ui_command="SetCameraFeedResolution" tag:arg_feed="{feed}"
+      tag:arg_match_window="$choice.match_window" tag:arg_width="$choice.width" tag:arg_height="$choice.height"/>
+```
+
+- A pressed element names the command in `tag:command`; a control that reports
+  a value (`<menu>`, `<select>`, `<choice>`, `<slider>`, an input) in
+  `tag:ui_command`. A control names an action or a command, not both.
+- Each `tag:arg_<field>` gives one field. Its text is the value, or `$name` is
+  a parameter of the press: `$key`, `$value`, `$fields.<field>`, and for a
+  chosen row `$choice.<field>`.
+- The value is read as the field's declared type: integers (also
+  `GlobalEntityId`), floats, booleans and text, each also when optional. Empty
+  text leaves an optional field out. A field of another type needs an action.
+- `lunco-scripting-ui` publishes the application's commands in
+  `RuntimeUiCommandCatalog` and runs the command for the user through the
+  command dispatcher, like a command from the API. A failure is shown as a
+  notification.
+- A control that names a command or a field that does not exist, or gives a
+  literal the field cannot hold, raises `control-invalid` when it is drawn.
+  `scripts/check_ui_actions.sh` finds an unknown command without running the
+  app.
+
+Keep an action where the press needs a decision: a choice between commands, a
+value computed from several parameters, or a Twin's own meaning.
 
 There is no DOM query, JavaScript execution, direct resource mutation, or
 widget-specific Rust callback in an authored template. Standard text and
@@ -969,8 +1000,8 @@ source rows carry `key` and `label`. A form exists once the Twin publishes it
 with `SetRuntimeUiFormValues`; until then inputs do not attach and a choice is
 not stored: a `form-missing` diagnostic names the surface, form and field, and
 publishing the form withdraws it. Choosing a row stores its key as the form
-value and, with `tag:ui_action`, emits that action with the select's tags, `key`
-and the form's fields. The list opens and takes keys as a `<menu>` does, starting
+value and, with `tag:ui_action`, emits that action with the select's tags, `key`,
+the chosen row's published fields as `choice` and the form's fields. The list opens and takes keys as a `<menu>` does, starting
 on its first row, and a row with `disabled` set to `true` cannot be chosen.
 Selects, choices and menus that a row list draws share one source: each names its
 own options with `tag:ui_list="{key}"`, and only source rows whose `list` field
@@ -1076,7 +1107,7 @@ retained nodes, so the surface's stylesheet styles them. They are built on the
 |---|---|---|---|---|
 | `<checkbox>` | Enter, Space | `true` or `false` | `value`, a boolean | `checkbox`, `checked`, `checkbox-box`, `checkbox-mark`, `checkbox-label` |
 | `<slider>` | Left, Right, Home, End | the number, as text | `value`, a float | `slider`, `slider-track`, `slider-fill`, `slider-thumb` |
-| `<menu>` | Enter, Space or an arrow opens; Up, Down, Home, End move; Enter or Space choose; Escape closes | nothing | `key` of the chosen row | `menu`, `menu-label`, `menu-popup`, `menu-item`, `menu-item-label`, `focused`, `disabled` |
+| `<menu>` | Enter, Space or an arrow opens; Up, Down, Home, End move; Enter or Space choose; Escape closes | nothing | `key` of the chosen row, and `choice`, its published fields as text | `menu`, `menu-label`, `menu-popup`, `menu-item`, `menu-item-label`, `focused`, `disabled` |
 | `tag:ui_tooltip` | shown while the element has keyboard focus | nothing | none | `tooltip` |
 
 - **Form values are text; actions are typed.** `fields` in an action and
@@ -1652,8 +1683,11 @@ on the manifest binding):
 
 The bridge projects bound values to HUI template properties. A binding with
 `css: true` additionally writes a CSS variable named `--ui-<property-name>`
-(underscores become hyphens). Text-only bindings and implicit same-name
-bindings never enter the CSS token stream. Mapping
+(underscores become hyphens). Text-only bindings and properties bound by their
+name never enter the CSS token stream. A stylesheet that reads a variable
+nothing defines raises `style-variable-unknown`, naming the file and the
+variable: the theme, a `--name:` declaration in the stylesheet or a file it
+imports, and the manifest's `css` bindings and `css` row fields define them. Mapping
 values can themselves be CSS values, for example `var(--accent-color)`.
 HUI property declarations need a nonempty initial text value to register the
 property. The producer may subsequently project an empty string; an empty
@@ -1894,13 +1928,14 @@ with their stylesheets. `scenes/tests/engine_panels.usda` and
    panel id as `id` and `namespace`, `"owner": "application"`, `requires`, and a
    `panel` placement with the old slot, group and perspective. Saved layouts,
    perspective policies and tutorial anchors (`panel.<id>`) then keep working.
-   Leave out `bindings` when the HTML names the published values themselves; a
-   binding is for a `map`, a CSS variable or another name.
+   A property takes the published value of its own name; a binding is for a
+   `map`, a CSS variable or another name.
 4. **Write the HTML and CSS.** Import `engine_panel.css` for the shared parts:
    `panel`, `panel-bar`, `panel-heading`, `panel-note`, `panel-button`,
    `panel-empty` and `panel-table`. Parts that show only sometimes use
    `tag:ui_show`. Buttons use
-   `on_press="runtime_ui_authored_action"` with `tag:action`.
+   `on_press="runtime_ui_authored_action"` with `tag:command` and
+   `tag:arg_<field>` when the press is one command, else with `tag:action`.
 5. **Route the actions** to the commands in `on_action` of
    `assets/scripting/tools/runtime_ui.rhai`. Return the result of `cmd`, so the
    user is told when the command fails. `scripts/check_ui_actions.sh` finds
@@ -2340,7 +2375,8 @@ group. Every input is a tab stop, because pointer focus only lands on one. A
 control reached with the keyboard is scrolled into view.
 
 UI tests address these controls by element id or label: `InspectRuntimeUiNodes`
-lists roles, labels, visible text, rectangles and layout faults, and
+lists roles, labels, visible text, rectangles and, as `issues`, the layout
+faults and the current diagnostics of the surface, and
 `PressRuntimeUiNode`/`TypeRuntimeUiNode` deliver real pointer and key input to
 one resolved control (see `skills/test-via-api`).
 

@@ -182,7 +182,7 @@ fn spawn_option(
                 }
                 press.propagate(false);
                 writer.store(choice, &key);
-                writer.report(choice, "key", HookValue::str(key.clone()));
+                writer.report_chosen(choice, &key);
             },
         )
         .id()

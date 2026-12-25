@@ -154,6 +154,7 @@ pub(crate) fn emit_authored_action(
         return;
     };
     let action = tags.tags().get(name).cloned().unwrap_or_default();
+    let command = tags.tags().get("command").filter(|_| name == "action");
     let Some((owner, scope)) = authored_action_origin(world, source) else {
         return;
     };
@@ -167,6 +168,17 @@ pub(crate) fn emit_authored_action(
     let mut parameters = runtime_ui_action_parameters(tags, form_values);
     if let HookValue::Map(fields) = &mut parameters {
         fields.extend(more);
+    }
+    if let Some(command) = command {
+        let catalog = world.get_resource::<RuntimeUiCommandCatalog>();
+        let command = RuntimeUiCommand {
+            scope,
+            command: command.clone(),
+            parameters: commands::command_parameters(catalog, command, tags, &parameters),
+            source,
+        };
+        world.trigger(command);
+        return;
     }
     let action = RuntimeUiAction {
         scope,

@@ -11,6 +11,41 @@ pub struct RuntimeUiManifest {
     pub surfaces: Vec<RuntimeUiSurfaceDefinition>,
 }
 
+/// The names `surfaces` admit to CSS, each read as `var(--ui-<name>)`: `css`
+/// bindings and `css` row fields, and the colour of a diagram's text.
+pub(crate) fn style_variables<'a>(
+    surfaces: impl Iterator<Item = &'a RuntimeUiSurfaceDefinition>,
+) -> HashSet<String> {
+    let mut names = HashSet::from(["color".to_owned()]);
+    let mut admit = |name: &String| {
+        names.insert(name.replace('_', "-"));
+    };
+    for surface in surfaces {
+        let pages = surface
+            .workspace
+            .iter()
+            .flat_map(|workspace| &workspace.pages);
+        let bindings = pages.clone().flat_map(|page| &page.bindings);
+        for (name, binding) in surface.bindings.iter().chain(bindings) {
+            if binding.css {
+                admit(name);
+            }
+        }
+        let collections = pages.flat_map(|page| &page.collections);
+        for collection in surface.collections.iter().chain(collections) {
+            collection.css.iter().for_each(&mut admit);
+        }
+        for kind in surface
+            .diagrams
+            .iter()
+            .flat_map(|diagram| diagram.kinds.values())
+        {
+            kind.css.iter().for_each(&mut admit);
+        }
+    }
+    names
+}
+
 /// Ownership of the authored surface and its interaction context.
 #[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

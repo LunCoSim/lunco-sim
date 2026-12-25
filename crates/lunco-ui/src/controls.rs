@@ -50,6 +50,7 @@ pub(super) struct FieldWriter<'w, 's> {
     workspace: Option<Res<'w, WorkspaceResource>>,
     scene: Option<Res<'w, lunco_core::SceneTransitionCoordinator>>,
     exposures: Option<Res<'w, EngineExposures>>,
+    catalog: Option<Res<'w, RuntimeUiCommandCatalog>>,
 }
 
 impl FieldWriter<'_, '_> {
@@ -100,16 +101,58 @@ impl FieldWriter<'_, '_> {
         }
     }
 
-    /// End a gesture and emit the control's `ui_action`, if it has one, with its
-    /// tags, the form's fields and one typed parameter.
+    /// End a gesture and emit the control's `ui_action` or run its `ui_command`,
+    /// if it has one, with its tags, the form's fields and one typed parameter.
     pub(super) fn report(&mut self, control: Entity, name: &str, value: HookValue) {
+        self.report_fields(control, vec![(name.to_owned(), value)]);
+    }
+
+    /// Report the row with `key` that the user chose from the control's
+    /// `ui_source`: its `key`, and its published fields as `choice`.
+    pub(super) fn report_chosen(&mut self, control: Entity, key: &str) {
+        let row = self.chosen_row(control, key).unwrap_or_default();
+        let row = row
+            .into_iter()
+            .map(|(name, value)| (name, HookValue::str(value)));
+        self.report_fields(
+            control,
+            vec![
+                ("key".to_owned(), HookValue::str(key)),
+                ("choice".to_owned(), HookValue::map(row)),
+            ],
+        );
+    }
+
+    fn chosen_row(&self, control: Entity, key: &str) -> Option<Vec<(String, String)>> {
+        let source = self.tags.get(control).ok()?.tags().get("ui_source")?;
+        let root = runtime_ui_surface_ancestor(control, &self.roots, &self.parents)?;
+        let (_, surface) = self.roots.get(root).ok()?;
+        let published = self.forms.published_rows(&surface.namespace, source);
+        let rows = published.or_else(|| {
+            let exposure = self.exposures.as_ref()?.surfaces.get(&surface.namespace)?;
+            match exposure.properties.get(source)? {
+                ExposureValue::Array(rows) => Some(rows.as_slice()),
+                _ => None,
+            }
+        })?;
+        rows.iter()
+            .filter_map(|row| collection_item_fields(row, "key"))
+            .find(|fields| {
+                fields
+                    .iter()
+                    .any(|(name, value)| name == "key" && value == key)
+            })
+    }
+
+    fn report_fields(&mut self, control: Entity, more: Vec<(String, HookValue)>) {
         self.settle(control);
         let Ok(tags) = self.tags.get(control) else {
             return;
         };
-        let Some(action) = tags.tags().get("ui_action") else {
+        let (action, command) = (tags.tags().get("ui_action"), tags.tags().get("ui_command"));
+        if action.is_none() && command.is_none() {
             return;
-        };
+        }
         let Some(root) = runtime_ui_surface_ancestor(control, &self.roots, &self.parents) else {
             return;
         };
@@ -126,14 +169,25 @@ impl FieldWriter<'_, '_> {
             .map(|form| &form.values);
         let mut parameters = runtime_ui_action_parameters(tags, form_values);
         if let HookValue::Map(fields) = &mut parameters {
-            fields.push((name.to_owned(), value));
+            fields.extend(more);
         }
-        self.commands.trigger(RuntimeUiAction {
-            scope,
-            action: action.clone(),
-            parameters,
-            source: control,
-        });
+        if let Some(command) = command {
+            let parameters =
+                commands::command_parameters(self.catalog.as_deref(), command, tags, &parameters);
+            self.commands.trigger(RuntimeUiCommand {
+                scope,
+                command: command.clone(),
+                parameters,
+                source: control,
+            });
+        } else if let Some(action) = action {
+            self.commands.trigger(RuntimeUiAction {
+                scope,
+                action: action.clone(),
+                parameters,
+                source: control,
+            });
+        }
     }
 }
 

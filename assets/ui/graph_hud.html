@@ -7,11 +7,11 @@
     <node tag:class="hud-head" tag:ui_drag_handle="true">
       <text tag:class="hud-title">{title}</text>
       <node tag:class="hud-buttons">
-        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="graph_hud.options" tag:hud="{hud}"
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="ShowPlotOptions" tag:arg_hud="{hud}"
                 tag:ui_tooltip="Choose the parameters and the size of this HUD"><text>{parameters}</text></button>
-        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="graph_hud.add"
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="CreateGraphHud" tag:arg_here="true"
                 tag:ui_tooltip="New graph HUD"><text>+</text></button>
-        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="graph_hud.close" tag:hud="{hud}"
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="RemoveGraphHud" tag:arg_hud="{hud}"
                 tag:ui_tooltip="Close this HUD"><text>×</text></button>
       </node>
     </node>

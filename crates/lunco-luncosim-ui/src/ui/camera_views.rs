@@ -192,9 +192,21 @@ pub(super) fn title(view: u64, feed: &CameraFeed, camera_label: Option<&str>) ->
     }
 }
 
-/// The rows of the Resolution menu of `feed`.
+/// The rows of the Resolution menu of `feed`. A row that can be chosen holds
+/// the fields of the `SetCameraFeedResolution` it stands for.
 fn resolution_rows(feed: &CameraFeed, app_window: Option<[u32; 2]>) -> Vec<ExposureValue> {
     let key = |[width, height]: [u32; 2]| format!("{width}x{height}");
+    let fixed_row = |[width, height]: [u32; 2], label: &str| {
+        ExposureValue::row(
+            &key([width, height]),
+            &[
+                ("label", label),
+                ("match_window", "false"),
+                ("width", &width.to_string()),
+                ("height", &height.to_string()),
+            ],
+        )
+    };
     let size = |[width, height]: [u32; 2]| format!("{width} × {height}");
     let fixed = |size: [u32; 2]| !feed.match_window && [feed.width, feed.height] == size;
     let mut rows = vec![ExposureValue::row(
@@ -215,23 +227,25 @@ fn resolution_rows(feed: &CameraFeed, app_window: Option<[u32; 2]>) -> Vec<Expos
     }
     rows.push(ExposureValue::row(
         "match",
-        &[(
-            "label",
-            &marked("Follow the size of this view", feed.match_window),
-        )],
+        &[
+            (
+                "label",
+                &marked("Follow the size of this view", feed.match_window),
+            ),
+            ("match_window", "true"),
+            ("width", ""),
+            ("height", ""),
+        ],
     ));
     let app_window = app_window.filter(|size| !RESOLUTIONS.contains(size));
     if let Some(window) = app_window {
         let label = format!("App window: {}", size(window));
-        rows.push(ExposureValue::row(
-            &key(window),
-            &[("label", &marked(&label, fixed(window)))],
-        ));
+        rows.push(fixed_row(window, &marked(&label, fixed(window))));
     }
     for resolution in RESOLUTIONS {
-        rows.push(ExposureValue::row(
-            &key(resolution),
-            &[("label", &marked(&size(resolution), fixed(resolution)))],
+        rows.push(fixed_row(
+            resolution,
+            &marked(&size(resolution), fixed(resolution)),
         ));
     }
     rows
