@@ -9,13 +9,16 @@
 //! Modelica, USD or the simulation clock. `InspectRuntimeUiValues` reads them
 //! back typed and `ClearRuntimeUiValues` removes them.
 //!
-//! Values belong to the Twin that set them. They survive a scene reload, are
-//! never shown for another Twin and are dropped when their Twin closes. The
-//! publisher holds them through [`HeldProperties`], so a surface policy that
-//! replaces the namespace gets them back at once.
+//! Values belong to the Twin that set them. They survive a scene change, are
+//! never shown for another Twin and are dropped when their Twin closes. A
+//! namespace that only programs of one scene wrote is shown in that scene: in
+//! the next one its values can still be read, and the first write there shows
+//! all of them again. The publisher holds them through [`HeldProperties`], so
+//! a surface policy that replaces the namespace gets them back at once.
 
 use super::*;
 use chrono::{DateTime, SecondsFormat, Utc};
+use lunco_core::{ActiveCommandId, CommandOrigin, RuntimeScope, SceneTransitionCoordinator};
 use lunco_exposure_core::{HeldProperties, HeldValues};
 
 const MAX_VALUES_PER_NAMESPACE: usize = 64;
@@ -115,22 +118,71 @@ fn timestamp_text(at: &DateTime<Utc>, format: &str) -> String {
     }
 }
 
+/// The values of one namespace and how long they are shown.
+#[derive(Debug, Default)]
+struct ScreenValues {
+    /// The scene whose programs alone wrote here, by generation. `None` once
+    /// a writer that outlives scenes did: the API, a user or a Twin program.
+    scene: Option<u64>,
+    values: BTreeMap<String, StoredValue>,
+}
+
 /// Screen values of the Twin that set them, by namespace and name.
 #[derive(Resource, Default)]
 pub struct RuntimeUiValues {
     owner: Option<TwinId>,
-    values: BTreeMap<String, BTreeMap<String, StoredValue>>,
+    namespaces: BTreeMap<String, ScreenValues>,
+}
+
+/// The generation of the scene whose program issued a command.
+fn writer_scene(origin: Option<CommandOrigin>) -> Option<u64> {
+    let Some(CommandOrigin::Rhai { context, .. }) = origin else {
+        return None;
+    };
+    context
+        .route
+        .filter(|route| route.scope == RuntimeScope::Twin && route.generation != 0)
+        .map(|route| route.generation)
 }
 
 impl RuntimeUiValues {
-    fn held_values(&self, active: Option<TwinId>) -> HeldValues {
+    fn write(
+        &mut self,
+        namespace: &str,
+        scene: Option<u64>,
+        values: BTreeMap<String, StoredValue>,
+    ) -> Result<(), String> {
+        let held = self.namespaces.get(namespace);
+        let added = values
+            .keys()
+            .filter(|name| held.is_none_or(|held| !held.values.contains_key(*name)))
+            .count();
+        if held.map_or(0, |held| held.values.len()) + added > MAX_VALUES_PER_NAMESPACE {
+            return Err(format!(
+                "a namespace holds at most {MAX_VALUES_PER_NAMESPACE} screen values"
+            ));
+        }
+        let scene = match held {
+            // A late write of a retired scene does not take the namespace back.
+            Some(held) => held.scene.zip(scene).map(|(held, scene)| held.max(scene)),
+            None => scene,
+        };
+        let held = self.namespaces.entry(namespace.to_owned()).or_default();
+        held.scene = scene;
+        held.values.extend(values);
+        Ok(())
+    }
+
+    /// The values shown for the active Twin in the scene `scene`.
+    fn held_values(&self, active: Option<TwinId>, scene: Option<u64>) -> HeldValues {
         if self.owner.is_none() || self.owner != active {
             return HeldValues::new();
         }
-        self.values
+        self.namespaces
             .iter()
-            .flat_map(|(namespace, values)| {
-                values
+            .filter(|(_, held)| held.scene.is_none() || held.scene == scene)
+            .flat_map(|(namespace, held)| {
+                held.values
                     .iter()
                     .map(move |(name, value)| ((namespace.clone(), name.clone()), value.exposure()))
             })
@@ -178,6 +230,7 @@ fn on_set_runtime_ui_values(
     trigger: On<SetRuntimeUiValues>,
     workspace: Option<Res<WorkspaceResource>>,
     manifest_state: Option<Res<RuntimeUiManifestState>>,
+    command: Option<Res<ActiveCommandId>>,
     mut store: ResMut<RuntimeUiValues>,
 ) -> Result<Ack, String> {
     let event = trigger.event();
@@ -209,17 +262,8 @@ fn on_set_runtime_ui_values(
             ..default()
         };
     }
-    let namespace = store.values.entry(event.namespace.clone()).or_default();
-    let added = validated
-        .keys()
-        .filter(|name| !namespace.contains_key(*name))
-        .count();
-    if namespace.len() + added > MAX_VALUES_PER_NAMESPACE {
-        return Err(format!(
-            "a namespace holds at most {MAX_VALUES_PER_NAMESPACE} screen values"
-        ));
-    }
-    namespace.extend(validated);
+    let scene = writer_scene(command.as_deref().and_then(ActiveCommandId::origin));
+    store.write(&event.namespace, scene, validated)?;
     Ok(Ack::new(OpId::new()))
 }
 
@@ -233,13 +277,13 @@ fn on_clear_runtime_ui_values(
     let twin = active_twin(workspace.as_deref(), "ClearRuntimeUiValues")?;
     if store.owner == Some(twin) {
         if event.names.is_empty() {
-            store.values.remove(&event.namespace);
-        } else if let Some(namespace) = store.values.get_mut(&event.namespace) {
+            store.namespaces.remove(&event.namespace);
+        } else if let Some(held) = store.namespaces.get_mut(&event.namespace) {
             for name in &event.names {
-                namespace.remove(name);
+                held.values.remove(name);
             }
-            if namespace.is_empty() {
-                store.values.remove(&event.namespace);
+            if held.values.is_empty() {
+                store.namespaces.remove(&event.namespace);
             }
         }
     }
@@ -254,10 +298,10 @@ fn on_inspect_runtime_ui_values(
 ) -> Result<Ack, String> {
     let twin = active_twin(workspace.as_deref(), "InspectRuntimeUiValues")?;
     let values = (store.owner == Some(twin))
-        .then(|| store.values.get(&trigger.event().namespace))
+        .then(|| store.namespaces.get(&trigger.event().namespace))
         .flatten()
-        .map(|values| {
-            values
+        .map(|held| {
+            held.values
                 .iter()
                 .map(|(name, value)| (name.clone(), value.hook_value()))
                 .collect::<BTreeMap<_, _>>()
@@ -279,17 +323,22 @@ fn drop_closed_twin_values(trigger: On<TwinClosed>, mut store: ResMut<RuntimeUiV
 fn publish_runtime_ui_values(
     store: Res<RuntimeUiValues>,
     workspace: Option<Res<WorkspaceResource>>,
+    scenes: Option<Res<SceneTransitionCoordinator>>,
     mut exposures: ResMut<EngineExposures>,
     mut held: Local<HeldProperties>,
 ) {
-    let workspace_changed = workspace.as_ref().is_some_and(|w| w.is_changed());
-    if !store.is_changed() && !workspace_changed && !held.disturbed(&exposures) {
+    let owner_changed = workspace.as_ref().is_some_and(|w| w.is_changed())
+        || scenes.as_ref().is_some_and(|scenes| scenes.is_changed());
+    if !store.is_changed() && !owner_changed && !held.disturbed(&exposures) {
         return;
     }
     let active = workspace
         .as_deref()
         .and_then(|workspace| workspace.active_twin);
-    held.apply(&mut exposures, &store.held_values(active));
+    let scene = scenes
+        .as_deref()
+        .and_then(SceneTransitionCoordinator::lifecycle_generation);
+    held.apply(&mut exposures, &store.held_values(active, scene));
 }
 
 lunco_core::register_commands!(
@@ -343,6 +392,34 @@ mod tests {
         assert!(StoredValue::validate("n", &RuntimeUiValue::Number(f64::NAN)).is_err());
     }
 
+    fn tab(name: &str) -> BTreeMap<String, StoredValue> {
+        BTreeMap::from([("tab".to_owned(), StoredValue::Text(name.into()))])
+    }
+
+    #[test]
+    fn values_of_a_scene_program_show_until_its_scene_goes() {
+        let twin = Some(TwinId::new(1));
+        let mut store = RuntimeUiValues {
+            owner: twin,
+            ..default()
+        };
+        store.write("panel", Some(1), tab("soil")).unwrap();
+        store.write("caption", Some(1), tab("a")).unwrap();
+        store.write("caption", None, tab("b")).unwrap();
+        store.write("caption", Some(1), tab("c")).unwrap();
+        assert_eq!(store.held_values(twin, Some(1)).len(), 2);
+
+        let next: Vec<_> = store.held_values(twin, Some(2)).into_keys().collect();
+        assert_eq!(next, [("caption".to_owned(), "tab".to_owned())]);
+        assert_eq!(store.namespaces["panel"].values, tab("soil"));
+
+        let title = BTreeMap::from([("title".to_owned(), StoredValue::Text("Plan".into()))]);
+        store.write("panel", Some(2), title).unwrap();
+        assert_eq!(store.held_values(twin, Some(2)).len(), 3);
+        store.write("panel", Some(1), tab("late")).unwrap();
+        assert_eq!(store.held_values(twin, Some(2)).len(), 3);
+    }
+
     #[test]
     fn values_show_only_for_their_twin_and_go_when_it_closes() {
         let mut app = App::new();
@@ -352,14 +429,17 @@ mod tests {
         let second = TwinId::new(2);
         app.world_mut().insert_resource(RuntimeUiValues {
             owner: Some(first),
-            values: BTreeMap::from([(
+            namespaces: BTreeMap::from([(
                 "panel".to_owned(),
-                BTreeMap::from([("tab".to_owned(), StoredValue::Text("soil".into()))]),
+                ScreenValues {
+                    scene: None,
+                    values: tab("soil"),
+                },
             )]),
         });
         let store = app.world().resource::<RuntimeUiValues>();
-        assert_eq!(store.held_values(Some(first)).len(), 1);
-        assert!(store.held_values(Some(second)).is_empty());
+        assert_eq!(store.held_values(Some(first), None).len(), 1);
+        assert!(store.held_values(Some(second), None).is_empty());
 
         app.world_mut().trigger(TwinClosed {
             twin: second,
@@ -373,6 +453,6 @@ mod tests {
             was_active: true,
         });
         let store = app.world().resource::<RuntimeUiValues>();
-        assert!(store.owner.is_none() && store.values.is_empty());
+        assert!(store.owner.is_none() && store.namespaces.is_empty());
     }
 }

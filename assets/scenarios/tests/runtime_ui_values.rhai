@@ -9,6 +9,10 @@
 // the simulation clock to keep running throughout. Rejected writes (unknown
 // namespace, bad name, malformed time, bad format) must change nothing. The
 // window World owns the screen, so every wait counts its answers.
+//
+// At the end the test restarts the scene. Nothing publishes to the screen in
+// the new scene, so it must stay hidden while its values can still be read;
+// the first value set there must show the screen again with all of them.
 const TEST_KIND = "editor";
 
 const TIMEOUT_ANSWERS = 900;
@@ -17,7 +21,7 @@ const SURFACE = "field-screen";
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: [], required_inputs: [] }
+       query_reads: ["ReadExposures"], required_inputs: [] }
 }
 
 // A window command's result, or () while it is pending.
@@ -91,8 +95,17 @@ fn rejected(result, needle) {
     result.ok != true && result.error.to_string().contains(needle)
 }
 
+// Whether the screen shows and what it holds, or () while pending.
+fn published() {
+    let answer = this.window_query("published", "ReadExposures", #{ surface: SCREEN });
+    if answer == () { return (); }
+    this.waited += 1;
+    if !("surfaces" in answer) || !(SCREEN in answer.surfaces) { return #{ visible: false, properties: #{} }; }
+    answer.surfaces[SCREEN]
+}
+
 fn on_start(me, ctx) {
-    this.phase = "setup";
+    this.phase = "begin";
     this.checks = [];
     this.waited = 0;
     this.start_tick = ();
@@ -139,6 +152,30 @@ fn on_tick(me, ctx) {
     if this.waited > TIMEOUT_ANSWERS {
         let nodes = if this.view == () { () } else { this.view.nodes.map(|n| n.id + "=" + n.text + " " + n.visible) };
         this.finish("timed out in phase " + this.phase + "; values: " + this.stored + "; nodes: " + nodes);
+        return;
+    }
+    if this.phase == "begin" {
+        let stored = this.values("values");
+        if stored == () { return; }
+        this.advance(if stored.restarted == true { "restarted" } else { "setup" });
+        return;
+    }
+    if this.phase == "restarted" {
+        let screen = this.published();
+        // Give a screen that would come back the time to do so.
+        if screen == () || this.waited < 60 { return; }
+        this.checks.push(t_true(screen.visible != true && !("tab" in screen.properties),
+            "a screen that nothing publishes to in this scene stays hidden: " + screen));
+        set_values(#{ caption: #{ Text: "Field 4" } });
+        this.advance("shown-again");
+        return;
+    }
+    if this.phase == "shown-again" {
+        let screen = this.published();
+        if screen == () || screen.visible != true { return; }
+        this.checks.push(t_true(screen.properties.caption == "Field 4" && screen.properties.tab == "crops",
+            "the first value set in the new scene shows the screen with the values it kept: " + screen.properties));
+        this.finish("");
         return;
     }
     if this.phase == "setup" {
@@ -298,6 +335,14 @@ fn on_tick(me, ctx) {
         if stored == () { return; }
         this.checks.push(t_true(this.cleared.ok == true && stored.caption == () && stored.tab == "crops",
             "clearing one value keeps the others: " + stored));
-        this.finish("");
+        if this.checks.some(|check| check != "") { this.finish(""); return; }
+        this.advance("mark");
+        return;
+    }
+    if this.phase == "mark" {
+        let marked = this.ask_all([set_call(#{ restarted: #{ Bool: true } })]);
+        if marked == () { return; }
+        cmd("RestartScene");
+        this.phase = "done";
     }
 }

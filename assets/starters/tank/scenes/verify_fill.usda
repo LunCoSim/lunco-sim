@@ -20,7 +20,7 @@ def Xform "Starter" (
         )
         {
             uniform token info:implementationSource = "sourceAsset"
-            uniform asset info:sourceAsset = @../scenarios/verify_fill.rhai@
+            uniform asset info:sourceAsset = @../scenarios/tests/verify_fill.rhai@
         }
     }
 }

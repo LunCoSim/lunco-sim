@@ -13,11 +13,11 @@ default_scene = "scenes/tank.usda"
 [[verification.cases]]
 name = "Starter::TankFollowsRecordedInflow"
 scene = "scenes/verify_fill.usda"
-script = "scenarios/verify_fill.rhai"
+script = "scenarios/tests/verify_fill.rhai"
 verdict_channel = "STARTER_FILL"
 
 [[verification.cases]]
 name = "Starter::ClosedValveOverflowIsDetected"
 scene = "scenes/verify_overflow.usda"
-script = "scenarios/verify_overflow.rhai"
+script = "scenarios/tests/verify_overflow.rhai"
 verdict_channel = "STARTER_OVERFLOW"

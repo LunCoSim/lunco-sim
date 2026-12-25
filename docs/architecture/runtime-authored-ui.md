@@ -760,8 +760,13 @@ to review when a capability is shared by several interfaces.
 namespace the active Twin's manifest declares; `InspectRuntimeUiValues` reads
 them back typed and `ClearRuntimeUiValues` removes them. `RuntimeUiValues` in
 `lunco-ui` owns them for the Twin that set them: they survive
-a scene reload, are not shown while another Twin is active and are dropped on
-`TwinClosed`. A timestamp is validated as RFC 3339, kept as a UTC instant and
+a scene change, are not shown while another Twin is active and are dropped on
+`TwinClosed`. A namespace that only programs of one scene wrote is shown in that
+scene (the writer's generation is in its command origin). In the next scene its
+values can still be read, and the first write there shows all of them again, so
+a scene without the screen's program does not show the screen. A write from
+outside a scene (the API, a Twin program) keeps the namespace shown until
+the Twin closes. A timestamp is validated as RFC 3339, kept as a UTC instant and
 shown through its strftime format. The publisher writes them into
 `EngineExposures` through `lunco_exposure_core::HeldProperties`, so a surface
 binds them like any property, a projection that replaces the namespace gets them

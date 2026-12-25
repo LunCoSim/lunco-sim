@@ -37,6 +37,12 @@ effective sizes before accepting quality evidence. Other persistent failures
 stop presentation after the configured grace period; inspect the native cause
 and available GPU memory.
 
+Compare pictures only at the same quality preset. Low turns the terrain's own
+cast shadows off (`horizon_shadow_cache_enabled: false` in
+`render_quality_profiles.rhai`), so crater walls that should be dark are lit.
+Read the saved Graphics setting before blaming a scene or a command for
+missing terrain shadows, and pass `--render-quality` explicitly in captures.
+
 Use a task-owned `LUNCOSIM_CONFIG` directory for visual acceptance so restored
 workbench documents cannot change the fixture. `LUNCOSIM_EPHEMERAL_SETTINGS=1`
 alone does not isolate workbench restoration. Confirm physical viewport size

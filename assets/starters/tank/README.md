@@ -10,7 +10,7 @@ recorded inflow and drained through a valve you control from the dashboard.
 | Scene and wiring | `scenes/tank.usda` | The parts and the wire `Inflow.outputs:inflow` → `Tank.inputs:inflow` (USD) |
 | Dashboard | `ui/` | Readouts and the level chart, read straight from the Tank's ports |
 | Valve control | `scenarios/dashboard.rhai` | Turns the `−`/`+` buttons into the Tank's `valve` input (Rhai) |
-| Verification | `scenarios/verify_*.rhai`, `scenes/verify_*.usda` | The two cases in `twin.toml` |
+| Verification | `scenarios/tests/verify_*.rhai`, `scenes/verify_*.usda` | The two cases in `twin.toml` |
 
 ## Run it
 
