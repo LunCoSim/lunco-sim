@@ -85,9 +85,11 @@ from the sum; connected or time-varying inputs reject document authoring before
 any edits. Run `scripts/api/test_native_activity.py --port <free-port>` for the
 production Rhai checks on ambient edits, mount scope, prim retyping and activation.
 
-Use native WESL (`.wesl`) imports and conditional attributes. Headless
-`ValidateAsset` checks syntax with the shared WESL frontend; full pipeline and
-GPU acceptance still require the rendered fixture and a clean process log.
+Use native WESL (`.wesl`) imports and conditional attributes. Check a shader, or
+every shader of a scene, with `luncosim --validate <path>`: it compiles them and
+names file, line and reason. The live `ValidateAsset` query checks syntax only.
+A mesh drawn in flat magenta has a rejected shader; read the `shader-render`
+finding of `RuntimeDiagnostics`. Acceptance still needs the rendered fixture.
 
 ## Diagnose in order
 
@@ -262,9 +264,11 @@ GPU acceptance still require the rendered fixture and a clean process log.
    the GPU cache's endpoint-inclusive grid, including fractional interpolation
    and border clamping, plus the current below-horizon gate inside CSM range.
    Keep a committed cache bound across night; run the `sunrise_shadow_cache`
-   editor fixture to verify repeated crossings, upload acknowledgements and one
-   resident GPU allocation. Pending bakes retain a sampled presentation value;
-   they must not block fixed physics. CPU light/cache agreement alone does not
+   editor fixture to verify repeated crossings and one resident image. The
+   image is drawn on the GPU in the frame that shows it; compare `requested`
+   and `drawn` in `TerrainLodStatus.shadow_caches`. For shadows that jump at a
+   high celestial rate run the `accelerated_sun_shadows` editor fixture, which
+   also checks panel light against the terrain. CPU light/cache agreement alone does not
    prove shader uniform freshness. Run `scripts/api/test_sun_material_precision.py`
    with an isolated `--output` directory; repeat for
    `--scene assets/scenes/tests/sun_material_precision_dem.usda` to cover streamed
@@ -273,7 +277,7 @@ GPU acceptance still require the rendered fixture and a clean process log.
    Retain daytime coalescing while always publishing local horizon crossings;
    static `HorizonMap` owners must enter the same material feed as DEM owners.
    Cache UVs must map
-   the CPU bake nodes to texel centres before filtering.
+   the endpoint-inclusive nodes to texel centres before filtering.
    For panel power, read the wired probe's `sun_visibility`,
    `sun_irradiance_w_m2` and panel `available_power_w`.
    Physical samples use the f64 terrain oracle and selected optical proxies.
@@ -300,7 +304,8 @@ GPU acceptance still require the rendered fixture and a clean process log.
    The binder fills it into every `ShaderMaterial` whose shader declares
    `regolith_detail_on` (`terrain_layered.wesl`, `regolith.wesl`). Check that
    the bound material carries `regolith_detail_on = 1` before tuning detail, and
-   compare near and far views for hex-tile seams or a visible 8 m repeat.
+   compare near and far views for a visible 8 m repeat. For straight cuts
+   through small craters, run the `regolith_detail_edges` graphics fixture.
    Lunar powder uses diffuse scattering without a separate smooth dielectric
    lobe; a bright grazing sheen can hide a correctly loaded colour map. Verify
    with a temporary raw-albedo diagnostic, then restore production lighting and
@@ -356,7 +361,11 @@ GPU acceptance still require the rendered fixture and a clean process log.
    Physical rows report the authored lattice and readiness; they do not require
    render tiles. Compare native wheel contacts and source/visual height error at
    triangle interiors, rims and seams against the scene's declared tolerance.
-   Camera detail comes from the consumed output's pose, projection and pixels.
+   Camera detail comes from the consumed output's pose, projection and pixels,
+   and from its motion: `camera_cover[].approach_local_m` is where the camera is
+   expected to be after `TerrainSettings.visual_lead_time_s`. When detail arrives
+   late, check that value first, then `mesh_cached_bytes` against
+   `mesh_byte_limit`, then the frame time. Run `terrain_look_ahead` after a change.
    Exercise the main avatar view, selected mounted rover camera and a visible rover
    feed simultaneously. Inactive cameras must withdraw demand. A distant main view
    keeps its own cover while the feed resolves nearby crater relief.
@@ -495,8 +504,10 @@ no pending stream work. Derived-map preparation is separate from simulation
 readiness; a usable viewport alone does not prove that preparation has finished.
 The main camera stays inactive behind the loading backdrop while the
 simulation prepares the scene, then renders behind it until the view's first
-complete frame (`first_frame`): terrain cover, textures and GPU pipelines are
-prepared before the backdrop lifts. Validate the first visible main-view screenshot as
+complete frame (`first_frame`): terrain cover, textures, GPU pipelines and the
+Twin's workbench layout are prepared before the backdrop lifts. While the view is
+covered, the status strip names what the first frame waits for, and one reason
+that lasts longer than `CoveredViewStallLimit` is reported as a warning. Validate the first visible main-view screenshot as
 well as settled coverage, since main-world draw publication is not GPU receipt.
 Use `TerrainLodStatus.exposed_viewport_camera` for the exposed-camera milestone,
 not a nonzero tile count. The progressive-startup driver checks the first

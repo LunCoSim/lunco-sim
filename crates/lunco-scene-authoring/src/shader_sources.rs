@@ -1,13 +1,78 @@
-//! Asynchronous preparation of live WESL edits. Registered asset readers own
-//! dependency resolution; only the newest edit for a live source may publish.
+//! The shader sources of live looks, and asynchronous preparation of live WESL
+//! edits. Registered asset readers own dependency resolution; only the newest
+//! edit for a live source may publish.
 
 use bevy::{
+    asset::LoadState,
     prelude::*,
     shader::Shader,
     tasks::{IoTaskPool, Task, futures_lite::future},
 };
 use lunco_assets_core::twin_source::TwinRoots;
-use std::{collections::BTreeMap, path::PathBuf};
+use lunco_core::SceneResource;
+use lunco_materials::{ParamSchema, ShaderLook};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+};
+
+/// The shader sources the looks of this World name, kept loaded for the scene.
+///
+/// A parameter edit is checked against the parameters its shader declares. The
+/// World that owns the edit may draw nothing, and then no material holds the
+/// source.
+#[derive(Resource, Default)]
+pub struct LookShaders(HashMap<String, Result<Handle<Shader>, String>>);
+
+impl SceneResource for LookShaders {
+    fn clear_scene(&mut self) {
+        self.0.clear();
+    }
+}
+
+impl LookShaders {
+    /// The parameters declared by the shader at `path`, or why they are not
+    /// known. Unknown parameters are never inferred.
+    pub fn schema(
+        &self,
+        path: &str,
+        server: &AssetServer,
+        shaders: &Assets<Shader>,
+    ) -> Result<ParamSchema, String> {
+        let handle = match self.0.get(path) {
+            Some(Ok(handle)) => handle,
+            Some(Err(error)) => return Err(error.clone()),
+            None => return Err("the shader source is still loading".into()),
+        };
+        let Some(shader) = shaders.get(handle) else {
+            return Err(match server.load_state(handle) {
+                LoadState::Failed(_) => "the shader source could not be loaded".into(),
+                _ => "the shader source is still loading".into(),
+            });
+        };
+        let bevy::shader::Source::Wesl(source) = &shader.source else {
+            return Err("the shader is not a WESL source".into());
+        };
+        ParamSchema::parse(source).ok_or_else(|| "the shader declares no parameters".into())
+    }
+}
+
+/// Load the shader of each look when the look appears or names another shader.
+pub fn hold_look_shaders(
+    looks: Query<&ShaderLook, Changed<ShaderLook>>,
+    server: Res<AssetServer>,
+    mut held: ResMut<LookShaders>,
+) {
+    for look in &looks {
+        if held.0.contains_key(&look.shader) {
+            continue;
+        }
+        let handle = lunco_assets_core::asset_path::load_asset_path(&look.shader, None, None, None)
+            .map(|path| server.load::<Shader>(path))
+            .map_err(|error| format!("invalid shader address: {error}"));
+        held.0.insert(look.shader.clone(), handle);
+    }
+}
 
 struct PendingSource {
     handle: Handle<Shader>,

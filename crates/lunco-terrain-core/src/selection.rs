@@ -1,7 +1,7 @@
 //! Deterministic, incrementally evolved budgeted restricted-quadtree cover.
 //! Projection and terrain-specific demand/error callbacks belong to the caller.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, hash::BuildHasher};
 
 use crate::quadtree::{QuadCoord, Quadtree, Square};
 
@@ -9,7 +9,10 @@ use crate::quadtree::{QuadCoord, Quadtree, Square};
 /// if `q` itself or an ancestor is in the cover, `None` if the region is covered
 /// by strictly deeper nodes. Exactness (every point under exactly one cover node)
 /// is what makes these three cases exhaustive.
-pub fn covering_depth(cover: &HashSet<QuadCoord>, mut q: QuadCoord) -> Option<u8> {
+pub fn covering_depth<S: BuildHasher>(
+    cover: &HashSet<QuadCoord, S>,
+    mut q: QuadCoord,
+) -> Option<u8> {
     loop {
         if cover.contains(&q) {
             return Some(q.depth);
@@ -20,8 +23,10 @@ pub fn covering_depth(cover: &HashSet<QuadCoord>, mut q: QuadCoord) -> Option<u8
 
 /// Internal split nodes needed to preserve an admitted required leaf partition.
 /// Ancestors are shared across every constrained leaf; each is recorded once.
-pub fn required_split_nodes(leaves: impl IntoIterator<Item = QuadCoord>) -> HashSet<QuadCoord> {
-    let mut splits = HashSet::new();
+pub fn required_split_nodes<S: BuildHasher + Default>(
+    leaves: impl IntoIterator<Item = QuadCoord>,
+) -> HashSet<QuadCoord, S> {
+    let mut splits = HashSet::default();
     for leaf in leaves {
         let mut ancestor = leaf.parent();
         while let Some(parent) = ancestor {
@@ -39,7 +44,7 @@ pub fn required_split_nodes(leaves: impl IntoIterator<Item = QuadCoord>) -> Hash
 /// Tested on the depth-`p.depth+1` rim coords just outside `p`: by exactness,
 /// "neither the coord nor any ancestor is in the cover" ⟺ covered strictly
 /// deeper than `p.depth + 1`.
-fn merge_violates_restriction(cover: &HashSet<QuadCoord>, p: QuadCoord) -> bool {
+fn merge_violates_restriction<S: BuildHasher>(cover: &HashSet<QuadCoord, S>, p: QuadCoord) -> bool {
     let d1 = p.depth + 1;
     let side = 1i64 << d1;
     let (x0, z0) = (2 * p.x as i64, 2 * p.z as i64);
@@ -72,8 +77,8 @@ fn merge_violates_restriction(cover: &HashSet<QuadCoord>, p: QuadCoord) -> bool 
 
 /// Reused candidate collections for [`evolve_restricted_cover`].
 #[derive(Default)]
-pub struct CoverScratch {
-    parents: HashSet<QuadCoord>,
+pub struct CoverScratch<S> {
+    parents: HashSet<QuadCoord, S>,
     merges: Vec<(f64, QuadCoord)>,
     splits: Vec<(f64, QuadCoord)>,
     chain: Vec<QuadCoord>,
@@ -112,9 +117,9 @@ pub struct CoverScratch {
 /// Zero edits means
 /// the cover is at its fixed point FOR THESE INPUTS — the caller can skip the
 /// pass until an input changes.
-pub fn evolve_restricted_cover(
+pub fn evolve_restricted_cover<S: BuildHasher + Clone>(
     qt: &Quadtree,
-    cover: &mut HashSet<QuadCoord>,
+    cover: &mut HashSet<QuadCoord, S>,
     foci: &[([f64; 2], f64)],
     node_error: &impl Fn(QuadCoord, Square) -> f64,
     node_heights: &impl Fn(QuadCoord, Square) -> [f64; 2],
@@ -122,9 +127,9 @@ pub fn evolve_restricted_cover(
     max_cover_edits: usize,
     hysteresis_ratio: f64,
     retain_refinement: &impl Fn(QuadCoord, Square) -> bool,
-    required_splits: &HashSet<QuadCoord>,
-    locked_leaves: &HashSet<QuadCoord>,
-    scratch: &mut CoverScratch,
+    required_splits: &HashSet<QuadCoord, S>,
+    locked_leaves: &HashSet<QuadCoord, S>,
+    scratch: &mut CoverScratch<S>,
 ) -> (usize, usize) {
     let CoverScratch {
         parents,
@@ -197,7 +202,7 @@ pub fn evolve_restricted_cover(
 
     let mut edits = 0usize;
     let mut budget_refused = 0usize;
-    let merge_one = |cover: &mut HashSet<QuadCoord>, p: QuadCoord| {
+    let merge_one = |cover: &mut HashSet<QuadCoord, S>, p: QuadCoord| {
         // Re-check: an earlier merge in this pass may have consumed these children.
         if !p.children().iter().all(|k| cover.contains(k)) {
             return false;

@@ -1,7 +1,6 @@
 <template>
   <property name="scope">NO PROGRAM SCOPE</property>
   <property name="program_count">0 PROGRAMS</property>
-  <property name="program_empty_display">flex</property>
 
   <node id="program-browser-root">
     <node id="program-browser-header">
@@ -10,7 +9,7 @@
     </node>
     <text id="program-browser-count">{program_count}</text>
     <node id="program-list">
-      <text id="program-empty">NO AUTHORED PROGRAMS</text>
+      <text id="program-empty" tag:ui_show="program_empty_display">NO AUTHORED PROGRAMS</text>
     </node>
     <node id="program-browser-actions">
       <button id="program-add" on_press="runtime_ui_authored_action" tag:action="program.add"><text>ADD PROGRAM</text></button>

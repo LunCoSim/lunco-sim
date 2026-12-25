@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**377 commands** across **63** crates. All documented.
+**448 commands** across **64** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -24,7 +24,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Scene editing & authoring**
 
 - [`lunco-luncosim-edit-core`](#lunco-luncosim-edit-core) (1 command)
-- [`lunco-luncosim-edit-ui`](#lunco-luncosim-edit-ui) (32 commands)
+- [`lunco-luncosim-edit-ui`](#lunco-luncosim-edit-ui) (40 commands)
 - [`lunco-scene-commands`](#lunco-scene-commands) (4 commands)
 
 **USD / scenes**
@@ -34,7 +34,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Modelica modeling & simulation**
 
 - [`lunco-modelica-core`](#lunco-modelica-core) (1 command)
-- [`lunco-modelica-ui`](#lunco-modelica-ui) (20 commands)
+- [`lunco-modelica-ui`](#lunco-modelica-ui) (45 commands)
 
 **Co-simulation**
 
@@ -43,7 +43,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Vessels, mobility & control**
 
 - [`lunco-controller`](#lunco-controller) (5 commands)
-- [`lunco-hardware`](#lunco-hardware) (5 commands)
+- [`lunco-hardware`](#lunco-hardware) (7 commands)
 
 **Embodiment & possession**
 
@@ -51,8 +51,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Workbench UI & panels**
 
-- [`lunco-ui`](#lunco-ui) (16 commands)
-- [`lunco-workbench`](#lunco-workbench) (6 commands)
+- [`lunco-ui`](#lunco-ui) (25 commands)
+- [`lunco-workbench`](#lunco-workbench) (14 commands)
 
 **Scripting & scenarios**
 
@@ -80,7 +80,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Obstacle fields**
 
-- [`lunco-obstacle-field`](#lunco-obstacle-field) (1 command)
+- [`lunco-obstacle-field`](#lunco-obstacle-field) (2 commands)
 
 **API & schema**
 
@@ -104,7 +104,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
 - [`lunco-luncosim-runtime`](#lunco-luncosim-runtime) (3 commands)
 - [`lunco-luncosim-services`](#lunco-luncosim-services) (2 commands)
-- [`lunco-luncosim-ui`](#lunco-luncosim-ui) (9 commands)
+- [`lunco-luncosim-ui`](#lunco-luncosim-ui) (16 commands)
 - [`lunco-modelica-api`](#lunco-modelica-api) (11 commands)
 - [`lunco-modelica-runtime`](#lunco-modelica-runtime) (1 command)
 - [`lunco-modelica-source-roots`](#lunco-modelica-source-roots) (1 command)
@@ -120,18 +120,20 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-scripting-rhai-runtime`](#lunco-scripting-rhai-runtime) (12 commands)
 - [`lunco-scripting-rhai-world`](#lunco-scripting-rhai-world) (2 commands)
 - [`lunco-sysml`](#lunco-sysml) (3 commands)
+- [`lunco-sysml-ui`](#lunco-sysml-ui) (4 commands)
 - [`lunco-telemetry`](#lunco-telemetry) (1 command)
 - [`lunco-usd-bevy-camera`](#lunco-usd-bevy-camera) (5 commands)
 - [`lunco-usd-bevy-runtime-core`](#lunco-usd-bevy-runtime-core) (6 commands)
-- [`lunco-usd-core`](#lunco-usd-core) (10 commands)
+- [`lunco-usd-core`](#lunco-usd-core) (11 commands)
 - [`lunco-usd-viewport-core`](#lunco-usd-viewport-core) (18 commands)
-- [`lunco-viz`](#lunco-viz) (7 commands)
+- [`lunco-viz`](#lunco-viz) (9 commands)
 - [`lunco-workbench-browser`](#lunco-workbench-browser) (2 commands)
-- [`lunco-workbench-core`](#lunco-workbench-core) (18 commands)
+- [`lunco-workbench-core`](#lunco-workbench-core) (21 commands)
 - [`lunco-workbench-file-ops`](#lunco-workbench-file-ops) (7 commands)
-- [`lunco-workbench-guided-ui`](#lunco-workbench-guided-ui) (14 commands)
+- [`lunco-workbench-guided-ui`](#lunco-workbench-guided-ui) (15 commands)
 - [`lunco-workbench-help-ui`](#lunco-workbench-help-ui) (1 command)
 - [`lunco-workbench-perf-ui`](#lunco-workbench-perf-ui) (1 command)
+- [`lunco-workbench-text-editor`](#lunco-workbench-text-editor) (1 command)
 - [`lunco-workbench-window`](#lunco-workbench-window) (4 commands)
 - [`lunco-workspace`](#lunco-workspace) (15 commands)
 
@@ -196,6 +198,36 @@ actually call, with the fields the deserializer actually accepts. See the
 | `previous` | `Option < BindingPair >` |  Existing binding to remove atomically before installing the new endpoints. |
 | `replace_sources` | `bool` |  Explicitly replace every other source on the new sink. |
 
+#### `ArmScriptTool`
+
+ Arm a script tool: the next clicks on scene objects run its `on_click`.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/terrain_tools.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `tool` | `String` |  The tool's name. Empty or `off` disarms. |
+
+#### `ArrangeConnectionDiagram`
+
+ Lay the current system out again by policy; saved positions stay.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/navigation.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+
+#### `ChooseSpawnable`
+
+ Choose the object that the next click in the scene places.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/spawn_palette.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `entry` | `String` |  Id of the catalog entry. Empty stops placing. |
+
 #### `ClearScenePointerMoveHook`
 
  End the active scene-pointer movement subscription for one document.
@@ -206,6 +238,18 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `doc_id` | `u64` |  USD document whose pointer movement should stop reaching a hook. |
 | `interaction_id` | `String` |  Identity supplied when the active interaction subscribed. |
+
+#### `ConnectConnectionPorts`
+
+ Connect two ports of the diagram in the edited USD document.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `from` | `String` |  `<node key>.<port name>`; the USD validator resolves the direction. |
+| `to` | `String` |   |
 
 #### `ConnectionViewFile`
 
@@ -232,6 +276,18 @@ actually call, with the fields the deserializer actually accepts. See the
 | `view_id` | `u64` |   |
 | `name` | `String` |   |
 | `scope` | `String` |   |
+
+#### `DeleteConnectionElements`
+
+ Remove connections, and prims with what feeds them, from the edited USD document.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `nodes` | `Vec < String >` |  Node keys returned by InspectConnectionDiagram. |
+| `wires` | `Vec < String >` |  Connections as `<source key>.<port> > <target key>.<port>`. |
 
 #### `DropConnectionAsset`
 
@@ -285,19 +341,16 @@ actually call, with the fields the deserializer actually accepts. See the
 | `dx` | `f64` |   |
 | `dy` | `f64` |   |
 
-#### `MoveConnectionViewNode`
+#### `MoveConnectionNodes`
 
- Place a diagram card by its stable view key without modifying USD.
+ Move cards and groups of the selected named view in one layout undo step.
 
-- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/view_files.rs`
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/edits.rs`
 
 | Field | Type | Description |
 |---|---|---|
-| `view_id` | `u64` |   |
-| `view` | `String` |   |
-| `path` | `String` |  InspectConnectionDiagram node key; boundary keys include their interface role. |
-| `x` | `f64` |   |
-| `y` | `f64` |   |
+| `view_id` | `u64` |  Exact view identity returned by InspectConnectionDiagram. |
+| `nodes` | `Vec < MovedConnectionNode >` |  A group takes its members along; they need no entry of their own. |
 
 #### `NavigateConnectionDiagram`
 
@@ -313,7 +366,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `OpenConnectionNode`
 
- Open a diagram card's USD internals or attached source according to authored policy.
+ Open a diagram card's USD internals or attached source according to authored policy;
+ a group's key expands the group, or folds it when it is expanded.
 
 - *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/navigation.rs`
 
@@ -356,6 +410,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | `key` | `String` |   |
 | `port` | `Option < String >` |   |
 | `reveal` | `bool` |   |
+
+#### `SelectConnectionElements`
+
+ Select cards, connections or one port of the diagram, and nothing else.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `nodes` | `Vec < String >` |   |
+| `wires` | `Vec < String >` |  Connections as `<source key>.<port> > <target key>.<port>`. |
+| `port` | `Option < String >` |  `<node key>.<port name>`. |
 
 #### `SelectUsdPrim`
 
@@ -446,6 +513,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `show_local_wires` | `Option < bool >` |  Reveal same-prim causal wires in the topology presentation. |
 | `live_values` | `Option < bool >` |  Request live port values in a scene view; document previews remain inert. |
 | `animate_changes` | `Option < bool >` |  Highlight observed value changes while the simulation advances. |
+| `inspector` | `Option < bool >` |  Show the selection, search, views, groups and help beside the topology. |
 
 #### `SetDiagnosticLayers`
 
@@ -479,7 +547,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `SetSceneViewObject`
 
- Set or clear a keyed presentation child of a mounted USD owner.
+ Set or clear a keyed presentation child of a mounted USD owner. The result stays pending until the window has built the prims it names.
 
 - *defined in:* `crates/lunco-luncosim-edit-ui/src/script_tools/view_objects.rs`
 
@@ -512,6 +580,18 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `show` | `bool` |  Whether asset consumers include test content in their listings. |
 
+#### `SetTerrainBrush`
+
+ Arm a terrain brush or change its size. Omitted fields stay as they are.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/terrain_tools.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `tool` | `Option < String >` |  `sculpt`, `flatten`, `crater`, `rock` or `off`. |
+| `radius` | `Option < f64 >` |  Radius in metres, 0.5 to 200. |
+| `strength` | `Option < f64 >` |  Height change of one click in metres, 0.05 to 50. |
+
 #### `SetViewportRect`
 
  Draw or clear a screen-space rectangle over the main 3D view.
@@ -522,6 +602,16 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `key` | `String` |  Caller-chosen key; one rectangle per key. |
 | `rect` | `Vec < f64 >` |  `[min_x, min_y, max_x, max_y]` in the same logical viewport  coordinates as Rhai `viewport_position(id)` and the drag hook. Empty  clears the rectangle. |
+
+#### `ShowCameraPaths`
+
+ Draw the scene's camera paths while editing, or stop drawing them.
+
+- *defined in:* `crates/lunco-luncosim-edit-ui/src/ui/cinematic.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `show` | `bool` |  Whether the paths are drawn. |
 
 #### `UndoConnectionView`
 
@@ -741,6 +831,43 @@ actually call, with the fields the deserializer actually accepts. See the
 | `height` | `f32` |   |
 | `signal` | `String` |   |
 
+#### `AddLibraryComponent`
+
+ Insert a library component into the active Modelica model. Successive
+ components step across a grid. Refused without a writable model.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/palette.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `class` | `String` |  Fully-qualified name of the component's class. |
+
+#### `AddModelicaDiagramNode`
+
+ Add a component of a library class.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `class` | `String` |  Qualified class name. |
+| `x` | `f64` |  Its middle; the diagram's Y axis points down. |
+| `y` | `f64` |   |
+
+#### `AddModelicaDiagramPlot`
+
+ Put a plot on the diagram. It belongs to the view, not to the source.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `signal` | `String` |  Empty for a plot that is bound later. |
+| `x` | `f64` |   |
+| `y` | `f64` |   |
+
 #### `AddSignalToPlot`
 
  Add one signal to an existing plot panel.
@@ -768,6 +895,51 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `doc_id` | `DocumentId` |  Document to arrange; unassigned (`0` over the API) = active. |
 
+#### `BendModelicaDiagramWire`
+
+ Bend a wire at these points.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `wire` | `String` |  `<instance>.<port> > <instance>.<port>`. |
+| `points` | `Vec < DiagramWirePoint >` |   |
+
+#### `BindModelicaDiagramPlot`
+
+ Show another signal on a plot, or none.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `key` | `String` |   |
+| `signal` | `String` |   |
+
+#### `ClearConsole`
+
+ Remove all messages from the console.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/console.rs`
+- *fields:* none — call with `ClearConsole` (no params)
+
+#### `ClearModelicaDiagnostics`
+
+ Remove all entries from the Diagnostics panel.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/diagnostics.rs`
+- *fields:* none — call with `ClearModelicaDiagnostics` (no params)
+
+#### `ClearPaletteFilter`
+
+ Show all components in the Component Library panel again.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/palette.rs`
+- *fields:* none — call with `ClearPaletteFilter` (no params)
+
 #### `CompileFromView`
 
  A view's Compile or Run gesture. The window resolves which class the view
@@ -787,23 +959,66 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `ConfirmClassPicker`
 
- Confirm (or dismiss) the "Which class should Compile/Fast Run …?" picker
- modal that appears when a package has more than one runnable model. This is
- the headless/API equivalent of clicking the dialog's button: it mirrors the
- confirm path in [`render_compile_class_picker`] exactly — pin the chosen
- class as the doc's drilled-in class (so resolution skips the picker), close
- the dialog, and re-dispatch the original Compile / Fast Run for the pick.
-
- - `qualified` `None` → use the dialog's pre-selected candidate.
- - `qualified` set    → pick that class (must be one of the candidates).
- - `cancel` `true`    → just close the dialog without running.
+ Answer the class picker that opens when a package has more than one runnable
+ model: pin the class and carry on with what the picker was opened for, or close
+ it. A class that is not offered is refused and the picker stays open.
 
 - *defined in:* `crates/lunco-modelica-ui/src/ui/commands/compile.rs`
 
 | Field | Type | Description |
 |---|---|---|
-| `qualified` | `Option < String >` |  Class to pick. `None` = the dialog's pre-selected candidate. |
-| `cancel` | `bool` |  Dismiss the picker without running (same as the Cancel button). |
+| `qualified` | `Option < String >` |  Class to pick. `None` = the class the dialog shows as picked. |
+| `cancel` | `bool` |  Close the picker without running, as its Cancel button does. |
+
+#### `ConnectModelicaDiagramPorts`
+
+ Connect two ports with a `connect` equation.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `from` | `String` |  `<instance>.<port>`. |
+| `to` | `String` |   |
+| `points` | `Vec < DiagramWirePoint >` |  Where the wire bends; it finds its own way without. |
+
+#### `CopyConsole`
+
+ Copy all console messages to the clipboard as text.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/console.rs`
+- *fields:* none — call with `CopyConsole` (no params)
+
+#### `CopyModelicaDiagnostics`
+
+ Copy all Diagnostics entries to the clipboard as text.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/diagnostics.rs`
+- *fields:* none — call with `CopyModelicaDiagnostics` (no params)
+
+#### `DeleteModelicaDiagramElements`
+
+ Remove components with their connections, texts, plots and wires.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `nodes` | `Vec < String >` |   |
+| `wires` | `Vec < String >` |   |
+
+#### `DragLibraryComponent`
+
+ Start dragging a library component to a diagram, which inserts it where the
+ pointer is released. Refused without a writable model.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/palette.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `class` | `String` |  Fully-qualified name of the component's class. |
 
 #### `DuplicateModelFromReadOnly`
 
@@ -816,6 +1031,20 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `source_doc_id` | `DocumentId` |   |
+
+#### `EditModelicaDiagramBend`
+
+ Add a bend to a wire at a point, or remove the one that is there.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `wire` | `String` |   |
+| `x` | `f64` |   |
+| `y` | `f64` |   |
+| `remove` | `bool` |   |
 
 #### `FastRunActiveModel`
 
@@ -876,6 +1105,17 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `path` | `String` |  Path to read, resolved the same way document sources are. |
 
+#### `GoToModelicaDiagnostic`
+
+ Move the code editor's caret to the place a Diagnostics entry names. An
+ entry without a place leaves the caret where it is.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/diagnostics.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `entry` | `u64` | Number of the entry, the part of its row key before the dot. |
+
 #### `InspectActiveDoc`
 
  Dump the active document's registry state to the log — id, source length,
@@ -902,6 +1142,17 @@ actually call, with the fields the deserializer actually accepts. See the
 | `width` | `f32` |   |
 | `height` | `f32` |   |
 
+#### `MoveModelicaDiagramNodes`
+
+ Move components, texts and plots of the shown Modelica diagram.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |  The `view_id` of the surface `modelica_diagram`. |
+| `nodes` | `Vec < MovedDiagramNode >` |   |
+
 #### `NewPlotPanel`
 
  Open a new plot panel. With `source` set it duplicates that plot's signal
@@ -927,6 +1178,18 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `uri` | `String` |   |
 
+#### `OpenFastRunSetup`
+
+ Ask for the setup of the next Fast Run in a dialog, and run it when confirmed.
+ The dialog changes the same setup as the Experiments panel; Cancel returns to
+ what it was.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/commands/compile.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `DocumentId` |  Document to run. Unassigned means the active document. |
+
 #### `OpenInNewView`
 
  Open the same document in a new tab (split / sibling view).
@@ -936,6 +1199,17 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `doc_id` | `DocumentId` |   |
+
+#### `OpenModelicaDiagramNode`
+
+ Open the class of a component.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `key` | `String` |   |
 
 #### `PanCanvas`
 
@@ -948,6 +1222,55 @@ actually call, with the fields the deserializer actually accepts. See the
 | `doc_id` | `DocumentId` |  Document to pan; unassigned (`0` over the API) = active. |
 | `x` | `f32` |  Horizontal offset in canvas units. |
 | `y` | `f32` |  Vertical offset in canvas units. |
+
+#### `PressWelcomeRow`
+
+ Press a row of the Welcome panel: open or close a section or a learning path,
+ or open the model it names. An unknown row is refused.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/welcome.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `row` | `String` |  The row's `key`. |
+
+#### `ResizeModelicaDiagramNode`
+
+ Give a component, text or plot another place and size.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `key` | `String` |   |
+| `x` | `f64` |   |
+| `y` | `f64` |   |
+| `width` | `f64` |   |
+| `height` | `f64` |   |
+
+#### `ReverseModelicaDiagramWire`
+
+ Swap the ends of a wire.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `wire` | `String` |   |
+
+#### `SelectModelicaDiagramElements`
+
+ Select these elements and nothing else.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `nodes` | `Vec < String >` |   |
+| `wires` | `Vec < String >` |   |
 
 #### `SetPlotScrubTime`
 
@@ -998,6 +1321,41 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `doc_id` | `DocumentId` |  Document whose canvas to zoom; unassigned (`0` over the API) = active. |
 | `zoom` | `f32` |  Zoom factor, `1.0` = 100%. |
+
+#### `ShowActiveModel`
+
+ Show the view of the active Modelica model in the current perspective.
+
+ Each perspective has its own dock, so a model opened in another one is still
+ the active document while no view of it is on screen here.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/workspace.rs`
+- *fields:* none — call with `ShowActiveModel` (no params)
+
+#### `ShowModelicaDiagramWires`
+
+ Show or hide the wires; the source keeps them.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `shown` | `bool` |   |
+
+#### `StyleModelicaDiagramWire`
+
+ Change how a wire is drawn; what is left out stays as it is.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/edits.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `view_id` | `u64` |   |
+| `wire` | `String` |   |
+| `color` | `Option < String >` |  `#rrggbb`. |
+| `thickness` | `Option < f64 >` |  0.05 to 2; 0.25 is the usual one. |
+| `smooth` | `Option < bool >` |   |
 
 ## Co-simulation
 
@@ -1153,6 +1511,16 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `prefix` | `String` |   |
 
+#### `UnwatchSerialLines`
+
+ End the line watch started for `prefix`; its threads close their ports.
+
+- *defined in:* `crates/lunco-hardware/src/external.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `prefix` | `String` |   |
+
 #### `WatchJson`
 
  Fetch a JSON document now and then every `every_s` seconds. The URL must
@@ -1169,7 +1537,12 @@ actually call, with the fields the deserializer actually accepts. See the
 #### `WatchModbus`
 
  Poll the same register block on every serial port whose name starts with
- `prefix`.
+ `prefix`, and send what the ports hold as `modbus.snapshot` events.
+
+ An event holds `prefix`, `time_s` and `ports`. Each port has its name `port`,
+ an `error`, the `registers` last read, the UTC `time_s` they were received or
+ the read failed, `valid`, which is false after a failure, and `age_s`, the
+ seconds from that time to the event.
 
 - *defined in:* `crates/lunco-hardware/src/external.rs`
 
@@ -1183,6 +1556,28 @@ actually call, with the fields the deserializer actually accepts. See the
 | `start` | `u16` |   |
 | `count` | `u16` |   |
 | `period_ms` | `u64` |  Time between reads, 20 to 60000 ms. |
+
+#### `WatchSerialLines`
+
+ Read the text lines that devices print on every serial port whose name
+ starts with `prefix`, and send them as `serial.lines` events. Nothing is
+ written to the port.
+
+ An event holds `prefix`, `time_s` and `ports`. Each port has its name
+ `port`, an `error`, the `connection` its lines come from (a new number each
+ time the port is opened), the `count` of lines received on that connection,
+ and the `lines` received since the last event. Each line has its `number` in
+ that count, the UTC `time_s` it was received, its `text`, and an `error` if
+ its text could not be read. Without new lines an event is sent twice a
+ second.
+
+- *defined in:* `crates/lunco-hardware/src/external.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `prefix` | `String` |  Start of the port names to read, as in [`WatchModbus`]. |
+| `baud` | `u32` |   |
+| `parity` | `String` |  `none`, `even` or `odd`; omitted means `none` (8N1). |
 
 ## Embodiment & possession
 
@@ -1204,6 +1599,31 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ### `lunco-ui` <a id="lunco-ui"></a>
 
+#### `ActOnTreeRow`
+
+ Do something to a row of a tree panel, such as Entities, as a click, a key or
+ its menu does. A row that is not in the tree, or an act it does not take, is
+ refused.
+
+- *defined in:* `crates/lunco-ui/src/tree_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `tree` | `String` |  Id of the panel, such as `entity_list`. |
+| `row` | `String` |  Key of the row, as published in the panel's `rows`. |
+| `act` | `String` |  `press`, `add` (to the selection), `open`, `toggle` (a branch), `menu`,  `rename` or `drag`. |
+| `value` | `String` |  The key of the menu item, or the new name. |
+
+#### `AnswerModal`
+
+ Press a button of the open dialog by its label.
+
+- *defined in:* `crates/lunco-ui/src/modal/mod.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `button` | `String` |  Label of the button, such as `Save`. |
+
 #### `ClearRuntimeUiValues`
 
  Remove screen values from a namespace; empty `names` removes all of them.
@@ -1217,14 +1637,38 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `CloseModal`
 
- Dismiss the currently displayed modal without closing the application.
-
- This is intentionally separate from CloseWindow: external API/Rhai
- callers must be able to release a UI consent dialog while the simulation,
- network API, and download tasks continue running.
+ Close the open dialog as if its Cancel button was pressed.
 
 - *defined in:* `crates/lunco-ui/src/modal/mod.rs`
 - *fields:* none — call with `CloseModal` (no params)
+
+#### `EditPropertyRow`
+
+ Change one row of a property panel, such as the Inspector, or press it. The
+ row's owner turns the value into its own command, such as a USD edit. A row that
+ is not shown, or a value the row cannot hold, is refused.
+
+- *defined in:* `crates/lunco-ui/src/property_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `panel` | `String` |  Id of the panel, such as `sandbox_inspector`. |
+| `row` | `String` |  Key of the row, as published in the panel's `rows`. |
+| `value` | `String` |  The new value as text; empty for a button. |
+
+#### `EditRuntimeUiCode`
+
+ Do what a toolbar button of a `<code>` element stands for. `command` is one of
+ `copy`, `cut`, `paste`, `select_all`, `undo`, `redo`, `find`, `find_next` and
+ `find_previous`; `id` is the element's.
+
+- *defined in:* `crates/lunco-ui/src/code_input.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+| `id` | `String` |   |
+| `command` | `String` |   |
 
 #### `InspectRuntimeHuds`
 
@@ -1239,6 +1683,17 @@ actually call, with the fields the deserializer actually accepts. See the
  limits the list to one surface id; empty lists every chart.
 
 - *defined in:* `crates/lunco-ui/src/chart.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+
+#### `InspectRuntimeUiCode`
+
+ Read what the `<code>` elements of a surface show: the text, the caret and
+ selection, the lines in view, the marks and the search.
+
+- *defined in:* `crates/lunco-ui/src/code_input.rs`
 
 | Field | Type | Description |
 |---|---|---|
@@ -1311,6 +1766,49 @@ actually call, with the fields the deserializer actually accepts. See the
 | `surface` | `String` |   |
 | `id` | `String` |   |
 | `label` | `String` |   |
+
+#### `RenameRuntimeUiRow`
+
+ Edit the name of a tree's row in place, as F2 does. A row that is not shown
+ or cannot be renamed is refused.
+
+- *defined in:* `crates/lunco-ui/src/table/tree.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `tree` | `String` |  Namespace of the surface that shows the tree. |
+| `row` | `String` |  The row's `key`. |
+
+#### `RevealRuntimeUiRow`
+
+ Scroll the row `key` of a keyed collection into view. A list with a
+ `row_height` builds only the rows near the view, so the controls of another
+ row can be inspected and pressed only after this. `surface` names the list's
+ surface and `source` its data source.
+
+- *defined in:* `crates/lunco-ui/src/ui_probe.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+| `source` | `String` |   |
+| `key` | `String` |   |
+
+#### `SelectRuntimeUiCode`
+
+ Select from one place of a `<code>` element's text to another, scroll there
+ and let the keyboard write there. Lines and columns count characters from 1.
+
+- *defined in:* `crates/lunco-ui/src/code_input.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `surface` | `String` |   |
+| `id` | `String` |   |
+| `line` | `u32` |   |
+| `column` | `u32` |   |
+| `end_line` | `u32` |   |
+| `end_column` | `u32` |   |
 
 #### `SetRuntimeHudVisibility`
 
@@ -1388,6 +1886,17 @@ actually call, with the fields the deserializer actually accepts. See the
 | `namespace` | `String` |   |
 | `values` | `BTreeMap < String, RuntimeUiValue >` |   |
 
+#### `ToggleRuntimeUiRow`
+
+ Open a closed row of a list or tree, or close an open one.
+
+- *defined in:* `crates/lunco-ui/src/folds.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `list` | `String` |  The list's name, usually its panel id. |
+| `row` | `String` |  The row's `key`. |
+
 #### `TypeRuntimeUiNode`
 
  Click a text input by element `id` or exact `label` and type `text` into
@@ -1404,6 +1913,13 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ### `lunco-workbench` <a id="lunco-workbench"></a>
 
+#### `AddKeybindingParameter`
+
+ Add an empty parameter to the command shortcut being edited.
+
+- *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
+- *fields:* none — call with `AddKeybindingParameter` (no params)
+
 #### `ConfigureDiagramPresentation`
 
  Configure native diagram presentation through the UI settings owner.
@@ -1418,6 +1934,30 @@ actually call, with the fields the deserializer actually accepts. See the
 | `use_authored_colors` | `Option < bool >` |   |
 | `show_hover_values` | `Option < bool >` |   |
 
+#### `EditKeybinding`
+
+ Open a binding in the editor of the Keybindings panel.
+
+- *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `target` | `String` |  `intent:<name>` or `command:<name>`. |
+| `keys` | `String` |  Keys to start with instead of the current ones. Empty keeps the current. |
+
+#### `EditTwinSetting`
+
+ Change one setting of the active Twin from the text of a form field. The
+ text is read as the type the setting has; an unusable one is refused and
+ changes nothing.
+
+- *defined in:* `crates/lunco-workbench/src/twin_settings.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `key` | `String` |  The key in `[settings]` of `twin.toml`. |
+| `value` | `String` |  The new value as text: `true`, `12`, `0.5` or any text. |
+
 #### `PostRecentEvent`
 
  Add an entry to Recent Events under the `script` source, without an
@@ -1429,6 +1969,36 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `text` | `String` |  The message text. |
 | `level` | `String` |  `info`, `warn` or `error`; empty means `info`. |
+
+#### `RemoveKeybindingParameter`
+
+ Remove a parameter of the command shortcut being edited.
+
+- *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `parameter` | `String` |  The parameter's row key. |
+
+#### `RestoreDefaultKeybinding`
+
+ Give a global binding its shipped keys back.
+
+- *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `target` | `String` |  `intent:<name>` or `command:<name>`. |
+
+#### `SaveKeybinding`
+
+ Save what the editor of the Keybindings panel holds.
+
+- *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `editor` | `String` |  `intent` for the movement or action being edited, `command` for the command shortcut. |
 
 #### `SetCommandKeyBinding`
 
@@ -1469,6 +2039,17 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `scale` | `f32` |   |
 
+#### `SetKeybindingParameterType`
+
+ Change the type of a parameter being edited, which resets its value.
+
+- *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `parameter` | `String` |  The parameter's row key. |
+| `kind` | `String` |  `text`, `flag`, `integer`, `unsigned` or `number`. |
+
 #### `SetTheme`
 
  Select a theme by one of the names the theme policy offers.
@@ -1481,6 +2062,16 @@ actually call, with the fields the deserializer actually accepts. See the
 | `persist` | `Option < bool >` |  `false` = apply for this session only, leave `settings.json` alone.  Default `true`. |
 
 ## Scripting & scenarios
+
+#### `UnbindKeybinding`
+
+ Remove the keys of a global binding.
+
+- *defined in:* `crates/lunco-workbench/src/keybindings_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `target` | `String` |  `intent:<name>` or `command:<name>`. |
 
 ### `lunco-scripting` <a id="lunco-scripting"></a>
 
@@ -1572,21 +2163,14 @@ actually call, with the fields the deserializer actually accepts. See the
  Create a new untitled document of the given kind.
 
  `kind` is the registered `DocumentKindId` string (`"modelica"`,
- `"julia"`, `"usd"`, …). An **empty** `kind` is the "use the
- default" signal — the workbench-side observer looks up the registry,
- picks the first kind whose `can_create_new` is true, and re-fires
- this command with the resolved kind. That's how Ctrl+N reaches a
- sensible default without the keybind owner having to know which
- domain crates are loaded.
+ `"usd"`, `"sysml"`, …). An empty `kind` creates the first kind File → New
+ lists. A kind that no loaded domain can create is refused.
 
- Domain crates add observers that gate on `cmd.kind == "<their_id>"`
- and create the actual document. The workbench's default observer only
- handles the empty-kind resolution.
+ The result carries the new document's `doc_id`.
 
- Lives here (not in the egui workbench) so headless / sandbox / server
- binaries can dispatch document creation by `kind` without the UI
- shell — the picker-driven path is a workbench concern, the typed verb
- is a document-lifecycle concern.
+ Domain crates add observers that gate on `cmd.kind == "<their_id>"` and
+ create the document. `lunco-workspace` resolves the empty kind and refuses
+ an unknown one.
 
 - *defined in:* `crates/lunco-doc-bevy/src/lib.rs`
 
@@ -1596,21 +2180,19 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `OpenFile`
 
- Open a file at `path` into a new tab.
+ Open a file at `path` as a document.
 
- Empty `path` triggers a native Open-File picker (a workbench concern)
- and re-fires this command with the chosen path on success. A
- **non-empty** `path` skips the dialog — that's how HTTP automation,
- recents, drag-drop, and headless / server callers reach the same code
- path without any UI.
+ For a USD, Modelica or SysML file the result arrives once the file is read
+ and carries the `doc_id` of its document, or the reason it did not open. A
+ USD file outside the open Twins is a scene: it replaces the workspace, and
+ the result arrives when its document is open. A USD asset address mounts a
+ scene and answers as `LoadScene` does; a text file opens as a window tab,
+ which has no document id.
 
- The actual loading is domain-specific: `lunco-modelica-core` observes this
- and reads `.mo` files; `lunco-usd-commands` observes it for `.usd*`. Each
- domain's observer ignores paths it doesn't own, so they coexist.
+ An empty `path` triggers the native Open-File picker of the workbench,
+ which re-fires this command with the chosen path.
 
- Lives here (not in the egui workbench) so headless / sandbox / server
- binaries can open files by path; only the empty-path picker dispatch
- stays in the workbench.
+ Each domain's observer loads the extensions it owns and ignores the rest.
 
 - *defined in:* `crates/lunco-doc-bevy/src/lib.rs`
 
@@ -1860,6 +2442,10 @@ actually call, with the fields the deserializer actually accepts. See the
  exposed on the API/MCP and wrapped by the rhai prelude verbs
  `pause()`/`play()`/`set_rate()`, so a cutscene or a "reload-then-pause"
  one-liner can freeze the world.
+
+ In a process that follows a session host ([`TransportAuthority`]) the command
+ is a request: it is validated here, the session layer carries it to the host,
+ and the transport changes when the host reports its decision.
 
 - *defined in:* `crates/lunco-time/src/domain.rs`
 
@@ -2173,6 +2759,19 @@ actually call, with the fields the deserializer actually accepts. See the
 ## Obstacle fields
 
 ### `lunco-obstacle-field` <a id="lunco-obstacle-field"></a>
+
+#### `EditObstacleField`
+
+ Change one setting of the obstacle field and regenerate it. An unusable value
+ is refused and changes nothing. It becomes an `UpdateObstacleFieldSpec` with
+ the other settings unchanged.
+
+- *defined in:* `crates/lunco-obstacle-field/src/plugin.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `field` | `String` |  Path of the setting, such as `seed`, `pattern` or `craters.size.min`. |
+| `value` | `String` |  The new value as text: `true`, `12`, `0.5` or a pattern's name. |
 
 #### `UpdateObstacleFieldSpec`
 
@@ -3011,6 +3610,35 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ### `lunco-luncosim-ui` <a id="lunco-luncosim-ui"></a>
 
+#### `ApplyBehaviourSource`
+
+ Copy the running source of the selected script into the scene document.
+ Saving the document writes it to disk.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/rhai_editor_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `u64` |  Script document to apply; 0 for the selected one. |
+
+#### `ChooseProgram`
+
+ Choose the program that the next click on a USD body attaches.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/programs.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `source` | `String` |  Asset path of the program. Empty stops attaching. |
+
+#### `ClearRhaiConsole`
+
+ Remove the scripts and answers that the Rhai Console shows. Scripts that
+ have not answered yet stay.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/rhai_repl_panel.rs`
+- *fields:* none — call with `ClearRhaiConsole` (no params)
+
 #### `DismissDatasetProvisioning`
 
  Dismiss the current dataset provisioning notice for the named presentation
@@ -3021,6 +3649,17 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `scope` | `String` |   |
+
+#### `DragProgram`
+
+ Drag a program from the Programs panel. The Connections view attaches it to the
+ prim it is dropped on.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/programs.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `source` | `String` |  Asset path of the program. |
 
 #### `InspectCameraHudWindows`
 
@@ -3043,6 +3682,34 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-luncosim-ui/src/interface_timings.rs`
 - *fields:* none — call with `ResetInterfaceTimings` (no params)
+
+#### `RevertBehaviourDraft`
+
+ Discard the draft of the selected script and show its running source.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/rhai_editor_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `u64` |  Script document of the draft; 0 for the selected one. |
+
+#### `RunBehaviourDraft`
+
+ Compile and run the draft of the selected script. The scene document and the
+ saved file stay as they are.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/rhai_editor_panel.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `u64` |  Script document of the draft; 0 for the selected one. |
+
+#### `RunRhaiConsole`
+
+ Run the script typed into the Rhai Console.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/rhai_repl_panel.rs`
+- *fields:* none — call with `RunRhaiConsole` (no params)
 
 #### `SaveScenario`
 #### `SetDebugConsoleStartup`
@@ -4335,6 +5002,47 @@ actually call, with the fields the deserializer actually accepts. See the
 | `twin_id` | `u64` |  Workspace identity of the mounted Twin. |
 | `relative_paths` | `Vec < String >` |  Complete ordered source selection from the Twin loading policy. |
 
+### `lunco-sysml-ui` <a id="lunco-sysml-ui"></a>
+
+#### `OpenSysmlProblem`
+
+ Open the source of a problem that the SysML Requirements panel lists.
+
+- *defined in:* `crates/lunco-sysml-ui/src/requirements.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `problem` | `u64` |  Which one, counted from 0. |
+
+#### `RunSysmlTests`
+
+ Run tests that the active Twin's twin.toml maps to its SysML verifications, one
+ after another, each in a scene run without a window. Their verdicts and evidence
+ show in the SysML panels.
+
+- *defined in:* `crates/lunco-sysml-ui/src/requirements.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `tests` | `String` |  `chosen` for the tests of the requirement in Requirement Details, `failed`  for those that failed in the last run, `all` for every mapped test. |
+
+#### `SelectSysmlRequirement`
+
+ Show a requirement of the active Twin in the Requirement Details panel.
+
+- *defined in:* `crates/lunco-sysml-ui/src/requirements.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `requirement` | `String` |  Qualified name of the requirement, such as `Rover::powerBudget`. |
+
+#### `StopSysmlTests`
+
+ Stop the SysML tests that run or wait.
+
+- *defined in:* `crates/lunco-sysml-ui/src/requirements.rs`
+- *fields:* none — call with `StopSysmlTests` (no params)
+
 ### `lunco-telemetry` <a id="lunco-telemetry"></a>
 
 #### `ControlTelemetry`
@@ -4371,8 +5079,9 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `CameraPathTransport`
 
- **Transport verb for an authored camera path** — play / pause / rewind, addressed
- by the path prim's USD path (full path or its leaf, like [`SetActiveCamera`]).
+ **Transport verb for an authored camera path** — play, pause, seek, speed and
+ loop, addressed by the path prim's USD path (full path or its leaf, like
+ [`SetActiveCamera`]). An omitted field stays as it is.
 
  Exists because path release is otherwise owned entirely by the offline recorder
  (`start_camera_paths_when_recording_starts` in `lunco-luncosim`), and in an
@@ -4384,7 +5093,7 @@ actually call, with the fields the deserializer actually accepts. See the
  introduced to kill; adding a fallback here would reintroduce it.
 
  Typed [`Command`], so it is reachable everywhere with no per-language binding:
- rhai `cmd("CameraPathTransport", #{ path: "/World/Shot01", action: "Play" })`,
+ rhai `cmd("CameraPathTransport", #{ path: "/World/Shot01", playing: true })`,
  the HTTP API, and MCP.
 
  # Per-shot camera paths are now viable
@@ -4404,8 +5113,11 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `path` | `String` |  The path prim's USD path (e.g. `/World/Shots/Shot01`), or just its leaf  (`Shot01`). |
-| `action` | `CameraPathAction` |  Play, pause, or rewind. |
+| `path` | `String` |  The path prim's USD path (e.g. `/World/Shots/Shot01`), or just its leaf  (`Shot01`). Empty means the scene's only path. |
+| `playing` | `Option < bool >` |  Play or pause. Playing also starts a path the engine still holds. |
+| `seek_secs` | `Option < f64 >` |  Go to this time of the path, in seconds. |
+| `rate` | `Option < f64 >` |  Speed, where 1 is real time. |
+| `looping` | `Option < bool >` |  Start again at the end. |
 
 #### `ObserveAvatar`
 
@@ -4504,7 +5216,16 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `OpenTwinScene`
 
- Open one Twin-relative scene selected by the active Rhai loading policy.
+ Open one Twin-relative scene, from its authored state or from given start
+ values.
+
+ Start values replace authored model parameters, body poses and body
+ velocities, by prim path, before the first simulation step. They are not
+ edits: the document and its files keep the authored state. `RestartScene`
+ starts from the same values again; opening the scene without start values
+ returns to the authored state. A value that does not fit the scene ends the
+ request with a `SCENE_START_VALUES_REFUSED` runtime error that names it, and
+ the running scene stays.
 
 - *defined in:* `crates/lunco-usd-bevy-runtime-core/src/scene_runtime.rs`
 
@@ -4512,6 +5233,8 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `twin_id` | `u64` |  Workspace identity of the Twin whose source owns the scene. |
 | `relative_path` | `String` |  Indexed path relative to the Twin root. |
+| `start_bodies` | `Vec < SceneStartBody >` |  Poses and velocities that rigid bodies start with. |
+| `start_parameters` | `Vec < SceneStartParameters >` |  Parameter values that Modelica programs start with. |
 
 #### `ResetSceneRuntime`
 
@@ -4663,6 +5386,25 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `source` | `String` |  Exact registered asset URI or native file path. |
 
+#### `RestoreUsdDocument`
+
+ Bring back a document of an earlier session from its saved buffer under the
+ identity `doc`, admitted under `owner`. `dirty` records unsaved edits.
+
+ A document that already has the file open under `doc` takes the buffer
+ unless it has unsaved edits of its own. The file being open under another
+ identity is an error.
+
+- *defined in:* `crates/lunco-usd-core/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc` | `DocumentId` |   |
+| `source` | `String` |   |
+| `origin` | `RestoredOrigin` |   |
+| `owner` | `RestoredOwner` |   |
+| `dirty` | `bool` |   |
+
 #### `ReviewUsdProposal`
 
  Change review state without applying any USD operation.
@@ -4673,6 +5415,28 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `proposal` | `UsdProposalId` |  Proposal allocated by [`CreateUsdProposal`]. |
 | `action` | `UsdProposalReviewAction` |  Review decision. |
+
+#### `WriteUsdLayer`
+
+ Write a complete USD text layer to a file, in one step.
+
+ The text is checked first: it must parse, and every layer and prim it
+ references must exist. A refused layer is not written, the file keeps its
+ earlier content, and the answer gives the reason with its line. The file's
+ folders are created. An open document of that file takes the new content,
+ and one with unsaved edits refuses the write.
+
+ The answer arrives after the file is written: `path`, `created`, `doc_id`
+ when a document has the file open, and `warnings` for problems inside the
+ layers this one references. Requests are written one after another, so a
+ layer may reference the one written just before it.
+
+- *defined in:* `crates/lunco-usd-core/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `path` | `String` |  Absolute file path, `file://` URI, or registered asset address such as  `twin://…`, ending in `.usda` or `.usd`. A `lunco://` address must name  a file that exists. |
+| `text` | `String` |  The whole layer as USDA text. |
 
 ### `lunco-usd-viewport-core` <a id="lunco-usd-viewport-core"></a>
 
@@ -4878,8 +5642,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `ConfigureLinePlot`
 
- Configure a native plot through the same persisted style used by its UI.
- Omitted fields retain their values; an empty title restores automatic labels.
+ Configure a line plot's saved appearance. Omitted fields keep their values;
+ an empty label restores the automatic one.
 
 - *defined in:* `crates/lunco-viz/src/kinds/line_plot.rs`
 
@@ -4887,22 +5651,19 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `plot` | `u64` |   |
 | `x_label` | `Option < String >` |   |
-| `y_label` | `Option < String >` |   |
 | `y_units` | `Option < Vec < PlotUnit > >` |  Units the plot may present its values in, the default first; an empty  list draws stored units. Replacing the list keeps the selected unit when  it is still offered. |
 | `y_unit` | `Option < String >` |  Select one offered unit by symbol; empty selects the default. |
 | `y_reference_range` | `Option < Vec < f64 > >` |  Empty clears the reference range; otherwise exactly two increasing,  finite values in the plotted signal's units. Autoscaling can expand it. |
 | `line_width` | `Option < f32 >` |   |
+| `log_y` | `Option < bool >` |  A logarithmic value axis. |
 | `series_color` | `Option < Vec < u8 > >` |  Empty restores automatic colours; otherwise exactly three RGB bytes. |
 | `text_size` | `Option < f32 >` |  8–64 logical pixels for plot text only; zero restores the theme. |
 | `show_controls` | `Option < bool >` |   |
 | `show_hover_values` | `Option < bool >` |   |
 | `show_legend` | `Option < bool >` |   |
-| `simplified_grid` | `Option < bool >` |   |
-| `compact_layout` | `Option < bool >` |   |
 | `show_latest_value` | `Option < bool >` |   |
 | `caption` | `Option < String >` |  Empty clears the explanatory caption. |
-| `follow_latest` | `Option < bool >` |   |
-| `time_window_s` | `Option < f64 >` |  Positive seconds sets the requested window; zero restores current-window  following. Omission leaves the setting unchanged. |
+| `time_window_s` | `Option < f64 >` |  Positive seconds shows that much time up to the newest sample; zero  shows everything recorded. Omission leaves the setting unchanged. |
 
 #### `ConfigurePlotBinding`
 
@@ -4940,7 +5701,10 @@ actually call, with the fields the deserializer actually accepts. See the
  Add an independent, initially empty telemetry HUD. Returns its instance id.
 
 - *defined in:* `crates/lunco-viz/src/ui/graph_hud.rs`
-- *fields:* none — call with `CreateGraphHud` (no params)
+
+| Field | Type | Description |
+|---|---|---|
+| `here` | `bool` |  The HUD belongs to the perspective in view instead of the View one. |
 
 #### `RemoveGraphHud`
 
@@ -4986,6 +5750,33 @@ actually call, with the fields the deserializer actually accepts. See the
 | `show_internal` | `Option < bool >` |  Omission preserves the operator's internal-variable checkbox. |
 | `show_preview` | `Option < bool >` |  Omission preserves the operator's inline preview preference. |
 
+#### `SetTelemetryDisplay`
+
+ Change how the Signals panel shows values and how signals are named.
+ Omitted fields keep their value. Nothing here changes the samples or units.
+
+- *defined in:* `crates/lunco-viz/src/telemetry_browser.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `significant_digits` | `Option < u8 >` |  Significant digits of a value, 1 to 8. |
+| `zero_threshold` | `Option < f64 >` |  A value of a smaller magnitude is shown as 0; zero shows every value. |
+| `show_generated_names` | `Option < bool >` |  Name channels by the exact paths of their producers, in plots too. |
+| `show_archived` | `Option < bool >` |  List channels whose publisher is gone. |
+| `show_preview` | `Option < bool >` |  Draw the chosen signal under the list. |
+
+#### `ShowPlotOptions`
+
+ Show the options of one plot or of one graph HUD in their window. With
+ neither, the window closes.
+
+- *defined in:* `crates/lunco-viz/src/plot_options.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `plot` | `Option < u64 >` |   |
+| `hud` | `Option < u64 >` |   |
+
 ### `lunco-workbench-browser` <a id="lunco-workbench-browser"></a>
 
 #### `OpenBrowserFile`
@@ -5000,7 +5791,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `SetBrowserSection`
 
- Select one registered browser view. View changes clear the local filter.
+ Show another view in the Twin panel, without a search. An unknown one is refused.
 
 - *defined in:* `crates/lunco-workbench-browser/src/navigation.rs`
 
@@ -5030,6 +5821,20 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `id` | `String` |  The identifier of the perspective to activate. |
 
+#### `CloseAssetResource`
+
+ Close the resource window.
+
+- *defined in:* `crates/lunco-workbench-core/src/commands.rs`
+- *fields:* none — call with `CloseAssetResource` (no params)
+
+#### `CloseNavigation`
+
+ Close quick navigation without going anywhere.
+
+- *defined in:* `crates/lunco-workbench-core/src/commands.rs`
+- *fields:* none — call with `CloseNavigation` (no params)
+
 #### `CloseTab`
 
  Request the workbench close a multi-instance tab, if open.
@@ -5040,6 +5845,13 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `kind` | `String` |  The [`crate::InstancePanel::kind`] to close. |
 | `instance` | `u64` |  The tab's instance discriminant, typically a document id. |
+
+#### `CopyAssetAddress`
+
+ Copy the address of the asset that the resource window shows.
+
+- *defined in:* `crates/lunco-workbench-core/src/commands.rs`
+- *fields:* none — call with `CopyAssetAddress` (no params)
 
 #### `FocusPanel`
 
@@ -5063,8 +5875,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `OpenAssetResource`
 
- Open or refresh an asset through its registered UI byte loader. Missing, invalid
- and unsupported resources remain visible in the shared resource window.
+ Show an asset in the resource window, or read it again. The window says why it
+ cannot show a missing, invalid or unsupported one.
 
 - *defined in:* `crates/lunco-workbench-core/src/commands.rs`
 
@@ -5119,6 +5931,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `relative_path` | `String` |  File path relative to that root. |
 | `pinned` | `bool` |  Keep the file open when another preview is selected. |
 | `focus` | `Option < bool >` |  Whether opening the source should focus its tab. |
+| `line` | `Option < u32 >` |  The line to go to, counted from 1; none leaves the caret where it is. |
 
 #### `OpenWebUrl`
 
@@ -5384,6 +6197,21 @@ actually call, with the fields the deserializer actually accepts. See the
 | `hud` | `String` |  Scene card id. Omitted/empty uses the calling script's own card. |
 | `perspectives` | `Vec < String >` |  Registered workbench perspective ids allowed to display this card. |
 
+#### `SetGuidedHudSignals`
+
+ Show recorded signals on the HUD card as small time charts or gauges, up to
+ six. The set replaces the previous one; an empty `signals` list clears it.
+ An invalid entry rejects the whole set. A signal that nothing records shows
+ the reason on the card and raises a `guided-hud` diagnostic. Rhai:
+ `guided_hud_signals(list)`.
+
+- *defined in:* `crates/lunco-workbench-guided-ui/src/hud.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `hud` | `String` |  Scene card id. Omitted/empty uses the calling script's own card. |
+| `signals` | `Vec < GuidedHudSignal >` |  Signals in display order. |
+
 #### `SetHint`
 
  Set the persistent one-line hint. Empty `text` clears it. Rhai: `hint(msg)`
@@ -5445,11 +6273,14 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `OpenPerspectiveHelp`
 
- Open the help popup for the active perspective. Bound to the
- `workbench.help` shortcut and the View → Perspectives help action.
+ Explain a perspective. Bound to the `workbench.help` shortcut and sent by the
+ Help and View menus.
 
 - *defined in:* `crates/lunco-workbench-help-ui/src/lib.rs`
-- *fields:* none — call with `OpenPerspectiveHelp` (no params)
+
+| Field | Type | Description |
+|---|---|---|
+| `perspective` | `String` |  Id of the perspective; empty for the active one. |
 
 ### `lunco-workbench-perf-ui` <a id="lunco-workbench-perf-ui"></a>
 
@@ -5462,6 +6293,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `enabled` | `bool` |  `true` enables the HUD; `false` hides it. |
+
+### `lunco-workbench-text-editor` <a id="lunco-workbench-text-editor"></a>
+
+#### `SaveSourceTab`
+
+ Write the text of a source tab to its file inside the Twin.
+
+- *defined in:* `crates/lunco-workbench-text-editor/src/lib.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `tab` | `u64` |  The tab; 0 for the one that is shown. |
+| `update` | `bool` |  Load the file again after it is written. |
 
 ### `lunco-workbench-window` <a id="lunco-workbench-window"></a>
 
@@ -5568,6 +6412,15 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `name` | `String` |   |
+
+#### `CloseTwin`
+
+ Close the active Twin or folder with its documents and scene. Unsaved changes
+ are discarded: the caller asks first.
+
+- *defined in:* `crates/lunco-workspace/src/open.rs`
+
+- *fields:* none — call with `CloseTwin` (no params)
 
 #### `OpenFolder`
 

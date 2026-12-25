@@ -180,8 +180,6 @@ impl Plugin for LunCoApiPlugin {
             }
 
             app.insert_resource(ApiHttpBridgeReceiver(rx))
-                // In-process handle for in-app callers (REPL panel, menu actions).
-                .insert_resource(ApiBridge(bridge.clone()))
                 .init_resource::<ApiHttpResponsePending>()
                 .add_observer(http_response_observer)
                 .add_systems(
@@ -249,39 +247,6 @@ impl Plugin for LunCoApiPlugin {
 }
 
 // ── HTTP bridge (feature-gated) ───────────────────────────────────────────────
-
-/// In-process handle to the API bridge, stored as a resource so **in-app**
-/// callers (an egui REPL panel, a menu action) can dispatch the same
-/// `/api/commands` envelope the HTTP/JS transports use — without a socket. The
-/// handle is a cheap clonable mpsc sender; `execute()` awaits the ECS response
-/// on a `oneshot`, so callers run it from a spawned task until the response is
-/// ready.
-/// Present on every build that has a bridge (native `transport-http` + wasm).
-#[cfg(any(feature = "transport-http", target_arch = "wasm32"))]
-#[derive(Resource, Clone)]
-pub struct ApiBridge(pub transports::HttpBridge);
-
-/// Submit a wire request through the in-process API bridge.
-///
-/// This is the in-process equivalent of the native HTTP and wasm adapters: it
-/// performs the one wire-to-runtime conversion here, waits for the ECS result,
-/// and returns the same outward envelope that those transports serialize.
-#[cfg(any(feature = "transport-http", target_arch = "wasm32"))]
-impl ApiBridge {
-    /// Execute one canonical wire request through the in-process bridge.
-    pub async fn execute_envelope(
-        &self,
-        envelope: lunco_api_contracts::ApiRequestEnvelope,
-    ) -> Result<lunco_api_contracts::ApiResponseEnvelope, String> {
-        let request = transports::envelope::decode_request(envelope)?;
-        let response = self
-            .0
-            .execute(request)
-            .await
-            .map_err(|()| "API bridge request was dropped".to_owned())?;
-        Ok(transports::envelope::encode_response(response))
-    }
-}
 
 /// Receives bridge requests (HTTP or wasm) and injects them as ApiRequestEvent.
 #[cfg(any(feature = "transport-http", target_arch = "wasm32"))]

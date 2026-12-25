@@ -35,7 +35,7 @@ parts. The Editor layout does not expose the live Entity list or spawn palette,
 so a mounted scene entity cannot be mistaken for the document being authored.
 
 The default left column has full-height Prims and Twin tabs. Inspector and
-Requirement details share the upper-right tab group; Change history occupies
+Requirement Details share the upper-right tab group; Change history occupies
 the lower-right group and reads the active document's existing shared journal.
 The preview toolbar wraps to the available pane width.
 
@@ -61,8 +61,8 @@ neutral clear-color background.
 
 - USD owns prim identity, hierarchy, references, variants, transforms, ports,
   connections, mount frames, and authored parameters.
-- `lunco-canvas` is a reusable view/projector. Modelica and USD connections use
-  different projectors over the same canvas substrate.
+- `lunco-canvas` is the reusable model of a diagram. Modelica and USD connections
+  use different projectors over it.
 - `DocumentId` is the identity of an open assembly/USD file. The existing
   `DocumentRegistry<UsdDocument>` owns its source, generation, origin, undo
   stack, and lifecycle; the Assembly editor never creates a parallel registry.
@@ -256,7 +256,7 @@ neutral clear-color background.
   fenced; stale results cannot replace navigation or a new source. Graph/scope
   and policy registry changes request work, never paint or continuous polling.
   The shipped policy places system inputs left and outputs right around causal layers with one graph-wide packing height; indexed neighbor-order sweeps align branches, and disconnected hierarchy prims occupy a shelf below the connected graph. Geometric interval coloring gives overlapping feedback routes independent lanes; disjoint spans reuse lanes.
-  Saved placements apply afterward and wire routing refreshes. A missing or
+  Saved placements apply afterward; the diagram element routes the wires. A missing or
   faulty policy warns visibly and retains the standard graph layout; corrupt
   optional view data does not interfere with scene loading. The application installs the policy when this feature owner is linked;
   absent/failed policy registration remains a visible presentation diagnostic.
@@ -273,8 +273,13 @@ neutral clear-color background.
   or copied prim facts, and moving nodes never modifies authored USD. Independent
   views of the same source therefore cannot overwrite one another's layout.
   Logical source URIs are preferred for relocatable project definitions.
+- The panel is the HTML surface `ui/connections.html`. The adapter publishes its
+  rows and answers its commands; `assets/scripting/tools/runtime_ui.rhai` maps
+  the actions of the diagram and its buttons to these commands. The panel stays
+  docked until the workbench can float HTML.
 - The two-row header keeps source/editing mode and primary actions above USD
-  navigation. Named views, files and layout history live under **View**.
+  navigation. Named views, files and layout history live under **View** in the
+  inspector beside the diagram.
   Editing shows the exact source/edit target and USD dirty state independently
   of the named layout's dirty marker.
   **New view** captures the current scope with independent automatic layout;
@@ -285,7 +290,7 @@ neutral clear-color background.
   authored scopes warn and show the loaded source root so inspection remains
   usable; their intended scope stays in the file. Removed-node placements remain in the definition and can resolve again
   if that source identity returns. Pan and zoom remain session presentation state.
-  `Canvas.movable_layout` enables arrangement in read-only scene inspection.
+  The diagram's `layout` editing enables arrangement in read-only scene inspection.
   `InspectConnectionDiagram` exposes the actual source, named definitions,
   displayed nodes/ports, and their logical screen coordinates for automation.
   Same-prim bindings remain in the full topology and are summarized as local
@@ -321,7 +326,7 @@ neutral clear-color background.
   The owner validates identity against composed program facets; Rhai receives
   explicit node/program intent and selects the source editor. The inspector
   shows USD path/type, ports, connected peers, program sources and Focus/Enter
-  system actions beside the graph; compact widths use a floating details panel.
+  system actions beside the graph.
   Selection does not change header height. Backend badges remain visible at
   overview zoom. Details exposes source, counts and composed variants.
   View contains descendant expansion, schema mode, layout history and view files.
@@ -519,7 +524,8 @@ projection boundary. Save remains explicit. A changed document generation
 invalidates the draft/proposal rather than silently overwriting a newer edit.
 
 Missing, non-finite, or out-of-range composed values remain visible with the
-owner diagnostic and are not clamped into an apparently valid value. The
+owner diagnostic and are not clamped into an apparently valid value. A typed value outside the range is
+refused beside its field. The
 selected prim path, document, and edit layer come from the focused preview, so
 a same-named prim in another document cannot receive the edit.
 
@@ -793,8 +799,8 @@ prim's local pose. The controls display metres, Euler XYZ degrees and unitless
 scale. The shared pose planner reads the ordered transform stack at the displayed
 sample time and encodes the changed channels in one `ApplyUsdOps` transaction
 using the preview document, edit target and projected generation. The live-scene
-Inspector labels its grid-absolute controls **Live position (m)** and dispatches
-interactive `MoveEntity` as the user moves them. Use **USD transform** in the
+Inspector labels its grid-absolute controls **Live position** and dispatches
+one interactive `MoveEntity` for each finished edit. Use **USD transform** in the
 Editor preview to change the authored pose.
 
 Live scene persistence resolves `UsdPrimPath.stage_handle` through
@@ -1355,7 +1361,7 @@ stale request and the workflow must inspect again.
 `keyframe` and `remove_keyframe` expose the existing reversible
 `SetTimeSample`/`RemoveTimeSample` primitives to agents. The Editor Inspector
 uses those same primitives for a selected prim's current pose, while the
-Environment panel's existing `ControlAnimation` transport plays and scrubs the
+Environment panel's `ControlAnimation` transport plays and scrubs the
 result. The document authoring owner adds a missing xform channel to
 `xformOpOrder` as part of the first keyframe, so a keyed pose is a valid USD
 transform rather than an unattached attribute.
@@ -1512,8 +1518,7 @@ Modelica/electrical/data links. Undo restores the complete topology.
 The existing Connections panel has three presentations over one scoped composed
 graph. **Topology** shows models and cross-prim wiring. **Interface** browses one
 model's independent input, output and acausal lists, with each endpoint's exact
-peers and USD type. Wide panes show peer columns; narrow panes use counted
-interface tabs and one bounded scroll owner per list. **Bindings** provides virtualized, searchable rows, including
+peers and USD type. **Bindings** provides virtualized, searchable rows, including
 same-prim mappings and edges inside collapsed groups. The **local bindings**
 count opens those mappings directly; it does not infer a computational
 dependency between a model's input and output columns. Scope and descendant
@@ -1531,8 +1536,8 @@ existing source-leased `UsdCanvasSessionState`. Retired sources release them.
 The scene resource and preview/document teardown keep identical prim names in
 different sources isolated.
 
-Port dragging, the Interface **Connect** action and the Bindings endpoint pickers
-share the diagram's endpoint/type validation and `connect_op` lowering.
+Port dragging (`ConnectConnectionPorts`), the Interface **Connect** action and
+the Bindings endpoint pickers share the diagram's endpoint/type validation and `connect_op` lowering.
 The connection form opens on request, including from a port or binding row,
 so it cannot consume the list viewport before an edit starts. Endpoint captions
 retain their owner prefix and property suffix, with the full copyable identity
@@ -1541,12 +1546,11 @@ connections, including reciprocal acausal properties. **Replace existing sources
 is explicit. All mutations dispatch `ApplyUsdOps` with the exact document
 generation and edit target. **Save USD**, **Undo USD** and **Redo USD** use the
 canonical source document; they remain independent of layout history.
-During a card drag, the canvas refreshes derived wire geometry as soon as the
-card rectangles move. Connections uses its existing orthogonal router before
-painting or hit testing the updated graph. Cancelling the drag restores both
-the original card positions and routes. Wire bends are generated geometry and
-the wires remain selectable. `InspectConnectionDiagram` exposes the visible
-route, including its endpoints, in world coordinates.
+During a card drag, the diagram element refreshes the wires as soon as the
+cards move. Cancelling the drag restores the cards and their wires. Wire bends
+are generated geometry and the wires remain selectable; `InspectRuntimeUiDiagrams`
+reports them. `MoveConnectionNodes` saves the moved cards and groups as one
+undoable layout edit.
 The Bindings form dispatches typed `ApplyConnectionBinding` with exact endpoint
 keys, the inspected `source_generation`, and an optional original binding.
 Its draft keeps those identities through layout and disclosure refreshes.
@@ -1595,11 +1599,12 @@ Modelica's existing asynchronous source asset prepares authored class `Icon`
 facts from the same parsed source revision as its interface. Connections resolves
 source assets through the stage asset owner and selects the exact authored
 `subIdentifier`, or the source owner's selected class. Asset events refresh the
-source-leased icon cache. The existing `lunco-modelica-icon-ui` renderer paints
-the symbol with the active schematic palette; USD port anchors and program
+source-leased icon cache. `lunco-modelica-icon-ui` turns it into a picture
+of the diagram with the active schematic palette; USD port anchors and program
 identities remain visible. Rumoca resolves inherited icon graphics within the
 loaded source, using the same projection as the Modelica editor. A class without
-available graphics keeps its standard card.
+available graphics keeps its standard card. Its texts are left out; the card's
+own title names it.
 
 Live connection inspection joins the authored property pair and its exact stage
 owner to `UsdWiredConnection`. It reads `ConnectionBinding`, `PortHolds`,

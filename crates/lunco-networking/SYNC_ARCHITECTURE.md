@@ -58,7 +58,7 @@ late spawns and manifests for the same mount. A despawn cancels only matching
 owner work. Reliable journal and ownership envelopes may wait for their matching
 root under the codec's bounded byte budget; budget exhaustion disconnects visibly.
 The version handshake is admitted before any traffic is consumed on a connection.
-The positional codec and ordered-control contract is version 7; peers must match it exactly. Run status carries the producer's
+The positional codec and ordered-control contract is version 8; peers must match it exactly. Run status carries the producer's
 immutable scope alongside its experiment UUID. Its consumer requires the exact
 admitted run origin, transport, and live mount before changing a row.
 
@@ -178,7 +178,7 @@ and can the receiver reproduce it?"
 | **M1** | **Content reconstruction** — *not transmitted*; every peer loads the same content-addressed source and derives identical entities, ids, wiring | none (zero bytes) | bit-identical baseline |
 | **M2** | **State replication (snapshot)** — server→clients, periodic, last-writer-wins; receiver-role = **Predicted** (autonomous proxy) or **Interpolated** (simulated proxy) | unreliable + delta | LWW convergence |
 | **M3** | **Command / op-log** — reliable, ordered `Mutation<P>`; server validates, stamps `OpId`, broadcasts; event-sourced | reliable, total order | convergent replay |
-| **M4** | **Input stream** — client→server, high-rate, unreliable + redundant, sim-tick-stamped; the basis of prediction | best-effort, redundant | (lossy ok) |
+| **M4** | **Input stream** — client→server, high-rate, unreliable, sim-tick-stamped; the newest action per vessel is resent until acknowledged; the basis of prediction | best-effort, newest action resent | (lossy ok) |
 | **M5** | **CRDT** — concurrent structured/text docs (yrs/Yjs) | reliable, commutative | CRDT merge |
 | **M6** | **Shared clock** — server-authoritative sim-tick + dt + warp/pause; the substrate every other channel is stamped in | reliable + estimated offset | tick alignment |
 | **M7** | **Local-only** — never synced; owned/recomputed per peer | — | n/a |
@@ -227,7 +227,7 @@ world stays coherent. Everything is stamped in **M6** sim-ticks, never wall-cloc
 
 **Server tick T:**
 1. **M6** advance sim-clock (respect warp/pause).
-2. **M4** commit the earliest pending authenticated action once per vessel, in stable target order, through the co-simulation input/hold owner.
+2. **M4** commit the earliest pending producer tick of authenticated actions once per vessel, in stable target order, through the co-simulation input/hold owner. A vessel whose queue is past its waiting bound commits further producer ticks in the same fixed tick.
 3. **M3** apply + validate authoritative commands for T; assign `OpId`; append to op-log.
 4. Step **cosim** (consume async Modelica results) → step **avian** → authoritative state for T.
 5. **M2** capture snapshot, emit deltas (predicted-eligible + interpolated) + **M3** acks + **M6** clock beacon.
@@ -292,8 +292,51 @@ Arrival does not install a hold, and acknowledgement follows successful owner
 commit. Releases use the reliable command channel and fence delayed older writes.
 Rollback consumes captured control channels and holds through that same owner;
 it does not restore unrelated pose or velocity inputs. Unsupported history with
-a different control surface rejects before mutation. Tick-delay scheduling and
-redundant packet transmission remain separate transport design work.
+a different control surface rejects before mutation. Tick-delay scheduling
+remains separate transport design work.
+
+### Live session delivery
+
+- **Newest control action is resent until acknowledged.** The control stream
+  does not retransmit. While a vessel is driven, each tick's action replaces the
+  one before it. The last action of a burst has no successor, so the client keeps
+  it (`UnackedControl`) and sends the same envelope again every
+  `NetworkConfig::control_resend_secs` until a snapshot's `last_input_seq`
+  equals its sequence. The host's `SyncDedup` absorbs every copy after the
+  first. The resend ends when the client no longer owns the vessel, when the
+  connection changes, or after `control_resend_window_secs`, which is reported
+  as a warning. Only replicated bodies are tracked, because only they carry an
+  acknowledgement.
+- **Host control lag is bounded.** The host commits one producer tick per vessel
+  and fixed tick. A host that ticks slower than its producer would let the queue
+  grow, so a vessel with more than
+  `BufferedClientInputs::MAX_WAITING_PER_TARGET` waiting actions commits further
+  producer ticks in the same fixed tick, in order, until it is back at that
+  bound. No action is skipped, so releases and fences keep their meaning.
+- **A rejected action ends one vessel's stream.** An action the co-simulation
+  owner cannot commit (deleted endpoint, lost control, invalid write) drops that
+  vessel's waiting actions, fences its producer's earlier sequences, releases its
+  controller holds, and emits a `network-control-frame` `RuntimeError`. Other
+  vessels and the simulation continue. The producer's next action starts a new
+  stream. Only the client's own opt-in rollback replay holds physics on a
+  rejected frame, and only on that client.
+- **Unchanged poses are refreshed.** The per-peer snapshot diff sends a body when
+  its pose or acknowledgement changed, and again when
+  `NetworkConfig::snapshot_refresh_secs` (spread up to half longer per body) has
+  passed since that peer was last sent it. This delivers a resting body to a
+  peer that lost its sample or dropped it while its scene was not ready. The
+  host also runs the diff at the interest rate while it gathers no new
+  generation, so a peer that joins a paused host receives its baseline. Interest
+  sets are recomputed on real time for the same reason.
+- **One transport for the session.** The host's `TimeTransport` (play, pause,
+  rate) is the session's. The host sends `SyncEnvelope::TimeTransport` to a
+  joining peer and on every change. A client holds
+  `lunco_time::TransportAuthority` in its host state from joining to leaving:
+  `lunco-time` applies each reported transport once the client's own scene time
+  is installed, and treats the client's `SetTimeTransport` as a request. That
+  command is declared on the reliable command bus, so the host authorizes it
+  through `CommandPolicyRegistry`, applies it, and reports the result to every
+  peer. See [DECISIONS.md D5](./DECISIONS.md).
 
 ---
 
@@ -327,10 +370,10 @@ M2 packet self-heals next snapshot and a missed M3 packet is retransmitted —
 |---|---|
 | **Late join** | M6 clock + M1 reload content by id (derive same entities) + M2 full snapshot + M3 op-log checkpoint + M5 doc state-vector |
 | **Reconnect** | Late-join, fast-forwarded from last-acked `OpId`/snapshot tick |
-| **Packet loss** | M4 redundancy · M2 next snapshot fixes · M3 retransmit · M5 idempotent |
+| **Packet loss** | M4 newest-action resend · M2 next snapshot or periodic refresh · M3 retransmit · M5 idempotent |
 | **Two users edit same thing** | M3 server total-order (LWW per field) or M5 merge — never a raw race |
 | **Own a cosim-driven entity** | computability=Opaque ⇒ M2-Interpolated, not Predicted (ownership ≠ predictability) |
-| **Time-warp / pause** | M6 broadcast; M4 gated; M2 continues at warped rate; cosim dt scales |
+| **Time-warp / pause** | the host reports its transport reliably and every client follows it; a client's `SetTimeTransport` is a request to the host; M2 continues at the warped rate |
 | **Host migration** (listen-server host leaves) | world is fully reconstructible from M1 + M3 checkpoint + last M2 ⇒ a new host can resume (hard; deferred, but architecture *permits* it because nothing is unrecoverable) |
 | **Desync detection** | periodic M6-stamped state-hash compare |
 | **New content format** | new `ContentLoader` namespace → still M1; zero changes elsewhere |

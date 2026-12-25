@@ -2,16 +2,19 @@
 use super::{UsdCanvasSessionState, UsdCanvasState, view_files::state_for};
 use bevy::prelude::*;
 use bevy_egui::egui;
+use lunco_canvas::{Pos, Rect};
 use lunco_core::{
     ActiveCommandId, Command, CommandOutcome, CommandResults, on_command, register_commands,
 };
 use lunco_doc::diagram_view::{DiagramPosition, DiagramViewOp};
-use lunco_doc::{Document, DocumentId, Mutation, OpId};
+use lunco_doc::{DocumentId, Mutation, OpId};
 use lunco_hooks::{
     HookValue, RuntimeClock, RuntimeCycle, RuntimeExecutionContext, RuntimePhase, RuntimeRoute,
 };
+use lunco_usd_core::program::ProgramAttachSpec;
 use lunco_usd_document::document::UsdOp;
-use lunco_workbench_core::{PanelCtx, source::SourceDragPayload};
+use lunco_usd_viewport_core::UsdViewportState;
+use lunco_workbench_core::source::SourceDragPayload;
 
 const DROP_HOOK: &str = "diagram.drop.plan";
 lunco_hooks::declare_hook! {
@@ -31,7 +34,7 @@ pub struct DropConnectionAsset {
     pub view_id: u64,
     pub source: String,
     /// Optional Models-palette contract; browser source drops have no inferred ports.
-    pub program: Option<lunco_usd_core::program::ProgramAttachSpec>,
+    pub program: Option<ProgramAttachSpec>,
     pub target_path: Option<String>,
     pub x: f64,
     pub y: f64,
@@ -128,18 +131,15 @@ fn drop_asset(
                 reference_prim_path: None,
             }],
             Some("program") if !target.is_empty() && parent == target => {
-                let mut spec =
-                    cmd.program
-                        .clone()
-                        .unwrap_or(lunco_usd_core::program::ProgramAttachSpec {
-                            edit_target,
-                            host_path: parent.into(),
-                            name: name.into(),
-                            source_asset: cmd.source.clone(),
-                            inputs: Vec::new(),
-                            outputs: Vec::new(),
-                            realtime_safe: false,
-                        });
+                let mut spec = cmd.program.clone().unwrap_or(ProgramAttachSpec {
+                    edit_target,
+                    host_path: parent.into(),
+                    name: name.into(),
+                    source_asset: cmd.source.clone(),
+                    inputs: Vec::new(),
+                    outputs: Vec::new(),
+                    realtime_safe: false,
+                });
                 if spec.source_asset != cmd.source {
                     return Err("Program contract does not match the dropped source".into());
                 }
@@ -271,150 +271,133 @@ pub(super) fn init(app: &mut App) {
     app.add_systems(Update, place_settled_drops.run_if(drops_pending));
 }
 
-pub(super) fn drop_ui(
-    ui: &mut egui::Ui,
-    response: &egui::Response,
-    state: &mut UsdCanvasSessionState,
-    ctx: &mut PanelCtx,
-) {
-    if response.contains_pointer() && ui.input(|input| input.raw.dropped_files.len() > 1) {
-        let error = "Drop one file at a time into Connections";
-        warn!("[connection-drop] {error}");
-        state.last_error = Some(error.into());
-        return;
-    }
-    let hovered = response.dnd_hover_payload::<SourceDragPayload>();
-    if hovered.is_some()
-        || response
-            .dnd_hover_payload::<lunco_usd_core::program::ProgramAttachSpec>()
-            .is_some()
+/// Rows of the browsers and files from outside, let go over the diagram. The
+/// browsers drag in egui, so this runs in its pass and draws the target there.
+pub fn receive_drops(
+    mut contexts: bevy_egui::EguiContexts,
+    diagrams: Res<lunco_ui::RuntimeUiDiagrams>,
+    mut views: ResMut<UsdCanvasState>,
+    viewport: Option<Res<UsdViewportState>>,
+    mut commands: Commands,
+) -> Result {
+    if diagrams
+        .view(super::USD_CANVAS_PANEL_ID.0, super::publish::DIAGRAM)
+        .is_none()
     {
-        let target = ui
-            .input(|input| input.pointer.latest_pos())
-            .zip(state.canvas_rect)
-            .and_then(|(pointer, rect)| {
-                let position = state
-                    .canvas
-                    .viewport
-                    .screen_to_world(lunco_canvas::Pos::new(pointer.x, pointer.y), rect);
-                state
-                    .canvas
-                    .scene
-                    .hit_node(position, 0.0)
-                    .and_then(|(id, _)| state.canvas.scene.node(id))
-            });
-        if let (Some(node), Some(rect)) = (target, state.canvas_rect) {
-            let bounds = state.canvas.viewport.world_rect_to_screen(node.rect, rect);
-            let target_rect = egui::Rect::from_min_max(
-                egui::pos2(bounds.min.x, bounds.min.y),
-                egui::pos2(bounds.max.x, bounds.max.y),
-            );
-            ui.painter().rect_stroke(
-                target_rect,
-                ui.visuals().widgets.active.corner_radius,
-                egui::Stroke::new(
-                    2.0,
-                    lunco_theme::active(ui.ctx()).tokens.node_border_selected,
-                ),
-                egui::StrokeKind::Outside,
-            );
-        }
-        response.clone().on_hover_text(if state.doc.is_some() {
-            format!("Target: {}\nDrop USD to add a reference; drop Modelica or Rhai onto its owning prim.", target.and_then(|node| node.origin.as_deref()).unwrap_or(&state.diagram_root))
-        } else {
-            "Scene browsing: choose Edit connections before adding assets.".into()
-        });
+        return Ok(());
     }
-    // Egui consumes the payload before attempting its downcast: inspect its type first.
-    let program = if response
-        .dnd_hover_payload::<lunco_usd_core::program::ProgramAttachSpec>()
-        .is_some()
-    {
-        response
-            .dnd_release_payload::<lunco_usd_core::program::ProgramAttachSpec>()
-            .map(|payload| (*payload).clone())
+    let ctx = contexts.ctx_mut()?;
+    let dragged = egui::DragAndDrop::has_any_payload(ctx);
+    let files = ctx.input(|input| input.raw.dropped_files.clone());
+    if !dragged && files.is_empty() {
+        return Ok(());
+    }
+    let views = &mut *views;
+    let state = if views.show_scene {
+        Some(&mut views.scene)
     } else {
-        None
+        let preview = viewport.and_then(|viewport| viewport.focused_preview_id());
+        preview.and_then(|preview| views.sessions.get_mut(&preview))
     };
-    let source = program
-        .as_ref()
-        .map(|spec| Ok(spec.source_asset.clone()))
-        .or_else(|| {
-            if hovered.is_some() {
-                response
-                    .dnd_release_payload::<SourceDragPayload>()
-                    .map(|payload| match payload.as_ref() {
-                        SourceDragPayload::Registered(source) => Ok(source.clone()),
-                        SourceDragPayload::Native(path) => {
-                            lunco_storage::file_path_to_uri(path).map_err(|error| error.to_string())
-                        }
-                    })
-            } else {
-                None
-            }
-        })
-        .or_else(|| {
-            if response.contains_pointer() {
-                ui.input(|input| {
-                    input
-                        .raw
-                        .dropped_files
-                        .first()
-                        .map(|file| file.path())
-                        .map(|path| {
-                            lunco_storage::file_path_to_uri(&path)
-                                .map_err(|error| error.to_string())
-                        })
-                })
-            } else {
-                None
-            }
-        });
-    let source = match source {
-        Some(Ok(source)) => source,
-        Some(Err(error)) => {
-            warn!("[connection-drop] {error}");
-            state.last_error = Some(error);
-            return;
-        }
-        None => return,
+    let pointer = ctx.input(|input| input.pointer.latest_pos());
+    let (Some(state), Some(pointer)) = (state, pointer) else {
+        return Ok(());
     };
-    let Some(pointer) = ui.input(|input| input.pointer.latest_pos()) else {
-        return;
+    let Some((view_id, rect)) = state.view_id().zip(state.canvas_rect) else {
+        return Ok(());
     };
-    let Some(rect) = state.canvas_rect else {
-        return;
-    };
+    if !rect.contains(Pos::new(pointer.x, pointer.y)) {
+        return Ok(());
+    }
     let position = state
         .canvas
         .viewport
-        .screen_to_world(lunco_canvas::Pos::new(pointer.x, pointer.y), rect);
-    if state
-        .canvas
-        .scene
+        .screen_to_world(Pos::new(pointer.x, pointer.y), rect);
+    let scene = &state.canvas.scene;
+    let target = scene
         .hit_node(position, 0.0)
-        .and_then(|(id, _)| state.canvas.scene.node(id))
-        .and_then(|node| node.data.downcast_ref::<super::UsdPrimNodeData>())
-        .is_some_and(|data| data.group_id.is_some())
-    {
-        state.last_error = Some("Expand the group and drop onto an exact USD prim".into());
-        return;
+        .and_then(|(id, _)| scene.node(id));
+    if dragged && !ctx.input(|input| input.pointer.any_released()) {
+        show_target(ctx, state, target, rect);
+        return Ok(());
     }
-    let target_path = state
-        .canvas
-        .scene
-        .hit_node(position, 0.0)
-        .and_then(|(id, _)| state.canvas.scene.node(id))
-        .and_then(|node| node.origin.clone());
-    let Some(host) = state.view_document.as_ref() else {
-        return;
+    let program = egui::DragAndDrop::payload::<ProgramAttachSpec>(ctx);
+    let source = if let Some(program) = &program {
+        Ok(program.source_asset.clone())
+    } else if let Some(source) = egui::DragAndDrop::payload::<SourceDragPayload>(ctx) {
+        match source.as_ref() {
+            SourceDragPayload::Registered(source) => Ok(source.clone()),
+            SourceDragPayload::Native(path) => {
+                lunco_storage::file_path_to_uri(path).map_err(|error| error.to_string())
+            }
+        }
+    } else {
+        match files.as_slice() {
+            [] => return Ok(()),
+            [file] => {
+                lunco_storage::file_path_to_uri(&file.path()).map_err(|error| error.to_string())
+            }
+            _ => Err("Drop one file at a time into Connections".to_owned()),
+        }
     };
-    ctx.trigger(DropConnectionAsset {
-        view_id: host.document().id().raw(),
-        source,
-        program,
-        target_path,
-        x: f64::from(position.x),
-        y: f64::from(position.y),
+    let grouped = target
+        .and_then(|node| node.data.downcast_ref::<super::UsdPrimNodeData>())
+        .is_some_and(|data| data.group_id.is_some());
+    let source = source.and_then(|source| {
+        if grouped {
+            return Err("Expand the group and drop onto an exact USD prim".to_owned());
+        }
+        Ok(source)
     });
+    match source {
+        Ok(source) => commands.trigger(DropConnectionAsset {
+            view_id,
+            source,
+            program: program.map(|program| (*program).clone()),
+            target_path: target.and_then(|node| node.origin.clone()),
+            x: f64::from(position.x),
+            y: f64::from(position.y),
+        }),
+        Err(error) => {
+            warn!("[connection-drop] {error}");
+            state.last_error = Some(error);
+        }
+    }
+    Ok(())
+}
+
+/// Outline the card under the pointer and say what a drop there does.
+fn show_target(
+    ctx: &egui::Context,
+    state: &UsdCanvasSessionState,
+    target: Option<&lunco_canvas::Node>,
+    rect: Rect,
+) {
+    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("connection_drop"));
+    if let Some(node) = target {
+        let bounds = state.canvas.viewport.world_rect_to_screen(node.rect, rect);
+        let corner = |at: Pos| egui::pos2(at.x, at.y);
+        ctx.layer_painter(layer).rect_stroke(
+            egui::Rect::from_min_max(corner(bounds.min), corner(bounds.max)),
+            ctx.global_style().visuals.widgets.active.corner_radius,
+            egui::Stroke::new(2.0, lunco_theme::active(ctx).tokens.node_border_selected),
+            egui::StrokeKind::Outside,
+        );
+    }
+    let text = if state.doc.is_some() {
+        let target = target.and_then(|node| node.origin.as_deref());
+        format!(
+            "Target: {}\nDrop USD to add a reference; drop Modelica or Rhai onto its owning prim.",
+            target.unwrap_or(&state.diagram_root)
+        )
+    } else {
+        "Scene browsing: choose Edit connections before adding assets.".to_owned()
+    };
+    egui::Tooltip::always_open(
+        ctx.clone(),
+        layer,
+        egui::Id::new("connection_drop_text"),
+        egui::PopupAnchor::Pointer,
+    )
+    .show(|ui| ui.label(text));
 }

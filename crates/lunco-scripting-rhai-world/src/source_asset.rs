@@ -52,7 +52,7 @@ pub fn canonical_asset_id(path: &AssetPath<'_>) -> String {
 /// Runtime consumers admit their actual source/import graph through the shared
 /// asset requirement owner. Catalog/preload reads never call this function.
 #[cfg(feature = "rhai")]
-pub fn required_source_data_pending(
+pub fn required_source_data_wait(
     root: &Handle<RhaiSource>,
     assets: &Assets<RhaiSource>,
     server: &AssetServer,
@@ -60,22 +60,24 @@ pub fn required_source_data_pending(
     roots: Option<&lunco_assets_core::TwinRoots>,
     scene: Option<Entity>,
     commands: &mut Commands,
-) -> bool {
-    let mut pending = false;
+) -> Option<String> {
+    let mut wait = None;
     let mut visited = std::collections::HashSet::new();
     let mut stack = vec![root.id()];
     while let Some(id) = stack.pop() {
         if !visited.insert(id) {
             continue;
         }
-        pending |= lunco_assets_datasets::required_asset_data_pending(
+        // Every source of the graph asks for its data, also once one waits.
+        let source_wait = lunco_assets_datasets::required_asset_data_wait(
             id, server, registry, roots, scene, commands,
         );
+        wait = wait.or(source_wait);
         if let Some(source) = assets.get(id) {
             stack.extend(source.dependencies.iter().map(Handle::id));
         }
     }
-    pending
+    wait
 }
 
 /// Schedule boundary for admitting manifest candidates through the authored

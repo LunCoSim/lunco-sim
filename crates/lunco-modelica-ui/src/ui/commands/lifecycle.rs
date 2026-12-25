@@ -1,13 +1,11 @@
 //! Document lifecycle commands — creation, opening, duplication, and closing.
 
 use bevy::prelude::*;
-use bevy_egui::egui;
 use lunco_core::{Command, on_command};
 use lunco_doc::DocumentId;
 use lunco_doc_bevy::{CloseDocument, DocumentSaved, OpenFile};
 use lunco_modelica_api::untitled::{ScratchModelCreated, modelica_name_with_suffix};
 use lunco_modelica_ui_core::{ClassAction, OpenClass, OpenModelicaSource};
-use std::sync::Arc;
 
 use crate::model_tabs::ModelTabs;
 use crate::package_tree::PackageTreeCache;
@@ -17,7 +15,6 @@ use crate::ui::document_context::ModelicaDocuments;
 use crate::ui::panels::canvas_diagram::duplicates::{
     DuplicateBinding, PendingDuplicates, PreparedDuplicate,
 };
-use crate::ui::workbench_state::WorkbenchState;
 
 use lunco_command_contracts::{Ack, OpId};
 
@@ -104,7 +101,7 @@ impl PendingTabCloseScopes {
 /// requests exit (via API `Exit`, menu, window-X), [`request_app_close`]
 /// arms this and pushes every dirty doc's tab into the existing
 /// [`lunco_workbench_core::tabs::PendingTabCloses`] queue. The per-tab Save/Don't
-/// save/Cancel modal infrastructure (`render_close_dialogs`) walks one
+/// save/Cancel modal infrastructure (`resolve_close_dialogs`) walks one
 /// prompt at a time. The [`finalize_app_close`] system polls the
 /// close pipeline and fires `AppExit` once all prompts resolve cleanly,
 /// or disarms when the user picks Cancel anywhere.
@@ -206,7 +203,7 @@ pub fn request_app_close(world: &mut World) {
     }
     // Push tabs into the workbench's per-tab close queue. The existing
     // `drain_pending_tab_closes` system will detect dirty docs and
-    // enqueue Save/Don't save/Cancel modals through `render_close_dialogs`.
+    // enqueue Save/Don't save/Cancel modals through `resolve_close_dialogs`.
     if let Some(mut pending) =
         world.get_resource_mut::<lunco_workbench_core::tabs::PendingTabCloses>()
     {
@@ -267,6 +264,22 @@ fn fire_app_exit(world: &mut World) {
         bevy::log::info!("[AppClose] no dirty docs — exiting");
         messages.write(bevy::app::AppExit::Success);
     }
+}
+
+/// Leave as the interface asked: at once, or through the save prompt.
+pub(crate) fn on_close_application(
+    trigger: On<lunco_workbench_core::app_close::CloseApplication>,
+    mut commands: Commands,
+) {
+    let discard_changes = trigger.event().discard_changes;
+    commands.queue(move |world: &mut World| {
+        if discard_changes {
+            cancel_inflight_runs(world);
+            world.write_message(bevy::app::AppExit::Success);
+        } else {
+            request_app_close(world);
+        }
+    });
 }
 
 /// Signal every in-flight experiment to cancel before the graceful app exit.
@@ -435,7 +448,6 @@ pub fn open_scratch_model_tab(
     registry: Res<ModelicaDocuments>,
     mut cache: ResMut<PackageTreeCache>,
     mut model_tabs: ResMut<ModelTabs>,
-    mut workbench: ResMut<WorkbenchState>,
     mut pending_duplicates: ResMut<PendingDuplicates>,
     mut workspace: ResMut<lunco_workspace::WorkspaceResource>,
     mut commands: Commands,
@@ -445,11 +457,10 @@ pub fn open_scratch_model_tab(
         name,
         requested,
     } = trigger.event().clone();
-    let Some(host) = registry.host(doc) else {
+    if registry.host(doc).is_none() {
         warn!("[CreateNewScratchModel] created document {doc} is not resident");
         return;
     };
-    workbench.editor_buffer = host.document().source().to_owned();
     let mem_id = format!("mem://{name}");
     cache.in_memory_models.retain(|e| e.id != mem_id);
     cache
@@ -899,7 +910,6 @@ pub fn on_document_closed_cleanup(
     mut pending_save_close: ResMut<PendingCloseAfterSave>,
     mut model_tabs: ResMut<ModelTabs>,
     mut cache: ResMut<PackageTreeCache>,
-    mut workbench: ResMut<WorkbenchState>,
     mut workspace: ResMut<lunco_workspace::WorkspaceResource>,
     mut doc_pins: Option<ResMut<crate::ui::doc_pin::DocPinState>>,
     mut drafts: Option<ResMut<lunco_modelica_runner::ExperimentDrafts>>,
@@ -923,14 +933,10 @@ pub fn on_document_closed_cleanup(
     cache.in_memory_models.retain(|e| e.doc != doc);
     // TODO(backlog): this active_document reset is generic workspace behavior that
     // belongs in a lunco-workspace CloseDocument observer (the StatusBus and
-    // DocumentDiagnostics halves were already re-homed). Trap for the split:
-    // `editor_buffer.clear()` is conditioned on `active_document == Some(doc)`, so
-    // a naive observer split races on observer ordering — the workspace observer
-    // clearing active_document first would make this condition never fire. See the
-    // engineering-backlog doc in docs/architecture (CloseDocument observer re-homing).
+    // DocumentDiagnostics halves were already re-homed). See the engineering-backlog
+    // doc in docs/architecture (CloseDocument observer re-homing).
     if workspace.active_document == Some(doc) {
         workspace.active_document = None;
-        workbench.editor_buffer.clear();
     }
     if let Some(pins) = doc_pins.as_mut() {
         pins.forget(doc);
@@ -1219,7 +1225,7 @@ const SAVE_LABEL: &str = "Save";
 const DONT_SAVE_LABEL: &str = "Don't save";
 const CANCEL_LABEL: &str = "Cancel";
 
-pub fn render_close_dialogs(
+pub fn resolve_close_dialogs(
     registry: Res<ModelicaDocuments>,
     mut flow: ResMut<AppCloseFlow>,
     mut dialogs: ResMut<CloseDialogState>,
@@ -1279,11 +1285,8 @@ pub fn render_close_dialogs(
 
                 let id = modals.request(ModalRequest {
                     title: format!("Save changes to '{display_name}'?"),
-                    body: ModalBody::Custom(Arc::new(move |ui| {
-                        ui.label(egui::RichText::new(&body_text));
-                    })),
+                    body: ModalBody::Text(body_text),
                     buttons,
-                    dismiss_on_esc: true,
                 });
                 dialogs.requested.insert(key, id);
                 survivors.push((doc, originating_tab));
@@ -1696,7 +1699,6 @@ mod lifecycle_retirement_tests {
             title: "pending document".into(),
             body: ModalBody::Text(String::new()),
             buttons: vec![ModalButton::Cancel("Cancel".into())],
-            dismiss_on_esc: true,
         });
         dialogs.pending.push((doc, 1));
         dialogs.requested.insert((doc, 1), id);
@@ -1714,7 +1716,6 @@ mod lifecycle_retirement_tests {
             title: "retired document".into(),
             body: ModalBody::Text(String::new()),
             buttons: vec![ModalButton::Cancel("Cancel".into())],
-            dismiss_on_esc: true,
         });
         dialogs.pending.push((doc, 1));
         dialogs.requested.insert((doc, 1), orphan);
@@ -1722,7 +1723,7 @@ mod lifecycle_retirement_tests {
             .insert_resource(dialogs)
             .insert_resource(modals)
             .init_resource::<AppCloseFlow>()
-            .add_systems(Update, render_close_dialogs);
+            .add_systems(Update, resolve_close_dialogs);
         app.update();
         assert!(!app.world().resource::<ModalQueue>().is_active());
     }

@@ -16,7 +16,6 @@ ui = [
     "dep:bevy",
     "dep:bevy_egui",
     "dep:egui",
-    "dep:egui_plot",
     "dep:lunco-workbench-core",
     "dep:lunco-workbench-widgets",
     "dep:lunco-theme",
@@ -28,6 +27,9 @@ ui = [
     "dep:lunco-api-core",
     "dep:lunco-usd-bevy-scene",
     "dep:lunco-settings",
+    "dep:lunco-ui",
+    "dep:lunco-exposure-core",
+    "dep:lunco-workbench-state",
     "dep:serde",
     "dep:serde_json",
     "dep:smallvec",
@@ -41,7 +43,6 @@ lunco-command-contracts = { path = "../lunco-command-contracts", optional = true
 bevy = { workspace = true, optional = true }
 bevy_egui = { workspace = true, optional = true }
 egui = { workspace = true, optional = true }
-egui_plot = { workspace = true, optional = true }
 lunco-workbench-core = { path = "../lunco-workbench-core", optional = true }
 lunco-workbench-widgets = { path = "../lunco-workbench-widgets", optional = true }
 lunco-theme = { path = "../lunco-theme", optional = true }
@@ -56,12 +57,12 @@ lunco-core = { path = "../lunco-core", optional = true }
 lunco-telemetry = { path = "../lunco-telemetry", optional = true }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene", optional = true }
 lunco-settings = { path = "../lunco-settings", optional = true }
-# Used by `kinds::canvas_plot_node` to implement
-# `lunco_canvas::NodeVisual` so plots can live as first-class nodes
-# inside any `lunco_canvas::Scene` (Simulink-style scope blocks,
-# future dashboard widgets, etc.). Domain crates (lunco-modelica-core
-# today) register the kind with the canvas's `VisualRegistry`.
-lunco-canvas = { path = "../lunco-canvas", features = ["ui"], optional = true }
+# Plots are drawn by the runtime UI's charts.
+lunco-ui = { path = "../lunco-ui", optional = true }
+lunco-exposure-core = { path = "../lunco-exposure-core", optional = true }
+lunco-workbench-state = { path = "../lunco-workbench-state", optional = true }
+# Plots are nodes of a `lunco_canvas::Scene`.
+lunco-canvas = { path = "../lunco-canvas", optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 smallvec = { workspace = true, optional = true }

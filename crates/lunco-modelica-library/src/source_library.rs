@@ -44,7 +44,9 @@ pub const SOURCE_LIBRARY_ASSET_ROOT: &str = "library";
 /// Name of the mutable manifest fetched before the source-library bundles.
 pub const SOURCE_LIBRARY_MANIFEST_FILE_NAME: &str = "manifest.json";
 /// Filename of the generated native source-library parse bundle.
-pub const PARSED_LIBRARY_BUNDLE_FILE_NAME: &str = "parsed-library.bin";
+/// The version is part of the name: a bundle of another layout is absent, and
+/// the library is prepared again.
+pub const PARSED_LIBRARY_BUNDLE_FILE_NAME: &str = "parsed-library-v2.bin";
 
 /// Return the cache directory owned by the Modelica source library.
 pub fn source_library_cache_dir() -> PathBuf {
@@ -67,11 +69,15 @@ pub fn install_native_source_roots(primary_root: Option<PathBuf>) -> std::io::Re
         .as_deref()
         .map(lunco_assets_core::canonical_directory_root)
         .transpose()?;
-    let mut roots = primary_root.iter().cloned().collect::<Vec<_>>();
-    let engine_models_root =
-        lunco_assets_core::canonical_directory_root(&lunco_assets_core::engine_models_root()?)?;
-    if !roots.contains(&engine_models_root) {
-        roots.push(engine_models_root);
+    // The engine's models come first, so that a library installed later joins
+    // them without changing their place.
+    let mut roots = vec![lunco_assets_core::canonical_directory_root(
+        &lunco_assets_core::engine_models_root()?,
+    )?];
+    if let Some(library) = &primary_root
+        && !roots.contains(library)
+    {
+        roots.push(library.clone());
     }
 
     let installed = lunco_assets_runtime::library::global_library_sources();
@@ -154,7 +160,7 @@ fn parsed_bundle_revision(
     Some(revision.finish())
 }
 
-/// Serializes the native lazy decode of `parsed-library.bin`. `GLOBAL_PARSED_SOURCE_BUNDLE`
+/// Serializes the native lazy decode of the parsed bundle. `GLOBAL_PARSED_SOURCE_BUNDLE`
 /// (a `OnceLock`) dedupes the stored *value* but not the *work*: two callers
 /// that both miss `get()` will each run the full ~1.2 s zstd+bincode decode,
 /// and the loser's `set()` is silently dropped. In the sandbox that race is
@@ -197,7 +203,7 @@ fn install_global_parsed_source_bundle(
 /// use on both targets:
 /// - If [`global_parsed_source_bundle`] is already populated (wasm chunked decode,
 ///   worker hand-off, or a prior native lazy-load), return it.
-/// - On **native**, lazily deserialize `parsed-library.bin` (the bundle the
+/// - On **native**, lazily deserialize the parsed bundle (the bundle the
 ///   `modelica_library_indexer` writes) into the process-wide slot on first call —
 ///   one ~1–3 s bincode decode, then every subsequent lookup is an
 ///   in-memory hit. Drill-in reads the retained source-bearing definitions.
@@ -249,7 +255,7 @@ pub fn parsed_source_bundle()
     GLOBAL_PARSED_SOURCE_BUNDLE.get()
 }
 
-/// Read the native `parsed-library.bin` fast-path bundle (zstd-compressed
+/// Read the native parsed bundle (zstd-compressed
 /// bincode), streaming the decode so the whole file is never held as a
 /// `Vec<u8>`.
 ///
@@ -1133,6 +1139,7 @@ mod tests {
         let document = lunco_modelica_ast::rumoca_adapter::SourceFileParser::default()
             .parse("Probe.mo", source)
             .expect("source parses");
+        let definition = document.definition.clone();
         let bytes = bincode::serde::encode_to_vec(vec![document], bincode::config::standard())
             .expect("source document encodes");
         let documents = deserialize_parsed_bundle(&bytes).expect("source document decodes");
@@ -1142,22 +1149,34 @@ mod tests {
         assert!(deserialize_parsed_bundle(&trailing).is_err());
         assert_eq!(documents[0].source, source);
         assert!(documents[0].definition.classes.contains_key("Probe"));
+        assert!(
+            documents[0].definition == definition,
+            "the decoded definition keeps every source coordinate"
+        );
+        // The compiler admits a source with its text, which its spans refer to.
+        let documents = documents
+            .into_iter()
+            .map(|document| {
+                rumoca_compile::compile::ParsedSourceDocument::parse(
+                    document.source_uri,
+                    document.source,
+                )
+                .expect("decoded source parses")
+            })
+            .collect();
         let mut session = rumoca_compile::Session::default();
         assert_eq!(
-            session.replace_parsed_source_set(
+            session.replace_in_memory_source_set(
                 "library",
                 rumoca_compile::compile::SourceRootKind::DurableExternal,
-                documents
-                    .into_iter()
-                    .map(|document| (document.source_uri, document.definition))
-                    .collect(),
+                documents,
                 None
             ),
             1
         );
         session
             .compile_model_dae_strict_reachable_uncached_with_recovery("Probe")
-            .expect("decoded source spans construct a checked DAE");
+            .expect("the decoded source compiles");
     }
 
     #[test]

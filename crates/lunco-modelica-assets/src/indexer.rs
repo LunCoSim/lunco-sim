@@ -109,8 +109,25 @@ fn write_parsed_bundle(
     path: &std::path::Path,
     docs: &[lunco_modelica_ast::resource_uri::SourceFileSnapshot],
 ) -> std::io::Result<()> {
-    let file = std::fs::File::create(path)?;
-    encode_parsed_bundle(std::io::BufWriter::new(file), docs)
+    publish(path, |file| {
+        encode_parsed_bundle(std::io::BufWriter::new(file), docs)
+    })
+}
+
+/// Write a file beside its destination and move it into place when complete,
+/// so another process that starts meanwhile never reads half of it.
+fn publish(
+    path: &std::path::Path,
+    write: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let staged = path.with_extension(format!("{}.tmp", std::process::id()));
+    let result = std::fs::File::create(&staged)
+        .and_then(|file| write(&file))
+        .and_then(|()| std::fs::rename(&staged, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    result
 }
 
 fn encode_parsed_bundle<W: std::io::Write>(
@@ -155,6 +172,8 @@ fn is_top_level_self_ref(name: &str, current_path: &str, is_package_file: bool) 
 }
 
 struct SourceLibraryIndexer {
+    /// Folder the published source names are relative to.
+    library_root: std::path::PathBuf,
     /// Shared source-aware engine. Indexed ports, parameters and icons consume
     /// the same Rumoca-resolved snapshots as the workbench.
     ///
@@ -178,7 +197,7 @@ struct SourceLibraryIndexer {
     scan_started: Option<Instant>,
     last_progress_print: Option<Instant>,
     /// Bundle of every parsed `.mo` collected during the scan. Written
-    /// at the end of `main()` to `.cache/library/parsed-library.bin` so the
+    /// at the end of `main()` to the parsed bundle in the library folder so the
     /// workbench can install paired source text and syntax
     /// via `Session::replace_parsed_source_set` — mirrors the wasm
     /// runtime's `parsed-*.bin.zst` strategy on native.
@@ -224,8 +243,9 @@ fn clean_info_text(raw: &str) -> String {
 }
 
 impl SourceLibraryIndexer {
-    fn new() -> Self {
+    fn new(library_root: std::path::PathBuf) -> Self {
         Self {
+            library_root,
             engine: lunco_modelica_core::engine::ModelicaEngine::new(),
             classes: HashMap::new(),
             verbose: false,
@@ -350,10 +370,15 @@ impl SourceLibraryIndexer {
         // both the placement mapping below and `add_stored_definition`
         // treat the class name correctly.
         let is_package_file = file_name == "package.mo";
-        let parsed = match self
-            .source_parser
-            .parse(path.to_string_lossy().to_string(), source.to_owned())
-        {
+        // The library folder can move, so a source is named within it.
+        let Some(source_uri) =
+            lunco_assets_runtime::library::relative_uri(&self.library_root, path)
+        else {
+            self.source_errors
+                .push(format!("{}: not a UTF-8 library path", path.display()));
+            return;
+        };
+        let parsed = match self.source_parser.parse(source_uri, source.to_owned()) {
             Ok(document) => document,
             Err(error) => {
                 self.source_errors
@@ -624,7 +649,7 @@ pub fn run_with_cancel(
         library_root, opts.verbose
     );
 
-    let mut indexer = SourceLibraryIndexer::new();
+    let mut indexer = SourceLibraryIndexer::new(library_root.clone());
     indexer.verbose = opts.verbose;
 
     // Single source of truth for the native source set (source tree +
@@ -705,8 +730,12 @@ pub fn run_with_cancel(
         components: &components,
         bundled: &bundled_nodes,
     };
-    let json = serde_json::to_string_pretty(&index).unwrap();
-    fs::write(&output_path, json).unwrap();
+    publish(&output_path, |file| {
+        let mut writer = std::io::BufWriter::new(file);
+        serde_json::to_writer_pretty(&mut writer, &index)?;
+        std::io::Write::flush(&mut writer)
+    })
+    .map_err(|error| format!("cannot publish {}: {error}", output_path.display()))?;
     println!(
         "[indexer] wrote {} components + {} bundled nodes → {}",
         components.len(),
@@ -1039,11 +1068,11 @@ enum WarmKind {
 #[cfg(test)]
 mod parsed_bundle_tests {
     use super::{SourceLibraryIndexer, encode_parsed_bundle};
-    use std::io::Read;
+    use std::{io::Read, path::PathBuf};
 
     #[test]
     fn indexed_documentation_keeps_qualified_ownership_and_decoded_strings() {
-        let mut indexer = SourceLibraryIndexer::new();
+        let mut indexer = SourceLibraryIndexer::new(PathBuf::new());
         indexer.ingest_file(std::path::Path::new("Docs.mo"), r#"package Docs package A model Part output Real y=1; annotation(Documentation(info="<p>first C:\\new</p>")); end Part; end A; package B model Part output Real y=2; annotation(Documentation(info="<p>second</p>")); end Part; end B; end Docs;"#, "Docs.mo", "");
         indexer.install_into_engine();
         let entries = indexer.index_all();
@@ -1061,7 +1090,7 @@ mod parsed_bundle_tests {
 
     #[test]
     fn class_index_reads_interfaces_without_instantiating_internal_models() {
-        let mut indexer = SourceLibraryIndexer::new();
+        let mut indexer = SourceLibraryIndexer::new(PathBuf::new());
         indexer.ingest_file(
             std::path::Path::new("Bounded.mo"),
             r#"
@@ -1109,15 +1138,43 @@ end Bounded;
         );
     }
 
+    /// The library folder may move after it is indexed.
+    #[test]
+    fn published_sources_are_named_within_the_library() {
+        let folder = tempfile::tempdir().unwrap();
+        let package = folder.path().join("Pack/Sub");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(
+            folder.path().join("Pack/package.mo"),
+            "package Pack end Pack;",
+        )
+        .unwrap();
+        std::fs::write(
+            package.join("package.mo"),
+            "within Pack; package Sub end Sub;",
+        )
+        .unwrap();
+        let mut indexer = SourceLibraryIndexer::new(folder.path().to_path_buf());
+        indexer.scan_dir(&folder.path().join("Pack"), "Pack");
+        indexer.validate_source_admission().unwrap();
+        let mut names = indexer
+            .parsed_bundle
+            .iter()
+            .map(|file| file.source_uri.as_str())
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        assert_eq!(names, ["Pack/Sub/package.mo", "Pack/package.mo"]);
+    }
+
     #[test]
     fn empty_source_set_is_rejected_before_publication() {
-        let indexer = SourceLibraryIndexer::new();
+        let indexer = SourceLibraryIndexer::new(PathBuf::new());
         assert!(indexer.validate_source_admission().is_err());
     }
 
     #[test]
     fn index_uses_resolved_ports_and_reports_invalid_declarations() {
-        let mut indexer = SourceLibraryIndexer::new();
+        let mut indexer = SourceLibraryIndexer::new(PathBuf::new());
         indexer.ingest_file(
             std::path::Path::new("Facts.mo"),
             r#"
@@ -1193,7 +1250,7 @@ end Facts;
     /// pulling the asset writer into the compiler-host test target.
     #[test]
     fn parsed_bundle_rejects_invalid_source() {
-        let mut indexer = SourceLibraryIndexer::new();
+        let mut indexer = SourceLibraryIndexer::new(PathBuf::new());
         indexer.ingest_file(
             std::path::Path::new("Bad.mo"),
             "model Bad Real x = ; end Bad;",

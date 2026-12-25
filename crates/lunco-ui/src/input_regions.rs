@@ -147,13 +147,18 @@ pub(crate) fn register_runtime_ui_input_regions(
             continue;
         }
 
-        let explicit_control = (press.is_some()
+        let control = press.is_some()
             || callbacks
             || scroll_area
             || scrollbar
             || thumb
-            || pickable.is_some_and(|pickable| pickable.should_block_lower))
-            && is_descendant_of_runtime_surface(entity, &interactive_roots, &parents);
+            || pickable.is_some_and(|pickable| pickable.should_block_lower);
+        // Most nodes are labels and boxes that already have their `Pickable`.
+        if !control && pickable.is_some() {
+            continue;
+        }
+        let explicit_control =
+            control && is_descendant_of_runtime_surface(entity, &interactive_roots, &parents);
         if explicit_control && let Some(press) = press {
             // Transfer callback ownership, so HUI's state-sampling callback
             // cannot dispatch a second invocation for a held press.
@@ -162,9 +167,10 @@ pub(crate) fn register_runtime_ui_input_regions(
                 .try_insert(RuntimeUiPressCallbacks(press.0.clone()))
                 .try_remove::<OnUiPress>();
         }
-        let surface_gesture_content =
-            is_descendant_of_runtime_surface(entity, &surface_gesture_roots, &parents);
-        if (explicit_control || surface_gesture_content) && pickable.is_none() {
+        if pickable.is_none()
+            && (explicit_control
+                || is_descendant_of_runtime_surface(entity, &surface_gesture_roots, &parents))
+        {
             // Scene teardown may retire the surface before this queue applies.
             commands.entity(entity).try_insert(Pickable::default());
         }
@@ -187,6 +193,9 @@ pub(crate) fn is_descendant_of_runtime_surface(
     roots: &HashSet<Entity>,
     parents: &Query<&ChildOf>,
 ) -> bool {
+    if roots.is_empty() {
+        return false;
+    }
     let mut current = entity;
     loop {
         if roots.contains(&current) {

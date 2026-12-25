@@ -1,0 +1,52 @@
+<template>
+  <property name="problem">—</property>
+  <property name="command_conflict">—</property>
+
+  <node id="keybindings" tag:class="panel">
+    <text tag:class="panel-heading">Keybindings</text>
+    <text tag:class="panel-note">Global shortcuts are saved in Settings. Twin shortcuts take precedence while that Twin is active.</text>
+    <node id="keybindings-conflicts" tag:class="form-rows"></node>
+    <text id="keybindings-problem" tag:ui_show="has_problem" tag:class="form-problem">{problem}</text>
+    <node id="keybindings-columns">
+      <node id="keybindings-list" tag:class="form-scroll" tag:ui_scroll_area="vertical">
+        <node tag:class="form-row">
+          <text tag:class="form-label">Find an action or command</text>
+          <input id="keybindings-filter" type="text" tag:class="form-input" tag:aria_label="Find an action or command" tag:ui_form="input_keybindings" tag:ui_field="filter" />
+        </node>
+        <text tag:class="panel-heading">Global movement and actions</text>
+        <text id="keybindings-intents-empty" tag:ui_show="intents_empty" tag:class="panel-note">No action matches.</text>
+        <node id="keybindings-intents" tag:class="form-rows"></node>
+        <text tag:class="panel-heading">Global command shortcuts</text>
+        <text id="keybindings-commands-empty" tag:ui_show="commands_empty" tag:class="panel-note">No command shortcut matches.</text>
+        <node id="keybindings-commands" tag:class="form-rows"></node>
+        <text id="keybindings-twin-heading" tag:ui_show="has_twin_shortcuts" tag:class="panel-heading">Twin command shortcuts (read-only)</text>
+        <node id="keybindings-twin" tag:class="form-rows"></node>
+      </node>
+      <node id="keybindings-editor" tag:class="form-scroll" tag:ui_scroll_area="vertical">
+        <text tag:class="panel-heading">Add or edit a command shortcut</text>
+        <node tag:class="form-row">
+          <text tag:class="form-label">Shortcut name</text>
+          <input id="keybindings-id" type="text" tag:class="form-input" tag:aria_label="Shortcut name" tag:ui_form="input_keybindings" tag:ui_field="id" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="form-label">Command</text>
+          <input id="keybindings-command" type="text" tag:class="form-input" tag:aria_label="Command" tag:ui_form="input_keybindings" tag:ui_field="command" />
+          <select id="keybindings-command-picker" tag:ui_form="input_keybindings" tag:ui_field="command" tag:ui_source="commands" tag:ui_placeholder="Choose…"
+                  tag:ui_empty="No command matches" tag:aria_label="Choose a command that matches the typed text" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="form-label">Keys</text>
+          <input id="keybindings-keys" type="text" tag:class="form-input" tag:aria_label="Keys, for example Ctrl+Shift+P" tag:ui_form="input_keybindings" tag:ui_field="keys" />
+          <shortcut id="keybindings-record" tag:ui_form="input_keybindings" tag:ui_field="keys" tag:ui_label="Record shortcut" />
+        </node>
+        <text id="keybindings-command-conflict" tag:ui_show="has_command_conflict" tag:class="form-warning">{command_conflict}</text>
+        <checkbox id="keybindings-allow-in-text" tag:ui_form="input_keybindings" tag:ui_field="allow_in_text" tag:ui_label="Allow while typing (use for modified application shortcuts)" />
+        <node id="keybindings-parameters" tag:class="form-rows"></node>
+        <node tag:class="form-row">
+          <button id="keybindings-add-parameter" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="keybindings.add_parameter"><text>Add parameter</text></button>
+          <button id="keybindings-save-command" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="keybindings.save" tag:editor="command"><text>Save global shortcut</text></button>
+        </node>
+      </node>
+    </node>
+  </node>
+</template>

@@ -1,0 +1,10 @@
+@import "form_controls.css";
+
+.environment-heading { font-size: var(--font-section); color: var(--text-color); margin: var(--space-item) 0px 0px 0px; }
+.environment-group { font-size: var(--font-body); color: var(--muted-color); }
+.environment-label { width: 9rem; flex-shrink: 0; font-size: var(--font-body); color: var(--text-color); }
+
+.environment-control { display: flex; flex-shrink: 0; align-items: center; column-gap: var(--space-item); }
+
+#environment-legend { height: 14px; max-width: 20rem; -bevy-background-gradient: var(--ui-legend); }
+.environment-legend-ends { display: flex; max-width: 20rem; justify-content: space-between; }

@@ -62,24 +62,30 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
   directory explicitly for frame sequences.
 - `--record-size WxH` sets the offscreen resolution (default 1280x720, the
   windowed default). `--scene PATH` picks the scene, as usual.
+- **Record fast by default.** Leave `--record-preset` out: the default
+  (`ultrafast`) streams frames into `ffmpeg` with the cheapest H.264 settings.
+  A take is working material, and the edit encodes it again, so a slower preset
+  buys nothing there. On one 1920x1080 film `--record-preset medium` on six
+  cores held a take to about 10 frames a second; pass `veryfast` or `medium`
+  only for a file that is itself the delivered video.
+- **Record only what the edit uses.** A take renders every frame from the
+  scene's start, so set `--record-frames` to the last second the cut needs, not
+  to the scene's length.
+- **Several takes at once.** Independent takes can run side by side, each on its
+  own cores (`taskset -c 0-5`, `6-11`, ...) and, with `--api`, its own port.
+  Count memory first: one 1920x1080 take of a planet-scale scene held about
+  4 GB, and three of them made a 15 GB laptop swap until recording all but
+  stopped. The lanes share one GPU, so two give well under twice the speed.
+- **Read the progress lines.** A take logs every five seconds how many pictures
+  are written and what the last one cost, and ends with the mean split between
+  stepping the simulation and drawing. The scene is drawn once per picture, so
+  a slow take is a costly material or a costly model, not the recorder; a
+  picture that takes over two seconds gets a line naming what it waits for.
+  Do not pace a take from outside or record lead-in pictures. The take keeps the computer awake by itself
+  (`--record-allow-sleep` turns that off) and exits with an error if it wrote
+  fewer pictures than asked.
 - **Output goes under `~/.cache/...`**, never `/tmp` (root partition) and never
   the repo.
-
-## Record on a rented GPU
-
-Takes can be recorded, and cut into a film, without using this computer.
-[`scripts/cloud_job.py`](../../scripts/cloud_job.py) runs on a rented Vast.ai
-machine: it records a list of offscreen takes with a published nightly (they
-are in the releases of LunCoSim/lunco-sim-updates), checks
-the frame counts, can cut them into a film with voice, music and captions,
-uploads the results to Backblaze B2, reports to a URL and ends the rental. LunCo
-starts it from Hyperdrive, workflow "Video production: record takes and cut films
-in the cloud", which holds the keys. The header of the script describes the job.
-
-A run costs money, so get the user's limit first. It records only scenes
-packaged in that build: a change that is not in a nightly yet cannot be recorded
-this way. The machine's owner can read everything on it, so never send a private
-Twin or an account key.
 
 ## Offscreen mode: what to know
 

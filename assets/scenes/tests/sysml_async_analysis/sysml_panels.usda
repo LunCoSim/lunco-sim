@@ -1,0 +1,29 @@
+#usda 1.0
+(
+    defaultPrim = "SysmlPanels"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "SysmlPanels" (
+    doc = "Editor test scene for the SysML panels."
+)
+{
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 10000
+        double3 xformOp:rotateXYZ = (-35, 40, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def Scope "Scenario"
+    {
+        def Scope "Checks" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/sysml_panels.rhai@
+            uniform bool lunco:program:realtimeSafe = false
+        }
+    }
+}

@@ -7,11 +7,12 @@
 //! participant is `Compiling`, and a source that stops writing only makes the
 //! values old.
 
+use crate::raster_asset::RasterAsset;
 use bevy::asset::{AssetPath, UntypedAssetId};
 use bevy::ecs::system::SystemParam;
 use bevy::math::DVec3;
 use bevy::prelude::*;
-use lunco_assets_runtime::{RasterAsset, TimeSeriesAsset};
+use lunco_assets_runtime::TimeSeriesAsset;
 use lunco_celestial::SiteFrame;
 use lunco_core_runtime::{SimTick, SimulationTimeline};
 use lunco_cosim_core::{
@@ -582,14 +583,15 @@ pub(crate) fn bind_loaded_datasets(
             },
             // A declared artifact may still be downloading; its publication
             // restarts the load.
-            None if lunco_assets_datasets::required_asset_data_pending(
+            None if lunco_assets_datasets::required_asset_data_wait(
                 id,
                 &asset_server,
                 registry.as_deref(),
                 roots.as_deref(),
                 mount.as_ref().and_then(|mount| mount.active_root()),
                 &mut commands,
-            ) =>
+            )
+            .is_some() =>
             {
                 continue;
             }

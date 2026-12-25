@@ -64,9 +64,6 @@ fn upload_patches(
                     descriptor.format == TextureFormat::Rgba32Float
                         && texels.keys().next_back().is_none_or(|i| *i < count)
                 }
-                DataTextureTexels::R8Unorm(bytes) => {
-                    descriptor.format == TextureFormat::R8Unorm && bytes.len() == count
-                }
                 DataTextureTexels::Rgba8MipRegions(regions) => {
                     descriptor.format == TextureFormat::Rgba8Unorm
                         && regions
@@ -79,23 +76,6 @@ fn upload_patches(
             return false;
         }
         let patch_bytes = match &patch.texels {
-            DataTextureTexels::R8Unorm(bytes) => {
-                queue.write_texture(
-                    image.texture.as_image_copy(),
-                    bytes,
-                    TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(patch.size.x),
-                        rows_per_image: Some(patch.size.y),
-                    },
-                    Extent3d {
-                        width: patch.size.x,
-                        height: patch.size.y,
-                        depth_or_array_layers: 1,
-                    },
-                );
-                bytes.len()
-            }
             DataTextureTexels::Rgba8MipRegions(regions) => {
                 let mut uploaded = 0;
                 for region in regions {

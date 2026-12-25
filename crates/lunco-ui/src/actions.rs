@@ -85,18 +85,20 @@ impl RuntimeUiActionScope {
     }
 }
 
-pub(crate) fn authored_action_scope(
+/// The owner of the surface that holds `source` and the scope of its actions.
+pub(crate) fn authored_action_origin(
     world: &bevy::ecs::world::DeferredWorld,
     source: Entity,
-) -> Option<RuntimeUiActionScope> {
+) -> Option<(RuntimeUiSurfaceOwner, RuntimeUiActionScope)> {
     let mut entity = source;
     loop {
         if let Some(surface) = world.get::<RuntimeUiSurface>(entity) {
-            return Some(surface.action_scope(
+            let scope = surface.action_scope(
                 world.get_resource::<WorkspaceResource>(),
                 world.get_resource::<lunco_core::SceneTransitionCoordinator>(),
                 world.get_resource::<EngineExposures>(),
-            ));
+            );
+            return Some((surface.owner, scope));
         }
         let parent = world.get::<ChildOf>(entity)?;
         entity = parent.parent();
@@ -112,15 +114,16 @@ pub(crate) fn register_action(
     functions.register(
         callback,
         move |In(source): In<Entity>, mut world: bevy::ecs::world::DeferredWorld| {
-            let Some(scope) = authored_action_scope(&world, source) else {
+            let Some((owner, scope)) = authored_action_origin(&world, source) else {
                 return;
             };
-            world.trigger(RuntimeUiAction {
+            let action = RuntimeUiAction {
                 scope,
                 action: action.clone(),
                 source,
                 parameters: HookValue::Map(Vec::new()),
-            });
+            };
+            emit_action(&mut world, owner, action);
         },
     );
 }
@@ -134,30 +137,73 @@ pub(crate) fn register_dynamic_action(functions: &mut HtmlFunctions) {
     functions.register(
         DYNAMIC_ACTION_CALLBACK,
         |In(source): In<Entity>, mut world: bevy::ecs::world::DeferredWorld| {
-            let Some(tags) = world.get::<Tags>(source) else {
-                return;
-            };
-            let action = tags.tags().get("action").cloned().unwrap_or_default();
-            let Some(scope) = authored_action_scope(&world, source) else {
-                return;
-            };
-            let form_id = tags.tags().get("ui_form").map(String::as_str);
-            let form_values = form_id.and_then(|form_id| {
-                world
-                    .get_resource::<RuntimeUiForms>()
-                    .filter(|forms| forms.owner_twin_id == scope.owner_twin_id)
-                    .and_then(|forms| forms.forms.get(form_id))
-                    .map(|form| &form.values)
-            });
-            let parameters = runtime_ui_action_parameters(tags, form_values);
-            world.trigger(RuntimeUiAction {
-                scope,
-                action,
-                source,
-                parameters,
-            });
+            emit_authored_action(&mut world, source, "action", Vec::new());
         },
     );
+}
+
+/// Emit the action an element names in its tag `name`, with the element's tags
+/// and form and `more` as parameters.
+pub(crate) fn emit_authored_action(
+    world: &mut bevy::ecs::world::DeferredWorld,
+    source: Entity,
+    name: &str,
+    more: Vec<(String, HookValue)>,
+) {
+    let Some(tags) = world.get::<Tags>(source) else {
+        return;
+    };
+    let action = tags.tags().get(name).cloned().unwrap_or_default();
+    let Some((owner, scope)) = authored_action_origin(world, source) else {
+        return;
+    };
+    let form_id = tags.tags().get("ui_form").map(String::as_str);
+    let form_values = form_id.and_then(|form_id| {
+        world
+            .get_resource::<RuntimeUiForms>()
+            .and_then(|forms| forms.form_in_scope(&scope, form_id))
+            .map(|form| &form.values)
+    });
+    let mut parameters = runtime_ui_action_parameters(tags, form_values);
+    if let HookValue::Map(fields) = &mut parameters {
+        fields.extend(more);
+    }
+    let action = RuntimeUiAction {
+        scope,
+        action,
+        source,
+        parameters,
+    };
+    emit_action(world, owner, action);
+}
+
+/// An element whose `tag:ui_drag_action` is emitted when a drag starts on it.
+#[derive(Component)]
+pub(crate) struct DragAction;
+
+/// Let the elements that name a `ui_drag_action` be dragged.
+pub(crate) fn sync_drag_actions(
+    mut commands: Commands,
+    elements: Query<(Entity, &Tags), (Changed<Tags>, Without<DragAction>)>,
+) {
+    for (entity, tags) in &elements {
+        if tags.tags().contains_key("ui_drag_action") {
+            commands
+                .entity(entity)
+                .try_insert((DragAction, Pickable::default()))
+                .observe(begin_drag_action);
+        }
+    }
+}
+
+fn begin_drag_action(
+    mut event: On<bevy::picking::events::PointerDragStart>,
+    mut world: bevy::ecs::world::DeferredWorld,
+) {
+    if event.button == PointerButton::Primary {
+        event.propagate(false);
+        emit_authored_action(&mut world, event.entity, "ui_drag_action", Vec::new());
+    }
 }
 
 /// Bridge HUI's namespaced HTML class tag to Flair's retained class list.
@@ -208,7 +254,7 @@ pub(crate) struct RuntimeUiPressCallbacks(pub(crate) Vec<String>);
 
 pub(crate) fn dispatch_runtime_ui_press(
     mut press: On<bevy::picking::events::PointerPress>,
-    callbacks: Query<(), With<RuntimeUiPressCallbacks>>,
+    callbacks: Query<(), (With<RuntimeUiPressCallbacks>, Without<table::TreeRow>)>,
     mut commands: Commands,
 ) {
     if press.button != PointerButton::Primary || !callbacks.contains(press.entity) {
@@ -220,32 +266,53 @@ pub(crate) fn dispatch_runtime_ui_press(
 
 /// Route Escape through the same authored semantic action path as a button.
 /// The runtime owns only the key-to-dismiss primitive; Rhai owns the resulting
-/// lifecycle decision. An open menu takes the key first.
+/// lifecycle decision. The system layer takes the key first, then an open menu.
 pub(crate) fn dismiss_runtime_ui(
     keys: Res<ButtonInput<KeyCode>>,
-    menus: Query<(), With<bevy_ui_widgets::MenuPopup>>,
+    menus: Query<Entity, With<bevy_ui_widgets::MenuPopup>>,
+    parents: Query<&ChildOf>,
     roots: Query<(Entity, &RuntimeUiSurface, &Visibility)>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     scene: Option<Res<lunco_core::SceneTransitionCoordinator>>,
     exposures: Res<EngineExposures>,
     mut commands: Commands,
 ) {
-    if !keys.just_pressed(KeyCode::Escape) || !menus.is_empty() {
+    if !keys.just_pressed(KeyCode::Escape) {
         return;
     }
-    let Some((source, surface, _)) = roots.iter().find(|(_, surface, visibility)| {
-        surface.dismiss_action.is_some() && matches!(*visibility, Visibility::Visible)
-    }) else {
+    let dismissible = || {
+        roots.iter().filter(|(_, surface, visibility)| {
+            surface.dismiss_action.is_some() && matches!(*visibility, Visibility::Visible)
+        })
+    };
+    // One modal system surface shows at a time, above the others. Escape in a
+    // popup of the surface closes the popup only.
+    let system = dismissible()
+        .filter(|(_, surface, _)| surface.owner == RuntimeUiSurfaceOwner::System)
+        .max_by_key(|(_, surface, _)| surface.modal);
+    if system.is_some_and(|(root, ..)| {
+        menus
+            .iter()
+            .any(|menu| parents.iter_ancestors(menu).any(|parent| parent == root))
+    }) {
+        return;
+    }
+    let Some((source, surface, _)) = system.or_else(|| dismissible().find(|_| menus.is_empty()))
+    else {
         return;
     };
     let Some(action) = surface.dismiss_action.clone() else {
         return;
     };
     let scope = surface.action_scope(workspace.as_deref(), scene.as_deref(), Some(&exposures));
-    commands.trigger(RuntimeUiAction {
-        scope,
-        action,
-        source,
-        parameters: HookValue::Map(Vec::new()),
+    let owner = surface.owner;
+    commands.queue(move |world: &mut World| {
+        let action = RuntimeUiAction {
+            scope,
+            action,
+            source,
+            parameters: HookValue::Map(Vec::new()),
+        };
+        emit_action(&mut world.into(), owner, action);
     });
 }

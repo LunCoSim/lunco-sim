@@ -8,9 +8,12 @@
 
 use bevy::prelude::*;
 use lunco_command_contracts::{Ack, OpId};
-use lunco_core::{Command, on_command, register_commands};
+use lunco_core::{
+    ActiveCommandId, Command, CommandOutcome, CommandResults, on_command, register_commands,
+};
 use lunco_doc::DocumentId;
 use lunco_doc_bevy::NewDocument;
+use lunco_twin::{DocumentKindId, DocumentKindMeta, DocumentKindRegistry};
 
 use crate::ModelicaDocuments;
 
@@ -115,19 +118,51 @@ pub fn on_create_new_scratch_model(
 
 /// The Modelica kind of the generic `NewDocument`.
 #[on_command(NewDocument)]
-pub fn on_new_modelica_document(trigger: On<NewDocument>, mut commands: Commands) {
+pub fn on_new_modelica_document(
+    trigger: On<NewDocument>,
+    active: Res<ActiveCommandId>,
+    mut results: ResMut<CommandResults>,
+    mut commands: Commands,
+) {
     if trigger.event().kind == "modelica" {
-        commands.trigger(CreateNewScratchModel::default());
+        // The created model's result is this command's result.
+        if let Some(id) = active.get() {
+            results.insert(id, CommandOutcome::Pending);
+        }
+        let active = active.clone();
+        commands.queue(move |world: &mut World| {
+            lunco_api::executor::trigger_command_with_context(
+                world,
+                CreateNewScratchModel::default(),
+                active,
+                None,
+            );
+        });
     }
 }
 
 register_commands!(on_create_new_scratch_model, on_new_modelica_document);
 
-/// Registers [`CreateNewScratchModel`] and the Modelica `NewDocument`.
+/// Registers the Modelica document kind, [`CreateNewScratchModel`] and the
+/// Modelica `NewDocument`.
 pub struct UntitledModelCommandsPlugin;
 
 impl Plugin for UntitledModelCommandsPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<DocumentKindRegistry>();
+        app.world_mut()
+            .resource_mut::<DocumentKindRegistry>()
+            .register(
+                DocumentKindId::new("modelica"),
+                DocumentKindMeta {
+                    display_name: "Modelica Model".into(),
+                    extensions: vec!["mo"],
+                    can_create_new: true,
+                    default_filename: Some("NewModel.mo"),
+                    uri_scheme: Some("modelica"),
+                    manifest_section: Some("modelica"),
+                },
+            );
         register_all_commands(app);
     }
 }

@@ -1,0 +1,93 @@
+#usda 1.0
+(
+    defaultPrim = "RoverArray"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "RoverArray" (
+    prepend references = @lunco://components/power/solar_panel.usda@</SolarPanel>
+    doc = "Fixed rover array. Mount the 20 mm backing frame 35 mm above the deck. The two rails inherit its footprint and leave the underside ventilated."
+)
+{
+    over "PanelFrame"
+    {
+        def Xform "Rail_L" (
+            prepend references = </DeckRail>
+        )
+        {
+            custom double3 xformOp:translate = (-0.425, 0.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+        def Xform "Rail_R" (
+            prepend references = </DeckRail>
+        )
+        {
+            custom double3 xformOp:translate = (0.425, 0.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+}
+
+def Xform "DeckRail" (
+    doc = "Aluminium channel with a graphite isolation foot, in the unit backing plate frame."
+)
+{
+    def Cube "Channel" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        custom bool physics:collisionEnabled = false
+        custom double3 xformOp:translate = (0.0, -1.25, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (0.021, 1.5, 0.94)
+        custom rel material:binding = </DeckRail/Channel/Finish>
+        def Material "Finish" (
+            prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/SatinAluminium>
+        )
+        {
+        }
+    }
+    def Cube "Foot" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        custom bool physics:collisionEnabled = false
+        custom double3 xformOp:translate = (0.0, -2.125, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (0.036, 0.25, 0.96)
+        custom rel material:binding = </DeckRail/Foot/Finish>
+        def Material "Finish" (
+            prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/GraphiteLaminate>
+        )
+        {
+        }
+    }
+}
+
+def Xform "SkidArray" (
+    prepend references = @lunco://components/power/solar_panel.usda@</SolarPanel>
+    doc = "Skid rover array with transverse supports and split collars at the two antenna stations. The 1.80 m by 3.20 m cell surface supplies 5.76 square metres of collecting area."
+)
+{
+    double parameters:area = 5.76
+    def Xform "Mount" (
+        prepend references = @lunco://components/power/skid_deck_mount.usda@</DeckMount>
+    )
+    {
+    }
+    over "PanelFrame"
+    {
+        double3 xformOp:scale = (1.9, 0.02, 3.3)
+    }
+    over "PanelSurface"
+    {
+        double3 xformOp:scale = (1.8, 0.003, 3.2)
+    }
+    over "Environment"
+    {
+        point3f[] points = [(-0.6000000238418579, 0.014499999582767487, -1.100000023841858), (0.0, 0.014499999582767487, -1.100000023841858), (0.6000000238418579, 0.014499999582767487, -1.100000023841858), (-0.6000000238418579, 0.014499999582767487, 0.0), (0.0, 0.014499999582767487, 0.0), (0.6000000238418579, 0.014499999582767487, 0.0), (-0.6000000238418579, 0.014499999582767487, 1.100000023841858), (0.0, 0.014499999582767487, 1.100000023841858), (0.6000000238418579, 0.014499999582767487, 1.100000023841858)]
+    }
+}

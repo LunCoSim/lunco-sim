@@ -43,7 +43,8 @@ pub async fn load_library_class(
         lunco_modelica_runtime::source_asset::read_admitted_file(path, admission).await?
     };
     let path = resolved.path.as_path();
-    let key = path.to_string_lossy().to_string();
+    let key = lunco_assets_runtime::library::library_file_uri(path)
+        .unwrap_or_else(|| path.to_string_lossy().into_owned());
     let bundled_ast =
         lunco_modelica_library::source_library::parsed_source_bundle().and_then(|bundle| {
             bundle

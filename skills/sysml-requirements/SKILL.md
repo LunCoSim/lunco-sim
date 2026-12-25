@@ -38,32 +38,20 @@ IR. Rhai selects providers, queries observations, orchestrates behavior, and
 formats evidence. A verification registry selects a scene and script but does
 not duplicate requirement text or thresholds.
 
-Windowed LunCoSim builds with the `sysml` feature also provide the
-**SysML Requirements** panel in `View → Editor`. It reads the active Twin's
-prepared analysis, displays requirement documentation, formal `require`
-criteria, resolved `verify` cases, parser diagnostics, and source locations.
-Selecting **SysML Requirements** from another perspective opens its owning
-Editor perspective. The panel starts with applied requirement usages and a
-compact statement-led list. **Filters and columns** contains secondary controls.
-**Definitions** includes reusable declarations; **All columns** restores the detailed table. The requirement column expands with its dock; resize
-the result columns to adjust the space available for statements. Search and
-independent status filters narrow the list.
-**Passed first** is the default ordering: current-revision passing requirement
-evidence comes first, with column sorting within each group. **Column order**
-sorts the entire list by its selected column. Neither option changes evidence,
-execution, or coverage status. Summary cards use the selected usage/definition
-scope. The docked detail pane
-retains the complete statement, source and evidence. Source links such as **Open usage source** and **Open definition source** open
-the canonical `SysmlDocument` at the declaration or diagnostic location.
-**Save source** applies revision-checked `ApplySysmlOps` and
-`SaveDocument` commands. The text editor is read-only when the document is
-not writable or its source revision conflicts with the open draft. Source actions
-use a large resizable window with visible save controls and horizontal scrolling.
-`SysmlRequirementsState` owns retained drafts and retires them on `TwinClosed`,
-even when the panel is hidden.
+Windowed LunCoSim builds with the `sysml` feature show the prepared analysis of the
+active Twin in the Editor perspective: the **SysML Requirements** table, the
+**Requirement Details** of the one chosen, and the **SysML model** view of the Twin
+panel. [24-domain-sysml.md](../../docs/architecture/24-domain-sysml.md) describes
+them. Commands drive them: `SelectSysmlRequirement`, `RunSysmlTests` (`chosen`,
+`failed` or `all`), `StopSysmlTests` and `OpenSysmlProblem`; read the table with
+`InspectRuntimeUiTables { surface: "sysml_requirements" }`.
 
-The presentation model rebuilds when Twin, analysis, source-document, or
-evidence inputs change. Empty lifecycle queues are read before a mutable
+Sources open in the shared source editor. Saving a file there starts a new
+analysis. Scripts edit a `SysmlDocument` with revision-checked `ApplySysmlOps` and
+`SaveDocument`.
+
+The presentation model rebuilds when Twin, analysis or evidence inputs
+change. Empty lifecycle queues are read before a mutable
 registry drain; idle publishing must not mark documents changed. Use
 `sysml_requirements_rebuild` input flags when profiling repeated rebuilds.
 
@@ -72,33 +60,13 @@ state, including dirty drafts. Twin replacement dispatches that command for
 every resident SysML document. Pending filesystem opens are admitted with an
 exact runtime owner and cannot install after that Twin closes.
 
-The panel presents three independent status dimensions with separate filters:
-structured requirement evidence, linked scene-test execution, and model
-coverage (`require` criteria and resolved `verify` links). Requirement details
-show evidence channel, verification identity, source revision, simulation tick,
-and captured check results. Up to 64 check details are retained per requirement;
-aggregate check and failure counts remain available for larger reports.
-Running a mapped case uses the same production headless scene-test runner as
-the CLI; the panel shows elapsed time and live output, supports cancellation,
-and retains the run summary and output for the Twin session. Save or discard
-open SysML edits before running because tests read saved Twin files. Results
-are cleared when their Twin closes. The panel lives in the existing workbench
-Editor alongside the other native document tools.
-
-The **Traceability** view maps one requirement's declared subject types,
-explicit standard `satisfy` relationships, resolved `verify` cases, Twin test
-registrations, run outcomes, and source-revision-scoped evidence. Do not treat a
-subject type as a satisfy link or infer missing relationships. Source-backed
-nodes navigate to their analyzed declarations, and a mapped test can run from
-the map. The **Structure** view presents a filterable package/part/item/
-interface/port/connection hierarchy from the same prepared analysis and opens
-selected elements at their source lines. Its parent and contained-declaration
-actions navigate actual ownership; its
-searchable parameter table displays typed constants with source expressions on
-hover. The outline and detail pane scroll independently; compact docks collapse
-the outline so parameter values remain reachable. Traceability stages scroll
-vertically rather than requiring a wide canvas. This is source navigation, not
-BDD/IBD diagram authoring or a general-purpose SysML editor.
+Evidence, linked tests and model coverage (`require` criteria and resolved
+`verify` links) stay separate status dimensions. Up to 64 checks are retained per
+requirement; counts remain available for larger reports. A mapped test runs through
+the same production headless scene-test runner as the CLI, reads saved files, and
+its result is kept until its Twin closes. Do not treat a subject type as a satisfy
+link or infer missing relationships. The model view is navigation, not BDD/IBD
+diagram authoring or a general-purpose SysML editor.
 
 ### Preserve declared collection shape
 
@@ -817,17 +785,23 @@ implement an ad-hoc Rhai cache that outlives one evaluation.
 One command answers pass or fail for a whole Twin:
 
 ```bash
-"$LUNCOSIM_BIN" test-twin --twin /work/rover-twin [--max-ticks N] [--readiness-timeout SECS]
+"$LUNCOSIM_BIN" test-twin --twin /work/rover-twin [--case TEXT]... [--jobs N] \
+    [--case-timeout SECS] [--logs DIR] [--max-ticks N] [--readiness-timeout SECS]
 ```
 
 It runs the `ValidateTwin` preflight (namespaces and every loadable scene),
 then each `[verification]` case in its own headless `luncosim test --scene
 <scene> --verification <name>` process, and prints one line per case:
-`PASS`, `FAIL` or `NO-VERDICT`, followed by the case's verdict and detail
-lines. The header names the engine version and build. The LunCo Modelica
+`PASS`, `FAIL`, `NO-VERDICT` or `TIMEOUT`, with its wall time and the path of
+its log, followed by the case's verdict and detail lines. `--case TEXT` runs
+only the cases whose name contains TEXT, `--jobs N` runs N cases side by side
+(the lines still come in the manifest's order), `--case-timeout SECS` stops a
+case that runs longer, and `--logs DIR` chooses where each case's whole output
+is kept. The header names the engine version and build. The LunCo Modelica
 library ships inside the engine, so the engine version is also the library
 version. The exit code is 0 only when the preflight passed and every case
-passed; it is 1 otherwise, and 2 for bad arguments or a Twin with no case. The
+passed; it is 1 otherwise, and 2 for bad arguments, a Twin with no case, or a
+`--case` that selects none. The
 diagnostic flags are forwarded to each case. `run_scene_tests.sh` checks the
 contract on `assets/scenes/fixtures/twin_verification_suite`, which has one
 passing and one failing case.
@@ -862,28 +836,22 @@ example, stale-source rejection or a safety-critical missing relationship).
 `--validate` alone cannot prove any of these runtime facts.
 
 In the desktop workbench, open **Editor → SysML Requirements** to inspect the
-active Twin, search requirements, filter by evidence, test, and coverage status,
-and open a linked source at its declaration. A failed structured check also
-offers direct navigation to the associated requirement declaration. The view
+active Twin: search the requirements, narrow them down by status and open a
+source at its declaration. The view
 projection reacts to active Twin/root/manifest/file-index and SysML domain
 changes, not to unrelated document focus or USD editor tabs. Opening or closing
 USD editors must not rebuild the SysML model; source, evidence, manifest, and
 Twin lifecycle changes must still invalidate it.
-The detail pane initially selects a requirement with a Twin-mapped test when one is
-available. **Run selected** runs the distinct mapped cases
-for the selected requirement. **Run mapped** runs each distinct case
-linked from any requirement once, sequentially. The completed suite retains its
-source revision and outcome counts; **Show failures** filters the list to
-failed requirements and **Rerun failed** runs only failed cases. The active
-suite shows progress and can be stopped. The child runner returns a versioned
-structured report with its verdict, bounded typed check evidence, and
-runner-level reasons for readiness failures, runtime faults, and exhausted
-limits. Failure identity, component/path, message, actual, and expected values
-come from this report rather than output-text parsing. Bounded captured output
-remains available for diagnostics. Requirements without a resolved `verify`
-link or Twin test mapping remain visible as coverage gaps and are skipped. Save
-or discard open SysML edits before running; the runner reads the saved Twin
-source.
+**Run its tests** runs the mapped tests of the requirement in Requirement Details,
+**Run all tests** each mapped test once, one after another, and **Run the failed
+again** those that failed in the last run. The progress shows and the run can be
+stopped. The child runner returns a versioned structured report with its verdict,
+bounded typed check evidence, and runner-level reasons for readiness failures,
+runtime faults, and exhausted limits. Failure identity, component/path, message,
+actual, and expected values come from this report rather than output-text parsing.
+The end of the captured output is in Requirement Details. Requirements without a
+resolved `verify` link or Twin test mapping stay visible as coverage gaps and are
+skipped. Save the sources before running; the runner reads the saved Twin source.
 
 `sysml_requirement_checks::finish` streams typed formal-constraint results even
 for suites with fewer than 64 checks; observation-rich results can exceed a
@@ -891,36 +859,6 @@ single event's byte budget. The terminal report marks streamed details and
 their expected event count. Preserve source provenance and the per-result
 identity when consuming this path; an empty inline result array is not missing
 evidence when the declared streamed results were received.
-
-The overview separates requirement usages, definitions, and source-file counts.
-Its actionable counters filter missing formal `require` criteria, missing
-`verify` links, unmapped Twin tests, or mapped tests without a current result.
-The virtualized table sorts by visible ID, kind, source, evidence, Twin test,
-model coverage, or overall status, keeping those status dimensions in separate
-columns. Click a header to sort, drag its dotted handle to reorder it, and drag
-its divider to resize. Role cells say Definition or Usage, and source cells
-show the file name and line. Narrow docks use selectable cards; **All columns** opens the detailed table.
-The docked Requirement details panel follows the selected row in the right Editor pane. It summarizes
-the formal criterion, declared subjects, explicit `satisfy` links, verification
-mappings, and evidence. Use **Open full traceability** to move to the complete
-map. The action focuses SysML Requirements before showing its Traceability tab. When a
-verification case has no Twin test mapping, **Open Twin test mapping** opens
-the active Twin's `twin.toml` in the source viewer. The missing-verify counter
-applies to usages; unmapped counts flag elements with at least one unmapped
-case, and not-run counts flag elements whose mapped cases have no current
-result. Details show a usage statement or,
-when absent, text from an unambiguously resolved definition, with separate
-source links. Each verification case shows its scene path near **Run mapped
-test**.
-
-Status explanations live on column-heading and status-label hints. **Status
-details** opens aggregate counts on demand; the main workspace does not expand
-a status reference. Summary cards use stacked text and native button focus,
-disabled, and selected states. Their counts describe requirement entries;
-run-button counts describe unique mapped tests. The selected requirement's
-statement precedes source metadata. The application catalog exposes
-**Scenarios → LunCoSim → SysML Requirements**, an authored Rhai tour using the
-active Twin and existing guided-tour commands.
 
 The overall status is `VERIFIED` only when the analyzed model has no source
 diagnostics, a formal `require` criterion exists, all `verify` links map to Twin
@@ -941,7 +879,7 @@ Read the three status dimensions separately; they answer different questions:
 - **Test execution** is per linked scene test. `PASS`, `FAIL`, `INCONCLUSIVE`,
   and `ERROR` are authored standard verdicts; `PARTIAL` means some linked tests passed while others still
   need results. `NOT RUN` means mapped tests have no current result. If evidence
-  already passed, Requirement details directs the user to **Run mapped test**.
+  already passed, **Run the test** in Requirement Details is what is left.
   `RUNNING`
   includes elapsed time; `CANCELLED` has no verdict; `STALE` belongs to an older
   source revision; `NO VERDICT` means the runner finished without a verdict;

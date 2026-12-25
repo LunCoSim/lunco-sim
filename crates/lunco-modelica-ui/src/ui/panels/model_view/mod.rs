@@ -11,9 +11,10 @@ pub mod render;
 //   - `crate::model_tabs`       — ModelTabs
 //   - `lunco_modelica_index::doc_extract` — extract_documentation
 //   - `crate::sim_default`      — default_simulation_class, RunTargetOverrides, …
+pub(crate) use context::resolve_tab_target;
 pub use context::sync_active_tab_to_doc;
 pub use render::ModelViewPanel;
-pub(crate) use render::{on_fast_run_setup_requested, on_sync_model_tab_requested};
+pub(crate) use render::on_sync_model_tab_requested;
 
 use crate::model_tabs::ModelTabs;
 use crate::model_tabs_types::TabRenderContext;

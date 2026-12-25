@@ -1,0 +1,10 @@
+@import "log_panel.css";
+
+/* The kind of a change colours its row. */
+.table-row-plain .table-cell { color: var(--text-color); }
+.table-row-added .table-cell { color: var(--ok-color); }
+.table-row-removed .table-cell { color: var(--danger-color); }
+.table-row-changed .table-cell { color: var(--caution-color); }
+.table-row-linked .table-cell { color: var(--accent-color); }
+.table-row-unlinked .table-cell { color: var(--caution-color); }
+.table-row-session .table-cell { color: var(--muted-color); }

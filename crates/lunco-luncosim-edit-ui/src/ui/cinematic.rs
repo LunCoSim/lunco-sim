@@ -7,43 +7,39 @@
 //! `docs/architecture/51-cinematic-camera.md`.
 //!
 //! **A command, not a click observer.** The capture needs the grid hierarchy
-//! (`ChildOf`/`Grid`/`CellCoord`) to resolve a grid-absolute pose, which a
-//! `Panel` cannot query — it only reaches resources and single components. So
-//! the panel triggers [`AddCameraHere`] and an observer does the work, which
-//! also makes the verb reachable from rhai / the HTTP API / MCP for free rather
-//! than trapping it behind a button.
+//! (`ChildOf`/`Grid`/`CellCoord`) to resolve a grid-absolute pose. The panel's
+//! button sends [`AddCameraHere`], as rhai, the HTTP API and MCP can.
 //!
 //! Authoring goes through the simulation-owned `AddCameraPrim`, one
 //! `ApplyUsdOps` undo unit, never a direct ECS spawn: that is what
 //! puts the new camera in the journal, the undo stack, the save file and the
 //! network — an edit that bypasses it escapes all four.
 //!
-//! The panel also carries the **transport** (restart / play / loop / scrub) and
-//! toggles the **trajectory overlay**, so authoring a shot and replaying it are
-//! one docked surface in Build mode rather than a floating pill.
+//! The panel, `assets/ui/cinematic.html`, also plays the scene's camera path
+//! (`CameraPathTransport`) and shows its **trajectory overlay**
+//! ([`ShowCameraPaths`]). [`publish_cinematic`] fills its namespace.
 
 use bevy::camera::RenderTarget;
 use bevy::prelude::*;
-use bevy_egui::egui;
 use big_space::prelude::{CellCoord, Grid};
 use lunco_core::{Command, on_command, register_commands};
+use lunco_exposure_core::EngineExposures;
 use lunco_render::SceneCamera;
-use lunco_time::{ControlAnimation, Playback, TransportMode};
+use lunco_time::{Playback, TransportMode};
+use lunco_ui::RuntimeUiForms;
 use lunco_usd_bevy_camera::camera_path::{AimMode, CameraPath};
 use lunco_usd_bevy_scene::UsdPrimPath;
 use lunco_usd_geometry::curve::{eval_curve, eval_curve_tangent};
 use lunco_viewport_core::SceneViewport;
-use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
+use lunco_workbench_core::{PanelId, WorkbenchSnapshot};
 
 /// How many points to sample along a camera path when drawing it. The authored
 /// keys are the shot; this is just how finely the polyline approximates the
 /// interpolation between them.
 const PATH_SAMPLES: usize = 96;
 
-/// The camera path the panel's transport drives.
-///
-/// A path owns a per-object driven clock. A `Panel` cannot run queries, so a
-/// system publishes the authoritative domain here for it to read.
+/// The camera path that the Cinematic panel shows. A path owns a per-object driven
+/// clock.
 #[derive(Resource, Default)]
 pub struct CinematicTarget {
     /// The active path's driven domain, or `None` when no unique authored path
@@ -53,7 +49,7 @@ pub struct CinematicTarget {
 
 impl lunco_core::SceneResource for CinematicTarget {}
 
-/// Publish the sole authored camera path's domain for the panel to drive.
+/// Find the sole authored camera path's domain.
 ///
 /// Multiple camera paths require an explicit selection; entity/archetype order
 /// is not a camera ownership contract.
@@ -311,167 +307,78 @@ fn on_add_camera_here(
     Ok(lunco_core::CommandOutcome::Pending)
 }
 
-register_commands!(on_add_camera_here);
+/// Panel id, exposure namespace and form id.
+const CINEMATIC: &str = "cinematic_tools";
 
-/// Cinematic palette — capture views, list the scene's cameras.
-pub struct CinematicPanel;
-
-impl Panel for CinematicPanel {
-    fn id(&self) -> PanelId {
-        PanelId("cinematic_tools")
-    }
-    fn title(&self) -> String {
-        "Cinematic".into()
-    }
-    fn menu_group(&self) -> lunco_workbench_core::PanelMenuGroup {
-        lunco_workbench_core::PanelMenuGroup::Builder
-    }
-
-    fn default_slot(&self) -> PanelSlot {
-        PanelSlot::SideBrowser
-    }
-    fn transparent_background(&self) -> bool {
-        true
-    }
-
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        ctx.panel_content_frame().show(ui, |ui| {
-            ui.heading("Cinematic");
-            ui.add_space(4.0);
-
-            if ui
-                .button("Add Camera Here")
-                .on_hover_text("Capture the current view as a new Camera prim in the scene")
-                .clicked()
-            {
-                ctx.trigger(AddCameraHere { name: None });
-            }
-            ui.label("Fly the view, then capture — the camera is authored into");
-            ui.label("the scene and saved with it.");
-
-            ui.add_space(6.0);
-            let show = ctx.resource::<CinematicViz>().is_some_and(|v| v.show_paths);
-            let mut show_mut = show;
-            if ui
-                .checkbox(&mut show_mut, "Show camera paths")
-                .on_hover_text("Draw camera trajectories and aim guides while editing. Hidden in mission views and recordings.")
-                .changed()
-            {
-                ctx.set_resource(CinematicViz {
-                    show_paths: show_mut,
-                });
-            }
-
-            ui.separator();
-            transport_section(ui, ctx);
-        });
-    }
+/// Draw the scene's camera paths while editing, or stop drawing them.
+#[Command(default, window)]
+pub struct ShowCameraPaths {
+    /// Whether the paths are drawn.
+    pub show: bool,
 }
 
-/// Transport for the animation preview — restart / play / loop / scrub.
-///
-/// Every control dispatches the one [`ControlAnimation`] verb, so this panel,
-/// the inspector's transport, rhai and the HTTP/MCP API all drive a single code
-/// path.
-fn transport_section(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-    // Drive the active camera path's own clock. A missing or ambiguous path is
-    // an explicit no-target state, not permission to control another domain.
-    let path_domain = ctx.resource::<CinematicTarget>().and_then(|t| t.domain);
-    let Some(domain) = path_domain else {
-        ui.label("No unique authored camera path is active.");
-        return;
-    };
-    let target = path_domain;
-    let Some(pb) = ctx.get::<Playback>(domain) else {
-        ui.label("The active camera path has no playback domain.");
-        return;
-    };
-    let (start, end, head, rate, looping) = (pb.start, pb.end, pb.head, pb.rate, pb.looping);
-    let playing = matches!(pb.mode, TransportMode::Playing);
-    let bounded = end > start;
+#[on_command(ShowCameraPaths)]
+fn on_show_camera_paths(trigger: On<ShowCameraPaths>, mut viz: ResMut<CinematicViz>) {
+    viz.show_paths = trigger.event().show;
+}
 
-    ui.horizontal(|ui| {
-        // Restart = seek-to-start AND play, in one verb. Seeks to `start`, not a
-        // literal 0.0: `step_playhead` clamps to [start, end], so on a clip that
-        // starts late a hardcoded 0 lands outside the range and snaps forward on
-        // the next step.
-        if lunco_workbench_widgets::icon_button(
-            ui,
-            lunco_workbench_widgets::UiIcon::Back,
-            "Restart the camera move from the beginning",
-        )
-        .clicked()
-        {
-            ctx.trigger(ControlAnimation {
-                target,
-                playing: Some(true),
-                seek_secs: Some(start),
-                ..default()
-            });
-        }
-        let (icon, hint) = if playing {
-            (lunco_workbench_widgets::UiIcon::Pause, "Pause")
-        } else {
-            (lunco_workbench_widgets::UiIcon::Play, "Play")
-        };
-        if lunco_workbench_widgets::icon_button(ui, icon, hint).clicked() {
-            ctx.trigger(ControlAnimation {
-                target,
-                playing: Some(!playing),
-                ..default()
-            });
-        }
-        let mut loop_mut = looping;
-        if ui
-            .add_enabled(bounded, egui::Checkbox::new(&mut loop_mut, "Loop"))
-            .on_hover_text("Loop at the end instead of stopping")
-            .on_disabled_hover_text("Needs a bounded clip range — nothing is keyed yet")
-            .changed()
-        {
-            ctx.trigger(ControlAnimation {
-                target,
-                looping: Some(loop_mut),
-                ..default()
-            });
-        }
-    });
+register_commands!(on_add_camera_here, on_show_camera_paths);
 
-    if !bounded {
-        ui.label("No keyed animation in this scene yet.");
-        return;
-    }
+fn cinematic_visible(workbench: Option<Res<WorkbenchSnapshot>>) -> bool {
+    workbench.is_some_and(|snapshot| snapshot.is_panel_visible(PanelId(CINEMATIC)))
+}
 
-    // Scrub — the other half of the author loop (scrub → fly → capture).
-    let mut t = head;
-    if ui
-        .add(
-            egui::Slider::new(&mut t, start..=end)
-                .fixed_decimals(1)
-                .suffix(" s")
-                .text("Time"),
-        )
-        .changed()
-    {
-        ctx.trigger(ControlAnimation {
-            target,
-            seek_secs: Some(t),
-            ..default()
-        });
+/// Fill the `cinematic_tools` namespace that `assets/ui/cinematic.html` shows.
+fn publish_cinematic(
+    mut exposures: ResMut<EngineExposures>,
+    mut forms: ResMut<RuntimeUiForms>,
+    viz: Res<CinematicViz>,
+    target: Res<CinematicTarget>,
+    q_playback: Query<&Playback>,
+) {
+    let playback = target.domain.and_then(|domain| q_playback.get(domain).ok());
+    let mut fields = vec![("show_paths", viz.show_paths.to_string())];
+    exposures.retain_across_scenes(CINEMATIC);
+    let mut surface = exposures.writer(CINEMATIC);
+    surface.property(
+        "state",
+        match playback {
+            None => "no_path",
+            Some(playback) if keyed(playback) => "moving",
+            Some(_) => "still",
+        },
+    );
+    if let Some(playback) = playback {
+        surface.property("playing", matches!(playback.mode, TransportMode::Playing));
+        fields.extend([
+            ("looping", playback.looping.to_string()),
+            ("rate", playback.rate.to_string()),
+        ]);
+        if keyed(playback) {
+            surface.property("time_start", playback.start);
+            surface.property("time_end", playback.end);
+            fields.push(("seek_secs", format!("{:.1}", playback.head)));
+        }
     }
-    let mut r = rate;
-    if ui
-        .add(
-            egui::Slider::new(&mut r, 0.0..=4.0)
-                .fixed_decimals(2)
-                .suffix("×")
-                .text("Rate"),
-        )
-        .changed()
-    {
-        ctx.trigger(ControlAnimation {
-            target,
-            rate: Some(r),
-            ..default()
-        });
-    }
+    surface.visible(true);
+    forms
+        .bypass_change_detection()
+        .follow_application(CINEMATIC, fields);
+}
+
+pub(super) fn install(app: &mut App) {
+    register_all_commands(app);
+    app.add_systems(
+        Update,
+        publish_cinematic
+            .in_set(lunco_workbench_core::view_model::ViewModelSet)
+            .after(lunco_workbench_core::WorkbenchSnapshotPublishSet)
+            .run_if(cinematic_visible)
+            .run_if(super::publication_due()),
+    );
+}
+
+/// Whether the path has a clip to play.
+fn keyed(playback: &Playback) -> bool {
+    playback.end > playback.start && playback.start.is_finite() && playback.end.is_finite()
 }

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Shared native source adapter. Missing roots are allowed for unpopulated
 /// cache tiers; existing paths must resolve inside their owning directory.
+#[derive(Debug)]
 pub struct NativeAssetReader {
     roots: Vec<PathBuf>,
 }

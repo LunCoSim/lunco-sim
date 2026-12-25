@@ -1,0 +1,26 @@
+<template>
+  <!-- A graph HUD: a window over the scene with up to four charts (crates/lunco-viz/src/ui/graph_hud.rs). -->
+  <property name="title">Telemetry</property>
+  <property name="parameters">Parameters</property>
+  <property name="hud">0</property>
+  <node id="graph-hud" tag:class="hud-window">
+    <node tag:class="hud-head" tag:ui_drag_handle="true">
+      <text tag:class="hud-title">{title}</text>
+      <node tag:class="hud-buttons">
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="graph_hud.options" tag:hud="{hud}"
+                tag:ui_tooltip="Choose the parameters and the size of this HUD"><text>{parameters}</text></button>
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="graph_hud.add"
+                tag:ui_tooltip="New graph HUD"><text>+</text></button>
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="graph_hud.close" tag:hud="{hud}"
+                tag:ui_tooltip="Close this HUD"><text>×</text></button>
+      </node>
+    </node>
+    <node tag:class="panel-empty" tag:ui_show="empty">
+      <text tag:class="panel-empty-title">Your simulation, in graphs</text>
+      <text tag:class="panel-note">Choose up to four measured parameters with the button above.</text>
+      <text tag:class="panel-note">Drag this window by its title, and its corner to size it.</text>
+    </node>
+    <node id="plot-cells" tag:class="plot-cells" tag:ui_show="!empty"></node>
+    <node tag:class="hud-grip" tag:ui_resize_handle="true"></node>
+  </node>
+</template>

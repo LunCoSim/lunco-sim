@@ -1,6 +1,11 @@
-//! Twin-scoped SysML requirements browsing, verification status, and source editing.
+//! The SysML panels of the workbench: the requirements of the active Twin with their
+//! evidence and tests, the details of one, and the model as a view of the Twin panel.
+//! Sources open in the shared source editor.
 
-mod panel;
+mod details;
+mod requirements;
+mod status;
+mod structure;
 #[cfg(not(target_arch = "wasm32"))]
 mod verification;
 #[cfg(target_arch = "wasm32")]
@@ -9,36 +14,73 @@ mod verification;
 mod view_model;
 
 use bevy::prelude::*;
-use lunco_workbench_core::WorkbenchPanelAppExt;
+use lunco_ui::RuntimeUiCapabilities;
+use lunco_workbench_core::{PanelId, WorkbenchSnapshot};
 
-pub use panel::SysmlRequirementsPanel;
-pub use view_model::SysmlRequirementsViewModel;
+pub use requirements::{OpenSysmlProblem, RunSysmlTests, SelectSysmlRequirement, StopSysmlTests};
+pub use view_model::{is_verification_evidence, record_verification_evidence};
 
-/// Installs the SysML requirements browser, docked detail pane, and typed read model.
+/// Installs the panels and what they show.
 pub struct SysmlUiPlugin;
 
 impl Plugin for SysmlUiPlugin {
     fn build(&self, app: &mut App) {
+        RuntimeUiCapabilities::provide(app, "sysml");
+        requirements::install(app);
         app.init_resource::<view_model::SysmlRequirementsViewModel>()
             .init_resource::<view_model::SysmlVerificationEvidence>()
-            .init_resource::<panel::SysmlRequirementPanelState>()
-            .init_resource::<panel::SysmlRequirementsState>()
-            .add_observer(panel::retire_requirement_panel_state)
+            .init_resource::<requirements::Chosen>()
             .init_resource::<verification::SysmlVerificationRuns>()
-            .register_panel(panel::SysmlRequirementsPanel::default())
-            .register_panel(panel::SysmlRequirementDetailsPanel)
-            .add_systems(Update, view_model::produce_sysml_requirements_view_model)
-            .add_systems(Update, verification::poll_sysml_verification_run)
+            .init_resource::<lunco_workbench_browser::BrowserSections>()
+            .add_systems(
+                Update,
+                (
+                    verification::poll_sysml_verification_run,
+                    view_model::produce_sysml_requirements_view_model,
+                    (
+                        requirements::publish_requirements
+                            .run_if(panel_visible(requirements::REQUIREMENTS)),
+                        details::publish_details.run_if(panel_visible(details::DETAILS)),
+                    )
+                        .run_if(publication_due()),
+                )
+                    .chain(),
+            )
             .add_observer(verification::start_sysml_verification)
             .add_observer(verification::start_sysml_verification_suite)
             .add_observer(verification::cancel_sysml_verification)
             .add_observer(verification::cancel_sysml_verification_suite)
             .add_observer(verification::clear_sysml_verification_results)
             .add_observer(view_model::capture_verification_evidence)
-            .add_observer(view_model::clear_verification_evidence_on_twin_closed);
-        app.init_resource::<lunco_workbench_core::app_close::AppCloseGuards>();
+            .add_observer(retire_closed_twin);
         app.world_mut()
-            .resource_mut::<lunco_workbench_core::app_close::AppCloseGuards>()
-            .register("sysml-source-editor", panel::close_guard);
+            .resource_mut::<lunco_workbench_browser::BrowserSections>()
+            .add(structure::STRUCTURE);
+    }
+}
+
+fn panel_visible(
+    panel: &'static str,
+) -> impl FnMut(Option<Res<WorkbenchSnapshot>>) -> bool + Clone {
+    move |workbench| workbench.is_some_and(|snapshot| snapshot.is_panel_visible(PanelId(panel)))
+}
+
+/// At most once per exposure period.
+fn publication_due() -> impl FnMut(Res<Time<Real>>) -> bool + Clone {
+    bevy::time::common_conditions::on_real_timer(std::time::Duration::from_secs_f32(
+        1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ,
+    ))
+}
+
+fn retire_closed_twin(
+    trigger: On<lunco_workspace::TwinClosed>,
+    mut evidence: ResMut<view_model::SysmlVerificationEvidence>,
+    model: Res<view_model::SysmlRequirementsViewModel>,
+    mut chosen: ResMut<requirements::Chosen>,
+) {
+    let twin = trigger.event().twin;
+    evidence.retire(twin);
+    if model.twin_id == Some(twin) {
+        *chosen = requirements::Chosen::Nothing;
     }
 }

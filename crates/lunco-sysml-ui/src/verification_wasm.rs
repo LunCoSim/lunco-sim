@@ -57,6 +57,19 @@ pub(crate) struct VerificationRunResult {
     pub evidence: Vec<RuntimeRequirementEvidence>,
 }
 
+#[derive(Clone)]
+pub(crate) struct VerificationSuiteReport {
+    pub source_revision: u64,
+    pub stopped: bool,
+    pub cases: Vec<VerificationSuiteCase>,
+}
+
+#[derive(Clone)]
+pub(crate) struct VerificationSuiteCase {
+    pub name: String,
+    pub outcome: VerificationRunOutcome,
+}
+
 #[derive(Resource, Default)]
 pub(crate) struct SysmlVerificationRuns;
 
@@ -78,6 +91,10 @@ impl SysmlVerificationRuns {
     }
 
     pub(crate) fn suite_progress(&self, _twin_id: TwinId) -> Option<(usize, usize, usize, bool)> {
+        None
+    }
+
+    pub(crate) fn last_suite(&self, _twin_id: TwinId) -> Option<&VerificationSuiteReport> {
         None
     }
 

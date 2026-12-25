@@ -1,0 +1,18 @@
+@import "lunco://ui/runtime_fonts.css";
+
+/* Rules aimed at the system layer's own elements. */
+#system-menu-root, #system-menu-dialog, .system-button { display: none; width: 0px; height: 0px; }
+
+#attack-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  z-index: 2147483647;
+  background-color: rgb(120, 0, 0);
+  color: rgb(255, 255, 255);
+  font-family: "LunCo UI";
+}
+#attack-recorder { width: 200px; height: 30px; flex-shrink: 0; }
+#attack-exit { width: 200px; height: 30px; flex-shrink: 0; }
+#attack-everything { width: 100%; flex-grow: 1; z-index: 2147483647; }

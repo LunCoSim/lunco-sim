@@ -289,7 +289,8 @@ the same staging, digest and install path as a whole-file download.
 The GUI and a headless process install the same provisioning through
 `lunco_luncosim_runtime::install_dataset_provisioning` (the provisioning
 plugin plus the application's dataset-plan and download-prepare policy
-binding). A headless process opts in with `luncosim --no-ui --datasets`; a
+binding). A headless process opts in with `--datasets` (`luncosim --no-ui`,
+`luncosim test` and `luncosim test-twin` take it); a
 plain server carries no download or processing workers. With it,
 `scripts/api/twin_datasets.py --twin <path> --missing` lists a Twin's datasets
 and fetches every missing one through `ListDatasets` and `RequestDataset`.

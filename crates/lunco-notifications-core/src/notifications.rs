@@ -2,11 +2,12 @@
 
 use bevy::prelude::*;
 use lunco_core::{Command, on_command, register_commands};
+use lunco_exposure_core::{EngineExposures, ExposureValue};
 
 /// Show a transient on-screen notification (toast) to the player.
 ///
 /// The application runtime owns the command observer and headless queue lifecycle;
-/// optional UI adapters render active toasts. Fired from
+/// [`NotificationSurfacePlugin`] shows the active toasts in a window. Fired from
 /// rhai via `notify(msg)` / `notify_kind(msg, kind)` (see the prelude) so a
 /// scenario can announce each phase without touching Rust. Each notification
 /// is also kept in Recent Events under the `notification` source, at the
@@ -34,6 +35,8 @@ pub struct Toast {
     pub kind: String,
     /// Seconds left before it disappears.
     pub remaining: f32,
+    /// Names this toast among those shown.
+    pub number: u64,
 }
 
 /// Queue of transient on-screen notifications.
@@ -44,6 +47,8 @@ pub struct Toast {
 pub struct ScreenNotifications {
     /// Pending toasts, oldest first.
     pub toasts: Vec<Toast>,
+    /// How many toasts were ever shown.
+    shown: u64,
 }
 
 /// The notification owner: the toast queue, the `ShowNotification` command
@@ -60,6 +65,47 @@ impl Plugin for NotificationsPlugin {
         register_all_commands(app);
         app.add_systems(Update, tick_notifications);
     }
+}
+
+/// Exposure namespace of `assets/ui/notifications.html`.
+const SURFACE: &str = "notifications";
+
+/// Publishes the toasts to the HTML surface of the World that has a window.
+pub struct NotificationSurfacePlugin;
+
+impl Plugin for NotificationSurfacePlugin {
+    fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<NotificationsPlugin>() {
+            app.add_plugins(NotificationsPlugin);
+        }
+        app.init_resource::<EngineExposures>().add_systems(
+            Update,
+            publish_notifications
+                .after(tick_notifications)
+                .run_if(resource_changed::<ScreenNotifications>),
+        );
+    }
+}
+
+fn publish_notifications(notes: Res<ScreenNotifications>, mut exposures: ResMut<EngineExposures>) {
+    exposures.retain_across_scenes(SURFACE);
+    let mut surface = exposures.writer(SURFACE);
+    let row = |toast: &Toast| {
+        ExposureValue::Map(
+            [
+                ("key", toast.number.to_string()),
+                ("kind", toast.kind.clone()),
+                ("text", toast.text.clone()),
+            ]
+            .map(|(name, value)| (name.to_owned(), ExposureValue::Text(value)))
+            .into(),
+        )
+    };
+    surface.property(
+        "toasts",
+        ExposureValue::Array(notes.toasts.iter().map(row).collect()),
+    );
+    surface.visible(!notes.toasts.is_empty());
 }
 
 #[on_command(ShowNotification)]
@@ -88,10 +134,13 @@ fn on_show_notification(
         };
         bus.push("notification", level, cmd.text.clone());
     }
+    notes.shown += 1;
+    let number = notes.shown;
     notes.toasts.push(Toast {
         text: cmd.text.clone(),
         kind,
         remaining: secs,
+        number,
     });
     // Cap the backlog so a chatty script can't grow it unbounded.
     let overflow = notes.toasts.len().saturating_sub(6);
@@ -105,11 +154,15 @@ fn tick_notifications(mut notes: ResMut<ScreenNotifications>, time: Res<Time<Rea
     if notes.toasts.is_empty() {
         return;
     }
+    // Only a toast that leaves changes what is shown.
     let dt = time.delta_secs();
-    for t in &mut notes.toasts {
+    let toasts = &mut notes.bypass_change_detection().toasts;
+    for t in toasts.iter_mut() {
         t.remaining -= dt;
     }
-    notes.toasts.retain(|t| t.remaining > 0.0);
+    if toasts.iter().any(|t| t.remaining <= 0.0) {
+        notes.toasts.retain(|t| t.remaining > 0.0);
+    }
 }
 
 register_commands!(on_show_notification);

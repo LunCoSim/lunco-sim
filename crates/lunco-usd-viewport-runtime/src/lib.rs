@@ -633,6 +633,7 @@ fn on_usd_document_ready(
                     relative_path: relative.to_string_lossy().into_owned(),
                     pinned: false,
                     focus: Some(false),
+                    line: None,
                 });
             }
         }
@@ -1686,6 +1687,7 @@ fn on_open_usd_preview(trigger: On<OpenUsdPreview>, mut commands: Commands) {
                 state.focus(preview);
                 state.session(preview).map(UsdPreviewSession::primary_view)
             };
+            focus_preview_document(world);
             if let Some(view) = primary_view {
                 world.trigger(OpenTab {
                     kind: USD_PREVIEW_VIEW_PANEL_ID.as_str().to_owned(),
@@ -1790,6 +1792,7 @@ fn on_open_usd_preview(trigger: On<OpenUsdPreview>, mut commands: Commands) {
         world
             .resource_mut::<UsdViewportState>()
             .clear_preview_closed(doc);
+        focus_preview_document(world);
         world.trigger(OpenTab {
             kind: USD_PREVIEW_VIEW_PANEL_ID.as_str().to_owned(),
             instance: primary_view.0,

@@ -25,7 +25,7 @@ The shipped contract deliberately uses the smallest stable subset:
 
 | Capability | Runtime contract |
 |---|---|
-| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, `<checkbox>`, `<slider>`, `<number>`, `<vector>`, `<color>`, data-source `<select>`, `<choice>` and `<menu>`, `tag:ui_tooltip` on any element, signal `<chart>`, data-source `<table>`, and authored row templates |
+| HUI templates | `<template>`, typed recursive `<property>` values, retained `<node>`, `<text>`, `<button>`, standard `<input type="text|number">`, `<checkbox>`, `<slider>`, `<number>`, `<vector>`, `<color>`, data-source `<select>`, `<choice>` and `<menu>`, `tag:ui_tooltip` on any element, `tag:ui_rich_text` on a `<text>`, signal `<chart>`, data-source `<table>`, and authored row templates |
 | HUI events | semantic `on_press` callbacks, including Rhai-authored `tag:action` values and typed `tag:*` parameters; `on_enter`, `on_exit`, `on_spawn`, and `on_change` remain available for a tested surface-specific need |
 | Flair styling | authored `#id` selectors, flex/limited grid layout, overflow clipping, custom properties, transitions, animations, media queries, and bundled font imports where supported by the current Bevy style components |
 | LunCo bridge | revision-gated typed exposures, Rhai-owned view models, keyed collections, retained scrolling, explicit placement, and typed command/event dispatch |
@@ -41,8 +41,8 @@ attached. This completes HUI 0.8's custom-element attribute path for standard
 `<input>` without requiring a browser DOM. The form contract remains small:
 browser placeholder behavior, sliders, automatic validation messages,
 and form submission are not provided. Simple authored viewport modals use the generic
-`modal`/`dismiss_action` surface fields; rich source editing and dialogs remain
-owned by the existing egui workbench.
+`modal`/`dismiss_action` surface fields; the application's own dialogs go through
+[one queue](#application-dialogs).
 
 ## The boundary
 
@@ -246,13 +246,13 @@ is `lunco.runtime-ui-manifest.v1`.
 | `owner` | Where to declare it | Lifetime and interaction |
 |---|---|---|
 | `application` | Application manifest only | The retained surface survives scene teardown and Twin replacement. Its semantic actions run with application ownership and no Twin target. |
+| `system` | Application manifest only | As `application`, and part of the [system layer](#layers): drawn above everything else with the bundled theme. It cannot have pages, a gate, a perspective, a dock placement or a HUD switch, and its files are application files. |
 | `workspace` (default) | Application or Twin manifest | The active Twin can replace a shared workspace surface by ID or add one. The runtime reconciles these surfaces for the current workspace and retires callbacks from the outgoing Twin. |
 
 Choose the owner by what the control acts on. The built-in download card is
-application-owned. The required-data notice is declared in the same manifest
-and uses workspace ownership because its actions act on the current data
-scope. Both set `"overlay": true` to draw above dock panels. This flag controls
-paint order and pointer priority independently of the owner.
+application-owned and sets `"overlay": true` to draw above dock panels. This flag
+controls paint order and pointer priority independently of the owner. The
+required-data notice is a system surface, which always draws above both.
 [Shipped manifest entries](../../assets/ui/runtime_surfaces.json)
 
 For an application surface, reserve a dedicated `id` and `namespace` and
@@ -265,8 +265,9 @@ engine exposure sources. `SetRuntimeUiDataSource` publishes Twin-owned rows to
 declared workspace collections or standalone data sources, and the `setting`
 field binds workspace surfaces to the active Twin's settings.
 
-The runtime rejects a Twin manifest that claims application ownership or
-reuses an application-owned ID or namespace. It raises the
+The runtime rejects a Twin manifest that claims application or system ownership,
+reuses an ID or namespace of such a surface, or redefines a callback one of them
+uses: callbacks share one table of names. It raises the
 `runtime-ui-manifest-invalid` presentation fault (`PresentationFaults`,
 reported as `/api/ready` `presentation_fault`) and keeps valid
 application-owned surfaces available; simulation keeps running. Duplicate
@@ -286,6 +287,178 @@ retired Twin are rejected. Reloading the application manifest refreshes its
 retained roots through the same asset owner.
 Rhai owns exposure contents, visibility and action meaning. Rust owns source
 admission, validated composition and retained-tree lifecycle.
+
+## Interface packages a Twin can replace
+
+> Status: agreed 23 December 2026. The system layer and F10 are in place. The
+> manifest does not accept `mode` yet, so a Twin extends the interface as
+> described above, and the choice of the default interface lasts until the Twin
+> closes.
+
+An interface is the set of files a Twin already ships; it needs no new file
+type:
+
+| Part | Declared in |
+|---|---|
+| Surfaces: HTML, CSS, data and actions | the manifest named by `runtime_ui` in `[documents]` of `twin.toml` |
+| Layouts | the Twin policy `workbench.perspectives.twin` |
+| First layout | `default_perspective` in `twin.toml` |
+| Behaviour | the Twin's Rhai policies |
+
+The application's default interface uses the same parts and has no private
+features.
+
+### Modes
+
+The manifest takes one optional top-level field, `"mode"`:
+
+| `mode` | What the user sees |
+|---|---|
+| `extend` (also when omitted) | The default interface plus the Twin's surfaces and layouts. A Twin surface with the ID of a shared application surface replaces that one. |
+| `replace` | Only the Twin's surfaces and layouts, over the 3D view: no application menus, perspective tabs, status bar, HUD surfaces or layouts. |
+
+A `replace` package supplies at least one layout, and `default_perspective`
+names one of them. A downloaded Twin replaces the interface without asking,
+because the system layer always offers the way back. With several Twins open,
+the interface is the active Twin's.
+
+### Layers
+
+| Layer | Contents | Can a Twin change it? |
+|---|---|---|
+| System (top) | Permission and download prompts, fatal and interface errors, Exit, Close Twin, Use default interface | No |
+| Interface | The default package or the Twin's | Yes |
+| 3D view | The scene | Through the scene and its cameras |
+
+The system layer gets input first and stays hidden until it is needed. **F10**
+always opens it. A Twin cannot bind or capture F10, or claim the ID of a system
+surface. The required-data notice (`asset-consent`) belongs to this layer, so a
+Twin cannot supply its own.
+
+| Part | How it is kept |
+|---|---|
+| Drawing | Surfaces with `"owner": "system"` use their own camera, above the one for other overlays, and the bundled theme instead of the live one |
+| F10 | `lunco_ui` reads it from the keyboard. An input profile, a binding command or a shortcut recorder that names it is refused (`lunco_input_core::SYSTEM_KEY`) |
+| One at a time | Of the modal system surfaces that are open, only the first the manifest declares shows: the menu, then what the application must ask, then quick navigation |
+| Keyboard | While a modal system surface shows it holds the focus, and no key reaches the scene or the rest of the interface. Escape closes the menu first |
+| Actions | `system.*` actions mean something only from a system surface, and no command opens the menu or chooses the interface. `system.update.install` and the like go to the part they name, which observes `SystemLayerAction` |
+| Files | Relative paths in the application's manifest; another scheme is refused |
+| Default interface | `DefaultInterface` sets the active Twin's surfaces, layouts and theme aside. Data the Twin publishes is still accepted |
+| Application dialogs | The `dialog` surface belongs to this layer, so it lies above a Twin's overlays, uses the bundled theme and holds the keyboard. The system menu covers it |
+
+Close Twin and Exit ask for a second press when documents have unsaved changes.
+The second press always works: it does not depend on a dialog or on the close flow
+of the window, which may refuse. A scene
+fault or a refused interface shows the `system-notice` surface with a way to the
+menu.
+
+#### Application dialogs
+
+A dialog is a `ModalRequest` in `lunco_ui::modal::ModalQueue`: a title, a body and
+buttons. The owner keeps the `ModalId` and polls the queue for the outcome, then
+sends its own command. The `dialog` surface shows one request at a time.
+
+- A `ModalBody::Text` is a message. A `ModalBody::Rows` describes the same rows as a
+  [property panel](#property-panels), which change the owner's state while the dialog
+  is open. The Fast Run setup shows the Experiments panel's rows this way.
+- `Confirm`, `Cancel` and `Destructive` are the kinds of button. A destructive button
+  comes last, and the keyboard never starts on it: `tag:ui_focus_start="true"` in a
+  system surface names the control that takes the focus.
+- Escape and the `CloseModal` command answer as Cancel does. `AnswerModal { button }`
+  presses a button by its label and refuses one that is not there.
+- An owner that finds the answer unusable asks again, with a row that says why.
+
+New dialogs need no HTML and no egui.
+
+The layer protects the interface. It does not limit what a Twin's scripts may do:
+a script can issue any command, including `Exit` and simulated input.
+
+### Standard panels
+
+In both modes a Twin places standard panels in its layouts by ID. It cannot
+redefine one: a changed panel ships under a new ID. These IDs are part of the
+contract; the others that `InspectWorkbench` lists may change.
+
+| Panel | ID |
+|---|---|
+| 3D view | `workbench::viewport` |
+| Entities | `entity_list` |
+| Inspector | `sandbox_inspector` |
+| Environment | `sandbox_environment` |
+| Spawn | `spawn_palette` |
+| Tools | `tools_palette` |
+| Programs | `rover_models` |
+| Authoring Review | `authoring_review` |
+| Camera & Control | `avatar_status` |
+| Cinematic | `cinematic_tools` |
+| Ports | `port_inspector` |
+| Port Details | `port_details` |
+| Signals | `telemetry_browser` |
+| Graphs (an instance kind) | `modelica_plot` |
+| Joint State | `sandbox_joint_state` |
+| Command Deck | `command_deck` |
+| Console | `modelica_console` |
+| Diagnostics | `modelica_diagnostics` |
+| Change history | `modelica_journal` |
+| Modelica Workspace | `modelica_workspace` |
+| Welcome | `modelica_welcome` |
+| Component Library | `modelica_component_palette` |
+| Component Properties | `modelica_diagram_inspector` |
+| Model State | `modelica_inspector` |
+| Experiments | `modelica_experiments` |
+| Model documentation (inside a model tab) | `modelica_documentation` |
+| Model icon (inside a model tab) | `modelica_icon` |
+| Twin settings | `lunco.workbench.twin_settings` |
+| Keybindings | `input_keybindings` |
+
+An application offers the panels whose capabilities it has. The layout slots are
+those of [Dynamic assembly and Twin policies](11-workbench.md#dynamic-assembly-and-twin-policies).
+
+### Version
+
+The manifest's `kind` carries the version, now `lunco.runtime-ui-manifest.v1`.
+It covers the elements and attributes, theme values, published data, actions and
+commands that this document describes, the standard panel IDs above, and the
+layout slots.
+
+- Adding an optional field, element, theme value, data name or panel keeps the
+  version.
+- Removing, renaming or changing the meaning of one needs the next version.
+- An unknown field or version is refused with a message that names it, so an
+  older application refuses a newer package instead of showing part of it.
+- The application reads one version. A new version ships with conversion
+  instructions for Twin authors.
+
+### Switching and failure
+
+Activating a Twin loads and checks its package in the background: version,
+files, elements, data names, actions, panel IDs and layouts. The current
+interface stays usable, and the new one appears in one step. Closing the Twin
+removes everything it owned and shows the next active Twin's interface, or the
+default. Editing a file updates the running application and keeps scroll and
+selection by stable ID where possible. A switch does not affect simulation time
+or physics. The user can choose the default interface for a Twin; the choice is
+saved in the user's settings, not in the Twin.
+
+| Failure | Result |
+|---|---|
+| The package is invalid when the Twin opens | The complete default interface shows, and the system layer reports the reason |
+| An edit makes a working package invalid | The last valid version stays, with the same report |
+| A layout names a missing panel | The check fails and names the ID |
+| A surface fails after it was shown | The rest stays, and the system layer reports it |
+
+The simulation keeps running in every case.
+
+### Existing overrides
+
+| Override | `extend` | `replace` |
+|---|---|---|
+| A surface with the ID of a shared application surface | Kept, except system surfaces | Not needed: application surfaces are not shown |
+| Twin layouts (`workbench.perspectives.twin`) | Kept | Kept; they are the only layouts |
+| `ui.hide_app_tabs`, `ui.status_bar` | Kept | No effect, and reported as such |
+
+A Twin without `mode` needs no change unless it supplies its own
+`asset-consent`.
 
 ## Authoring a surface
 
@@ -337,6 +510,7 @@ The fields are:
 | `owner` | `workspace` by default. See [surface ownership](#application-and-workspace-surface-ownership) for application lifetime, callback scope, and reserved identities. |
 | `overlay` | `false` by default. Set `true` for a surface that must paint above the desktop dock shell. Authored pickable regions reserve the matching pointer areas in the shell. Use `owner` independently for lifetime. |
 | `setting_default` | Value used when `setting` is absent, including when no Twin is active. This is authored per surface; Rust has no per-setting field. |
+| `requires` | Application manifest only: a capability the application must provide (`RuntimeUiCapabilities::provide`), such as `simulator`, `scene-editor` or `modelica`. LunCoSim and Lunica read the same shipped manifest; an application without the capability does not have the surface. |
 | `interactive` | Enables input ownership for authored controls carrying HUI `on_press`; only those controls' computed Bevy UI rectangles enter the existing chrome/scene pick gate. The surface root and a `viewport` placement never claim the full window. |
 | `modal` | Requires an interactive viewport surface and makes its visible root claim the full-window scene-pick gate. This is the generic simple-modal primitive, not a rich dialog queue. |
 | `dismiss_action` | Optional authored semantic action emitted by Escape while the surface is visible. Rhai owns what dismissal means. |
@@ -387,12 +561,13 @@ workspace snapshot. Older position-only snapshots deserialize with no size
 override, and a surface without `resizable: true` continues to use its authored
 dimensions.
 
-Dynamic collection rows request `ScrollIntoView` after their new HUI template
-has a computed layout. The shared widget event scrolls the nearest authored
+A row added at the end of a list that keeps other rows requests `ScrollIntoView`
+after its new HUI template has a computed layout. The shared widget event scrolls the nearest authored
 scroll area, including an enclosing form when the collection host itself does
 not overflow. Each collection's first published snapshot establishes its
 initial contents without moving the form, even when the snapshot arrives after
-the panel mounts. Later row additions request scrolling. Collection hosts claim
+the panel mounts. A row added higher up, or a list replaced as a whole, does not
+move the form either. Collection hosts claim
 wheel events only when their authored style actually sets vertical overflow to
 scroll; visible-overflow hosts let wheel input reach the enclosing form.
 
@@ -420,8 +595,9 @@ the shipped policy shows it as `Avatar (name)`. Rhai
 adds a typed option array and authored dimensions to that snapshot. The
 manifest declares only the option field names and the trigger action; the
 authored HUI button is the stable trigger, and the shared egui renderer reads
-the generic records. It forwards the selected action to the leased shared Rhai router. Unclaimed
-actions are published as `runtime.ui.action` to the Twin. Rhai uses the normal typed
+the generic records. It forwards the selected action to the leased shared Rhai router. Actions of
+workspace surfaces that it does not know are published as `runtime.ui.action`
+to the Twin. Rhai uses the normal typed
 command bridge, so the runtime UI crate does not know camera names, camera
 commands, or camera selection rules. HUI 0.8 has no native select control; the
 generic egui primitive is therefore the low-level dropdown option, not a
@@ -631,6 +807,10 @@ The stable runtime contract uses a deliberately small HUI vocabulary:
 </template>
 ```
 
+Give every bound `<property>` a non-empty default (`—` for a text that starts
+absent): HUI does not register an empty one, so its binding never applies. A
+`tag:` value takes a property only as the whole value, `tag:x="{label}"`.
+
 Use `<template>`, `<property>`, `<node>`, `<text>`, and `<button>` with stable
 `id` values, property interpolation (`{title}`), and `on_press` callbacks. A
 button's visible caption must be a nested `<text>` node; raw text directly under
@@ -646,7 +826,13 @@ real surface test before they become a shared interface convention. A surface
 callback receives only the pressed entity. The manifest turns it into a
 `RuntimeUiAction`; admitted actions enter the same ordered hook queue as
 scene-pointer actions. Built-ins are consumed by their owner, while unclaimed
-actions are forwarded as `runtime.ui.action` to the Twin. Rhai owns program/path
+actions of workspace surfaces are forwarded as `runtime.ui.action` to the Twin.
+An unclaimed action of an application or system surface is an error.
+
+An action ends with the outcome of the command it issued: the policy returns the
+command's result, also while that is still pending. If the command is refused or
+fails, or the policy throws, the user sees the reason in a notification
+(`assets/ui/notifications.html`), which Recent Events keeps. Rhai owns program/path
 selection, editor focus, source switching, and USD transactions; the template
 never writes simulation state.
 
@@ -663,16 +849,41 @@ There is no DOM query, JavaScript execution, direct resource mutation, or
 widget-specific Rust callback in an authored template. Standard text and
 number inputs, Twin-scoped forms, editable text, keyed collections, current
 value/status labels, and vertical scrolling are part of the runtime contract.
-Rich modal queue/outcome integration is not provided; keyboard and assistive
+Keyboard and assistive
 access covers authored press controls. A visible authored modal blocks the shared scene-pick gate and Escape
-emits its declared semantic dismiss action. The shared `lunco-ui::modal` host
-remains the owner of focus, queued rich-dialog outcomes, and typed
-`CloseModal` dispatch.
+emits its declared semantic dismiss action. The application's dialogs, with their
+queue and outcomes, are [described above](#application-dialogs).
 
 Put `tag:ui_scroll_area="vertical"`, `"horizontal"`, or `"both"` on a
 scrollable `<node>`. A horizontal-only area maps an ordinary vertical mouse
 wheel to horizontal movement; trackpad and Shift-wheel horizontal deltas retain
-their native direction.
+their native direction. Nodes out of view are not drawn, but they are laid out and
+stay reachable by keyboard, assistive technology and `InspectRuntimeUiNodes`; a long
+collection also saves their layout with a `row_height`. The whole interface is laid
+out and stacked only on frames that change one of its inputs, which
+`crates/lunco-ui/src/layout_gate.rs` lists; a system added to `UiSystems::Layout` or
+`UiSystems::Stack` adds its inputs there.
+
+### Showing an element only sometimes
+
+`tag:ui_show` names the published value an element depends on:
+
+```html
+<node tag:ui_show="state=ready|failed">…</node>
+<node tag:ui_show="state!=idle">…</node>
+<text tag:ui_show="busy">Working…</text>
+<button tag:ui_show="!busy" …>
+```
+
+The value is a property of the surface's or page's namespace, or a field of the
+row the element is in. It needs neither a `<property>` nor a binding. `busy`
+means `busy=true` and `!busy` means `busy=false`. While the value is not
+published the element stays hidden. A shown element gets `display: flex`, so its
+stylesheet must not set `display`. Publish what is true (`has_messages`, `state`),
+not how it is drawn.
+
+A condition that cannot be read is a `control-invalid` diagnostic and the lint
+error `ui-condition-invalid`.
 
 ### Keyed HUI collections
 
@@ -699,6 +910,38 @@ when the keyed host mounts, including after an exposure rebuild. Publications
 are removed when the owner Twin closes or another Twin takes ownership. This
 keeps application code, Rhai policy, and HTML templates on the same generic
 data path without giving scripts direct resource access.
+
+An element with `tag:ui_drag_action` emits that action when a drag with the primary
+button starts on it, with the element's other tags as parameters. The action's
+command names what is dragged; its owner takes it on release. Put a button that acts
+on a press beside the dragged element, not around it.
+
+A row template's outermost element takes no `{property}` values: put a button that
+names its row inside a plain `<node>`.
+
+A list of unlike rows names a `template_field` and its `row_templates`; a row
+whose field has another value uses `template`. A row whose template changes is
+replaced, the others stay:
+
+```json
+{ "source": "settings", "container": "rows", "key": "key",
+  "template": "ui/text_row.html", "template_field": "kind",
+  "row_templates": { "group": "ui/group_row.html", "flag": "ui/flag_row.html" } }
+```
+
+A long list gives the usual height of its rows as `"row_height"`, in logical
+pixels. Only the rows within half a view of the visible part, and the one with the
+keyboard focus, are then built; an empty node of the same height stands for each of
+the others, so the scroll position stays right and the cost of a frame follows what
+is shown. Tab reaches the rows that are built and scrolls more into range.
+`RevealRuntimeUiRow` scrolls a row into view by its key, for tests and automation
+that need the controls of a row far away.
+
+`RuntimeUiFolds` remembers which rows of a list are open. A heading row carries its
+list's name and sends `ToggleRuntimeUiRow { list, row }`; `ui/list_group.html` is
+such a row with the shared action `row.toggle`. The list's publisher asks
+`is_open(list, row, first)`, where `first` is how the row starts, and publishes
+the rows below an open one.
 
 ### Native searchable dropdowns
 
@@ -727,9 +970,81 @@ with `SetRuntimeUiFormValues`; until then inputs do not attach and a choice is
 not stored: a `form-missing` diagnostic names the surface, form and field, and
 publishing the form withdraws it. Choosing a row stores its key as the form
 value and, with `tag:ui_action`, emits that action with the select's tags, `key`
-and the form's fields. The list is drawn with retained nodes and styled by the
-surface's stylesheet through `select`, `select-label`, `select-chevron`,
-`select-popup`, `select-option` and `selected`.
+and the form's fields. The list opens and takes keys as a `<menu>` does, starting
+on its first row, and a row with `disabled` set to `true` cannot be chosen.
+Selects, choices and menus that a row list draws share one source: each names its
+own options with `tag:ui_list="{key}"`, and only source rows whose `list` field
+has that value are offered. A select
+is drawn with retained nodes and styled by the surface's stylesheet through
+`select`, `select-label`, `select-chevron`, `select-popup`, `select-option`,
+`select-option-label`, `selected`, `focused` and `disabled`.
+
+### Text fields and application forms
+
+An `<input type="text">` with `tag:ui_action` emits that action with its text as
+`value` on Enter or when it loses the keyboard, if the text changed. Escape
+restores the text last reported. Without `ui_action` the form follows every
+keystroke and nothing is emitted.
+
+A Twin publishes its forms with `SetRuntimeUiFormValues`. An engine panel's form
+belongs to the application: its Rust owner publishes the fields with
+`RuntimeUiForms::publish_application`, reads them with `application_value` and
+drops them with `retain_application_fields`. A panel over values that change on
+their own, such as Environment, calls `follow_application` at its publication
+cadence instead: a field the user is changing keeps the user's value until the
+command it became has had time to take effect, and then shows what the engine made
+of it, so a refused edit returns to the real value. It exists without a Twin, survives a
+Twin change, and the command refuses to write it, so a Twin cannot change what an
+engine panel is about to save.
+
+### Property panels
+
+The Inspector (`sandbox_inspector`), Component Properties, Model State, Experiments,
+Authoring Review and Camera & Control have no markup for a particular property. They share `ui/property_panel.html`, and
+`lunco_ui::property_panel::publish_property_panel` shows the rows their Rust owners
+describe with `Rows::number`, `vector`, `flag`, `choice`, `color`, `text`, `search`
+and `action`. Each row's kind picks its `ui/property_<kind>.html` template, and
+`Rows::hint` gives the next row a tooltip. `Rows::item` starts a section with a
+checkbox and a colour mark, for one thing of a list, and `Rows::checked_text`
+refuses a text with the reason its check gives. A new property is one more call with the
+edit it makes. `EditPropertyRow` carries an answer back by the panel and the row's
+key and refuses an
+unknown row, text the row cannot hold and a number outside its limits. A pressed
+section title closes or opens the section; a closed one publishes no rows.
+
+A dock panel with an HTML body cannot be dragged out into its own window: the
+body lies behind egui, and the fill of a dock window would hide it.
+
+### Emphasis, code and links in a text
+
+`<text tag:ui_rich_text="{text}"></text>` shows markup limited to `<b>`, `<i>`,
+`<code>` and `<a href="…">`. Its parts take the classes `rich-strong`,
+`rich-emphasis`, `rich-code` and `rich-link`. A pressed link goes to the owner of
+its scheme through `UriRegistry` and `UriClicked`, or to the browser when no owner
+has it. Text that is not markup must pass `lunco_ui::escape_rich_text`.
+
+### Images that the owner loads
+
+`<image tag:ui_image="{address}" />` shows an image an application panel asked for
+with `RuntimeUiImages::request`, which reads and decodes it off the main thread
+within a byte budget and reports a failure as text. The owner resolves addresses
+of its own scheme, such as `modelica://`, and calls `retain` with those it still
+shows.
+
+### Recording a key
+
+```html
+<shortcut tag:ui_form="keys" tag:ui_field="chord" tag:ui_label="Record shortcut"
+          tag:ui_action="keys.recorded" />
+```
+
+A press, Enter or Space starts recording and the button shows `tag:ui_prompt`.
+The next key with its held modifiers is stored as text such as `Ctrl+Shift+P` and
+emitted as `value`. `tag:ui_keys="single"` records one physical key, a modifier
+included. Escape, losing the keyboard or hiding the panel cancels. While it
+records, the key reaches neither egui, the scene nor the command shortcuts, which
+check `RuntimeUiShortcutRecording`. Classes: `shortcut`, `recording` and
+`shortcut-label`; style both states.
 
 `<choice>` takes the same tags and rows but draws every option inline, so the
 current one is always visible: a segmented control, or an on/off toggle over a
@@ -775,6 +1090,8 @@ retained nodes, so the surface's stylesheet styles them. They are built on the
   `<text>` that has `tag:ui_form` and `tag:ui_value`.
 - **Menu rows** carry `key` and `label`. A row with `disabled` set to `true` is
   shown but cannot be chosen. `tag:ui_empty` is shown when there are no rows.
+  A row with `opens` shows the rows whose `list` is that name instead, below one
+  that leads back; rows with a `list` appear nowhere else.
 - **Tooltips** appear after the pointer has rested on the element for half a
   second. They are plain text and take no input.
 - Style both states of a class such as `checked`: a property that no rule sets
@@ -815,10 +1132,14 @@ negative cases.
   therefore gives one undo step for each drag.
 - **Precision.** Numbers are `f64` from the typed text to the action. A step keeps
   the decimals of the value and the step, so 0.1 and 0.2 make 0.3.
+- **An empty limit** is no limit, so one row template can bind `ui_min`, `ui_max`
+  and `ui_step` for rows with and without them.
 - **Refused text** changes neither the form nor anything else. A message below the
   field says why, and the field has the class `invalid`. A colour code that is no
   colour is marked in the same way. The stored value has to match the element,
   or the field raises `control-invalid`.
+- **`ui_whole="true"`** takes only whole numbers, up to 2^53 - 1, the largest `f64`
+  holds exactly. Edit larger ones, such as entity ids, as text.
 - **`ui_axes`** names the parts of a vector; it is `X Y Z` by default. A vector with
   `ui_axes="R G B"` on a colour's field edits its exact components.
 - **Colours** are linear, as USD stores them. The picker rounds to six decimals,
@@ -841,10 +1162,10 @@ declares each chart under `charts`:
   "markers": [ "probe.mark" ], "y_min": 0 }
 ```
 
-A chart has up to eight series (the points of all of them fill one 32 KiB GPU
+A chart has up to sixteen series (the points of all of them fill one 32 KiB GPU
 uniform; for more signals use more charts on one time axis), each a prim path and a recorded signal path
 from the signal registry (`ListSignals`), and a window of simulation seconds
-ending at the newest sample. Series share the chart's unit. `color` names a
+ending at the newest sample; without `window_s` it shows everything recorded. Series share the chart's unit. `color` names a
 theme colour (`accent`, `ok`, `caution`, `danger`, `text`, `muted`);
 series without one take the first four of those in order, then the theme's plot
 colours. `reference` draws a dashed horizontal line. `markers` names telemetry events
@@ -855,8 +1176,13 @@ while the data moves inside it: the limits are round, grow with headroom when a
 value leaves them, and are fitted again when the data needs less than a quarter
 of them. Until the samples span the window, the axis covers at least 0.1 % of
 the values' magnitude, so a tiny drift does not look like a cliff.
-`lunco_viz_core::SteadyRange` owns this rule for HTML charts and for native
-plots with `follow_latest`. A surface with a workspace declares no charts.
+`lunco_viz_core::SteadyRange` owns this rule. A surface with a workspace declares no charts.
+
+Further options change how the values are drawn. `y_include` names two values the
+axis always covers, `log_y` makes it logarithmic (values up to zero are gaps),
+`unit` (`symbol`, `scale`, `offset`) draws `v * scale + offset`, `line_width` is
+in logical pixels, `dashed` belongs to one series, and `show_latest` writes the
+newest value of a single line in the plot (`chart-axis-latest`).
 
 Three options let the user work with a chart. The first two need an
 `interactive` surface:
@@ -873,10 +1199,20 @@ Three options let the user work with a chart. The first two need an
   chart. The added series has a legend entry that removes it when pressed. Such a
   chart may start with no `series`. A full chart, or one that already shows the
   signal, refuses it. `SetRuntimeUiChartSignals` replaces the added series.
+  A drag that begins on something else, such as a row of a tree panel, carries
+  the signal its owner puts in the resource `RuntimeUiHeldSignal` when the drag
+  begins; the resource is emptied when the button is released.
 - `"time_axis": "name"`: charts of the surface that name the same axis share the
   time span and the cursor. They need the same `window_s`.
 
 Zoom, cursor and added series last until the scene closes.
+
+A plot the user makes is in no manifest. Its owner publishes it as the same
+definition with `RuntimeUiCharts::publish`, and the template of the surface draws
+it with the same `<chart>`. Such a chart can also draw against a signal instead of
+time, mix units, mark a picked time and give a series an exact colour. The owner
+answers the requests in `RuntimeUiChartFeeds` and applies the user's edits, which
+arrive as `RuntimeUiChartSignalEdit` and `RuntimeUiChartPicked`.
 
 The surface asks `ChartFeeds` (`lunco-exposure-core`) for the series. The
 application feeder (`lunco-luncosim-exposures`) resolves each prim in the
@@ -903,6 +1239,20 @@ negative cases, resizing and the frame time with six charts;
 `runtime_ui_chart_explore` checks zoom, pan, the cursor, a shared axis and
 dropped signals with real input.
 
+### Surfaces with several copies
+
+An application surface with `"instances": true` is shown once for each copy its
+owner names with `RuntimeUiInstances::set`: one for each plot, say. The copy
+`name` of surface `plots` is the surface `plots-name`, with that exposure namespace
+and, in a `dock_panel`, that panel. A surface with instances declares no pages,
+charts or dock tab. The plot sheets are the example: `plots` has one copy per
+open plot or signal grid tab and `graph_hud` one window per graph HUD, each with
+a collection of cells whose `<chart tag:ui_chart="{chart}">` names a chart the
+owner published (`crates/lunco-viz/src/plot_sheets.rs`). A crate that has
+curves of its own for a plot does not draw a second chart: it publishes them as
+a `PlotOverlay` and answers the chart feed's requests for its source names,
+as the Modelica Graphs tabs do for the runs of an experiment.
+
 ### Tables
 
 `<table tag:ui_table="id">` shows the rows of one data source under a header.
@@ -918,9 +1268,13 @@ The surface manifest declares each table under `tables`:
 ```
 
 `source` is one of the surface's `data_sources`; the Twin publishes its rows
-with `SetRuntimeUiDataSource`. A table has 1 to 12 columns, each a row field and
+with `SetRuntimeUiDataSource`, or an engine producer writes them as an array of
+maps under that name in the surface's `EngineExposures` namespace. Published
+Twin rows win. A table has 1 to 12 columns, each a row field and
 header text, with an optional width (`px`, `rem` or `%`; columns without one
-share the rest) and alignment (`start`, `center`, `end`). `empty` is shown while
+share the rest) and alignment (`start`, `center`, `end`). The last column may
+have the width `fit`: its texts are never cut, and the body scrolls sideways when
+the widest one does not fit. `empty` is shown while
 the source has no rows or has not been published. A publication over the data
 source limits is rejected: the rows already shown stay and a `data-rejected`
 diagnostic names the source until it is published within its limits. A row has
@@ -937,13 +1291,23 @@ long frame.
 
 Only the rows in view, a few on either side and the focused row exist as nodes.
 Every row therefore has the height of one line in the stylesheet's
-`table-row` and `table-cell`, and a text that needs more lines shows its first.
+`table-row` and `table-cell`, and a text wider than its cell is cut.
 Focus and selection belong to a row's key and stay with it through scrolling
 and publication until the row is gone. Every row is a control: Tab, the pointer
 and the View → HUD controls menu focus it; Up, Down, Page Up, Page Down, Home and
 End move between rows and scroll the focused row into view; Enter, Space or a
 press selects the row and emits `row_action` with the row's `key` and the
 `table` id. The body scrolls with the wheel.
+
+A search field drives a table with `tag:ui_table_keys="<table id>"` on the text
+input of the same surface. The keyboard stays in the field: each publication
+selects the first row, Up, Down, Page Up and Page Down move the selection, and
+Enter activates the selected row. `ui/navigation.html` is an example.
+
+`"row_class": "state"` adds the class `table-row-<value>` for each row's `state`
+field, for example to colour errors. `"follow_end": true` is for logs: while the
+last row is in view, new rows keep it in view; after the user scrolls up, the
+table stays where it is.
 
 The stylesheet lays out the table (`flex-direction: column` and
 a size, or `flex-grow` with `min-height: 0px`) and styles `table-header`,
@@ -952,12 +1316,66 @@ a size, or `flex-grow` with `min-height: 0px`) and styles `table-header`,
 sets any more keeps its value, so give `table-row` and `table-cell` a value for
 everything `table-row-selected` changes. `InspectRuntimeUiTables` reports the
 headings, the number of rows, the keys of the mounted rows and of those in view,
-the scroll offset, the focused row and the selected one. A surface with a
+the cells of those in view and the classes of the first one, the scroll offset and its limits,
+the focused row and the selected one. A surface with a
 workspace declares no tables. The editor scene test
 `scenes/tests/runtime_ui_table/runner.usda`
 (`assets/scenarios/tests/runtime_ui_table.rhai`) checks the empty state, 5,000
 rows, scrolling, focus and selection, the row action from pointer and keyboard,
 and the rejected publication.
+
+### Trees
+
+A table with `"tree": { "selected": "chosen", "menus": "menus" }` shows its rows
+as a tree. The rows come in the order they show, a branch before what it holds,
+and a closed branch leaves out what it holds, so a branch can load when it opens.
+These fields of a row are the tree's own; all but `key` may be missing:
+
+| Field | Meaning |
+|---|---|
+| `key` | names the row |
+| `depth` | how many branches it is inside |
+| `open` | `true` or `false` for a branch; without it the row is a leaf |
+| `menu` | the `list` of its menu items |
+| `rename` | the text that editing its name starts with |
+| `drag` | `true` when it can be dragged |
+| `hint` | shown while the pointer rests on it |
+
+`selected` is a data source whose rows' `key` names the selected rows, the one
+chosen last at the end; a new one scrolls into view. The items of `menus` have
+`key`, `label` and `list`. Both belong to the owner of the tree: a press selects
+nothing by itself. `row_action` is required and has the parameters `tree` (the
+namespace), `table`, `row` and `act`:
+
+| `act` | Sent by |
+|---|---|
+| `press` | a click, Space |
+| `add` | the same with Shift or Ctrl |
+| `open` | a double click, Enter |
+| `toggle` | the sign of a branch, Left and Right |
+| `menu` | an item of the menu that a right click, a long press or the menu key opens, with its `key` |
+| `rename` | Enter in the name, which F2 edits, with the new `value` |
+| `drag` | the pointer moving with the button down |
+
+Up, Down, Page Up, Page Down, Home and End move between rows as in a table. Left
+also goes to the branch a row is in and Right into an open one. Escape leaves a
+name as it was. `RenameRuntimeUiRow {tree, row}` edits a name as F2 does. The
+column header is hidden when no column has a `header`. Style `table-sign` and
+`table-rename` besides the classes of a table. `InspectRuntimeUiTables` adds the
+`chosen` rows and the one in `renaming`. The editor scene test
+`scenes/tests/runtime_ui_tree/runner.usda` checks all of this with real input.
+
+An application panel that is one tree uses `lunco_ui::add_tree_panel(app, panel,
+menus, handler)`, `ui/tree_panel.html` and the manifest entry of `entity_list`.
+Its owner hands all rows to `TreePanels::show` when they change or
+`wants_rows` says that the panel appeared, and the selection to
+`TreePanels::select`, both before `TreePanelSet`. Folding, searching, opening
+the branches around a new selection and dropping the rows of a hidden panel
+happen there. `handler` is told what the user did (`TreeAct`), and
+`ActOnTreeRow {tree, row, act, value}` does the same from a script; a row, act or
+menu item that is not there is refused. A panel that shows different trees changes
+their menus with `TreePanels::set_menus` before `show`; the Twin panel does so.
+`scenes/tests/editor/tree_panels/tree_panels.usda` checks Entities, Prims and Twin.
 
 ### Diagrams
 
@@ -989,10 +1407,51 @@ is one logical pixel at zoom 1. A kind gives:
   `<chart>` of the surface;
 - `icon`, vector shapes drawn over the HTML in order: `line` and `polygon` list
   points, `box` and `ellipse` are `[x, y, width, height]`. Colours are the
-  chart colours: `accent`, `ok`, `caution`, `danger`, `text` and `muted`.
+  chart colours: `accent`, `ok`, `caution`, `danger`, `text` and `muted`, and
+  those of a wire: `input`, `output`, `signal`, `physical` and `mechanical`;
+- `picture`, `[x, y, width, height]` of the picture a row names in its field
+  `picture`. Without it the picture keeps its own size and starts at the
+  node's corner. A picture has shapes, images and texts, which
+  `.diagram-picture-text` styles except for their size and colour;
+- `css`, the fields the stylesheet reads as `var(--ui-<field>)`;
+- `behind`, for a frame drawn under wires and other nodes;
+- `inert`, for a node that is only its picture: nobody can select or move it;
+- `resizable`, for a node the user sizes by its lower right corner;
+- `far`, the row field with the colour of a plain box that stands for the node
+  while it is outside the view or too small to read. Its HTML and icon exist only
+  near the view, so a diagram of thousands of nodes stays affordable.
+
+A node's HTML is mounted only to lay it out. Its boxes and texts are then drawn
+together with those of the other nodes, and its elements are removed; they are
+mounted again when the row, the template or the stylesheet changes. This needs
+nothing from the author. An element that is more than a box or a text stays
+mounted with its whole node and costs time in every frame: a `<chart>`, an
+image, a control, a gradient or shadow, corners of different radii, and any
+element with a tag besides `class`.
 
 The stylesheet sizes the element with `overflow: clip` and styles
 `diagram-node` and `diagram-node-<kind>`, the box behind a node's HTML.
+
+Nodes that differ in more than their fields say so in their rows. A node row may
+give its own `width` and `height`, and `carried_by`, the key of a frame that
+moves it along. `ports` names a source with the ports of single nodes: `node`,
+`port`, `x`, `y`, and optionally `label`, `color`, `shape` (`dot`, `diamond` or
+`none`) and the kinds of connection it `gives` and `takes` as words. A wire may
+have `arrow`, `route`: `direct` and a `label`; the `points` it bends at, as
+`x,y x,y` in diagram units; a `width` relative to the other wires; and `smooth`:
+`true` for a curve. Its `color` is a name from the list above or `#rrggbb`. One
+whose ends are node keys is a dashed link that cannot be selected.
+
+`labels` names a source keyed by wire with its `text`, whether it is `active`,
+and `flow`: `forward` or `back` for marks that move along the wire. It is for
+values that change while the wires do not. The shader moves the marks, so a flow
+costs nothing between two changes. `trace` dims what the selection is not
+connected to, and `feedback_over_nodes` leads wires back to an earlier node over
+the cards. `wire_stub` is the length of the first and last piece of a wire
+without `points`, and `zoom_max` the largest zoom, which `tag:ui_zoom_max`
+replaces while the diagram is shown; a diagram in small units sets both.
+When the menu source for nodes has rows with a `list`, each node row names its
+own in `menu`.
 
 The rows belong to the Twin. The left button selects, moves nodes, draws a wire
 from port to port and spans a selection box; Delete removes the selection. An
@@ -1001,17 +1460,24 @@ edit emits `edit_action` with `diagram` and:
 | `edit` | Parameters |
 |---|---|
 | `move` | `nodes`: a list of `key`, `x`, `y` |
-| `connect` | `from`, `to`: `<node key>.<port id>` |
+| `resize` | `node`, `x`, `y`, `width`, `height` |
+| `connect` | `from`, `to`: `<node key>.<port id>`; `points`: a list of `x`, `y` where the user bent it |
+| `bend` | `wire`, `points` |
 | `delete` | `nodes` and `wires`: lists of keys |
 
-A move or deletion shows at once and a connection only when its wire is
-published. The Twin answers by publishing the source again: with the change to
+A user bends wires only with `bends`, by dragging the handles of a selected one.
+When a node moves, the pieces of a bent wire next to it keep their direction.
+`tag:ui_snap` gives the step of a grid for nodes and bends. A move, size, bend or
+deletion shows at once and a connection only when its wire is published. The Twin answers by publishing the source again: with the change to
 confirm it, or with the rows as they were to refuse it. Without `edit_action`
-the diagram is read-only. `select_action` reports the selected `nodes` and
+the diagram is read-only; `tag:ui_editing` limits it to moving nodes (`layout`)
+or to nothing (`none`). A double click emits `open_action` with the `node`.
+The element's own tags go with every action. `select_action` reports the selected `nodes` and
 `wires` whenever they change. A right click opens the menu for a node, a wire or
 the empty canvas; its rows have `key` and `label`, and choosing one emits the
 menu's `action` with `key`, `diagram`, the `node` or `wire`, and the place as
-the texts `x` and `y`. The wheel zooms, the middle or right button pans and
+the texts `x` and `y`. A row with `opens` leads to the rows with that `list`, as
+in any `<menu>`. The wheel zooms, the middle or right button pans and
 Home fits the diagram. Publishing rows keeps the view and the selection, and
 waits for a gesture to end.
 
@@ -1021,16 +1487,62 @@ drawn. Publish new nodes before their wires, and remove wires before their
 nodes. The data source limits apply, so a diagram has at most 128 nodes and 128
 wires.
 
-Icons, wires and text are drawn at their size on screen; borders and charts in a
-node are scaled and soften at a high zoom. Text is drawn above every node, so
+Boxes, icons, wires and text are drawn at their size on screen; what stays
+mounted in a node is scaled and softens at a high zoom. Text is drawn above every node, so
 overlapping nodes both show theirs. A surface with a workspace declares no
 diagrams. `InspectRuntimeUiDiagrams` reports the places of nodes, ports and
 wires in window pixels, the zoom, the selection and the text sizes. The element
-is `crates/lunco-ui/src/diagram.rs` with its drawing in `diagram_draw.rs`; it
+is `crates/lunco-ui/src/diagram.rs`, with its shapes in `diagram_draw.rs`, the
+nodes' HTML in `diagram_html.rs` and all text in `diagram_text.rs`; it
 uses the scene, viewport and tools of `lunco-canvas` and knows no document type.
-The editor scene test `scenes/tests/runtime_ui_diagram/runner.usda`
+An application panel publishes its rows as facts instead. It asks its diagram
+through `RuntimeUiDiagrams` to fit, show a node, restore a view or select, reads
+from it where the diagram is and what it looks at, and gives `RuntimeUiPictures`
+the pictures its rows name. It can also tell what the pointer rests on: `hovered`
+gives the key of that node or wire, and `set_hint` the text of its tooltip. The editor scene test
+`scenes/tests/runtime_ui_diagram/runner.usda`
 (`assets/scenarios/tests/runtime_ui_diagram.rhai`) drives every gesture with the
-pointer and keyboard, a refused move and a row of an unknown kind.
+pointer and keyboard, a refused move and size, and a row of an unknown kind.
+
+### Code editors
+
+`<code id="…" tag:ui_code="name" tag:aria_label="…" />` shows a text to read,
+select and edit. The text belongs to the Rust owner of the panel, which opens it
+under that name in the resource `RuntimeUiCodeTexts` and keeps it as long as it
+is needed; the element shows it while it is on the page, so caret, undo history
+and scroll place survive a hidden panel.
+
+```rust
+texts.open("notes", RuntimeUiCodeText::new(source, CodeOptions::default()));
+```
+
+`CodeOptions` says whether it is only read, breaks long lines, copies the
+indentation, its scale, and its `CodeLanguage`: the words, comments and quotes
+to colour. The owner compares `revision()` to notice typing, replaces the text
+with `set_text`, which keeps the caret and can be undone, and gives the lines
+messages with `set_marks`; `CodeMark::of` makes one of a diagnostic. Marks
+follow their lines while the text is edited.
+
+Only the lines in view have elements, so the length of the text hardly costs
+anything. Size and frame come from the class `code`; `form_controls.css` lets it
+fill the panel. The font is the application's monospaced one.
+
+The keys are the usual ones: Ctrl+A, C, X, V, Z, Y and Shift+Z; Ctrl+F searches,
+F3 and Shift+F3 go on, Escape ends the search and then leaves the editor; Tab
+and Shift+Tab indent; Ctrl with +, − or the wheel changes the scale and Ctrl+0
+resets it. With `tag:ui_action` Ctrl+Enter reports that action with the
+parameter `text`. A button gives the same commands through
+`EditRuntimeUiCode { surface, id, command }`, and `SelectRuntimeUiCode` goes to
+a line and column. `InspectRuntimeUiCode` reports text, caret, lines in view,
+marks and search to a test; `TypeRuntimeUiNode` types into the element.
+
+A panel with several tabs shows one page in the tab that is worked in: the egui
+instance panel calls `tab_page::leave_room` and the publisher asks
+`tab_page::shown` which tab that is. The Modelica source, `assets/ui/modelica_code.html`,
+and the generic source editor, `assets/ui/source_editor.html`, work this way.
+A page needs nothing of the dock painted over it, so it shows in a docked tab
+and in a floating host that a perspective keeps over the scene
+(`viewport::SceneHost`); any other floating window says to dock the tab.
 
 ### Twin-authored tabbed workspaces
 
@@ -1148,8 +1660,8 @@ property. The producer may subsequently project an empty string; an empty
 declaration is omitted by the template parser and cannot receive a root binding.
 
 Collection definitions may list scalar row fields in `css`, for example
-`"css": ["details_display"]`. These fields retain their ordinary template
-values and also publish inherited `--ui-details-display` CSS custom properties
+`"css": ["min_height"]`. These fields retain their ordinary template
+values and also publish inherited `--ui-min-height` CSS custom properties
 on that row. Flair consumes these in the stylesheet; dynamic layout does not
 use HUI inline style attributes. Undeclared row text never enters CSS.
 The dataset policy supplies collapsed/expanded card minimum heights through
@@ -1310,8 +1822,8 @@ negative position.
 
 New workbench panels are HTML by default. Write an egui `Panel` only when the
 panel needs something this runtime does not provide yet, and state that reason
-in the module documentation of the panel. Current reasons are a code editor, a
-node canvas, a live 3D image, or a list too long to mount as rows. When a panel
+in the module documentation of the panel. Current reasons are a live
+3D image or a tree. When a panel
 moves to HTML, delete its egui implementation in the same change.
 
 ```json
@@ -1346,8 +1858,9 @@ The dock tab decides when the panel shows, so `overlay`, `setting`, `gate`,
 resizing are rejected. A panel cannot float in a perspective; use a `window`
 surface for that. An id owned by a compiled panel is rejected with the
 `runtime-ui-manifest-invalid` fault. Paint the root with
-`background-color: var(--panel-background)`; without a background the scene
-shows through the tab.
+`background-color: var(--dock-background)`, the fill behind every other tab;
+without a background the scene shows through the tab. The body covers the whole
+tab, so the root also sets its own padding.
 
 `lunco-workbench-core::AuthoredPanels` carries the declarations from this
 runtime to the dock and the state of each body back. While the HTML is not on
@@ -1360,6 +1873,48 @@ retires the panels of that Twin.
 
 `scenes/tests/workbench_html_panel` and
 `scenes/tests/workbench_html_panel_invalid` are the acceptance scenes.
+
+#### Moving an egui panel to HTML
+
+Joint State, Command Deck, Console, Diagnostics, Change history, Modelica
+Workspace, Welcome, Component Library, Spawn, Tools, Cinematic
+and Programs are the reference. Their files are `assets/ui/{joint_state,command_deck,console,diagnostics,journal,modelica_workspace,welcome,component_palette,spawn,tools,cinematic,programs}.html`
+with their stylesheets. `scenes/tests/engine_panels.usda` and
+`scenes/tests/editor/scene_tool_panels/scene_tool_panels.usda` test them.
+
+1. **Publish the data.** In the domain crate, replace the `Panel` with one
+   system that writes the panel's facts to `EngineExposures`: texts, a `state`
+   word for each case the panel distinguishes, and rows for lists. Use the old
+   panel id as the namespace and call `retain_across_scenes`. Run it at 20 Hz at
+   most, and only while `WorkbenchSnapshot::is_panel_visible`. Format numbers
+   here; leave titles, hints and colours to the HTML.
+2. **Turn buttons into typed commands.** Reuse the command the button sent, or
+   add one in the domain crate that returns an error it can report.
+3. **Register the surface** in `assets/ui/runtime_surfaces.json` with the old
+   panel id as `id` and `namespace`, `"owner": "application"`, `requires`, and a
+   `panel` placement with the old slot, group and perspective. Saved layouts,
+   perspective policies and tutorial anchors (`panel.<id>`) then keep working.
+   Leave out `bindings` when the HTML names the published values themselves; a
+   binding is for a `map`, a CSS variable or another name.
+4. **Write the HTML and CSS.** Import `engine_panel.css` for the shared parts:
+   `panel`, `panel-bar`, `panel-heading`, `panel-note`, `panel-button`,
+   `panel-empty` and `panel-table`. Parts that show only sometimes use
+   `tag:ui_show`. Buttons use
+   `on_press="runtime_ui_authored_action"` with `tag:action`.
+5. **Route the actions** to the commands in `on_action` of
+   `assets/scripting/tools/runtime_ui.rhai`. Return the result of `cmd`, so the
+   user is told when the command fails. `scripts/check_ui_actions.sh` finds
+   actions in the HTML that nothing handles.
+6. **Delete the egui panel**, its registration and its view resource.
+7. **Check it** docked, in each perspective that shows it, in every application
+   that provides its capability, and by editing the HTML and CSS while the app
+   runs. Add its behaviour to an authored scene test, and compare
+   `InterfaceTimings` before and after with
+   `scenes/tests/interface_cost/runner.usda`.
+
+The window World has no simulation components. A panel that asks "can this be
+controlled" or "is this moving" reads the mirrored role, snapshot or port
+replica, never the simulation's own component.
 
 ### Units and interface scale
 
@@ -1410,8 +1965,7 @@ to a monitor with another scale factor, or changing the interface scale,
 re-lays out every surface without a reload. Offscreen recording hosts have no
 workbench and keep the system scale.
 
-Use the workbench for the editor shell, docking tree, rich text/code editors,
-large inspectors, and controls that need semantics not provided by this small
+Use the workbench for the editor shell, docking tree, large inspectors, and controls that need semantics not provided by this small
 runtime layer. Use runtime HTML/CSS for authored application or Twin
 presentation that should change without recompiling Rust.
 
@@ -1583,6 +2137,28 @@ appropriate when a scenario and a callback tool update the same presentation.
 There is no tutorial classification, current-writer selection, or asset-name
 policy in the engine.
 
+`guided_hud_signals(hud, list)` shows up to six recorded signals on the card,
+each a `chart` or a `gauge`:
+
+```rhai
+guided_hud_signals("descent", [
+    #{ kind: "chart", prim: "/World/Lander", signal: "position.y", label: "Height",
+       window_s: 30.0, threshold: 5.0, threshold_label: "Landing" },
+    #{ kind: "gauge", prim: "/World/Lander", signal: "position.y", label: "Height left",
+       min: 0.0, max: 80.0 },
+]);
+```
+
+The list replaces the previous one; a signal that stays keeps its line. An
+invalid entry refuses the whole list: a gauge needs `min` and `max`, and a
+threshold must be inside them. The script gives only the binding. The card asks
+`ChartFeeds` for the history, as an HTML chart does, and takes the unit from the
+signal. `ChartFeeds` keeps the requests of each consumer apart. A signal that
+nothing records shows the reason on the card and raises a
+`guided-hud-signal-missing` finding. `InspectGuidedHud` reports what each signal
+shows. For several series on one chart, zoom or markers, use a `<chart>` in a
+Twin surface. The gate is `scenes/tests/guided_hud_signals/runner.usda`.
+
 Action sets are validated and stored with a required `ToolHookBinding`
 lease on the card's own entity. Replacing or clearing actions despawns the
 previous lease. A click is dispatched only while its lease is live and carries
@@ -1727,7 +2303,7 @@ status and semantic actions. Its source link routes through the generic
 `OpenWebUrl` command: the workbench validates an absolute HTTP(S) URL without
 embedded credentials and delegates browser opening to its existing egui adapter.
 Other schemes fail as terminal command results. File and logical asset previews
-continue to use `OpenAssetResource` and their registered byte loaders.
+use `OpenAssetResource`, which opens the resource window.
 
 Collection definitions may name an authored `scrollbar` track node. The shared
 runtime binds Bevy's maintained `Scrollbar`/`ScrollbarThumb` to that collection's
@@ -1755,7 +2331,8 @@ surface ancestry, visibility and disabled state at delivery. Reparenting outside
 an interactive surface or removing callbacks retires the menu entry, native node
 and tab stop. Authored `tag:ui_tab_index` is preserved when a control is enabled
 again; omitted button and input indices use the shared zero-order navigation
-group. Every input is a tab stop, because pointer focus only lands on one.
+group. Every input is a tab stop, because pointer focus only lands on one. A
+control reached with the keyboard is scrolled into view.
 
 UI tests address these controls by element id or label: `InspectRuntimeUiNodes`
 lists roles, labels, visible text, rectangles and layout faults, and

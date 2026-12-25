@@ -1,0 +1,10 @@
+@import "form_controls.css";
+
+#tree-search { flex-grow: 1; min-width: 0px; }
+.table-row { padding: 2px var(--space-item); }
+.table-row:hover { background-color: var(--panel-inner); }
+.table-row-selected { background-color: var(--highlight-color); }
+.table-cell { font-size: var(--font-tree); }
+.table-row-muted .table-cell { color: var(--muted-color); }
+.table-sign { font-size: var(--font-tree); color: var(--muted-color); }
+.table-rename { padding-left: var(--space-item); font-size: var(--font-tree); }

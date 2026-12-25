@@ -1,0 +1,108 @@
+#usda 1.0
+(
+    defaultPrim = "InspectionHead"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Cube "InspectionHead" (
+    doc = "Fixed 200 mm stereo camera housing. The windows face local negative Z with a 90 mm baseline."
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    double size = 1.0
+    custom double3 xformOp:translate = (0.0, 0.0, 0.0)
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    custom double3 xformOp:scale = (0.2, 0.15, 0.15)
+    custom bool physics:collisionEnabled = false
+    custom rel material:binding = </InspectionHead/Finish>
+    def Material "Finish" (
+        prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/CeramicWhite>
+    )
+    {
+    }
+    def Xform "Optics" (
+        prepend references = @lunco://components/cameras/inspection_optics.usda@</InspectionOptics>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.0, -0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (5.0, 6.666666666666667, 6.666666666666667)
+    }
+    def Cube "Sunshade" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        custom double3 xformOp:translate = (0.0, 0.53, -0.135)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (1.08, 0.06, 1.27)
+        custom bool physics:collisionEnabled = false
+        custom rel material:binding = </InspectionHead/Sunshade/Finish>
+        def Material "Finish" (
+            prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/CarbonComposite>
+        )
+        {
+        }
+    }
+}
+
+def Xform "DeckMast" (
+    doc = "Fixed camera tower on a 44 mm deck lip. Place the foot at deck height with the visor toward negative Z."
+)
+{
+    def Cube "Head" (
+        prepend references = </InspectionHead>
+    )
+    {
+        custom double3 xformOp:translate = (0.0, 0.45, 0.0)
+    }
+    def Cube "Foot" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        custom double3 xformOp:translate = (0.0, 0.01, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (0.155, 0.02, 0.044)
+        custom bool physics:collisionEnabled = false
+        custom rel material:binding = </DeckMast/Foot/Finish>
+        def Material "Finish" (
+            prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/CarbonComposite>
+        )
+        {
+        }
+    }
+    def Cube "Post" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        custom double3 xformOp:translate = (0.0, 0.188, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (0.042, 0.336, 0.032)
+        custom bool physics:collisionEnabled = false
+        custom rel material:binding = </DeckMast/Post/Finish>
+        def Material "Finish" (
+            prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/SatinAluminium>
+        )
+        {
+        }
+    }
+    def Cube "Saddle" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        custom double3 xformOp:translate = (0.0, 0.3655, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        custom double3 xformOp:scale = (0.125, 0.019, 0.09)
+        custom bool physics:collisionEnabled = false
+        custom rel material:binding = </DeckMast/Saddle/Finish>
+        def Material "Finish" (
+            prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/GraphiteLaminate>
+        )
+        {
+        }
+    }
+}

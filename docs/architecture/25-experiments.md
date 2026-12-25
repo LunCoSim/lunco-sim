@@ -358,55 +358,46 @@ Bounds beside the Fast button reflect the current document AST annotation; when 
 annotation provides a horizon, the documented run-bound defaults are used.
 Inline-editable. Gear opens override editor.
 
-### Experiments panel (new dock)
+### Experiments panel
 
-```
-┌ Experiments ──────────────────────────────┐
-│ ☑ ● rocket — 1     0..10s   Done    1.2s  │
-│ ☑ ● rocket — 2     0..10s   Done    1.3s  │
-│ ☐ ● rocket — 3     0..30s   Failed       ⓘ│
-│ ☑ ● rocket — 4     0..10s   ▮▮▮▮▱▱ 4.2s   │
-└───────────────────────────────────────────┘
-```
+The panel (`modelica_experiments`, `panels/experiment_setup.rs`) is a
+[property panel](runtime-authored-ui.md#property-panels) with these sections:
 
-Checkbox toggles plot visibility. Color dot is locked to run id. Loading or rerunning a row requires its pinned source document and runtime owner to remain in the active scope; its overrides and bounds apply only to that document's model draft. Cancel is available for queued and running rows.
+- **Setup of the next run**: the model to run, the Run button, start and end time,
+  recorded samples and solver. It edits the model's draft, which Fast Run uses.
+- **Inputs**: values for the model's top-level inputs; an empty one keeps the default.
+- **Parameter overrides**: every parameter with the value the next run uses. A
+  parameter whose type cannot be overridden gives the reason.
+- **Runs**: the interactive run and every recorded one. The checkbox shows the run
+  in the plot used last, and its colour belongs to the run id. An open run shows its
+  name, time, overrides and samples, with Run again, Copy to setup, Export CSV and
+  Delete, or Cancel while it is queued or running.
 
-### Override editor
-
-Table of detected top-level literal parameters with current values + override fields. Params with non-literal bindings appear greyed with "complex binding — override unsupported in v1" tooltip.
+Copying or repeating a run requires its source document and runtime owner to remain
+in the active scope; its overrides and bounds apply only to that document's draft.
 
 ### Graphs panel
 
-Existing variable picker is shared across experiments. Each picked variable plots once per checked experiment. Legend: `<exp name> · <var path>`.
+A Graphs tab draws the live signals of its plot and the finished runs in one
+chart. Every variable ticked in Model State is drawn once for each run that is
+shown in the plot; the legend says `<run name> · <variable>`. Colour tells the
+variables apart and a dashed line the runs, or colour the runs when the plot's
+options say "Colour by run". A press in the plot sets the plot's time cursor.
 
-The Modelica adapter prepares the completed-run buffers and labels; the
-reusable multi-series trajectory renderer lives in `lunco-viz` alongside the
-live `LinePlot` kind. It owns legends, run/variable stroke styles, log-Y
-formatting, fit/reset, overlays, and scrub interaction. This keeps those UI
-semantics available to other experiment or co-simulation backends without
-making `lunco-viz` depend on Modelica.
+The tab is a plot sheet of `lunco-viz`, which draws charts of the runtime UI
+and knows nothing of Modelica. `lunco-modelica-ui/src/ui/panels/graphs.rs` adds
+the runs to the plot as a `PlotOverlay`, answers the charts' requests for their
+samples, and adds the runs and the ticked variables to the plot's options
+window. Another experiment or co-simulation backend adds its curves the same
+way.
 
-The shared selection state and trajectory cache live in
-`lunco-experiments-ui`. They are intentionally separate from the Modelica
-panel: Telemetry, Graphs, canvas snapshots, and future experiment backends
-can use the same state without making the reusable package depend on document
-resolution or Modelica setup. The host resolves its current document to a
-`TwinId` and calls the cache producer; the package never guesses that scope.
-
-The experiment view model also retains the sorted variable groups and each
-series' positivity summary. The plot widget converts immutable experiment or
-overlay samples to shared `PlotPoint` buffers on the async-compute pool and
-reuses them while the source identity, log-Y mode, and display width stay
-unchanged. Long time-series are min-max decimated to about one sample per
-logical display point before drawing, preserving narrow peaks. Cached
-full-data bounds keep egui's auto-fit pass from rescanning every sample on
-every repaint. While a replacement buffer builds for the same stable series
-and log-Y mode, the plot keeps drawing its last completed buffer. Plot items
-borrow those buffers; they do not clone the full sample vectors per frame.
-For time-sorted series, pointer hover searches only segments whose X interval
-can beat the nearest segment found so far; phase-space plots retain the general
-search because their X values may reverse. Screen-space line geometry is still
-rebuilt for display.
+The shared selection state and the cache of the runs' samples live in
+`lunco-experiments-ui`. They are separate from the Modelica panels: Model
+State, Graphs and canvas snapshots use the same state without making the
+reusable package depend on document resolution or Modelica setup. The host
+resolves its current document to a `TwinId` and calls the cache producer; the
+package never guesses that scope. The cache is rebuilt only when the Twin's
+runs change, and a chart asks it for the span it shows.
 
 ## Durable completed history
 

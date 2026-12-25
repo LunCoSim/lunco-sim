@@ -1,0 +1,19 @@
+<template>
+<!-- One plot of a sheet. HUI keeps only static tags on a template root, so the parts sit in a plain node. -->
+<node tag:class="plot-cell">
+  <node tag:class="plot-box">
+    <node tag:class="plot-head">
+      <text tag:class="plot-caption">{caption}</text>
+      <node tag:class="plot-buttons">
+        <text tag:class="panel-note">{across}</text>
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="plot.log" tag:plot="{key}" tag:on="{log_next}"
+                tag:ui_tooltip="Logarithmic value axis"><text>{log_label}</text></button>
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="plot.options" tag:plot="{key}"
+                tag:ui_tooltip="Choose the signals and how the plot looks"><text>Signals and options</text></button>
+      </node>
+    </node>
+    <text tag:class="plot-note">{note}</text>
+    <chart tag:class="plot-chart" tag:ui_chart="{chart}" />
+  </node>
+</node>
+</template>

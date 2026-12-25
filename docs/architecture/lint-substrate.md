@@ -594,6 +594,7 @@ rules exact rather than heuristic:
 | `ui-template-invalid` | error | the surface's template does not parse |
 | `ui-binding-undeclared` | warn | a binding targets a property the template does not declare, so its value is never shown |
 | `ui-property-undeclared` | warn | the template interpolates `{name}` without declaring it, so nothing can supply it |
+| `ui-condition-invalid` | error | a `tag:ui_show` condition cannot be read |
 
 Whether a binding's exposure, port or signal exists, and whether a Twin
 surface's namespace is ever published, are facts of the running scene. The

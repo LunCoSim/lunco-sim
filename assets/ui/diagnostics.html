@@ -1,0 +1,24 @@
+<template>
+  <property name="count">0 messages</property>
+  <property name="empty_title">—</property>
+  <property name="empty_text">—</property>
+  <property name="status">—</property>
+
+  <node id="diagnostics" tag:class="panel">
+    <node tag:class="panel-bar">
+      <text tag:class="panel-note">{count}</text>
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="diagnostics.clear"
+              tag:ui_tooltip="Drop all messages"><text>Clear</text></button>
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="diagnostics.copy"
+              tag:ui_tooltip="Copy all messages to the clipboard"><text>Copy</text></button>
+    </node>
+    <text id="log-status" tag:ui_show="state=checking|failed" tag:class="panel-note">{status}</text>
+    <node id="log-messages" tag:ui_show="has_messages">
+      <table tag:ui_table="messages" tag:class="panel-table" />
+    </node>
+    <node id="log-empty" tag:ui_show="!has_messages" tag:class="panel-empty">
+      <text tag:class="panel-empty-title">{empty_title}</text>
+      <text tag:class="panel-note">{empty_text}</text>
+    </node>
+  </node>
+</template>

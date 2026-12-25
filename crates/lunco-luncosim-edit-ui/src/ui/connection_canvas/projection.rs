@@ -37,9 +37,9 @@ use lunco_canvas::{Edge, Node, Port, PortId, PortRef, Pos, Rect, Scene};
 use lunco_usd_bevy_stage::{StageView, UsdRead};
 use openusd::sdf::Path as SdfPath;
 
-/// Node kind id registered in the canvas `VisualRegistry`.
+/// Kind of every card of the graph.
 pub(crate) const NODE_KIND: &str = "usd.prim";
-/// Edge kind id registered in the canvas `VisualRegistry`.
+/// Kind of every connection of the graph.
 pub(crate) const EDGE_KIND: &str = "usd.wire";
 
 // Canvas rendering dimensions in world units. Caption widths are measured
@@ -62,8 +62,7 @@ pub(crate) enum WireKind {
     Joint,
 }
 
-/// Typed payload carried in `Node.data` for `"usd.prim"` nodes; the visual
-/// factory downcasts it.
+/// What a card of the graph stands for.
 #[derive(Clone, Debug)]
 pub(crate) struct UsdPrimNodeData {
     pub local_bindings_as_rows: bool,
@@ -828,10 +827,10 @@ pub(crate) fn build_scene(nodes: Vec<PrimNode>, wires: Vec<Wire>) -> Scene {
             .iter()
             .chain(out_ports[i].iter())
             .chain(acausal_ports[i].iter())
-            .map(|name| super::visuals::endpoint_caption(name, None).chars().count())
+            .map(|name| super::captions::endpoint(name, None).chars().count())
             .max()
             .unwrap_or(0);
-        let width = super::visuals::caption_card_width(longest_caption);
+        let width = super::captions::card_width(longest_caption);
         let rect = Rect::from_min_size(positions[i], width, node_heights[i]);
         let mut ports: Vec<Port> = Vec::new();
 
@@ -989,7 +988,6 @@ pub(crate) fn build_scene(nodes: Vec<PrimNode>, wires: Vec<Wire>) -> Scene {
             }
         }
     }
-    route_edges(&mut scene);
     scene
 }
 
@@ -1008,12 +1006,6 @@ pub(super) fn is_local_binding(scene: &Scene, edge: &Edge) -> bool {
                     .and_then(|node| node.origin.as_deref())
                     == Some(source)
             })
-}
-
-/// Route forward dataflow through the gap between endpoint columns.
-fn orthogonal_waypoints(from: Pos, to: Pos) -> Vec<Pos> {
-    let mid_x = from.x + (to.x - from.x) * 0.5;
-    vec![Pos::new(mid_x, from.y), Pos::new(mid_x, to.y)]
 }
 
 /// Longest-path ranks of the dataflow graph after collapsing strongly
@@ -1409,36 +1401,10 @@ mod tests {
             )
             .is_err()
         );
-        let overview = build_scene(
-            vec![prim("/Rover", &["control"], &["position"], true)],
-            vec![dataflow("/Rover", "position", "/Rover", "control")],
-        );
-        let (_, edge) = overview.edges().next().unwrap();
-        let card = overview.node(edge.from.node).unwrap();
-        assert!(
-            edge.waypoints[1].y < card.rect.min.y && edge.waypoints[2].y < card.rect.min.y,
-            "feedback clears the complete card"
-        );
         let mut invalid = wires.clone();
         invalid[0].source_conn = "outputs:absent".into();
         let (detail, links) = project_diagram(&nodes, &invalid, "/System/Rover", false);
         assert_eq!(unresolved_links(&detail, &links).len(), 1);
-    }
-
-    #[test]
-    fn parallel_feedback_edges_share_trunk_and_keep_ports() {
-        let scene = build_scene(
-            vec![prim("/Controller", &["u", "v"], &["x", "y"], false)],
-            vec![
-                dataflow("/Controller", "x", "/Controller", "u"),
-                dataflow("/Controller", "y", "/Controller", "v"),
-            ],
-        );
-        let edges: Vec<_> = scene.edges().map(|(_, edge)| edge).collect();
-        assert_eq!(edges.len(), 2);
-        assert_ne!(edges[0].from.port, edges[1].from.port);
-        assert_ne!(edges[0].to.port, edges[1].to.port);
-        assert_eq!(edges[0].waypoints[1].y, edges[1].waypoints[1].y);
     }
 
     #[test]
@@ -1736,85 +1702,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["/Second", "/Second/Plant"]
         );
-    }
-}
-
-/// Refresh unauthored wire geometry after automatic or saved layout changes.
-pub(super) fn route_edges(scene: &mut Scene) {
-    let mut lanes: Vec<Vec<(f32, f32)>> = Vec::new();
-    let mut pair_lanes = HashMap::new();
-    let routes: Vec<_> = scene
-        .edges()
-        .filter(|(_, edge)| {
-            !edge.waypoints_authored
-                && edge
-                    .data
-                    .downcast_ref::<UsdWireData>()
-                    .is_some_and(|data| data.kind != WireKind::Joint)
-        })
-        .filter_map(|(id, edge)| {
-            let (from, to) = scene.edge_endpoint_positions(edge)?;
-            let source = scene.node(edge.from.node)?;
-            let target = scene.node(edge.to.node)?;
-            let route = if to.x <= from.x || edge.from.node == edge.to.node {
-                // Feedback must clear the entire cards, not merely the port row.
-                let span = (
-                    source.rect.min.x.min(target.rect.min.x) - 24.0,
-                    source.rect.max.x.max(target.rect.max.x) + 24.0,
-                );
-                // Parallel bindings share a geometric trunk for their exact
-                // node pair. Every edge keeps its own ports and identity.
-                let kind = edge.data.downcast_ref::<UsdWireData>()?.kind;
-                let pair = (edge.from.node, edge.to.node, kind);
-                let lane = if let Some(lane) = pair_lanes.get(&pair) {
-                    *lane
-                } else {
-                    let lane = lanes
-                        .iter()
-                        .position(|intervals| {
-                            intervals
-                                .iter()
-                                .all(|other| span.1 < other.0 || span.0 > other.1)
-                        })
-                        .unwrap_or(lanes.len());
-                    if lane == lanes.len() {
-                        lanes.push(Vec::new());
-                    }
-                    lanes[lane].push(span);
-                    pair_lanes.insert(pair, lane);
-                    lane
-                };
-                let top = scene
-                    .nodes()
-                    .filter(|(_, node)| node.rect.max.x >= span.0 && node.rect.min.x <= span.1)
-                    .map(|(_, node)| node.rect.min.y)
-                    .fold(source.rect.min.y.min(target.rect.min.y), f32::min);
-                let y = top - 48.0 - lane as f32 * 12.0;
-                let stub = |node: &Node, pos: Pos| {
-                    if pos.x < node.rect.center().x {
-                        node.rect.min.x - 24.0
-                    } else {
-                        node.rect.max.x + 24.0
-                    }
-                };
-                let sx = stub(source, from);
-                let tx = stub(target, to);
-                vec![
-                    Pos::new(sx, from.y),
-                    Pos::new(sx, y),
-                    Pos::new(tx, y),
-                    Pos::new(tx, to.y),
-                ]
-            } else {
-                orthogonal_waypoints(from, to)
-            };
-            (edge.waypoints != route).then_some((*id, route))
-        })
-        .collect();
-    for (id, route) in routes {
-        if let Some(edge) = scene.edge_mut(id) {
-            edge.waypoints = route;
-        }
     }
 }
 

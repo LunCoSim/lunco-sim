@@ -36,9 +36,10 @@ lunco-workbench-browser = { path = "../lunco-workbench-browser" }
 lunco-workbench-core = { path = "../lunco-workbench-core" }
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-ui = { path = "../lunco-ui" }
+lunco-exposure-core = { path = "../lunco-exposure-core" }
 lunco-workbench-widgets = { path = "../lunco-workbench-widgets" }
 lunco-workbench-help-ui = { path = "../lunco-workbench-help-ui" }
-lunco-canvas = { path = "../lunco-canvas", features = ["ui"] }
+lunco-canvas = { path = "../lunco-canvas" }
 serde = { workspace = true }
 toml = { workspace = true }
 lunco-storage = { path = "../lunco-storage" }

@@ -1,0 +1,9 @@
+<template>
+  <property name="key">—</property>
+  <property name="label">—</property>
+  <property name="start">false</property>
+
+  <node>
+    <button tag:class="dialog-button" on_press="runtime_ui_authored_action" tag:action="dialog.answer" tag:button="{key}" tag:ui_focus_start="{start}"><text>{label}</text></button>
+  </node>
+</template>

@@ -9,25 +9,28 @@ pub(crate) fn load_runtime_ui_collections(
     definitions
         .iter()
         .map(|collection| {
-            let template = match server {
-                Some(server) => server.load(
-                    lunco_assets_core::asset_path::load_asset_path(
-                        &collection.template,
-                        None,
-                        None,
-                        None,
-                    )
-                    .map_err(|error| error.to_string())?,
-                ),
-                None => Handle::default(),
+            let load = |path: &str| match server {
+                Some(server) => {
+                    lunco_assets_core::asset_path::load_asset_path(path, None, None, None)
+                        .map(|path| server.load(path))
+                        .map_err(|error| error.to_string())
+                }
+                None => Ok(Handle::default()),
             };
             Ok(RuntimeUiCollection {
                 source: collection.source.clone(),
                 container: collection.container.clone(),
-                template,
+                template: load(&collection.template)?,
+                template_field: collection.template_field.clone(),
+                row_templates: collection
+                    .row_templates
+                    .iter()
+                    .map(|(value, path)| Ok((value.clone(), load(path)?)))
+                    .collect::<Result<_, String>>()?,
                 key: collection.key.clone(),
                 css: collection.css.clone(),
                 scrollbar: collection.scrollbar.clone(),
+                row_height: collection.row_height,
             })
         })
         .collect()
@@ -38,15 +41,30 @@ pub(crate) struct RuntimeUiCollection {
     pub(crate) source: String,
     pub(crate) container: String,
     pub(crate) template: Handle<HtmlTemplate>,
+    pub(crate) template_field: Option<String>,
+    pub(crate) row_templates: BTreeMap<String, Handle<HtmlTemplate>>,
     pub(crate) key: String,
     pub(crate) css: Vec<String>,
     pub(crate) scrollbar: Option<String>,
+    pub(crate) row_height: Option<f32>,
+}
+
+impl RuntimeUiCollection {
+    /// The template that draws a row with these fields.
+    fn template_for(&self, fields: &[(String, String)]) -> &Handle<HtmlTemplate> {
+        self.template_field
+            .as_ref()
+            .and_then(|name| fields.iter().find(|(field, _)| field == name))
+            .and_then(|(_, value)| self.row_templates.get(value))
+            .unwrap_or(&self.template)
+    }
 }
 
 #[derive(Component, Debug, PartialEq, Eq)]
 pub(crate) struct RuntimeUiCollectionRow {
     pub(crate) host: Entity,
     pub(crate) key: String,
+    pub(crate) template: Handle<HtmlTemplate>,
     pub(crate) property_names: Vec<String>,
 }
 
@@ -58,6 +76,15 @@ pub(crate) struct RuntimeUiCollectionHost;
 /// not enough to distinguish startup rows from a user-added row.
 #[derive(Component)]
 pub(crate) struct RuntimeUiCollectionInitialSnapshotApplied;
+
+/// The publication a collection host shows. The host has nothing to reconcile
+/// while its data source stays at this revision.
+#[derive(Component, Debug, PartialEq, Eq)]
+pub(crate) struct RuntimeUiCollectionShown {
+    surface: Entity,
+    container: String,
+    revision: u64,
+}
 
 /// Reconcile every authored collection host against its Twin-scoped published
 /// snapshot, with typed exposures as the fallback for non-form producers. This
@@ -73,8 +100,12 @@ pub(crate) fn reconcile_runtime_ui_collections(
     ids: Query<(Entity, &UiId), With<Node>>,
     parents: Query<&ChildOf>,
     rows: Query<(Entity, &RuntimeUiCollectionRow)>,
-    hosts: Query<(), With<RuntimeUiCollectionHost>>,
-    initial_snapshots: Query<(), With<RuntimeUiCollectionInitialSnapshotApplied>>,
+    hosts: Query<(Entity, Option<&RuntimeUiCollectionShown>), With<RuntimeUiCollectionHost>>,
+    (initial_snapshots, lazy_hosts, placeholders): (
+        Query<(), With<RuntimeUiCollectionInitialSnapshotApplied>>,
+        Query<&LazyRows>,
+        Query<(), With<RowPlaceholder>>,
+    ),
     mut properties: Query<&mut TemplateProperties>,
     styles: Query<&InlineStyle>,
     scrollbars: Query<(), With<bevy_ui_widgets::Scrollbar>>,
@@ -95,26 +126,58 @@ pub(crate) fn reconcile_runtime_ui_collections(
             continue;
         };
         for collection in &surface.collections {
-            let Some(host) = ids.iter().find_map(|(entity, id)| {
-                (id.id() == &collection.container
-                    && is_descendant_of_runtime_surface(
-                        entity,
-                        &HashSet::from([surface_entity]),
-                        &parents,
-                    ))
-                .then_some(entity)
+            let cached_values = collections_belong_to_active_twin
+                .then(|| {
+                    forms
+                        .published_data_sources
+                        .get(&(surface.namespace.clone(), collection.source.clone()))
+                        .map(Vec::as_slice)
+                })
+                .flatten();
+            // A Twin's publications are odd and the engine's even, so one never
+            // passes for the other.
+            let revision = if cached_values.is_some() {
+                2 * forms.data_source_revision(&surface.namespace, &collection.source) + 1
+            } else {
+                2 * exposures.property_revision(&surface.namespace, &collection.source)
+            };
+            let known = hosts
+                .iter()
+                .filter_map(|(host, shown)| Some((host, shown?)))
+                .find(|(_, shown)| {
+                    shown.surface == surface_entity && shown.container == collection.container
+                });
+            if known.is_some_and(|(_, shown)| shown.revision == revision) {
+                continue;
+            }
+            let Some(host) = known.map(|(host, _)| host).or_else(|| {
+                ids.iter().find_map(|(entity, id)| {
+                    (id.id() == &collection.container
+                        && is_descendant_of_runtime_surface(
+                            entity,
+                            &HashSet::from([surface_entity]),
+                            &parents,
+                        ))
+                    .then_some(entity)
+                })
             }) else {
                 continue;
             };
+            // A host with a problem stays unsettled, so its report outlives a
+            // cleared diagnostics list.
+            let mut settled = true;
             let host_was_reconciled = hosts.get(host).is_ok();
             if !host_was_reconciled {
                 commands
                     .entity(host)
                     .insert((RuntimeUiCollectionHost, Pickable::default()));
+                if collection.row_height.is_some() {
+                    commands.entity(host).insert(LazyRows::default());
+                }
             }
 
             if let Some(track_id) = &collection.scrollbar {
-                if let Some(track) = ids.iter().find_map(|(entity, id)| {
+                let track = ids.iter().find_map(|(entity, id)| {
                     (id.id() == track_id
                         && is_descendant_of_runtime_surface(
                             entity,
@@ -122,7 +185,10 @@ pub(crate) fn reconcile_runtime_ui_collections(
                             &parents,
                         ))
                     .then_some(entity)
-                }) && scrollbars.get(track).is_err()
+                });
+                settled &= track.is_some();
+                if let Some(track) = track
+                    && scrollbars.get(track).is_err()
                 {
                     let default_theme;
                     let theme = match theme.as_deref() {
@@ -159,17 +225,10 @@ pub(crate) fn reconcile_runtime_ui_collections(
                 }
             }
 
-            let cached_values = collections_belong_to_active_twin
-                .then(|| {
-                    forms
-                        .published_data_sources
-                        .get(&(surface.namespace.clone(), collection.source.clone()))
-                        .map(Vec::as_slice)
-                })
-                .flatten();
             let exposed_values = match exposure.properties.get(&collection.source) {
                 Some(lunco_exposure_core::ExposureValue::Array(values)) => Some(values.as_slice()),
                 Some(value) => {
+                    settled = false;
                     diagnostics.report(RuntimeUiDiagnostic {
                         surface: surface.layout_id.clone(),
                         kind: RuntimeUiDiagnosticKind::ValueDropped,
@@ -200,9 +259,12 @@ pub(crate) fn reconcile_runtime_ui_collections(
                 }
             }
 
+            let mut builder = RowBuilder::new(collection.row_height, lazy_hosts.get(host).ok());
             let mut ordered = Vec::with_capacity(values.len());
             let mut seen = HashSet::new();
-            let mut added_row = false;
+            // Whether the list kept a row, and whether its last row is a new one.
+            let mut kept_row = false;
+            let mut appended_row = false;
             let mut dropped = Vec::new();
             for value in values {
                 if let ExposureValue::Map(fields) = value {
@@ -240,7 +302,17 @@ pub(crate) fn reconcile_runtime_ui_collections(
                     continue;
                 }
 
-                let entity = if let Some(entity) = existing.remove(&key) {
+                let template = collection.template_for(&fields);
+                let placeholder = builder.placeholder(&key);
+                // A row drawn by another template is replaced with those left over.
+                let drawn = existing.get(&key).copied().filter(|entity| {
+                    rows.get(*entity)
+                        .is_ok_and(|(_, row)| &row.template == template)
+                });
+                let entity = if let Some(entity) = drawn {
+                    existing.remove(&key);
+                    kept_row = true;
+                    appended_row = false;
                     if let Ok(mut state) = properties.get_mut(entity) {
                         let previous = rows
                             .get(entity)
@@ -259,7 +331,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
                                 changed = true;
                             }
                         }
-                        if changed {
+                        if changed && !placeholders.contains(entity) {
                             commands.queue(move |world: &mut World| {
                                 compile_runtime_ui_context(world, entity)
                             });
@@ -270,6 +342,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
                     let row = RuntimeUiCollectionRow {
                         host,
                         key: key.clone(),
+                        template: template.clone(),
                         property_names: fields.iter().map(|(name, _)| name.clone()).collect(),
                     };
                     if rows.get(entity).ok().map(|(_, current)| current) != Some(&row) {
@@ -277,47 +350,31 @@ pub(crate) fn reconcile_runtime_ui_collections(
                     }
                     entity
                 } else {
-                    added_row = true;
+                    appended_row = !existing.contains_key(&key);
                     let mut state = TemplateProperties::default();
                     for (name, value) in &fields {
                         state.set(name, value);
                     }
-                    commands
-                        .spawn((
-                            Node::default(),
-                            HtmlNode(collection.template.clone()),
-                            state,
-                            RuntimeUiCollectionRow {
-                                host,
-                                key: key.clone(),
-                                property_names: fields
-                                    .iter()
-                                    .map(|(name, _)| name.clone())
-                                    .collect(),
-                            },
-                        ))
-                        .id()
+                    let mut row = commands.spawn((
+                        state,
+                        RuntimeUiCollectionRow {
+                            host,
+                            key: key.clone(),
+                            template: template.clone(),
+                            property_names: fields.iter().map(|(name, _)| name.clone()).collect(),
+                        },
+                    ));
+                    match placeholder {
+                        Some(height) => row.insert((placeholder_node(height), RowPlaceholder)),
+                        None => row.insert((Node::default(), HtmlNode(template.clone()))),
+                    };
+                    row.id()
                 };
-                let mut style = styles.get(entity).cloned().unwrap_or_default();
-                let mut style_changed = false;
-                for name in &collection.css {
-                    let css_name = format!("--ui-{}", name.replace('_', "-"));
-                    match fields.iter().find(|(field, _)| field == name) {
-                        Some((_, value)) if !value.trim().is_empty() => {
-                            if style.get(&css_name) != Some(value.as_str()) {
-                                style.set(css_name, value.clone());
-                                style_changed = true;
-                            }
-                        }
-                        _ => {
-                            if style.get(&css_name).is_some() {
-                                style.remove(&css_name);
-                                style_changed = true;
-                            }
-                        }
-                    }
-                }
-                if style_changed {
+                let field = |name: &str| {
+                    let (_, value) = fields.iter().find(|(field, _)| field == name)?;
+                    Some(value.as_str())
+                };
+                if let Some(style) = row_style(styles.get(entity).ok(), &collection.css, field) {
                     commands.entity(entity).try_insert(style);
                 }
                 ordered.push(entity);
@@ -330,6 +387,7 @@ pub(crate) fn reconcile_runtime_ui_collections(
                     &subject,
                 );
             } else {
+                settled = false;
                 dropped.sort();
                 dropped.dedup();
                 diagnostics.report(RuntimeUiDiagnostic {
@@ -353,12 +411,13 @@ pub(crate) fn reconcile_runtime_ui_collections(
 
             if host_was_reconciled
                 && initial_snapshot_applied
-                && added_row
+                && kept_row
+                && appended_row
                 && let Some(target) = ordered.last().copied()
             {
                 commands
                     .entity(host)
-                    .try_insert(RuntimeUiScrollIntoViewPending { target });
+                    .try_insert(RuntimeUiScrollIntoViewPending::new(target));
             }
 
             for (_, entity) in existing {
@@ -376,6 +435,13 @@ pub(crate) fn reconcile_runtime_ui_collections(
                 .unwrap_or(&[]);
             if current_children != ordered.as_slice() {
                 commands.entity(host).replace_children(&ordered);
+            }
+            if settled {
+                commands.entity(host).try_insert(RuntimeUiCollectionShown {
+                    surface: surface_entity,
+                    container: collection.container.clone(),
+                    revision,
+                });
             }
         }
     }
@@ -396,4 +462,30 @@ pub fn collection_item_fields(
         .iter()
         .any(|(name, value)| name == key && !value.is_empty())
         .then_some(fields)
+}
+
+/// The style of a row with its `css` fields as `--ui-<field>` variables, or
+/// `None` while `current` has them already.
+pub(crate) fn row_style<'a>(
+    current: Option<&InlineStyle>,
+    css: &[String],
+    field: impl Fn(&str) -> Option<&'a str>,
+) -> Option<InlineStyle> {
+    let mut style = current.cloned().unwrap_or_default();
+    let mut changed = false;
+    for name in css {
+        let variable = format!("--ui-{}", name.replace('_', "-"));
+        match field(name).filter(|value| !value.trim().is_empty()) {
+            Some(value) if style.get(&variable) != Some(value) => {
+                style.set(variable, value.to_owned());
+                changed = true;
+            }
+            None if style.get(&variable).is_some() => {
+                style.remove(&variable);
+                changed = true;
+            }
+            _ => {}
+        }
+    }
+    changed.then_some(style)
 }

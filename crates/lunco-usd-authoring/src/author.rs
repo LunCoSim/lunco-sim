@@ -521,7 +521,8 @@ pub struct DocumentLayerIds {
     pub runtime: String,
     /// Editor presentation opinions.
     pub view: String,
-    /// Native session layer containing view and runtime sublayers.
+    /// Native session layer containing view and runtime sublayers, and the
+    /// start values of the running scene.
     pub session: String,
 }
 
@@ -552,13 +553,7 @@ pub fn document_stage_recipe(
         .unwrap_or(DOC_ROOT_ID)
         .to_owned();
     let ids = DocumentLayerIds::for_root(&root_id);
-    let mut session = sdf::Data::new();
-    session
-        .create_spec(SdfPath::abs_root(), sdf::SpecType::PseudoRoot)
-        .add(
-            sdf::FieldKey::SubLayers.as_str(),
-            Value::StringVec(vec![ids.view.clone(), ids.runtime.clone()]),
-        );
+    let session = document_session_layer(&ids, None);
     let mut output = recipe.cloned().unwrap_or_else(|| {
         lunco_usd_compose::recipe::StageRecipe::new(root_id.clone(), Default::default())
     });
@@ -574,6 +569,41 @@ pub fn document_stage_recipe(
         output.bytes.insert(id, bytes.into());
     }
     Ok(output)
+}
+
+/// The session layer of a document stage. It holds the view and runtime layers,
+/// and the start values of the running scene as its own, strongest, opinions.
+fn document_session_layer(ids: &DocumentLayerIds, start_values: Option<&sdf::Data>) -> sdf::Data {
+    let mut session = start_values.cloned().unwrap_or_default();
+    let root = SdfPath::abs_root();
+    if session.spec(&root).is_none() {
+        session.create_spec(root.clone(), sdf::SpecType::PseudoRoot);
+    }
+    if let Some(spec) = session.spec_mut(&root) {
+        spec.add(
+            sdf::FieldKey::SubLayers.as_str(),
+            Value::StringVec(vec![ids.view.clone(), ids.runtime.clone()]),
+        );
+    }
+    session
+}
+
+/// Replace the start values that a captured document stage composes. `None`
+/// leaves the stage with the document's own opinions.
+pub fn set_recipe_start_values(
+    recipe: &mut lunco_usd_compose::recipe::StageRecipe,
+    start_values: Option<&sdf::Data>,
+) -> Result<()> {
+    let ids = DocumentLayerIds::for_root(&recipe.root_id);
+    if recipe.session_layer.as_deref() != Some(ids.session.as_str()) {
+        return Err(anyhow!(
+            "stage {} has no document session layer",
+            recipe.root_id
+        ));
+    }
+    let bytes = layer_bytes(&ids.session, &document_session_layer(&ids, start_values))?;
+    recipe.bytes.insert(ids.session, bytes.into());
+    Ok(())
 }
 
 fn populate_doc_root(stage: Stage, data: &sdf::Data) -> Result<Stage> {

@@ -1,75 +1,70 @@
-//! Modelica workbench console panel.
+//! Data and commands of the Console panel.
 //!
-//! The log model and renderer live in [`lunco_ui::log`]. This module only
-//! supplies the Modelica panel identity and the clear event; other workbench
-//! surfaces can reuse the same log resource and renderer without depending on
-//! Modelica.
+//! The panel is `assets/ui/console.html`. [`publish_console`] fills its
+//! `modelica_console` namespace from the application's [`LogBuffer`] while the
+//! panel is visible.
 
 use bevy::prelude::*;
-use bevy_egui::egui;
-use lunco_ui::log::{LogBuffer, LogEmptyState, render_log_view};
-use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot};
-use lunco_workbench_widgets::UiIcon;
+use lunco_core::{Command, on_command, register_commands};
+use lunco_exposure_core::{EngineExposures, ExposureValue};
+use lunco_ui::log::LogBuffer;
+use lunco_workbench_core::{PanelId, WorkbenchSnapshot};
 
-/// Panel id.
-pub const CONSOLE_PANEL_ID: PanelId = PanelId("modelica_console");
+/// Panel id and exposure namespace.
+const CONSOLE: &str = "modelica_console";
 
-/// Clear the console after the panel has completed its read-only paint pass.
-#[derive(Event, Clone, Copy, Default)]
-pub(crate) struct ClearConsoleRequested;
+/// Remove all messages from the console.
+#[Command(default, window)]
+pub struct ClearConsole {}
 
-pub(crate) fn on_clear_console_requested(
-    _trigger: On<ClearConsoleRequested>,
-    mut log: ResMut<LogBuffer>,
-) {
+/// Copy all console messages to the clipboard as text.
+#[Command(default, window)]
+pub struct CopyConsole {}
+
+#[on_command(ClearConsole)]
+fn on_clear_console(_trigger: On<ClearConsole>, mut log: ResMut<LogBuffer>) {
     log.clear();
 }
 
-/// Modelica workbench console panel.
-pub struct ConsolePanel;
+#[on_command(CopyConsole)]
+fn on_copy_console(_trigger: On<CopyConsole>, log: Res<LogBuffer>) {
+    crate::ui::model_share::copy_to_clipboard(&log.plain_text());
+}
 
-impl Panel for ConsolePanel {
-    fn id(&self) -> PanelId {
-        CONSOLE_PANEL_ID
-    }
+register_commands!(on_clear_console, on_copy_console);
 
-    fn title(&self) -> String {
-        "Console".into()
-    }
+fn console_visible(workbench: Option<Res<WorkbenchSnapshot>>) -> bool {
+    workbench.is_some_and(|snapshot| snapshot.is_panel_visible(PanelId(CONSOLE)))
+}
 
-    fn menu_group(&self) -> lunco_workbench_core::PanelMenuGroup {
-        lunco_workbench_core::PanelMenuGroup::Lunica
-    }
+/// Publish the entries of a log as the rows of the table in `namespace`.
+pub(super) fn publish_log(exposures: &mut EngineExposures, namespace: &str, log: &LogBuffer) {
+    exposures.retain_across_scenes(namespace);
+    let mut surface = exposures.writer(namespace);
+    surface.property("messages", ExposureValue::Array(log.rows()));
+    surface.property(
+        "count",
+        match log.entries().len() {
+            1 => "1 message".to_owned(),
+            count => format!("{count} messages"),
+        },
+    );
+    surface.property("has_messages", !log.entries().is_empty());
+    surface.visible(true);
+}
 
-    fn default_slot(&self) -> PanelSlot {
-        PanelSlot::Bottom
+fn publish_console(mut exposures: ResMut<EngineExposures>, log: Res<LogBuffer>) {
+    if log.is_changed() {
+        publish_log(&mut exposures, CONSOLE, &log);
     }
+}
 
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        let theme = ctx
-            .resource::<lunco_theme::Theme>()
-            .cloned()
-            .unwrap_or_else(lunco_theme::Theme::default);
-        let muted = theme.tokens.text_subdued;
-        let snapshot = ctx
-            .resource::<LogBuffer>()
-            .map(|log| log.entries().clone())
-            .unwrap_or_default();
-        let mut clear_requested = false;
-        let _ = render_log_view(
-            ui,
-            &snapshot,
-            LogEmptyState {
-                icon: UiIcon::Info,
-                title: "No messages yet",
-                guidance: "Compile, save or open a model to see its messages here.",
-            },
-            &mut clear_requested,
-            muted,
-            &theme,
-        );
-        if clear_requested {
-            ctx.trigger(ClearConsoleRequested);
-        }
-    }
+pub(crate) fn install(app: &mut App) {
+    register_all_commands(app);
+    app.add_systems(
+        Update,
+        publish_console
+            .run_if(console_visible)
+            .run_if(super::log_publication_due()),
+    );
 }

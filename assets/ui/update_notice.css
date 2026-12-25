@@ -1,0 +1,36 @@
+@import "runtime_fonts.css";
+
+:root { --ui-progress-width: 0%; }
+
+#update-notice-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 14px;
+  gap: 8px;
+  border-width: 1px;
+  border-color: var(--accent-color);
+  border-radius: 10px;
+  background-color: var(--panel-background);
+  color: var(--text-color);
+  font-family: "LunCo UI";
+  overflow: hidden;
+}
+
+#update-notice-title { flex-shrink: 0; font-size: 15px; font-weight: 700; }
+#update-notice-text { font-size: 13px; }
+#update-notice-error { color: var(--danger-color); font-size: 13px; }
+#update-notice-track { flex-shrink: 0; width: 100%; height: 8px; border-radius: 4px; background-color: var(--button-border); overflow: hidden; }
+#update-notice-fill { width: var(--ui-progress-width); height: 8px; border-radius: 4px; background-color: var(--accent-color); }
+#update-notice-actions { display: flex; flex-shrink: 0; justify-content: flex-end; gap: 8px; margin-top: auto; }
+
+.system-button {
+  padding: 6px 10px;
+  border-width: 1px;
+  border-color: var(--button-border);
+  border-radius: 6px;
+  background-color: var(--button-background);
+  font-size: 13px;
+}
+.system-button:hover, .system-button:focus-visible { border-color: var(--accent-color); }

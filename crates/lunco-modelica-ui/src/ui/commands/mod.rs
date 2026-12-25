@@ -25,7 +25,7 @@ pub mod util;
 // Re-export Command structs for easy access
 pub use compile::{
     CompileClassPickerEntry, CompileClassPickerState, CompileFromView, FastRunActiveModel,
-    FastRunInput, FastRunSetupEntry, FastRunSetupState, PickerPurpose,
+    FastRunSetupState, OpenFastRunSetup, PickerPurpose,
 };
 pub use diagram::{AddCanvasPlot, MoveComponent};
 pub use inspect::InspectActiveDoc;
@@ -85,11 +85,7 @@ impl Plugin for ModelicaCommandsPlugin {
                     lifecycle::drain_file_diagnostics,
                 ),
             )
-            .add_systems(
-                bevy_egui::EguiPrimaryContextPass,
-                lifecycle::render_close_dialogs
-                    .in_set(lunco_workbench_core::ApplicationOverlayRenderSet),
-            );
+            .add_systems(Update, lifecycle::resolve_close_dialogs);
         app.world_mut()
             .resource_mut::<lunco_workbench_core::app_close::AppCloseGuards>()
             .register("workspace-documents", lifecycle::workspace_close_guard);
@@ -105,9 +101,11 @@ impl Plugin for ModelicaCommandsPlugin {
 
         // All typed commands, collected by the `register_commands!`
         // invocation below (path form supports the split submodules).
+        crate::ui::uri_handler::register_addresses(app);
         register_all_commands(app);
         doc::install_save_adapters(app);
         app.add_observer(lifecycle::open_scratch_model_tab);
+        app.add_observer(lifecycle::on_close_application);
     }
 }
 
@@ -153,13 +151,6 @@ pub(super) fn resolve_doc_or_active(world: &World, raw: DocumentId) -> Option<Do
     } else {
         Some(raw)
     }
-}
-
-pub(super) fn approx_screen_rect() -> lunco_canvas::Rect {
-    lunco_canvas::Rect::from_min_max(
-        lunco_canvas::Pos::new(0.0, 0.0),
-        lunco_canvas::Pos::new(800.0, 600.0),
-    )
 }
 
 fn register_modelica_uri_handler(mut registry: ResMut<lunco_workbench_core::uri::UriRegistry>) {

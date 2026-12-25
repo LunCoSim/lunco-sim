@@ -95,7 +95,7 @@ struct Material {
     hf_size:           vec2<f32>,  // engine-filled: heightfield extent (m)
     hf_res:            f32,  // engine-filled: heightfield resolution
     csm_far:           f32,  // engine-filled: native CSM reach (m); zero selects site visibility throughout
-    shadow_cache_on:   f32,  // engine-filled: 1 = sample pre-baked shadow cache, 0 = ray-march
+    shadow_cache_on:   f32,  // engine-filled: 1 = sample the shadow cache, 0 = ray-march
     horizon_march: vec4<f32>, // engine-filled: configured live ray-march iterations
 }
 
@@ -109,7 +109,7 @@ var<uniform> mat: Material;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1)
 var height_map: texture_2d<f32>;
 
-// Pre-baked horizon shadow cache (R8Unorm, 0..1 sun visibility) — sampled
+// Horizon shadow cache (R8Unorm, 0..1 sun visibility) — sampled
 // with a single `textureSampleLevel` when `mat.shadow_cache_on > 0.5` instead
 // of the configured heightfield ray-march (see `horizon_march.wesl`). Filterable,
 // so the GPU bilinearly interpolates the cache for free.

@@ -1,0 +1,56 @@
+#usda 1.0
+(
+    defaultPrim = "OrbitForces"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "OrbitForces" (
+    doc = "A low orbit with and without drag, Sun and Moon, beside a flight in GMAT."
+)
+{
+    def Scope "Comparison" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Orbits/Examples/ForcesAgainstGmat.mo@
+        uniform double lunco:program:solverTolerance = 1e-10
+        custom double outputs:days = 0.0
+        custom double outputs:bare_day_1_km = 0.0
+        custom double outputs:bare_day_2_km = 0.0
+        custom double outputs:bare_day_3_km = 0.0
+        custom double outputs:complete_day_1_km = 0.0
+        custom double outputs:complete_day_2_km = 0.0
+        custom double outputs:complete_day_3_km = 0.0
+        custom double parameters:time_scale = 7200.0
+    }
+    def Scope "HalfSpeed" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Orbits/Examples/ForcesAgainstGmat.mo@
+        uniform double lunco:program:solverTolerance = 1e-10
+        custom double outputs:days = 0.0
+        custom double outputs:bare_day_1_km = 0.0
+        custom double outputs:bare_day_2_km = 0.0
+        custom double outputs:bare_day_3_km = 0.0
+        custom double outputs:complete_day_1_km = 0.0
+        custom double outputs:complete_day_2_km = 0.0
+        custom double outputs:complete_day_3_km = 0.0
+        custom double parameters:time_scale = 3600.0
+    }
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/orbit_forces.rhai@
+    }
+}

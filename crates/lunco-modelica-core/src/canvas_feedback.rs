@@ -7,7 +7,7 @@
 //! only by the UI plugin, so a headless server simply skips the push (the
 //! `get_resource_mut` returns `None`) — no queue, no leak, no UI dependency.
 //!
-//! The animation layers + drivers that consume these live in
+//! What drains and draws these is in
 //! `crate::ui::panels::canvas_diagram::pulse`.
 
 use bevy::prelude::*;

@@ -27,7 +27,7 @@ fn assemble(facts) {
     let plots = canonical_plot(facts, if live_scene { "bottom" } else { "center" });
     if plots.len() > 0 && has_panel(facts, "telemetry_browser") {
         let analysis = #{
-            id: "analysis", title: "↗ Analyze", interaction: "editor", revision: 1,
+            id: "analysis", title: "↗ Analyze", interaction: "editor", revision: 2,
             scene_visible: true,
             description: "Compare signals in Graphs. Check or drag channels from Signals into the active plot. Select an entity to narrow the signal list; use Ports for current values and manual inputs. View → Analyze exposes the additional analysis tools.",
             left: ["telemetry_browser"], instances: plots,
@@ -35,6 +35,7 @@ fn assemble(facts) {
         if live_scene { analysis.center = ["workbench::viewport"]; }
         if has_panel(facts, "entity_list") { analysis.left_bottom = ["entity_list"]; }
         if has_panel(facts, "port_inspector") { analysis.right = ["port_inspector"]; }
+        if has_panel(facts, "port_details") { analysis.right_bottom = ["port_details"]; }
         result.push(analysis);
     }
     if has_panel(facts, "spawn_palette") && has_panel(facts, "entity_list")

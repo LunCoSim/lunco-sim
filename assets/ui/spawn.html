@@ -1,0 +1,27 @@
+<template>
+  <property name="chosen">—</property>
+
+  <node id="spawn" tag:class="panel">
+    <node tag:class="form-row">
+      <text tag:class="panel-note">Search</text>
+      <input type="text" id="spawn-search" tag:class="form-input" tag:ui_form="spawn_palette" tag:ui_field="search" tag:aria_label="Search objects" />
+    </node>
+    <node id="spawn-placing" tag:class="panel-bar" tag:ui_show="placing">
+      <text tag:class="placing-text">Placing {chosen}. Click in the scene.</text>
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="spawn.cancel"
+              tag:ui_tooltip="Stop placing (Escape)"><text>Cancel</text></button>
+    </node>
+    <node tag:class="form-scroll" tag:ui_scroll_area="vertical" tag:ui_show="state=listed">
+      <node id="spawn-rows" tag:class="form-rows"></node>
+    </node>
+    <node tag:class="panel-empty" tag:ui_show="state=empty">
+      <text tag:class="panel-empty-title">No objects to place</text>
+      <text tag:class="panel-note">Open a Twin whose library includes USD components.</text>
+    </node>
+    <node tag:class="panel-empty" tag:ui_show="state=no_match">
+      <text tag:class="panel-empty-title">No matching objects</text>
+      <text tag:class="panel-note">No object name or category matches the search.</text>
+    </node>
+    <text tag:class="panel-note" tag:ui_show="!placing">Click an object, then click in the scene. Hold Shift to place several.</text>
+  </node>
+</template>

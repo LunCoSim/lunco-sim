@@ -280,8 +280,7 @@ fn start_verification(
     if view_model
         .source_files
         .iter()
-        .filter_map(|source| source.document_view(documents.as_deref()))
-        .any(|document| document.dirty)
+        .any(|source| source.has_unsaved_document(documents))
     {
         return store_setup_error(
             runs,
@@ -521,6 +520,9 @@ pub(crate) fn poll_sysml_verification_run(
     view_model: Option<Res<SysmlRequirementsViewModel>>,
     documents: Option<Res<DocumentRegistry<SysmlDocument>>>,
 ) {
+    if !runs.has_active_run() {
+        return;
+    }
     let workspace = workspace.as_deref();
     if poll_active_verification(&mut runs, workspace) {
         return;

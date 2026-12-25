@@ -1,32 +1,43 @@
 // What the interface costs, as one windowed editor scene test.
 //
 // The test opens each compiled perspective beside a spawned rover and reads
-// `InterfaceTimings` for a few seconds of settled frames. It then shows the same
-// joint table in the same dock slot as an egui panel and as an HTML panel, in
-// alternating rounds with a blank panel, and compares the frame time each one
-// adds. The limits below are the regression gate; they hold for the
-// repository's dev profile on a desktop PC. Every measured number is printed as
-// an `INTERFACE COST` line, so runs can be compared. Other work on the machine
+// `InterfaceTimings` for a few seconds of settled frames. It then shows the
+// Joint State panel, an HTML table of live joints, in alternating rounds with a
+// blank panel in the same dock slot, and measures the frame time it adds. A plot
+// tab that charts a rover's speed is measured in that slot too. The
+// Ports panel with its live values, the Signals panel as it opens and with a
+// search that opens every group, the Environment panel, whose animation clock
+// runs, and the Inspector of a selected rover are measured against the Command
+// Deck they share their slot with. The limits below hold for the repository's dev
+// profile on a desktop PC. Every measured number is printed as an
+// `INTERFACE COST` line, so runs can be compared. Other work on the machine
 // makes the numbers worse: run it alone.
 const TEST_KIND = "editor";
 
-// Milliseconds.
-const PASS_MEDIAN_LIMIT = 2.5;
-const PASS_P95_LIMIT = 5.0;
-const PANEL_FIRST_DRAW_LIMIT = 25.0;
-const HTML_PANEL_LIMIT = 1.0;
+// The agreed budget, in milliseconds: the whole interface takes 1.0 of a frame
+// and at most 2.0 of a frame with an egui pass; one HTML panel takes 0.25; opening
+// a panel or perspective takes 8.0.
+const INTERFACE_LIMIT = 1.0;
+const PASS_P95_LIMIT = 2.0;
+// Where a panel is above the budget, or a single reading varies around it, the limit
+// is what the panel takes today and only catches a step back.
+const PANEL_FIRST_DRAW_LIMIT = 10.0;
+const HTML_PANELS = [["joints", "Joint State", 0.35], ["environment", "Environment", 0.65], ["inspector", "Inspector", 0.55],
+    ["ports", "Ports", 0.25], ["signals", "Signals", 0.25], ["signals_all", "Signals with a search that opens every group", 0.25], ["plot", "A plot tab", 0.25]];
+// The signal grid that makes the measured plot.
+const GRID = 77;
 
 const PERSPECTIVES = ["sandbox_view", "analysis", "rover_build", "editor", "systems", "modelica_analyze"];
 const SETTLE_S = 2.0;
 const MEASURE_TICKS = 240;
 const ROUNDS = 3;
 const ROVERS = 3;
-// The rows the egui panel shows for the spawned rovers.
+// The joints of the selected rovers.
 const JOINTS = 12;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["GetReadiness", "ListSpawnCatalog", "InterfaceTimings", "ReadExposures"], required_inputs: [] }
+       query_reads: ["GetReadiness", "InspectSignalGrid", "ListSpawnCatalog", "ListTelemetryChannels", "InterfaceTimings", "ReadExposures"], required_inputs: [] }
 }
 
 fn dec(digits) {
@@ -57,27 +68,12 @@ fn read(key) {
     })
 }
 
-fn joint_rows(tick) {
-    let rows = [];
-    for i in 0..JOINTS {
-        let value = (tick * 7 + i * 131) % 2000;
-        rows.push(#{ key: "j" + i, name: "Bogie Hinge " + i, kind: "revolute",
-            angle: ((value - 1000) / 318.0).dec(3), omega: ((value - 500) / 100.0).dec(3),
-            target: "-", torque: (value / 10.0).dec(3), heading: "-" });
-    }
-    rows
-}
-
-// Measure settled frames; `live` feeds the HTML table at the egui panels' 30 Hz.
-fn measure(key, live) {
+fn measure(key) {
     seq([
         once(|m| { this.ticks = 0; }),
         act("ResetInterfaceTimings", #{}),
         wait_until(|m| {
             this.ticks += 1;
-            if live && this.ticks % 2 == 0 {
-                cmd("SetRuntimeUiDataSource", #{ namespace: "html-joints", source: "joints", items: joint_rows(this.ticks) });
-            }
             this.ticks >= MEASURE_TICKS
         }),
         read(key),
@@ -88,14 +84,67 @@ fn show(panel) {
     seq([ act("FocusPanel", #{ id: panel }), wait(SETTLE_S) ])
 }
 
-// The HTML table must have its rows on screen while it is measured.
-fn html_rows_shown() {
+// The table must have its rows on screen while it is measured.
+fn joints_shown() {
     wait_until(|m| {
-        let view = this.window_command("nodes", "InspectRuntimeUiNodes", #{ surface: "html-joints" });
-        if view == () || view.ok != true { return false; }
-        let table = this.window_command("table", "InspectRuntimeUiTables", #{ surface: "html-joints" });
+        let table = this.window_command("table", "InspectRuntimeUiTables", #{ surface: "sandbox_joint_state" });
         if table == () || table.ok != true { return false; }
-        view.data.nodes.some(|node| node.visible && node.id == "joints-vessel") && table.data.tables[0].row_count == JOINTS
+        table.data.tables[0].row_count >= JOINTS && !table.data.tables[0].visible_rows.is_empty()
+    })
+}
+
+// Make a plot of a rover's speed; its id is kept in `this.plot`.
+fn make_plot() {
+    seq([
+        wait_until(|m| {
+            for channel in query("ListTelemetryChannels", #{ name: "linear_speed" }).channels {
+                if channel.active && channel.source != () && channel.samples.to_float() > 2.0 {
+                    this.speed = #{ target_gid: channel.source, signal: channel.name, caption: "Speed" };
+                    return true;
+                }
+            }
+            false
+        }),
+        wait_until(|m| {
+            let made = this.window_command("grid", "ConfigureSignalGrid", #{ grid: GRID, title: "Cost", columns: 1, signals: [this.speed] });
+            if made == () { return false; }
+            if made.ok != true { throw "ConfigureSignalGrid failed: " + made; }
+            true
+        }),
+        wait_until(|m| {
+            let grids = this.window_query("grids", "InspectSignalGrid", #{});
+            if grids == () { return false; }
+            for grid in grids.grids { if grid.grid == GRID { this.plot = grid.plots[0]; } }
+            "plot" in this
+        }),
+    ])
+}
+
+// The plot tab must draw its curve while it is measured.
+fn plot_shown() {
+    seq([
+        wait_until(|m| {
+            let opened = this.window_command("plot tab", "OpenTab", #{ kind: "lunco_viz_panel", instance: this.plot });
+            opened != () && opened.ok == true
+        }),
+        wait(SETTLE_S),
+        wait_until(|m| {
+            let charts = this.window_command("charts", "InspectRuntimeUiCharts", #{ surface: "plots-" + this.plot });
+            if charts == () || charts.ok != true || charts.data.charts.is_empty() { return false; }
+            charts.data.charts[0].series.all(|series| series.drawn && series.points > 1)
+        }),
+    ])
+}
+
+// The Signals panel must list the channels while it is measured.
+fn signals_shown() {
+    wait_until(|m| {
+        let shown = this.window_query("signals", "ReadExposures", #{ surface: "telemetry_browser" });
+        if shown == () || !("surfaces" in shown) || !("telemetry_browser" in shown.surfaces) { return false; }
+        let panel = shown.surfaces.telemetry_browser.properties;
+        if !("rows" in panel) || panel.rows.len() < 20 { return false; }
+        if !("signals_said" in this) { this.signals_said = true; say("Signals | " + panel.rows.len() + " rows listed | " + panel.note); }
+        true
     })
 }
 
@@ -106,25 +155,33 @@ fn perspective(id) {
         act("ActivatePerspective", #{ id: id }),
         wait(SETTLE_S),
         read("open " + id),
-        measure(id, false),
+        measure(id),
     ])
 }
 
 fn compare() {
     let steps = [
         act("ActivatePerspective", #{ id: "analysis" }),
-        act("SetRuntimeUiValues", #{ namespace: "html-joints", values: #{ vessel: #{ Text: "World Root - " + JOINTS + " joint(s)" } } }),
-        act("SetRuntimeUiDataSource", #{ namespace: "html-joints", source: "joints", items: joint_rows(0) }),
+        make_plot(),
     ];
     for round in 0..ROUNDS {
         steps += [
-            show("blank"), measure("blank", false),
-            show("sandbox_joint_state"), measure("egui", false),
-            act("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/interface_cost_egui.png" }),
-            show("html-joints"), html_rows_shown(), measure("html still", false),
-            measure("html live", true),
-            act("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/interface_cost_html.png" }),
+            show("blank"), measure("blank"),
+            show("sandbox_joint_state"), joints_shown(), measure("joints"),
+            act("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/interface_cost.png" }),
+            plot_shown(), measure("plot"),
+            act("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/interface_cost_plot.png" }),
         ];
+    }
+    steps.push(show("blank"));
+    for round in 0..ROUNDS {
+        steps += [ show("command_deck"), measure("deck"), show("port_inspector"), measure("ports"),
+                   show("telemetry_browser"), signals_shown(), measure("signals"),
+                   // A search opens every group: every channel with an "e" in its name is listed.
+                   act("SetTelemetryBrowserView", #{ filter: "e" }), wait(SETTLE_S), measure("signals_all"),
+                   act("SetTelemetryBrowserView", #{ filter: "" }),
+                   show("sandbox_environment"), measure("environment"),
+                   show("sandbox_inspector"), measure("inspector") ];
     }
     seq(steps)
 }
@@ -148,6 +205,7 @@ fn numbers(row) {
 
 fn verdict() {
     let checks = [];
+    let heaviest_pass = 0.0;
     for id in PERSPECTIVES {
         let row = this.read[id][0];
         for name in row.keys() {
@@ -155,22 +213,30 @@ fn verdict() {
         }
         let opening = this.read["open " + id][0].slowest[0];
         say(id + " | slowest pass while opening | " + opening.ms.dec(1) + " ms " + opening.parts);
-        checks.push(t_true(row.pass.median_ms <= PASS_MEDIAN_LIMIT && row.pass.p95_ms <= PASS_P95_LIMIT,
-            id + ": an egui pass stays within " + PASS_MEDIAN_LIMIT + " ms, p95 " + PASS_P95_LIMIT + ": " + numbers(row.pass)));
+        heaviest_pass = max(heaviest_pass, row.pass.mean_ms * parse_float(row.pass.count.to_string()) / parse_float(row.frame.count.to_string()));
+        checks.push(t_true(row.pass.p95_ms <= PASS_P95_LIMIT,
+            id + ": an egui pass stays within " + PASS_P95_LIMIT + " ms: " + numbers(row.pass)));
         checks.push(t_true(opening.ms <= PANEL_FIRST_DRAW_LIMIT,
             id + ": opening it takes no pass longer than " + PANEL_FIRST_DRAW_LIMIT + " ms: " + opening.ms));
     }
-    let blank = this.typical("blank", "frame", "mean_ms");
     let added = #{};
-    for key in ["blank", "egui", "html still", "html live"] {
+    for pair in [["blank", "blank"], ["joints", "blank"], ["plot", "blank"], ["deck", "deck"], ["ports", "deck"], ["signals", "deck"], ["signals_all", "deck"], ["environment", "deck"], ["inspector", "deck"]] {
+        let key = pair[0];
         let mean = this.typical(key, "frame", "mean_ms");
-        added[key] = mean - blank;
-        say("joint table, " + key + " | frame mean " + mean.dec(3) + " ms (" + (mean - blank).dec(3) + " more than the blank panel), p95 "
+        added[key] = mean - this.typical(pair[1], "frame", "mean_ms");
+        say("dock slot, " + key + " | frame mean " + mean.dec(3) + " ms (" + added[key].dec(3) + " more than " + pair[1] + "), p95 "
             + this.typical(key, "frame", "p95_ms").dec(3) + " | egui pass mean " + this.typical(key, "pass", "mean_ms").dec(3)
             + " | rounds " + this.read[key].map(|round| round.frame.mean_ms));
     }
-    checks.push(t_true(this.typical("egui", "panel sandbox_joint_state", "count") > 0, "the egui table was drawn while it was measured"));
-    checks.push(t_true(added["html live"] <= HTML_PANEL_LIMIT, "a live HTML table adds at most " + HTML_PANEL_LIMIT + " ms to a frame: " + added["html live"]));
+    let heaviest_panel = 0.0;
+    for panel in HTML_PANELS {
+        let cost = added[panel[0]];
+        heaviest_panel = max(heaviest_panel, cost);
+        checks.push(t_true(cost <= panel[2], panel[1] + " adds at most " + panel[2] + " ms to a frame: " + cost));
+    }
+    let whole = heaviest_pass + heaviest_panel;
+    say("whole interface | " + whole.dec(3) + " ms of an average frame: egui " + heaviest_pass.dec(3) + ", heaviest HTML panel " + heaviest_panel.dec(3));
+    checks.push(t_true(whole <= INTERFACE_LIMIT, "the interface takes at most " + INTERFACE_LIMIT + " ms of an average frame: " + whole));
     report_verdict(checks, "INTERFACE COST", "INTERFACE_COST");
 }
 
@@ -184,6 +250,12 @@ fn spawn_rover(index) {
             let result = command_result(this.spawn_cmd.id);
             this.polls += 1;
             if this.polls > 1200 { throw "the rover spawn never finished: " + this.spawn_cmd + " " + result; }
+            // The simulation lists the catalog on its own and may know the
+            // entry later than the window, which the test asked.
+            if result.status == "rejected" && result.error.contains("unknown entry") {
+                this.spawn_cmd = cmd("SpawnEntity", #{ entry_id: this.entry, position: [index * 6.0, 1.0, 0.0], intent: "Persistent" });
+                return false;
+            }
             result.status != "pending"
         }),
         once(|m| {

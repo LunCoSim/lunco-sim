@@ -458,11 +458,19 @@ pub(crate) fn commit_celestial_epoch(
             |s| s.max_epoch_step_jd(motion.maximum_rate_rad_per_day),
         );
         if step <= 0.0 {
-            bevy::log::warn_once!(
-                "[celestial] cadence tolerance is 0 (EXACT): the gate solves EVERY \
-                 frame by definition, costing ~10 ms/frame. That is intended for \
-                 `scene_test` determinism — outside one it is a misconfiguration."
-            );
+            if motion.maximum_rate_rad_per_day.is_finite() {
+                // Chosen by whoever set the tolerance: a scene test, or
+                // `SetCelestialCadence`.
+                bevy::log::debug_once!(
+                    "[celestial] cadence tolerance is 0 (EXACT): the gate solves every frame."
+                );
+            } else {
+                bevy::log::warn_once!(
+                    "[celestial] a body's motion has no certified rate, so no cadence \
+                     tolerance can bound it: the gate solves EVERY frame, costing \
+                     ~10 ms/frame."
+                );
+            }
         }
         // Periodic, not `_once`: the first frame always exceeds the step because
         // `solved.jd` starts at the "never solved" sentinel (-inf), so a one-shot

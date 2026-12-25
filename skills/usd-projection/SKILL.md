@@ -471,7 +471,10 @@ The Files section sends a `.usda`, `.usd`, or `.usdc` click through
 Twin through the additive document pipeline and preserves that Twin's
 absolute source path. External scene commands mount through the workspace's
 owning Twin scan. `OpenTwinScene` looks up the selected Twin's live asset
-authority by its logical source identity. A private preview may share its
+authority by its logical source identity. Its `start_bodies` and
+`start_parameters` open the scene from a given state, for example the end state
+of another scene; see "One transition boundary" in
+`docs/architecture/61-scene-lifecycle-and-teardown.md`. A private preview may share its
 directory. Use `OpenUsdSourceDocument` for an explicit source-only inspection.
 Once the document is admitted, the viewport derives its document-backed
 `UsdPreviewId::for_document` with `LayerId::root()`, opens the session's primary

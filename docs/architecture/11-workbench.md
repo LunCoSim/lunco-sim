@@ -247,7 +247,8 @@ private dock layout.
    other progress uses the active StatusBus entry’s start. The timer ends with initial
    readiness or a fault. Determinate progress remains in the status strip without
    adding a redundant progress track to the card. “Recent status details” and the status
-   strip open the recent-history popup, which replaces the notice while it is open. History renders discrete events only; it
+   strip open the recent-history popup, which replaces the notice while it is open. While the main view
+   is covered, the popup carries the same progress summary above its list. The list renders discrete events only; it
    never inserts live progress rows. While history is open, the strip hides its entire
    event summary, including discrete-history fallback, so the event list stays stable;
    the empty strip area remains clickable to close the popup.
@@ -255,7 +256,9 @@ private dock layout.
    ownership; the enclosing layout response supplies the popup anchor.
    Terrain streaming, derived terrain, and post-projection scene-visual progress remain on StatusBus for
    visual-readiness consumers, but drive the loading notice only while a scene
-   transition is admitted or active. This prevents camera-driven terrain streaming from
+   transition is admitted or active or the main view is covered (`SceneViewport::loading_since`).
+   A covered view always has a notice: when no subsystem reports progress, as during a Twin scan,
+   the notice and the strip report the scene load itself. This prevents camera-driven terrain streaming from
    reopening the scene-loading notice after the scene has loaded. Completion removes the
    compact notice; an expanded history popup remains open until the user closes it.
    The persisted Terrain setting “Record terrain streaming in Recent Events” is off
@@ -302,6 +305,13 @@ storage-binding usage must reach the UI camera in that same render frame.
 An explicit viewport binding change also wakes synchronization, even if both
 cameras already exist and neither camera's components changed.
 
+Each MSAA and HDR combination has its own render pipelines, and egui draws
+nothing until its own is compiled. While no scene camera is bound, the desktop
+application therefore gives the workbench cameras the format that the Graphics
+settings give a scene camera (`lunco-luncosim-ui/src/interface_format.rs`), so
+the first camera of a load does not blank the interface. A scene whose own
+look differs from those settings still changes the format.
+
 When no window `Camera3d` is active at all (a central-content perspective, the
 Modelica workbench, or the short handoff while a selected camera is being
 activated), the scene-overlay camera, the lowest workbench camera on the
@@ -321,7 +331,7 @@ the workbench's menu, status, inspector, and window-control boundaries without
 inventing per-window screen offsets. Non-interactive overlays do not become
 input owners; modal behavior belongs to the shared modal host.
 
-Connections' scene browser has a **Scenario access** overlay. It draws dashed,
+Connections shows **Scenario access** of the active scene as dashed links:
 color-distinguished declared reads toward each controller and writes toward its
 targets, with separate directional lanes. The snapshot borrows committed plans
 from `SimulationBarrierParticipants`; it rebuilds on plan revision, structural
@@ -421,9 +431,11 @@ high-resolution sleep and a short final spin; a frame that overruns starts the
 next slot from its own end, so pacing never produces catch-up bursts. Pacing
 evens out frames that finish early and keeps sustained load below the
 processor's power limit; it cannot shorten a frame whose work exceeds the
-slot. Continuous pacing demand (offline recording, `--no-throttle`) and
-`SimulationExecutionMode::MaxSpeed` run unpaced, and unfocused windows keep
-the host's reactive update modes.
+slot. While a scene load covers the main view, the window draws only its
+interface at about 15 FPS, whatever the target, so the loading notice moves and
+the processor is left to the load. Continuous pacing demand (offline recording,
+`--no-throttle`) and `SimulationExecutionMode::MaxSpeed` run unpaced, and
+unfocused windows keep the host's reactive update modes.
 
 ### 3.2 Contract-only integrations
 
@@ -633,7 +645,8 @@ tasks. View → Perspectives and the compact title-bar picker share one renderer
 pinned tasks, then specialist presets, each with the first sentence of its
 description as a hint and an info button that opens its help. The
 `OpenPerspectiveHelp` command, bound to `workbench.help` (F1 by default),
-opens help for the active task. Every application perspective registers a
+opens help for the active task, or for the one named in `perspective`. Help is a
+dialog of the shared queue. Every application perspective registers a
 `PerspectiveHelp` control reference at the owner of its panels;
 `InspectWorkbench` reports `help` per perspective and `help_open`, and
 `scripts/api/test_perspective_help.py` runs the authored coverage gate. A Twin
@@ -808,8 +821,8 @@ A panel with nothing to show renders the shared
 state, one line of guidance, and up to three actions that dispatch typed
 commands (for example `OpenTwin` with an empty path, which opens the folder
 picker). An empty panel is a state, not an error, and never appears beside a
-loading spinner. Log panels pass a `LogEmptyState` to
-`lunco_ui::log::render_log_view`, which draws it with the same widget. Start
+loading spinner. An HTML panel draws the same state with the `panel-empty`
+classes of `engine_panel.css`. Start
 surfaces use the same `action_row` buttons. Every
 control that can be disabled chains `on_disabled_hover_text` with its reason,
 because egui hides `on_hover_text` on disabled widgets;
@@ -853,7 +866,7 @@ A panel's default slot derives from its `default_slot()` (and `id` substring con
 |----------|--------------|----------|
 | Navigation | Left side | Twin browser |
 | Inspector | Right side | Properties, Modelica Inspector, Component Palette |
-| Detail | Lower-right pane | Requirement details |
+| Detail | Lower-right pane | Requirement Details |
 | Tool | Bottom | Diagram Editor |
 | Output | Bottom | Console, Plots, Telemetry, Diagnostics |
 
@@ -902,7 +915,7 @@ endpoint along that boundary. Captions appear only when the actual row spacing
 permits readable text; the inspector retains all original endpoint identities.
 Parallel feedback bindings share geometric lanes by node pair and wire kind;
 the graph and inspector retain each original edge and port identity.
-SysML Requirements and Requirement details share the upper-right tab group
+SysML Requirements and Requirement Details share the upper-right tab group
 with Inspector; details follows the selected requirement. Change History
 occupies the lower-right pane.
 When a lower-right panel is present, the default split gives it about 62% of
@@ -912,45 +925,40 @@ workspace width, with about 22% for the side browser and 54% for the center.
 
 ### 5a. Twin browser and domain views
 
-`lunco-workbench-browser` supplies one `TwinBrowserPanel`, titled **Twin**,
+`lunco-workbench-browser` supplies one HTML tree panel, titled **Twin**,
 with stable identity `lunco.workbench.twin_browser`. Files is the default view.
-Its root uses the active Twin's manifest name, and indexed file rows carry
-open/dirty markers. Untitled and loose documents have separate rows; saved Twin
+Its root uses the active Twin's manifest name, and file rows say whether they are
+open or unsaved. Untitled and loose documents have separate rows; saved Twin
 files appear once in their folders.
 
-A single selector chooses Files, Libraries, Modelica, Generated Modelica,
-open USD documents, Connections, Twin resources or Scene files. Generated
-Modelica lists the current scene’s synthesized read-only network documents
-from the projection owner. Compact rows group by the composed path owner,
-using the shared human-readable identifier formatter and tree disclosure. The
-right-aligned Source control opens text, selecting the model opens its diagram,
-and expanding a row reveals exact paths, classes, interfaces and topology. It filters by
-network, generated filename, and member identities; no authored file or
-second source cache is created. Closing a generated editor tab leaves the live
-network intact; projection retirement closes its editor views through the
-document registry lifecycle event. Scene files lists the resolved
-references of the open scene, including its Modelica source files, with paths
-relative to the active Twin or library root. Only the selected owner renders.
-The `BrowserSectionRegistry` remains the contribution owner; sections publish
-ids, titles, render order and a view-specific search hint, consume domain view
-models, and emit `BrowserActions` or typed commands. All sections use the same
-`BrowserQuery`. The browser's compact actions menu offers
-Open Twin, Find file and Recent Twins. View and quick navigation can reopen the
-Twin panel. All these surfaces consume the same existing commands.
+A single selector chooses Files, LunCo Library, Modelica, Generated Modelica,
+open USD documents, Connections, Twin resources or Scene files, and only the
+chosen view makes rows. Generated Modelica lists the current scene’s synthesized
+read-only network documents from the projection owner, grouped by the composed
+path owner. Pressing a model opens its diagram, its menu opens the source, and
+its branch holds the exact paths, classes, interfaces and topology; no authored
+file or second source cache is created. Closing a generated editor tab leaves the
+live network intact; projection retirement closes its editor views through the
+document registry lifecycle event. Scene files lists the resolved references of
+the open scene, including its Modelica source files, with paths relative to the
+active Twin or library root.
+
+A domain adds a view with `BrowserSections::add`: an id, a title, its order, the
+menus of its rows, and functions that say whether its data changed, make the rows
+and act on one. `TreePanels` folds, searches and draws them
+([Trees](runtime-authored-ui.md#trees)). Views open files and classes through
+`BrowserActions`, which the domain that owns the document takes, and send ordinary
+commands for the rest. The Twin menu of the panel offers Open Twin, Find file and
+the recent Twins. View and quick navigation can reopen the panel.
 
 ### 5b. Browser search and reveal
 
-`BrowserView.section` and `BrowserQuery.text` are transient reflected owner
-resources. `SetBrowserSection` validates the registered identity and clears the
-filter when choosing a view. Invalid views reject without changing selection.
-The selected section supplies the search hint so the shared filter makes its
-current scope clear.
-The file tree rebuilds outside painting on workspace/filter changes; painting
-visits expanded branches. Source reveal chooses Files or Libraries, filters the
-known exact source and opens matching ancestors, without opening a document or
-loading a scene. Active `TwinClosed` restores Files and clears the filter;
-inactive Twin closure preserves current navigation. Domain views retire their
-row state through the existing lifecycle callback.
+`BrowserView` is a transient reflected resource: the view and the revealed row.
+`SetBrowserSection` validates the identity and clears the search when choosing a
+view; an invalid one is refused without changing the selection. Source reveal
+chooses Files or LunCo Library, clears the search, selects the row of the exact
+source and opens the folders around it. The selection stays until the user acts on
+a row. Closing the active Twin restores Files without a search.
 
 ### 5c. Shared hierarchy presentation
 
@@ -958,13 +966,16 @@ The entity hierarchy panel admits topology snapshots only while its dock tab is
 visible. Hiding it invalidates in-flight work and releases derived rows; opening
 it rebuilds from the current scene, including changes made while hidden.
 
+Entities and Prims are tree panels in HTML: their owners hand rows to
+`lunco_ui::TreePanels` (see "Trees" in
+[`runtime-authored-ui.md`](runtime-authored-ui.md)). Every new tree is one.
+
 `lunco-workbench-widgets::tree::{branch, leaf}` is the single presentation owner for
-hierarchy rows rendered by workbench panels. It provides the common disclosure
+hierarchy rows that egui panels draw. It provides the common disclosure
 control, themed tree text, full-width row allocation, persistent expansion
 identity, and indented child body. `branch` also reports whether expansion changed in the
 current frame so virtualized panels can invalidate a cached row index without
-re-reading every branch. USD prim/stage browsers, entity trees, telemetry trees,
-the Ports entity browser, Modelica package/class trees, Twin folders, and
+re-reading every branch. USD stage browsers, telemetry trees, the Ports entity browser, Modelica package/class trees, Twin folders, and
 library paths all use this contract.
 
 Domain crates continue to own their view models, filtering, authoritative
@@ -999,9 +1010,9 @@ Selectable tree rows use `tree::selectable_label`, including when they are
 drag sources or reserve trailing value columns. The drag wrapper composes
 around the shared label; it does not introduce another button layout.
 
-The Editor Prims panel uses the same full-width selectable row as Entities. Its
-right edge carries three transient preview controls per prim: Visible,
-Invisible, and Contour. A click emits the typed `SetUsdPrimDisplayMode` event
+The menu of a row of the Editor's Prims panel shows the prim, hides it or shows
+only its outline, and the row says when it is hidden or an outline. Each item
+emits the typed `SetUsdPrimDisplayMode` event
 for the focused `UsdPreviewId`; it never authors USD `visibility`. The viewport
 projects the nearest path override onto the prim's concrete visual target,
 including detached visual children, while the render binder owns the contour
@@ -1042,7 +1053,9 @@ read it; the panel system re-renders on change.
 
 ## 7. Quick navigation and document context
 
-View → Find files and Ctrl/Cmd+P open quick navigation. Empty search starts with
+View → Find files and Ctrl/Cmd+P open quick navigation, the system surface
+`navigation` (`ui/navigation.html`). Its field is searched as the user types; the
+arrow keys choose a destination, Enter goes there and Escape closes it. Empty search starts with
 active-Twin files; typing or explicit scopes finds library sources, scenes and
 actions. The Tutorials category reads catalog-backed lesson entries. Tutorials
 are available through that category and the Scenarios menu; the empty-viewport
@@ -1267,8 +1280,13 @@ After registration the slice is a normal `Resource`. The crate:
 - Loads `settings.json` once on startup; deserialises each
   registered section out of its key (or seeds `Default` if absent).
 - Persists on change via `Res::is_changed()` — per-section system
-  re-serialises into the in-memory mirror, central
+  re-serialises into the in-memory document, central
   `Last`-schedule flush writes the file.
+- Keeps one document per process. In the split GUI the window writes the
+  file and the simulation holds a `Settings::shared` handle. Each World
+  stores only the sections it changed, so neither overwrites the other's.
+  A World that only receives a section's copy calls
+  `follow_settings_section` and never stores it.
 - Treats absent or corrupt `settings.json` as "use defaults"; never
   panics. Atomic writes (write + rename) keep partial files from
   corrupting on kill.
@@ -1291,23 +1309,22 @@ Every row offers Auto, Show and Hide with a separate availability/visibility
 status. Auto resets the owner's preference; native application preferences
 persist, while Twin and allocated window overrides are scene-scoped.
 The Telemetry graphs controls call `SetGraphHud` over
-`lunco-viz`'s registered scene resource. A searchable Parameters picker selects
-up to four measured channels through the shared native grid mutation owner;
-source filtering and an explicit internal-variable option keep discovery usable.
-The browser's **Show in HUD** action starts with its selected channel. Each
-quantity retains an independent unit and Y scale, with linked time axes.
-The card's History and Style controls use existing native plot appearance
-commands. No document or tab opens and no additional history is recorded.
+`lunco-viz`'s registered scene resource. A HUD is one copy of the runtime
+surface `graph_hud`, a draggable and resizable window over the scene; its
+plots are the same plot sheet that draws plot tabs and signal grid tabs
+(`crates/lunco-viz/README.md`). The **Parameters** button opens the options
+window (`ShowPlotOptions`), where up to four measured channels are chosen
+through the shared grid mutation owner, with the HUD's size, columns and
+history. Each quantity keeps its own unit and value scale, on one time axis.
+No document or tab opens and no additional history is recorded.
 `GraphHuds` owns independent HUD identities, each with its own grid, parameter
-selection, visibility and measured native window geometry. `CreateGraphHud`
-allocates another instance; `RemoveGraphHud` releases only its grid and plots.
-The title-bar **×** dispatches removal; View → HUDs visibility toggles retain
-the instance and selection. The picker dismisses only on Done or an outside click.
-The native egui window owns move/resize gestures; typed measurements publish
-actual dimensions before queued user intents so a size preset remains pending.
-Each instance scopes its picker cache and UI identity separately. Scene teardown
-releases every HUD-owned grid and plot, including while hidden. These native
-windows use the measured View scene area and exclude offline capture.
+selection and visibility; position and size are the surface's entry in
+`RuntimeSurfaceLayouts`. `CreateGraphHud`
+allocates another instance; `RemoveGraphHud` releases only its grid, plots and
+layout. The title's **×** dispatches removal; View → HUDs visibility toggles retain
+the instance and selection. Scene teardown
+releases every HUD-owned grid and plot, including while hidden. A new HUD is
+placed in the measured scene area; HUDs are excluded from offline capture.
 View → HUDs → Built-in HUDs includes **+ Add camera view** with the current view count and
 eight-view limit, so the first view can be opened without an existing camera
 window. The new view then uses its toolbar to select a live camera. Each camera
@@ -1462,10 +1479,12 @@ application's perspectives in the title bar. The camera status HUD shows only in
 
 #### 9b.4 Twin settings view
 
-The workbench's **Twin settings** panel walks the active Twin's generic
-`[settings]` map as a change-driven view model. It groups keys by namespace
-and renders the stored scalar type directly: booleans, integers, numbers, and
-text. Edits dispatch the generic `SetTwinSetting` command;
+The **Twin settings** panel is `assets/ui/twin_settings.html`, with one row
+template for each kind of setting. `lunco-workbench` publishes the active Twin's
+generic `[settings]` map, grouped by namespace, and an application form with the
+values. An edit reaches `EditTwinSetting`, which reads the text as the setting's
+own type and dispatches the generic `SetTwinSetting`; a refused one is shown in
+the panel and the field gets its value back.
 `ResetTwinSetting` removes a key so the owning authored surface's declared
 default applies.
 
@@ -1482,8 +1501,8 @@ action. These choices use the stable Twin source identity and the same scene
 command as other Twin loads. The live `SceneMountState` decides whether this
 empty state is visible, so an isolated Editor preview does not hide it.
 
-The Twin view is cleared on `TwinClosed`; workspace changes
-rebuild the snapshot, so setting edits, reload, Twin replacement, and reset
+Closing the Twin empties the panel and its form. The form takes the manifest's
+values whenever they change, so setting edits, reload, Twin replacement, and reset
 use the same manifest/storage owner. The panel is intentionally limited to
 the generic scalar map for other Twin settings. Structured manifest sections
 such as `[usd]` and `[journal]` remain owned by their domain/workspace
@@ -1507,6 +1526,10 @@ surfaces, and user-global preferences remain in `settings.json`.
   in the status bar. The UI host remains available in either case.
 
 Settings → Keybindings opens the application-owned `input_settings` perspective.
+The panel is `assets/ui/keybindings.html`. Its text lives in the application form
+`input_keybindings`, and `EditKeybinding`, `SaveKeybinding`, `UnbindKeybinding`
+and `RestoreDefaultKeybinding` act on a binding named `intent:<name>` or
+`command:<name>`. A refused save keeps the typed text and shows the reason.
 `command_bindings` maps an identity to a physical chord, reflected command,
 typed scalar arguments, and an explicit text-focus permission. Menu hints and
 Rhai `input_hint(...)` read the effective map. `SetCommandKeyBinding` validates
@@ -1514,9 +1537,11 @@ command names and arguments before persisting through `lunco-settings`;
 `SetInputIntentBinding` edits semantic alternatives through the same owner.
 The admitted application asset also publishes `ApplicationInputBindings` before
 preferences are composed; `lunco-input-core` composes them in each World, and
-the split window receives the simulation's admitted snapshots. Keybindings uses that current snapshot for explicit
+the split window receives the simulation's admitted snapshots. The window edits
+and stores the user's bindings and reports each change to the simulation, whose
+`input_binding(...)` and collision events follow it. Keybindings uses that current snapshot for explicit
 Restore default actions; it never reconstructs defaults from a compiled keymap.
-Record captures physical keys or a chord while suppressing command dispatch;
+The `<shortcut>` control captures a key or a chord while suppressing command dispatch;
 unbind and conflict previews use the same authoritative settings resolver.
 The standard GUI retains the window owner's saved geometry. Explicit fast and
 portrait launch options select their requested startup sizes.
@@ -1617,7 +1642,7 @@ dependency chain. In particular, `lunco-workbench-state` and
    │     - HTML/CSS/Rhai surfaces, dock panels and elements
    │     - placement, styling, input regions, readiness, and semantic actions
    │     - modal queue, log renderer and busy widgets for egui panels
-   │     (Node graphs / diagrams render on `lunco-canvas`)
+   │     (Diagrams are HTML surfaces with a `<diagram>`)
    │         │
    │         ▼
    ├── lunco-input-core + lunco-input-ui  (shared input contract and presentation)
@@ -1681,16 +1706,19 @@ dependency chain. In particular, `lunco-workbench-state` and
 - `lunco-workbench-browser` is the optional navigation feature — Twin browser
   selected views, browser state/actions, and the built-in generic sections.
 - `lunco-ui` is the general UI crate. It draws the HTML surfaces and dock
-  panels and owns their elements, styling and input. `ModalPlugin` installs the
-  shared dialog host. Registered domain panels own their snapshots: Command Deck
-  presents selected control authority, Avatar presents local embodiment state,
+  panels, owns their elements, styling and input, and shows the queued
+  dialogs. Domain panels own their data: Command Deck
+  publishes selected control authority to its HTML panel, Avatar presents local embodiment state,
   and the workbench toolbar consumes the shared time transport.
 - `lunco-ui` depends on no domain crate, and a domain crate names neither
   `lunco-ui` nor a UI toolkit, not even behind a feature. It publishes typed data
-  and accepts typed commands. Run `scripts/check_ui_boundary.sh` after changing
+  and accepts typed commands. A UI crate changes a document only by sending a
+  command, because a window holds copies of the simulation's documents. Run
+  `scripts/check_ui_boundary.sh` after changing
   dependencies; it also lists the domain crates that still draw with egui.
-- `lunco-ui::log` owns the reusable bounded log model and renderer; domain
-  crates provide panel identity and domain-specific production/navigation.
+- `lunco-ui::log` owns the reusable bounded log model and its table rows; domain
+  crates publish them and own domain-specific production and navigation. The
+  shipped `log_panel.css` draws them.
 - `lunco-viz` owns live and multi-series trajectory rendering; domain crates
   provide the series data and keep experiment policy local.
 - The `lunco-*-ui` crates contribute **Panel** implementations that use `lunco-ui`
@@ -1726,7 +1754,7 @@ The two workbench binaries share the shell; the server binary reuses the same
 simulation composition without linking the GUI:
 
 ```
-luncosim       = workbench + SpawnPalette + SceneTree + Inspector +
+luncosim       = workbench + Spawn + SceneTree + Inspector +
                         ModelicaInspector + 3D viewport
                         (ground-physics simulator)
 
@@ -1827,8 +1855,8 @@ Save-As picker cancellation/unsupported result, or `DocumentSaveFailed` releases
 the pending close and cancels the remaining prompts for that request. Completed
 saves remain saved; cancellation never fabricates a successful write.
 
-Twin files projects `UnsavedDocs` from the shared workspace ledger, so dirty
-markers cover every registered document domain through one change-gated writer.
+Twin files marks unsaved documents from the shared workspace ledger, which covers
+every registered document domain.
 
 
 `SaveScenario` retains the original command and transport context through
@@ -1867,22 +1895,11 @@ existing owners. Native acceptance is in `scripts/api/test_ui_review.py`;
 
 SysML source navigation matches analysis facts using the stable logical Twin
 source identity. The analysis owner resolves the current lease from that identity; UI code does
-not receive the temporary mount token. Requirements keeps search visible and moves secondary
-filters/columns into an explicit expandable section, with active narrowing shown
-in its title. Coverage summary and source navigation remain separate tasks.
+not receive the temporary mount token.
 
-Requirements uses virtualized selectable cards when its compact dock cannot fit useful table
-columns. Cards show bounded statement previews; details retain the complete text. Search stays visible; All columns restores the detailed resizable table.
-The details panel keeps source actions and the complete evidence/test breakdown.
-
-SysML source actions open the canonical document editor in a large resizable
-window. The editor retains one buffer and the existing typed SysML apply/save
-commands; it reserves space for save/revert controls and supports horizontal
-source scrolling. `SysmlRequirementsState` owns retained browser/draft state.
-Its `TwinClosed` observer retires closed-Twin drafts even while the panel is hidden.
-
-Close editor is disabled while a local draft needs saving or discarding, with
-an explanation on the disabled control.
+Its sources open in the shared source editor, at the line of the declaration. That
+editor publishes the files with unsaved text as `UnsavedSources`, which holds back
+SysML test runs and closing the application.
 
 The live Connections scenario-access overlay uses the typed
 `SetConnectionRuntimeInteractions { view_id, enabled }` command from both its

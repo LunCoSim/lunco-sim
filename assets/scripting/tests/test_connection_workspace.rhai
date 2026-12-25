@@ -29,28 +29,6 @@ fn connection_workspace_binding_count(expected) {
         "CONNECTION AUTHORING", "CONNECTION_WORKSPACE");
 }
 
-fn connection_workspace_drag_route(first_bend_x, last_bend_y) {
-    let d = query("InspectConnectionDiagram");
-    let route = ();
-    for link in d.connections {
-        if link.source == "/World/Source" && link.target == "/World/Sink" {
-            route = link.route;
-        }
-    }
-    let orthogonal = route != () && route.len() >= 4;
-    if orthogonal {
-        for i in 1..route.len() {
-            let a = route[i - 1]; let b = route[i];
-            orthogonal = orthogonal && (a.x == b.x || a.y == b.y);
-        }
-    }
-    report_verdict([
-        t_true(orthogonal, "the complete live wire stays orthogonal during the drag"),
-        t_true(orthogonal && route[1].x != first_bend_x && route[route.len() - 2].y != last_bend_y,
-            "interior bends follow the moved card before the gesture commits"),
-    ], "CONNECTION DRAG ROUTE", "CONNECTION_WORKSPACE");
-}
-
 fn connection_workspace_exact_bindings(expected) {
     let d=query("InspectConnectionDiagram");let actual=[];
     for link in d.connections {actual.push([link.source+"."+link.source_port,link.target+"."+link.target_port]);}

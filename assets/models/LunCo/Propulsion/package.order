@@ -12,7 +12,10 @@ CombustionChamber
 PressureFedCombustionChamber
 PropellantStatus
 supersonicExitMach
+freeJetExitState
+computeAdaptedJet
 computeFreeJetGeometry
 computeFreeJetProfile
 computePlumePhotometry
 PlumeSurfaceInteraction
+Examples

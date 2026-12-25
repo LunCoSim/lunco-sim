@@ -273,6 +273,7 @@ fn asset_metadata_contract() {
         }
         checked += 1;
         if entry.description == () || entry.description.len() == 0 {
+            print("[sandbox-smoke] no `doc` on the default prim of " + entry.path);
             return false;
         }
     }

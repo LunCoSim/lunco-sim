@@ -664,7 +664,7 @@ mod tests {
         world.clear_trackers();
         let egui = egui::Context::default();
         for layer in [UsdPreviewTextLayer::Authored, UsdPreviewTextLayer::Composed] {
-            let _ = egui.run_ui(egui::RawInput::default(), |ui| {
+            let mut output = egui.run_ui(egui::RawInput::default(), |ui| {
                 render_preview_text(
                     ui,
                     &mut PanelCtx::new(&mut world),
@@ -673,6 +673,7 @@ mod tests {
                     layer,
                 );
             });
+            output.textures_delta.clear();
             assert!(
                 !world
                     .get_resource_ref::<UsdViewportState>()

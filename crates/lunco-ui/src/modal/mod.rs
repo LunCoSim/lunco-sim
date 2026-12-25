@@ -1,24 +1,22 @@
-//! Single-host modal queue.
+//! The application's dialogs, one at a time.
 //!
-//! Panels never call `egui::Window::show` for dialogs. They push a
-//! [`ModalRequest`] to the [`ModalQueue`] resource; the host system
-//! (added by [`ModalPlugin`]) renders one modal at a time on
-//! top of every panel using `egui::Modal`, which gives us scrim,
-//! pointer-event blocking, and Esc-dismiss for free.
-//!
-//! The owner of a [`ModalId`] polls [`ModalQueue::poll`] each frame
-//! until it returns an outcome, then dispatches the appropriate typed
-//! command. The queue does not store outcomes indefinitely — once
-//! polled, the result is consumed.
+//! An owner puts a [`ModalRequest`] in the [`ModalQueue`] and polls its
+//! [`ModalId`] until there is an outcome, then sends its own command. The host
+//! shows the first request in the `dialog` system surface, above every other part
+//! of the interface and in the bundled theme. The body is a text, or property rows
+//! that change the owner's state while the dialog is open.
 
-pub mod host;
+mod host;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use bevy::prelude::*;
-use bevy_egui::egui;
+use lunco_command_contracts::{Ack, OpId};
 use lunco_core::{Command, on_command, register_commands};
+use lunco_workbench_core::PanelCtx;
+
+use crate::property_panel::Rows;
 
 /// Opaque id for a queued modal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -38,30 +36,51 @@ pub enum ModalOutcome {
     Destructive(String),
 }
 
-/// Button kinds carry semantic meaning so the host can paint them
-/// consistently and so Esc-dismiss can map to the right outcome.
+/// A button of a dialog, with its label.
 pub enum ModalButton {
-    /// Primary action (e.g. "Save", "Compile"). Mapped from Enter.
+    /// Go ahead, such as "Save".
     Confirm(String),
-    /// Cancel / no-op. Mapped from Esc when `dismiss_on_esc` is set.
+    /// Change nothing. Escape does the same.
     Cancel(String),
-    /// Destructive action (e.g. "Discard changes"). Painted as warning.
+    /// Go ahead and lose something, such as "Don't save".
     Destructive(String),
 }
 
-/// Body of a modal. Either a static message string or a custom
-/// closure that paints into the modal's `Ui`. The closure must be
-/// `Send + Sync` because it lives on a Bevy resource.
-pub enum ModalBody {
-    Text(String),
-    Custom(Arc<dyn Fn(&mut egui::Ui) + Send + Sync>),
+impl ModalButton {
+    fn label(&self) -> &str {
+        match self {
+            Self::Confirm(label) | Self::Cancel(label) | Self::Destructive(label) => label,
+        }
+    }
+
+    fn kind(&self) -> &'static str {
+        match self {
+            Self::Confirm(_) => "confirm",
+            Self::Cancel(_) => "cancel",
+            Self::Destructive(_) => "destructive",
+        }
+    }
+
+    fn outcome(&self) -> ModalOutcome {
+        match self {
+            Self::Confirm(label) => ModalOutcome::Confirmed(label.clone()),
+            Self::Cancel(_) => ModalOutcome::Cancelled,
+            Self::Destructive(label) => ModalOutcome::Destructive(label.clone()),
+        }
+    }
 }
 
-/// Dismiss the currently displayed modal without closing the application.
-///
-/// This is intentionally separate from CloseWindow: external API/Rhai
-/// callers must be able to release a UI consent dialog while the simulation,
-/// network API, and download tasks continue running.
+/// Describes the rows of a dialog, as a property panel's owner does.
+pub type DescribeRows = Arc<dyn Fn(&mut Rows, &mut PanelCtx) + Send + Sync>;
+
+/// What a dialog shows between its title and its buttons.
+#[derive(Clone)]
+pub enum ModalBody {
+    Text(String),
+    Rows(DescribeRows),
+}
+
+/// Close the open dialog as if its Cancel button was pressed.
 #[Command(default, window)]
 pub struct CloseModal {}
 
@@ -70,19 +89,29 @@ fn on_close_modal(_trigger: On<CloseModal>, mut queue: ResMut<ModalQueue>) {
     queue.dismiss_active();
 }
 
-register_commands!(on_close_modal,);
+/// Press a button of the open dialog by its label.
+#[Command(default, window)]
+pub struct AnswerModal {
+    /// Label of the button, such as `Save`.
+    pub button: String,
+}
 
-/// Installs the modal queue, its host and the `CloseModal` command.
-pub struct ModalPlugin;
+#[on_command(AnswerModal)]
+fn on_answer_modal(trigger: On<AnswerModal>, mut queue: ResMut<ModalQueue>) -> Result<Ack, String> {
+    queue.answer(&trigger.button)?;
+    Ok(Ack::new(OpId::new()))
+}
 
-impl Plugin for ModalPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<ModalQueue>().add_systems(
-            bevy_egui::EguiPrimaryContextPass,
-            host::render_modal_host.in_set(lunco_workbench_core::ApplicationOverlayRenderSet),
-        );
-        register_all_commands(app);
-    }
+register_commands!(on_close_modal, on_answer_modal,);
+
+pub(crate) fn install(app: &mut App) {
+    app.init_resource::<ModalQueue>().add_systems(
+        Update,
+        host::publish_dialog
+            .before(crate::mount_runtime_ui_surfaces)
+            .in_set(lunco_core::RuntimeCycleSet::Ui),
+    );
+    register_all_commands(app);
 }
 
 /// One pending modal.
@@ -90,11 +119,9 @@ pub struct ModalRequest {
     pub title: String,
     pub body: ModalBody,
     pub buttons: Vec<ModalButton>,
-    /// When `true`, Esc closes the modal with [`ModalOutcome::Cancelled`].
-    pub dismiss_on_esc: bool,
 }
 
-/// Workbench-wide modal queue. Owned by [`ModalPlugin`].
+/// The dialogs that wait for an answer, the open one first.
 #[derive(Resource, Default)]
 pub struct ModalQueue {
     next_id: u64,
@@ -129,6 +156,22 @@ impl ModalQueue {
         self.results.remove(&id);
     }
 
+    /// Resolve the open dialog with the button labelled `label`.
+    fn answer(&mut self, label: &str) -> Result<(), String> {
+        let Some((id, request)) = self.pending.first() else {
+            return Err("no dialog is open".to_owned());
+        };
+        let outcome = request
+            .buttons
+            .iter()
+            .find(|button| button.label() == label)
+            .map(ModalButton::outcome)
+            .ok_or_else(|| format!("the dialog `{}` has no button `{label}`", request.title))?;
+        self.results.insert(*id, outcome);
+        self.pending.remove(0);
+        Ok(())
+    }
+
     /// Resolve the displayed modal as cancelled, allowing its owner to finish
     /// cleanup and advance the queue. This is the API/Rhai-safe close path;
     /// removing the request without an outcome would strand the owner's state.
@@ -142,9 +185,14 @@ impl ModalQueue {
         true
     }
 
-    /// `true` if any modal is currently displayed or queued.
+    /// Whether a dialog is on screen or waits for its turn.
+    pub fn is_open(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// `true` if a dialog is open or its outcome has not been read.
     pub fn is_active(&self) -> bool {
-        !self.pending.is_empty() || !self.results.is_empty()
+        self.is_open() || !self.results.is_empty()
     }
 }
 
@@ -157,7 +205,6 @@ mod tests {
             title: title.to_string(),
             body: ModalBody::Text(String::new()),
             buttons: vec![ModalButton::Confirm("OK".into())],
-            dismiss_on_esc: true,
         }
     }
 
@@ -216,6 +263,17 @@ mod tests {
         let ids: Vec<_> = ["A", "B", "C"].iter().map(|t| q.request(req(t))).collect();
         let order: Vec<_> = q.pending.iter().map(|(id, _)| *id).collect();
         assert_eq!(order, ids);
+    }
+
+    #[test]
+    fn an_answer_names_a_button_of_the_open_dialog() {
+        let mut q = ModalQueue::default();
+        assert!(q.answer("OK").is_err());
+        let id = q.request(req("A"));
+        assert!(q.answer("Save").unwrap_err().contains("no button"));
+        assert_eq!(q.poll(id), None);
+        q.answer("OK").unwrap();
+        assert_eq!(q.poll(id), Some(ModalOutcome::Confirmed("OK".into())));
     }
 
     #[test]

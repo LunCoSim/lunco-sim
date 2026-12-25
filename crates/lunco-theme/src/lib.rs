@@ -121,19 +121,6 @@ pub fn active(ctx: &egui::Context) -> Arc<Theme> {
         .unwrap_or_else(|| Arc::new(Theme::default()))
 }
 
-/// Diagram paint policy over the same active theme transport. An authored dark
-/// card must not be inverted a second time when its presentation opts out.
-pub fn diagram_icon_palette(ctx: &egui::Context) -> ModelicaIconPalette {
-    let authored = ctx
-        .data(|data| data.get_temp::<bool>(egui::Id::new("lunco_theme.diagram_authored_colors")))
-        .unwrap_or(false);
-    if authored {
-        ModelicaIconPalette::identity()
-    } else {
-        active(ctx).modelica_icons.clone()
-    }
-}
-
 /// Helper for fast, allocation-free keys
 pub fn theme_key(domain: &str, token: &str) -> (u64, u64) {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1133,7 +1120,7 @@ pub mod fonts;
 /// egui's default font does not cover, so DejaVu is appended in the
 /// `Proportional` / `Monospace` font families.
 pub mod presentation;
-pub use presentation::{DiagramPresentationSettings, diagram_hover_values};
+pub use presentation::DiagramPresentationSettings;
 
 pub struct ThemePlugin;
 
@@ -1183,34 +1170,16 @@ impl Plugin for ThemePlugin {
 ///
 /// Change-driven: the clone only happens when `Theme` actually changes (or on the first
 /// frames, until the context exists).
-fn publish_active_theme(
-    mut contexts: Query<&mut bevy_egui::EguiContext>,
-    theme: Res<Theme>,
-    diagrams: Res<DiagramPresentationSettings>,
-) {
+fn publish_active_theme(mut contexts: Query<&mut bevy_egui::EguiContext>, theme: Res<Theme>) {
     for mut context in &mut contexts {
         let ctx = context.get_mut();
         // `is_changed()` covers insertion, so the first successful frame always
         // publishes. The `get_temp` check publishes into a context created
         // later and re-publishes if egui evicted the entry.
         let present = ctx.data(|d| d.get_temp::<Arc<Theme>>(active_theme_id()).is_some());
-        let mut published = false;
         if theme.is_changed() || !present {
             store_active(ctx, &theme);
             ctx.all_styles_mut(|style| theme.typography.apply_to_style(style));
-            published = true;
-        }
-        let key = egui::Id::new("lunco_theme.diagram_authored_colors");
-        if diagrams.is_changed() || ctx.data(|data| data.get_temp::<bool>(key)).is_none() {
-            ctx.data_mut(|data| data.insert_temp(key, diagrams.use_authored_colors));
-            published = true;
-        }
-        let hover_key = egui::Id::new("lunco_theme.diagram_hover_values");
-        if diagrams.is_changed() || ctx.data(|data| data.get_temp::<bool>(hover_key)).is_none() {
-            ctx.data_mut(|data| data.insert_temp(hover_key, diagrams.show_hover_values));
-            published = true;
-        }
-        if published {
             // Presentation changed outside any pass; show it on the next one.
             ctx.request_repaint();
         }

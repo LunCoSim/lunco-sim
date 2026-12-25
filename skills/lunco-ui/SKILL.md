@@ -34,6 +34,11 @@ publishes typed data and accepts typed commands, and never depends on
 `lunco-ui`, egui or HUI, not even behind a feature. Run
 `scripts/check_ui_boundary.sh` after changing dependencies.
 
+A button names an action (`tag:action`); `on_action` of
+`assets/scripting/tools/runtime_ui.rhai` turns it into a command and returns the
+result of `cmd`. The user is told in a notification when that command fails and
+when the action is unknown. Run `scripts/check_ui_actions.sh` after adding one.
+
 Windows **Settings → Debug → Show console on next start** dispatches
 `SetDebugConsoleStartup`; `lunco-luncosim-ui::debug_console` owns the persisted
 preference and pre-app console setup. Changes apply on restart. Use the
@@ -64,9 +69,13 @@ Analyze places the live viewport in the center and Graphs in the bottom dock,
 with Signals and Ports alongside. Lunica keeps the model workspace central;
 the Modelica view's **Graphs** toolbar button opens the canonical plot in a
 resizable bottom dock on demand, and **View → Lunica → Graphs** provides the
-same entry point. The plot's Variables and Runs pickers select result curves;
-live channels can also be chosen in Signals. Empty plots explain how to add
-data, and mixed-unit plots explain that they share one vertical axis. Author
+same entry point. A Graphs tab is a plot sheet: the finished runs are drawn in
+the same chart as the live signals. Tick result variables in Model State; the
+plot's options window (`ShowPlotOptions`, or "Signals and options" above the
+plot) lists the runs, "Colour by run", the ticked variables, New plot,
+Duplicate and Export CSV. A press in the plot sets the time cursor that
+DynamicSelect diagrams read. An empty plot says how to add data, and curves in
+different units share one axis without a unit. Author
 default placement through `assets/scripting/policy/workbench_perspectives.rhai`;
 increment the perspective revision when changing default placement so saved
 layouts adopt it. Hosts without a live viewport use a central graph. Verify
@@ -77,41 +86,49 @@ share equally sized primary actions, centered as a pair and stacked in narrow
 panels.
 
 For a viewport demonstration, enable **View → HUDs → Built-in HUDs → Telemetry graphs**.
-Use the card's **Parameters** picker to browse source/component groups or
-filter names and descriptions, then choose up to four parameters. The selected
-parameters stay pinned above the groups. Units and Y scales
-stay independent; time axes stay aligned. The browser's **Show in HUD** starts
-with its selected channel. The title-bar history dropdown selects the retained time window;
-**Style** exposes layout and native per-plot appearance controls. Use **+** for
-another independent HUD; drag an edge or corner to resize, and use **×** to close it.
-View → HUDs visibility controls retain parameters while hidden. Built-in and Twin submenus use the same Auto/Show/Hide row; owner registration supplies the inventory. Scene HUD availability follows the interactive main viewport, not an exact perspective ID. Verify actual native camera and image-control rectangles with `InspectCameraHudWindows` and graphs with `InspectGraphHud`. Shared `HudVisibility` rows distinguish user permission from availability in the active perspective. The picker stays
-open while browsing and selecting; **Done** or an outside click dismisses it. Each instance has
+The HUD's **Parameters** button opens the options window: search, then tick up
+to four parameters. Units and value scales stay independent; time axes stay
+aligned. The same window sets the HUD's size, one or two columns and the
+history shown. Use **+** for another independent HUD, drag the title to move
+it and the corner to size it, and **×** to close it.
+View → HUDs visibility controls retain parameters while hidden. Built-in and Twin submenus use the same Auto/Show/Hide row; owner registration supplies the inventory. Scene HUD availability follows the interactive main viewport, not an exact perspective ID. Verify actual native camera and image-control rectangles with `InspectCameraHudWindows` and graphs with `InspectGraphHud`. Shared `HudVisibility` rows distinguish user permission from availability in the active perspective. Each instance has
 its own position, dimensions, visibility and parameters. No document
 or dock tab opens. A Twin calls `SetGraphHud { signals, visible: true }`, where
 signals contain explicit `target_gid`, `signal` and `caption` entries. Pass the
-same entry shape in `choices` to limit the picker to one object. Inspect
-with `InspectGraphHud` (the `huds` collection); style its native plot ids with
+same entry shape in `choices` to limit the options to one object. Inspect
+with `InspectGraphHud` (the `huds` collection); style its plot ids with
 `ConfigureLinePlot`. Omitting `hud` addresses the primary HUD. Allocate others
 with `CreateGraphHud` and close them with `RemoveGraphHud`. A graph window shows
 in View only, unless it was added from the menu or a `+` in another perspective;
 `SetGraphHud { hud, perspective }` moves it.
 Selections validate atomically, retained channels preserve their styles, and
-scene teardown releases the HUD-owned grid and plots. Verify parameter choice,
-units, hide/show, invalid batches, instance isolation, native drag resizing,
-unchanged history and scene retirement with
-`scripts/api/test_graph_hud.py`, plus native-click and screenshot review.
+scene teardown releases the HUD-owned grid and plots.
 
-Telemetry browser rows reserve the measured value and unit at the right edge
-before allocating the channel name and hierarchy indentation. Bound each row
-with an explicit visible rectangle and the theme's window padding at the right
-edge, including in justified parents. Truncate names and bound indentation on
+Plot tabs, signal grid tabs and graph HUDs are HTML plot sheets
+(`crates/lunco-viz/src/plot_sheets.rs`, surfaces `plots` and `graph_hud`,
+one copy each: `plots-<plot id>`, `plots-grid<grid id>`, `graph_hud-<hud id>`).
+Read what they draw with `InspectRuntimeUiCharts { surface }` and press their
+buttons with `PressRuntimeUiNode`. `ShowPlotOptions { plot }` or `{ hud }`
+opens the options window (`plot_options`). The scene test
+`scenes/tests/plot_sheets.usda` is the example; it covers units, the shared
+time axis, the buttons, options, HUD size, refused requests and closing.
+
+The Signals panel (`telemetry_browser`, `assets/ui/signals.html`, owner
+`crates/lunco-viz/src/telemetry_browser.rs`) is a tree panel: read its rows,
+note and the chosen channel with `ReadExposures { surface: "telemetry_browser" }`,
+act on a row with `ActOnTreeRow { tree: "telemetry_browser", row, act }`
+(`press`, `open`, `drag`, `menu` with `plot` or `hud`), and type in its
+search with `TypeRuntimeUiNode`. A group's key starts with `>`, a channel's is
+`signal:<entity bits>:<path>`. A row dragged onto a chart that accepts signals
+adds its channel there. `scenes/tests/plot_sheets.usda` is the example.
 narrow panels; keep numeric cells on one line.
 
 For small multiples, use `ConfigureSignalGrid` with an explicit source, signal
 and caption for every cell. Discover active scalar channels through
 `ListTelemetryChannels`; inspect allocated plot ids with `InspectSignalGrid`.
-Style them through `ConfigureLinePlot`, then reveal registered instance kind
-`signal_grid` in a dock or floating host. The shared grid supports up to 64
+Style them through `ConfigureLinePlot`, then open registered instance kind
+`signal_grid` as a tab, docked or in a floating host a perspective keeps over
+the scene. The shared grid supports up to 64
 channels and reuses native plots, rather than adding an alternate renderer or
 duplicating telemetry. A few cells support explanation; dense views show scope.
 An admitted channel can be plotted before its first sample; its native plot
@@ -126,9 +143,9 @@ are not linked. `ConfigureSignalGrid.sync_time_axes:false` opts out.
 Plot units are offered by the configurer, not inferred by the plot. Give each
 `ConfigureSignalGrid` entry `units:[#{symbol, scale, offset}]` (or set
 `ConfigureLinePlot.y_units`), default first; the plot draws a stored value `v`
-as `v * scale + offset`, labels the Y axis with the selected symbol, transforms
-the reference range, and lists the units in its context menu (`y_unit` selects
-one). Resolve the list from the channel's `unit`/`display_unit` with
+as `v * scale + offset`, labels the value axis with the selected symbol,
+transforms the reference range, and lists the units in its options window
+(`y_unit` selects one). Resolve the list from the channel's `unit`/`display_unit` with
 `engineering_units::plot_units(unit, display_unit)` so the shared UCUM catalog
 stays the only vocabulary; Crater Cup's `plot_units` is the exemplar. Without
 offered units a plot draws the stored unit.
@@ -143,18 +160,20 @@ restores automatic colours; omitted fields preserve the existing presentation.
 These settings change presentation only, never the measured source or units.
 
 `SetTelemetryBrowserView` can pin `target_gid` independently of editor selection,
-select and reveal a `signal`, and set `show_internal` or `show_preview`. Hide the
-inline preview when the main Graphs panel already shows that channel. An empty
-signal leaves list navigation to the operator. A missing pinned owner is
-reported visibly. The browser's Display menu controls its inline preview height
-without changing stored history or global UI scale.
+choose and reveal a `signal`, and set `show_internal` or `show_preview`. Hide the
+chart of the chosen channel when the main Graphs panel already shows it. An empty
+signal leaves the choice to the operator. `filter` writes the search box; the
+operator's typing changes it afterwards, and another row can be chosen with a
+click. A missing pinned owner is reported in the panel. `SetTelemetryDisplay`,
+which the panel's Display menu sends, sets the significant digits, the near-zero
+threshold, generated names, archived channels and the chart, without changing
+stored history.
 
-Use the native line plot toolbar's `Line` control to set curve thickness from
-0.5 to 8 logical pixels. It is saved per visualization in `LinePlotStyle` and
-uses the existing typed edit observer. Keep global UI zoom (the persisted
-interface scale, `workbench_appearance.interface_scale`) at the operator's
-preferred scale; curve width does not change typography or signal samples.
-Verify the saved width and rendered stroke in the actual plot panel.
+"Line width" in a plot's options window, or `ConfigureLinePlot.line_width`,
+sets curve thickness from 0.5 to 8 logical pixels. It is saved per
+visualization in `LinePlotStyle`. Keep global UI zoom (the persisted interface
+scale, `workbench_appearance.interface_scale`) at the operator's preferred
+scale; curve width does not change typography or signal samples.
 
 ## Camera windows and image controls
 
@@ -195,7 +214,10 @@ one row when the window is narrow; it does not truncate physics or Modelica timi
 
 ### Shared text entry
 
-Build application text fields with
+Show source text with the HTML element `<code>`, whose owner keeps the text in
+`RuntimeUiCodeTexts`; see
+[Code editors](../../docs/architecture/runtime-authored-ui.md#code-editors).
+Build the text fields of panels that are still egui with
 `lunco_workbench_widgets::text_editor::{singleline, multiline, code}` and
 customize the returned builder for domain-specific hints, widths, fonts, or
 commit behavior. Do not instantiate `egui::TextEdit` directly in panel code.
@@ -269,13 +291,10 @@ optional reusable Twin browser feature: it owns browser state, selected file/lib
 and filesystem/library sections, including the asset-provisioning dependency.
 Domain crates must not read the shell's private `WorkbenchLayout`; use
 `WorkbenchSnapshot` for layout facts and typed workbench/browser actions for
-navigation. Twin-root file rows queue source opens through `BrowserActions`;
-the browser dispatches them after rendering with the captured Twin root and a
-`LocalUser` origin, while domain documents stay with their owning dispatchers.
-Sections with an already resolved path can dispatch a typed command through
-`BrowserCtx::trigger_command` with its explicit origin. Scene Files keeps its
-large USD-layer group compact and expands groups that contain active search
-results.
+navigation. A domain adds a view to the Twin panel with `BrowserSections::add`:
+plain functions that say whether its data changed, make the `TreeRow`s and act on
+one. Files and classes open through `BrowserActions`, which the domain that owns
+the document takes; everything else is an ordinary command.
 
 Universal runtime inspections should read an authoritative view model produced
 outside egui. For ports, use `PortRegistry::entity_port_infos` so values,
@@ -298,8 +317,11 @@ The bundled-library browser consumes the asset manifest's revision, not a
 per-frame hash of all paths. The normal sample path reads live values
 through the registry rather than rerunning backend list/metadata callbacks.
 
-Connections offers **Topology**, **Interface** and **Bindings** over the same
-source graph. Select the scene/document with `SetConnectionSource`.
+Connections is the HTML surface `assets/ui/connections.html`; its adapter
+`crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/` publishes rows and
+handles commands, and `connections_action` in
+`assets/scripting/tools/runtime_ui.rhai` maps gestures and buttons to them. It
+offers **Topology**, **Interface** and **Bindings** over the same source graph. Select the scene/document with `SetConnectionSource`.
 Use `SetConnectionWorkspace` for mode, local-wire disclosure and
 live-value/highlight controls. Prefer the independent input/output lists and
 the local-binding table when examining one model; their rows do not imply
@@ -328,7 +350,7 @@ wiring, preview isolation, icon, view, journal and runtime evidence; its verdict
 are in `assets/scripting/tests/test_connection_workspace.rhai`.
 
 For USD topology, extend the existing Connections projector in
-`crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/`. Default to the active
+`connection_canvas`. Default to the active
 `SceneMountState` mount; Editor document focus is an explicit alternate source.
 Read composed USD, including prims without ECS projections, independently of
 Modelica compilation. Cache facts and consume stage deltas, never traverse in
@@ -416,10 +438,14 @@ for a full workspace Connections canvas; the Editor also exposes the same panel.
 Collapsed port captions resolve their original endpoints; generated group keys are never
 display labels. Repeated port names retain the member label for disambiguation.
 System framing includes routed feedback wires as well as node rectangles.
-Connections refreshes generated bends before drawing each changed drag
-position and when Escape restores the starting positions. Verify the route
-while the pointer is held through `InspectConnectionDiagram.connections[].route`
-and a native screenshot. A position commit remains a view-document edit.
+Give a node kind that can appear by the hundred the manifest field `far`: its
+HTML is then built only near the view. Keep a node's template to boxes and texts:
+these are drawn together and cost almost nothing, while a chart, image, control,
+gradient or shadow keeps the node's elements and costs time in every frame.
+The diagram element refreshes generated bends on each changed drag position and
+when Escape restores the starting positions. Verify them while the pointer is
+held through `InspectRuntimeUiDiagrams` and a native screenshot. Moving cards is
+the view-document edit `MoveConnectionNodes`.
 Ordinary and summary card widths are computed from endpoint captions at the
 renderer owner; right-side port anchors use the resulting card width. Summary
 geometry is passed as `summary_width` / `summary_height` in each layout group fact. The policy
@@ -435,7 +461,7 @@ and automatic layout. Different sources or unsupported versions use the loaded
 USD automatic view; duplicate file owners and stale loads reject.
 Mouse port connections use journaled `ApplyUsdOps`, retain declared types and
 unrelated links, and Save/Undo stay source-document-owned. Layout Undo/Redo
-belongs to the view document. `Canvas.movable_layout` permits node arrangement
+belongs to the view document. `tag:ui_editing="layout"` permits node arrangement
 in read-only scene views. Consume `InspectConnectionDiagram` for exact source,
 view IDs, layouts, rendered ports, and logical screen coordinates. Card
 positions and screen coordinates are provisional while `layout_pending` is
@@ -467,8 +493,7 @@ missing-target rejection in an owned document preview.
 The contextual Connections inspector opens exact program facets with
 `OpenConnectionNode.program_path`; an omitted program path retains normal
 policy-driven double-click navigation. Show USD path/type, ports, peers and
-Modelica/Rhai sources together beside the graph, using a floating panel on
-compact widths. `SelectConnectionElement` validates exact cards/ports and
+Modelica/Rhai sources together beside the graph. `SelectConnectionElement` validates exact cards/ports and
 shares source-scoped scene/document selection. Selected nodes emphasize
 incident links; selected ports emphasize exact endpoint matches, and unrelated
 wires use shared disabled opacity. Use cached graph adjacency for peer rows.
@@ -482,8 +507,8 @@ under View, variants under Details, and gestures under Help. Show USD dirty
 state independently from view dirty state. Port dragging, click-to-connect
 and the inspector Connect to picker must share endpoint/type validation; valid
 targets show rings and invalid targets explain rejection before release. The
-shared canvas validator rejects before EdgeCreated; ApplyUsdOps owns admission
-and journaling. Distinct same-prim ports may author valid feedback.
+diagram checks a port's `gives` and `takes`, `ConnectConnectionPorts` the exact
+endpoints; ApplyUsdOps owns admission and journaling. Distinct same-prim ports may author valid feedback.
 Composed edits preserve the viewport through asynchronous layout. Verify native
 dragging, undo and rejected directions with `connection_diagram_gestures.rhai`
 in a visible Connections document. Supply `doc_id`, exact `source`/`sink` view
@@ -499,7 +524,7 @@ double-click command. Verify exact card centering, complete-system fit and
 missing-card rejection with `connection_diagram_focus.rhai`; inspect viewport
 and node dimensions through the existing diagram query.
 
-The Editor's `authoring_review` panel is the shared human-facing evidence
+The Editor's `authoring_review` panel, a property panel, is the shared human-facing evidence
 surface for authored/runtime inspection. Its target chain must keep `selected`,
 `controlled`, and the active camera target as separate rows; do not collapse
 them into a vehicle-specific status or infer control from selection. Render
@@ -529,11 +554,15 @@ A panel with nothing to show renders `lunco_workbench_widgets::empty_state`:
 an icon, a title that names the state, one line on how to fill the panel, and
 up to three actions that dispatch real typed commands (for example `OpenTwin`
 with an empty path for the folder picker). Do not show it beside a loading
-spinner. Log panels pass a `LogEmptyState` to `lunco_ui::log::render_log_view`,
-which draws it with the same widget. Every `ui.add_enabled(...)` control chains
+spinner. An HTML panel draws the same state with the `panel-empty` classes of
+`assets/ui/engine_panel.css`. Every `ui.add_enabled(...)` control chains
 `.on_disabled_hover_text(...)` with the reason it is disabled; egui hides
 `on_hover_text` on disabled widgets. `scripts/check_disabled_reasons.sh`
 enforces this.
+Background work a user starts or waits for runs through
+`lunco_status_core::tracked_task::spawn_tracked`, which keeps a status bar entry
+until the task ends; a panel with its own running state may use the task pool
+directly. `scripts/check_no_bare_spawn.sh` lists each such case with its reason.
 For painted buttons use `icon_button` or `icon_text_button` from
 `lunco_workbench_widgets`. Give each icon-only action a meaningful tooltip
 that also serves as its accessible name. The shared buttons show their help on
@@ -586,8 +615,9 @@ and controls remain hidden or unavailable until scene time is ready.
 The status popup is sized to roughly
 half the available parent window and clamped to 420–960 logical px;
 the message column consumes the remaining inner width rather than an arbitrary
-fixed fraction. A new terminal RuntimeFault opens the popup automatically, but
-its explanation is published as the ordinary Modelica Error event in history.
+fixed fraction. A terminal RuntimeFault shows the system layer's notice
+(`system-notice`), and its explanation is published as the ordinary Modelica
+Error event in history.
 Selecting that row expands the complete message. Compile failures explain why
 simulation did not start and include unmatched unknown names, categories, and
 referencing equation rows when Rumoca can diagnose them. Step failures list
@@ -618,10 +648,12 @@ from free-form text. Terrain tile
 streaming, optional terrain
 refinement, and post-projection scene geometry stay published for readiness
 consumers but drive the workbench loading notice only during an admitted or
-active scene transition. This prevents camera movement after scene load from
-reopening the loading notice. “Recent status details” opens the history popup,
+active scene transition or while the main view is covered. A covered view always
+shows the notice, even when no subsystem reports progress. This prevents camera
+movement after scene load from reopening the loading notice. “Recent status details” opens the history popup,
 which stays open when work completes. The compact notice disappears on
-completion; do not stack it with the history view or auto-close a history view
+completion; do not stack it with the history view, which carries the same summary
+above its list while the view is covered, or auto-close a history view
 the user expanded.
 
 Human-facing source text uses the mounted Twin's display name and relative path.
@@ -718,11 +750,10 @@ only a live lease and the queue rejects a stale scope, Twin, or scene. Registrat
 owned, independently of an invocation's scene and callback leases. See the
 [invocation ownership contract](../../docs/architecture/rhai-integration.md#how-to-load--run-a-scenario).
 
-For Twin-browser work, use `lunco_workbench_browser::BrowserQuery` as the single
-transient search field. Sections filter their own authoritative view-models by
-human-readable names/paths, retain matching ancestors, and emit the existing
-typed navigation actions. Do not add a per-domain search resource or make the
-browser search generated ids.
+The Twin panel searches the rows of its view as every tree panel does. Give a row
+extra text to be found by in `TreeRow::search`, not in its label. Row keys must
+differ between views, because the panel remembers open branches by key. Do not add
+a search per domain. A view that loads its branches lazily gets the search text.
 Shared scene-catalog choices retire closed-mount entries at `TwinClosed`; the
 catalog owner invalidates scan generations while preserving application library
 and surviving-mount entries. Native spawn preflight uses the discovered asset's
@@ -744,7 +775,10 @@ still requires the captured scope and revision. Verify the generic
 budget/error test; see the
 [closure contract](../../docs/architecture/16-document-identity-and-collaboration.md#dependency-closure-separates-asset-traversal-from-usd-interpretation).
 
-For hierarchy rows, use `lunco_workbench_widgets::tree::{branch, branch_header, leaf}` and
+A panel that is a tree is an HTML tree panel: `lunco_ui::add_tree_panel` and
+`TreePanels` fold, search and draw the rows its owner hands over ("Trees" in
+`docs/architecture/runtime-authored-ui.md`). For hierarchy rows in the remaining
+egui panels, use `lunco_workbench_widgets::tree::{branch, branch_header, leaf}` and
 `tree::{label, selectable_label}` for row text. The shared renderer resolves
 `Theme.typography.tree` and owns the
 disclosure control, full-width row geometry, left-aligned label presentation,
@@ -815,25 +849,14 @@ view-model key. Keep each open session's tree, canvas, authored Inspector data,
 joint/animation state, authored layer, and projection generation isolated;
 the Editor perspective opens the prim tree in the upper-left pane and keeps the
 Twin browser beside the Prims tab, so document choice and authored
-hierarchy remain visible together. The prim tree consumes the full width of its
-pane and uses immediate structural collapse rendering; do not add a nested
-auto-shrinking scroll region or animated body that can paint stale outlines
-over neighbouring rows.
-All hierarchy rows use `lunco_workbench_widgets::tree::{branch, leaf}` and
+hierarchy remain visible together.
+Hierarchy rows of egui panels use `lunco_workbench_widgets::tree::{branch, leaf}` and
 `tree::{label, selectable_label}`; depth-based initial expansion uses
-`tree::default_open_at_depth`. The Ports entity browser follows the same
-contract as the Twin, Entity, USD, Modelica, library, and telemetry trees. Ports
-folds composed paths into short component labels with stage-scoped disclosure
-IDs. Components start folded; Scene uses the existing mounted-stage source
-predicate and All components includes application and preview owners. Keep its
-virtualized rows in hierarchy order; active search reveals matches without changing
-normal expansion. Reserve numeric values and units before names and indentation.
-Use compact magnitudes with exact values/bounds on hover; omit redundant
-dimensionless markers. Prioritize the selected value and controls, with secondary
-metadata in Details. Port selection opens the resizable detail pane; preserve the
-typed Apply/Release actions and sample only visible owners plus the selected port.
-Verify native folding, search/no-match recovery, selection/details, narrow widths,
-and scene retirement in an owned production session. Raw
+`tree::default_open_at_depth`. Ports (`port_inspector`) is a tree panel with live values: its owner hands over the
+rows of open branches only, so that values are read for what can be seen, and lists
+at most 500 ports of a search. Its branches are the parts of the prim path, kept
+apart by stage. The port chosen there is set and released in `port_details`. Show
+compact values with the unit and keep the exact value for the tooltip. Raw
 `CollapsingHeader` is for non-tree sections, not a second tree implementation.
 The Prims rows reuse the Entities selectable-row presentation
 and expose preview-scoped Visible, Invisible, and Contour controls at the
@@ -942,13 +965,18 @@ MSAA/HDR key. Use `"owner": "application"` in the application manifest when a
 surface needs to survive scene teardown and Twin changes. New dock
 panels are HTML surfaces with `panel` placement; write an egui `Panel` only for
 a [stated exception](../../docs/architecture/runtime-authored-ui.md#html-dock-panels),
-and delete the egui version in the change that moves a panel. The
+and delete the egui version in the change that moves a panel. The Inspector
+draws whatever rows it is given: a new property is a row added in
+`lunco-luncosim-edit-inspector-ui`, with no new HTML ([row
+kinds](../../docs/architecture/runtime-authored-ui.md)). The
 manifest controls the retained surface's outer rectangle: the runtime pins its
 minimum and maximum size to the resolved placement and clips overflow, while
 the authored CSS/profile must fit its contents inside that boundary. The
-`lunco-ui::modal` host is the canonical owner of queued modal outcomes,
-scrim, focus, Esc dismissal, and typed `CloseModal` dispatch. Base HUI does not
-provide those dialog semantics. The separate `bevy_hui_widgets 0.6.0` crate
+`lunco_ui::modal::ModalQueue` is the canonical owner of dialogs: request a title, a
+text or property rows, and buttons, then poll the outcome; `AnswerModal` and
+`CloseModal` answer from a script. The host draws the `dialog` system surface, so a
+new dialog needs no HTML and never an egui window. Base HUI does not provide those
+dialog semantics. The separate `bevy_hui_widgets 0.6.0` crate
 offers primitive input, slider, and select mechanics, but it is not included in
 LunCoSim and does not define clipboard, validation, keyboard-navigation,
 accessibility, or modal semantics; do not route a rich editor through it
@@ -972,49 +1000,34 @@ namespaces are hidden synchronously on `SceneTeardown` so deferred despawns
 cannot leave the outgoing card visible; the next active scene repopulates them,
 while retained application facts such as `camera-status` remain available.
 
-The Modelica diagram's `Show nets` checkbox is the Connections legend's single
-workbench/egui presentation control, backed by the per-tab
-`lunco-canvas::Canvas`. It hides rendered and interactive connection edges
-without changing authored topology. Keep the legend and this dynamic graph
-control in the canvas panel; HUI/Rhai does not provide the dynamic list and
-graph-state contract it would require.
+The Modelica diagram is the surface `modelica_diagram` in the model tab. Its look
+is `assets/ui/modelica_diagram.{html,css}`, its gestures and menus go through
+`modelica_diagram_action` in `assets/scripting/tools/runtime_ui.rhai`, and
+`canvas_diagram/publish.rs` gives it the rows and pictures. The `Wires` button
+hides the wires of the tab, for the pointer too, without changing the model.
 
 For demonstrations, set `DiagramPresentationSettings.show_controls` to false
 through Rhai or Settings → Appearance. This shared, persisted preference removes
 diagram editing/navigation chrome from Modelica and connection views while
 preserving wires, live values and diagnostics. Do not clear topology or remove
-the navigation overlay object to obtain a clean view. Restore the same setting
+the buttons from the HTML to obtain a clean view. Restore the same setting
 after filming if the operator is returning to editing.
 
-Modelica **semantic zoom** is an opt-in native presentation mode in Settings →
+Modelica **semantic zoom** is an opt-in presentation mode in Settings →
 Appearance, or `ConfigureDiagramPresentation { semantic_zoom: true }`. Scrolling
 into a component replaces its icon with its actual nested Modelica diagram,
 recursively; leaf components show their parsed equations and algorithms. Inline
-previews are read-only, retain full instance paths for values, and use the same
-native canvas layers. Double-click still opens the definition for editing. Turn
+previews are read-only and retain full instance paths for values. Double-click still opens the definition for editing. Turn
 it off to restore the ordinary icon view. Preparation is background work under
 the existing diagram node budget; cycles and limits show diagnostic cards. Source epochs invalidate nested previews after cross-file edits.
-At deep zoom, `lunco-theme::presentation::diagram_text_galley` bounds physical
-glyph rasterization and scales meshes to preserve authored text dimensions; use
-that owner for diagram/icon text instead of requesting enormous atlas glyphs.
+The parts of a component are part of its picture, drawn anew at every half
+doubling of the zoom.
 
-Canvas text lives in world space. Labels drawn on a `lunco-canvas` scene (node
-titles, badges, port and wire labels, group titles, card headers) use
-`lunco_canvas::CanvasText`: the caller gives a size in canvas units (usually a
-`TypographyRole`, whose size is its on-screen size at zoom 1), offsets in
-canvas units, and the view scale; the shared path scales the text with the
-geometry, applies the zoomed-out level of detail (`TextLod::Label` titles
-stay at `MIN_LEGIBLE_TEXT_PX` until far too small, then hide; `.detail()` text
-such as ports, badges and values hides instead of outgrowing its layout), cuts
-it with an ellipsis at a width, and bounds glyph rasterization. Callers never pick a
-screen font size or clamp text to a zoom range. Modelica `Text` primitives
-follow the same rule through their authored extent and `fontSize`. Hover
-cards, tooltips and other pointer-anchored overlays are screen UI.
-
-Canvas-owned diagram overlays must stay inside the owning leaf: direct painting
-uses the canvas clip rectangle, while an `egui::Area` uses `constrain_to` with
-the measured leaf rectangle. Non-interactive overlays do not claim pointer
-input, and modal dialogs use the shared `lunco-ui::modal` host.
+Text of a diagram has its size in diagram units and scales with the geometry; the
+`<diagram>` element rasterizes it at its size on screen, keeps labels legible
+when zoomed out and hides them when they are far too small. Set no font size to
+follow the zoom. Modelica `Text` primitives follow the same rule through their
+authored extent and `fontSize`. Tooltips and menus are ordinary screen UI.
 
 ## Adding a Panel
 
@@ -1119,13 +1132,13 @@ keep background previews parked so they cannot cover the live world.
 The Twin panel defaults to the active Twin's files. Its selector displays one
 registered Files, Library or specialist view at a time. **Generated Modelica**
 reads current scene network metadata directly and opens the existing read-only
-Modelica document in Text or Diagram mode. Changing views clears
-`BrowserQuery`; `SetBrowserSection` rejects unknown identities without changing
+Modelica document in Text or Diagram mode. Changing views clears the
+search; `SetBrowserSection` rejects unknown identities without changing
 selection. Untitled/loose documents get standalone rows; saved Twin files appear
 once with open/dirty markers. Scene choices remain in Scenarios. Editor tab
 hover/context menus consume exact URI/purpose from `navigation_source`, with
 Reveal in Twin using the existing typed command. Keep source context local to
-its tab. The file tree rebuilds on workspace/query changes outside paint;
+its tab. A view makes its rows again only when its data changed;
 scene choices use `list_indexed_scene_assets` over admitted inventories.
 
 Quick navigation uses the core `NavigationRegistry` provider mechanism. Reuse
@@ -1149,6 +1162,11 @@ dispatches through the transport-free reflected command core. Menu labels read
 `ActiveInputBindings::label` so remapping and Twin overrides remain visible.
 Twin bindings displace conflicting global chords in the effective snapshot only;
 Recent Events reports the winner and displaced identity when conflicts change.
+The panel itself is HTML; `scenes/tests/settings_panels/runner.usda` covers
+editing, conflicts, saving and keyboard use of it and of Twin settings.
+A panel over live engine values publishes its form with
+`RuntimeUiForms::follow_application`, as `environment.rs` of
+`lunco-luncosim-edit-inspector-ui` does; `scenes/tests/engine_panels.usda` covers it.
 Use `InspectInputBindings` plus native injected key events in authored behavior
 trees to verify override, rejection, notification and restoration. Run
 `scripts/api/test_command_keybindings.py --port <owned-free-port>` and inspect
@@ -1172,12 +1190,9 @@ and inspect labels, hidden/disabled admission, focus outline and scene retiremen
 Keep source identity separate from asset-loading lifetime: use
 `AssetFile.source_uri` for catalog IDs, authored program/shader references and
 persisted source tabs; use its `asset_path` only for native loading/cache leases.
-Narrow Requirements docks use readable selectable cards; All columns exposes the
-full table. Verify the source action opens the indexed SysML document.
-
-SysML source navigation reuses its canonical editor in a resizable window. Keep
-retained source drafts in `SysmlRequirementsState` and retire them on `TwinClosed`,
-including hidden panels. Preserve the canonical typed apply/save path.
+To show where something is declared, trigger `OpenTwinSource` with `line`: the
+shared source editor opens the file there. Work that reads saved files checks
+`lunco_workbench_core::source::UnsavedSources` first and says which file to save.
 
 Shader Create/Import returns a terminal result with a stable `source_uri`; use
 that result before applying it. Existing shader files reject creation/import

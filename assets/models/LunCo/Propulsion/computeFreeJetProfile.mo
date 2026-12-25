@@ -42,6 +42,9 @@ protected
   Real mass_residual;
   Real energy_residual;
   Real thrust_residual;
+  Real adapted[4];
+  Real jet_fraction;
+  Real exit_state[2];
 algorithm
   assert(exit_radius_m > 0.0 and exit_mach > 1.0,
     "FreeJetProfile requires a positive exit radius and supersonic Mach number");
@@ -56,19 +59,23 @@ algorithm
   assert(mass_flow_kgs >= 0.0 and thrust_n >= 0.0 and not (thrust_n > 0.0 and mass_flow_kgs <= 0.0),
     "FreeJetProfile requires nonnegative delivered flow/thrust and flow for positive thrust");
   area_exit := pi * exit_radius_m^2;
-  // F = mdot*u_e + (p_e-p_a)*A_e; p_e = mdot*u_e/(gamma*M_e^2*A_e).
-  // Effective Isp velocity includes pressure thrust and is not gas speed.
-  speed_exit := if mass_flow_kgs > 0.0 and thrust_n > 0.0 then
-    (thrust_n + ambient_pressure_pa*area_exit)
-      / (mass_flow_kgs*(1.0 + 1.0/(gas_gamma*exit_mach^2))) else 0.0;
+  exit_state := freeJetExitState(mass_flow_kgs,thrust_n,
+    exit_radius_m,exit_mach,gas_gamma,ambient_pressure_pa);
+  pressure_exit := exit_state[1];
+  speed_exit := exit_state[2];
   temperature_exit := speed_exit^2/(gas_gamma*gas_constant_j_kg_k*exit_mach^2);
   stagnation_temperature := temperature_exit*(1.0 + (gas_gamma-1.0)*exit_mach^2/2.0);
   total_specific_energy := gas_gamma*gas_constant_j_kg_k/(gas_gamma-1.0)*temperature_exit
     + speed_exit^2/2.0;
-  pressure_exit := if speed_exit > 0.0 then mass_flow_kgs*speed_exit
-    /(area_exit*gas_gamma*exit_mach^2) else 0.0;
-  assert(speed_exit <= 0.0 or pressure_exit >= ambient_pressure_pa,
-    "FreeJetProfile supports underexpanded supersonic flow, not ambient shock compression");
+  // With an ambient pressure the stations follow the adapted jet (see
+  // computeFreeJetGeometry), and still air mixes into it after the potential
+  // core. The stations stay the exhaust stream tube: mixing changes only
+  // where it shines.
+  if speed_exit > 0.0 and ambient_pressure_pa > 0.0 then
+    adapted := computeAdaptedJet(exit_mach,gas_gamma,ambient_pressure_pa/pressure_exit);
+  else
+    adapted := {0.0,0.0,0.0,0.0};
+  end if;
   mass_residual := 0.0;
   energy_residual := 0.0;
   // Closure: exit transverse ideal-gas RMS spread, combined in quadrature
@@ -81,7 +88,11 @@ algorithm
     temperature[i] := stagnation_temperature/(1.0+(gas_gamma-1.0)*station_mach^2/2.0);
     speed[i] := station_mach*sqrt(gas_gamma*gas_constant_j_kg_k*temperature[i]);
     density[i] := if speed[i] > 0.0 then mass_flow_kgs/(area*speed[i]) else 0.0;
-    emission[i] := density[i]^2;
+    // Exhaust fraction on the axis of a round jet: 1 in the potential core,
+    // then x_c/z (self-similar decay). No core ends in vacuum.
+    jet_fraction := if adapted[4] > 0.0 then min(1.0,adapted[4]*exit_radius_m
+      /max(observation_length_m*((i-1)/4.0)^2,adapted[4]*exit_radius_m)) else 1.0;
+    emission[i] := (density[i]*jet_fraction)^2;
     mass_residual := max(mass_residual,abs(density[i]*speed[i]*area
       - (if speed_exit > 0.0 then mass_flow_kgs else 0.0)));
     energy_residual := max(energy_residual,abs(mass_flow_kgs*(speed[i]^2/2.0

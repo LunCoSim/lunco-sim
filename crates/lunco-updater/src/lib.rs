@@ -13,10 +13,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bevy::prelude::*;
 use bevy::tasks::{IoTaskPool, Task, futures_lite::future};
-use bevy_egui::egui;
 use lunco_settings::AppSettingsExt;
 use lunco_status_core::status_bus::{StatusBarAction, StatusBus, StatusLevel};
-use lunco_workbench_core::WorkbenchMenuRegistry;
 use serde::{Deserialize, Serialize};
 use velopack::sources::UpdateSource;
 use velopack::{
@@ -38,26 +36,26 @@ pub(crate) const UPDATE_REPOSITORY: &str = "https://github.com/LunCoSim/lunco-si
 const UPDATE_HTTP_TIMEOUT: Duration = Duration::from_secs(45);
 const UPDATE_DOWNLOAD_CHUNK_BYTES: u64 = 1024 * 1024;
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-const UPDATE_CHANNEL: &str = "win-x64";
+pub const UPDATE_CHANNEL: &str = "win-x64";
 #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
-const UPDATE_CHANNEL: &str = "win-arm64";
+pub const UPDATE_CHANNEL: &str = "win-arm64";
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-const UPDATE_CHANNEL: &str = "osx-x64";
+pub const UPDATE_CHANNEL: &str = "osx-x64";
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-const UPDATE_CHANNEL: &str = "osx-arm64";
+pub const UPDATE_CHANNEL: &str = "osx-arm64";
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-const UPDATE_CHANNEL: &str = "linux-x64";
+pub const UPDATE_CHANNEL: &str = "linux-x64";
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-const UPDATE_CHANNEL: &str = "linux-arm64";
+pub const UPDATE_CHANNEL: &str = "linux-arm64";
 
 #[cfg(target_os = "linux")]
-const UPDATE_PACKAGE_GUIDANCE: &str = "On Linux, run the official Velopack .AppImage from a writable location and keep launching that same file; the update replaces it in place.";
+pub const UPDATE_PACKAGE_GUIDANCE: &str = "On Linux, run the official Velopack .AppImage from a writable location and keep launching that same file; the update replaces it in place.";
 #[cfg(target_os = "windows")]
-const UPDATE_PACKAGE_GUIDANCE: &str = "On Windows, install the official MSI installer and launch the installed LunCoSim shortcut; updates replace the installed application and restart it.";
+pub const UPDATE_PACKAGE_GUIDANCE: &str = "On Windows, install the official MSI installer and launch the installed LunCoSim shortcut; updates replace the installed application and restart it.";
 #[cfg(target_os = "macos")]
-const UPDATE_PACKAGE_GUIDANCE: &str = "On macOS, install the official .pkg for your CPU and launch the installed LunCoSim.app; updates replace the app bundle and restart it.";
+pub const UPDATE_PACKAGE_GUIDANCE: &str = "On macOS, install the official .pkg for your CPU and launch the installed LunCoSim.app; updates replace the app bundle and restart it.";
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-const UPDATE_PACKAGE_GUIDANCE: &str = "Run the official Velopack package from its installed location; source builds and ordinary archives are not update-managed.";
+pub const UPDATE_PACKAGE_GUIDANCE: &str = "Run the official Velopack package from its installed location; source builds and ordinary archives are not update-managed.";
 
 /// GitHub-backed source used by the native updater.
 ///
@@ -358,7 +356,7 @@ fn download_range_into(
 /// Persisted preference for the native desktop updater.
 #[derive(Resource, Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
-pub(crate) struct UpdateSettings {
+pub struct UpdateSettings {
     /// Check once when the GUI starts.
     pub auto_check: bool,
 }
@@ -375,7 +373,7 @@ impl lunco_settings::SettingsSection for UpdateSettings {
 
 /// User-visible state of the update operation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum UpdateStatus {
+pub enum UpdateStatus {
     #[default]
     Idle,
     Checking,
@@ -386,11 +384,11 @@ pub(crate) enum UpdateStatus {
     Error,
 }
 
-/// UI view-model.  The Velopack `UpdateInfo` is retained between the check,
+/// Where the update stands. The Velopack `UpdateInfo` is retained between the check,
 /// download, and apply actions so the exact package selected by the feed is
 /// the one that gets installed.
 #[derive(Resource, Clone)]
-pub(crate) struct UpdateState {
+pub struct UpdateState {
     pub(crate) status: UpdateStatus,
     pub(crate) available: Option<UpdateInfo>,
     pub(crate) ready: Option<UpdateInfo>,
@@ -416,13 +414,47 @@ impl Default for UpdateState {
     }
 }
 
-/// Typed intents emitted by the Settings menu.  The menu never starts
-/// network or filesystem work directly.
+impl UpdateState {
+    pub fn status(&self) -> UpdateStatus {
+        self.status
+    }
+
+    /// Version of the release that was found or downloaded.
+    pub fn version(&self) -> Option<&str> {
+        self.ready
+            .as_ref()
+            .or(self.available.as_ref())
+            .map(|info| info.TargetFullRelease.Version.as_str())
+    }
+
+    /// Whether a downloaded release waits to be installed.
+    pub fn is_downloaded(&self) -> bool {
+        self.ready.is_some()
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// Percentage of the download, once bytes have arrived.
+    pub fn progress(&self) -> Option<u8> {
+        self.download_progress
+    }
+
+    /// Seconds since this process last looked for a release.
+    pub fn seconds_since_check(&self) -> Option<u64> {
+        self.last_check_unix
+            .map(|checked| unix_now().saturating_sub(checked))
+    }
+}
+
+/// What the user asked for. The interface sets these and never starts network or
+/// filesystem work itself.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct UpdateActions {
-    pub(crate) check_requested: bool,
-    pub(crate) download_requested: bool,
-    pub(crate) apply_requested: bool,
+pub struct UpdateActions {
+    pub check_requested: bool,
+    pub download_requested: bool,
+    pub apply_requested: bool,
 }
 
 #[derive(Resource, Default)]
@@ -450,16 +482,7 @@ struct UpdateStatusMemo {
     detail: String,
 }
 
-/// Whether the short update window is currently visible. The status bar remains
-/// the durable progress surface; this window is the actionable hand-off for a
-/// discovered or downloaded update and can be dismissed without cancelling work.
-#[derive(Resource, Clone, Copy, Debug, Default)]
-struct UpdateDialogState {
-    open: bool,
-    last_status: Option<UpdateStatus>,
-}
-
-/// Installs the native updater settings, menu, and asynchronous update tasks.
+/// Installs the updater's setting, its state and its asynchronous tasks.
 pub struct UpdatePlugin;
 
 impl Plugin for UpdatePlugin {
@@ -469,24 +492,17 @@ impl Plugin for UpdatePlugin {
             .init_resource::<UpdateState>()
             .init_resource::<UpdateActions>()
             .init_resource::<UpdateTasks>()
-            .init_resource::<UpdateDialogState>()
-            .add_systems(Startup, register_update_settings_menu)
             .add_systems(
                 Update,
                 (
                     schedule_automatic_check,
                     process_update_actions,
                     poll_update_tasks,
-                    open_update_dialog_on_transition,
                     mirror_update_status_to_status_bus,
                 )
                     .chain(),
             )
-            .add_observer(on_status_bar_action)
-            .add_systems(
-                bevy_egui::EguiPrimaryContextPass,
-                render_update_dialog.in_set(lunco_workbench_core::ApplicationOverlayRenderSet),
-            );
+            .add_observer(on_status_bar_action);
     }
 }
 
@@ -515,185 +531,6 @@ fn queue_status_bar_action(source: &str, state: &UpdateState, actions: &mut Upda
         | UpdateStatus::Idle
         | UpdateStatus::NotInstalled => {}
     }
-}
-
-fn register_update_settings_menu(world: &mut World) {
-    let Some(mut menus) = world.get_resource_mut::<WorkbenchMenuRegistry>() else {
-        return;
-    };
-    menus.register_settings_submenu("Updates", |ui, ctx| {
-        ui.label(
-            egui::RichText::new("Velopack updates")
-                .text_style(lunco_theme::TypographyRole::Label.text_style())
-                .weak(),
-        );
-        let identity = ctx.resource::<lunco_core::BuildIdentity>();
-        egui::Grid::new("updates_build_identity")
-            .num_columns(2)
-            .spacing([8.0, 4.0])
-            .show(ui, |ui| {
-                ui.label("Version");
-                ui.monospace(
-                    identity
-                        .map(|identity| identity.version.as_str())
-                        .unwrap_or("Unavailable"),
-                );
-                ui.end_row();
-
-                ui.label("GitHub Actions build");
-                ui.monospace(github_build_label(
-                    identity.map(|identity| identity.version.as_str()),
-                ));
-                ui.end_row();
-
-                ui.label("Update channel");
-                ui.monospace(UPDATE_CHANNEL);
-                ui.end_row();
-            });
-        egui::CollapsingHeader::new("How updates work")
-            .default_open(false)
-            .show(ui, |ui| {
-                ui.add(
-                    egui::Label::new(
-                        "LunCoSim checks once at startup. When it finds a release, click Download update in the status bar or here. Nothing restarts until you approve installation.",
-                    )
-                    .wrap(),
-                );
-                ui.add(egui::Label::new(UPDATE_PACKAGE_GUIDANCE).wrap());
-                ui.add(
-                    egui::Label::new(
-                        "Source builds, target/debug binaries, and ordinary archives are not update-managed.",
-                    )
-                    .wrap(),
-                );
-            });
-        ui.add_space(6.0);
-
-        let Some(mut settings) = ctx.resource::<UpdateSettings>().cloned() else {
-            return;
-        };
-        let original_settings = settings.clone();
-        ui.checkbox(&mut settings.auto_check, "Check for updates at startup");
-        if settings != original_settings {
-            ctx.set_resource(settings.clone());
-        }
-
-        let Some(state) = ctx.resource::<UpdateState>().cloned() else {
-            return;
-        };
-        if let Some(last_check_unix) = state.last_check_unix {
-            ui.label(format_last_check(last_check_unix));
-        } else {
-            ui.label("No update check has run in this process.");
-        }
-        match state.status {
-            UpdateStatus::Idle => {
-                ui.label("No update is available.");
-            }
-            UpdateStatus::Checking => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("Checking GitHub for a newer release…");
-                });
-            }
-            UpdateStatus::Available => {
-                if let Some(info) = state.available.as_ref() {
-                    ui.label(format!(
-                        "Update available: {}",
-                        info.TargetFullRelease.Version
-                    ));
-                    if state.error.is_some() {
-                        ui.label("The download failed. Retry it below.");
-                    } else {
-                        ui.label("Click Download update to start.");
-                    }
-                }
-            }
-            UpdateStatus::Downloading => {
-                let progress = state.download_progress.unwrap_or_default();
-                ui.label(format!("Downloading update… {progress}%"));
-                ui.add_sized(
-                    [ui.available_width(), 24.0],
-                    egui::ProgressBar::new(f32::from(progress) / 100.0).show_percentage(),
-                );
-                ui.label("You can keep working while the download completes.");
-            }
-            UpdateStatus::ReadyToRestart => {
-                ui.label("Update downloaded and ready to install.");
-            }
-            UpdateStatus::NotInstalled => {
-                ui.label("This build is not running from an update-managed Velopack package.");
-                ui.label(UPDATE_PACKAGE_GUIDANCE);
-            }
-            UpdateStatus::Error => {
-                if let Some(error) = state.error.as_deref() {
-                    if let Some(theme) = ctx.resource::<lunco_theme::Theme>() {
-                        ui.label(egui::RichText::new(error).color(theme.tokens.error));
-                    } else {
-                        ui.label(error);
-                    }
-                }
-                if state.ready.is_some() {
-                    ui.label("The downloaded update is still ready to install.");
-                }
-            }
-        }
-
-        let mut actions = ctx.resource::<UpdateActions>().copied().unwrap_or_default();
-        let original_actions = actions;
-        let can_check = matches!(
-            state.status,
-            UpdateStatus::Idle | UpdateStatus::NotInstalled | UpdateStatus::Error
-        ) && state.ready.is_none();
-        ui.horizontal(|ui| {
-            if can_check
-                && lunco_workbench_widgets::icon_text_button(
-                    ui,
-                    lunco_workbench_widgets::UiIcon::Refresh,
-                    "Check now",
-                    "Check GitHub for a newer LunCoSim release",
-                )
-                .clicked()
-            {
-                actions.check_requested = true;
-            }
-            let download_label = if state.error.is_some() {
-                "Retry download"
-            } else {
-                "Download update"
-            };
-            let download_icon = if state.error.is_some() {
-                lunco_workbench_widgets::UiIcon::Refresh
-            } else {
-                lunco_workbench_widgets::UiIcon::Download
-            };
-            if state.status == UpdateStatus::Available
-                && lunco_workbench_widgets::icon_text_button(
-                    ui,
-                    download_icon,
-                    download_label,
-                    "Download the selected LunCoSim update",
-                )
-                .clicked()
-            {
-                actions.download_requested = true;
-            }
-            if state.ready.is_some()
-                && lunco_workbench_widgets::icon_text_button(
-                    ui,
-                    lunco_workbench_widgets::UiIcon::Play,
-                    "Restart to install",
-                    "Install the downloaded LunCoSim update",
-                )
-                .clicked()
-            {
-                actions.apply_requested = true;
-            }
-        });
-        if actions != original_actions {
-            ctx.set_resource(actions);
-        }
-    });
 }
 
 fn schedule_automatic_check(
@@ -855,129 +692,6 @@ fn poll_update_tasks(mut state: ResMut<UpdateState>, mut tasks: ResMut<UpdateTas
             }
         }
     }
-}
-
-fn open_update_dialog_on_transition(
-    state: Res<UpdateState>,
-    mut dialog: ResMut<UpdateDialogState>,
-) {
-    if dialog.last_status != Some(state.status) {
-        if matches!(
-            state.status,
-            UpdateStatus::Available | UpdateStatus::Downloading | UpdateStatus::ReadyToRestart
-        ) {
-            dialog.open = true;
-        }
-        dialog.last_status = Some(state.status);
-    }
-}
-
-fn render_update_dialog(
-    mut egui_ctx: bevy_egui::EguiContexts,
-    state: Res<UpdateState>,
-    theme: Res<lunco_theme::Theme>,
-    mut actions: ResMut<UpdateActions>,
-    mut dialog: ResMut<UpdateDialogState>,
-) {
-    if !dialog.open {
-        return;
-    }
-    let Ok(ctx) = egui_ctx.ctx_mut() else {
-        return;
-    };
-
-    let mut open = true;
-    let mut close_requested = false;
-    egui::Window::new("LunCoSim update")
-        .id(egui::Id::new("lunco_update_dialog"))
-        .open(&mut open)
-        .order(egui::Order::Foreground)
-        .collapsible(false)
-        .resizable(true)
-        .default_width(560.0)
-        .min_width(520.0)
-        .max_width(760.0)
-        .show(ctx, |ui| {
-            ui.heading("LunCoSim update");
-            ui.add_space(4.0);
-
-            match state.status {
-                UpdateStatus::Available => {
-                    let version = state
-                        .available
-                        .as_ref()
-                        .map(|info| info.TargetFullRelease.Version.as_str())
-                        .unwrap_or("new release");
-                    ui.label(format!("Version {version} is available."));
-                    if let Some(error) = state.error.as_deref() {
-                        ui.colored_label(theme.tokens.error, error);
-                        if ui.button("Retry download").clicked() {
-                            actions.download_requested = true;
-                        }
-                    } else {
-                        ui.label("The update is ready to download.");
-                        if ui.button("Download update").clicked() {
-                            actions.download_requested = true;
-                        }
-                    }
-                }
-                UpdateStatus::Downloading => {
-                    if let Some(progress) = state.download_progress {
-                        ui.label(format!("Downloading update… {progress}%"));
-                        ui.add_sized(
-                            [ui.available_width(), 24.0],
-                            egui::ProgressBar::new(f32::from(progress) / 100.0)
-                                .show_percentage(),
-                        );
-                    } else {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label("Connecting to the update server…");
-                        });
-                    }
-                    ui.label(
-                        "You can keep working. If the connection fails, LunCoSim will keep the current version and offer Retry download.",
-                    );
-                }
-                UpdateStatus::ReadyToRestart => {
-                    ui.label("The update is downloaded and ready to install.");
-                    ui.label(
-                        "Save your work before restarting; LunCoSim will close and reopen once.",
-                    );
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 32.0],
-                            egui::Button::new("Restart to install update"),
-                        )
-                        .clicked()
-                    {
-                        actions.apply_requested = true;
-                    }
-                }
-                UpdateStatus::Error if state.ready.is_some() => {
-                    if let Some(error) = state.error.as_deref() {
-                        ui.colored_label(theme.tokens.error, error);
-                    }
-                    ui.label("The downloaded update is still ready to install.");
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 32.0],
-                            egui::Button::new("Retry install and restart"),
-                        )
-                        .clicked()
-                    {
-                        actions.apply_requested = true;
-                    }
-                }
-                _ => {}
-            }
-
-            ui.add_space(8.0);
-            if ui.button("Later").clicked() {
-                close_requested = true;
-            }
-        });
-    dialog.open = open && !close_requested;
 }
 
 /// Mirror updater state into the shared status bar without owning or polling
@@ -1204,39 +918,6 @@ fn unix_now() -> u64 {
         .unwrap_or_default()
 }
 
-fn format_last_check(timestamp: u64) -> String {
-    let elapsed = unix_now().saturating_sub(timestamp);
-    let age = match elapsed {
-        0..=4 => "just now".to_string(),
-        5..=59 => format!("{elapsed} seconds ago"),
-        60..=3599 => format!("{} minutes ago", elapsed / 60),
-        3600..=86_399 => format!("{} hours ago", elapsed / 3600),
-        _ => format!("{} days ago", elapsed / 86_400),
-    };
-    format!("Last checked: {age}")
-}
-
-fn github_build_label(version: Option<&str>) -> String {
-    let Some(version) = version else {
-        return "Unavailable (local build)".to_owned();
-    };
-    let Some((_, nightly)) = version.rsplit_once("-nightly.") else {
-        return "Unavailable (local build)".to_owned();
-    };
-    let mut components = nightly.split('.');
-    let Some(run) = components.next().filter(|value| !value.is_empty()) else {
-        return "Unavailable (invalid release version)".to_owned();
-    };
-    let Some(attempt) = components.next().filter(|value| !value.is_empty()) else {
-        return "Unavailable (invalid release version)".to_owned();
-    };
-    if components.next().is_some() || run.parse::<u64>().is_err() || attempt.parse::<u64>().is_err()
-    {
-        return "Unavailable (invalid release version)".to_owned();
-    }
-    format!("Run #{run}, attempt {attempt}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1267,23 +948,6 @@ mod tests {
         let actions = UpdateActions::default();
         settings.auto_check = false;
         assert!(!automatic_check_due(&settings, &state, &actions));
-    }
-
-    #[test]
-    fn github_build_label_uses_ci_run_metadata_only() {
-        assert_eq!(
-            github_build_label(Some("0.6.0-nightly.37.1")),
-            "Run #37, attempt 1"
-        );
-        assert_eq!(
-            github_build_label(Some("0.6.0-dev")),
-            "Unavailable (local build)"
-        );
-        assert_eq!(github_build_label(None), "Unavailable (local build)");
-        assert_eq!(
-            github_build_label(Some("0.6.0-nightly.bad.1")),
-            "Unavailable (invalid release version)"
-        );
     }
 
     #[test]

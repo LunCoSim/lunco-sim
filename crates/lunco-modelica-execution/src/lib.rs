@@ -277,6 +277,7 @@ mod tests {
         app.add_plugins(ModelicaExecutionPlugin)
             .init_resource::<lunco_core_runtime::SimulationBarrier>()
             .init_resource::<lunco_core_runtime::SimTick>()
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .init_resource::<Time<Fixed>>()
             .init_resource::<ClockProjectionObservations>()
             .add_systems(

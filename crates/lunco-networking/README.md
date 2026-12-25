@@ -424,10 +424,9 @@ Current shipped-versus-planned capability status:
 
 ## Known gaps (open)
 
-TODO: the six deferred control-correctness fixes and their acceptance cases are
-tracked in [network control correctness](../../docs/reviews/open-network-control-correctness.md)
-(SC37–SC39, SC44–SC46). They were explicitly excluded from the current
-simulation-core repair pass.
+TODO: the open control-correctness items (SC45, the prediction replay clocks)
+and the two-peer acceptance cases still to add are tracked in
+[network control correctness](../../docs/reviews/open-network-control-correctness.md).
 
 The current model uses authoritative state replication and local prediction.
 Bounded assembly replay is opt-in; this is not a whole-session rollback contract.
@@ -438,10 +437,12 @@ Bounded assembly replay is opt-in; this is not a whole-session rollback contract
   that frame into the receiver's private active grid. The Avian bridge alone performs the
   terminal `(CellCoord, Transform)` render split. Private grid topology never crosses peers.
 - **Input delivery under loss.** Sequenced host buffering and reliable releases
-  are implemented. Continuous writes use an unreliable stream; redundant
-  transmission of unacknowledged writes and an explicit de-jitter delay remain
-  delivery improvements. A release fences late older writes; invalid actions
-  cannot mutate a valid prefix or advance the acknowledgement.
+  are implemented. Continuous writes use an unreliable stream, and the client
+  resends each vessel's newest action until a snapshot acknowledges it. A
+  release fences late older writes; invalid actions cannot mutate a valid
+  prefix or advance the acknowledgement, and end only their own vessel's
+  stream. An explicit de-jitter delay remains a delivery improvement. See
+  [live session delivery](./SYNC_ARCHITECTURE.md#live-session-delivery).
 - **Deferred (acknowledged, not built):** rover↔rover collision under prediction (accept the
   snap for now), server-rewind lag compensation (no shooting → low priority), real input
   validation / anti-cheat (LAN co-op; clamp inputs server-side).

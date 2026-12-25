@@ -61,6 +61,11 @@ All physical equations, conservation laws, and component dynamics live in `asset
 
 ---
 
+### 1.8 Flight and Atmosphere (`LunCo.Flight`, `LunCo.Atmosphere`)
+- **[PlanetFixedFlight.mo](../assets/models/LunCo/Flight/PlanetFixedFlight.mo)**: Point mass in axes that turn with the planet (+Z pole, +X prime meridian): gravity with J2, centrifugal and Coriolis terms, and one applied acceleration for thrust, drag and lift. Outputs height, latitude, longitude, velocity east/north/up and the state in axes that do not turn.
+- **[standardAtmosphere1976.mo](../assets/models/LunCo/Atmosphere/standardAtmosphere1976.mo)**: Temperature, pressure and density of the U.S. Standard Atmosphere 1976 by geometric height; isothermal above 86 km.
+- **[gravity.mo](../assets/models/LunCo/Orbits/gravity.mo)**, **[elementsFromState.mo](../assets/models/LunCo/Orbits/elementsFromState.mo)**: The gravity of an oblate body, shared by `LunCo.Orbits` and `LunCo.Flight`, and the elements of the closed orbit through one state.
+
 ## 2. USD Reusable Component Assets (`assets/components/`)
 
 This is the shipped tree. A Modelica class in section 1 is not automatically a

@@ -39,6 +39,23 @@ reload loop, and exposure revision boundary. The same frame-budget rules apply:
 the authored surface avoids unnecessary rebuilds, but it is still part of the
 rendered UI and must be measured with the rest of the frame.
 
+The interface has a budget, in milliseconds of a window frame with the
+repository's dev profile on a desktop PC:
+
+| What | Budget |
+|---|---|
+| The whole interface, average frame | 1.0 |
+| A frame with an egui pass, 95th percentile | 2.0 |
+| One open HTML panel | 0.25 |
+| Opening a panel or a perspective | 8.0 |
+
+`scenes/tests/interface_cost/runner.usda` measures it; run it alone. An open HTML
+panel costs mostly for the nodes it has built, whether or not its values change:
+build a long list lazily with `row_height`. The Inspector (about 0.5) and
+Environment (about 0.6) are above the budget; the test holds them where they are. Systems of one
+schedule run in parallel, so the time a profiler gives one system is not what a
+frame saves without it; compare whole frames.
+
 ## 1. Per-frame work is the anti-default
 Bevy makes it easy to write `Update` systems that do work every tick.
 **Do not treat that as the right shape for UI state.** A system that
@@ -343,11 +360,9 @@ package — none of these belong on the UI thread every frame. Patterns:
   Borrow selected-entity state during paint and retain an owned selection
   snapshot only when it changes; compare egui temporary values through borrowed
   type-map access instead of cloning a cached vector every frame.
-- **Spawn palette**: `SpawnCatalog` owns a sorted category-to-entry-index map
-  and advances its revision when catalog contents change. The palette borrows
-  category labels and entry rows through that index, then keeps formatted row
-  labels only until the catalog revision changes. Opening a category does not
-  scan all catalog entries or copy entry records.
+- **Spawn panel**: `SpawnCatalog` owns a sorted category-to-entry-index map. The
+  publisher builds the rows only when the catalog, the search, the chosen object
+  or an open category changes, and never while the panel is hidden.
 - **Builder Ports tree**: retain expanded and collapsed entity row indexes by
   port topology revision, filter text, and expansion set. Reuse the vectors and
   expansion scratch set between repaints. Publish the expanded-entity sample
@@ -434,7 +449,7 @@ The same ownership rule applies to the measured presentation paths:
   lists are derived from those canonical inputs when they actually change.
 - **Universal port inspection** uses `PortRegistry::port_entities`: each
   registered backend enumerates its own authoritative component/surface
-  candidates, and the registry deduplicates them. The Builder Ports panel must
+  candidates, and the registry deduplicates them. The Ports panel must
   never discover owners by probing every ECS entity against every backend. The
   shared `PortTopologyRevision` is the durable invalidation contract. Lifecycle
   observers publish component membership changes, while change-filtered owner
@@ -446,13 +461,10 @@ The same ownership rule applies to the measured presentation paths:
   `port_entities_with_topology_keys` only after an owner invalidation; it does
   not use the broad `UsdStageRevision` or global entity count as a topology
   signal. Each backend also supplies an identity-only `topology_key` for the
-  rebuilt candidates. The panel virtualizes its fixed-height entity headers and
-  paints a port grid only for an explicitly expanded entity. Its 10 Hz producer
-  reads live values and wire/hold decorations only for those requested entities.
-  A live physics value is not a reason to reconstruct or paint the whole table.
-  The panel's normalized filter result is indexed by topology revision and
-  filter text, so steady egui paints reuse matching entity/port indices instead
-  of lowercasing and rescanning every metadata row.
+  rebuilt candidates. The panel's tree is kept for that generation, the search and the
+  listed sources. Its 10 Hz producer reads values, wires and holds only for the
+  entities in open branches and for the port shown in Port Details, and hands
+  the rows of open branches to `TreePanels`.
 - **Inspector view-model** compares the displayed values and the active-camera
   identity directly. It does not use `lunco_viewport_core::SceneViewport::is_changed()` because the
   camera reconciler legitimately mutably borrows that resource every frame;
@@ -461,9 +473,8 @@ The same ownership rule applies to the measured presentation paths:
 - **Inspector material parts** retains the selected USD root's
   material-bearing entity index by root identity and `UsdStageRevision`. Stage
   projection changes rebuild that subtree-derived index. Non-USD roots or a
-  missing revision resource disable reuse. Material values remain live paint
-  inputs, while display labels are formatted only for the active part or an
-  open selector.
+  missing revision resource disable reuse. Material values are read
+  at the exposure cadence while the panel is visible.
 
 The same rule applies below the UI boundary. The Modelica engine-sync pass is
 woken by the document registry revision and still compares document generations
@@ -553,9 +564,9 @@ It also lists the five slowest passes with their reason and parts. It reads the
 spans `frame_pacing` and `workbench_*`, so it works in every build.
 
 `scenes/tests/interface_cost/runner.usda` is the regression gate. It measures
-every compiled perspective beside three rovers, then one 12-row joint table as an
-egui panel and as an HTML panel in the same dock slot. Run it alone: other work
-on the machine raises every number.
+every compiled perspective beside three rovers, then the Joint State panel, an
+HTML table of live joints, against a blank panel in the same dock slot. Run it
+alone: other work on the machine raises every number.
 
 Measured on a desktop PC in the dev profile, in milliseconds:
 
@@ -573,10 +584,18 @@ panel costs several times its later ones, and opening the same panel again costs
 about a quarter of that. Refresh and pointer passes stay near the median.
 
 An egui panel costs time only in a pass, about 30 times a second while live. An
-HTML panel costs time in every frame: the 12-row table adds 0.2 ms while
-nothing changes and 0.35 ms while all its numbers change, against 0.25 ms per
-pass in egui. Two rules keep an idle HTML panel cheap:
+HTML panel costs time in every frame: Joint State with live joints adds 0.3 ms
+to a frame. As an egui panel it cost 0.28 ms per pass, 0.06 ms averaged over
+every frame. A diagram adds 0.1 to 0.2 ms, whether it shows 35 cards or 2,000
+of them, zoomed out or close to cards full of ports. That holds because a card
+is HTML only while it is laid out, and then only when it is readable and near
+the view (`far` in the manifest); its boxes and texts are drawn together with
+those of the other cards. These rules keep an idle HTML panel cheap:
 
+- **Keep few elements.** Bevy visits every interface element in every frame,
+  whether it changed or not.
+- **Do not walk all rows to find out that none changed.** Let what changes a row
+  leave a mark, and return when there is none.
 - **Write a component only when its value differs.** A write to `Node` or
   `ClassList` starts a style or layout pass even when the value is the same.
 - **Do not borrow a resource mutably to find out that there is nothing to do.**

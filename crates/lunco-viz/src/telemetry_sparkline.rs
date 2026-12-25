@@ -19,6 +19,8 @@ pub struct TelemetrySparklineOptions {
     pub width: f32,
     pub height: f32,
     pub reference_y: Option<f64>,
+    /// Omitted, the reference line is subdued.
+    pub reference_color: Option<Color32>,
     pub line_color: Option<Color32>,
 }
 
@@ -29,6 +31,7 @@ impl Default for TelemetrySparklineOptions {
             width: 96.0,
             height: 18.0,
             reference_y: None,
+            reference_color: None,
             line_color: None,
         }
     }
@@ -208,6 +211,26 @@ pub fn render_values_sparkline(
     )
 }
 
+/// Draw `(time, value)` samples in given limits, `[start, end]` and `[low,
+/// high]`. A sample that is not finite is a gap in the line.
+pub fn render_timed_sparkline(
+    ui: &mut Ui,
+    points: &[(f64, f64)],
+    time: [f64; 2],
+    values: [f64; 2],
+    theme: &Theme,
+    options: TelemetrySparklineOptions,
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(options.width.max(1.0), options.height.max(1.0)),
+        Sense::hover(),
+    );
+    let points: Vec<[f64; 2]> = points.iter().map(|&(time, value)| [time, value]).collect();
+    let line_color = options.line_color.unwrap_or(theme.tokens.accent);
+    paint_line(ui, rect, &points, time, values, line_color, theme, options);
+    response
+}
+
 fn paint_sparkline(
     ui: &mut Ui,
     rect: egui::Rect,
@@ -235,13 +258,37 @@ fn paint_sparkline(
     };
     low -= padding;
     high += padding;
-    let y_span = (high - low).max(f64::EPSILON);
     let x0 = points.first().map_or(0.0, |point| point[0]);
     let x1 = points.last().map_or(1.0, |point| point[0]);
-    let x_span = x1 - x0;
     let line_color = options
         .line_color
         .unwrap_or_else(|| crate::signal::color_for_signal(theme, color_key));
+    paint_line(
+        ui,
+        rect,
+        points,
+        [x0, x1],
+        [low, high],
+        line_color,
+        theme,
+        options,
+    );
+    (response, Some(stats))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_line(
+    ui: &Ui,
+    rect: egui::Rect,
+    points: &[[f64; 2]],
+    [x0, x1]: [f64; 2],
+    [low, high]: [f64; 2],
+    line_color: Color32,
+    theme: &Theme,
+    options: TelemetrySparklineOptions,
+) {
+    let x_span = x1 - x0;
+    let y_span = (high - low).max(f64::EPSILON);
     let painter = ui.painter_at(rect);
     let to_screen = |index: usize, point: [f64; 2]| {
         let x = if x_span > 0.0 {
@@ -259,6 +306,10 @@ fn paint_sparkline(
     };
     let mut previous = None;
     for (index, point) in points.iter().copied().enumerate() {
+        if !point[1].is_finite() {
+            previous = None;
+            continue;
+        }
         let current = to_screen(index, point);
         if let Some(previous) = previous {
             painter.line_segment([previous, current], Stroke::new(1.0, line_color));
@@ -271,7 +322,10 @@ fn paint_sparkline(
         let y = rect.bottom() - rect.height() * ((reference - low) / y_span) as f32;
         painter.line_segment(
             [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
-            Stroke::new(0.5, theme.tokens.text_subdued.gamma_multiply(0.7)),
+            options.reference_color.map_or_else(
+                || Stroke::new(0.5, theme.tokens.text_subdued.gamma_multiply(0.7)),
+                |color| Stroke::new(1.0, color),
+            ),
         );
     }
     painter.rect_stroke(
@@ -280,7 +334,6 @@ fn paint_sparkline(
         Stroke::new(0.5, theme.tokens.text_subdued.gamma_multiply(0.55)),
         egui::StrokeKind::Inside,
     );
-    (response, Some(stats))
 }
 
 #[cfg(test)]

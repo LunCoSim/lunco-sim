@@ -1,0 +1,21 @@
+@import "form_controls.css";
+
+/* Source editor, Source Viewer, Behaviour Editor and Rhai Console. */
+
+:root {
+  --ui-message-color: var(--muted-color);
+  --ui-status-color: var(--muted-color);
+}
+
+.source-body { display: flex; flex-direction: column; flex-grow: 1; min-height: 0px; row-gap: var(--space-item); }
+
+#source-message { display: flex; color: var(--ui-message-color); font-size: var(--font-caption); }
+
+#script-status { color: var(--ui-status-color); font-size: var(--font-body); }
+#script-dirty { display: flex; color: var(--caution-color); font-size: var(--font-body); }
+#script-error { display: flex; color: var(--danger-color); font-size: var(--font-caption); }
+#script-diagnostics { display: flex; height: 130px; flex-shrink: 0; }
+.table-row-warn .table-cell { color: var(--caution-color); }
+.table-row-error .table-cell { color: var(--danger-color); }
+
+#rhai-repl-input { height: 64px; }

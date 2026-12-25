@@ -132,8 +132,8 @@ point: the USD runtime packages stay domain-agnostic forever.
 ## 4. One generic graph editor, driven by the descriptor
 
 **`lunco-canvas` is already a domain-neutral node-graph editor** — generic `Scene`/`Node`/`Port`/`Edge`
-(`kind: SmolStr`, `data: Arc<dyn Any>`), a `VisualRegistry`, `NodeVisual`/`EdgeVisual` traits, and a
-domain-neutral `SceneEvent` stream. **Proven by three coexisting domains today**: `modelica.icon`,
+(`kind: SmolStr`, `data: Arc<dyn Any>`) and a
+domain-neutral `SceneEvent` stream, shown by the `<diagram>` element of `lunco-ui`. **Proven by three coexisting domains today**: `modelica.icon`,
 `viz.plot`, `text`. `canvas_diagram/` is just a thin **Modelica adapter**, not the editor.
 
 Four things are currently hardcoded per-domain as free functions — these become the `DomainDescriptor`'s
@@ -186,7 +186,7 @@ projections run both ways. Four representations, each edge a descriptor-supplied
 
   **2D icons/diagrams → reachable NOW, no rumoca changes.** Every Modelica class carries structured
   graphics: `annotations::Icon.graphics: Vec<GraphicItem>` — `Rectangle/Line/Polygon/Text/Ellipse/Bitmap`
-  with full attrs (`lunco-modelica-ast/src/annotations/graphics.rs`), already **rendered** (`lunco-modelica-icon-ui/src/icon_paint.rs`)
+  with full attrs (`lunco-modelica-ast/src/annotations/graphics.rs`), already **rendered** (`lunco-modelica-icon-ui/src/picture.rs`)
   and already **animated by sim outputs** via MLS §18 DynamicSelect (`extent_dynamic`,
   `text_string_dynamic`). A viz projection can surface a model's schematic as a USD overlay / HUD /
   billboard — free, because the data + renderer + animation binding all exist.

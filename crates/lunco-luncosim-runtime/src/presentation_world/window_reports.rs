@@ -4,9 +4,10 @@
 //! selection; scripts and the signal owners run in the simulation World. The
 //! window reports each on change, and the simulation applies the reports in
 //! order: the [`SceneViewRecords`] that answer `InspectSceneViewObject`, a
-//! replica of [`SelectedEntities`] by stable identity, the port readouts and
-//! chart series the runtime UI asks for, the diagnostics of the runtime UI and
-//! the camera rigs, the
+//! replica of [`SelectedEntities`] by stable identity, the user's
+//! [`InputBindingsSettings`], the port readouts and
+//! chart series the runtime UI and the guided HUD ask for, the diagnostics of
+//! both, of the camera rigs and of the shaders, the
 //! first presentation fault of the scene, the Twin setting keys it declares, and the events scripts wait on: scene
 //! pointer contexts and viewport image measurements.
 //! [`mirror_requested_data`] carries back what the simulation could read.
@@ -28,12 +29,15 @@ use lunco_core::{
 };
 use lunco_core_runtime::{SimulationProgress, SimulationProgressKey, SimulationProgressOwner};
 use lunco_exposure_core::{
-    ChartFeeds, ChartSeriesRequest, PortReadoutRequest, PortReadouts,
-    RUNTIME_UI_DIAGNOSTIC_PRODUCER,
+    ChartFeeds, ChartSeriesRequest, GUIDED_HUD_DIAGNOSTIC_PRODUCER, PortReadoutRequest,
+    PortReadouts, RUNTIME_UI_DIAGNOSTIC_PRODUCER,
 };
+use lunco_input_core::InputBindingsSettings;
 use lunco_interaction_core::{SceneViewRecord, SceneViewRecords};
 use lunco_scene_selection::SelectedEntities;
+use lunco_settings::AppSettingsExt;
 use lunco_telemetry_core::{OrderedTelemetryEvent, Severity, TelemetryEvent, TelemetryValue};
+use lunco_workspace::open::PendingTwinOpens;
 use lunco_workspace::settings_check::TwinSettingDeclarations;
 
 use super::{FeedApply, FeedMessage, PresentationFeed};
@@ -55,6 +59,7 @@ pub(super) fn install_window_reports(app: &mut App, sender: Sender<FeedApply>) {
             (
                 report_scene_views.run_if(resource_exists_and_changed::<SceneViewRecords>),
                 report_selection.run_if(resource_exists_and_changed::<SelectedEntities>),
+                report_input_bindings.run_if(resource_exists_and_changed::<InputBindingsSettings>),
                 report_previews.run_if(
                     resource_exists_and_changed::<lunco_usd_bevy_twin::DocBackedTwinScenes>,
                 ),
@@ -66,9 +71,29 @@ pub(super) fn install_window_reports(app: &mut App, sender: Sender<FeedApply>) {
             ),
         )
         .init_resource::<SceneFrameWait>()
-        .add_systems(Last, (report_scene_frame, report_presentation_fault))
+        .init_resource::<InterfaceDrawn>()
+        .add_systems(
+            Last,
+            (
+                report_scene_frame,
+                report_presentation_fault,
+                report_interface_drawn.run_if(resource_changed::<InterfaceDrawn>),
+            ),
+        )
         .add_observer(report_ordered_event)
         .add_observer(report_event);
+}
+
+/// Whether the window has drawn its interface, or has none to draw. The host
+/// that draws it sets this once; the simulation commits no Twin before it, so
+/// a scene load finds a window that can show its progress.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct InterfaceDrawn(pub bool);
+
+fn report_interface_drawn(drawn: Res<InterfaceDrawn>, reports: Res<WindowReports>) {
+    if drawn.0 {
+        reports.send(|world| world.resource_mut::<PendingTwinOpens>().release_commits());
+    }
 }
 
 /// What the window still waits for before it shows the followed scene whole;
@@ -229,6 +254,11 @@ fn apply_previews(world: &mut World, previews: PreviewedDocuments) {
         &mut world.get_resource_or_init::<WindowPreviews>().0,
         previews.clone(),
     );
+    // The window may still preview a document this World has just closed.
+    let open: BTreeSet<lunco_doc::DocumentId> = world
+        .get_resource::<lunco_doc_bevy::DocumentRegistry<lunco_usd_document::document::UsdDocument>>()
+        .map(|registry| registry.ids().collect())
+        .unwrap_or_default();
     let Some(mut backed) = world.get_resource_mut::<lunco_usd_bevy_twin::DocBackedTwinScenes>()
     else {
         return;
@@ -238,7 +268,7 @@ fn apply_previews(world: &mut World, previews: PreviewedDocuments) {
         backed.release_preview(*doc);
     }
     for (doc, (name, rel)) in previews {
-        if held.contains_key(&doc) {
+        if held.contains_key(&doc) || !open.contains(&doc) {
             continue;
         }
         if backed.coords_of(doc).is_none() {
@@ -260,6 +290,17 @@ fn report_setting_declarations(
         world
             .get_resource_or_init::<TwinSettingDeclarations>()
             .adopt(&declarations);
+    });
+}
+
+/// The window edits and saves the user's bindings. The simulation composes its
+/// own effective bindings from them, for scripts and collision events.
+fn report_input_bindings(settings: Res<InputBindingsSettings>, reports: Res<WindowReports>) {
+    let settings = settings.clone();
+    reports.send(move |world| {
+        world
+            .get_resource_or_init::<InputBindingsSettings>()
+            .set_if_neq(settings);
     });
 }
 
@@ -330,7 +371,7 @@ fn report_chart_requests(
     reports.send(move |world| {
         world
             .get_resource_or_init::<ChartFeeds>()
-            .set_requests(requests, markers);
+            .set_requests("window", requests, markers);
     });
 }
 
@@ -359,8 +400,14 @@ fn report_window_findings(
 }
 
 fn window_producers() -> impl Iterator<Item = &'static str> {
-    std::iter::once(RUNTIME_UI_DIAGNOSTIC_PRODUCER)
-        .chain(CAMERA_RIG_DIAGNOSTIC_PRODUCERS.iter().copied())
+    [
+        RUNTIME_UI_DIAGNOSTIC_PRODUCER,
+        GUIDED_HUD_DIAGNOSTIC_PRODUCER,
+        lunco_materials::SHADER_DIAGNOSTIC_PRODUCER,
+        lunco_render::RENDER_RECOVERY_DIAGNOSTIC_PRODUCER,
+    ]
+    .into_iter()
+    .chain(CAMERA_RIG_DIAGNOSTIC_PRODUCERS.iter().copied())
 }
 
 /// Send the window the port readouts it asked for that have no source, and the
@@ -447,7 +494,11 @@ pub fn receive_window_reports(app: &mut App) {
         .init_resource::<ApiQueryRegistry>()
         .add_systems(First, admit_window_reports)
         .add_observer(hold_until_presented)
-        .add_observer(release_failed_scene);
+        .add_observer(release_failed_scene)
+        .follow_settings_section::<InputBindingsSettings>();
+    app.world_mut()
+        .get_resource_or_init::<PendingTwinOpens>()
+        .hold_commits();
     app.world_mut()
         .resource_mut::<ApiQueryRegistry>()
         .register(ReportedSceneViewObject);

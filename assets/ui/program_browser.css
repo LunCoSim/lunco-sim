@@ -66,7 +66,7 @@
 }
 
 #program-empty {
-  display: var(--ui-program-empty-display);
+  display: flex;
   padding: 8px 5px;
 }
 

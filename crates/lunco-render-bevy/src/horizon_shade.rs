@@ -1,8 +1,8 @@
 //! The render half of the heightfield sun-shadow pipeline.
 //!
-//! `lunco-environment` bakes the heightfield, the R32Float height texture and the
-//! R8Unorm sun-visibility cache. All of that is render-free and runs headless.
-//! This crate feeds those textures and Sun uniforms into concrete materials.
+//! `lunco-environment` bakes the heightfield and its R32Float texture, and decides
+//! which Sun the R8Unorm visibility image shows; [`crate::horizon_cache`] draws
+//! that image. This module feeds those textures and Sun uniforms into concrete materials.
 //!
 //! It is deliberately not expressed as `PbrLook`/`ShaderLook` intent. This is a
 //! **per-frame uniform feed** — `ShaderMaterial::set_many`, `height_map`,
@@ -14,8 +14,8 @@
 //!
 //! Ordering: material and frame projection run in `PostUpdate`, after BigSpace
 //! has finished propagating the floating-origin frame used by the renderer.
-//! Cache completion remains in `Update`; the post-update consumers see that
-//! completed cache and the same finalized terrain transforms as the renderer.
+//! They follow the shadow-cache request, so the image drawn in a frame and the
+//! uniforms of that frame describe the same Sun.
 
 use crate::shader_material::ShaderMaterial;
 use bevy::asset::AssetId;
@@ -173,6 +173,7 @@ pub(crate) fn build(app: &mut App) {
             .chain()
             .after(big_space::prelude::BigSpaceSystems::PropagateLowPrecision)
             .after(lunco_environment::finalize_sun_render_state)
+            .after(lunco_environment::HorizonShadowCacheSet)
             .run_if(resource_exists::<Assets<Image>>.and_then(resource_exists::<Assets<Mesh>>)),
     );
 }
@@ -371,7 +372,10 @@ pub fn wire_terrain_materials(
         // shader evaluates the current horizon gate before sampling the image,
         // retaining a constant-cost path and stable bindings through the night.
         let cache_image: Option<Handle<Image>> = shadow_cache.map(|c| c.image.clone());
-        let shadow_cache_on: f32 = if cache_quality_valid && cfg.enabled && shadow_cache.is_some() {
+        let shadow_cache_on: f32 = if cache_quality_valid
+            && cfg.enabled
+            && shadow_cache.is_some_and(HorizonShadowCache::is_drawn)
+        {
             1.0
         } else {
             0.0
@@ -1125,7 +1129,7 @@ mod tests {
         app.world_mut().spawn((
             lunco_terrain_surface::LodTileOf(terrain),
             MeshMaterial3d(tile_handle.clone()),
-            RenderLayers::layer(64),
+            RenderLayers::none().with(64),
         ));
         app.update();
 

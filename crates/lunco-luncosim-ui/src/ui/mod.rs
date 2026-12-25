@@ -10,6 +10,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
 use lunco_core::{AppSceneExt, SceneResource};
+use lunco_scripting_ui::{report_runtime_ui_failure, run_action_policy};
 use lunco_ui as runtime_ui;
 
 use lunco_usd_bevy_camera::camera_switch::{CameraSelectionStatus, ObserveAvatar};
@@ -26,18 +27,19 @@ mod celestial_time;
 mod code_panel;
 /// Generic consent window for missing Twin datasets.
 mod dataset_provisioning;
-mod models_palette;
 /// Which floating viewport overlays are shown (persisted, off by default).
 mod overlays;
+mod programs;
 /// Rhai behaviour editor — edit + save + hot-reload the script on the selected
 /// prim, with a diagnostics list. The writable counterpart of `code_panel`.
 mod rhai_editor_panel;
-/// In-app rhai REPL panel (web + native). Empty unless the API bridge is
-/// available — the file carries its own `#![cfg(…)]`.
+/// In-app rhai REPL panel (web + native).
 mod rhai_repl_panel;
 mod scene_presentation;
 /// Generic workbench host for application menus contributed by Rhai policies.
 mod scripted_menus;
+#[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+mod updates;
 /// Typed intent emitted by the authored terrain-progress surface.
 #[derive(Event, Clone, Debug)]
 struct DismissTerrainOverlay;
@@ -409,6 +411,7 @@ pub fn add_runtime_ui_layer(app: &mut App) {
         app.add_plugins(lunco_capture::camera_feed::CameraFeedPlugin);
     }
     camera_feed_images::install(app);
+    runtime_ui::RuntimeUiCapabilities::provide(app, "simulator");
     app.add_plugins(runtime_ui::RuntimeUiPlugin)
         .add_systems(Update, sync_runtime_ui_capture_state)
         .add_systems(
@@ -537,7 +540,7 @@ impl Plugin for LunCoSimUiPlugin {
             );
         }
         #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
-        app.add_plugins(lunco_updater::UpdatePlugin);
+        updates::install(app);
         if args.iter().any(|arg| arg == "--windowed-ui") {
             app.insert_resource(lunco_workbench::OfflineRecordingPresentation {
                 retain_workbench_chrome: true,
@@ -571,7 +574,6 @@ impl Plugin for LunCoSimUiPlugin {
             // second one panics ("plugin already added"). So all app-level panel
             // registration goes here.
             .add_plugins(|app: &mut App| {
-                use lunco_workbench_core::WorkbenchPanelAppExt;
                 install_viewport_placeholder_actions(app.world_mut());
                 app.init_resource::<PlaceholderTwinMounts>()
                     .init_resource::<LastSceneCatalogFacts>()
@@ -586,6 +588,7 @@ impl Plugin for LunCoSimUiPlugin {
                     );
                 app.init_resource::<scripted_menus::ScriptedMenuBindings>();
                 scripted_menus::register_all_commands(app);
+                app.add_plugins(lunco_scripting_ui::ActionOutcomesPlugin);
                 app.add_observer(on_runtime_ui_action)
                     .add_observer(on_guided_hud_action)
                     .add_observer(on_guided_stop_requested)
@@ -594,50 +597,10 @@ impl Plugin for LunCoSimUiPlugin {
                     .add_observer(scripted_menus::on_script_ui_request)
                     .add_observer(scripted_menus::invoke_scripted_menu)
                     .add_observer(scripted_menus::clear_scripted_menus_on_twin_closed);
-                // Rover-specific panels and the attach-a-model click flow.
-                app.register_panel(code_panel::CodePanel);
-                // Rhai behaviour editor (Editor). Its view-model is
-                // produced each frame from the selection + ScriptRegistry.
-                app.register_panel(rhai_editor_panel::RhaiEditorPanel);
-                app.init_scene_resource::<rhai_editor_panel::RhaiEditorVm>();
-                app.init_resource::<lunco_workbench_core::app_close::AppCloseGuards>();
-                app.world_mut()
-                    .resource_mut::<lunco_workbench_core::app_close::AppCloseGuards>()
-                    .register("behaviour-editor", rhai_editor_panel::close_guard);
-                app.add_observer(rhai_editor_panel::apply_editor_action);
-                rhai_editor_panel::register_inspection(app);
-                app.add_systems(Update, rhai_editor_panel::produce_rhai_editor_vm);
-                app.register_panel(models_palette::ModelsPalette::default());
-                app.init_resource::<models_palette::ProgramCatalog>();
-                app.add_systems(
-                    Update,
-                    models_palette::drain_program_catalog
-                        .after(lunco_scene_catalog::catalog::drain_catalog_listing),
-                );
-                app.add_systems(
-                    Update,
-                    models_palette::sync_program_contracts
-                        .after(models_palette::drain_program_catalog),
-                );
-                app.add_observer(models_palette::clear_program_catalog_on_twin_closed);
-                // In-app rhai REPL — runs snippets against the live app through the
-                // API bridge, on web + native. Gated on bridge availability.
-                #[cfg(any(target_arch = "wasm32", feature = "transport-http"))]
-                app.register_panel(rhai_repl_panel::RhaiReplPanel::default());
-                app.init_resource::<models_palette::AttachState>();
-                // Disarm on scene teardown — see `AttachState`.
-                app.add_systems(
-                    lunco_core::SceneTeardown,
-                    |mut attach: ResMut<models_palette::AttachState>| {
-                        if *attach != models_palette::AttachState::Idle {
-                            *attach = models_palette::AttachState::Idle;
-                        }
-                    },
-                );
-                // Attach is bevy_picking-driven (observes the same `PointerClick`
-                // as selection; egui occlusion handled by the framework).
-                app.add_observer(models_palette::on_scene_click_attach);
-                app.add_systems(Update, models_palette::attach_escape_system);
+                code_panel::install(app);
+                rhai_editor_panel::install(app);
+                programs::install(app);
+                rhai_repl_panel::install(app);
             })
             .add_systems(
                 Startup,
@@ -695,10 +658,6 @@ impl Plugin for LunCoSimUiPlugin {
                 bevy_egui::EguiPrimaryContextPass,
                 (
                     camera_feed::draw_camera_feed
-                        .in_set(lunco_workbench_core::ApplicationOverlayRenderSet)
-                        .run_if(not(recording_offline))
-                        .run_if(interactive_scene_view_visible),
-                    lunco_viz::draw_graph_hud
                         .in_set(lunco_workbench_core::ApplicationOverlayRenderSet)
                         .run_if(not(recording_offline))
                         .run_if(interactive_scene_view_visible),
@@ -865,65 +824,13 @@ fn on_runtime_ui_action(
             if action.trim().is_empty() {
                 return;
             }
-            let action = action.to_owned();
             if let Some(key) = manifest_state
-                .dropdown_key_for_action(&action, trigger.event().scope.surface_owner())
+                .dropdown_key_for_action(action, trigger.event().scope.surface_owner())
             {
                 dropdowns.toggle(&key, trigger.event().source);
                 return;
             }
-            let parameters = match runtime_ui_action_parameters_to_telemetry(
-                &trigger.event().parameters,
-                "runtime.ui.action.parameters",
-            ) {
-                Ok(parameters) => parameters,
-                Err(error) => {
-                    report_runtime_ui_failure(&mut commands, &error);
-                    return;
-                }
-            };
-            let action_args = lunco_telemetry_core::TelemetryValue::Map(BTreeMap::from([
-                (
-                    "action".to_owned(),
-                    lunco_telemetry_core::TelemetryValue::String(action.clone()),
-                ),
-                ("parameters".to_owned(), parameters),
-            ]));
-            let binding = match trigger.event().scope.lifetime {
-                lunco_core::InteractionLifetime::Owner => {
-                    lunco_scripting_bridge_core::ToolHookBinding::for_owner(
-                        &tools,
-                        "runtime_ui".to_owned(),
-                        "on_action".to_owned(),
-                        trigger.event().scope.owner_twin_id,
-                        lunco_scripting_bridge_core::ToolHookBindingRetention::Invocation,
-                    )
-                }
-                lunco_core::InteractionLifetime::Scene(_) => {
-                    lunco_scripting_bridge_core::ToolHookBinding::for_scene(
-                        &tools,
-                        "runtime_ui".to_owned(),
-                        "on_action".to_owned(),
-                        trigger.event().scope.owner_twin_id,
-                        lunco_scripting_bridge_core::ToolHookBindingRetention::Invocation,
-                        scene.as_deref(),
-                    )
-                }
-            };
-            let binding = match binding {
-                Ok(binding) => binding,
-                Err(error) => {
-                    report_runtime_ui_failure(&mut commands, &error);
-                    return;
-                }
-            };
-            commands.trigger(lunco_scripting_rhai_runtime::commands::RunRhaiToolHook {
-                binding: Some(binding),
-                tool: "runtime_ui".to_owned(),
-                hook: "on_action".to_owned(),
-                args: action_args,
-                owner_twin_id: trigger.event().scope.owner_twin_id,
-            });
+            run_action_policy(&mut commands, trigger.event(), &tools, scene.as_deref());
         }
     }
 }
@@ -1070,75 +977,6 @@ fn on_scene_status_action(
     commands.trigger(lunco_usd_bevy_runtime_core::scene::LoadScene { path, root_prim });
 }
 
-fn runtime_ui_action_parameters_to_telemetry(
-    value: &lunco_hooks::HookValue,
-    path: &str,
-) -> Result<lunco_telemetry_core::TelemetryValue, String> {
-    use lunco_hooks::HookValue;
-    use lunco_telemetry_core::TelemetryValue;
-
-    let HookValue::Map(fields) = value else {
-        return Err(format!("{path} must be a map, got {}", value.type_name()));
-    };
-    let mut result = BTreeMap::new();
-    for (key, value) in fields {
-        if result
-            .insert(
-                key.clone(),
-                runtime_ui_action_value_to_telemetry(value, &format!("{path}.{key}"))?,
-            )
-            .is_some()
-        {
-            return Err(format!("{path} contains `{key}` more than once"));
-        }
-    }
-    Ok(TelemetryValue::Map(result))
-}
-
-fn runtime_ui_action_value_to_telemetry(
-    value: &lunco_hooks::HookValue,
-    path: &str,
-) -> Result<lunco_telemetry_core::TelemetryValue, String> {
-    use lunco_hooks::HookValue;
-    use lunco_telemetry_core::TelemetryValue;
-
-    Ok(match value {
-        HookValue::Unit => return Err(format!("{path} cannot contain unit values")),
-        HookValue::Int(value) => TelemetryValue::I64(*value),
-        HookValue::UInt(value) => TelemetryValue::U64(*value),
-        HookValue::Float(value) => TelemetryValue::F64(*value),
-        HookValue::Bool(value) => TelemetryValue::Bool(*value),
-        HookValue::Str(value) => TelemetryValue::String(value.clone()),
-        HookValue::Array(values) => TelemetryValue::Array(
-            values
-                .iter()
-                .enumerate()
-                .map(|(index, value)| {
-                    runtime_ui_action_value_to_telemetry(value, &format!("{path}[{index}]"))
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        ),
-        HookValue::Map(fields) => {
-            let mut result = BTreeMap::new();
-            for (key, value) in fields {
-                if result
-                    .insert(
-                        key.clone(),
-                        runtime_ui_action_value_to_telemetry(value, &format!("{path}.{key}"))?,
-                    )
-                    .is_some()
-                {
-                    return Err(format!("{path} contains `{key}` more than once"));
-                }
-            }
-            TelemetryValue::Map(result)
-        }
-        HookValue::Bytes(_) => {
-            return Err(format!("{path} cannot contain byte buffers"));
-        }
-    })
-}
-
 fn runtime_focus_body(
     ephemeris_id: i32,
     q_bodies: &Query<(Entity, &lunco_celestial::CelestialBody)>,
@@ -1156,11 +994,6 @@ fn runtime_focus_body(
     } else {
         false
     }
-}
-
-fn report_runtime_ui_failure(commands: &mut Commands, message: &str) {
-    warn!("[runtime-ui] {message}");
-    lunco_core::trigger_runtime_error(commands, "runtime-ui-action-failed", message);
 }
 
 fn reset_runtime_ui_dropdowns_on_twin_closed(
@@ -1704,7 +1537,7 @@ fn render_download_asset_row(
             ui.with_layout(
                 egui::Layout::right_to_left(egui::Align::Center),
                 |ui| {
-                    if row.action_display != "none"
+                    if row.can_act
                         && row.action != "dismiss"
                         && ui.button(&row.action_label).clicked()
                     {

@@ -21,7 +21,7 @@ mod simulation_thread;
 pub use simulation_thread::SimulationThread;
 mod save_scenario;
 pub use presentation_world::{
-    LivePose, MirroredBody, PresentationFeed, PresentationLink, PresentationPlugin,
+    InterfaceDrawn, LivePose, MirroredBody, PresentationFeed, PresentationLink, PresentationPlugin,
     PresentationStep, PresentationThread, PresentationWorld, PresentationWorldStatus,
     ProjectedBodyPoses, SceneFrameWait, SignalDemandSettings, SimulationEnd, SimulationReady,
     StallPresentationWorld, add_presentation, forward_event_projection_to_presentation,
@@ -171,6 +171,7 @@ impl Plugin for LunCoSimRuntimePlugin {
                 "SetObjectives",
                 "SetGuidedHudActions",
                 "SetGuidedHudPerspectives",
+                "SetGuidedHudSignals",
                 "Spotlight",
                 "ClearSpotlight",
                 "FocusPanel",
@@ -504,13 +505,15 @@ pub fn build_headless_app_with_scene(
 
 /// Build the headless simulation app in a process whose window `App` already
 /// owns the logger, the panic hook, the task pools and the Twin mount
-/// registry `twin_roots`, and presents it.
+/// registry `twin_roots`, and presents it. `settings` is the window's
+/// [`lunco_settings::Settings::shared`] handle.
 pub fn build_secondary_headless_app(
     startup_scene: Option<String>,
     twin_roots: lunco_assets_core::TwinRoots,
+    settings: lunco_settings::Settings,
 ) -> std::io::Result<App> {
     // Scripts run in this World, so it reloads the sources the user edits.
-    let mut app = lunco_luncosim_core::build_secondary_core_app(twin_roots, true)?;
+    let mut app = lunco_luncosim_core::build_secondary_core_app(twin_roots, settings, true)?;
     add_headless_simulation(&mut app, startup_scene, SimulationPresentation::Window);
     Ok(app)
 }

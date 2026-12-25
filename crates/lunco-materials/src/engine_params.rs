@@ -131,6 +131,20 @@ impl EngineParams {
                     doc: "Active measured crop half extent in metres.",
                 },
                 EngineParam {
+                    name: "displacement_datum_m",
+                    ty: ParamType::F32,
+                    source: Runtime,
+                    prop_fillable: false,
+                    doc: "Height of the displaced surface's datum above the body's centre, metres.",
+                },
+                EngineParam {
+                    name: "displacement_radius_m",
+                    ty: ParamType::F32,
+                    source: Runtime,
+                    prop_fillable: false,
+                    doc: "Radius of the sphere a globe tile is displaced along, metres.",
+                },
+                EngineParam {
                     name: "regional_uv_scale",
                     ty: ParamType::F32,
                     source: Runtime,
@@ -277,7 +291,7 @@ impl EngineParams {
                     ty: ParamType::F32,
                     source: Runtime,
                     prop_fillable: false,
-                    doc: "1 when the pre-baked horizon shadow cache texture is bound, \
+                    doc: "1 when the horizon shadow cache texture is bound, \
                           so the shader samples it instead of marching.",
                 },
                 EngineParam {
@@ -416,5 +430,17 @@ mod tests {
             !r.prop_fillable(&unknown),
             "an unregistered engine input is not fillable"
         );
+    }
+
+    /// Every runtime input a shipped shader declares has an owner that fills it.
+    #[test]
+    fn globe_displacement_inputs_are_registered() {
+        let r = engine_params();
+        for name in ["displacement_datum_m", "displacement_radius_m"] {
+            let p = r.get(name).expect("registered");
+            assert_eq!(p.ty, ParamType::F32);
+            assert_eq!(p.source, EngineSource::Runtime);
+            assert!(!p.prop_fillable);
+        }
     }
 }

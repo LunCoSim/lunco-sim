@@ -9,7 +9,7 @@ use lunco_doc::DocumentId;
 /// Which rendering mode a model tab is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ModelViewMode {
-    /// Raw Modelica source (egui TextEdit).
+    /// Raw Modelica source.
     Text,
     /// Block-diagram canvas, rendered on `lunco-canvas`.
     #[default]

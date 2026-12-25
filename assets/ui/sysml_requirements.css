@@ -1,0 +1,24 @@
+@import "form_controls.css";
+
+#requirements-list {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-height: 0px;
+  row-gap: var(--space-item);
+}
+
+#requirements-search { flex-grow: 1; width: 8rem; }
+
+#requirements-problems {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  height: 8rem;
+}
+
+/* The overall status of a requirement colours its row. */
+.table-row-good .table-cell { color: var(--ok-color); }
+.table-row-bad .table-cell { color: var(--danger-color); }
+.table-row-doubt .table-cell { color: var(--caution-color); }
+.table-row-quiet .table-cell { color: var(--text-color); }

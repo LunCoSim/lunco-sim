@@ -65,13 +65,11 @@ LunCoSim supplies a narrow native form contract for text and number inputs,
 including pointer focus, caret editing, character limits, numeric filtering,
 tab order, and Twin-scoped values. Keyed row templates can interpolate
 properties into input tags as well. Press controls join keyboard focus and
-carry accessibility labels. This layer still has no DOM querying, JavaScript,
-screen-reader conformance, browser-style event propagation, slider or select
-controls, automatic validation, or rich dialogs. The separate
-`bevy_hui_widgets 0.6.0` crate has primitive text-input, slider, and select
-components, but it does not supply the complete editor, focus, clipboard,
-validation, accessibility, or rich-dialog contract required by LunCoSim. It is
-not part of the runtime UI dependency set. Simple authored viewport modals may
+carry accessibility labels. Checkboxes, sliders, selects, menus, number and
+colour fields, tables, charts, diagrams and code editors are described in the
+architecture document. `tag:ui_show="state=ready"` shows an element only while
+a published value has that value. There is no DOM querying, JavaScript,
+browser-style event propagation, or rich dialogs. Simple authored viewport modals may
 use the runtime `modal`/`dismiss_action` contract; rich dialogs remain in the
 shared `lunco-ui::modal` egui host.
 
@@ -139,9 +137,7 @@ button is a generic dropdown trigger. The manifest names the typed option-array
 fields (`camera_items`, `key`, `label`, and `action`) and the two Rhai-owned
 dimension properties (`dropdown_width` and `dropdown_max_height`). Rust only
 renders that generic record shape and forwards the selected action; the camera
-policy in Rhai turns those actions into typed camera commands. HUI 0.8 has no
-native select control, so the shared egui dropdown is the low-level renderer
-and is not camera-aware.
+policy in Rhai turns those actions into typed camera commands.
 
 Other surfaces can reuse the same dropdown contract for programs, routes,
 telemetry channels, or any other typed option records. The exposure registry
@@ -271,6 +267,4 @@ use `"region": "scene_viewport"` to stay inside the measured scene leaf instead
 of obscuring adjacent docked panels.
 Rhai owns camera selection and can
 read the current camera fact through `get_exposure("camera-status", "active_name")`;
-camera changes update the exposure through an event observer. Rich text editors
-and UTC date editing remain workbench-owned egui panels until explicit
-text-input semantics are added to this contract.
+camera changes update the exposure through an event observer.

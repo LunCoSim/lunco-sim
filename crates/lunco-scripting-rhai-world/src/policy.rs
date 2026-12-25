@@ -1013,7 +1013,10 @@ pub fn handle_application_scene_catalog_facts(
     ]);
     let result = hooks.invoke_unclassified(APPLICATION_SCENARIOS_MENU_HOOK, &[context]);
     let contribution = match result {
-        Some(Ok(value @ HookValue::Map(_))) => parse_workbench_policy_output(&value),
+        Some(Ok(value @ HookValue::Map(_))) => {
+            // The policy lists every scene the host admitted.
+            parse_workbench_policy_output(&value, POLICY_ENTRIES + facts.scenes.len())
+        }
         Some(Ok(value)) => Err(format!(
             "scene-catalog policy returned {}, expected map",
             value.type_name()
@@ -1044,8 +1047,13 @@ pub fn handle_application_scene_catalog_facts(
     });
 }
 
+/// Entries of one kind that a policy result may contribute of its own. A policy
+/// that presents a host catalog may add one entry for each catalog item.
+const POLICY_ENTRIES: usize = 512;
+
 fn parse_workbench_policy_output(
     value: &HookValue,
+    limit: usize,
 ) -> Result<
     (
         Vec<lunco_scripting_rhai_core::ui_bridge::ScriptWorkbenchMenu>,
@@ -1056,9 +1064,9 @@ fn parse_workbench_policy_output(
     ),
     String,
 > {
-    let menus = parse_script_workbench_menus(value)?;
-    let settings_submenus = parse_script_workbench_settings_submenus(value)?;
-    let viewport_actions = parse_script_viewport_actions(value)?;
+    let menus = parse_script_workbench_menus(value, limit)?;
+    let settings_submenus = parse_script_workbench_settings_submenus(value, limit)?;
+    let viewport_actions = parse_script_viewport_actions(value, limit)?;
     let viewport_guidance = match value.get("viewport_guidance") {
         None | Some(HookValue::Unit) => None,
         Some(HookValue::Str(guidance)) if !guidance.trim().is_empty() => Some(guidance.clone()),
@@ -1070,7 +1078,7 @@ fn parse_workbench_policy_output(
             ));
         }
     };
-    let navigation_entries = parse_script_workbench_navigation_entries(value)?;
+    let navigation_entries = parse_script_workbench_navigation_entries(value, limit)?;
     Ok((
         menus,
         settings_submenus,
@@ -1082,6 +1090,7 @@ fn parse_workbench_policy_output(
 
 fn parse_script_workbench_navigation_entries(
     value: &HookValue,
+    limit: usize,
 ) -> Result<Vec<lunco_scripting_rhai_core::ui_bridge::ScriptWorkbenchNavigationEntry>, String> {
     use lunco_scripting_rhai_core::ui_bridge::ScriptWorkbenchNavigationEntry;
 
@@ -1095,8 +1104,10 @@ fn parse_script_workbench_navigation_entries(
             ));
         }
     };
-    if entries.len() > 512 {
-        return Err("one policy result may contribute at most 512 navigation entries".into());
+    if entries.len() > limit {
+        return Err(format!(
+            "one policy result may contribute at most {limit} navigation entries"
+        ));
     }
     entries
         .iter()
@@ -1230,10 +1241,10 @@ fn parse_application_asset_actions(
     ),
     String,
 > {
-    let menus = parse_script_workbench_menus(value)?;
-    let settings_submenus = parse_script_workbench_settings_submenus(value)?;
-    let viewport_actions = parse_script_viewport_actions(value)?;
-    let navigation_entries = parse_script_workbench_navigation_entries(value)?;
+    let menus = parse_script_workbench_menus(value, POLICY_ENTRIES)?;
+    let settings_submenus = parse_script_workbench_settings_submenus(value, POLICY_ENTRIES)?;
+    let viewport_actions = parse_script_viewport_actions(value, POLICY_ENTRIES)?;
+    let navigation_entries = parse_script_workbench_navigation_entries(value, POLICY_ENTRIES)?;
     let artifacts = match value.get("dataset_text_artifacts") {
         None => Vec::new(),
         Some(HookValue::Array(items)) => {
@@ -1276,10 +1287,9 @@ fn parse_application_asset_actions(
 
 fn parse_script_viewport_actions(
     value: &HookValue,
+    limit: usize,
 ) -> Result<Vec<lunco_scripting_rhai_core::ui_bridge::ScriptViewportAction>, String> {
     use lunco_scripting_rhai_core::ui_bridge::{ScriptViewportAction, ScriptViewportVisibility};
-
-    const MAX_VIEWPORT_ACTIONS: usize = 512;
 
     let actions = match value.get("viewport_actions") {
         None | Some(HookValue::Unit) => return Ok(Vec::new()),
@@ -1291,9 +1301,9 @@ fn parse_script_viewport_actions(
             ));
         }
     };
-    if actions.len() > MAX_VIEWPORT_ACTIONS {
+    if actions.len() > limit {
         return Err(format!(
-            "one policy result may contribute at most {MAX_VIEWPORT_ACTIONS} viewport actions"
+            "one policy result may contribute at most {limit} viewport actions"
         ));
     }
     actions
@@ -1354,20 +1364,23 @@ fn parse_script_viewport_actions(
 
 fn parse_script_workbench_menus(
     value: &HookValue,
+    limit: usize,
 ) -> Result<Vec<lunco_scripting_rhai_core::ui_bridge::ScriptWorkbenchMenu>, String> {
-    parse_script_workbench_menu_array(value, "menus", true)
+    parse_script_workbench_menu_array(value, "menus", true, limit)
 }
 
 fn parse_script_workbench_settings_submenus(
     value: &HookValue,
+    limit: usize,
 ) -> Result<Vec<lunco_scripting_rhai_core::ui_bridge::ScriptWorkbenchMenu>, String> {
-    parse_script_workbench_menu_array(value, "settings_submenus", false)
+    parse_script_workbench_menu_array(value, "settings_submenus", false, limit)
 }
 
 fn parse_script_workbench_menu_array(
     value: &HookValue,
     field: &str,
     required: bool,
+    limit: usize,
 ) -> Result<Vec<lunco_scripting_rhai_core::ui_bridge::ScriptWorkbenchMenu>, String> {
     use lunco_scripting_rhai_core::ui_bridge::ScriptWorkbenchMenu;
 
@@ -1437,6 +1450,7 @@ fn parse_script_workbench_menu_array(
                         &format!("{path}.items[{entry_index}]"),
                         0,
                         &mut count,
+                        limit,
                     )
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1455,6 +1469,7 @@ fn parse_script_workbench_item(
     path: &str,
     depth: usize,
     count: &mut usize,
+    limit: usize,
 ) -> Result<lunco_scripting_rhai_core::ui_bridge::ScriptWorkbenchMenuItem, String> {
     use lunco_scripting_rhai_core::ui_bridge::ScriptWorkbenchMenuItem;
 
@@ -1462,8 +1477,10 @@ fn parse_script_workbench_item(
         return Err(format!("{path} exceeds the maximum menu depth of 8"));
     }
     *count += 1;
-    if *count > 512 {
-        return Err("one policy result may contribute at most 512 menu items".into());
+    if *count > limit {
+        return Err(format!(
+            "one policy result may contribute at most {limit} items to a menu"
+        ));
     }
     let fields = hook_map(value, path)?;
     let separator = hook_bool(fields, "separator", false, path)?;
@@ -1543,6 +1560,7 @@ fn parse_script_workbench_item(
                     &format!("{path}.children[{index}]"),
                     depth + 1,
                     count,
+                    limit,
                 )
             })
             .collect::<Result<Vec<_>, _>>()?,
@@ -3726,13 +3744,58 @@ mod tests {
             .collect();
         let output = HookValue::map([("viewport_actions", HookValue::Array(actions))]);
 
-        let parsed = parse_script_viewport_actions(&output).unwrap();
+        let parsed = parse_script_viewport_actions(&output, POLICY_ENTRIES).unwrap();
 
         assert_eq!(parsed.len(), 21);
         assert_eq!(
             parsed[0].visibility,
             lunco_scripting_rhai_core::ui_bridge::ScriptViewportVisibility::NoActiveTwin
         );
+    }
+
+    #[test]
+    fn a_policy_may_list_its_whole_catalog_but_not_more() {
+        let scenes = 900;
+        let entry = |index: usize| {
+            HookValue::map([
+                ("id", HookValue::str(format!("scene:{index}"))),
+                ("label", HookValue::str(format!("Scene {index}"))),
+                ("detail", HookValue::str("scene.usda")),
+                ("category", HookValue::str("Scenes")),
+                ("tool", HookValue::str("scenarios")),
+                ("hook", HookValue::str("load")),
+            ])
+        };
+        let output = |count: usize| {
+            let entries = HookValue::Array((0..count).map(entry).collect());
+            let menu = HookValue::map([
+                ("label", HookValue::str("Scenarios")),
+                (
+                    "items",
+                    HookValue::Array(
+                        (0..count)
+                            .map(|index| {
+                                HookValue::map([
+                                    ("label", HookValue::str(format!("Scene {index}"))),
+                                    ("tool", HookValue::str("scenarios")),
+                                    ("hook", HookValue::str("load")),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
+            ]);
+            HookValue::map([
+                ("menus", HookValue::Array(vec![menu])),
+                ("navigation_entries", entries),
+            ])
+        };
+        let limit = POLICY_ENTRIES + scenes;
+        let (menus, _, _, _, navigation) =
+            parse_workbench_policy_output(&output(scenes), limit).unwrap();
+        assert_eq!((menus[0].items.len(), navigation.len()), (scenes, scenes));
+        assert!(parse_workbench_policy_output(&output(limit + 1), limit).is_err());
+        assert!(parse_application_asset_actions(&output(POLICY_ENTRIES + 1)).is_err());
     }
 }
 

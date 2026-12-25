@@ -278,7 +278,7 @@ path is an architectural reduction, not a measured FPS claim.
 
 The same registry also owns the generic inspection projection:
 `entity_port_infos` decorates one backend list with its owner-supplied metadata
-for the native Ports panel and `ReadPorts`. Consumers do not duplicate unit,
+for the Ports panel and `ReadPorts`. Consumers do not duplicate unit,
 range, source, or authority rules from port names. The panel samples this
 projection at a bounded 10 Hz cadence because some physics outputs do not carry
 a shared change marker; command emission still uses the existing typed

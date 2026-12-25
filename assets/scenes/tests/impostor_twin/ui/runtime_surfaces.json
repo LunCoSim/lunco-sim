@@ -1,0 +1,14 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "asset-consent",
+      "namespace": "asset-consent",
+      "template": "ui/prompt.html",
+      "stylesheet": "ui/prompt.css",
+      "overlay": true,
+      "interactive": true,
+      "placement": { "mode": "viewport" }
+    }
+  ]
+}

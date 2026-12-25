@@ -9,7 +9,7 @@ def Xform "SixWheelIndependent" (
     doc = "Six-wheel lunar rover whose individual motor channels and drive mix are authored as USD connections."
     kind = "assembly"
     prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysxRigidBodyAPI", "PhysicsMassAPI", "PhysxVehicleContextAPI", "LunCoCatalogAPI", "CollectionAPI:components"]
-    prepend references = @lunco://components/mobility/drive_laws/modelica_six_independent.usda@</DriveLaw>
+    prepend references = [@lunco://components/mobility/drive_laws/modelica_six_independent.usda@</DriveLaw>, @lunco://components/mobility/running_gear.usda@</SixWheel>]
 )
 {
     uniform token lunco:steeringGeometry = "differential"
@@ -83,170 +83,6 @@ def Xform "SixWheelIndependent" (
         float physics:mass = 1328.0 (
             doc = "Structure mass, kg. The rover body takes its mass, centre and inertia from its parts: this structure plus the motors and gearboxes, 1400 kg."
         )
-        def Xform "Trim" (
-            prepend references = @lunco://components/mobility/chassis/box_trim.usda@</ChassisTrim>
-        )
-        {
-        }
-    }
-    def Cylinder "Wheel_L0" (
-        prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-        prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
-    )
-    {
-        double3 xformOp:translate = (-1.0, -0.65, -2.0)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-        int physxVehicleWheelAttachment:index = 0
-        float physxVehicleWheel:moi = 6.800000190734863
-        double inputs:drive
-        double inputs:drive.connect = </SixWheelIndependent/Shaft_L0.outputs:torque>
-        def Xform "Hub" (
-            prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-        )
-        {
-            custom double3 xformOp:translate = (-0.15, 0.0, 0.0)
-            custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-        }
-        def Xform "Tread" (
-            prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-        )
-        {
-            custom double3 xformOp:scale = (0.3, 0.4, 0.4)
-            uniform token[] xformOpOrder = ["xformOp:scale"]
-        }
-    }
-    def Cylinder "Wheel_L1" (
-        prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-        prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
-    )
-    {
-        double3 xformOp:translate = (-1.0, -0.65, 0.0)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-        int physxVehicleWheelAttachment:index = 2
-        float physxVehicleWheel:moi = 6.800000190734863
-        double inputs:drive
-        double inputs:drive.connect = </SixWheelIndependent/Shaft_L1.outputs:torque>
-        def Xform "Hub" (
-            prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-        )
-        {
-            custom double3 xformOp:translate = (-0.15, 0.0, 0.0)
-            custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-        }
-        def Xform "Tread" (
-            prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-        )
-        {
-            custom double3 xformOp:scale = (0.3, 0.4, 0.4)
-            uniform token[] xformOpOrder = ["xformOp:scale"]
-        }
-    }
-    def Cylinder "Wheel_L2" (
-        prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-        prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
-    )
-    {
-        double3 xformOp:translate = (-1.0, -0.65, 2.0)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-        int physxVehicleWheelAttachment:index = 4
-        float physxVehicleWheel:moi = 6.800000190734863
-        double inputs:drive
-        double inputs:drive.connect = </SixWheelIndependent/Shaft_L2.outputs:torque>
-        def Xform "Hub" (
-            prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-        )
-        {
-            custom double3 xformOp:translate = (-0.15, 0.0, 0.0)
-            custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-        }
-        def Xform "Tread" (
-            prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-        )
-        {
-            custom double3 xformOp:scale = (0.3, 0.4, 0.4)
-            uniform token[] xformOpOrder = ["xformOp:scale"]
-        }
-    }
-    def Cylinder "Wheel_R0" (
-        prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-        prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
-    )
-    {
-        double3 xformOp:translate = (1.0, -0.65, -2.0)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-        int physxVehicleWheelAttachment:index = 1
-        float physxVehicleWheel:moi = 6.800000190734863
-        double inputs:drive
-        double inputs:drive.connect = </SixWheelIndependent/Shaft_R0.outputs:torque>
-        def Xform "Hub" (
-            prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-        )
-        {
-            custom double3 xformOp:translate = (0.15, 0.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
-        }
-        def Xform "Tread" (
-            prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-        )
-        {
-            custom double3 xformOp:scale = (0.3, 0.4, 0.4)
-            uniform token[] xformOpOrder = ["xformOp:scale"]
-        }
-    }
-    def Cylinder "Wheel_R1" (
-        prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-        prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
-    )
-    {
-        double3 xformOp:translate = (1.0, -0.65, 0.0)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-        int physxVehicleWheelAttachment:index = 3
-        float physxVehicleWheel:moi = 6.800000190734863
-        double inputs:drive
-        double inputs:drive.connect = </SixWheelIndependent/Shaft_R1.outputs:torque>
-        def Xform "Hub" (
-            prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-        )
-        {
-            custom double3 xformOp:translate = (0.15, 0.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
-        }
-        def Xform "Tread" (
-            prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-        )
-        {
-            custom double3 xformOp:scale = (0.3, 0.4, 0.4)
-            uniform token[] xformOpOrder = ["xformOp:scale"]
-        }
-    }
-    def Cylinder "Wheel_R2" (
-        prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-        prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
-    )
-    {
-        double3 xformOp:translate = (1.0, -0.65, 2.0)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-        int physxVehicleWheelAttachment:index = 5
-        float physxVehicleWheel:moi = 6.800000190734863
-        double inputs:drive
-        double inputs:drive.connect = </SixWheelIndependent/Shaft_R2.outputs:torque>
-        def Xform "Hub" (
-            prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-        )
-        {
-            custom double3 xformOp:translate = (0.15, 0.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
-        }
-        def Xform "Tread" (
-            prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-        )
-        {
-            custom double3 xformOp:scale = (0.3, 0.4, 0.4)
-            uniform token[] xformOpOrder = ["xformOp:scale"]
-        }
     }
     def Xform "Motor_L0" (
         prepend references = @lunco://components/mobility/motor.usda@</Motor>
@@ -506,56 +342,34 @@ def Xform "SixWheelIndependent" (
         double inputs:speed
         double inputs:speed.connect = </SixWheelIndependent.inputs:shaft_speed_R2>
     }
-    def Xform "AftServicePack" (
-        prepend references = @lunco://components/mobility/chassis/aft_service_pack.usda@</AftServicePack>
-    )
+    over "Wheel_L0"
     {
-        custom double3 xformOp:translate = (0.0, 0.0, 2.5)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double inputs:drive
+        double inputs:drive.connect = </SixWheelIndependent/Shaft_L0.outputs:torque>
     }
-    def Xform "Drop_L0" (
-        prepend references = @lunco://components/mobility/drive_drop.usda@</DriveDrop>
-    )
+    over "Wheel_L1"
     {
-        custom double3 xformOp:translate = (0.0, 0.0, -2.0)
-        custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        double inputs:drive
+        double inputs:drive.connect = </SixWheelIndependent/Shaft_L1.outputs:torque>
     }
-    def Xform "Drop_L1" (
-        prepend references = @lunco://components/mobility/drive_drop.usda@</DriveDrop>
-    )
+    over "Wheel_L2"
     {
-        custom double3 xformOp:translate = (0.0, 0.0, 0.0)
-        custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        double inputs:drive
+        double inputs:drive.connect = </SixWheelIndependent/Shaft_L2.outputs:torque>
     }
-    def Xform "Drop_L2" (
-        prepend references = @lunco://components/mobility/drive_drop.usda@</DriveDrop>
-    )
+    over "Wheel_R0"
     {
-        custom double3 xformOp:translate = (0.0, 0.0, 2.0)
-        custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        double inputs:drive
+        double inputs:drive.connect = </SixWheelIndependent/Shaft_R0.outputs:torque>
     }
-    def Xform "Drop_R0" (
-        prepend references = @lunco://components/mobility/drive_drop.usda@</DriveDrop>
-    )
+    over "Wheel_R1"
     {
-        custom double3 xformOp:translate = (0.0, 0.0, -2.0)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double inputs:drive
+        double inputs:drive.connect = </SixWheelIndependent/Shaft_R1.outputs:torque>
     }
-    def Xform "Drop_R1" (
-        prepend references = @lunco://components/mobility/drive_drop.usda@</DriveDrop>
-    )
+    over "Wheel_R2"
     {
-        custom double3 xformOp:translate = (0.0, 0.0, 0.0)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-    }
-    def Xform "Drop_R2" (
-        prepend references = @lunco://components/mobility/drive_drop.usda@</DriveDrop>
-    )
-    {
-        custom double3 xformOp:translate = (0.0, 0.0, 2.0)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double inputs:drive
+        double inputs:drive.connect = </SixWheelIndependent/Shaft_R2.outputs:torque>
     }
 }

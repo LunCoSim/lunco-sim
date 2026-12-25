@@ -24,6 +24,8 @@
 // declare with <property>, so its value is never shown.
 // ui-property-undeclared: the template interpolates {name} without declaring
 // it, so nothing can supply it and the text shows the placeholder.
+// ui-condition-invalid: a `tag:ui_show` condition the runtime cannot read, so
+// the element always shows.
 fn finding(rule, severity, subject, message) {
   #{ rule: rule, severity: severity, subject: subject, message: message }
 }
@@ -44,6 +46,24 @@ fn node_name(node) {
   if node.id != () { node.element + "#" + node.id } else { node.element }
 }
 
+// `name`, `!name`, `name=a|b` or `name!=a|b`.
+fn is_condition(text) {
+  let name = text;
+  let equals = text.index_of("=");
+  if equals >= 0 {
+    name = text.sub_string(0, equals);
+    if name.ends_with("!") { name.pop(); }
+  } else if name.starts_with("!") {
+    name = name.sub_string(1);
+  }
+  name.trim();
+  if name == "" { return false; }
+  for c in name {
+    if !"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.".contains(c) { return false; }
+  }
+  true
+}
+
 fn lint_manifest(facts) {
   let findings = [];
   for surface in facts.surfaces {
@@ -60,6 +80,13 @@ fn lint_manifest(facts) {
           + surface.template_error + "."));
     }
     if !surface.template_checked { continue; }
+    for condition in surface.conditions {
+      if !is_condition(condition) {
+        findings.push(finding("ui-condition-invalid", "error", surface.id + "/" + condition,
+          facts.manifest + ": surface `" + surface.id + "` has ui_show `" + condition
+            + "`; write `state=ready|failed`, `state!=idle`, `busy` or `!busy`."));
+      }
+    }
     for binding in surface.bindings {
       if !surface.declared.contains(binding.name) {
         findings.push(finding("ui-binding-undeclared", "warn", surface.id + "/" + binding.name,

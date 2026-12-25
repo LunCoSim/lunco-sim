@@ -199,14 +199,14 @@ pub struct RenderQualityProfile {
     /// handled independently at the render boundary.
     pub shadow_budget_bytes: u64,
     /// Whether the renderer may replace the per-pixel horizon march with a
-    /// pre-baked visibility cache. This is an explicit quality choice; it is
-    /// never changed by the target platform or adapter.
+    /// visibility cache drawn once per Sun direction. This is an explicit
+    /// quality choice; it is never changed by the target platform or adapter.
     pub horizon_shadow_cache_enabled: bool,
     /// Sun-direction change in degrees that invalidates a horizon cache.
     pub horizon_shadow_cache_sun_threshold_deg: f32,
     /// Maximum iterations of the live horizon ray march.
     pub horizon_march_steps: usize,
-    /// Cache bake supersamples per axis (1 means one ray; 2 means 2×2, etc.).
+    /// Cache supersamples per axis (1 means one ray; 2 means 2×2, etc.).
     pub horizon_cache_samples_per_axis: usize,
     /// Default nearest distance for unauthored directional shadow cascades.
     pub shadow_minimum_distance: f32,

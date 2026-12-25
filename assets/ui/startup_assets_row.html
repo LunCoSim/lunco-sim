@@ -11,6 +11,6 @@
       <text id="startup-assets-row-label">{label}</text>
       <text id="startup-assets-row-status">{status}</text>
     </node>
-    <button id="startup-assets-row-action" on_press="runtime_ui_authored_action" tag:action="{action}" tag:id="{parameter_id}" tag:scope="{scope}" tag:aria_description="{label}"><text>{action_label}</text></button>
+    <button id="startup-assets-row-action" tag:ui_show="can_act" on_press="runtime_ui_authored_action" tag:action="{action}" tag:id="{parameter_id}" tag:scope="{scope}" tag:aria_description="{label}"><text>{action_label}</text></button>
   </node>
 </template>

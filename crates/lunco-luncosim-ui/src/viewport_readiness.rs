@@ -5,11 +5,16 @@
 //! subsystem reports in-flight work (the
 //! recorder's own definition, [`lunco_capture::screenshot::scene_visual_work_pending`]),
 //! and the render world has rendered its views with every pipeline compiled,
-//! including mesh phase items whenever an active camera sees a mesh. Until then the `first_frame` item is
+//! including mesh phase items whenever an active camera sees a mesh. The active
+//! Twin's layout must be restored too: until then the workbench shows panels that
+//! are about to be replaced. Until all of that holds the `first_frame` item is
 //! pending. It is reported once per scene: later streaming does not make a
 //! frame that was already complete incomplete. While no 3D camera is active
 //! (a diagram or document perspective), no viewport is on screen and nothing
 //! is pending.
+//!
+//! The module also reports when the interface itself has first been drawn
+//! ([`InterfaceDrawn`]), which the first Twin commit waits for.
 
 use bevy::camera::visibility::VisibleEntities;
 use bevy::prelude::*;
@@ -18,7 +23,9 @@ use bevy::render::render_phase::{
     SortedRenderPhase, ViewBinnedRenderPhases, ViewSortedRenderPhases,
 };
 use bevy::render::render_resource::{CachedRenderPipelineId, PipelineCache};
-use lunco_luncosim_runtime::SceneFrameWait;
+use bevy::window::PrimaryWindow;
+use bevy_egui::render::systems::EguiPipelines;
+use lunco_luncosim_runtime::{InterfaceDrawn, SceneFrameWait};
 use lunco_readiness::presentation::{PresentationReadiness, kinds::FIRST_FRAME};
 use lunco_usd_bevy_camera::camera_switch::CameraContractStatus;
 use lunco_viewport_core::SceneViewport;
@@ -134,6 +141,9 @@ struct WindowRenderReceipt {
     items: usize,
     /// Every pipeline those items need is compiled.
     pipelines_ready: bool,
+    /// A frame has been rendered with the interface's pipeline compiled;
+    /// egui draws nothing before that.
+    interface_drawn: bool,
 }
 
 fn record_window_render_views(
@@ -143,6 +153,7 @@ fn record_window_render_views(
 ) {
     let mut next = WindowRenderReceipt {
         pipelines_ready: true,
+        interface_drawn: receipt.interface_drawn,
         ..default()
     };
     for view in &views {
@@ -152,6 +163,33 @@ fn record_window_render_views(
         next.pipelines_ready &= view.pipelines_ready;
     }
     *receipt = next;
+}
+
+fn record_interface_drawn(
+    interface: Option<Res<EguiPipelines>>,
+    cache: Res<PipelineCache>,
+    mut receipt: ResMut<WindowRenderReceipt>,
+) {
+    receipt.interface_drawn |= interface.is_some_and(|interface| {
+        interface
+            .0
+            .values()
+            .any(|id| cache.get_render_pipeline(*id).is_some())
+    });
+}
+
+/// A minimized or absent window draws no interface to wait for.
+fn report_interface_drawn(
+    receipt: Res<WindowRenderReceipt>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut drawn: ResMut<InterfaceDrawn>,
+) {
+    let on_screen = windows
+        .iter()
+        .any(|window| window.physical_width() > 0 && window.physical_height() > 0);
+    drawn.set_if_neq(InterfaceDrawn(
+        drawn.0 || receipt.interface_drawn || !on_screen,
+    ));
 }
 
 /// One-frame handoff of the render receipt to the main world.
@@ -197,7 +235,9 @@ fn report_first_frame(
     contract: Res<CameraContractStatus>,
     readiness: Option<ResMut<PresentationReadiness>>,
     hooks: Res<lunco_hooks::HookRegistry>,
+    layout: lunco_workbench_state::WorkspaceRestoreProgress,
 ) {
+    const LAYOUT_WAIT: &str = "waiting for the Twin's workbench layout";
     let Some(mut readiness) = readiness else {
         return;
     };
@@ -209,10 +249,12 @@ fn report_first_frame(
         // The simulation starts the scene's clock on this.
         let wait = if loading.loading {
             Some("waiting for its preparation")
-        } else if presented.0
-            || mount.active_root().is_none()
-            || !expects_frame(&viewport, &contract)
-        {
+        } else if presented.0 || mount.active_root().is_none() {
+            None
+        } else if layout.is_pending() {
+            // The restored layout decides whether a view is shown.
+            Some(LAYOUT_WAIT)
+        } else if !expects_frame(&viewport, &contract) {
             None
         } else {
             Some("waiting for its camera")
@@ -239,6 +281,8 @@ fn report_first_frame(
             Some("the viewport has not drawn the scene's meshes yet".to_owned())
         } else if !receipt.pipelines_ready {
             Some("render pipelines are still compiling".to_owned())
+        } else if layout.is_pending() {
+            Some(LAYOUT_WAIT.to_owned())
         } else {
             None
         }
@@ -254,19 +298,101 @@ fn report_first_frame(
     }
 }
 
+/// How long one reason may keep the main view covered before the operator is
+/// told that the load has stalled.
+#[derive(Resource, Debug, Clone, Copy)]
+pub(crate) struct CoveredViewStallLimit(pub(crate) std::time::Duration);
+
+impl Default for CoveredViewStallLimit {
+    fn default() -> Self {
+        Self(std::time::Duration::from_secs(60))
+    }
+}
+
+/// The wait last shown for the covered view.
+#[derive(Default)]
+struct ShownWait {
+    reason: Option<String>,
+    since: std::time::Duration,
+    stall_reported: bool,
+}
+
+/// Keep a reason on screen for as long as the main view is covered after the
+/// scene's preparation, and warn when the same reason lasts too long.
+/// Preparation reports its own progress.
+fn report_covered_view(
+    frame_wait: Res<SceneFrameWait>,
+    loading: Res<lunco_readiness::SceneLoading>,
+    viewport: Res<SceneViewport>,
+    limit: Res<CoveredViewStallLimit>,
+    time: Res<Time<Real>>,
+    bus: Option<ResMut<lunco_status_core::status_bus::StatusBus>>,
+    mut shown: Local<ShownWait>,
+) {
+    use lunco_status_core::status_bus::{StatusLevel, VIEWPORT_SOURCE};
+    let Some(mut bus) = bus else { return };
+    let reason = frame_wait
+        .0
+        .as_deref()
+        .filter(|_| viewport.is_loading() && !loading.loading);
+    if shown.reason.as_deref() != reason {
+        *shown = ShownWait {
+            reason: reason.map(str::to_owned),
+            since: time.elapsed(),
+            stall_reported: false,
+        };
+        match reason {
+            Some(reason) => {
+                bus.set_progress(
+                    VIEWPORT_SOURCE,
+                    format!("Drawing the scene: {reason}"),
+                    0,
+                    0,
+                );
+            }
+            None => bus.remove_progress(VIEWPORT_SOURCE),
+        }
+    }
+    let waited = time.elapsed().saturating_sub(shown.since);
+    if let Some(reason) = reason
+        && !shown.stall_reported
+        && waited >= limit.0
+    {
+        shown.stall_reported = true;
+        bus.push(
+            VIEWPORT_SOURCE,
+            StatusLevel::Warn,
+            format!(
+                "The scene has not appeared after {} s: {reason}",
+                waited.as_secs()
+            ),
+        );
+    }
+}
+
 /// Install first-frame readiness for the windowed application.
 pub(crate) fn install(app: &mut App) {
     use lunco_core::AppSceneExt;
     app.init_resource::<WindowRenderReceipt>()
         .init_scene_resource::<FirstFramePresented>()
-        .add_systems(PostUpdate, report_first_frame);
+        .init_resource::<CoveredViewStallLimit>()
+        .add_systems(
+            PostUpdate,
+            (
+                (report_first_frame, report_covered_view).chain(),
+                report_interface_drawn,
+            ),
+        );
     if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
         render_app
             .init_resource::<WindowRenderReceipt>()
             .add_systems(bevy::render::ExtractSchedule, copy_window_render_receipt)
             .add_systems(
                 bevy::render::Render,
-                record_window_render_views.in_set(bevy::render::RenderSystems::Prepare),
+                (
+                    record_window_render_views.in_set(bevy::render::RenderSystems::Prepare),
+                    record_interface_drawn.in_set(bevy::render::RenderSystems::Cleanup),
+                ),
             );
     }
 }
@@ -296,5 +422,56 @@ mod tests {
         assert!(expects_frame(&viewport, &contract));
         viewport.visible = false;
         assert!(!expects_frame(&viewport, &contract), "a hidden view");
+    }
+
+    #[test]
+    fn a_covered_view_always_shows_why_and_reports_a_stall_once() {
+        use lunco_status_core::status_bus::{StatusBus, StatusLevel, VIEWPORT_SOURCE};
+        let mut app = App::new();
+        app.init_resource::<Time<Real>>()
+            .init_resource::<StatusBus>()
+            .init_resource::<SceneViewport>()
+            .init_resource::<lunco_readiness::SceneLoading>()
+            .insert_resource(CoveredViewStallLimit(std::time::Duration::from_secs(5)))
+            .insert_resource(SceneFrameWait(Some("render pipelines compile".into())))
+            .add_systems(Update, report_covered_view);
+        app.world_mut()
+            .resource_mut::<lunco_readiness::SceneLoading>()
+            .loading = false;
+        let progress = |app: &App| {
+            app.world()
+                .resource::<StatusBus>()
+                .active_progress()
+                .find(|event| event.source == VIEWPORT_SOURCE)
+                .map(|event| event.message.clone())
+        };
+        let stalls = |app: &App| {
+            app.world()
+                .resource::<StatusBus>()
+                .history()
+                .filter(|event| event.level == StatusLevel::Warn)
+                .count()
+        };
+        app.update();
+        assert_eq!(progress(&app), None, "a presented view shows no wait");
+
+        app.world_mut()
+            .resource_mut::<SceneViewport>()
+            .loading_since = Some(bevy::platform::time::Instant::now());
+        app.update();
+        assert!(progress(&app).unwrap().contains("render pipelines compile"));
+        assert_eq!(stalls(&app), 0);
+
+        for _ in 0..3 {
+            app.world_mut()
+                .resource_mut::<Time<Real>>()
+                .advance_by(std::time::Duration::from_secs(5));
+            app.update();
+        }
+        assert_eq!(stalls(&app), 1, "one stall is reported once");
+
+        app.world_mut().resource_mut::<SceneFrameWait>().0 = None;
+        app.update();
+        assert_eq!(progress(&app), None);
     }
 }

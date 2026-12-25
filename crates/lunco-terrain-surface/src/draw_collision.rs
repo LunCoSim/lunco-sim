@@ -31,7 +31,7 @@ use lunco_spatial::{
 
 use crate::{
     oracle::DemHeightField,
-    stream_viz::{LodTiles, TerrainDetailDemands, TerrainDrawBounds},
+    stream_viz::{LodTiles, TerrainDetailDemands, TerrainDrawBounds, TerrainTileGeometry},
     surface_query::{TerrainPoseInPhysicsFrame, terrain_up_translation},
 };
 
@@ -111,7 +111,7 @@ pub struct DrawTerrainQuery<'w, 's> {
         'w,
         's,
         (
-            &'static Mesh3d,
+            &'static TerrainTileGeometry,
             &'static ShaderLook,
             &'static GlobalTransform,
             Option<&'static TerrainDrawBounds>,
@@ -122,7 +122,6 @@ pub struct DrawTerrainQuery<'w, 's> {
     globals: Query<'w, 's, &'static GlobalTransform>,
     precision: RenderPrecisionQuery<'w, 's>,
     grids: Query<'w, 's, &'static Grid>,
-    meshes: Option<Res<'w, Assets<Mesh>>>,
     frame: Option<Res<'w, ActivePhysicsFrame>>,
     demands: Option<Res<'w, TerrainDetailDemands>>,
 }
@@ -951,9 +950,6 @@ impl DrawTerrainQuery<'_, '_> {
         let Ok(grid) = self.grids.get(frame.0) else {
             return unavailable(None, "presented terrain active grid is unavailable");
         };
-        let Some(meshes) = self.meshes.as_deref() else {
-            return unavailable(None, "presented terrain mesh assets are pending");
-        };
         let start_render =
             grid_absolute_pose_to_render(grid, start, GridRot(bevy::math::DQuat::IDENTITY))
                 .0
@@ -1033,7 +1029,7 @@ impl DrawTerrainQuery<'_, '_> {
                             "presented terrain lattice metadata is invalid",
                         );
                     }
-                    let Ok((handle, look, transform, bounds, ready, parent)) =
+                    let Ok((geometry, look, transform, bounds, ready, parent)) =
                         self.tiles.get(entity)
                     else {
                         return unavailable(
@@ -1161,12 +1157,7 @@ impl DrawTerrainQuery<'_, '_> {
                     ) {
                         continue;
                     }
-                    let Some(mesh) = meshes.get(&handle.0) else {
-                        return unavailable(
-                            Some(terrain),
-                            "presented terrain mesh is not resident",
-                        );
-                    };
+                    let mesh = geometry.mesh.as_ref();
                     let Some(positions) = mesh
                         .try_attribute(Mesh::ATTRIBUTE_POSITION)
                         .ok()

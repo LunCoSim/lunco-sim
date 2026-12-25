@@ -21,7 +21,7 @@ use bevy::prelude::*;
 use lunco_doc::{DocumentId, OpenOutcome};
 use lunco_doc_bevy::{DocumentClosed, DocumentOpened, DocumentRegistry, SaveAsDocument};
 use lunco_status_core::status_bus::{StatusBus, StatusLevel};
-use lunco_workbench_browser::{BrowserSectionRegistry, TwinBrowserPlugin};
+use lunco_workbench_browser::{BrowserSections, TwinBrowserPlugin};
 use lunco_workbench_core::PanelId;
 use lunco_workbench_core::presentation::ViewportPlaceholder;
 
@@ -42,14 +42,13 @@ pub mod session_codec;
 /// domain's Twin Browser contribution.
 pub const USD_CONNECTION_CANVAS_PANEL_ID: PanelId = PanelId("usd_connection_canvas");
 
-pub use browser_section::{ConnectionsSection, UsdSceneSection};
 pub use loaded_stages::{
     LoadedStage, LoadedUsdStages, UsdBrowserView, WorkspaceStage, produce_usd_browser_view,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use scene_files::{
     SceneFileKind, SceneFilePreparation, SceneFileRescan, SceneFileRow, SceneFileView,
-    SceneFilesSection, produce_scene_file_view,
+    produce_scene_file_view,
 };
 
 /// Plugin that installs the USD Twin-browser section and the lifecycle
@@ -61,30 +60,22 @@ impl Plugin for UsdUiPlugin {
         if !app.is_plugin_added::<TwinBrowserPlugin>() {
             app.add_plugins(TwinBrowserPlugin);
         }
+        lunco_usd_core::commands::register_usd_document_kind(app);
         app.init_resource::<LoadedUsdStages>();
-        // Change-gated view-model the `UsdSceneSection` reads each frame.
+        // Change-gated view-model the documents view reads.
         // The producer refreshes parse caches + flattens stages into it
         // only when the (id, generation, dirty state, review revision)
         // signature changes.
         app.init_resource::<UsdBrowserView>();
         app.add_systems(Update, produce_usd_browser_view);
 
-        // Register the section with the workbench's registry.
-        // `init_resource` is defensive: the workbench plugin owns the
-        // canonical insertion, but registering before its build runs is
-        // safe — `init_resource` is a no-op when the resource already
-        // exists, so no double-init.
-        app.init_resource::<BrowserSectionRegistry>();
-        app.world_mut()
-            .resource_mut::<BrowserSectionRegistry>()
-            .register(UsdSceneSection);
-        app.world_mut()
-            .resource_mut::<BrowserSectionRegistry>()
-            .register(ConnectionsSection);
+        let mut sections = app.world_mut().resource_mut::<BrowserSections>();
+        sections.add(browser_section::STAGES);
+        sections.add(browser_section::CONNECTIONS);
 
         // "What files is this scene made of" — the resolved reference closure,
         // in the Files scope beside the raw folder tree. Its bounded worker
-        // refreshes immutable document/mount snapshots; paint only reads rows.
+        // refreshes immutable document/mount snapshots; the view only reads rows.
         #[cfg(not(target_arch = "wasm32"))]
         {
             app.init_resource::<lunco_assets_core::FileClosureLimits>();
@@ -94,8 +85,8 @@ impl Plugin for UsdUiPlugin {
             app.add_observer(scene_files::retire_scene_file_view_on_twin_closed);
             app.add_systems(Update, produce_scene_file_view);
             app.world_mut()
-                .resource_mut::<BrowserSectionRegistry>()
-                .register(SceneFilesSection);
+                .resource_mut::<BrowserSections>()
+                .add(scene_files::SECTION);
         }
 
         app.add_observer(register_workspace_stage_on_doc_opened);

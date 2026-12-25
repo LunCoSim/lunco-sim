@@ -186,7 +186,7 @@ fn on_tick(me, ctx) {
     if this.stage == "filled" {
         if view == () || view.row_count != ROWS || view.mounted_rows.is_empty() || this.waited < this.since + 30 { return; }
         this.checks.push(t_true(view.headings == ["Plot", "Crop", "Yield t/ha"], "the header shows the column titles: " + view.headings));
-        this.checks.push(t_true(view.first_visible_cells == ["Plot 1", "Barley", "1.01"], "cells show the row fields in column order: " + view.first_visible_cells));
+        this.checks.push(t_true(view.visible_cells[0] == ["Plot 1", "Barley", "1.01"], "cells show the row fields in column order: " + view.visible_cells[0]));
         this.checks.push(t_true(!view.empty_shown, "the empty text is hidden while there are rows"));
         this.checks.push(t_true(view.scroll_max > 100000.0 && view.visible_rows.len() > 5,
             "the body scrolls: " + view.visible_rows.len() + " rows in view, " + view.scroll_max + " px more"));
@@ -268,7 +268,7 @@ fn on_tick(me, ctx) {
     if this.stage == "updated" {
         if this.waited < this.since + 20 { return; }
         let top = number(view.visible_rows[0]);
-        this.checks.push(t_true(view.first_visible_cells == ["Plot " + top, crop(top), harvest(top, 1.0)], "a republication updates the rows in view: " + view.first_visible_cells));
+        this.checks.push(t_true(view.visible_cells[0] == ["Plot " + top, crop(top), harvest(top, 1.0)], "a republication updates the rows in view: " + view.visible_cells[0]));
         this.checks.push(t_true(view.focused == this.expected && view.selected == this.pressed && view.scroll == this.scroll,
             "focus, selection and scroll offset stay: " + view.focused + ", " + view.selected + ", " + view.scroll));
         key("Home");

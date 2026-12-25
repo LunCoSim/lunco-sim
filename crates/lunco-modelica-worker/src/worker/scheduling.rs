@@ -276,7 +276,7 @@ mod tests {
             session_id,
             model_name: "M".into(),
             source: String::new(),
-            realtime_safe: false,
+            live_solver: Default::default(),
             doc_uri: "doc.mo".into(),
             extra_sources: Vec::new(),
             parameter_overrides: Vec::new(),

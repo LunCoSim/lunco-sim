@@ -133,6 +133,7 @@ fn parse_recording_args(
     let mut output_dir = None;
     let mut fps = None;
     let mut frame_limit = None;
+    let mut times = None;
     let mut index = 0;
     while index < args.len() {
         if args[index] == "--record-offline" {
@@ -172,24 +173,48 @@ fn parse_recording_args(
             frame_limit = Some(parse_positive_record_number("--record-frames", value)? as u64);
         } else if let Some(value) = args[index].strip_prefix("--record-frames=") {
             frame_limit = Some(parse_positive_record_number("--record-frames", value)? as u64);
+        } else if args[index] == "--record-at" {
+            index += 1;
+            let value = args.get(index).ok_or_else(|| {
+                "`--record-at` needs a list of times, such as 0,30,72.5".to_string()
+            })?;
+            times = Some(parse_record_times(value)?);
+        } else if let Some(value) = args[index].strip_prefix("--record-at=") {
+            times = Some(parse_record_times(value)?);
         }
         index += 1;
     }
+    if times.is_some() && frame_limit.is_some() {
+        return Err(
+            "`--record-at` takes one picture for each time; do not give `--record-frames` with it"
+                .to_string(),
+        );
+    }
 
-    if output_dir.is_none() && (fps.is_some() || frame_limit.is_some()) {
-        return Err("`--record-fps` and `--record-frames` require `--record-offline`".to_string());
+    if output_dir.is_none() && (fps.is_some() || frame_limit.is_some() || times.is_some()) {
+        return Err(
+            "`--record-fps`, `--record-frames` and `--record-at` require `--record-offline`"
+                .to_string(),
+        );
     }
 
     let request = output_dir.map(
         |output_dir| lunco_capture::screenshot::OfflineRecordingRequest {
             output_dir,
             fps: fps.unwrap_or(60),
+            times: times.unwrap_or_default(),
         },
     );
     Ok((
         request,
         frame_limit.map(lunco_capture::screenshot::OfflineRecordLimit),
     ))
+}
+
+fn parse_record_times(list: &str) -> Result<Vec<f64>, String> {
+    lunco_capture::screenshot::OfflineRecordTimes::parse(list)
+        .map(|times| times.0)
+        .map_err(|error| format!("`--record-at`: {error}"))
 }
 
 fn parse_positive_record_number(flag: &str, value: &str) -> Result<u32, String> {
@@ -202,8 +227,30 @@ fn parse_positive_record_number(flag: &str, value: &str) -> Result<u32, String> 
     Ok(number)
 }
 
+/// The render plugin of a windowless run.
+///
+/// A windowless picture is a result, not a live view: it must show every
+/// object of its step. With pipelines compiled in the background Bevy leaves an
+/// object out of the frames drawn before its pipeline is ready, so a body that
+/// first comes into view is missing from one picture and a depth-only
+/// silhouette in the next. Each pipeline is compiled in the frame that first
+/// needs it.
+fn windowless_render_plugin() -> bevy::render::RenderPlugin {
+    bevy::render::RenderPlugin {
+        synchronous_pipeline_compilation: true,
+        ..default()
+    }
+}
+
 #[cfg(test)]
 mod render_profile_tests {
+    #[test]
+    fn a_windowless_run_compiles_a_pipeline_in_the_frame_that_needs_it() {
+        // Otherwise the first pictures of a take lack the objects whose
+        // pipelines are still compiling (the hull of a rocket, black).
+        assert!(super::windowless_render_plugin().synchronous_pipeline_compilation);
+    }
+
     use super::*;
 
     #[test]
@@ -277,6 +324,39 @@ mod render_profile_tests {
     }
 
     #[test]
+    fn pictures_at_listed_times_bound_the_take_by_their_number() {
+        let args = |list: &[&str]| {
+            list.iter()
+                .map(|arg| (*arg).to_string())
+                .collect::<Vec<_>>()
+        };
+        let (request, limit) = parse_recording_args(&args(&[
+            "luncosim",
+            "--record-offline=shots",
+            "--record-at",
+            "0, 30,72.5",
+        ]))
+        .unwrap();
+        assert_eq!(request.unwrap().times, [0.0, 30.0, 72.5]);
+        assert!(limit.is_none(), "the recorder sets the limit from the list");
+        for bad in [
+            vec!["luncosim", "--record-at=1,2"],
+            vec!["luncosim", "--record-offline=shots", "--record-at=2,1"],
+            vec!["luncosim", "--record-offline=shots", "--record-at=1,1"],
+            vec!["luncosim", "--record-offline=shots", "--record-at=-1"],
+            vec!["luncosim", "--record-offline=shots", "--record-at=1,x"],
+            vec![
+                "luncosim",
+                "--record-offline=shots",
+                "--record-at=1",
+                "--record-frames=2",
+            ],
+        ] {
+            assert!(parse_recording_args(&args(&bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn recording_limits_require_an_output_and_positive_values() {
         assert!(
             parse_recording_args(&[
@@ -334,8 +414,8 @@ FLAGS:
         --window-pos SPEC  Place the OS window, e.g. 1920x1080+0+0.
         --validate PATH…   Pre-flight-check asset files (.mo/.usda/.sysml/.kerml/.wesl/.rhai)
                          or a Twin folder (its namespaces and every loadable
-                         scene): parse-only, no window/GPU/app. Prints a report
-                         and exits 0 (all ok) or 1 (any failed).
+                         scene), without a window or a GPU. Compiles the
+                         shaders that a scene uses. Prints a report and exits 0 (all ok) or 1 (any failed).
 
 RECORDING:
         --record-offline <dir|out.mp4>
@@ -349,6 +429,11 @@ RECORDING:
                          veryfast or medium for archival capture files).
         --record-frames N
                          Stop the recording automatically after N frames.
+        --record-at T1,T2,...
+                         Take one picture at each of these simulation times
+                         (seconds since the scene's start, ascending) instead
+                         of one every 1/fps, then stop. Nothing is drawn in
+                         between.
         --offscreen      GPU-full windowless recording: no window opens, the
                          scene renders into an offscreen target and the process
                          exits when the recording drains. Use with
@@ -495,6 +580,8 @@ struct GuiOptions {
     render_profile: LunCoSimRenderProfile,
     render_quality: Option<lunco_render::RenderingQuality>,
     record_preset: lunco_capture::screenshot::OfflineVideoPreset,
+    /// `--record-allow-sleep` was not given: a take keeps the computer awake.
+    record_keep_awake: bool,
     recording: Option<lunco_capture::screenshot::OfflineRecordingRequest>,
     record_limit: Option<lunco_capture::screenshot::OfflineRecordLimit>,
     startup_scene: Option<String>,
@@ -508,6 +595,7 @@ impl GuiOptions {
             render_profile: parse_render_profile(args)?,
             render_quality: parse_render_quality(args)?,
             record_preset: parse_record_preset(args)?,
+            record_keep_awake: !args.iter().any(|arg| arg == "--record-allow-sleep"),
             recording,
             record_limit,
             startup_scene: lunco_luncosim_runtime::startup_scene_arg(args)?,
@@ -518,11 +606,13 @@ impl GuiOptions {
     /// renders and captures it.
     fn install_recording(
         preset: lunco_capture::screenshot::OfflineVideoPreset,
+        keep_awake: bool,
         recording: Option<lunco_capture::screenshot::OfflineRecordingRequest>,
         record_limit: Option<lunco_capture::screenshot::OfflineRecordLimit>,
         app: &mut App,
     ) {
         app.insert_resource(lunco_capture::screenshot::OfflineVideoSettings { preset });
+        app.insert_resource(lunco_capture::screenshot::OfflineRecordingKeepAwake(keep_awake));
         if let Some(request) = recording {
             app.insert_resource(request);
         }
@@ -540,6 +630,7 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
         render_profile,
         render_quality,
         record_preset,
+        record_keep_awake,
         recording,
         record_limit,
         startup_scene,
@@ -571,9 +662,16 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
         return AppExit::error();
     }
 
-    GuiOptions::install_recording(record_preset, recording, record_limit, &mut app);
+    GuiOptions::install_recording(
+        record_preset,
+        record_keep_awake,
+        recording,
+        record_limit,
+        &mut app,
+    );
 
     if !offscreen {
+        crate::interface_format::install(&mut app);
         crate::viewport_readiness::install(&mut app);
         #[cfg(feature = "package-icons")]
         app.insert_resource(crate::WindowIconBytes(crate::window_icon_bytes()));
@@ -654,6 +752,7 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         render_profile,
         render_quality,
         record_preset,
+        record_keep_awake,
         recording,
         record_limit,
         startup_scene,
@@ -672,7 +771,13 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
     // The window World renders, so it applies the render quality and captures
     // the recording; the recorder grants the simulation's held clock.
     apply_render_quality_override(&mut app, render_quality);
-    GuiOptions::install_recording(record_preset, recording, record_limit, &mut app);
+    GuiOptions::install_recording(
+        record_preset,
+        record_keep_awake,
+        recording,
+        record_limit,
+        &mut app,
+    );
     crate::frame_schedules::install(&mut app);
     // One Twin mount registry per process: the window's asset reader serves
     // the Twins the simulation mounts.
@@ -680,9 +785,17 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         .world()
         .resource::<lunco_assets_core::TwinRoots>()
         .clone();
+    // One settings document per process, which the window writes to disk. The
+    // simulation owns the user's profile; the window holds a mirrored copy.
+    {
+        use lunco_settings::AppSettingsExt;
+        app.follow_settings_section::<lunco_settings::ProfileSettings>();
+    }
+    let settings = app.world().resource::<lunco_settings::Settings>().clone();
     let simulation = match lunco_luncosim_runtime::SimulationThread::spawn(
         startup_scene,
         twin_roots,
+        settings.shared(),
         end,
         move |app| {
             app.insert_resource(scene_loading_cli);
@@ -721,6 +834,8 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             lunco_luncosim_runtime::mirror_documents_to_presentation::<
                 lunco_usd_document::document::UsdDocument,
             >(app);
+            #[cfg(feature = "sysml")]
+            mirror_sysml_to_presentation(app);
             // Save outcomes release the window's dirty markers and close flows.
             lunco_luncosim_runtime::forward_event_to_presentation::<lunco_doc_bevy::DocumentSaved>(
                 app,
@@ -790,6 +905,10 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             // preparation that holds the simulation.
             lunco_luncosim_runtime::mirror_resource_to_presentation::<
                 lunco_usd_bevy_runtime_core::scene::ScenePreparation,
+            >(app);
+            // Port writes from the window are sent as this session.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_core_session::LocalSession,
             >(app);
             lunco_luncosim_runtime::mirror_resource_to_presentation::<
                 lunco_core_session::SessionRegistry,
@@ -943,6 +1062,29 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
                     world.resource_mut::<WindowLightUpdates>().0.push(command);
                 },
             );
+            // The window plays authored animation on playheads of its own, so
+            // the transport moves those as it moves the simulation's.
+            lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+                lunco_time::ControlAnimation,
+                (
+                    Option<lunco_core::GlobalEntityId>,
+                    lunco_time::ControlAnimation,
+                ),
+            >(
+                app,
+                |command, world| {
+                    let target = match command.target {
+                        Some(target) => Some(*world.get::<lunco_core::GlobalEntityId>(target)?),
+                        None => None,
+                    };
+                    Some((target, command.clone()))
+                },
+                present_animation_control,
+            );
+            // The Environment panel shows the field the simulation generates.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                lunco_obstacle_field::ObstacleFieldSpec,
+            >(app);
             // The window loads a Twin's theme and scene catalog entries
             // through the mount's source authority; process-wide TwinRoots
             // resolve it there too.
@@ -986,6 +1128,10 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
                 lunco_usd_sim_shader::ports::MirroredShaderLive::of,
                 lunco_usd_sim_shader::ports::MirroredShaderLive::apply,
             );
+            // ...and the looks that live edits gave its entities.
+            lunco_luncosim_runtime::mirror_component_copy_to_presentation::<
+                lunco_usd_sim_shader::live_look::LiveLook,
+            >(app);
             // The window draws the labels and markers the simulation projected.
             // The window's camera policy seats the view on the authored
             // avatar the simulation's USD projection assigns the local role.
@@ -1075,11 +1221,30 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
     // an error (such as an unresolvable startup scene) ends the window too.
     let window = lunco_assets_runtime::run_asset_app(&mut app);
     let simulation = simulation.join();
+    // Settings the simulation changed after the window's last frame.
+    settings.flush();
     if window.is_error() {
         window
     } else {
         simulation
     }
+}
+
+/// Feed the window's SysML panels from the simulation, which analyses the sources
+/// of a Twin, holds their documents and runs the checks of a scene.
+#[cfg(all(feature = "sysml", not(target_family = "wasm")))]
+fn mirror_sysml_to_presentation(app: &mut App) {
+    use lunco_telemetry_core::{StampedTelemetryEvent, TelemetryEvent};
+    lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_sysml::TwinSysmlAnalyses>(app);
+    lunco_luncosim_runtime::mirror_documents_to_presentation::<lunco_sysml::SysmlDocument>(app);
+    lunco_luncosim_runtime::forward_event_projection_to_presentation::<
+        StampedTelemetryEvent,
+        TelemetryEvent,
+    >(
+        app,
+        |event, _| lunco_sysml_ui::is_verification_evidence(event).then(|| (**event).clone()),
+        |world, event| lunco_sysml_ui::record_verification_evidence(world, &event),
+    );
 }
 
 /// Feed the window's Modelica workbench from the simulation's engine: its
@@ -1133,6 +1298,33 @@ fn mirror_modelica_engine_to_presentation(app: &mut App) {
     lunco_luncosim_runtime::forward_event_to_presentation::<
         lunco_modelica_api::source_roots::ModelicaSourceRootsRejected,
     >(app);
+}
+
+/// Move the window's playhead as `ControlAnimation` moved the simulation's: the
+/// shared animation preview, or the clock of one object.
+#[cfg(not(target_family = "wasm"))]
+fn present_animation_control(
+    world: &mut World,
+    (target, command): (
+        Option<lunco_core::GlobalEntityId>,
+        lunco_time::ControlAnimation,
+    ),
+) {
+    let domain = match target {
+        Some(id) => world
+            .resource::<lunco_api::ApiEntityRegistry>()
+            .resolve(&id),
+        None => world
+            .get_resource::<lunco_time::AnimationPreview>()
+            .map(|preview| preview.domain),
+    };
+    // The simulation reports an unusable command; it changed nothing there.
+    if let Some(domain) = domain
+        && let Some(mut playback) = world.get_mut::<lunco_time::Playback>(domain)
+        && let Err(error) = lunco_time::apply_control_animation(&mut playback, &command)
+    {
+        debug!("[window] ControlAnimation: {error}");
+    }
 }
 
 /// Light updates the simulation received, in order. One that writes the
@@ -1325,6 +1517,7 @@ fn build_split_window_app(
     // This World draws the view, so it owns the view's first complete frame,
     // which keeps the main view covered until it is drawn.
     app.add_plugins(lunco_readiness::presentation::PresentationReadinessPlugin);
+    crate::interface_format::install(&mut app);
     crate::viewport_readiness::install(&mut app);
     // This World renders the frames `EnginePerformance` reports.
     if !app.is_plugin_added::<bevy::diagnostic::FrameTimeDiagnosticsPlugin>() {
@@ -1594,6 +1787,7 @@ fn default_plugins_with_profile(
                 ..default()
             })
             .disable::<bevy::winit::WinitPlugin>()
+            .set(windowless_render_plugin())
     } else {
         group.set(WindowPlugin {
             primary_window: Some(luncosim_window(

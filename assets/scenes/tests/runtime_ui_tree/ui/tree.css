@@ -1,0 +1,9 @@
+#tree-root { width: 100%; height: 100%; flex-direction: column; padding: var(--space-panel); row-gap: var(--space-item); }
+#tree-title { font-size: var(--font-section); color: var(--text-color); }
+.sample-table { flex-grow: 1; min-height: 0px; flex-direction: column; background-color: var(--panel-inner); }
+.table-row { background-color: var(--panel-inner); padding: 2px var(--space-item); }
+.table-row-selected { background-color: var(--accent-color); }
+.table-row-selected .table-cell { color: var(--panel-background); }
+.table-cell { font-size: var(--font-body); color: var(--text-color); }
+.table-sign { font-size: var(--font-body); color: var(--muted-color); }
+.table-rename { padding-left: var(--space-item); font-size: var(--font-body); color: var(--text-color); background-color: var(--panel-inner); }

@@ -469,6 +469,9 @@ class "LunCoProgramAPI" (
     uniform double lunco:program:communicationPeriod (
         doc = "Simulation seconds between Modelica co-simulation communication\n        points. Inputs are sampled and outputs are published at each point; the\n        last output is held between points. This is a simulation-time period, not\n        a wall-clock sleep and not a render-frame rate. When omitted, values are\n        exchanged on every simulation tick at the live simulation rate. An\n        authored period must be a whole number of ticks at that rate; longer\n        multiples select multirate, zero-order-held exchange."
     )
+    uniform double lunco:program:solverTolerance (
+        doc = "Error the live Modelica solver may make in one internal step,\n        relative to the size of each state, and near zero relative to the state's\n        Modelica `nominal`, from 1e-13 to 0.01. When omitted it is 1e-6. Author a smaller value where small\n        errors add up over a long run, such as an integrated orbit: 1e-6 of\n        7000 km is 7 m at every step. A generated network runs in one solver\n        and takes the strictest value among its members. A realtime-safe\n        program uses a fixed step, which this value does not change."
+    )
 }
 
 class "LunCoModelicaTopologyAPI" (
@@ -1333,6 +1336,10 @@ class "LunCoSurfaceAPI" (
     )
     bool lunco:surface:additive = false (
         doc = "Render this surface with ADDITIVE blending — a glow (engine\n        plume or other authored gprim) that brightens without occluding. Distinct from\n        `primvars:displayOpacity` blending, which still occludes."
+    )
+    token lunco:surface:drawOrder = "normal" (
+        allowedTokens = ["behind", "normal", "front"]
+        doc = "Place of a see-through surface among the other see-through surfaces.\n        `normal` draws them back to front by the depth of their centres; `behind`\n        draws this one before them, `front` after them. A volume that surrounds\n        the camera or other volumes needs `behind`: its centre says nothing about\n        what is in front of it. Opaque surfaces hide it as usual."
     )
 }
 

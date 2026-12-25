@@ -9,7 +9,6 @@ use std::collections::{BTreeSet, HashMap};
 
 use bevy::math::EulerRot;
 use bevy::prelude::*;
-use egui;
 use lunco_doc::DocumentId;
 use lunco_time::{AnimationPreview, Playback};
 use lunco_usd_authoring::author::normalize_value_literal;
@@ -275,107 +274,96 @@ fn animation_time_label(time: f64, tcps: f64) -> String {
     format!("{:.3}s / {:.3}", time / tcps, time)
 }
 
-/// Paint key creation/removal for the selected USD prim. Playback controls stay
-/// in Environment and continue to use the existing `ControlAnimation` command.
-pub fn authored_animation_section(
-    ui: &mut egui::Ui,
-    ctx: &mut lunco_workbench_core::PanelCtx,
+/// Key creation and removal for the selected USD prim. Playback stays in the
+/// Environment panel and uses the `ControlAnimation` command.
+pub(crate) fn authored_animation_section(
+    rows: &mut lunco_ui::property_panel::Rows,
+    ctx: &lunco_workbench_core::PanelCtx,
     entity: Entity,
 ) {
     let Some(view) = ctx
         .resource::<UsdViewportState>()
-        .and_then(|viewport| {
-            ctx.resource::<UsdAnimationView>()
-                .and_then(|views| views.focused(viewport))
-        })
+        .and_then(|viewport| ctx.resource::<UsdAnimationView>()?.focused(viewport))
         .filter(|view| view.entity == Some(entity))
         .cloned()
     else {
         return;
     };
-    let Some(transform) = ctx.get::<Transform>(entity).copied() else {
+    if ctx.get::<Transform>(entity).is_none()
+        || !rows.section("usd-animation", "USD Animation", false)
+    {
         return;
-    };
+    }
+    let view = std::sync::Arc::new(view);
     let time = current_time_code(ctx, view.time_codes_per_second);
-
-    egui::CollapsingHeader::new("USD Animation")
-        .default_open(false)
-        .show(ui, |ui| {
-            ui.label(format!(
-                "Playhead: {}",
-                animation_time_label(time, view.time_codes_per_second)
-            ));
-            if ui.button("Key current pose").clicked() {
-                let ops = view
-                    .channels
-                    .iter()
-                    .filter_map(|channel| {
-                        let kind = channel.keyable?;
-                        Some(UsdOp::SetTimeSample {
-                            edit_target: view.edit_target.clone()?,
-                            path: view.path.clone(),
-                            name: channel.name.clone(),
-                            type_name: channel.type_name.clone(),
-                            time,
-                            value: key_literal(kind, &channel.type_name, transform)?,
-                        })
-                    })
-                    .collect();
-                apply_animation_ops(ctx, &view, "Key USD pose", ops);
-            }
-            let removable = view.channels.iter().any(|channel| {
-                channel
-                    .times
-                    .iter()
-                    .any(|sample| sample.total_cmp(&time).is_eq())
-            });
-            if ui
-                .add_enabled(removable, egui::Button::new("Remove key at playhead"))
-                .on_disabled_hover_text("No key at the playhead; move the playhead onto a key")
-                .clicked()
-            {
-                let Some(edit_target) = view.edit_target.clone() else {
-                    return;
-                };
-                let ops = view
-                    .channels
-                    .iter()
-                    .filter(|channel| {
-                        channel
-                            .times
-                            .iter()
-                            .any(|sample| sample.total_cmp(&time).is_eq())
-                    })
-                    .map(|channel| UsdOp::RemoveTimeSample {
-                        edit_target: edit_target.clone(),
-                        path: view.path.clone(),
-                        name: channel.name.clone(),
-                        time,
-                    })
-                    .collect();
-                apply_animation_ops(ctx, &view, "Remove USD pose key", ops);
-            }
-            for channel in &view.channels {
-                if channel.times.is_empty() {
-                    continue;
-                }
-                let samples = channel
-                    .times
-                    .iter()
-                    .map(|sample| animation_time_label(*sample, view.time_codes_per_second))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                ui.label(format!("{}: {samples}", channel.name));
-            }
-            if !view.unsupported_channels.is_empty() {
-                ui.colored_label(
-                    egui::Color32::YELLOW,
-                    format!(
-                        "Uneditable xform channels: {}",
-                        view.unsupported_channels.join(", ")
-                    ),
-                );
-            }
-            ui.label("Use Environment → Animation to play or scrub the USD timeline.");
+    rows.value(
+        "playhead",
+        "Playhead",
+        animation_time_label(time, view.time_codes_per_second),
+    );
+    let keyed = view.clone();
+    rows.action("key", "Key current pose", move |ctx| {
+        let Some(transform) = ctx.get::<Transform>(entity).copied() else {
+            return;
+        };
+        let time = current_time_code(ctx, keyed.time_codes_per_second);
+        let ops = keyed
+            .channels
+            .iter()
+            .filter_map(|channel| {
+                let kind = channel.keyable?;
+                Some(UsdOp::SetTimeSample {
+                    edit_target: keyed.edit_target.clone()?,
+                    path: keyed.path.clone(),
+                    name: channel.name.clone(),
+                    type_name: channel.type_name.clone(),
+                    time,
+                    value: key_literal(kind, &channel.type_name, transform)?,
+                })
+            })
+            .collect();
+        apply_animation_ops(ctx, &keyed, "Key USD pose", ops);
+    });
+    let at_playhead = move |channel: &&AnimationChannel| {
+        channel.times.iter().any(|at| at.total_cmp(&time).is_eq())
+    };
+    if view.channels.iter().any(|channel| at_playhead(&channel)) {
+        let removed = view.clone();
+        rows.action("unkey", "Remove key at playhead", move |ctx| {
+            let Some(edit_target) = removed.edit_target.clone() else {
+                return;
+            };
+            let ops = removed
+                .channels
+                .iter()
+                .filter(at_playhead)
+                .map(|channel| UsdOp::RemoveTimeSample {
+                    edit_target: edit_target.clone(),
+                    path: removed.path.clone(),
+                    name: channel.name.clone(),
+                    time,
+                })
+                .collect();
+            apply_animation_ops(ctx, &removed, "Remove USD pose key", ops);
         });
+    }
+    for channel in view
+        .channels
+        .iter()
+        .filter(|channel| !channel.times.is_empty())
+    {
+        let samples: Vec<String> = channel
+            .times
+            .iter()
+            .map(|sample| animation_time_label(*sample, view.time_codes_per_second))
+            .collect();
+        rows.value(&channel.name, &channel.name, samples.join(", "));
+    }
+    if !view.unsupported_channels.is_empty() {
+        rows.problem(format!(
+            "Uneditable xform channels: {}",
+            view.unsupported_channels.join(", ")
+        ));
+    }
+    rows.note("Use Environment → Animation to play or scrub the USD timeline.");
 }

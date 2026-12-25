@@ -1,0 +1,28 @@
+<template>
+  <property name="note">—</property>
+  <property name="problem">—</property>
+  <property name="empty_title">—</property>
+  <property name="empty_note">—</property>
+  <property name="empty_label">—</property>
+  <property name="empty_action">—</property>
+  <property name="tree">—</property>
+
+  <node id="tree-panel" tag:class="panel">
+    <node tag:class="form-row">
+      <menu id="twin-menu" tag:ui_label="Twin" tag:ui_source="twins" tag:ui_action="twin.menu" />
+      <select id="twin-view" tag:ui_form="lunco.workbench.twin_browser" tag:ui_field="view" tag:ui_source="views" tag:aria_label="View" tag:ui_action="twin.view" />
+    </node>
+    <node tag:class="form-row">
+      <text tag:class="panel-note">Search</text>
+      <input type="text" id="tree-search" tag:class="form-input" tag:ui_form="{tree}" tag:ui_field="search" tag:aria_label="Search" />
+    </node>
+    <text tag:class="panel-note" tag:ui_show="has_note">{note}</text>
+    <text tag:class="form-warning" tag:ui_show="has_problem">{problem}</text>
+    <node tag:class="panel-empty" tag:ui_show="empty">
+      <text tag:class="panel-empty-title">{empty_title}</text>
+      <text tag:class="panel-note">{empty_note}</text>
+      <button tag:class="panel-button" tag:ui_show="has_empty_action" on_press="runtime_ui_authored_action" tag:action="{empty_action}"><text>{empty_label}</text></button>
+    </node>
+    <table tag:ui_table="tree" tag:class="panel-table" tag:ui_show="!empty" />
+  </node>
+</template>

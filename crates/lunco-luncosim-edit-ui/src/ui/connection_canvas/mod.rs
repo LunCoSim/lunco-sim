@@ -1,24 +1,20 @@
-//! USD **connection canvas** — a node-graph view of a scene's wiring.
+//! USD **connection canvas**: a node graph of a scene's wiring.
 //!
-//! A second projector over the generic `lunco-canvas` substrate (the Modelica
-//! diagram is the first). It reads the live composed USD stage and renders each
-//! wiring-relevant prim as a node and each co-sim connection / physics joint as
-//! an edge; dragging port-to-port authors a `SetConnection`, and Delete clears
-//! a wire or removes a prim — all through the journaled USD command path.
-//!
-//! # Pipeline
+//! Each wiring-relevant prim of the live composed USD stage is a card, each
+//! co-sim connection or physics joint a wire. The panel is the HTML surface
+//! `ui/connections.html`; edits go through the journaled USD command path.
 //!
 //! ```text
 //!   CanonicalStage (composed USD)
-//!         │  collect_graph()          (read complete authored topology)
+//!         │  collect_graph()       (read complete authored topology)
 //!         ▼
 //!   Vec<PrimNode> + Vec<Wire>
-//!         │  project_schema()         (explicit authored schema view)
-//!         │  build_scene()            (pure: relevance filter + layering)
+//!         │  project_schema()      (explicit authored schema view)
+//!         │  build_scene()         (pure: relevance filter + layering)
 //!         ▼
-//!   lunco_canvas::Scene → Canvas → egui
-//!         ▲                 │
-//!         └── SceneEvent ───┘  → UsdOp (SetConnection / RemovePrim) → ApplyUsdOps
+//!   lunco_canvas::Scene → publish → <diagram> and its rows
+//!         ▲                              │
+//!         └── ApplyUsdOps ← edits ← runtime_ui.rhai
 //! ```
 //!
 //! The producer runs on the **main thread** (the stage is `!Send`) only while
@@ -26,31 +22,40 @@
 //! scene or document; later typed scene-change batches
 //! refresh only affected prim subtrees. A layout is rebuilt only when the
 //! projected graph changes, so unrelated edits, pan / zoom / drag, and
-//! selection preserve the current canvas. Rhai chooses automatic placement on
-//! bounded workers; named view documents retain independent manual placements. The Diagram mode inspects
-//! full USD topology with cached hierarchy navigation; Authored schema mode
-//! edits explicitly marked boundaries through the document command owner.
+//! selection preserve the current view. Rhai chooses automatic placement on
+//! bounded workers; named view documents retain independent manual placements.
+//! The system diagram inspects full USD topology with cached hierarchy
+//! navigation; the authored schema edits explicitly marked boundaries through
+//! the document command owner.
 
 mod activity;
 mod authoring;
+mod captions;
 mod drop_assets;
+mod edits;
 mod groups;
 mod icons;
 mod inspection;
 mod layout;
 mod navigation;
+mod panel;
 mod projection;
+mod publish;
 mod runtime_interactions;
 mod toolbar;
 mod view_files;
-mod visuals;
 mod workspace;
 pub use activity::{sample as sample_activity, sample_due as activity_due};
 pub use authoring::{ApplyConnectionBinding, BindingEndpoint, BindingPair};
+pub use drop_assets::receive_drops;
+pub use edits::MovedConnectionNode;
 pub use layout::{LayoutJobs, update_layouts};
+pub use panel::{connections_visible, publish_connections};
 pub(super) fn init_workspace(app: &mut App) {
     workspace::init(app);
     authoring::init(app);
+    edits::init(app);
+    app.init_scene_resource::<publish::DiagramFeed>();
     // Component icons are read from Modelica sources.
     if !app.is_plugin_added::<lunco_modelica_runtime::ModelicaSourceAssetPlugin>() {
         app.add_plugins(lunco_modelica_runtime::ModelicaSourceAssetPlugin);
@@ -64,59 +69,40 @@ use std::hash::{Hash, Hasher};
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use lunco_canvas::{Canvas, EdgeId, NodeId, PortRef, Scene, SceneEvent, VisualRegistry};
-use lunco_workbench_core::{
-    Panel, PanelCtx, PanelId, PanelScrollPolicy, PanelSlot, WorkbenchSnapshot,
+use lunco_canvas::{
+    EdgeId, NodeId, Port, PortRef, Pos, Rect, Scene, SceneEvent, SelectItem, Selection, Viewport,
 };
+use lunco_core::AppSceneExt;
+use lunco_workbench_core::{PanelCtx, WorkbenchSnapshot};
 
 use lunco_doc::diagram_view::DiagramViewDocument;
 use lunco_doc::{Document, DocumentHost, DocumentId};
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneChangeBatch};
 use lunco_usd_bevy_stage::{UsdRead, UsdStageAsset, canonical::CanonicalStages};
 use lunco_usd_document::document::{LayerId, UsdOp};
-use lunco_usd_viewport_core::{UsdPreviewId, UsdPreviewSession, UsdViewportState};
+use lunco_usd_viewport_core::{UsdPreviewId, UsdViewportState};
 
 use projection::{
-    EDGE_KIND, NODE_KIND, PrimNode, UsdPrimNodeData, UsdWireData, Wire, WireKind, build_scene,
-    collect_graph, collect_prim, project_diagram, project_schema, replace_affected_projection,
-    schema_roots, wire_owners_affected_by_paths,
+    PrimNode, UsdPrimNodeData, UsdWireData, Wire, WireKind, build_scene, collect_graph,
+    collect_prim, project_diagram, project_schema, replace_affected_projection, schema_roots,
+    wire_owners_affected_by_paths,
 };
 
 pub use lunco_usd_ui::USD_CONNECTION_CANVAS_PANEL_ID as USD_CANVAS_PANEL_ID;
 
-/// Build the visual registry for the USD canvas — one node kind, one edge kind.
-fn build_registry() -> VisualRegistry {
-    let mut reg = VisualRegistry::new();
-    reg.register_node_kind(NODE_KIND, |data: &lunco_canvas::NodeData| match data
-        .downcast_ref::<UsdPrimNodeData>()
-    {
-        Some(d) => visuals::node_visual(d),
-        None => visuals::UsdPrimNodeVisual {
-            local_binding_count: 0,
-            icon: None,
-            type_name: String::new(),
-            programs: String::new(),
-            accent: None,
-            is_body: false,
-            is_boundary: false,
-        },
-    });
-    reg.register_edge_kind(EDGE_KIND, |data: &lunco_canvas::NodeData| match data
-        .downcast_ref::<UsdWireData>()
-    {
-        Some(d) => visuals::edge_visual(d),
-        None => visuals::UsdWireVisual {
-            kind: WireKind::Dataflow,
-        },
-    });
-    reg
+/// The graph on screen, with the view of it and what is selected.
+struct Graph {
+    scene: Scene,
+    viewport: Viewport,
+    selection: Selection,
 }
 
 /// One scene mount or preview lease canvas plus its resolved bindings so the
 /// write-back path knows which document and authored layer to use.
 pub struct UsdCanvasSessionState {
-    canvas: Canvas,
-    canvas_rect: Option<lunco_canvas::Rect>,
+    canvas: Graph,
+    /// Where the diagram is in the window, in logical pixels.
+    canvas_rect: Option<Rect>,
     source_root: Option<Entity>,
     source_uri: Option<String>,
     entities: HashMap<String, Entity>,
@@ -141,9 +127,7 @@ pub struct UsdCanvasSessionState {
     /// so interaction (pan/zoom/drag/select) isn't stomped every frame.
     topo_hash: u64,
     built: bool,
-    /// Frame-to-fit request. Set by the producer on a stage swap; consumed by
-    /// the panel's first render, which alone knows the real widget size (the
-    /// producer only has a nominal guess).
+    /// What to bring into view once the diagram's size on screen is known.
     frame_request: Option<navigation::FrameTarget>,
     /// Viewport produced by the last automatic system fit. A completed layout
     /// refits only while the viewport still equals it, so an explicit frame,
@@ -157,10 +141,8 @@ pub struct UsdCanvasSessionState {
     navigation_history: Vec<navigation::NavigationEntry>,
     navigation_restore: Option<(lunco_canvas::Pos, f32)>,
     details_open: bool,
-    inspection: inspection::ConnectionIndex,
     expanded_scene: Option<Scene>,
     group_plan: Vec<groups::Group>,
-    scope_search: String,
     /// Complete collected topology retained so changing the active authored
     /// schema root is a presentation operation, not a stage reload.
     source_nodes: Vec<PrimNode>,
@@ -194,21 +176,14 @@ pub struct UsdCanvasSessionState {
 
 impl Default for UsdCanvasSessionState {
     fn default() -> Self {
-        let mut canvas = Canvas::new(build_registry());
-        // USD scenes can contain many composed participants.  The generic
-        // canvas minimum (0.25) is intentionally comfortable for hand-built
-        // diagrams, but it prevents a composed flight stack from ever fitting
-        // in one frame.  The connection view owns this scale policy because
-        // it knows the scene is a document-sized graph, not a small sketch.
-        canvas.viewport.config.zoom_min = 0.001;
-        canvas.tool = Box::new(
-            lunco_canvas::DefaultTool::with_validator(validate_connection)
-                .with_geometry_refresh(projection::route_edges)
-                .without_waypoint_editing(),
-        );
-        let mut edges = lunco_canvas::EdgesLayer::new(canvas.registry.clone());
-        edges.trace_selection = true;
-        canvas.layers[1] = Box::new(edges);
+        let mut viewport = Viewport::default();
+        // A composed scene has many participants; all of them must fit.
+        viewport.config.zoom_min = 0.001;
+        let canvas = Graph {
+            scene: Scene::new(),
+            viewport,
+            selection: Selection::default(),
+        };
         Self {
             canvas,
             canvas_rect: None,
@@ -235,10 +210,8 @@ impl Default for UsdCanvasSessionState {
             navigation_history: Vec::new(),
             navigation_restore: None,
             details_open: false,
-            inspection: Default::default(),
             expanded_scene: None,
             group_plan: Vec::new(),
-            scope_search: String::new(),
             source_nodes: Vec::new(),
             source_wires: Vec::new(),
             runtime_interactions: Default::default(),
@@ -279,7 +252,7 @@ impl UsdCanvasSessionState {
         })
     }
 
-    /// Reproject cached facts after explicit navigation; never reread USD in paint.
+    /// Reproject cached facts after explicit navigation; USD is not read again.
     fn rebuild_view(&mut self) {
         self.expanded_scene = None;
         self.group_plan.clear();
@@ -290,7 +263,6 @@ impl UsdCanvasSessionState {
         layout::request(self);
         self.restore_placements();
         self.canvas.selection.clear();
-        self.inspection = Default::default();
         self.frame_request = self
             .canvas
             .scene
@@ -338,11 +310,61 @@ impl UsdCanvasSessionState {
                 }
             }
         }
-        projection::route_edges(&mut self.canvas.scene);
         groups::project(self);
         workspace::refresh(self);
         icons::apply(self);
         runtime_interactions::bind(self);
+    }
+
+    /// Show another named view of the same source.
+    fn show_view(&mut self, name: &str) {
+        let Some(definition) = self
+            .view_document
+            .as_ref()
+            .and_then(|host| host.document().data().views.get(name))
+        else {
+            return;
+        };
+        self.include_descendants = definition.include_descendants;
+        self.diagram_root = definition.scope.clone();
+        if !self.diagram_roots.contains(&self.diagram_root) {
+            self.last_error = Some(format!(
+                "USD scope {} is unavailable; showing the source root",
+                self.diagram_root
+            ));
+            self.diagram_root = "/".into();
+        }
+        self.selected_view = name.to_owned();
+        self.rebuild_view();
+    }
+
+    /// Whether prims are nested in this one.
+    fn has_children(&self, path: &str) -> bool {
+        self.source_nodes.iter().any(|node| {
+            let rest = node.path.strip_prefix(path);
+            rest.is_some_and(|rest| rest.starts_with('/'))
+        })
+    }
+
+    /// Select the prim in the rest of the application too.
+    fn select_prim(&self, preview: Option<UsdPreviewId>, path: String, commands: &mut Commands) {
+        if let Some(preview) = preview {
+            commands.trigger(crate::selection::SelectUsdPrim {
+                preview,
+                path,
+                extend: false,
+                toggle: false,
+            });
+        } else if let Some(target) = self.entities.get(&path) {
+            commands.trigger(lunco_scene_selection::SelectEntityTarget {
+                target: *target,
+                intent: lunco_scene_selection::SelectionIntent::Replace,
+            });
+        }
+    }
+
+    fn view_id(&self) -> Option<u64> {
+        Some(self.view_document.as_ref()?.document().id().raw())
     }
 
     fn project_view(&self) -> (Vec<PrimNode>, Vec<Wire>) {
@@ -362,7 +384,7 @@ impl UsdCanvasSessionState {
     }
 }
 
-/// Active scene and session-keyed connection canvases. Interaction state (pan, zoom,
+/// Active scene and session-keyed connection graphs. Interaction state (pan, zoom,
 /// graph selection, and chosen schema root) belongs to its preview lease.
 #[derive(Resource)]
 pub struct UsdCanvasState {
@@ -381,6 +403,30 @@ impl Default for UsdCanvasState {
             placements: Default::default(),
         }
     }
+}
+
+impl UsdCanvasState {
+    fn by_view(&self, view_id: u64) -> Option<&UsdCanvasSessionState> {
+        std::iter::once(&self.scene)
+            .chain(self.sessions.values())
+            .find(|state| state.view_id() == Some(view_id))
+    }
+
+    /// The preview that shows a view of a document; none for the scene.
+    fn preview_of(&self, view_id: u64) -> Option<UsdPreviewId> {
+        let mut sessions = self.sessions.iter();
+        let session = sessions.find(|(_, state)| state.view_id() == Some(view_id));
+        session.map(|(preview, _)| *preview)
+    }
+}
+
+/// Change the view a row of the panel belongs to, while it exists.
+fn edit_state(ctx: &mut PanelCtx, view_id: u64, edit: impl FnOnce(&mut UsdCanvasSessionState)) {
+    let _ = ctx.resource_scope::<UsdCanvasState, _>(|_, views| {
+        if let Ok(state) = view_files::state_for(views, view_id) {
+            edit(state);
+        }
+    });
 }
 
 /// Exact structural source admitted by an asynchronous diagram operation.
@@ -1097,9 +1143,7 @@ fn connect_op(
 }
 
 /// Turn one frame's scene events into USD ops. `node_origin` / `edge_sinks` are
-/// snapshotted before `Canvas::ui` mutates the scene (deleted nodes/edges are
-/// gone from `scene` by the time this runs); `EdgeCreated` reads the still-valid
-/// post-`ui` scene for port kinds.
+/// what `scene` holds of prims and editable connections.
 fn build_ops(
     scene: &Scene,
     node_origin: &HashMap<NodeId, String>,
@@ -1161,215 +1205,4 @@ fn build_ops(
     }
     clear_ops.extend(ops);
     Ok(clear_ops)
-}
-
-// ─── Panel ──────────────────────────────────────────────────────────────────
-
-pub struct UsdCanvasPanel;
-
-impl Panel for UsdCanvasPanel {
-    fn id(&self) -> PanelId {
-        USD_CANVAS_PANEL_ID
-    }
-    fn title(&self) -> String {
-        "Connections".into()
-    }
-    fn menu_group(&self) -> lunco_workbench_core::PanelMenuGroup {
-        lunco_workbench_core::PanelMenuGroup::Editor
-    }
-
-    fn default_slot(&self) -> PanelSlot {
-        PanelSlot::Center
-    }
-    fn scroll_policy(&self) -> PanelScrollPolicy {
-        PanelScrollPolicy::SelfManaged
-    }
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        let viewport = ctx.resource::<UsdViewportState>();
-        let focused_preview = viewport.and_then(UsdViewportState::focused_preview_id);
-        let projection_ready = focused_preview
-            .and_then(|preview| viewport.and_then(|state| state.session(preview)))
-            .is_some_and(UsdPreviewSession::projection_ready);
-        ctx.resource_scope::<UsdCanvasState, ()>(|ctx, views| {
-            let show_scene = views.show_scene;
-            let preview = focused_preview;
-            let state = if show_scene {
-                &mut views.scene
-            } else {
-                let Some(preview) = preview else { toolbar::source_picker(ui, ctx, views.show_scene); ui.label("Choose a USD document in the Twin Browser."); return; };
-                if !projection_ready { ui.label("The selected USD preview is settling."); return; }
-                let Some(state) = views.sessions.get_mut(&preview) else { ui.label("The document is being projected."); return; };
-                state
-            };
-            if !state.built {
-                toolbar::source_picker(ui, ctx, views.show_scene);
-                if ctx.resource::<lunco_core::SceneMountState>().and_then(|scene| scene.active_root()).is_none() {
-                    ui.label("No scene is open. Open a USD document or load a scene to inspect connections.");
-                } else {
-                    ui.label("The loaded USD scene is being projected.");
-                }
-                return;
-            }
-            let show_controls = ctx.resource::<lunco_theme::DiagramPresentationSettings>()
-                .is_none_or(|settings| settings.show_controls);
-            if show_controls { toolbar::render(ui, ctx, state, show_scene); }
-            state.activity.requested.clear();
-            if show_controls { workspace::controls(ui, ctx, state); }
-            if state.workspace.mode != workspace::Presentation::Topology {
-                workspace::render(ui, ctx, state);
-                return;
-            }
-            if !state.diagram_mode && state.active_schema_root.is_none() {
-                ui.label("Select an authored schema to inspect its connections.");
-                return;
-            }
-
-            if state.canvas.scene.node_count() == 0 {
-                ui.centered_and_justified(|ui| {
-                    ui.label("This system has no visible models. Use the breadcrumbs to return to its parent.");
-                });
-                return;
-            }
-
-            // Snapshot origins + sinks BEFORE `ui` mutates the scene, so deleted
-            // nodes/edges can still be resolved for their write-back op.
-            state.canvas.read_only = show_scene;
-            state.canvas.show_controls = show_controls;
-            state.canvas.movable_layout = true;
-            let node_origin: HashMap<NodeId, String> = if show_scene { HashMap::new() } else { state
-                .canvas
-                .scene
-                .nodes()
-                .filter_map(|(id, n)| n.data.downcast_ref::<UsdPrimNodeData>().filter(|data| data.boundary.is_none()).and_then(|_| n.origin.clone()).map(|o| (*id, o)))
-                .collect() };
-            let edge_sinks: HashMap<EdgeId, EdgeSink> = if show_scene { HashMap::new() } else { state
-                .canvas
-                .scene
-                .edges()
-                .filter_map(|(id, _)| edge_sink(&state.canvas.scene, *id).map(|s| (*id, s)))
-                .collect() };
-            let full = ui.available_rect_before_wrap();
-            let gap = ui.spacing().item_spacing.x;
-            let side_width = ui.spacing().interact_size.x * 12.0;
-            let show_details = show_controls && state.details_open && full.width() > side_width * 2.2;
-            let graph_rect = if show_details { egui::Rect::from_min_max(full.min, egui::pos2(full.max.x - side_width - gap, full.max.y)) } else { full };
-            // Consume a pending frame-to-fit now that the real widget size is
-            // known (the producer can only guess it).
-            if let Some(target) = state.frame_request.take() {
-                let system = matches!(target, navigation::FrameTarget::System);
-                let (bounds, natural_scale) = match target {
-                    navigation::FrameTarget::Viewport(center, zoom) => { state.canvas.viewport.snap_to(center, zoom); (None, false) },
-                    navigation::FrameTarget::System => (state.canvas.scene.bounds(), false),
-                    navigation::FrameTarget::Node(key) => (state.canvas.scene.nodes().find(|(_, node)| projection::diagram_key(node) == Some(key.as_str())).map(|(_, node)| node.rect), true),
-                };
-                if let Some(bounds) = bounds {
-                    let rect = lunco_canvas::Rect::from_min_max(lunco_canvas::Pos::new(0.0, 0.0), lunco_canvas::Pos::new(graph_rect.width().max(1.0), graph_rect.height().max(1.0)));
-                    let (center, zoom) = state.canvas.viewport.fit_values(bounds, rect, 48.0);
-                    // One diagram unit per UI point is the natural card scale.
-                    state.canvas.viewport.snap_to(center, if natural_scale { zoom.min(1.0) } else { zoom });
-                }
-                state.system_fit = system.then(|| (state.canvas.viewport.center, state.canvas.viewport.zoom));
-            }
-
-            state.inspection.refresh(&state.canvas.scene);
-            if show_details {
-                let side = egui::Rect::from_min_max(egui::pos2(graph_rect.max.x + gap, full.min.y), full.max);
-                ui.scope_builder(egui::UiBuilder::new().max_rect(side), |ui| inspection::render(ui, ctx, state));
-            }
-            if show_controls && state.details_open && !show_details {
-                let mut open = state.details_open;
-                egui::Window::new("Connection details").open(&mut open).default_width(side_width).show(ui.ctx(), |ui| inspection::render(ui, ctx, state));
-                state.details_open = open;
-            }
-            let (response, events) = ui.scope_builder(egui::UiBuilder::new().max_rect(graph_rect), |ui| state.canvas.ui(ui)).inner;
-            state.canvas_rect = Some(lunco_canvas::Rect::from_min_max(lunco_canvas::Pos::new(response.rect.min.x, response.rect.min.y), lunco_canvas::Pos::new(response.rect.max.x, response.rect.max.y)));
-            groups::frames(ui, ctx, state, graph_rect);
-            runtime_interactions::paint(ui, state, graph_rect);
-            let activity_time=ctx.resource::<Time<Real>>().map(|time|time.elapsed_secs_f64()).unwrap_or_default();
-            activity::paint(ui, state, graph_rect,activity_time);
-            drop_assets::drop_ui(ui, &response, state, ctx);
-            if show_controls { inspection::connection_guidance(ui, &response, state); }
-            response.context_menu(|ui| inspection::context_menu(ui, ctx, state));
-            if events.is_empty() {
-                return;
-            }
-
-            for event in &events {
-                match event {
-                    SceneEvent::NodeMoved { id, new_min, .. } => {
-                        if let Some(group_id) = state.canvas.scene.node(*id).and_then(|n| n.data.downcast_ref::<UsdPrimNodeData>()).and_then(|data| data.group_id.as_ref()) {
-                            if let (Some(group), Some(host)) = (state.group_plan.iter().find(|g| &g.id == group_id), state.view_document.as_ref()) {
-                                if let Some(rect) = group.rect { ctx.trigger(groups::MoveConnectionGroup { view_id:host.document().id().raw(),group_id:group_id.clone(),dx:f64::from(new_min.x-rect.min.x),dy:f64::from(new_min.y-rect.min.y) }); }
-                            }
-                            continue;
-                        }
-                        if let Some(path) = state.canvas.scene.node(*id).and_then(projection::diagram_key).map(str::to_string) {
-                            if let Some(host) = state.view_document.as_ref() {
-                                ctx.trigger(view_files::MoveConnectionViewNode { view_id: host.document().id().raw(), view: state.selected_view.clone(), path, x: f64::from(new_min.x), y: f64::from(new_min.y) });
-                            }
-                        }
-                    }
-                    SceneEvent::NodeDoubleClicked { id } if state.diagram_mode => {
-                        if let (Some(key), Some(host)) = (state.canvas.scene.node(*id).and_then(projection::diagram_key), state.view_document.as_ref()) {
-                            ctx.trigger(navigation::OpenConnectionNode { view_id: host.document().id().raw(), key: key.into(), program_path: None });
-                        }
-                    }
-                    SceneEvent::ConnectionRejected { reason } => { state.last_error = Some(reason.clone()); }
-                    SceneEvent::PortActivated { port } => {
-                        if let (Some(host), Some(key)) = (&state.view_document, state.canvas.scene.node(port.node).and_then(projection::diagram_key)) {
-                            ctx.trigger(navigation::SelectConnectionElement { view_id: host.document().id().raw(), key: key.into(), port: Some(port.port.as_str().to_string()), reveal: false });
-                        }
-                    }
-                    SceneEvent::SelectionChanged(selection) => {
-                        if let Some(path) = selection.nodes().iter().next()
-                            .and_then(|id| state.canvas.scene.node(*id))
-                            .and_then(|node| node.origin.clone()) {
-                            if show_scene {
-                                if let Some(target) = state.entities.get(&path) {
-                                    ctx.trigger(lunco_scene_selection::SelectEntityTarget { target: *target, intent: lunco_scene_selection::SelectionIntent::Replace });
-                                }
-                            } else if let Some(preview) = preview {
-                                ctx.trigger(crate::selection::SelectUsdPrim { preview, path, extend: false, toggle: false });
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            if show_scene || events.iter().any(|event| matches!(event, SceneEvent::ConnectionRejected { .. })) {
-                return;
-            }
-            let (Some(doc), Some(edit_target)) = (state.doc, state.edit_target.clone()) else {
-                state.rebuild_view();
-                state.last_error = Some("No writable USD document target".into());
-                return;
-            };
-            let ops = match build_ops(
-                &state.canvas.scene,
-                &node_origin,
-                &edge_sinks,
-                &events,
-                &edit_target,
-            ) {
-                Ok(ops) => {
-                    state.last_error = None;
-                    ops
-                }
-                Err(error) => {
-                    state.rebuild_view();
-                    state.last_error = Some(error);
-                    return;
-                }
-            };
-            if ops.is_empty() {
-                return;
-            }
-            ctx.trigger(lunco_usd_core::commands::ApplyUsdOps {
-                doc_id: doc,
-                parent_gen: Some(state.generation),
-                label: "Edit USD connections".to_string(),
-                ops,
-            });
-        });
-    }
 }

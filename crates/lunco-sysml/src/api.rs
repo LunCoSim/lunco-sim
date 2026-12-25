@@ -9,14 +9,17 @@ use bevy::prelude::*;
 use lunco_api::diagnostics::diagnostic_api_value;
 use lunco_api::{ApiQueryError, ApiQueryProvider, ApiQueryRegistry, ApiQueryResult, api_param_u64};
 use lunco_api_core::{ApiErrorCode, ApiValue, api_value};
-use lunco_command_contracts::Ack;
-use lunco_core::{Command, on_command, register_commands};
+use lunco_command_contracts::{Ack, OpId};
+use lunco_core::{
+    ActiveCommandId, Command, CommandOutcome, CommandResults, on_command, register_commands,
+};
 use lunco_doc::{Document, DocumentId, FileBacked, OpenOutcome};
 use lunco_doc_bevy::{
     CloseDocument, DocumentRegistry, DocumentSaved, NewDocument, OpenFile, RedoDocument,
     SaveAsDocument, SaveDocument, UndoDocument,
 };
 use lunco_storage::Storage;
+use lunco_twin::{DocumentKindId, DocumentKindMeta, DocumentKindRegistry};
 
 use crate::{SysmlDocument, SysmlOp};
 
@@ -86,6 +89,22 @@ enum PreparedSysmlOpen {
 struct PendingSysmlOpen {
     request: SysmlOpenRequest,
     task: bevy::tasks::Task<Result<PreparedSysmlOpen, String>>,
+    /// The `OpenFile` commands that wait for this read.
+    commands: Vec<u64>,
+}
+
+/// Give every waiting `OpenFile` its terminal result.
+fn settle_opens(results: &mut CommandResults, ids: Vec<u64>, result: Result<DocumentId, String>) {
+    for id in ids {
+        results.record(id, result.clone().map(document_ack));
+    }
+}
+
+fn document_ack(doc: DocumentId) -> Ack {
+    Ack::with_data(
+        OpId::new(),
+        lunco_api_core::api_value!({ "doc_id": doc.raw() }),
+    )
 }
 
 register_commands!(
@@ -107,7 +126,23 @@ impl Plugin for SysmlApiPlugin {
             app,
             lunco_api::ApiQueryRegistryPlugin,
         );
-        app.init_resource::<PendingSysmlOpens>()
+        app.init_resource::<DocumentKindRegistry>();
+        app.world_mut()
+            .resource_mut::<DocumentKindRegistry>()
+            .register(
+                DocumentKindId::new("sysml"),
+                DocumentKindMeta {
+                    display_name: "SysML Model".into(),
+                    extensions: vec!["sysml", "kerml"],
+                    can_create_new: true,
+                    default_filename: Some("NewModel.sysml"),
+                    uri_scheme: None,
+                    manifest_section: None,
+                },
+            );
+        app.init_resource::<ActiveCommandId>()
+            .init_resource::<CommandResults>()
+            .init_resource::<PendingSysmlOpens>()
             .add_systems(Update, drain_pending_sysml_opens)
             .add_observer(on_browser_sysml_file);
         app.world_mut()
@@ -125,6 +160,8 @@ fn on_open_sysml_file(
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     connection: Option<Res<lunco_core_session::ClientConnection>>,
     replica: Option<Res<lunco_core_session::ReplicatedScene>>,
+    active: Res<ActiveCommandId>,
+    mut results: ResMut<CommandResults>,
 ) {
     let raw = &trigger.event().path;
     let path = match lunco_storage::file_uri_to_path(raw) {
@@ -149,11 +186,15 @@ fn on_open_sysml_file(
         workspace.as_deref().map(|workspace| &workspace.0),
         replication.as_ref(),
     );
-    if pending
+    if let Some(id) = active.get() {
+        results.insert(id, CommandOutcome::Pending);
+    }
+    if let Some(load) = pending
         .tasks
-        .iter()
-        .any(|load| matches!(&load.request, SysmlOpenRequest::File { path: captured_path, admission: captured } if captured_path == &path && captured == &admission))
+        .iter_mut()
+        .find(|load| matches!(&load.request, SysmlOpenRequest::File { path: captured_path, admission: captured } if captured_path == &path && captured == &admission))
     {
+        load.commands.extend(active.get());
         return;
     }
     let task_path = path.clone();
@@ -167,6 +208,7 @@ fn on_open_sysml_file(
     pending.tasks.push(PendingSysmlOpen {
         request: SysmlOpenRequest::File { path, admission },
         task,
+        commands: active.get().into_iter().collect(),
     });
 }
 
@@ -232,6 +274,7 @@ fn on_browser_sysml_file(
     pending.tasks.push(PendingSysmlOpen {
         request: identity,
         task,
+        commands: Vec::new(),
     });
 }
 
@@ -253,6 +296,7 @@ fn drain_pending_sysml_opens(
     mut workspace: Option<ResMut<lunco_workspace::WorkspaceResource>>,
     connection: Option<Res<lunco_core_session::ClientConnection>>,
     replica: Option<Res<lunco_core_session::ReplicatedScene>>,
+    mut results: ResMut<CommandResults>,
     mut commands: Commands,
 ) {
     if pending.tasks.is_empty() {
@@ -267,6 +311,7 @@ fn drain_pending_sysml_opens(
             None => waiting.push(load),
             Some(Err(error)) => {
                 error!("[sysml] {error}");
+                settle_opens(&mut results, load.commands, Err(error.clone()));
                 if matches!(load.request, SysmlOpenRequest::Browser { .. }) {
                     lunco_core::trigger_runtime_error(
                         &mut commands,
@@ -284,10 +329,12 @@ fn drain_pending_sysml_opens(
                     workspace.as_deref().map(|workspace| &workspace.0),
                     replication.as_ref(),
                 ) {
-                    warn!(
-                        "[sysml] {} belongs to a retired runtime owner",
+                    let error = format!(
+                        "{} belongs to a retired runtime owner",
                         resolved.path.display()
                     );
+                    warn!("[sysml] {error}");
+                    settle_opens(&mut results, load.commands, Err(error));
                     continue;
                 }
                 if let Some(doc) = registry.doc_for_file(&resolved.path)
@@ -302,12 +349,15 @@ fn drain_pending_sysml_opens(
                         })
                     })
                 {
-                    warn!(
-                        "[sysml] refusing to rebind dirty document {doc} to a different runtime owner"
+                    let error = format!(
+                        "refusing to rebind dirty document {doc} to a different runtime owner"
                     );
+                    warn!("[sysml] {error}");
+                    settle_opens(&mut results, load.commands, Err(error));
                     continue;
                 }
                 let (doc, outcome) = registry.open_file(resolved.path.clone(), source);
+                settle_opens(&mut results, load.commands, Ok(doc));
                 if outcome != OpenOutcome::KeptUnparsable
                     && let Some(workspace) = workspace.as_deref_mut()
                     && let Some(host) = registry.host(doc)
@@ -374,6 +424,8 @@ fn on_new_sysml_document(
     workspace: Option<ResMut<lunco_workspace::WorkspaceResource>>,
     connection: Option<Res<lunco_core_session::ClientConnection>>,
     replica: Option<Res<lunco_core_session::ReplicatedScene>>,
+    active: Res<ActiveCommandId>,
+    mut results: ResMut<CommandResults>,
 ) {
     if trigger.event().kind != "sysml" {
         return;
@@ -389,13 +441,16 @@ fn on_new_sysml_document(
         workspace.as_deref().map(|workspace| &workspace.0),
         replication.as_ref(),
     ) {
-        warn!("[sysml] document creation owner is retired");
+        let error = "document creation owner is retired".to_owned();
+        warn!("[sysml] {error}");
+        settle_opens(&mut results, active.get().into_iter().collect(), Err(error));
         return;
     }
     let doc = registry.allocate(
         "package Untitled {\n}\n".to_owned(),
         lunco_doc::PathlessOrigin::untitled(format!("Untitled-{next}.sysml")),
     );
+    settle_opens(&mut results, active.get().into_iter().collect(), Ok(doc));
     if let Some(mut workspace) = workspace {
         if let Some(host) = registry.host(doc) {
             let origin = host.document().origin().clone();

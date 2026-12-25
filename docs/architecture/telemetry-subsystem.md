@@ -164,14 +164,14 @@ rather than restarting a full catalog build. Unaffected row descriptors and labe
 remain retained. View caches compare selected entity identities and their current USD paths.
 Selection changes only the view's focus membership and visible-row index;
 they do not prepare descriptors or replace the domain tree. Live sample values are read from
-`SignalRegistry` when visible rows paint.
+`SignalRegistry` for the listed rows, ten times a second while the panel is on screen.
 
 “Preparing telemetry channels” appears only before the first rows are available. Existing rows
 remain available throughout descriptor updates. Scene retirement cancels workers, clears the
 index and dependency maps, and advances the presentation key so panel caches cannot display
-an outgoing scene. Selected sources, preview points and derived row buffers
-live in the registered `TelemetryBrowserState` resource, so teardown releases
-them immediately even while the panel is hidden. Display preferences
+an outgoing scene. The chosen channel and the listed rows live in the registered
+`TelemetryBrowserState` resource, so teardown releases them immediately even
+while the panel is hidden. Display preferences
 retain their application lifetime. `InspectTelemetryCatalog` exposes read-only queue state, indexed/displayed
 counts, preparation counters, and capture/worker/commit timings. Its optional `signal` parameter
 returns matching descriptors with explicit entity identities, including multiple owners of the
@@ -226,12 +226,9 @@ resource and its entities carry `SceneOwned`. Scene reload drops the transient
 playback; document closure drops that document's playback signals and entity.
 Completed experiment trajectories remain queryable from experiment history.
 
-Derived visualization histories and async plot builds live in the viz owner's
-scoped `scene_data` store, together with canvas signal/value snapshots, interests,
-queued input writes and plot-drop requests. Final scene-resource retirement
-drops this store in every egui context and clears telemetry drag payloads and
-native plot interaction memory, even when the corresponding widget is hidden.
-Restarted clocks therefore start with fresh plot bounds. Add future scene-derived
+Derived histories of the egui sparklines live in the viz owner's scoped
+`scene_data` store. Final scene-resource retirement drops this store in every
+egui context, even when the corresponding widget is hidden. Add future scene-derived
 widget state through that store so it inherits cleanup; layout preferences and
 saved plot configurations retain their application lifetime.
 

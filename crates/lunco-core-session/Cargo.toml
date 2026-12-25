@@ -14,6 +14,7 @@ lunco-core-runtime = { path = "../lunco-core-runtime" }
 lunco-time = { path = "../lunco-time" }
 lunco-control-core = { path = "../lunco-control-core" }
 lunco-port-core = { path = "../lunco-port-core" }
+lunco-telemetry-core = { path = "../lunco-telemetry-core" }
 lunco-hooks = { path = "../lunco-hooks", features = ["bevy"] }
 bincode = { workspace = true }
 serde = { workspace = true }

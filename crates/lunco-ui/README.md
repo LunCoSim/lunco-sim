@@ -17,7 +17,8 @@ directions.
 | `actions`, `forms`, `values`, `collections` | Buttons, forms, screen values and repeated rows |
 | `text_input`, `checkbox`, `slider`, `number` (also vectors), `color`, `select`, `choice`, `menu`, `tooltip`, `chart`, `table` | The elements; `controls` holds what the form controls share and `popup` what opens under one |
 | `visibility`, `huds`, `capture`, `diagnostics`, `ui_probe` | Visibility, HUD menu, recording, errors and test commands |
-| `modal`, `log`, `busy`, `egui_images`, `view_sync` | egui helpers for panels that are still drawn with egui |
+| `modal`, `system_layer`, `images`, `property_panel` | The dialog queue, the system layer, pictures and resource addresses, panels made of property rows |
+| `log`, `busy`, `view_sync` | Helpers for panels that are still drawn with egui |
 
 Authoring guide:
 [`docs/architecture/runtime-authored-ui.md`](../../docs/architecture/runtime-authored-ui.md).

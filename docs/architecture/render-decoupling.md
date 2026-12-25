@@ -21,7 +21,8 @@ dev-only `bevy_pbr`), reporting a regression that is not one.
 
 `naga` remains through `bevy_shader`, which owns WESL linking and shader-cache
 preparation without a GPU. The headless asset plugin installs the native
-`ShaderLoader`; `ValidateAsset` uses the shared WESL syntax frontend. Source edits
+`ShaderLoader`; `ValidateAsset` uses the shared WESL syntax frontend. The windowed
+application passes its shader compiler to `luncosim --validate`. Source edits
 retain native dependency handles before publication. GPU compilation and pipeline
 validation remain render-owned.
 
@@ -655,7 +656,7 @@ whose dependency closure can express the contract:
 | `lunco-luncosim` | process/CLI dispatch | simulation rules or renderer/window composition |
 | `lunco-luncosim-ui` | window/render composition, input-focus plugins, and interactive shell assembly | headless simulation rules, application presentation bridges, or a second runtime loop |
 | `lunco-luncosim-presentation` | application-edge status, environment, camera/light, terrain-horizon, capture, and scene presentation bridges | headless simulation rules or reusable shell contracts |
-| `lunco-updater` | optional native update startup and update presentation | ordinary UI builds, headless runtime, or update policy in simulation core |
+| `lunco-updater` | optional native update startup, checks and installation | presentation, ordinary UI builds, headless runtime, or update policy in simulation core |
 | `lunco-scripting-bridge-core` | interpreter-free language-neutral world bridge mechanism | authored policy, language runtimes, or render/UI dependencies |
 | `lunco-scripting-bridge-spatial` | active-frame pose, navigation, geolocation, and entity projections | generic reflection, language runtime, or render/UI policy |
 | `lunco-scripting-bridge-time` | deterministic simulation-clock and clock-domain projections | spatial pose, authored policy, language runtime, or render/UI dependencies |
@@ -936,7 +937,7 @@ And the last edge before that one was a **single billboard `Text2d` label on a s
 text label. **Only `cargo tree` sees any of this.**
 
 Hence [`scripts/check_render_decoupling.sh`](../../scripts/check_render_decoupling.sh):
-it asserts the server links none of `wgpu`/`bevy_render`/`bevy_pbr`/`bevy_core_pipeline`/`egui`/`winit`,
+it asserts the server links none of `wgpu`/`bevy_render`/`bevy_pbr`/`bevy_core_pipeline`/`egui`/`winit`/`bevy_input_focus`,
 and that `bevy_pbr` remains confined to the explicit render boundaries (`lunco-render-bevy`,
 `lunco-workbench`, the GUI application, and USD visual dev targets). The review's central lesson was
 *the craft is high, the enforcement is absent.* This is the enforcement.
@@ -954,11 +955,10 @@ owned by the `lunco-luncosim` application shell, while
 renderer-independent domain composition is installed by
 `lunco-luncosim-simulation`; the simulation crates contain no GUI conditionals.
 
-Graph and camera HUDs share `lunco_theme::hud_window_frame`, the graph HUD's
-single toolbar, native resize/move behavior, `+` and `×` controls. Camera source
-selection occupies the graph parameter-picker position; resolution occupies
-the history-window position and Style configures its image. Camera titles are
-in that toolbar rather than a second native title bar.
+Camera HUDs draw in `lunco_theme::hud_window_frame` with one toolbar: source
+selection, resolution, Style for the image, `+` and `×`. Camera titles are
+in that toolbar rather than a second native title bar. Graph HUDs are runtime
+UI window surfaces with the same `+` and `×` controls.
 
 Live line-plot decimation uses the visible time interval and absolute-time
 buckets. Appending samples or sliding the time window preserves every completed

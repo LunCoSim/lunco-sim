@@ -10,20 +10,19 @@ Status legend: **Implemented** (built, in tree) · **Partial** (core built, gaps
 | 003 | Simple Astronaut Character | Partial | avatar = camera/intents/recording only; no IK/skeleton/anim |
 | 004 | Technical Logging | Partial | bevy `tracing` only; no OpenTelemetry/Jaeger |
 | 005 | Multiplayer Core | Implemented (historical) | |
-| 007 | Scenario Orchestration | Superseded | RON/BSN + Verifier replaced by rhai ScenarioDriver/ScenarioRuntime + MCP `run_scenario` (see `docs/scripting-guide.md`) |
-| 008 | Developer Experience | Partial | scripting is rhai, not Lua/Python |
-| 009 | Coordinate Frame Tree | Partial | `big_space` floating-origin built; named TF-tree types absent |
+| 008 | Developer Experience | Partial | Rhai is the scripting language; Python programs run only in builds with the `python` feature; no Lua |
+| 009 | Coordinate Frame Tree | Partial | `big_space` floating origin and a celestial `FrameTree` built; no joint-level TF tree |
 | 010 | Authority / RBAC | Implemented | |
 | 011 | Interactive Tutorials | Implemented | authored Rhai scenarios under `assets/tutorials`, cataloged by the application menu and launched through generic `RunScenarioAsset` + USD scene transitions; no tutorial crate or USD tutorial schema |
-| 012 | Sensor-to-Dashboard | Partial | telemetry bridge + scalar sensing; no camera/RGB sensors, no OpenMCT/Grafana |
-| 013 | SysML Integration | Not built | overlaps 017 (interop/model mapping) |
+| 012 | Sensor-to-Dashboard | Partial | telemetry bridge, scalar sensing and live camera feeds built; no OpenMCT or Grafana connector |
+| 013 | SysML Integration | Partial | SysML v2 parsing, requirements with verification links, reports and constraint lowering to Modelica built; scenes are not built from SysML; overlaps 017 (interop/model mapping) |
 | 014 | Modelica Simulation | Implemented | rumoca runtime |
 | 015 | Realtime Assembly | Partial | spawn/catalog/gizmo built; no snap-assembly/auto-wiring; overlaps 031 |
 | 017 | Advanced Interop (Robotics/Kinematics) | Partial | USD export built; URDF/ROS2/DDS planned; overlaps 013 |
 | 018 | Astronomical Environment | Implemented | |
 | 020 | World State & Replay | Partial | doc journal + snapshot + replay; no ECS WorldSnapshot/MCAP |
-| 021 | Asset Pipeline | Partial | sourcing/caching of Modelica source libraries built; no decimation/KTX/GIS |
-| 025 | Terramechanics | Partial | wheel kinematics built; Bekker-Wong soil absent |
+| 021 | Asset Pipeline | Partial | dataset downloads and caching, GeoTIFF terrain and imagery processing built; no geometry decimation or KTX output |
+| 025 | Terramechanics | Partial | wheel–soil contact with sinkage, shear and lateral force built (`LunCo.Mobility.RegolithWheelContact`); used by both wheel types on ground with a soil material |
 | 030 | USD Scene Integration | Implemented | |
 | 031 | Sandbox Editing Tools | Implemented | overlaps 015 (spawn/assembly) |
 | 032 | Model Source Listing & Unified Open | Implemented (historical) | |

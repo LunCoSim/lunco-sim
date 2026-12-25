@@ -1,93 +1,95 @@
 #!/usr/bin/env bash
-# Guard against regressions in the StatusBus loading-lifecycle invariant.
+# Every background task of the UI layer must show that it is running.
 #
-# Rule: any `AsyncComputeTaskPool::get().spawn(...)` whose output
-# eventually surfaces in a UI panel must register a `StatusBus`
-# `BusyHandle` (typically via
-# `lunco_status_core::tracked_task::spawn_tracked[_cancellable]`).
-# Without that, the panel's overlay can flicker through "empty" or
-# "missing" while work is still in flight.
+# A panel that starts work with `AsyncComputeTaskPool::get()` and says nothing
+# looks empty or finished while the work is still in flight. Start such work
+# with `lunco_status_core::tracked_task::spawn_tracked[_cancellable]`, which
+# keeps a `StatusBus` entry for the lifetime of the task.
 #
-# This check is a structural reminder, not a perfect static analysis.
-# It greps for bare `AsyncComputeTaskPool::get().spawn(` and fails
-# unless every match is on the allowlist below — with a comment
-# explaining the exception (handle is minted at the binding insert
-# site, work doesn't surface in the UI, doctest, etc.).
+# Checked crates are the UI crates and every crate that names
+# `lunco-status-core`. Other crates cannot reach the status bus: they publish
+# their own typed state (readiness holds, `pending` query fields, command
+# results), and the UI crate that shows it is checked here.
+#
+# This is a structural reminder, not a full static analysis. Tests and comments
+# are skipped. A task that needs no status entry is listed below with the number
+# of pool uses accepted in its file and the reason, so a new one in the same
+# file still fails, and so does an entry that is no longer needed.
 #
 # Usage: scripts/check_no_bare_spawn.sh
-# Wire into CI / pre-commit as needed.
 
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT"
+cd "$(dirname "$0")/.."
 
-# Allowlist format: one `path[:line]` per entry, '#' comments allowed.
-# Paths are relative to repo root. Prefer whole-file entries (stable
-# across line shifts) and group the justifications for every spawn
-# in that file under a single comment. Update when a new legitimate
-# spawn site is added — and add a comment explaining why it doesn't
-# need spawn_tracked.
-ALLOWLIST=$(cat <<'EOF'
-# Wrapper itself — this is THE primitive every caller goes through.
-crates/lunco-status-core/src/tracked_task.rs
-
-# Doc-comment reference (line 65) + doctest fixture (line 202).
-crates/lunco-cache/src/lib.rs
-
-# DrillIn / Duplicate / FileLoad spawns. The BusyHandle is minted at
-# the binding-insert site (DrillInBinding._busy / DuplicateBinding._busy
-# / OpeningState::FileLoad._busy) so the bus is busy for the full
-# parse stage — the spawn itself does not own the handle.
-crates/lunco-modelica-ui/src/ui/commands/lifecycle.rs
-crates/lunco-modelica-ui/src/ui/panels/canvas_diagram/loads.rs
-crates/lunco-modelica-ui/src/ui/panels/package_browser/mod.rs
-
-# Background image (port icon) decode. Result lands in an asset cache;
-# no overlay state depends on the spawn completing within a frame.
-# Sweep into spawn_tracked with BusyScope::Global if a future
-# UI surface starts to care about decode progress.
-crates/lunco-modelica-ui/src/ui/image_loader.rs
-
-# Diagnostics panel background work — populates a sidebar list that
-# is itself displayed only when non-empty; no "loading" affordance
-# yet to keep honest. Migrate when the panel grows one.
-crates/lunco-modelica-ui/src/ui/panels/diagnostics.rs:308
-
-# Doc comment / example, not a real spawn.
-crates/lunco-modelica-core/src/engine_resource.rs:98
+# `path count`, with the reason above it.
+ACCEPTED=$(cat <<'EOF'
+# The tracked primitives themselves.
+crates/lunco-status-core/src/tracked_task.rs 3
+# Background refinement of terrain shading; no panel waits for it.
+crates/lunco-luncosim-presentation/src/terrain_horizon.rs 1
+# The diagram query publishes `layout_pending`; the cards stay drawn meanwhile.
+crates/lunco-luncosim-edit-ui/src/ui/connection_canvas/layout.rs 1
+# The tree keeps its last rows while the next ones are derived.
+crates/lunco-luncosim-edit-ui/src/ui/entity_list.rs 1
+# Curve views publish their own status per request.
+crates/lunco-luncosim-edit-ui/src/script_tools.rs 1
+# Plots keep drawing the last points while new ones are read.
+crates/lunco-viz/src/plot_charts.rs 1
+# The browser says "Preparing telemetry channels…" until its first rows.
+crates/lunco-viz/src/telemetry_browser.rs 1
+# The task is the operating system's own file dialog.
+crates/lunco-workbench-file-dialog/src/lib.rs 1
+# The tab shows a spinner while its file is read or written.
+crates/lunco-workbench-text-editor/src/lib.rs 2
+# Workspace state is restored and saved without a panel; exit waits for it.
+crates/lunco-workbench-state/src/lib.rs 3
+# The perspective query publishes `preparing`; the current layout stays.
+crates/lunco-workbench/src/authored_perspectives.rs 1
+# The binding that owns the result holds the status entry through the parse.
+crates/lunco-modelica-ui/src/ui/commands/lifecycle.rs 2
+# The library tree marks the folder it is loading.
+crates/lunco-modelica-ui/src/ui/panels/package_browser/mod.rs 1
 EOF
 )
 
-# Build "path:line" set of allowed sites. Comments + blank lines stripped.
-allowed=$(echo "$ALLOWLIST" | grep -vE '^\s*(#|$)' | sed 's/[[:space:]]\+$//')
+UI_CRATE_RE='^lunco-(ui|theme|canvas|viz|workbench.*|.*-ui)$'
 
-# Find every match. We track file:line; whole-file allowlist entries
-# (no `:line`) match any line in that file.
-violations=0
-while IFS=: read -r file line _; do
-    [[ -z "$file" ]] && continue
-    match="$file:$line"
-    if echo "$allowed" | grep -qxF "$match"; then
-        continue
+found="$(for manifest in crates/*/Cargo.toml; do
+    crate_dir="${manifest%/Cargo.toml}"
+    if [[ "${crate_dir#crates/}" =~ $UI_CRATE_RE ]] || grep -q '^lunco-status-core' "$manifest" \
+        || [[ "$crate_dir" == crates/lunco-status-core ]]; then
+        find "$crate_dir/src" -name '*.rs' -print
     fi
-    if echo "$allowed" | grep -qxF "$file"; then
-        continue
-    fi
-    if [[ $violations -eq 0 ]]; then
-        echo "error: bare AsyncComputeTaskPool::get().spawn(...) outside allowlist."
-        echo "       Route the spawn through lunco_status_core::tracked_task::spawn_tracked"
-        echo "       (or add the site to scripts/check_no_bare_spawn.sh with a justification)."
-        echo
-    fi
-    violations=$((violations + 1))
-    echo "  $match"
-done < <(grep -rnF "AsyncComputeTaskPool::get().spawn(" crates/ --include='*.rs' || true)
+done | sort | while IFS= read -r file; do
+    awk -v file="$file" '
+        /^#\[cfg\(test\)\]/ { test_next = 1; next }
+        test_next && /^(pub )?mod [a-z_]+ \{/ { exit }
+        { test_next = 0; code = $0; sub(/\/\/.*/, "", code) }
+        code ~ /AsyncComputeTaskPool::get\(\)/ { print file, NR }
+    ' "$file"
+done)"
 
-if [[ $violations -gt 0 ]]; then
-    echo
-    echo "$violations violation(s)."
-    exit 1
-fi
-
-echo "ok — every bare pool.spawn is accounted for."
+awk '
+    NR == FNR {
+        if ($0 !~ /^#/ && NF) accepted[$1] = $2
+        next
+    }
+    NF { count[$1]++; lines[$1] = lines[$1] " " $2 }
+    END {
+        for (file in count) if (count[file] > accepted[file] + 0) {
+            printf "  FAIL  %s: %d untracked task(s), %d accepted; lines%s\n", file, count[file], accepted[file], lines[file]
+            failed = 1
+        }
+        for (file in accepted) if (count[file] + 0 < accepted[file]) {
+            printf "  FAIL  %s: accepts %d but has %d; lower or remove its entry\n", file, accepted[file], count[file]
+            failed = 1
+        }
+        if (failed) {
+            print "Start the task with lunco_status_core::tracked_task::spawn_tracked, or"
+            print "accept it in scripts/check_no_bare_spawn.sh with the reason."
+            exit 1
+        }
+        print "ok - every background task of the UI layer shows that it is running."
+    }
+' <(echo "$ACCEPTED") <(echo "$found")

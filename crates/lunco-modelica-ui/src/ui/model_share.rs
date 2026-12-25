@@ -72,7 +72,7 @@ fn on_copy_share_link(trigger: On<CopyShareLink>, mut commands: Commands) {
 
 /// Copy `text` to the OS clipboard (native, via `arboard`).
 #[cfg(not(target_arch = "wasm32"))]
-fn copy_to_clipboard(text: &str) {
+pub(crate) fn copy_to_clipboard(text: &str) {
     match arboard::Clipboard::new().and_then(|mut cb| cb.set_text(text.to_string())) {
         Ok(()) => {}
         Err(e) => bevy::log::warn!("[model_share] clipboard write failed: {e}"),
@@ -83,7 +83,7 @@ fn copy_to_clipboard(text: &str) {
 /// Fire-and-forget: in a real user gesture (a menu click) the browser
 /// grants the write without a prompt.
 #[cfg(target_arch = "wasm32")]
-fn copy_to_clipboard(text: &str) {
+pub(crate) fn copy_to_clipboard(text: &str) {
     let Some(win) = web_sys::window() else { return };
     let promise = win.navigator().clipboard().write_text(text);
     wasm_bindgen_futures::spawn_local(async move {

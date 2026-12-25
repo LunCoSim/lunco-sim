@@ -70,7 +70,14 @@ fn main() -> lunco_luncosim_core::AppExit {
                     std::process::exit(1);
                 }
             };
-            std::process::exit(lunco_scene_validation::validate::run_cli(&hooks, &paths));
+            #[cfg(feature = "ui")]
+            let shaders: Option<lunco_scene_validation::shader_check::ShaderCheck> =
+                Some(lunco_luncosim_ui::check_shaders);
+            #[cfg(not(feature = "ui"))]
+            let shaders = None;
+            std::process::exit(lunco_scene_validation::validate::run_cli(
+                &hooks, &paths, shaders,
+            ));
         }
     }
     lunco_luncosim::run()

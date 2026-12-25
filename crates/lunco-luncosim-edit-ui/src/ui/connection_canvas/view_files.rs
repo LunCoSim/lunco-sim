@@ -2,10 +2,11 @@
 
 use super::{UsdCanvasSessionState, UsdCanvasState};
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
 use lunco_core::{ActiveCommandId, Command, CommandResults, on_command, register_commands};
 use lunco_doc::diagram_view::{DiagramPosition, DiagramView, DiagramViewOp, DiagramViews};
 use lunco_doc::{Ack, Document, DocumentId, Mutation, OpId};
+use lunco_status_core::status_bus::{BusyScope, StatusBus};
+use lunco_status_core::tracked_task::{TrackedTask, spawn_tracked};
 
 /// Create an independent named scope and layout in the bound diagram view document.
 #[Command(default, window)]
@@ -13,16 +14,6 @@ pub struct CreateConnectionView {
     pub view_id: u64,
     pub name: String,
     pub scope: String,
-}
-/// Place a diagram card by its stable view key without modifying USD.
-#[Command(default, window)]
-pub struct MoveConnectionViewNode {
-    pub view_id: u64,
-    pub view: String,
-    /// InspectConnectionDiagram node key; boundary keys include their interface role.
-    pub path: String,
-    pub x: f64,
-    pub y: f64,
 }
 /// Undo or redo a view-document edit independently of source-document history.
 #[Command(default, window)]
@@ -91,45 +82,6 @@ fn create_view(
         Ok(ack)
     })();
     report(state, &result);
-    result
-}
-
-#[on_command(MoveConnectionViewNode)]
-fn move_node(
-    trigger: On<MoveConnectionViewNode>,
-    mut views: ResMut<UsdCanvasState>,
-) -> Result<Ack, String> {
-    let cmd = trigger.event();
-    let state = state_for(&mut views, cmd.view_id)?;
-    let result = (|| {
-        if !state
-            .canvas
-            .scene
-            .nodes()
-            .any(|(_, node)| super::projection::diagram_key(node) == Some(cmd.path.as_str()))
-        {
-            return Err("Moved node is absent from the current diagram".into());
-        }
-        if cmd.x.abs() > f64::from(f32::MAX) || cmd.y.abs() > f64::from(f32::MAX) {
-            return Err("Position exceeds the canvas rendering range".into());
-        }
-        state
-            .view_document
-            .as_mut()
-            .ok_or("View document is unavailable")?
-            .apply(Mutation::local(DiagramViewOp::SetPosition {
-                view: cmd.view.clone(),
-                path: cmd.path.clone(),
-                position: Some(DiagramPosition { x: cmd.x, y: cmd.y }),
-            }))
-            .map_err(|error| error.to_string())
-    })();
-    report(state, &result);
-    if result.is_err() {
-        state.rebuild_view();
-    } else {
-        state.restore_placements();
-    }
     result
 }
 
@@ -452,7 +404,7 @@ struct FileResult {
 struct PendingViewFile {
     lease: super::CanvasSourceLease,
     command_id: Option<u64>,
-    task: Task<FileResult>,
+    task: TrackedTask<FileResult>,
 }
 #[derive(Resource, Default)]
 pub struct PendingViewFiles {
@@ -506,6 +458,7 @@ fn view_file(
     trigger: On<ConnectionViewFile>,
     mut views: ResMut<UsdCanvasState>,
     mut pending: ResMut<PendingViewFiles>,
+    mut status: ResMut<StatusBus>,
     command: Res<ActiveCommandId>,
     mut results: ResMut<CommandResults>,
 ) {
@@ -564,53 +517,63 @@ fn view_file(
         let path = cmd.path.clone();
         let save = cmd.save;
         let command_id = command.get();
+        let label = format!(
+            "{} diagram view {path}",
+            if save { "Saving" } else { "Loading" }
+        );
         pending.tasks.insert(
             cmd.view_id,
             PendingViewFile {
                 lease,
                 command_id,
-                task: AsyncComputeTaskPool::get().spawn(async move {
-                    let mut loaded = None;
-                    let mut warnings = Vec::new();
-                    let result = (|| -> Result<(), String> {
-                        let file = std::path::Path::new(&path);
-                        if save {
-                            data.validate().map_err(|error| error.to_string())?;
-                            let bytes =
-                                toml::to_string_pretty(&data).map_err(|error| error.to_string())?;
-                            lunco_storage::write_file_sync(file, bytes.as_bytes())
-                                .map_err(|error| error.to_string())?;
-                        } else {
-                            match lunco_storage::read_text_file_sync(file) {
-                                Ok(text) => {
-                                    let (imported, issues) = read_views(&text, &data.source);
-                                    warnings = issues;
-                                    loaded = Some(imported);
-                                }
-                                Err(error) => {
-                                    warnings.push(format!(
-                                        "View file unavailable: {error}; using automatic layout"
-                                    ));
-                                    loaded = Some(
-                                        lunco_doc::diagram_view::DiagramViewDocument::new(
-                                            data.source.clone(),
-                                        )
-                                        .data()
-                                        .clone(),
-                                    );
+                task: spawn_tracked(
+                    &mut status,
+                    BusyScope::Global,
+                    "connection-view",
+                    label,
+                    async move {
+                        let mut loaded = None;
+                        let mut warnings = Vec::new();
+                        let result = (|| -> Result<(), String> {
+                            let file = std::path::Path::new(&path);
+                            if save {
+                                data.validate().map_err(|error| error.to_string())?;
+                                let bytes = toml::to_string_pretty(&data)
+                                    .map_err(|error| error.to_string())?;
+                                lunco_storage::write_file_sync(file, bytes.as_bytes())
+                                    .map_err(|error| error.to_string())?;
+                            } else {
+                                match lunco_storage::read_text_file_sync(file) {
+                                    Ok(text) => {
+                                        let (imported, issues) = read_views(&text, &data.source);
+                                        warnings = issues;
+                                        loaded = Some(imported);
+                                    }
+                                    Err(error) => {
+                                        warnings.push(format!(
+                                            "View file unavailable: {error}; using automatic layout"
+                                        ));
+                                        loaded = Some(
+                                            lunco_doc::diagram_view::DiagramViewDocument::new(
+                                                data.source.clone(),
+                                            )
+                                            .data()
+                                            .clone(),
+                                        );
+                                    }
                                 }
                             }
+                            Ok(())
+                        })();
+                        FileResult {
+                            data: loaded,
+                            path,
+                            generation,
+                            result,
+                            warnings,
                         }
-                        Ok(())
-                    })();
-                    FileResult {
-                        data: loaded,
-                        path,
-                        generation,
-                        result,
-                        warnings,
-                    }
-                }),
+                    },
+                ),
             },
         );
         state.last_error = None;
@@ -647,7 +610,9 @@ pub fn poll_view_files(
         .tasks
         .iter_mut()
         .filter_map(|(id, pending)| {
-            future::block_on(future::poll_once(&mut pending.task))
+            pending
+                .task
+                .poll_once()
                 .map(|result| (*id, pending.lease, pending.command_id, result))
         })
         .collect();
@@ -721,7 +686,7 @@ pub fn poll_view_files(
     }
 }
 
-register_commands!(create_view, move_node, undo_view, view_file);
+register_commands!(create_view, undo_view, view_file);
 pub fn init_view_commands(app: &mut App) {
     use lunco_core::AppSceneExt;
     super::drop_assets::init(app);
@@ -748,7 +713,7 @@ impl lunco_api::queries::ApiQueryProvider for InspectConnectionDiagram {
         "InspectConnectionDiagram"
     }
     fn schema(&self) -> lunco_api_core::ApiQuerySchema {
-        lunco_api_core::ApiQuerySchema { name: self.name().into(), description: Some("Inspect the active Connections source, named views, system interfaces, program facets and rendered node/port coordinates".into()), parameters: Some(Vec::new()), exactly_one_of: Vec::new(), response: Some("{ built, source_generation, presentation, local_connection_count, hidden_local_connection_count, live_values, animate_changes, active_scene, source, view_id, view, scope, viewport:{center_x,center_y,zoom}, variants:[{name,selection}], variant_error, definitions:[{name,scope,include_descendants,positions:[{path,x,y}]}], groups:[{id,label,key,members,collapsed,internal_links,feedback_links}], nodes:[{path,key,role,accent,icon_program,has_modelica_icon,local_binding_count,label,x,y,width,height,screen_x,screen_y,ports:[{name,kind,x,y,screen_x,screen_y}],programs:[{path,backend,source,issue}]}], connections:[{source,source_key,source_port,target,target_key,target_port,kind,emphasized,visible,route:[{x,y}],local,status,source_value,target_value,source_unit,target_unit,failure,animating}], selection:{key,port,connection_count}, editing, edit_target, connection_count, rendered_connection_count, unresolved_links, runtime_interactions_enabled, runtime_interaction_revision, runtime_interactions:[{scenario,target,kind,scenario_key,target_key,visible,semantics}], runtime_interaction_groups:[{scenario_key,target_key,kind,count}], rendered_runtime_interaction_count, runtime_interaction_issues, error }".into()) }
+        lunco_api_core::ApiQuerySchema { name: self.name().into(), description: Some("Inspect the active Connections source, named views, system interfaces, program facets and rendered node/port coordinates".into()), parameters: Some(Vec::new()), exactly_one_of: Vec::new(), response: Some("{ built, source_generation, presentation, local_connection_count, hidden_local_connection_count, live_values, animate_changes, active_scene, source, view_id, view, scope, viewport:{center_x,center_y,zoom}, variants:[{name,selection}], variant_error, definitions:[{name,scope,include_descendants,positions:[{path,x,y}]}], groups:[{id,label,key,members,collapsed,internal_links,feedback_links}], nodes:[{path,key,role,accent,icon_program,has_modelica_icon,local_binding_count,label,x,y,width,height,screen_x,screen_y,ports:[{name,kind,x,y,screen_x,screen_y}],programs:[{path,backend,source,issue}]}], connections:[{source,source_key,source_port,target,target_key,target_port,kind,emphasized,visible,local,status,source_value,target_value,source_unit,target_unit,failure,animating}], selection:{key,port,connection_count}, editing, edit_target, connection_count, rendered_connection_count, unresolved_links, runtime_interactions_enabled, runtime_interaction_revision, runtime_interactions:[{scenario,target,kind,scenario_key,target_key,visible,semantics}], runtime_interaction_groups:[{scenario_key,target_key,kind,count}], rendered_runtime_interaction_count, runtime_interaction_issues, error }".into()) }
     }
     fn execute(
         &self,
@@ -827,15 +792,7 @@ impl lunco_api::queries::ApiQueryProvider for InspectConnectionDiagram {
             let target = full.node(edge.to.node)?;
             let kind = edge.data.downcast_ref::<super::projection::UsdWireData>()?.kind;
             let row=rows.get(id)?;
-            let route = state.canvas.scene.edge(*id).and_then(|visible| {
-                let (from, to) = state.canvas.scene.edge_endpoint_positions(visible)?;
-                Some(std::iter::once(from)
-                    .chain(visible.waypoints.iter().copied())
-                    .chain(std::iter::once(to))
-                    .map(|point| api_value!({ "x":point.x,"y":point.y }))
-                    .collect::<Vec<_>>())
-            });
-            Some(api_value!({ "source": source.origin.clone(), "source_key": super::projection::diagram_key(source), "source_port": edge.from.port.as_str(), "target": target.origin.clone(), "target_key": super::projection::diagram_key(target), "target_port": edge.to.port.as_str(), "kind": format!("{kind:?}"), "emphasized": selected_edges.contains(id), "visible":state.canvas.scene.edge(*id).is_some(), "route":route, "local":row.local,"status":state.activity.status(state.doc.is_some(),row),"source_value":state.activity.ports.get(&row.source).and_then(|sample|sample.value),"target_value":state.activity.ports.get(&row.target).and_then(|sample|sample.value),"source_unit":state.activity.ports.get(&row.source).and_then(|sample|sample.unit.as_deref()),"target_unit":state.activity.ports.get(&row.target).and_then(|sample|sample.unit.as_deref()),"failure":state.activity.failure(row),"animating":state.activity.animating(row,now,state.doc.is_none() && state.workspace.live_values && state.workspace.animate_changes) }))
+            Some(api_value!({ "source": source.origin.clone(), "source_key": super::projection::diagram_key(source), "source_port": edge.from.port.as_str(), "target": target.origin.clone(), "target_key": super::projection::diagram_key(target), "target_port": edge.to.port.as_str(), "kind": format!("{kind:?}"), "emphasized": selected_edges.contains(id), "visible":state.canvas.scene.edge(*id).is_some(), "local":row.local,"status":state.activity.status(state.doc.is_some(),row),"source_value":state.activity.ports.get(&row.source).and_then(|sample|sample.value),"target_value":state.activity.ports.get(&row.target).and_then(|sample|sample.value),"source_unit":state.activity.ports.get(&row.source).and_then(|sample|sample.unit.as_deref()),"target_unit":state.activity.ports.get(&row.target).and_then(|sample|sample.unit.as_deref()),"failure":state.activity.failure(row),"animating":state.activity.animating(row,now,state.doc.is_none() && state.workspace.live_values && state.workspace.animate_changes) }))
         }).collect();
         let definitions: Vec<_> = state.view_document.as_ref().map(|host| host.document().data().views.iter().map(|(name, definition)| {
             let positions: Vec<_> = definition.positions.iter().map(|(path, pos)| api_value!({ "path": path, "x": pos.x, "y": pos.y })).collect();
@@ -874,12 +831,13 @@ mod lifecycle_tests {
 
     #[test]
     fn scene_lifecycle_fences_diagram_work_and_preserves_live_previews() {
-        let pool = AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+        bevy::tasks::AsyncComputeTaskPool::get_or_init(bevy::tasks::TaskPool::new);
         let mut app = App::new();
         app.init_scene_resource::<UsdCanvasState>()
             .init_scene_resource::<LayoutJobs>()
             .init_scene_resource::<PendingViewFiles>()
             .init_resource::<CommandResults>()
+            .init_resource::<StatusBus>()
             .add_systems(lunco_core::SceneTeardown, retire_scene_view_files)
             .add_systems(Update, poll_view_files)
             .add_observer(super::super::retire_closed_diagram_document);
@@ -889,7 +847,7 @@ mod lifecycle_tests {
         let mut scene = UsdCanvasSessionState::default();
         scene.source_root = Some(root);
         scene.stage_id = Some(Handle::<lunco_usd_bevy_stage::UsdStageAsset>::default().id());
-        scene.scope_search = "outgoing".into();
+        scene.new_view_name = "outgoing".into();
         scene.published_error = Some("outgoing error".into());
         scene.view_document = Some(lunco_doc::DocumentHost::new(
             lunco_doc::diagram_view::DiagramViewDocument::new("memory://scene".into()),
@@ -900,7 +858,7 @@ mod lifecycle_tests {
         preview.source_root = Some(preview_root);
         preview.stage_id = scene.stage_id;
         preview.doc = Some(doc);
-        preview.scope_search = "retained preview".into();
+        preview.new_view_name = "retained preview".into();
         preview.view_document = Some(lunco_doc::DocumentHost::new(
             lunco_doc::diagram_view::DiagramViewDocument::new("memory://preview".into()),
         ));
@@ -927,6 +885,13 @@ mod lifecycle_tests {
             app.world_mut()
                 .resource_mut::<CommandResults>()
                 .insert(command, CommandOutcome::Pending);
+            let task = spawn_tracked(
+                &mut app.world_mut().resource_mut::<StatusBus>(),
+                BusyScope::Global,
+                "connection-view",
+                "Loading",
+                std::future::pending(),
+            );
             app.world_mut()
                 .resource_mut::<PendingViewFiles>()
                 .tasks
@@ -935,15 +900,15 @@ mod lifecycle_tests {
                     PendingViewFile {
                         lease,
                         command_id: Some(command),
-                        task: pool.spawn(future::pending()),
+                        task,
                     },
                 );
         }
         lunco_core::run_scene_teardown(app.world_mut());
         let views = app.world().resource::<UsdCanvasState>();
-        assert!(views.scene.scope_search.is_empty() && views.scene.published_error.is_none());
+        assert!(views.scene.new_view_name.is_empty() && views.scene.published_error.is_none());
         assert_eq!(
-            views.sessions.values().next().unwrap().scope_search,
+            views.sessions.values().next().unwrap().new_view_name,
             "retained preview"
         );
         assert_eq!(app.world().resource::<PendingViewFiles>().tasks.len(), 1);

@@ -3,13 +3,12 @@ name = "lunco-avatar-ui"
 version = "0.1.0"
 edition = "2024"
 license.workspace = true
-description = "Egui presentation for the render-free LunCoSim avatar runtime"
+description = "Presentation for the render-free LunCoSim avatar runtime"
 
 [dependencies]
 bevy = { workspace = true, features = ["bevy_camera", "bevy_light", "bevy_mesh"] }
 bevy_egui = { workspace = true, features = ["render"] }
 lunco-embodiment-core = { path = "../lunco-embodiment-core" }
-lunco-notifications-core = { path = "../lunco-notifications-core" }
 lunco-avatar-policy = { path = "../lunco-avatar-policy" }
 lunco-camera-core = { path = "../lunco-camera-core" }
 lunco-celestial = { path = "../lunco-celestial", default-features = false }
@@ -19,6 +18,8 @@ lunco-input-core = { path = "../lunco-input-core" }
 lunco-core = { path = "../lunco-core" }
 lunco-control-core = { path = "../lunco-control-core" }
 lunco-core-session = { path = "../lunco-core-session" }
+lunco-exposure-core = { path = "../lunco-exposure-core" }
+lunco-ui = { path = "../lunco-ui" }
 lunco-theme = { path = "../lunco-theme" }
 lunco-workbench-core = { path = "../lunco-workbench-core" }
 lunco-viewport-core = { path = "../lunco-viewport-core" }

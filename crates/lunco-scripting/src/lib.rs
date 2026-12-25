@@ -25,6 +25,19 @@ use std::collections::HashMap;
 #[cfg(feature = "python")]
 use pyo3::prelude::*;
 
+/// Whether this process can run Python programs: the `python` feature is
+/// compiled in and the shared Python library loads.
+pub fn python_available() -> bool {
+    #[cfg(feature = "python")]
+    {
+        python::get_python_status() == python::PythonStatus::Available
+    }
+    #[cfg(not(feature = "python"))]
+    {
+        false
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct ScriptRegistry {
     pub documents: HashMap<DocumentId, DocumentHost<ScriptDocument>>,

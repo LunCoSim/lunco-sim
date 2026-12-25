@@ -1,0 +1,12 @@
+<template>
+  <property name="key">—</property>
+  <property name="title">—</property>
+  <property name="sign">—</property>
+
+  <node tag:class="welcome-row">
+    <button tag:class="welcome-section" on_press="runtime_ui_authored_action" tag:action="welcome.press" tag:row="{key}" tag:aria_label="{title}">
+      <text tag:class="welcome-sign">{sign}</text>
+      <text tag:class="panel-heading">{title}</text>
+    </button>
+  </node>
+</template>

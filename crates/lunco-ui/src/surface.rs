@@ -19,6 +19,7 @@ pub struct RuntimeUiSurface {
     pub(crate) active_workspace_page: Option<String>,
     pub(crate) owner: RuntimeUiSurfaceOwner,
     pub(crate) overlay: bool,
+    /// Declared by the active Twin's manifest.
     pub(crate) template: Handle<HtmlTemplate>,
     pub(crate) stylesheet: Handle<StyleSheet>,
     pub(crate) bindings: HashMap<String, RuntimeUiBindingDefinition>,
@@ -69,12 +70,21 @@ impl RuntimeUiSurface {
         scene: Option<&lunco_core::SceneTransitionCoordinator>,
         exposures: Option<&EngineExposures>,
     ) -> RuntimeUiActionScope {
-        if self.owner == RuntimeUiSurfaceOwner::Application {
+        if self.owner.is_application() {
             RuntimeUiActionScope::application()
         } else if exposures.is_some_and(|values| values.is_application_surface(&self.namespace)) {
             RuntimeUiActionScope::capture_owner(workspace)
         } else {
             RuntimeUiActionScope::capture(workspace, scene)
+        }
+    }
+
+    /// The layer above the dock shell this surface draws in, if it does.
+    pub(crate) fn overlay_layer(&self) -> Option<WorkbenchOverlayCamera> {
+        if self.owner == RuntimeUiSurfaceOwner::System {
+            Some(WorkbenchOverlayCamera::System)
+        } else {
+            self.overlay.then_some(WorkbenchOverlayCamera::Interface)
         }
     }
 
@@ -162,7 +172,7 @@ impl RuntimeUiSurface {
             active_workspace_page: initial_page_id,
             workspace: workspace_runtime.take(),
             owner: definition.owner,
-            overlay: definition.overlay,
+            overlay: definition.overlay || definition.owner == RuntimeUiSurfaceOwner::System,
             template,
             stylesheet,
             bindings: initial_bindings.unwrap_or_else(|| definition.bindings.clone()),
@@ -232,6 +242,18 @@ pub(crate) fn compile_runtime_ui_context(world: &mut World, root: Entity) {
     }
     world.trigger(CompileContextEvent { entity: root });
     world.flush();
+    for entity in &nodes {
+        // One that is not compiled yet is when it mounts.
+        if world
+            .get::<RuntimeUiHtmlInputAttributesCompiled>(*entity)
+            .is_some()
+            && world
+                .get::<TemplateScope>(*entity)
+                .is_some_and(|scope| **scope == root)
+        {
+            compile_html_input(world, *entity);
+        }
+    }
     for entity in nodes {
         if let Some(style) = world.get::<HtmlStyle>(entity).cloned() {
             world
@@ -302,7 +324,7 @@ pub(crate) fn spawn_runtime_ui_surface(
 /// manifest before HUI builds it. This keeps HUI's private build state and all
 /// template-owned presentation components within one lifecycle.
 pub fn mount_runtime_ui_surfaces(
-    theme: Option<Res<lunco_theme::Theme>>,
+    theme: SurfaceTheme,
     mut commands: Commands,
     manifest_state: Res<RuntimeUiManifestState>,
     server: Res<AssetServer>,
@@ -393,7 +415,7 @@ pub fn mount_runtime_ui_surfaces(
         commands.entity(entity).try_insert((
             HtmlNode(surface.template.clone()),
             Styled::new(surface.stylesheet.clone()),
-            themed_inline_style(theme.as_deref()),
+            theme.inline_style(surface.owner),
         ));
         surface.mounted = true;
     }
@@ -412,7 +434,7 @@ pub(crate) fn bind_runtime_ui_to_camera(
         (Entity, &Camera, Has<PrimaryEguiContext>, Has<SceneCamera>),
         Without<WorkbenchOverlayCamera>,
     >,
-    mut overlay: Query<(Entity, &mut Camera), With<WorkbenchOverlayCamera>>,
+    mut overlays: Query<(Entity, &mut Camera, &WorkbenchOverlayCamera)>,
     ui_picking_cameras: Query<(), With<UiPickingCamera>>,
     roots: Query<(
         Entity,
@@ -452,42 +474,51 @@ pub(crate) fn bind_runtime_ui_to_camera(
         commands.entity(camera).insert(UiPickingCamera);
     }
 
-    let overlay_active = egui_camera.is_some()
-        && roots.iter().any(|(_, surface, visibility, _)| {
-            surface.overlay && *visibility == Visibility::Visible
-        });
-    let overlay_camera = if let Ok((entity, mut overlay)) = overlay.single_mut() {
-        if overlay.is_active != overlay_active {
-            overlay.is_active = overlay_active;
-        }
-        egui_camera.map(|_| entity)
-    } else if overlay_active {
-        Some(
-            commands
-                .spawn((
-                    Camera2d,
-                    Camera {
-                        order: lunco_workbench_core::presentation::RETAINED_OVERLAY_CAMERA_ORDER,
-                        clear_color: bevy::camera::ClearColorConfig::None,
-                        ..default()
-                    },
-                    bevy::camera::visibility::RenderLayers::none(),
-                    UiPickingCamera,
-                    WorkbenchOverlayCamera,
-                    Name::new("WorkbenchOverlayCamera"),
-                ))
-                .id(),
-        )
-    } else {
-        None
-    };
+    let layer_cameras = WorkbenchOverlayCamera::ALL.map(|layer| {
+        let active = egui_camera.is_some()
+            && roots.iter().any(|(_, surface, visibility, _)| {
+                surface.overlay_layer() == Some(layer) && *visibility == Visibility::Visible
+            });
+        let camera = if let Some((entity, mut camera, _)) =
+            overlays.iter_mut().find(|(_, _, found)| **found == layer)
+        {
+            if camera.is_active != active {
+                camera.is_active = active;
+            }
+            egui_camera.map(|_| entity)
+        } else if active {
+            Some(
+                commands
+                    .spawn((
+                        Camera2d,
+                        Camera {
+                            order: layer.order(),
+                            clear_color: bevy::camera::ClearColorConfig::None,
+                            ..default()
+                        },
+                        bevy::camera::visibility::RenderLayers::none(),
+                        UiPickingCamera,
+                        layer,
+                        Name::new(format!("WorkbenchOverlayCamera::{layer:?}")),
+                    ))
+                    .id(),
+            )
+        } else {
+            None
+        };
+        (layer, camera)
+    });
 
     for (entity, surface, _, target) in &roots {
-        let camera = if surface.overlay {
-            overlay_camera.unwrap_or(camera)
-        } else {
-            camera
-        };
+        let camera = surface
+            .overlay_layer()
+            .and_then(|wanted| {
+                layer_cameras
+                    .iter()
+                    .find(|(layer, _)| *layer == wanted)
+                    .and_then(|(_, camera)| *camera)
+            })
+            .unwrap_or(camera);
         if target.is_none_or(|target| target.entity() != camera) {
             commands.entity(entity).try_insert(UiTargetCamera(camera));
         }
@@ -522,7 +553,8 @@ pub(crate) fn apply_runtime_ui_exposures(
     rects: Option<Res<PanelRects>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Option<Res<UiScale>>,
-    theme: Option<Res<lunco_theme::Theme>>,
+    theme: SurfaceTheme,
+    system_layer: Res<system_layer::SystemLayer>,
     mut diagnostics: ResMut<RuntimeUiDiagnostics>,
     mut roots: Query<(
         Entity,
@@ -549,7 +581,7 @@ pub(crate) fn apply_runtime_ui_exposures(
     let workspace_changed = workspace
         .as_ref()
         .is_some_and(|workspace| workspace.is_changed());
-    let theme_changed = theme.as_ref().is_some_and(|theme| theme.is_changed());
+    let theme_changed = theme.is_changed();
     let window = windows.iter().next();
     let ui_scale = live_ui_scale(ui_scale.as_deref());
 
@@ -566,6 +598,7 @@ pub(crate) fn apply_runtime_ui_exposures(
         );
         let placement_changed = surface.applied_placement != placement;
         let exposure = exposures.surfaces.get(&surface.namespace);
+        let revision = exposures.namespace_revision(&surface.namespace);
         let visibility_state = lunco_workbench_core::HudVisibility {
             enabled: manifest_state.hud_enabled(
                 &surface.layout_id,
@@ -575,7 +608,8 @@ pub(crate) fn apply_runtime_ui_exposures(
             ),
             available: exposure.is_some_and(|exposure| exposure.visible)
                 && runtime_ui_is_allowed(&surface, layout.as_deref(), gates.as_deref())
-                && placement.is_some(),
+                && placement.is_some()
+                && !system_layer.covers(&surface),
         };
         let should_be_visible = visibility_state.visible();
         // Only recording surfaces need to wait for the cross-world render
@@ -621,7 +655,7 @@ pub(crate) fn apply_runtime_ui_exposures(
             commands.entity(entity).try_despawn();
             continue;
         }
-        if surface.applied_revision == exposures.revision
+        if surface.applied_revision == revision
             && !layout_changed
             && !gates_changed
             && !surface_layouts_changed
@@ -638,9 +672,8 @@ pub(crate) fn apply_runtime_ui_exposures(
                 apply_placement(&mut node, placement.rect);
             }
         }
-        // Writes below go through equality checks: a live HUD advances the
-        // global exposure revision every frame, and an identical write would
-        // still mark every surface and its visibility changed for downstream
+        // Writes below go through equality checks: a live HUD advances its
+        // revision every frame, and an identical write would still mark every surface and its visibility changed for downstream
         // change-driven consumers (visibility propagation, accessibility).
         if placement_changed {
             surface.applied_placement = placement;
@@ -649,7 +682,7 @@ pub(crate) fn apply_runtime_ui_exposures(
         let Some(exposure) = exposure else {
             visibility.set_if_neq(Visibility::Hidden);
             // `applied_revision` is this system's private projection cache key.
-            surface.bypass_change_detection().applied_revision = exposures.revision;
+            surface.bypass_change_detection().applied_revision = revision;
             continue;
         };
 
@@ -670,14 +703,7 @@ pub(crate) fn apply_runtime_ui_exposures(
         let mut properties_changed = false;
         let mut style = existing_style.as_deref().cloned().unwrap_or_default();
         let mut style_changed = false;
-        let default_theme;
-        let theme = if let Some(theme) = theme.as_deref() {
-            theme
-        } else {
-            default_theme = lunco_theme::Theme::default();
-            &default_theme
-        };
-        apply_runtime_theme(theme, &mut style, &mut style_changed);
+        theme.apply(surface.owner, &mut style, &mut style_changed);
         if surface.bindings.is_empty() {
             for (name, value) in &exposure.properties {
                 if let Some(rendered) = value.scalar_render() {
@@ -749,7 +775,7 @@ pub(crate) fn apply_runtime_ui_exposures(
         if !surface.has_projected_exposure {
             surface.has_projected_exposure = true;
         }
-        surface.bypass_change_detection().applied_revision = exposures.revision;
+        surface.bypass_change_detection().applied_revision = revision;
     }
 }
 

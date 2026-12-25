@@ -274,6 +274,11 @@ fn apply_graphics_dome_quality(
     mut environments: Query<(Entity, &mut UsdDomeEnvironment)>,
     mut commands: Commands,
 ) {
+    // The profile arrives with the rendering-quality policy; that change runs
+    // this system again.
+    if !settings.is_profile_initialized() {
+        return;
+    }
     let profile = match settings.validated_profile() {
         Ok(profile) => profile,
         Err(reason) => {

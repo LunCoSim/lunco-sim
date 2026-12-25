@@ -24,8 +24,8 @@ always yields the same field. So networking replicates only the
 
 ## Key types
 
-`ObstacleFieldPlugin`, `UpdateObstacleFieldSpec`, `ObstacleFieldSpec`,
-`Pattern`; plus mesh helpers (`grid_mesh`, `grid_indices`, `grid_normals`).
+`ObstacleFieldPlugin`, `UpdateObstacleFieldSpec`, `EditObstacleField` (one
+setting by its path), `ObstacleFieldSpec`, `Pattern`; plus mesh helpers (`grid_mesh`, `grid_indices`, `grid_normals`).
 
 ## Status
 

@@ -144,6 +144,11 @@ fn main() {
             ));
         }
         app.add_plugins(ModelicaWorkbenchPlugin::default());
+        // The HTML panels and the Rhai policy behind their buttons.
+        app.add_plugins((
+            lunco_ui::RuntimeUiPlugin,
+            lunco_scripting_ui::RuntimeUiPolicyPlugin,
+        ));
         app.world_mut()
             .resource_mut::<lunco_workbench_browser::navigation::BrowserView>()
             .section = lunco_modelica_ui::ui::browser_section::MODELICA_BROWSER_SECTION_ID.into();
@@ -470,8 +475,6 @@ fn setup_web_workbench(
     let source = asset.text.clone();
     let model_name = asset.interface.model_name.clone();
     let initial_params = asset.interface.parameters.clone();
-
-    workbench_state.editor_buffer = source.clone();
 
     // Open the initial source through the generic file identity boundary so
     // the entity spawns with a valid document id and read-only origin.

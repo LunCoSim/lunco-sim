@@ -10,6 +10,7 @@ use crate::scene::{
     clear_scene_entities, resolve_root_prim, spawn_scene_root_with_stage, spawn_scene_root_world,
     validate_scene_address,
 };
+use crate::start_values::{SceneStartBody, SceneStartParameters, SceneStartRequest};
 use bevy::asset::AssetPath;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
@@ -79,6 +80,10 @@ struct PreparedRestartOverlay {
 /// not become available. This is a scene-load failure, not a simulation fault:
 /// the viewport remains empty and a later Twin replacement is still admitted.
 pub(crate) const TWIN_SCENE_LOAD_FAILED: &str = "TWIN_SCENE_LOAD_FAILED";
+
+/// Telemetry mnemonic for a scene that was not opened because its start values
+/// do not fit it. The scene that was running stays.
+pub(crate) const SCENE_START_VALUES_REFUSED: &str = "SCENE_START_VALUES_REFUSED";
 
 #[derive(Clone)]
 struct FailedTwinSceneRequest {
@@ -177,13 +182,30 @@ pub(crate) fn announce_repaired_twin_scene(
     });
 }
 
-/// Open one Twin-relative scene selected by the active Rhai loading policy.
+/// Open one Twin-relative scene, from its authored state or from given start
+/// values.
+///
+/// Start values replace authored model parameters, body poses and body
+/// velocities, by prim path, before the first simulation step. They are not
+/// edits: the document and its files keep the authored state. `RestartScene`
+/// starts from the same values again; opening the scene without start values
+/// returns to the authored state. A value that does not fit the scene ends the
+/// request with a `SCENE_START_VALUES_REFUSED` runtime error that names it, and
+/// the running scene stays.
 #[Command(default, simulation)]
 pub struct OpenTwinScene {
     /// Workspace identity of the Twin whose source owns the scene.
     pub twin_id: u64,
     /// Indexed path relative to the Twin root.
     pub relative_path: String,
+    /// Poses and velocities that rigid bodies start with.
+    #[serde(default)]
+    #[reflect(default)]
+    pub start_bodies: Vec<SceneStartBody>,
+    /// Parameter values that Modelica programs start with.
+    #[serde(default)]
+    #[reflect(default)]
+    pub start_parameters: Vec<SceneStartParameters>,
 }
 
 /// Set the explanation displayed while the viewport has no scene.
@@ -258,8 +280,15 @@ fn on_open_twin_scene(
     mut pending_twin: ResMut<crate::twin_projection::PendingTwinDocs>,
     mut progress: ResMut<lunco_core_runtime::SimulationProgress>,
     mut pending_opens: Option<ResMut<lunco_workspace::open::PendingTwinOpens>>,
+    backed: Option<Res<lunco_usd_bevy_twin::DocBackedTwinScenes>>,
+    coordinator: Res<lunco_core::SceneTransitionCoordinator>,
 ) -> Result<Ack, String> {
     let request = trigger.event();
+    let start = SceneStartRequest {
+        bodies: request.start_bodies.clone(),
+        parameters: request.start_parameters.clone(),
+    };
+    start.check()?;
     let twin_id = lunco_workspace::TwinId::new(request.twin_id);
     let twin = workspace
         .twin(twin_id)
@@ -310,6 +339,28 @@ fn on_open_twin_scene(
 
     let internal_scene_uri = lunco_assets_core::twin_uri(&authority, &request.relative_path);
     let scene_uri = lunco_assets_core::twin_uri(&identity, &request.relative_path);
+    // Two openings of one scene share its stage, so a second one with another
+    // start state has to wait until the first is on screen.
+    let opening_start = match pending_twin.preparing_start(&authority, &request.relative_path) {
+        Some(preparing) => Some(!preparing.is_empty()),
+        None => matches!(
+            coordinator.active(),
+            Some(lunco_core::SceneTransition::Load { path, .. }) if *path == internal_scene_uri
+        )
+        .then(|| {
+            backed.as_deref().is_some_and(|backed| {
+                backed
+                    .doc_for(&authority, &request.relative_path)
+                    .is_some_and(|doc| backed.start_values(doc).is_some())
+            })
+        }),
+    };
+    if opening_start.is_some_and(|has_start| has_start || !start.is_empty()) {
+        return Err(format!(
+            "Twin scene `{}` is already opening with another start state",
+            request.relative_path
+        ));
+    }
     info!(
         "[twin] doc-backing starting scene `{scene_uri}` (twin `{}`) — mount follows",
         twin.root.display()
@@ -331,6 +382,7 @@ fn on_open_twin_scene(
         request.relative_path.clone(),
         twin.root.join(relative),
         twin.root.clone(),
+        start,
     );
     pending_twin.sync_scene_progress(&mut progress);
     if let Some(pending_opens) = pending_opens.as_mut() {
@@ -381,6 +433,7 @@ fn on_load_scene(
     roots: Option<Res<lunco_assets_core::TwinRoots>>,
     mut pending_twin: Option<ResMut<crate::twin_projection::PendingTwinDocs>>,
     mut coordinator: ResMut<lunco_core::SceneTransitionCoordinator>,
+    mut backed: Option<ResMut<lunco_usd_bevy_twin::DocBackedTwinScenes>>,
 ) -> Result<Ack, String> {
     let public_path = validate_scene_address(&trigger.event().path).map_err(|error| {
         warn!("{error}");
@@ -406,6 +459,10 @@ fn on_load_scene(
         return Ok(Ack::new(OpId::new()));
     }
 
+    if let Some(backed) = backed.as_deref_mut() {
+        let doc = document_of_scene(backed, &path);
+        backed.discard_waiting_start_values(doc)?;
+    }
     let request = lunco_core::SceneTransitionRequest::load(path.clone(), root_prim);
     match coordinator.admit(request) {
         lunco_core::SceneTransitionAdmission::AlreadyActive => {
@@ -419,6 +476,14 @@ fn on_load_scene(
         }
     }
     Ok(Ack::new(OpId::new()))
+}
+
+fn document_of_scene(
+    backed: &lunco_usd_bevy_twin::DocBackedTwinScenes,
+    path: &str,
+) -> Option<lunco_doc::DocumentId> {
+    let (name, rel) = lunco_assets_core::parse_twin_uri(path)?;
+    backed.doc_for(name, rel)
 }
 
 /// Execute the load request that won admission at the scene lifecycle boundary.
@@ -471,27 +536,41 @@ pub(crate) fn execute_admitted_load_scene(
             return;
         }
     };
-    if let Err(error) = refresh_doc_backed_scene_source(
-        &path,
-        registry.as_deref(),
-        backed.as_deref_mut(),
-        roots.as_deref(),
-        &asset_server,
-    ) {
-        let error = if lunco_assets_core::parse_twin_uri(&path).is_some() {
-            format!("Twin scene source `{display_path}` could not be prepared")
-        } else {
-            error
-        };
-        warn!("[load-scene] {error}");
-        commands.trigger(lunco_core::SceneTransitionFailed {
-            id: transition_id,
-            transition,
-            kind: lunco_core::SceneTransitionFailureKind::Error,
-            error,
-        });
-        return;
+    let prepared = match backed.as_deref_mut() {
+        Some(backed) => {
+            let doc = document_of_scene(backed, &path);
+            backed.begin_scene(doc).map(|()| doc)
+        }
+        None => Ok(None),
     }
+    .and_then(|doc| {
+        refresh_doc_backed_scene_source(
+            &path,
+            registry.as_deref(),
+            backed.as_deref_mut(),
+            roots.as_deref(),
+            &asset_server,
+        )
+        .map(|()| doc)
+    });
+    let doc = match prepared {
+        Ok(doc) => doc,
+        Err(error) => {
+            let error = if lunco_assets_core::parse_twin_uri(&path).is_some() {
+                format!("Twin scene source `{display_path}` could not be prepared")
+            } else {
+                error
+            };
+            warn!("[load-scene] {error}");
+            commands.trigger(lunco_core::SceneTransitionFailed {
+                id: transition_id,
+                transition,
+                kind: lunco_core::SceneTransitionFailureKind::Error,
+                error,
+            });
+            return;
+        }
+    };
     // Admission is the commit point. Only now does this request own scene state;
     // a request queued behind another transaction must not mutate the active
     // transaction's diagnostics or viewport reason.
@@ -515,23 +594,32 @@ pub(crate) fn execute_admitted_load_scene(
     // Deliberately NOT "any prim from this stage": the active simulation owns
     // one scene root. The editor preview, when present, uses `UsdPreviewOnly`
     // and is outside this simulation mount identity.
-    let new_id = asset_server.load::<UsdStageAsset>(asset_path).id();
-    let stage_already_loaded = asset_server.load_state(new_id).is_loaded();
-    if q_usd.iter().any(|(entity, upp, is_scene_root)| {
-        let current_mount_is_live = mount_state.as_deref().is_none_or(|state| {
-            // A replacement invalidates the old root synchronously, while its
-            // deferred despawn is still visible to this query. Never let that
-            // stale entity satisfy the idempotent-load guard.
-            state.contains_root(entity)
-        });
-        upp.stage_handle.id() == new_id
-            && current_mount_is_live
-            && if root_prim.is_empty() {
-                is_scene_root
-            } else {
-                upp.path == root_prim
-            }
-    }) {
+    //
+    // Another start state is another scene even on the same stage: it is loaded
+    // again, as a restart is.
+    let new_id = asset_server.load::<UsdStageAsset>(asset_path.clone()).id();
+    let start_changed = backed
+        .as_deref_mut()
+        .zip(doc)
+        .is_some_and(|(backed, doc)| backed.take_start_reload(doc));
+    let stage_already_loaded = !start_changed && asset_server.load_state(new_id).is_loaded();
+    if !start_changed
+        && q_usd.iter().any(|(entity, upp, is_scene_root)| {
+            let current_mount_is_live = mount_state.as_deref().is_none_or(|state| {
+                // A replacement invalidates the old root synchronously, while its
+                // deferred despawn is still visible to this query. Never let that
+                // stale entity satisfy the idempotent-load guard.
+                state.contains_root(entity)
+            });
+            upp.stage_handle.id() == new_id
+                && current_mount_is_live
+                && if root_prim.is_empty() {
+                    is_scene_root
+                } else {
+                    upp.path == root_prim
+                }
+        })
+    {
         info!(
             "[load-scene] `{}` @ `{}` already loaded — no-op",
             display_path, root_prim
@@ -560,6 +648,7 @@ pub(crate) fn execute_admitted_load_scene(
         transition_id,
         path: path.clone(),
         stage_id: new_id,
+        reloads_stage: start_changed,
     });
     commands.trigger(lunco_core::SceneTransitionStarted {
         id: transition_id,
@@ -571,6 +660,12 @@ pub(crate) fn execute_admitted_load_scene(
 
     // Spawn via shared helper, deferred so despawns flush first.
     commands.queue(move |world: &mut World| {
+        if start_changed {
+            if let Some(mut stages) = world.get_non_send_mut::<CanonicalStages>() {
+                stages.retire(new_id);
+            }
+            world.resource::<AssetServer>().reload(asset_path);
+        }
         spawn_scene_root_world(world, &path, &root_prim);
         world
             .resource_mut::<lunco_usd_bevy_twin::TwinProjectionWake>()
@@ -1324,6 +1419,7 @@ pub(crate) fn drain_pending_scene_restart(
         transition_id: work.id,
         path: work.label.clone(),
         stage_id: work.stage.id(),
+        reloads_stage: true,
     });
     commands.trigger(lunco_core::SceneTransitionStarted {
         id: work.id,
@@ -1386,61 +1482,86 @@ fn publish_restart_document_overlays(
 // OpenFile — gated on USD extensions
 // ─────────────────────────────────────────────────────────────────────
 
+/// `OpenFile` commands whose scene file replaces the workspace. Each waits for
+/// the document of its file, which opens after the folder scan and the mount.
+#[derive(Resource, Default)]
+pub(crate) struct SceneFileOpens(Vec<SceneFileOpen>);
+
+struct SceneFileOpen {
+    command: u64,
+    path: std::path::PathBuf,
+    admission: lunco_workspace::FileDocumentAdmission,
+    /// The workspace replacement this open started.
+    generation: u64,
+}
+
 /// Route a USD file-open through its existing document or scene owner.
-pub(crate) fn open_file(world: &mut World, source: UsdOpenFileSource) {
+pub(crate) fn open_file(world: &mut World, source: UsdOpenFileSource, command: Option<u64>) {
     let (path, admission) = match source {
         UsdOpenFileSource::File { path, admission } => (path, admission),
         UsdOpenFileSource::Asset(path) => {
-            world.trigger(LoadScene {
-                path,
-                root_prim: String::new(),
-            });
-            return;
-        }
-    };
-    let Some(workspace) = world.get_resource::<WorkspaceResource>() else {
-        warn!(
-            "[OpenFile] cannot open USD filesystem scene `{}`: WorkspacePlugin is not installed",
-            path.display()
-        );
-        return;
-    };
-    let abs = match lunco_storage::canonicalize_file_path(&path) {
-        Ok(abs) => abs,
-        Err(error) => {
-            warn!(
-                "[OpenFile] cannot resolve USD filesystem scene `{}`: {error}",
-                path.display()
+            // The scene mount answers for a scene address.
+            let mut active = lunco_core::ActiveCommandId::default();
+            active.set(command);
+            lunco_api::executor::trigger_command_with_context(
+                world,
+                LoadScene {
+                    path,
+                    root_prim: String::new(),
+                },
+                active,
+                None,
             );
             return;
         }
     };
+    if let Err(error) = open_native_file(world, &path, admission, command) {
+        warn!("[OpenFile] {error}");
+        lunco_usd_commands::record_usd_open_error(world, command, error);
+    }
+}
+
+fn open_native_file(
+    world: &mut World,
+    path: &Path,
+    admission: lunco_workspace::FileDocumentAdmission,
+    command: Option<u64>,
+) -> Result<(), String> {
+    let not_installed = || {
+        format!(
+            "cannot open USD filesystem scene `{}`: WorkspacePlugin is not installed",
+            path.display()
+        )
+    };
+    let abs = lunco_storage::canonicalize_file_path(path).map_err(|error| {
+        format!(
+            "cannot resolve USD filesystem scene `{}`: {error}",
+            path.display()
+        )
+    })?;
     // A USD file already inside an open Twin is an additive document open;
     // the Twin browser uses this to inspect reusable layers without replacing
     // the running world. External scenes replace the workspace at the root.
-    if workspace
+    if world
+        .get_resource::<WorkspaceResource>()
+        .ok_or_else(not_installed)?
         .twins()
         .any(|(_, twin)| abs.starts_with(&twin.root))
     {
-        lunco_usd_commands::spawn_usd_load(world, abs, admission);
-        return;
+        lunco_usd_commands::spawn_usd_load(world, abs, admission, command);
+        return Ok(());
     }
-    let Some(mut pending) = world.get_resource_mut::<PendingTwinOpens>() else {
-        warn!(
-            "[OpenFile] cannot open USD filesystem scene `{}`: WorkspacePlugin is not installed",
-            path.display()
-        );
-        return;
-    };
+    let mut pending = world
+        .get_resource_mut::<PendingTwinOpens>()
+        .ok_or_else(not_installed)?;
     let root = lunco_twin::root_for_file(&abs);
-    let Ok(relative) = abs.strip_prefix(&root) else {
-        warn!(
-            "[OpenFile] {} is outside its Twin root {}",
+    let relative = abs.strip_prefix(&root).map_err(|_| {
+        format!(
+            "{} is outside its Twin root {}",
             abs.display(),
             root.display()
-        );
-        return;
-    };
+        )
+    })?;
     spawn_twin_scan(
         &root,
         &mut pending,
@@ -1448,6 +1569,106 @@ pub(crate) fn open_file(world: &mut World, source: UsdOpenFileSource) {
         Some(lunco_assets_path::slashed(relative)),
         TwinOpenMode::Replace,
     );
+    let generation = pending.replacement_generation();
+    if let Some(command) = command {
+        world
+            .resource_mut::<SceneFileOpens>()
+            .0
+            .push(SceneFileOpen {
+                command,
+                path: abs,
+                admission,
+                generation,
+            });
+    }
+    Ok(())
+}
+
+pub(crate) fn scene_file_opens_waiting(opens: Res<SceneFileOpens>) -> bool {
+    !opens.0.is_empty()
+}
+
+/// Answer each waiting [`SceneFileOpen`] once its file has a document, or once
+/// a newer request replaced it.
+pub(crate) fn settle_scene_file_opens(world: &mut World) {
+    let opens = std::mem::take(&mut world.resource_mut::<SceneFileOpens>().0);
+    let mut waiting = Vec::new();
+    for open in opens {
+        let pending = world.resource::<PendingTwinOpens>();
+        if pending.replacement_generation() != open.generation {
+            let error = format!(
+                "a newer open request replaced the opening of {}",
+                open.path.display()
+            );
+            lunco_usd_commands::record_usd_open_error(world, Some(open.command), error);
+            continue;
+        }
+        if pending.is_replacement_pending()
+            || world
+                .resource::<crate::twin_projection::PendingTwinDocs>()
+                .is_preparing_file(&open.path)
+        {
+            waiting.push(open);
+            continue;
+        }
+        let doc = world
+            .resource::<DocumentRegistry<UsdDocument>>()
+            .doc_for_file(&open.path);
+        match doc {
+            Some(doc) => lunco_usd_commands::record_usd_opened(world, Some(open.command), doc),
+            // The Twin opened without mounting this scene, as its settings can
+            // ask. The file is inside an open Twin now, so it opens as one.
+            None => lunco_usd_commands::spawn_usd_load(
+                world,
+                open.path,
+                open.admission,
+                Some(open.command),
+            ),
+        }
+    }
+    world.resource_mut::<SceneFileOpens>().0 = waiting;
+}
+
+/// The folder scan of a waiting [`SceneFileOpen`] failed.
+pub(crate) fn fail_scene_file_opens_on_scan(
+    trigger: On<lunco_telemetry_core::TelemetryEvent>,
+    mut commands: Commands,
+) {
+    let event = trigger.event();
+    if event.name == lunco_workspace::open::TWIN_OPEN_FAILED
+        && let lunco_telemetry_core::TelemetryValue::String(detail) = &event.data
+    {
+        let detail = detail.clone();
+        commands.queue(move |world: &mut World| fail_scene_file_opens(world, detail));
+    }
+}
+
+/// The scene of a waiting [`SceneFileOpen`] could not be read or prepared.
+pub(crate) fn fail_scene_file_opens_on_scene(
+    trigger: On<lunco_core::RuntimeError>,
+    mut commands: Commands,
+) {
+    let event = trigger.event();
+    if event.name == TWIN_SCENE_LOAD_FAILED {
+        let detail = event.message.clone();
+        commands.queue(move |world: &mut World| fail_scene_file_opens(world, detail));
+    }
+}
+
+fn fail_scene_file_opens(world: &mut World, error: String) {
+    if world.resource::<SceneFileOpens>().0.is_empty() {
+        return;
+    }
+    let generation = world
+        .resource::<PendingTwinOpens>()
+        .replacement_generation();
+    let (failed, others): (Vec<_>, Vec<_>) =
+        std::mem::take(&mut world.resource_mut::<SceneFileOpens>().0)
+            .into_iter()
+            .partition(|open| open.generation == generation);
+    world.resource_mut::<SceneFileOpens>().0 = others;
+    let failed: Vec<u64> = failed.into_iter().map(|open| open.command).collect();
+    lunco_usd_commands::record_usd_open_error(world, failed, error);
 }
 
 register_commands!(
@@ -1498,6 +1719,7 @@ mod restart_overlay_tests {
                 transition_id: id,
                 path: "twin://old/scene.usda".into(),
                 stage_id: Handle::<UsdStageAsset>::default().id(),
+                reloads_stage: false,
             });
             app.world_mut().trigger(TwinClosed {
                 twin: lunco_workspace::TwinId::new(1),

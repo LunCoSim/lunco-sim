@@ -292,6 +292,9 @@ recipes and their acceptance scenes stay in the owning Twin.
    diagnostics that intentionally do not produce a pixel take, and `TEST_KIND =
    "editor"` selects the production windowed host for document/preview/selection
    workflows.
+   `TEST_REQUIRES = "python"` names an optional runtime the test needs. When
+   this program cannot provide it, the list carries it as a third column and
+   the runners report the test as skipped.
    Discovery is recursive. Put independent windowed fixtures in nested
    one-scene directories so each Editor run mounts only its fixture Twin and
    sibling editor sessions cannot mutate the same preview state.

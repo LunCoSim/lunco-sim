@@ -822,6 +822,43 @@ pub enum TwinOpenMode {
     Add,
 }
 
+/// Close the active Twin or folder with its documents and scene. Unsaved changes
+/// are discarded: the caller asks first.
+#[Command(default, simulation)]
+pub struct CloseTwin {}
+
+#[on_command(CloseTwin)]
+fn on_close_twin(
+    _trigger: On<CloseTwin>,
+    workspace: Res<WorkspaceResource>,
+    mut commands: Commands,
+) -> Result<lunco_command_contracts::Ack, String> {
+    let id = workspace
+        .active_twin
+        .ok_or_else(|| "CloseTwin: no Twin is open".to_owned())?;
+    commands.queue(move |world: &mut World| close_open_folder(world, id, "CloseTwin"));
+    Ok(lunco_command_contracts::Ack::new(
+        lunco_command_contracts::OpId::new(),
+    ))
+}
+
+/// Remove one folder/Twin and fire [`TwinClosed`] for it.
+fn close_open_folder(world: &mut World, id: crate::TwinId, log_tag: &str) {
+    let workspace = world.resource::<WorkspaceResource>();
+    let Some(root) = workspace.twin(id).map(|twin| twin.root.clone()) else {
+        return;
+    };
+    let was_active = workspace.active_twin == Some(id);
+    world.resource_mut::<WorkspaceResource>().close_twin(id);
+    world.trigger(TwinClosed {
+        twin: id,
+        root,
+        was_active,
+    });
+    world.flush();
+    info!("[{log_tag}] closed Twin {id:?}");
+}
+
 /// Close every open folder/Twin, firing [`TwinClosed`] for each.
 ///
 /// Shared by the replace-semantics openers ([`OpenTwin`], [`OpenFolder`], and
@@ -831,19 +868,7 @@ fn close_all_open_folders(world: &mut World, log_tag: &str) {
     let workspace = world.resource::<WorkspaceResource>();
     let ids: Vec<crate::TwinId> = workspace.twins().map(|(id, _)| id).collect();
     for id in ids {
-        let workspace = world.resource::<WorkspaceResource>();
-        let Some(root) = workspace.twin(id).map(|twin| twin.root.clone()) else {
-            continue;
-        };
-        let was_active = workspace.active_twin == Some(id);
-        world.resource_mut::<WorkspaceResource>().close_twin(id);
-        world.trigger(TwinClosed {
-            twin: id,
-            root,
-            was_active,
-        });
-        world.flush();
-        info!("[{log_tag}] closed pre-existing Twin {:?}", id);
+        close_open_folder(world, id, log_tag);
     }
     // Replacement also retires loose files and shared-library editor sessions.
     // Their source caches are application-owned; their open documents are not.
@@ -876,6 +901,7 @@ pub struct PendingTwinOpens {
     pub(crate) settings_revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
     replacement_generation: u64,
     replacement: Option<PendingWorkspaceReplacement>,
+    commits_held: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -886,6 +912,17 @@ struct PendingWorkspaceReplacement {
 }
 
 impl PendingTwinOpens {
+    /// Keep scanned Twins uncommitted until [`Self::release_commits`]. The
+    /// open stays pending, so the application reports it as loading.
+    pub fn hold_commits(&mut self) {
+        self.commits_held = true;
+    }
+
+    /// Let scanned Twins commit.
+    pub fn release_commits(&mut self) {
+        self.commits_held = false;
+    }
+
     /// Whether the workspace still owes an open request a terminal outcome.
     pub fn is_pending(&self) -> bool {
         !self.tasks.is_empty() || self.replacement.is_some()
@@ -904,6 +941,12 @@ impl PendingTwinOpens {
     /// not affect the currently running scene, so they do not hold readiness.
     pub fn is_replacement_pending(&self) -> bool {
         self.replacement.is_some()
+    }
+
+    /// Which replacement was requested last. A caller that starts one compares
+    /// this to learn that a newer request took its place.
+    pub fn replacement_generation(&self) -> u64 {
+        self.replacement_generation
     }
 
     /// Whether the replacement Twin has been committed to the workspace.
@@ -1143,7 +1186,10 @@ pub fn drain_pending_twin_opens(
     mut commands: Commands,
 ) {
     use bevy::tasks::futures_lite::future;
-    if pending.tasks.is_empty() || writes.as_deref().is_some_and(|writes| writes.has_pending()) {
+    if pending.commits_held
+        || pending.tasks.is_empty()
+        || writes.as_deref().is_some_and(|writes| writes.has_pending())
+    {
         return;
     }
     let mut still_running = Vec::with_capacity(pending.tasks.len());
@@ -1376,6 +1422,7 @@ pub(crate) fn build(app: &mut App) {
 
 register_commands!(
     on_create_twin,
+    on_close_twin,
     on_open_twin,
     on_open_folder,
     on_add_folder_to_workspace,
@@ -1567,6 +1614,53 @@ mod tests {
                 value: false,
                 source: lunco_settings::scoped::SettingScope::Twin,
             })
+        );
+    }
+
+    #[test]
+    fn a_held_twin_open_stays_pending_until_its_commit_is_released() {
+        let root = tempfile::tempdir().unwrap();
+        lunco_storage::write_file_sync(
+            &root.path().join(lunco_twin::MANIFEST_FILENAME),
+            b"name = \"held\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(crate::WorkspacePlugin);
+        let mut pending = app.world_mut().resource_mut::<PendingTwinOpens>();
+        pending.hold_commits();
+        spawn_twin_from_path(root.path(), &mut pending, "test", TwinOpenMode::Replace);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !app.world().resource::<PendingTwinOpens>().tasks[0]
+            .task
+            .is_finished()
+        {
+            assert!(std::time::Instant::now() < deadline, "scan timed out");
+            std::thread::yield_now();
+        }
+        app.update();
+        app.update();
+        assert!(
+            app.world()
+                .resource::<lunco_core::SceneReplacementPending>()
+                .0,
+            "a held open is reported as loading"
+        );
+        assert_eq!(
+            app.world().resource::<WorkspaceResource>().active_twin,
+            None
+        );
+
+        app.world_mut()
+            .resource_mut::<PendingTwinOpens>()
+            .release_commits();
+        app.update();
+        assert!(
+            app.world()
+                .resource::<WorkspaceResource>()
+                .active_twin
+                .is_some()
         );
     }
 

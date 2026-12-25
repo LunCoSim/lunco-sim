@@ -1,6 +1,8 @@
 // Run on an admitted celestial DEM scene. Mission heights are the independent
 // reference for the generated exterior's entire native posting perimeter.
 const TEST_KIND = "render-contract";
+// Real seconds in which no part of the terrain moves before the wait fails.
+const STALL_S = 60.0;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
@@ -129,15 +131,31 @@ fn check_continuation(me, ctx) {
     report_verdict(failures, "DEM SURFACE CONTINUATION", "DEM_SURFACE_CONTINUATION");
 }
 
+fn terrain_state(status) {
+    if status == () || status.stream == () { return "no terrain status"; }
+    let continuations = [];
+    if status.continuations != () {
+        for row in status.continuations {
+            continuations.push(#{ ready: row.ready, hidden: row.hidden,
+                source_reflected: row.source_reflected, source_valid: row.source_valid,
+                vertex_count: row.vertex_count });
+        }
+    }
+    #{ wanted: status.stream.wanted, resident: status.stream.resident,
+       pending: status.stream.pending, failed: status.stream.failed,
+       maps_ready: status.derived.ready, maps_total: status.derived.total,
+       continuations: continuations }
+}
+
 fn on_start(me, ctx) {
-    this.elapsed = 0.0;
+    this.wait = ();
     this.done = false;
 }
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
     let status = query("TerrainLodStatus", #{});
+    this.wait = t_progress(this.wait, terrain_state(status));
     if status != () && status.continuations != ()
         && status.continuations.len() == 1
         && status.continuations[0].ready && !status.continuations[0].hidden
@@ -146,9 +164,9 @@ fn on_tick(me, ctx) {
         && status.stream.resident == status.stream.wanted {
         this.done = true;
         check_continuation(me, ctx);
-    } else if this.elapsed >= 15.0 {
+    } else if this.wait.stalled_s >= STALL_S {
         this.done = true;
-        report_verdict(["lunar DEM continuation was not admitted within 15 seconds"],
+        report_verdict(["lunar DEM continuation stopped loading at " + this.wait.state],
             "DEM SURFACE CONTINUATION", "DEM_SURFACE_CONTINUATION");
     }
 }

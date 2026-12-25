@@ -662,7 +662,7 @@ pub struct EguiFocus {
 
 /// Whether a retained (Bevy UI) control owns the keyboard.
 ///
-/// Bevy's [`bevy::input_focus::InputFocus`] also lands on a button the user
+/// Bevy's `InputFocus` also lands on a button the user
 /// clicked, and a clicked button must not take the vehicle keys. The retained
 /// UI owner (`lunco-ui`) publishes `captured` as: an editable
 /// text field holds focus, or the user moved focus with the keyboard (Bevy's
@@ -697,19 +697,20 @@ pub struct LocalIntentSurface;
 /// (`assets/config/keybindings.json`), so a rebind works everywhere at once and every
 /// mode agrees on what cancelling means. It reads both the local embodiment and the
 /// workbench's app-level intent surface, so editor-only previews do not require an
-/// embodiment. Suppressed while an egui field has keyboard focus, so Backspace typed into
+/// embodiment. Suppressed while a text or control has the keyboard, so Backspace typed into
 /// a text box edits text rather than backing out.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct CancelIntent<'w, 's> {
     embodiments: Query<'w, 's, &'static IntentState, (With<Embodiment>, With<LocalEmbodiment>)>,
     global_surface: Query<'w, 's, &'static IntentState, With<LocalIntentSurface>>,
     egui_focus: Res<'w, EguiFocus>,
+    retained_ui: Option<Res<'w, RetainedUiKeyboard>>,
 }
 
 impl CancelIntent<'_, '_> {
     /// True on the frame the user pressed Cancel.
     pub fn just_pressed(&self) -> bool {
-        if self.egui_focus.wants_keyboard {
+        if keyboard_input_captured(Some(&*self.egui_focus), self.retained_ui.as_deref()) {
             return false;
         }
         self.embodiments

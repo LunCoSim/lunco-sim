@@ -3,16 +3,11 @@
 :root {
   --ui-surface-background: var(--button-background);
   --ui-surface-color: var(--muted-color);
-  --ui-moon-display: none;
   --ui-moon-background: var(--button-background);
   --ui-moon-color: var(--muted-color);
-  --ui-earth-display: none;
   --ui-earth-background: var(--button-background);
   --ui-earth-color: var(--muted-color);
-  --ui-mission-card-display: none;
   --ui-map-top: 62px;
-  --ui-map-display: none;
-  --ui-map-marker-display: none;
   --ui-map-marker-left: 0%;
   --ui-map-marker-top: 0%;
 }
@@ -44,7 +39,7 @@
 }
 
 #runtime-lunar-map {
-  display: var(--ui-map-display);
+  display: flex;
   position: absolute;
   top: var(--ui-map-top);
   left: 96px;
@@ -154,7 +149,7 @@
 }
 
 #runtime-lunar-map-marker {
-  display: var(--ui-map-marker-display);
+  display: flex;
   position: absolute;
   top: var(--ui-map-marker-top);
   left: var(--ui-map-marker-left);
@@ -208,13 +203,13 @@
 }
 
 #runtime-view-mode-moon {
-  display: var(--ui-moon-display);
+  display: flex;
   background-color: var(--ui-moon-background);
   color: var(--ui-moon-color);
 }
 
 #runtime-view-mode-earth {
-  display: var(--ui-earth-display);
+  display: flex;
   background-color: var(--ui-earth-background);
   color: var(--ui-earth-color);
 }
@@ -228,7 +223,7 @@
 }
 
 #runtime-mission-site-card {
-  display: var(--ui-mission-card-display);
+  display: flex;
   align-items: center;
   justify-content: center;
   padding: 5px;

@@ -1,0 +1,78 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World"
+{
+    def PhysicsScene "Gravity"
+    {
+        float physics:gravityMagnitude = 0.0
+    }
+    def DistantLight "Sun"
+    {
+    }
+    def Xform "Carrier"
+    {
+        custom double3 xformOp:translate = (100.0, -20.0, 30.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        custom double3 xformOp:rotateXYZ = (0.0, 90.0, 0.0)
+        def Xform "Ship" (
+            prepend references = @lunco://scenes/tests/open_scene_start_values/ship.usda@</Ship>
+        )
+        {
+            custom double3 xformOp:translate = (1.0, 2.0, 3.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+            custom double3 xformOp:rotateXYZ = (0.0, 0.0, 0.0)
+            vector3f physics:velocity = (0.0, 0.0, 2.0)
+            vector3f physics:angularVelocity = (0.0, 90.0, 0.0)
+        }
+    }
+    def Scope "State" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/tests/SceneStartState.mo@
+        custom double parameters:level_start = 7.0
+        custom int parameters:run = 0
+        custom double parameters:x = 103.0
+        custom double parameters:y = -18.0
+        custom double parameters:z = 29.0
+        custom double parameters:qx = 0.0
+        custom double parameters:qy = 0.7071067811865476
+        custom double parameters:qz = 0.0
+        custom double parameters:qw = 0.7071067811865476
+        custom double parameters:vx = 2.0
+        custom double parameters:vy = 0.0
+        custom double parameters:vz = 0.0
+        custom double parameters:wx = 0.0
+        custom double parameters:wy = 1.5707963267948966
+        custom double parameters:wz = 0.0
+        custom double outputs:level = 0.0
+        custom double outputs:first_level = 0.0
+        custom double outputs:opened_by = 0.0
+        custom double outputs:expected_x = 0.0
+        custom double outputs:expected_y = 0.0
+        custom double outputs:expected_z = 0.0
+        custom double outputs:expected_qx = 0.0
+        custom double outputs:expected_qy = 0.0
+        custom double outputs:expected_qz = 0.0
+        custom double outputs:expected_qw = 0.0
+        custom double outputs:expected_vx = 0.0
+        custom double outputs:expected_vy = 0.0
+        custom double outputs:expected_vz = 0.0
+        custom double outputs:expected_wx = 0.0
+        custom double outputs:expected_wy = 0.0
+        custom double outputs:expected_wz = 0.0
+    }
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/open_scene_start_values.rhai@
+    }
+}

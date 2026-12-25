@@ -1,0 +1,39 @@
+<template>
+  <property name="playing">false</property>
+  <property name="play_label">Play</property>
+  <property name="time_start">0</property>
+  <property name="time_end">1</property>
+
+  <node id="cinematic" tag:class="panel">
+    <node tag:class="panel-bar">
+      <button id="cinematic-add" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="cinematic.add_camera"
+              tag:ui_tooltip="Add a camera to the scene at the current view"><text>Add camera here</text></button>
+    </node>
+    <text tag:class="panel-note">Fly to a view, then add the camera. It is saved with the scene.</text>
+    <checkbox id="cinematic-paths" tag:ui_form="cinematic_tools" tag:ui_field="show_paths" tag:ui_label="Show camera paths" tag:ui_action="cinematic.paths"
+              tag:ui_tooltip="Draw camera paths and aims while editing. Mission views and recordings never show them" />
+    <text tag:class="panel-heading">Playback</text>
+    <text tag:class="panel-note" tag:ui_show="state=no_path">This scene does not have exactly one camera path.</text>
+    <node tag:class="form-rows" tag:ui_show="state=still|moving">
+      <node tag:class="form-row">
+        <button id="cinematic-restart" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="cinematic.restart"
+                tag:start="{time_start}" tag:ui_tooltip="Play the camera move from its start"><text>Restart</text></button>
+        <button id="cinematic-play" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="cinematic.play" tag:playing="{playing}"><text>{play_label}</text></button>
+        <checkbox id="cinematic-loop" tag:ui_show="state=moving" tag:ui_form="cinematic_tools" tag:ui_field="looping" tag:ui_label="Loop" tag:ui_action="cinematic.edit" tag:setting="looping" />
+      </node>
+      <text tag:class="panel-note" tag:ui_show="state=still">The camera path has no keyed animation yet.</text>
+      <node tag:class="form-rows" tag:ui_show="state=moving">
+        <node tag:class="form-row">
+          <text tag:class="cinematic-label">Time</text>
+          <slider id="cinematic-time" tag:ui_form="cinematic_tools" tag:ui_field="seek_secs" tag:aria_label="Time" tag:ui_action="cinematic.edit" tag:setting="seek_secs" tag:ui_min="{time_start}" tag:ui_max="{time_end}" tag:ui_step="0.1" />
+          <number tag:ui_form="cinematic_tools" tag:ui_field="seek_secs" tag:aria_label="Time" tag:ui_action="cinematic.edit" tag:setting="seek_secs" tag:ui_min="{time_start}" tag:ui_max="{time_end}" tag:ui_step="0.1" tag:ui_unit="s" />
+        </node>
+        <node tag:class="form-row">
+          <text tag:class="cinematic-label">Rate</text>
+          <slider id="cinematic-rate" tag:ui_form="cinematic_tools" tag:ui_field="rate" tag:aria_label="Rate" tag:ui_action="cinematic.edit" tag:setting="rate" tag:ui_min="0" tag:ui_max="4" tag:ui_step="0.05" />
+          <number tag:ui_form="cinematic_tools" tag:ui_field="rate" tag:aria_label="Rate" tag:ui_action="cinematic.edit" tag:setting="rate" tag:ui_min="0" tag:ui_max="4" tag:ui_step="0.05" tag:ui_unit="×" />
+        </node>
+      </node>
+    </node>
+  </node>
+</template>

@@ -11,7 +11,9 @@
 //! body's scene. A joint the simulation removes, or whose bodies lose their
 //! identity, is removed here as well.
 
-use super::{FeedApply, FeedMessage, PresentationFeed, publish_presentation_feed};
+use super::{
+    FeedApply, FeedMessage, PresentationFeed, held_rows::HeldRows, publish_presentation_feed,
+};
 use avian3d::prelude::{DistanceJoint, FixedJoint, PrismaticJoint, RevoluteJoint, SphericalJoint};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -205,14 +207,16 @@ fn send_query_joints(
 /// entity that outlives it. `None` marks an entity spawned for the joint.
 struct Presented {
     entity: Entity,
+    bodies: [Entity; 2],
     remove: Option<fn(&mut EntityWorldMut)>,
 }
 
-/// The window's joint replicas and the links that wait for their bodies.
+/// The simulation's joints and the window's copy of each one whose bodies are
+/// bound.
 #[derive(Resource, Default)]
 struct QueryJointReplicas {
+    links: HeldRows<u64, JointLink>,
     presented: HashMap<u64, Presented>,
-    pending: HashMap<u64, JointLink>,
 }
 
 fn apply_query_joints(world: &mut World, rows: Vec<(u64, JointRow)>) {
@@ -221,10 +225,16 @@ fn apply_query_joints(world: &mut World, rows: Vec<(u64, JointRow)>) {
         world.add_observer(apply_query_joints_on_bind);
     }
     for (key, row) in rows {
-        retire_joint(world, key);
-        if let JointRow::Link(link) = row {
-            present_joint(world, key, link);
+        let mut replicas = world.resource_mut::<QueryJointReplicas>();
+        match row {
+            JointRow::Link(link) => {
+                let ids = link.bodies.into_iter().chain(link.holder);
+                replicas.links.hold(key, link, ids);
+            }
+            JointRow::Removed => replicas.links.release(&key),
         }
+        retire_joint(world, key);
+        present_joint(world, key);
     }
 }
 
@@ -235,22 +245,22 @@ fn resolve(world: &World, id: &GlobalEntityId) -> Option<Entity> {
         .filter(|entity| world.get_entity(*entity).is_ok())
 }
 
-/// Join the joint's bodies in this World, or hold it until both exist.
-fn present_joint(world: &mut World, key: u64, link: JointLink) {
+/// Copy the joint held under `key`, once its bodies and its own prim are bound.
+fn present_joint(world: &mut World, key: u64) {
+    let Some(link) = world
+        .resource::<QueryJointReplicas>()
+        .links
+        .get(&key)
+        .cloned()
+    else {
+        return;
+    };
     let [Some(body1), Some(body2)] = link.bodies.map(|id| resolve(world, &id)) else {
-        world
-            .resource_mut::<QueryJointReplicas>()
-            .pending
-            .insert(key, link);
         return;
     };
     let presented = match link.holder {
         Some(holder) => {
             let Some(entity) = resolve(world, &holder) else {
-                world
-                    .resource_mut::<QueryJointReplicas>()
-                    .pending
-                    .insert(key, link);
                 return;
             };
             let remove = link.joint.remover();
@@ -258,6 +268,7 @@ fn present_joint(world: &mut World, key: u64, link: JointLink) {
                 .insert_between(&mut world.entity_mut(entity), [body1, body2]);
             Presented {
                 entity,
+                bodies: [body1, body2],
                 remove: Some(remove),
             }
         }
@@ -266,6 +277,7 @@ fn present_joint(world: &mut World, key: u64, link: JointLink) {
             link.joint.insert_between(&mut entity, [body1, body2]);
             Presented {
                 entity: entity.id(),
+                bodies: [body1, body2],
                 remove: None,
             }
         }
@@ -278,7 +290,6 @@ fn present_joint(world: &mut World, key: u64, link: JointLink) {
 
 fn retire_joint(world: &mut World, key: u64) {
     let mut replicas = world.resource_mut::<QueryJointReplicas>();
-    replicas.pending.remove(&key);
     if let Some(presented) = replicas.presented.remove(&key)
         && let Ok(mut entity) = world.get_entity_mut(presented.entity)
     {
@@ -289,29 +300,25 @@ fn retire_joint(world: &mut World, key: u64) {
     }
 }
 
-/// Present the joints that waited for a body bound to this identity.
+/// Present the joints that name this identity on the entity it binds to.
 fn apply_query_joints_on_bind(bound: On<Insert<GlobalEntityId>>, mut commands: Commands) {
     let entity = bound.entity;
     commands.queue(move |world: &mut World| {
         let Some(id) = world.get::<GlobalEntityId>(entity).copied() else {
             return;
         };
-        let ready: Vec<u64> = world
-            .resource::<QueryJointReplicas>()
-            .pending
-            .iter()
-            .filter(|(_, link)| link.bodies.contains(&id) || link.holder == Some(id))
-            .map(|(key, _)| *key)
-            .collect();
-        for key in ready {
-            let Some(link) = world
-                .resource_mut::<QueryJointReplicas>()
-                .pending
-                .remove(&key)
-            else {
-                continue;
-            };
-            present_joint(world, key, link);
+        for key in world.resource::<QueryJointReplicas>().links.naming(id) {
+            let current = world
+                .resource::<QueryJointReplicas>()
+                .presented
+                .get(&key)
+                .is_some_and(|presented| {
+                    presented.entity == entity || presented.bodies.contains(&entity)
+                });
+            if !current {
+                retire_joint(world, key);
+                present_joint(world, key);
+            }
         }
     });
 }
@@ -432,5 +439,37 @@ mod tests {
         publish(&mut simulation, &mut window, &receiver);
         assert!(window.world().get_entity(prim).is_ok());
         assert!(window.world().get::<FixedJoint>(prim).is_none());
+    }
+
+    #[test]
+    fn a_joint_follows_a_body_the_window_builds_again() {
+        let (mut simulation, mut window, receiver) = mirror();
+        let world = simulation.world_mut();
+        let lander = world.spawn(GlobalEntityId::from_raw(1)).id();
+        let payload = world.spawn(GlobalEntityId::from_raw(2)).id();
+        let joint = world.spawn(FixedJoint::new(lander, payload)).id();
+        for id in 1..=2 {
+            window.world_mut().spawn(GlobalEntityId::from_raw(id));
+        }
+        window.world_mut().flush();
+        publish(&mut simulation, &mut window, &receiver);
+
+        // Either body, including the one the copy hangs under.
+        for raw in [2, 1] {
+            let id = GlobalEntityId::from_raw(raw);
+            let old = resolve(window.world(), &id).unwrap();
+            window.world_mut().despawn(old);
+            window.world_mut().spawn(id);
+            window.world_mut().flush();
+            let bodies =
+                [1, 2].map(|raw| resolve(window.world(), &GlobalEntityId::from_raw(raw)).unwrap());
+            let joints = presented(&mut window);
+            assert_eq!(joints.len(), 1);
+            assert_eq!([joints[0].1.body1, joints[0].1.body2], bodies);
+        }
+
+        simulation.world_mut().despawn(joint);
+        publish(&mut simulation, &mut window, &receiver);
+        assert!(presented(&mut window).is_empty());
     }
 }

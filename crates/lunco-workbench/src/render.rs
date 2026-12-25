@@ -210,7 +210,6 @@ pub(crate) fn render_workbench(
         .remove_resource::<DeferredWorldTriggers>()
         .expect("workbench render queue was installed above");
     deferred.apply(world);
-    crate::navigation::render_search(&ctx, world);
     if let Some(gate) = world.get_resource::<ScenePickGate>() {
         viewport::reserve_overlay_pointer(&ctx, gate.overlay_regions());
     }
@@ -524,12 +523,26 @@ impl<'a> TabViewer for PanelTabViewer<'a> {
                     is_main_scene,
                 )
             }
-            TabId::Instance { kind, .. } => {
+            TabId::Instance { kind, instance } => {
                 let Some(panel) = self.instance_panels.get(&kind) else {
                     return true;
                 };
+                if panel.shows_retained_body(self.world, instance) {
+                    return false;
+                }
                 !panel_body_is_transparent(self.world, panel.transparent_background(), false)
             }
+        }
+    }
+
+    /// A retained body lies behind egui, where the fill of a dock window hides it.
+    fn allowed_in_windows(&self, tab: &mut Self::Tab) -> bool {
+        match *tab {
+            TabId::Singleton(id) => self.panels.get(&id).is_none_or(|panel| panel.can_float()),
+            TabId::Instance { kind, instance } => self
+                .instance_panels
+                .get(&kind)
+                .is_none_or(|panel| !panel.shows_retained_body(self.world, instance)),
         }
     }
 
@@ -655,6 +668,18 @@ impl<'a> TabViewer for PanelTabViewer<'a> {
                 s.outline_color = invisible;
                 s.text_color = invisible;
             }
+            return Some(style);
+        }
+        // A retained body paints the whole tab, so the dock leaves no margin
+        // around it that nobody would paint.
+        if let TabId::Singleton(id) = *tab
+            && self
+                .panels
+                .get(&id)
+                .is_some_and(|panel| panel.shows_retained_body(self.world))
+        {
+            let mut style = global_style.clone();
+            style.tab_body.inner_margin = egui::Margin::ZERO;
             return Some(style);
         }
         None
@@ -1097,7 +1122,12 @@ pub(crate) fn render_help_menu(
     ui.menu_button("Perspective help", |ui| {
         for perspective in &layout.perspectives {
             if ui.button(perspective.title()).clicked() {
-                world.insert_resource(lunco_workbench_help_ui::HelpPopup(Some(perspective.id())));
+                trigger_or_defer(
+                    world,
+                    lunco_workbench_help_ui::OpenPerspectiveHelp {
+                        perspective: perspective.id().as_str().to_owned(),
+                    },
+                );
                 ui.close();
             }
         }
@@ -1517,7 +1547,12 @@ pub(crate) fn render_perspective_menu(
                     ui.close();
                 }
                 if help.clicked() {
-                    world.insert_resource(lunco_workbench_help_ui::HelpPopup(Some(id.clone())));
+                    trigger_or_defer(
+                        world,
+                        lunco_workbench_help_ui::OpenPerspectiveHelp {
+                            perspective: id.as_str().to_owned(),
+                        },
+                    );
                     ui.close();
                 }
             });
@@ -1542,7 +1577,10 @@ pub(crate) fn render_perspective_menu(
     )
     .clicked()
     {
-        trigger_or_defer(world, lunco_workbench_help_ui::OpenPerspectiveHelp {});
+        trigger_or_defer(
+            world,
+            lunco_workbench_help_ui::OpenPerspectiveHelp::default(),
+        );
         ui.close();
     }
 }
@@ -1563,25 +1601,8 @@ pub(crate) fn render_status_bar_inner(
     let runtime_fault = world
         .get_resource::<lunco_core::RuntimeFaults>()
         .and_then(|faults| faults.first.clone());
-    let current_fault_key = runtime_fault.as_ref().map(|fault| {
-        (
-            fault.kind.to_owned(),
-            fault.subject.clone(),
-            fault.detail.clone(),
-        )
-    });
-    let fault_key_id = ui.make_persistent_id("lunco_workbench_terminal_fault");
-    let should_auto_open_fault = ui.ctx().data_mut(|data| {
-        let previous_fault_key = data
-            .get_temp::<Option<RuntimeFaultKey>>(fault_key_id)
-            .unwrap_or_default();
-        let should_open =
-            should_auto_open_status_popup(previous_fault_key.as_ref(), current_fault_key.as_ref());
-        data.insert_temp(fault_key_id, current_fault_key);
-        should_open
-    });
     let popup_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
-    let history_surface_open = popup_open || should_auto_open_fault;
+    let history_surface_open = popup_open;
     let scene_transition_active = world
         .get_resource::<lunco_core::SceneTransitionCoordinator>()
         .is_some_and(|coordinator| coordinator.active().is_some() || coordinator.has_admitted());
@@ -1594,10 +1615,13 @@ pub(crate) fn render_status_bar_inner(
             )
         });
 
-    let scene_loading_elapsed = world
+    let viewport_loading = world
         .get_resource::<lunco_viewport_core::SceneViewport>()
-        .and_then(|viewport| viewport.loading_since)
-        .map(|started| started.elapsed());
+        .and_then(viewport_loading_event);
+    let scene_loading_elapsed = viewport_loading.as_ref().map(|event| event.at.elapsed());
+    // The covered main view is loading from the request to its first frame,
+    // which starts before the scene transition and ends after it.
+    let scene_loading = scene_transition_active || viewport_loading.is_some();
 
     // Snapshot the compact status strip before painting. The event history is
     // collected only after the popup is known to be open below.
@@ -1607,19 +1631,17 @@ pub(crate) fn render_status_bar_inner(
         let notification = status_bar_notification_snapshot(
             bus,
             history_surface_open,
-            scene_transition_active,
+            scene_loading,
             faulted,
+            viewport_loading.as_ref(),
         );
         let primary_progress = bus
             .active_progress()
             .filter(|event| {
-                status_progress_visible_for_scene_lifecycle(
-                    *event,
-                    scene_transition_active,
-                    faulted,
-                )
+                status_progress_visible_for_scene_lifecycle(*event, scene_loading, faulted)
             })
             .min_by_key(|event| event.at)
+            .or(viewport_loading.as_ref().filter(|_| !faulted))
             .cloned();
         (notification, primary_progress)
     };
@@ -1717,7 +1739,6 @@ pub(crate) fn render_status_bar_inner(
     let recent_events_width = status_popup_width(ui.ctx().content_rect().width());
     let mut status_action = None;
     let mut expand_status_history = false;
-    let mut ignore_popup_outside_click = false;
 
     ui.horizontal(|ui| {
         let bar_width = ui.available_width();
@@ -1931,13 +1952,6 @@ pub(crate) fn render_status_bar_inner(
             }
         }
 
-        // A newly reported runtime fault always opens the history after click
-        // handling, so a click in the same frame cannot close the fault notice.
-        if should_auto_open_fault {
-            ignore_popup_outside_click = true;
-            egui::Popup::open_id(ui.ctx(), popup_id);
-        }
-
         if !history_loaded && egui::Popup::is_id_open(ui.ctx(), popup_id) {
             history = status_history_snapshot(world.resource::<StatusBus>());
             for (_, event) in &mut history {
@@ -2015,6 +2029,7 @@ pub(crate) fn render_status_bar_inner(
                                 width: sparkline_width,
                                 height: 18.0,
                                 reference_y: Some(16.67),
+                                reference_color: None,
                                 line_color: None,
                             },
                         );
@@ -2030,11 +2045,7 @@ pub(crate) fn render_status_bar_inner(
             .gap(5.0)
             .layout(egui::Layout::top_down_justified(egui::Align::LEFT))
             .open_memory(None)
-            .close_behavior(if ignore_popup_outside_click {
-                egui::PopupCloseBehavior::IgnoreClicks
-            } else {
-                egui::PopupCloseBehavior::CloseOnClickOutside
-            })
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .frame(
                 egui::Frame::new()
                     .fill(theme.tokens.overlay_backdrop)
@@ -2048,6 +2059,24 @@ pub(crate) fn render_status_bar_inner(
                 ui.set_min_width(popup_width);
                 ui.set_max_width(popup_width);
                 ui.set_max_height(360.0);
+                // The open history covers the notice's place, so it carries
+                // the notice for as long as the main view is covered.
+                if let Some(progress) = primary_progress
+                    .as_ref()
+                    .filter(|_| scene_loading_elapsed.is_some())
+                {
+                    render_status_progress_summary(
+                        ui,
+                        progress,
+                        primary_progress_message
+                            .as_deref()
+                            .unwrap_or(&progress.message),
+                        theme,
+                        scene_transition_is_clearing,
+                        scene_loading_elapsed,
+                    );
+                    ui.separator();
+                }
                 let history_text = status_history_copy_text(&history);
                 ui.horizontal(|ui| {
                     ui.heading("Recent events");
@@ -2134,6 +2163,29 @@ pub(crate) fn render_status_bar_inner(
     }
 }
 
+/// The loading state of a covered main view, shown while no subsystem reports
+/// more specific progress. `None` once the view is exposed.
+fn viewport_loading_event(
+    viewport: &lunco_viewport_core::SceneViewport,
+) -> Option<lunco_status_core::status_bus::StatusEvent> {
+    use lunco_status_core::status_bus::{BusyScope, SCENE_SOURCE, StatusEvent, StatusLevel};
+    Some(StatusEvent {
+        scope: BusyScope::Global,
+        source: SCENE_SOURCE,
+        level: StatusLevel::Progress,
+        message: if viewport.rendering_behind_cover {
+            "drawing the first frame"
+        } else {
+            "preparing the scene"
+        }
+        .to_owned(),
+        progress: Some((0, 0)),
+        at: viewport.loading_since?,
+        busy_id: None,
+        cancel: None,
+    })
+}
+
 /// Render the compact active-progress notice above the status strip.
 fn render_status_progress_notice(
     ui: &mut egui::Ui,
@@ -2144,6 +2196,26 @@ fn render_status_progress_notice(
     scene_loading_elapsed: Option<std::time::Duration>,
 ) -> bool {
     ui.spacing_mut().item_spacing.y = theme.spacing.item_spacing;
+    render_status_progress_summary(
+        ui,
+        event,
+        display_message,
+        theme,
+        scene_transition_is_clearing,
+        scene_loading_elapsed,
+    );
+    ui.link("Recent status details").clicked()
+}
+
+/// Source, message and elapsed time of one active progress entry.
+fn render_status_progress_summary(
+    ui: &mut egui::Ui,
+    event: &lunco_status_core::status_bus::StatusEvent,
+    display_message: &str,
+    theme: &lunco_theme::Theme,
+    scene_transition_is_clearing: bool,
+    scene_loading_elapsed: Option<std::time::Duration>,
+) {
     ui.horizontal(|ui| {
         ui.spinner();
         ui.vertical(|ui| {
@@ -2171,7 +2243,6 @@ fn render_status_progress_notice(
             );
         });
     });
-    ui.link("Recent status details").clicked()
 }
 
 fn display_status_message(world: &World, message: &str) -> String {
@@ -2293,15 +2364,6 @@ pub fn menu_popup_max_width(content_width: f32, requested_max_width: f32) -> f32
     available.min(requested_max_width.max(1.0))
 }
 
-type RuntimeFaultKey = (String, String, String);
-
-fn should_auto_open_status_popup(
-    previous: Option<&RuntimeFaultKey>,
-    current: Option<&RuntimeFaultKey>,
-) -> bool {
-    current.is_some() && current != previous
-}
-
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 enum StatusEventKey {
     Discrete(u64),
@@ -2327,42 +2389,52 @@ enum StatusBarNotificationSnapshot {
 fn status_bar_notification_snapshot(
     bus: &lunco_status_core::status_bus::StatusBus,
     history_surface_open: bool,
-    scene_transition_active: bool,
+    scene_loading: bool,
     runtime_faulted: bool,
+    viewport_loading: Option<&lunco_status_core::status_bus::StatusEvent>,
 ) -> StatusBarNotificationSnapshot {
     if history_surface_open {
         return StatusBarNotificationSnapshot::Hidden;
     }
 
-    bus.display_latest_with_progress_filter(|event| {
-        status_progress_visible_for_scene_lifecycle(event, scene_transition_active, runtime_faulted)
-    })
-    .map(|event| {
-        StatusBarNotificationSnapshot::Event(StatusBarEventSnapshot {
-            source: event.source,
-            message: event.message.clone(),
-            level: event.level,
-            progress_pct: event.progress_pct(),
+    let latest = bus.display_latest_with_progress_filter(|event| {
+        status_progress_visible_for_scene_lifecycle(event, scene_loading, runtime_faulted)
+    });
+    // A covered view is still loading: a routine past event or "ready" must
+    // not stand in for it. Warnings and errors keep the strip.
+    let loading = viewport_loading.filter(|_| {
+        !runtime_faulted
+            && latest
+                .is_none_or(|event| event.level == lunco_status_core::status_bus::StatusLevel::Info)
+    });
+    loading
+        .or(latest)
+        .map(|event| {
+            StatusBarNotificationSnapshot::Event(StatusBarEventSnapshot {
+                source: event.source,
+                message: event.message.clone(),
+                level: event.level,
+                progress_pct: event.progress_pct(),
+            })
         })
-    })
-    .unwrap_or(StatusBarNotificationSnapshot::Ready)
+        .unwrap_or(StatusBarNotificationSnapshot::Ready)
 }
 
-/// Scene streaming is useful as a load indicator only while the authoritative
-/// scene transaction is pending. Keep its live status in StatusBus for visual
-/// readiness consumers without presenting camera-driven terrain streaming as
-/// a new scene load after admission completes.
+/// Scene streaming is useful as a load indicator only while the scene loads:
+/// its transition is pending or the main view is still covered. Keep its live
+/// status in StatusBus for visual readiness consumers without presenting
+/// camera-driven terrain streaming as a new scene load afterwards.
 ///
 /// A runtime fault ends the scene: holds that were waiting on it never
 /// complete, so their progress must not keep presenting the scene as loading.
 /// The fault's own error event becomes the status instead.
 fn status_progress_visible_for_scene_lifecycle(
     event: &lunco_status_core::status_bus::StatusEvent,
-    scene_transition_active: bool,
+    scene_loading: bool,
     runtime_faulted: bool,
 ) -> bool {
     !runtime_faulted
-        && (scene_transition_active
+        && (scene_loading
             || ![
                 lunco_status_core::status_bus::TERRAIN_SOURCE,
                 lunco_status_core::status_bus::TERRAIN_DERIVED_SOURCE,
@@ -3149,13 +3221,13 @@ pub(crate) fn register_graphics_settings_menu(world: &mut World) {
             ui.collapsing("Horizon terrain shadows", |ui| {
                 ui.checkbox(
                     &mut settings.horizon_shadow_cache_enabled,
-                    "Use pre-baked horizon shadow cache",
+                    "Draw terrain shadows into a shared image",
                 );
                 ui.add(
                     egui::DragValue::new(&mut settings.horizon_shadow_cache_sun_threshold_deg)
                         .speed(0.01)
                         .range(0.001..=179.0)
-                        .prefix("Cache refresh angle: ")
+                        .prefix("Redraw when the Sun has turned by: ")
                         .suffix("°"),
                 );
                 ui.add(
@@ -3172,7 +3244,7 @@ pub(crate) fn register_graphics_settings_menu(world: &mut World) {
                 );
                 ui.label(
                     egui::RichText::new(
-                        "These are explicit terrain-shadow quality controls. Cache use and bake sampling are never changed automatically by the platform or memory budget.",
+                        "These are explicit terrain-shadow quality controls. Image use and sampling are never changed automatically by the platform or memory budget.",
                     )
                     .weak()
                     .text_style(lunco_theme::TypographyRole::Body.text_style()),
@@ -3657,6 +3729,15 @@ pub(crate) fn register_graphics_settings_menu(world: &mut World) {
         .on_hover_text(
             "Extra distance that keeps already-refined tiles resident while the \
              camera moves away, preventing fine-to-coarse-to-fine flicker. \
+             Persisted to the shared LunCoSim settings file.",
+        );
+        ui.add(
+            egui::Slider::new(&mut settings.visual_lead_time_s, 0.0..=10.0)
+                .text("Prepare ahead of moving cameras (s)"),
+        )
+        .on_hover_text(
+            "How far ahead of a moving camera terrain detail is prepared, in \
+             seconds of its present motion. Zero prepares only around the camera. \
              Persisted to the shared LunCoSim settings file.",
         );
         ui.checkbox(&mut settings.show_streaming_events, "Record terrain streaming in Recent Events")
@@ -4264,11 +4345,11 @@ mod tests {
         );
 
         assert!(matches!(
-            status_bar_notification_snapshot(&bus, true, false, false),
+            status_bar_notification_snapshot(&bus, true, false, false, None),
             StatusBarNotificationSnapshot::Hidden
         ));
         assert!(matches!(
-            status_bar_notification_snapshot(&bus, false, false, false),
+            status_bar_notification_snapshot(&bus, false, false, false, None),
             StatusBarNotificationSnapshot::Event(_)
         ));
         assert!(matches!(
@@ -4277,9 +4358,43 @@ mod tests {
                 false,
                 false,
                 false,
+                None,
             ),
             StatusBarNotificationSnapshot::Ready
         ));
+    }
+
+    #[test]
+    fn a_covered_view_reports_loading_without_subsystem_progress() {
+        use lunco_status_core::status_bus::{SCENE_SOURCE, StatusBus, StatusLevel};
+        let mut viewport = lunco_viewport_core::SceneViewport::default();
+        assert!(viewport_loading_event(&viewport).is_none(), "exposed view");
+        viewport.loading_since = Some(bevy::platform::time::Instant::now());
+        let loading = viewport_loading_event(&viewport).expect("covered view");
+
+        let strip = |bus: &StatusBus, faulted: bool| {
+            let StatusBarNotificationSnapshot::Event(event) =
+                status_bar_notification_snapshot(bus, false, true, faulted, Some(&loading))
+            else {
+                return None;
+            };
+            Some((event.source, event.level))
+        };
+        let mut bus = StatusBus::default();
+        assert_eq!(
+            strip(&bus, false),
+            Some((SCENE_SOURCE, StatusLevel::Progress))
+        );
+        assert_eq!(strip(&bus, true), None, "a fault ends the load");
+        bus.push("modelica", StatusLevel::Info, "Compile finished");
+        assert_eq!(
+            strip(&bus, false),
+            Some((SCENE_SOURCE, StatusLevel::Progress))
+        );
+        bus.set_progress("terrain", "Preparing terrain visuals", 1, 2);
+        assert_eq!(strip(&bus, false), Some(("terrain", StatusLevel::Progress)));
+        bus.push("modelica", StatusLevel::Warn, "Slow compile");
+        assert_eq!(strip(&bus, false), Some(("modelica", StatusLevel::Warn)));
     }
 
     #[test]
@@ -4300,7 +4415,7 @@ mod tests {
             &progress, true, true
         ));
         let StatusBarNotificationSnapshot::Event(event) =
-            status_bar_notification_snapshot(&bus, false, true, true)
+            status_bar_notification_snapshot(&bus, false, true, true, None)
         else {
             panic!("a faulted scene must present its fault");
         };

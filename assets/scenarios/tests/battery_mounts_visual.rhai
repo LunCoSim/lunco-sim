@@ -41,9 +41,17 @@ fn on_tick(me, ctx) {
     if this.t < 0.5 { return; }
     this.done = true;
     let failures = [];
-    for name in ["Skid", "SixWheel", "RockerBogie"] {
+    for name in ["Skid", "SixWheel", "RockerBogie", "Rucheyok"] {
         failures.push(t_true(visible_rover_ok(name),
             ROOT + name + " is missing its canonical battery or solar-panel geometry"));
+    }
+    for id in ["FL", "FR", "RL", "RR"] {
+        let wheel = ROOT + "Rucheyok/Wheel_" + id;
+        let axle = find_path(wheel);
+        let drum = query("QueryUsdPrim", #{path: wheel, attrs: ["radius", "axis"]});
+        failures.push(t_true(axle >= 0 && query_ok(drum) && drum.attrs["axis"] == "X"
+            && (world_pos(axle)[1] - drum.attrs["radius"]).abs() < 0.001,
+            wheel + " must sit on the review pad"));
     }
     report_verdict(failures, "BATTERY MOUNTS VISUAL", "BATTERY_MOUNTS_VISUAL");
 }

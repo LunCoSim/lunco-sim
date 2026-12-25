@@ -64,11 +64,11 @@ pub(super) struct ProvisioningRow {
     pub(super) source_url: String,
     pub(super) source_files: String,
     pub(super) storage: String,
-    details_display: String,
+    expanded: bool,
     pub(super) details_label: String,
     min_height: String,
-    stages_display: String,
-    pub(super) action_display: String,
+    shows_stages: bool,
+    pub(super) can_act: bool,
     pub(super) action: String,
     pub(super) action_label: String,
     pub(super) scope: String,
@@ -111,7 +111,7 @@ struct ProvisioningView {
     visible: bool,
     title: String,
     phase_color: String,
-    activity_display: String,
+    working: bool,
     description: String,
     scope_label: String,
     simulation_status: String,
@@ -241,7 +241,7 @@ fn parse_view(value: HookValue) -> Result<ProvisioningView, String> {
             "visible",
             "title",
             "phase_color",
-            "activity_display",
+            "working",
             "description",
             "scope_label",
             "simulation_status",
@@ -254,7 +254,7 @@ fn parse_view(value: HookValue) -> Result<ProvisioningView, String> {
     let visible = bool_field(fields, "visible", "assets.provision result")?;
     let title = string_field(fields, "title", "assets.provision result")?;
     let phase_color = string_field(fields, "phase_color", "assets.provision result")?;
-    let activity_display = string_field(fields, "activity_display", "assets.provision result")?;
+    let working = bool_field(fields, "working", "assets.provision result")?;
     let description = string_field(fields, "description", "assets.provision result")?;
     let scope_label = string_field(fields, "scope_label", "assets.provision result")?;
     let simulation_status = string_field(fields, "simulation_status", "assets.provision result")?;
@@ -285,11 +285,11 @@ fn parse_view(value: HookValue) -> Result<ProvisioningView, String> {
                     "source_url",
                     "source_files",
                     "storage",
-                    "details_display",
+                    "expanded",
                     "details_label",
                     "min_height",
-                    "stages_display",
-                    "action_display",
+                    "shows_stages",
+                    "can_act",
                     "rebuild_action",
                     "rebuild_label",
                     "ready",
@@ -311,11 +311,11 @@ fn parse_view(value: HookValue) -> Result<ProvisioningView, String> {
                 source_url: string_field(fields, "source_url", &context)?,
                 source_files: string_field(fields, "source_files", &context)?,
                 storage: string_field(fields, "storage", &context)?,
-                details_display: string_field(fields, "details_display", &context)?,
+                expanded: bool_field(fields, "expanded", &context)?,
                 details_label: string_field(fields, "details_label", &context)?,
                 min_height: string_field(fields, "min_height", &context)?,
-                stages_display: string_field(fields, "stages_display", &context)?,
-                action_display: string_field(fields, "action_display", &context)?,
+                shows_stages: bool_field(fields, "shows_stages", &context)?,
+                can_act: bool_field(fields, "can_act", &context)?,
                 ready: bool_field(fields, "ready", &context)?,
                 rebuild_action: string_field(fields, "rebuild_action", &context)?,
                 rebuild_label: string_field(fields, "rebuild_label", &context)?,
@@ -384,7 +384,7 @@ fn parse_view(value: HookValue) -> Result<ProvisioningView, String> {
         visible,
         title,
         phase_color,
-        activity_display,
+        working,
         description,
         scope_label,
         simulation_status,
@@ -452,13 +452,13 @@ enum ViewMode<'a> {
     },
     Startup {
         ids: &'a HashSet<String>,
-        policy: Option<&'a RegisteredHook>,
         scene_notice_visible: bool,
     },
 }
 
 fn invoke_policy(
     hooks: &lunco_hooks::HookRegistry,
+    application_policy: Option<&RegisteredHook>,
     registry: &DatasetRegistry,
     requirements: Option<&SceneDatasetRequirements>,
     scope: &DatasetScope,
@@ -577,10 +577,12 @@ fn invoke_policy(
     ]);
     let args = [facts];
     let result = match mode {
-        ViewMode::Startup { policy, .. } => {
-            policy.map(|policy| policy.invoke(&lunco_hooks::HookInvocation::unclassified(&args)))
+        // The prompts belong to the system layer: a Twin's policy cannot word them.
+        ViewMode::Startup { .. } | ViewMode::Scene { .. } => application_policy
+            .map(|policy| policy.invoke(&lunco_hooks::HookInvocation::unclassified(&args))),
+        ViewMode::Settings { .. } => {
+            hooks.invoke_unclassified(lunco_core_session::DATASET_PROVISION_HOOK, &args)
         }
-        _ => hooks.invoke_unclassified(lunco_core_session::DATASET_PROVISION_HOOK, &args),
     };
     match result {
         Some(Ok(value)) => parse_view(value),
@@ -615,20 +617,11 @@ fn exposure_map(view: &ProvisioningView) -> ExposureValue {
                             ("source_url".to_owned(), row.source_url.clone().into()),
                             ("source_files".to_owned(), row.source_files.clone().into()),
                             ("storage".to_owned(), row.storage.clone().into()),
-                            (
-                                "details_display".to_owned(),
-                                row.details_display.clone().into(),
-                            ),
+                            ("expanded".to_owned(), row.expanded.into()),
                             ("details_label".to_owned(), row.details_label.clone().into()),
                             ("min_height".to_owned(), row.min_height.clone().into()),
-                            (
-                                "stages_display".to_owned(),
-                                row.stages_display.clone().into(),
-                            ),
-                            (
-                                "action_display".to_owned(),
-                                row.action_display.clone().into(),
-                            ),
+                            ("shows_stages".to_owned(), row.shows_stages.into()),
+                            ("can_act".to_owned(), row.can_act.into()),
                             ("action".to_owned(), row.action.clone().into()),
                             ("action_label".to_owned(), row.action_label.clone().into()),
                             ("scope".to_owned(), row.scope.clone().into()),
@@ -670,7 +663,7 @@ fn publish_view(
     writer.visible(view.visible);
     writer.property("title", view.title.clone());
     writer.property("phase_color", view.phase_color.clone());
-    writer.property("activity_display", view.activity_display.clone());
+    writer.property("working", view.working);
     writer.property("description", view.description.clone());
     writer.property("scope_label", view.scope_label.clone());
     writer.property("simulation_status", view.simulation_status.clone());
@@ -859,6 +852,7 @@ pub(crate) fn publish_dataset_provisioning_surface(
             .map(|((scope_id, owner), (scope, group))| {
                 let rows = invoke_policy(
                     &hooks,
+                    None,
                     &registry,
                     requirements.as_deref(),
                     &scope,
@@ -880,6 +874,9 @@ pub(crate) fn publish_dataset_provisioning_surface(
             .collect();
     }
     advance_active(&mut state, &registry, requirements.as_deref());
+    let application_policy = policies
+        .as_deref()
+        .and_then(|policies| policies.application_hook(lunco_core_session::DATASET_PROVISION_HOOK));
     let view = state.active.as_ref().and_then(|scope| {
         let startup_working = state.startup_ids.iter().any(|id| {
             matches!(
@@ -893,6 +890,7 @@ pub(crate) fn publish_dataset_provisioning_surface(
         });
         invoke_policy(
             &hooks,
+            application_policy,
             &registry,
             requirements.as_deref(),
             scope,
@@ -909,6 +907,7 @@ pub(crate) fn publish_dataset_provisioning_surface(
     let startup = state.startup_notice_open.then(|| {
         invoke_policy(
             &hooks,
+            application_policy,
             &registry,
             None,
             &DatasetScope::Engine,
@@ -917,9 +916,6 @@ pub(crate) fn publish_dataset_provisioning_surface(
             None,
             ViewMode::Startup {
                 ids: &state.startup_ids,
-                policy: policies.as_deref().and_then(|policies| {
-                    policies.application_hook(lunco_core_session::DATASET_PROVISION_HOOK)
-                }),
                 scene_notice_visible,
             },
         )

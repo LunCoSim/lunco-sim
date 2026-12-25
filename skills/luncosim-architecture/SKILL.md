@@ -197,6 +197,10 @@ scene teardown. Its fixed-step coordinator validates and captures due records,
 then publishes typed commit events in shared sequence order while simulation
 time is running; a pause leaves inputs queued for the next running tick. The
 controller applies semantic payloads before physical input sampling.
+Readings of external devices and services (`WatchModbus`, `WatchSerialLines`,
+`WatchJson`) take the same route: `lunco-hardware` admits each one as an
+`external_event`, and its commit publishes the event to scripts. A new external
+source must be admitted this way, not triggered as an event from its own system.
 Live runtime spawns also enter this commit boundary; the scene-command
 owner checks the current frame and catalog and inserts the reserved root
 identity before identity admission. Physical frames remain sampled at their
@@ -1505,9 +1509,9 @@ identity, Modelica package/source/member facts. Modelica package resources use t
 qualified hierarchy independently of physical `.mo` splitting and bind to a unique
 admitted source owner. Their immutable context carries source-root lifecycle;
 source operation mismatches cannot publish new package facts. Open document facts
-retire on document/Twin close. The common `AssetBytesLoader` and maintained egui
-image decoders serve documentation, bitmaps and `OpenAssetResource` previews;
-resource/source revisions invalidate bytes, images and textures together.
+retire on document/Twin close. `lunco_ui::ResourceAddresses` names what an address
+of each scheme stands for, and `RuntimeUiImages` loads the pictures of
+documentation, icons and the `OpenAssetResource` window.
 
 Task layouts are assembled through `workbench.perspectives.defaults` and
 `workbench.perspectives.twin` over `InspectWorkbench` capability facts. Reuse

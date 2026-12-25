@@ -1,0 +1,18 @@
+<template>
+  <property name="key">—</property>
+  <property name="title">—</property>
+  <property name="text">—</property>
+  <property name="note">—</property>
+  <property name="hint">—</property>
+
+  <node tag:class="welcome-row">
+    <button tag:class="welcome-card welcome-model" on_press="runtime_ui_authored_action" tag:action="welcome.press" tag:row="{key}" tag:aria_label="{title}" tag:ui_tooltip="{hint}">
+      <node tag:class="welcome-mark" />
+      <node tag:class="welcome-copy">
+        <text tag:class="welcome-name">{title}</text>
+        <text tag:class="panel-note">{text}</text>
+      </node>
+      <text tag:class="panel-note">{note}</text>
+    </button>
+  </node>
+</template>

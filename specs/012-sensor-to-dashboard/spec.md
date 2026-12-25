@@ -2,7 +2,7 @@
 
 **Feature Branch**: `012-sensor-to-dashboard`
 **Created**: 2026-03-29
-**Status**: Partial — telemetry bridge + scalar sensing built; no camera/RGB sensors, no OpenMCT/Grafana.
+**Status**: Partial — telemetry bridge, scalar sensing and live camera feeds built; no OpenMCT or Grafana connector.
 **Input**: Advanced sensor modeling, telemetry streaming to OpenMCT/Grafana, AI agent data feeds.
 **Consolidates**: Former specs `011-telemetry-bridge`, `012-sensor-simulation`.
 

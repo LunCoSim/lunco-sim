@@ -9,18 +9,14 @@ links = "lunco_luncosim_icon"
 
 [features]
 default = []
-# The transport-free API contracts and offscreen recording surface. The
-# in-process Rhai REPL bridge is enabled separately by `transport-http` on
-# native and is target-provided on wasm.
+# The transport-free API contracts and offscreen recording surface.
 api-transport = [
     "dep:lunco-api-transport",
     "dep:lunco-scene-camera",
     "lunco-luncosim-runtime/api-transport",
     "lunco-modelica-ui/api",
 ]
-# Native HTTP transport for the in-process Rhai REPL panel. The panel remains
-# transport-agnostic at the request boundary; this feature only supplies the
-# host bridge on native.
+# Native HTTP transport.
 transport-http = ["api-transport", "lunco-api-transport/transport-http"]
 # Source-palette presentation for Python-backed programs.
 python = []
@@ -28,7 +24,7 @@ python = []
 # the headless-safe simulation runtime.
 avatar-ui = ["dep:lunco-avatar-ui"]
 # SysML requirements presentation is included only by app builds with SysML.
-sysml = ["dep:lunco-sysml-ui"]
+sysml = ["dep:lunco-sysml", "dep:lunco-sysml-ui"]
 # Downloaded Twin presentation in the Scenarios menu.
 networking = [
     "dep:lunco-networking",
@@ -128,7 +124,7 @@ lunco-luncosim-edit-ui = { path = "../lunco-luncosim-edit-ui" }
 lunco-luncosim-edit-inspector-ui = { path = "../lunco-luncosim-edit-inspector-ui" }
 lunco-luncosim-core = { path = "../lunco-luncosim-core", default-features = false }
 lunco-luncosim-simulation = { path = "../lunco-luncosim-simulation", default-features = false }
-lunco-luncosim-runtime = { path = "../lunco-luncosim-runtime", default-features = false, features = ["datasets"] }
+lunco-luncosim-runtime = { path = "../lunco-luncosim-runtime", default-features = false, features = ["shader-processing"] }
 lunco-luncosim-services = { path = "../lunco-luncosim-services", default-features = false }
 lunco-usd-prim-tree-ui = { path = "../lunco-usd-prim-tree-ui" }
 lunco-modelica-api = { path = "../lunco-modelica-api", default-features = false }
@@ -151,17 +147,20 @@ lunco-scene-camera = { path = "../lunco-scene-camera", optional = true }
 lunco-scene-selection = { path = "../lunco-scene-selection" }
 lunco-scene-catalog = { path = "../lunco-scene-catalog" }
 lunco-scripting = { path = "../lunco-scripting", default-features = false, features = ["rhai"] }
+lunco-scripting-ui = { path = "../lunco-scripting-ui" }
 lunco-scripting-rhai-core = { path = "../lunco-scripting-rhai-core" }
 lunco-scripting-rhai-runtime = { path = "../lunco-scripting-rhai-runtime" }
 lunco-scripting-rhai-world = { path = "../lunco-scripting-rhai-world" }
 lunco-scripting-bridge-core = { path = "../lunco-scripting-bridge-core" }
 lunco-tools = { path = "../lunco-tools", features = ["bevy"] }
+lunco-sysml = { path = "../lunco-sysml", optional = true }
 lunco-sysml-ui = { path = "../lunco-sysml-ui", optional = true }
 lunco-settings = { path = "../lunco-settings" }
 lunco-status-core = { path = "../lunco-status-core" }
 lunco-terrain-surface = { path = "../lunco-terrain-surface" }
 lunco-theme = { path = "../lunco-theme" }
 lunco-time = { path = "../lunco-time" }
+lunco-obstacle-field = { path = "../lunco-obstacle-field" }
 lunco-twin = { path = "../lunco-twin", features = ["bevy"] }
 lunco-ui = { path = "../lunco-ui" }
 lunco-usd-bevy-camera = { path = "../lunco-usd-bevy-camera" }

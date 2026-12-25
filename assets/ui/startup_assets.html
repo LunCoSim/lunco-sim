@@ -3,12 +3,11 @@
   <property name="description">Checking the local cache…</property>
   <property name="scope_label">…</property>
   <property name="phase_color">var(--text-color)</property>
-  <property name="activity_display">none</property>
 
   <node id="startup-assets-root">
     <node id="startup-assets-card" pickable="true false">
       <node id="startup-assets-heading">
-        <node id="startup-assets-indicator" />
+        <node id="startup-assets-indicator" tag:ui_show="working" />
         <text id="startup-assets-title">{title}</text>
         <text id="startup-assets-count">{scope_label}</text>
       </node>

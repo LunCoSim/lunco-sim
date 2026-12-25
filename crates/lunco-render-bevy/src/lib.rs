@@ -16,8 +16,11 @@ mod annotations;
 mod backend;
 mod camera_image;
 mod data_texture;
+mod draw_order;
+mod failed_pipelines;
 mod gpu_culling;
 mod gpu_memory;
+mod horizon_cache;
 pub mod horizon_shade;
 mod light_transform_safety;
 pub mod link_beams;
@@ -31,6 +34,7 @@ mod scene_camera;
 mod scene_depth;
 mod scene_view_shadows;
 mod sensor_beams;
+pub mod shader_compile;
 mod shader_look;
 pub mod shader_material;
 mod shadow_range_fit;
@@ -39,6 +43,7 @@ mod shadow_view_schedule;
 
 mod world_label;
 
+pub use scene_camera::scene_camera_format;
 pub use shader_look::ShaderLookCache;
 // The concrete custom-shader material + its render pipeline. It lived in
 // `lunco-materials` until the render decoupling; that crate is now render-free and
@@ -134,6 +139,7 @@ pub struct LuncoRenderPlugin;
 impl Plugin for LuncoRenderPlugin {
     fn build(&self, app: &mut App) {
         camera_image::build(app);
+        failed_pipelines::build(app);
         gpu_memory::install(app);
         if !app.is_plugin_added::<lunco_materials::LuncoImagePlugin>() {
             app.add_plugins(lunco_materials::LuncoImagePlugin);
@@ -223,6 +229,8 @@ impl Plugin for LuncoRenderPlugin {
         scene_depth::build(app);
         gpu_culling::build(app);
         data_texture::build(app);
+        horizon_cache::build(app);
+        draw_order::build(app);
         light_transform_safety::build(app);
         local_light_shadow_relevance::build(app);
         shadow_view_schedule::build(app);

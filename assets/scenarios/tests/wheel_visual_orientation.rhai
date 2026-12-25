@@ -2,9 +2,8 @@
 // Drawn wheel orientation on the split simulation and window, as one windowed
 // editor scene test.
 //
-// A physical wheel's rigid body carries the authored pose without the
-// cylinder's geometry basis; the window mounts the generated mesh on a child
-// that carries the basis. Every wheel the window draws must therefore spin
+// The physical wheel carries the axle pose. Its Render child carries the
+// rolling drum, tread and hub. Every wheel the window draws must therefore spin
 // about its axle: the drawn cylinder axis must be parallel to the line
 // between the wheel and its partner on the other side of the chassis, at
 // spawn and after the subject has driven.
@@ -22,7 +21,7 @@ const SIDES = [["FL", "FR"], ["RL", "RR"]];
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["QueryUsdPrim", "ReadPresentationComponent"], required_inputs: [] }
+       query_reads: ["QueryUsdPrim", "PresentationWorldStatus", "ReadPresentationComponent"], required_inputs: [] }
 }
 
 // The scenario entity is the program prim itself or the owner of the
@@ -100,10 +99,11 @@ fn all_wheels(subjects) {
 // The window serves these reads; a script on the simulation requests them
 // and polls the answers.
 fn request_reads(paths) {
+    let drums = paths.map(|path| path + "/Render/Drum");
     #{
-        meshes: request_query("ReadPresentationComponent", #{ paths: paths, component: "Mesh3d" }),
+        bounds: request_query("ReadPresentationComponent", #{ paths: drums, component: "Aabb", drawn: true }),
         drawn: request_query("ReadPresentationComponent",
-            #{ paths: paths, component: "GlobalTransform", drawn: true }),
+            #{ paths: drums, component: "GlobalTransform", drawn: true }),
         bodies: request_query("ReadPresentationComponent",
             #{ paths: paths, component: "GlobalTransform", drawn: false }),
     }
@@ -123,15 +123,13 @@ fn answers(reads) {
 // The checks for every wheel, or `()` when the window has not yet mounted
 // every wheel's mesh on its visual child.
 fn wheel_checks(subjects, found, stage) {
-    for name in found.keys() {
-        if found[name].ok != true { return (); }
-    }
     let paths = all_wheels(subjects);
-    for path in paths { if found.meshes.data[path] != () { return (); } }
     let drawn = #{};
     let bodies = #{};
     for path in paths {
-        drawn[path] = affine(found.drawn.data[path], path);
+        let drum = path + "/Render/Drum";
+        if found.bounds.data[drum] == () || found.drawn.data[drum] == () { return (); }
+        drawn[path] = affine(found.drawn.data[drum], drum);
         bodies[path] = affine(found.bodies.data[path], path);
     }
     let checks = [];
@@ -163,6 +161,7 @@ fn on_start(me, ctx) {
     this.waited = 0;
     this.reads = ();
     this.stage = "spawn";
+    this.sample_tick = clock_snapshot().sim_tick + 1;
     this.phase = "check";
     try {
         this.p = program_inputs(me);
@@ -178,7 +177,7 @@ fn on_tick(me, ctx) {
     if this.waited > TIMEOUT_FRAMES {
         this.phase = "done";
         this.checks.push(t_true(false,
-            `the window did not mount every wheel's mesh on its visual child before the ${this.stage} check`));
+            `window did not present all wheel poses and bounds at ${this.stage}: ${query("PresentationWorldStatus")}`));
         verdict(this.checks);
         return;
     }
@@ -186,16 +185,29 @@ fn on_tick(me, ctx) {
         for rover in this.p.subjects { drive(find_path(rover), this.p.throttle, 0.4); }
         if clock_snapshot().world_sim_s - this.driven_from < this.p.drive_time { return; }
         this.phase = "check";
+        this.sample_tick = clock_snapshot().sim_tick;
         return;
     }
-    // phase "check": request the window reads, then poll their answers.
+    // An authored mesh can appear before the window has applied its physical
+    // body pose. Sample the presented snapshot at each stage, including rest.
     if this.reads == () {
+        let status = query("PresentationWorldStatus");
+        if status.snapshot_tick == () || status.snapshot_tick < this.sample_tick
+            || status.identities_pending != 0 || status.snapshot_bodies == 0
+            || status.posed_bodies != status.snapshot_bodies || status.pose_failure != () { return; }
         this.reads = request_reads(all_wheels(this.p.subjects));
         return;
     }
     let found = answers(this.reads);
     if found == () { return; }
     this.reads = ();
+    for name in found.keys() {
+        if found[name].ok != true {
+            this.phase = "done";
+            verdict([t_true(false, `${this.stage} ${name} read failed: ${found[name]}`)]);
+            return;
+        }
+    }
     let checks = wheel_checks(this.p.subjects, found, this.stage);
     if checks == () { return; }
     this.checks += checks;

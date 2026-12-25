@@ -27,7 +27,11 @@ pub struct RuntimeUiManifestState {
     /// Compiled panel ids the applied manifest was checked against.
     pub(crate) applied_compiled_panels: u64,
     pub(crate) selected: Option<TwinId>,
+    /// The user chose the application's interface for the selected Twin.
+    pub(crate) default_interface: bool,
     pub(crate) manifest: Option<RuntimeUiManifest>,
+    /// The surfaces with instances, whose copies `manifest` has.
+    pub(crate) instance_templates: Vec<RuntimeUiSurfaceDefinition>,
     pub(crate) error: Option<String>,
     pub(crate) applied: Option<u64>,
     pub(crate) rebuild_pending: bool,
@@ -288,7 +292,9 @@ impl RuntimeUiManifestState {
         selected: Option<TwinId>,
         resolve: impl Fn(&RuntimeUiManifest) -> T,
     ) -> Result<Option<T>, String> {
+        // A Twin whose surfaces are set aside still publishes their data.
         if self.selected == selected
+            && !self.default_interface
             && let Some(manifest) = &self.manifest
         {
             return Ok(Some(resolve(manifest)));
@@ -319,8 +325,36 @@ impl RuntimeUiManifestState {
     }
 }
 
+/// What this application can show in the surfaces of the engine library's
+/// manifest. A UI plugin provides its entry while the app is built, and a
+/// surface whose `requires` names an absent entry is left out.
+#[derive(Resource, Default, Debug)]
+pub struct RuntimeUiCapabilities(HashSet<String>);
+
+impl RuntimeUiCapabilities {
+    /// Declare that `app` produces the data of surfaces that require `name`.
+    pub fn provide(app: &mut App, name: &str) {
+        app.init_resource::<Self>()
+            .world_mut()
+            .resource_mut::<Self>()
+            .0
+            .insert(name.to_owned());
+    }
+
+    /// Leave the surfaces this application can show in an engine manifest.
+    fn admit(&self, manifest: &mut RuntimeUiManifest) {
+        manifest.surfaces.retain(|surface| {
+            surface
+                .requires
+                .as_ref()
+                .is_none_or(|name| self.0.contains(name))
+        });
+    }
+}
+
 pub(crate) fn admit_runtime_ui_manifest(
     event: On<JsonAssetScopeChanged>,
+    capabilities: Res<RuntimeUiCapabilities>,
     workspace: Option<Res<WorkspaceResource>>,
     mut state: ResMut<RuntimeUiManifestState>,
     mut settings: ResMut<lunco_workspace::settings_check::TwinSettingDeclarations>,
@@ -344,6 +378,17 @@ pub(crate) fn admit_runtime_ui_manifest(
         };
         let text = document.checked_text()?;
         let mut manifest = parse_runtime_ui_manifest(&document.asset_uri, text)?;
+        if scope.twin_id.is_none() {
+            capabilities.admit(&mut manifest);
+        } else if let Some(surface) = manifest.surfaces.iter().find(|s| s.requires.is_some()) {
+            return Err(format!(
+                "surface `{}` declares `requires`, which only the engine library's manifest may use",
+                surface.id
+            ));
+        }
+        for surface in &manifest.surfaces {
+            require_application_files(surface)?;
+        }
         for surface in &mut manifest.surfaces {
             for path in [&mut surface.template, &mut surface.stylesheet] {
                 if !path.contains("://") {
@@ -351,9 +396,10 @@ pub(crate) fn admit_runtime_ui_manifest(
                 }
             }
             for collection in &mut surface.collections {
-                if !collection.template.contains("://") {
-                    collection.template =
-                        format!("{}{}", scope.asset_root_uri, collection.template);
+                for template in collection.templates_mut() {
+                    if !template.contains("://") {
+                        *template = format!("{}{template}", scope.asset_root_uri);
+                    }
                 }
             }
             for template in surface
@@ -374,9 +420,10 @@ pub(crate) fn admit_runtime_ui_manifest(
                         }
                     }
                     for collection in &mut page.collections {
-                        if !collection.template.contains("://") {
-                            collection.template =
-                                format!("{}{}", scope.asset_root_uri, collection.template);
+                        for template in collection.templates_mut() {
+                            if !template.contains("://") {
+                                *template = format!("{}{template}", scope.asset_root_uri);
+                            }
                         }
                     }
                 }
@@ -402,6 +449,31 @@ pub(crate) fn admit_runtime_ui_manifest(
     if scope.twin_id.is_none() {
         state.application_revision = state.revision;
     }
+}
+
+/// The system layer loads its files from the application only: paths relative to
+/// its manifest, which a Twin cannot write.
+pub(crate) fn require_application_files(
+    surface: &RuntimeUiSurfaceDefinition,
+) -> Result<(), String> {
+    if surface.owner != RuntimeUiSurfaceOwner::System {
+        return Ok(());
+    }
+    let mut collections = surface.collections.clone();
+    let templates = collections
+        .iter_mut()
+        .flat_map(|collection| collection.templates_mut())
+        .map(|template| template.clone());
+    [surface.template.clone(), surface.stylesheet.clone()]
+        .into_iter()
+        .chain(templates)
+        .find(|path| path.contains("://"))
+        .map_or(Ok(()), |path| {
+            Err(format!(
+                "system surface `{}` must name application files by relative path, not `{path}`",
+                surface.id
+            ))
+        })
 }
 
 /// Provider name of the runtime UI in the Twin settings check.
@@ -452,14 +524,18 @@ pub(crate) fn sync_runtime_ui_manifest(
     mut state: ResMut<RuntimeUiManifestState>,
     roots: Query<(Entity, &RuntimeUiSurface)>,
     server: Res<AssetServer>,
+    instances: Res<RuntimeUiInstances>,
     mut functions: HtmlFunctions,
     mut surface_layouts: ResMut<RuntimeSurfaceLayouts>,
     mut faults: ResMut<lunco_core::PresentationFaults>,
     mut panels: ResMut<lunco_workbench_core::AuthoredPanels>,
+    default_interface: Res<lunco_workbench_core::DefaultInterface>,
 ) {
     let selected = workspace.as_ref().and_then(|w| w.active_twin);
+    let set_aside = default_interface.covers(selected.map(TwinId::raw));
     if state.applied == Some(state.revision)
         && state.selected == selected
+        && state.default_interface == set_aside
         && state.applied_compiled_panels == panels.compiled_revision()
     {
         return;
@@ -484,7 +560,7 @@ pub(crate) fn sync_runtime_ui_manifest(
         .map_err(Clone::clone)
         .and_then(|application| {
             let mut manifest = application.clone();
-            if let Some(layer) = state.workspace_layer(selected)? {
+            if !set_aside && let Some(layer) = state.workspace_layer(selected)? {
                 manifest.apply_workspace_layer(layer)?;
                 dock_panels::refuse_compiled_ids(&manifest, &panels)?;
             }
@@ -495,6 +571,7 @@ pub(crate) fn sync_runtime_ui_manifest(
         state.hud_visibility_overrides.clear();
     }
     state.selected = selected;
+    state.default_interface = set_aside;
     state.applied_compiled_panels = panels.compiled_revision();
     state.applied = Some(state.revision);
     state.applied_application = application
@@ -504,13 +581,13 @@ pub(crate) fn sync_runtime_ui_manifest(
     state.rebuild_pending = true;
     let mut retained = HashSet::new();
     for (entity, surface) in &roots {
-        if keep_application && surface.owner == RuntimeUiSurfaceOwner::Application {
+        if keep_application && surface.owner.is_application() {
             retained.insert(surface.layout_id.as_str());
         } else {
             commands.entity(entity).try_despawn();
         }
     }
-    let manifest = match resolved {
+    let mut manifest = match resolved {
         Ok(manifest) => {
             state.error = None;
             manifest
@@ -532,7 +609,7 @@ pub(crate) fn sync_runtime_ui_manifest(
             // A rejected workspace layer cannot retire independent app controls.
             application
                 .surfaces
-                .retain(|surface| surface.owner == RuntimeUiSurfaceOwner::Application);
+                .retain(|surface| surface.owner.is_application());
             application
         }
     };
@@ -550,6 +627,7 @@ pub(crate) fn sync_runtime_ui_manifest(
             dock_panels::declarations(&manifest),
         );
     }
+    state.instance_templates = surface_instances::expand(&mut manifest, &instances);
     state.manifest = Some(manifest.clone());
     register_dynamic_action(&mut functions);
     let ids = manifest
@@ -578,5 +656,34 @@ pub(crate) fn sync_runtime_ui_manifest(
         if !retained.contains(surface.id.as_str()) {
             spawn_runtime_ui_surface(&mut commands, surface, &server);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_surface_needs_the_capability_it_requires() {
+        let surface = |id: &str, requires: &str| {
+            format!(
+                r#"{{"id":"{id}","title":"{id}","namespace":"{id}","template":"t.html",
+                "stylesheet":"t.css","placement":{{"mode":"viewport"}}{requires}}}"#
+            )
+        };
+        let text = format!(
+            r#"{{"kind":"lunco.runtime-ui-manifest.v1","surfaces":[{},{},{}]}}"#,
+            surface("everywhere", ""),
+            surface("here", r#","requires":"modelica""#),
+            surface("elsewhere", r#","requires":"simulator""#),
+        );
+        let mut manifest = parse_runtime_ui_manifest("test.json", &text).expect("a valid manifest");
+        let mut app = App::new();
+        RuntimeUiCapabilities::provide(&mut app, "modelica");
+        app.world()
+            .resource::<RuntimeUiCapabilities>()
+            .admit(&mut manifest);
+        let left: Vec<_> = manifest.surfaces.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(left, ["everywhere", "here"]);
     }
 }

@@ -60,7 +60,10 @@ use lunco_usd_bevy_scene::{
 use lunco_usd_bevy_stage::{UsdStageAsset, UsdStageProjectionPlan, source::UsdSourceBytes};
 use lunco_usd_bevy_twin::{DocBackedTwinScenes, TwinProjectionWake, scene_document_for};
 
-use crate::scene_runtime::TWIN_SCENE_LOAD_FAILED;
+use crate::scene_runtime::{SCENE_START_VALUES_REFUSED, TWIN_SCENE_LOAD_FAILED};
+use crate::start_values::{
+    PreparedStageInput, SceneStartRequest, StageInputError, prepare_stage_input,
+};
 use lunco_doc::OpenOutcome;
 use lunco_doc_bevy::{DocumentChanged, DocumentRegistry};
 use lunco_hooks::HookValue;
@@ -80,6 +83,8 @@ struct PendingTwinDoc {
     rel: String,
     /// On-disk absolute path — the document origin (Save target + dedup key).
     abs_path: PathBuf,
+    /// State the scene is opened with, checked before the document is mounted.
+    start: Arc<SceneStartRequest>,
     /// Captured transport root, checked with the exact Twin ID and mount before
     /// publication. The admitted Twin ID owns retirement of this request.
     root: PathBuf,
@@ -117,7 +122,7 @@ struct TwinDocCompletion {
 
 enum TwinDocCompletionResult {
     Source(Result<PreparedUsdSource, String>),
-    StageInput(Result<lunco_usd_document::document::DocumentStageInput, String>),
+    StageInput(Result<PreparedStageInput, StageInputError>),
 }
 
 /// Coalesced dependent-layer patches and worker-prepared plans for later mounts.
@@ -326,6 +331,7 @@ impl PendingTwinDocs {
         rel: String,
         abs_path: PathBuf,
         root: PathBuf,
+        start: SceneStartRequest,
     ) {
         if ready {
             self.ready.insert(handle.id());
@@ -337,6 +343,7 @@ impl PendingTwinDocs {
             rel,
             abs_path,
             root,
+            start: Arc::new(start),
             doc: None,
             deferred_scene_load: None,
             failure_reported: false,
@@ -347,6 +354,38 @@ impl PendingTwinDocs {
     }
 
     /// Publish the document phase of the scene load through simulation admission.
+    /// The start state requested by an opening of this scene that is still being
+    /// prepared.
+    pub(crate) fn preparing_start(
+        &self,
+        authority: &str,
+        relative_path: &str,
+    ) -> Option<&SceneStartRequest> {
+        self.items
+            .iter()
+            .rev()
+            .find(|item| {
+                item.name == authority
+                    && item.rel == relative_path
+                    && !matches!(
+                        item.stage,
+                        TwinDocPreparationStage::Finished | TwinDocPreparationStage::Failed
+                    )
+            })
+            .map(|item| item.start.as_ref())
+    }
+
+    /// Whether the scene file at `path` is still being prepared.
+    pub(crate) fn is_preparing_file(&self, path: &std::path::Path) -> bool {
+        self.items.iter().any(|item| {
+            item.abs_path == path
+                && !matches!(
+                    item.stage,
+                    TwinDocPreparationStage::Finished | TwinDocPreparationStage::Failed
+                )
+        })
+    }
+
     pub(crate) fn sync_scene_progress(&self, progress: &mut SimulationProgress) {
         let key = SimulationProgressKey {
             owner: SimulationProgressOwner::DocumentPreparation,
@@ -721,6 +760,24 @@ fn report_twin_doc_load_failed(
     );
 }
 
+/// Report an opening that ended because its start values do not fit the scene.
+fn report_start_values_refused(
+    empty_reason: &mut EmptyViewportReason,
+    commands: &mut Commands,
+    twin_roots: &TwinRoots,
+    twin_path: &str,
+    reason: &str,
+) {
+    let scene = lunco_assets_core::parse_twin_uri(twin_path).map_or("the scene", |(_, rel)| rel);
+    let reason = twin_roots
+        .stable_source_text(reason)
+        .unwrap_or_else(|_| "a start value does not fit the scene".to_owned());
+    let message = format!("`{scene}` was not opened: {reason}");
+    warn!("[open-scene] {message}");
+    empty_reason.0 = Some(message.clone());
+    lunco_core::trigger_runtime_error(commands, SCENE_START_VALUES_REFUSED, message);
+}
+
 /// Transfer source-asset lifecycle events into the pending document transaction.
 /// A pending scene is processed only after the source asset is present or has
 /// failed; no frame-count or readiness poll is needed.
@@ -1045,9 +1102,25 @@ pub(crate) fn drain_pending_twin_docs(
                     continue;
                 }
                 let twin_path = lunco_assets_core::twin_uri(&item.name, &item.rel);
-                let input = match result {
-                    Ok(input) => input,
-                    Err(error) => {
+                let PreparedStageInput {
+                    input,
+                    start_values,
+                } = match result {
+                    Ok(prepared) => prepared,
+                    Err(StageInputError::StartValues(reason)) => {
+                        // The scene itself is fine and stays available; only
+                        // this opening of it ends, and the running scene stays.
+                        report_start_values_refused(
+                            &mut empty_reason,
+                            &mut commands,
+                            &twin_roots,
+                            &twin_path,
+                            &reason,
+                        );
+                        item.stage = TwinDocPreparationStage::Finished;
+                        continue;
+                    }
+                    Err(StageInputError::Preparation(error)) => {
                         report_twin_doc_load_failed(
                             &mut empty_reason,
                             &mut commands,
@@ -1059,9 +1132,9 @@ pub(crate) fn drain_pending_twin_docs(
                         continue;
                     }
                 };
-                if let Err(error) =
+                if let Err(error) = backed.set_start_values(doc, start_values).and_then(|()| {
                     backed.publish_stage_input(doc, &twin_roots, &asset_server, input)
-                {
+                }) {
                     report_twin_doc_load_failed(
                         &mut empty_reason,
                         &mut commands,
@@ -1253,14 +1326,19 @@ pub(crate) fn drain_pending_twin_docs(
                 };
                 let key = twin_usd_work_key(&item, generation, operation);
                 let completions = Arc::clone(&pending.completions);
+                let start = Arc::clone(&item.start);
+                let server = asset_server.clone();
+                let roots = twin_roots.clone();
                 let job = move || {
                     let _span = bevy::log::info_span!("usd_twin_stage_input").entered();
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        snapshot
-                            .capture_stage_input(&root_id, false)
-                            .map_err(|error| error.to_string())
+                        prepare_stage_input(&snapshot, &root_id, &start, &server, &roots)
                     }))
-                    .unwrap_or_else(|_| Err("native USD layer preparation panicked".to_owned()));
+                    .unwrap_or_else(|_| {
+                        Err(StageInputError::Preparation(
+                            "native USD layer preparation panicked".to_owned(),
+                        ))
+                    });
                     completions
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
@@ -4405,12 +4483,15 @@ fn rebuild_scene_from_document(
                 .ok_or_else(|| {
                     std::io::Error::other(format!("document {doc} closed before native rebuild"))
                 })?;
-            let input = lunco_usd_authoring::author::document_stage_recipe(
+            let mut input = lunco_usd_authoring::author::document_stage_recipe(
                 document.document().data(),
                 document.document().runtime_data(),
                 document.document().view_data(),
                 Some(&recipe),
             )?;
+            if let Some(start) = world.resource::<DocBackedTwinScenes>().start_values(doc) {
+                lunco_usd_authoring::author::set_recipe_start_values(&mut input, Some(start))?;
+            }
             CanonicalStage::from_recipe(&input)
         })
     } {
@@ -5202,6 +5283,7 @@ mod tests {
             "scene.usda".into(),
             PathBuf::from("/twins/incoming/scene.usda"),
             PathBuf::from("/twins/incoming"),
+            SceneStartRequest::default(),
         );
 
         assert!(
@@ -5239,6 +5321,7 @@ mod tests {
             "scene.usda".into(),
             PathBuf::from("/twins/incoming/scene.usda"),
             PathBuf::from("/twins/incoming"),
+            SceneStartRequest::default(),
         );
         assert!(!pending.has_preparation_work(0));
 
@@ -5274,6 +5357,7 @@ mod tests {
             "scene.usda".into(),
             PathBuf::from("/twins/incoming/scene.usda"),
             PathBuf::from("/twins/incoming"),
+            SceneStartRequest::default(),
         );
 
         assert!(pending.has_terminal_source_event());
@@ -5292,6 +5376,7 @@ mod tests {
             "scene.usda".into(),
             PathBuf::from("/twins/incoming/scene.usda"),
             PathBuf::from("/twins/incoming"),
+            SceneStartRequest::default(),
         );
 
         pending.mark_failed(handle.id(), "source unavailable".into());
@@ -5347,6 +5432,7 @@ mod tests {
             "scene.usda".into(),
             PathBuf::from("/twins/incoming/scene.usda"),
             PathBuf::from("/twins/incoming"),
+            SceneStartRequest::default(),
         );
 
         lunco_core::run_scene_teardown(app.world_mut());

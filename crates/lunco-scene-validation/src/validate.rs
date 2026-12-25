@@ -51,6 +51,14 @@ pub struct ValidationReport {
     /// for typed query projections; never serialized through `info`/JSON.
     #[serde(skip)]
     pub sysml_analysis: Option<std::sync::Arc<lunco_sysml_ast::SysmlAnalysis>>,
+    /// The WESL sources this asset draws with, for a caller that can compile
+    /// them (see [`crate::shader_check`]).
+    #[serde(skip)]
+    pub(crate) shaders: Vec<String>,
+    /// Wires that need their shader file before the lint policy runs (see
+    /// [`crate::shader_wires::read_parameters`]).
+    #[serde(skip)]
+    pub(crate) undeclared_shader_wires: Vec<lunco_usd_sim_shader::wires::UndeclaredWire>,
 }
 
 impl ValidationReport {
@@ -65,6 +73,8 @@ impl ValidationReport {
             info: json!({}),
             lint_facts: None,
             sysml_analysis: None,
+            shaders: Vec::new(),
+            undeclared_shader_wires: Vec::new(),
         }
     }
 
@@ -168,8 +178,16 @@ fn validate_asset_with_policy(
     } else {
         crate::runtime_ui_lint::UiCompanions::default()
     };
-    let (report, text) = validate_prepared_bytes(reference, &path, bytes, recipe, companions);
+    let (mut report, text) = validate_prepared_bytes(reference, &path, bytes, recipe, companions);
     if let Some(hooks) = authored_policy {
+        let root = twin_root.map(|scope| scope.root().to_path_buf());
+        bevy::tasks::futures_lite::future::block_on(crate::shader_wires::read_parameters(
+            &mut report,
+            |shader| {
+                let file = native_asset_file(&shader, root.as_deref());
+                Box::pin(async move { read_native_bytes_bounded(&file?) })
+            },
+        ));
         apply_lint_policy(hooks, report, &text)
     } else {
         report
@@ -241,6 +259,17 @@ pub(crate) fn validate_prepared_bytes(
     (report, text)
 }
 
+/// The file of an asset identifier. An address of the Twin is below `twin`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn native_asset_file(identifier: &str, twin: Option<&Path>) -> Result<PathBuf, String> {
+    match lunco_assets_core::parse_twin_uri(identifier) {
+        Some((_, relative)) => twin
+            .map(|root| root.join(relative))
+            .ok_or_else(|| format!("`{identifier}` needs its Twin folder")),
+        None => resolve(identifier).map_err(|error| format!("{identifier}: {error}")),
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn read_native_bytes_bounded(path: &Path) -> Result<Vec<u8>, String> {
     bevy::tasks::futures_lite::future::block_on(lunco_storage::FileStorage::new().read_bounded(
@@ -251,7 +280,7 @@ fn read_native_bytes_bounded(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn read_native_text_bounded(path: &Path) -> Result<String, String> {
+pub(crate) fn read_native_text_bounded(path: &Path) -> Result<String, String> {
     String::from_utf8(read_native_bytes_bounded(path)?).map_err(|error| error.to_string())
 }
 
@@ -686,12 +715,18 @@ fn validate_usd_stage(mut report: ValidationReport, stage: &CanonicalStage) -> V
     // The physics projection the `lint.usd` rules read — the SAME complete facts
     // the live lint command hands them, including USD-sim gear drives, so a rule
     // cannot pass here and fire at load, or the reverse.
-    let (lint_facts, control_binding_info) =
+    let (lint_facts, control_binding_info, undeclared_shader_wires) =
         match crate::lint_command::usd_physics_facts_with_control_info(&view) {
             Ok(facts) => facts,
-            Err(error) => return report.error(format!("native USD purpose read failed: {error}")),
+            Err(error) => return report.error(format!("native USD read failed: {error}")),
         };
     report.lint_facts = Some(lint_facts);
+    report.undeclared_shader_wires = undeclared_shader_wires;
+    #[cfg(not(target_arch = "wasm32"))]
+    match crate::shader_check::stage_shaders(&view) {
+        Ok(shaders) => report.shaders = shaders,
+        Err(error) => report.errors.push(error),
+    }
 
     // Every composed wheel must satisfy the ONE reader both wheel kinds spawn
     // through — `Err(missing)` here is exactly the refusal the spawner logs.
@@ -818,13 +853,14 @@ pub(crate) fn engine_assets_root() -> std::io::Result<PathBuf> {
 // ─── .wesl ──────────────────────────────────────────────────────────────────
 
 /// Parse WESL with Bevy's shared frontend and reflect the material schema.
-/// Linking and conditional specialization belong to the native pipeline cache.
+/// Compiling it needs the engine's shader modules: [`crate::shader_check`].
 fn validate_wesl(reference: &str, text: &str) -> ValidationReport {
     let mut report = ValidationReport::new(reference, "wesl");
     if let Err(error) = lunco_materials::validate_shader_syntax(text) {
         report.errors.push(error);
         return report.finish();
     }
+    report.shaders = vec![reference.to_owned()];
     match lunco_materials::ParamSchema::parse(text) {
         Some(schema) => {
             let params: Vec<serde_json::Value> = schema
@@ -913,13 +949,31 @@ fn validate_rhai(reference: &str, text: &str) -> ValidationReport {
 
 /// One-shot CLI leg (`luncosim --validate <path>…`): print each report
 /// human-readably, return the process exit code (0 = all ok, 1 = any failed).
-/// No Bevy `App` is ever constructed on this path.
+/// A build with the renderer passes `shaders` to compile the shaders that the
+/// assets use; without it they are only parsed.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn run_cli(hooks: &lunco_hooks::HookRegistry, paths: &[String]) -> i32 {
+pub fn run_cli(
+    hooks: &lunco_hooks::HookRegistry,
+    paths: &[String],
+    shaders: Option<crate::shader_check::ShaderCheck>,
+) -> i32 {
     let mut failed = false;
     for p in paths {
         if Path::new(p).is_dir() {
-            let report = validate_twin(hooks, &lunco_tools::ToolRegistry::default(), p, "warn");
+            let mut report = validate_twin(hooks, &lunco_tools::ToolRegistry::default(), p, "warn");
+            if let Some(check) = shaders {
+                let root = PathBuf::from(&report.root);
+                let mut scenes: Vec<_> = report.scenes.iter_mut().collect();
+                let known: Vec<_> = scenes.iter().map(|scene| scene.errors.len()).collect();
+                crate::shader_check::check_reports(&mut scenes, Some(&root), check);
+                for (scene, known) in report.scenes.iter().zip(known) {
+                    let found = scene.errors[known..].iter();
+                    report
+                        .errors
+                        .extend(found.map(|error| format!("scene {}: {error}", scene.path)));
+                }
+                report.ok = report.errors.is_empty();
+            }
             let verdict = if report.ok { "OK" } else { "FAIL" };
             println!(
                 "{verdict}  {} (twin, {} scenes)",
@@ -935,7 +989,10 @@ pub fn run_cli(hooks: &lunco_hooks::HookRegistry, paths: &[String]) -> i32 {
             failed |= !report.ok;
             continue;
         }
-        let report = validate_asset(hooks, p);
+        let mut report = validate_asset(hooks, p);
+        if let Some(check) = shaders {
+            crate::shader_check::check_reports(&mut [&mut report], None, check);
+        }
         let verdict = if report.ok { "OK" } else { "FAIL" };
         println!("{verdict}  {} ({})", report.path, report.kind);
         for e in &report.errors {

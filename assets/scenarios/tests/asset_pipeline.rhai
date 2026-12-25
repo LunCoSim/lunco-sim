@@ -168,7 +168,7 @@ fn verify_preparation_storage(scope,key,expected) {
     for candidate in view.properties.rows {if candidate.id==dataset.id {row=candidate;}}
     let checks=[t_true(view.visible && row!=(),"the selected storage owner is visible in dataset details")];
     if row!=() {
-        checks.push(t_eq(row.details_display,"flex","dataset details are expanded for the owner and path"));
+        checks.push(t_true(row.expanded,"dataset details are expanded for the owner and path"));
         checks.push(t_true(row.storage.contains(expected),"dataset details name the manifest-selected output owner and path"));
     }
     t_report(checks);

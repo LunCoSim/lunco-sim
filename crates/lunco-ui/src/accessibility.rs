@@ -63,6 +63,7 @@ pub(super) fn control_label(
             std::iter::once(entity)
                 .chain(children.iter_descendants(entity))
                 .filter_map(|entity| texts.get(entity).ok().map(|text| text.0.clone()))
+                .filter(|text| !text.is_empty())
                 .collect::<Vec<_>>()
                 .join(" ")
         })

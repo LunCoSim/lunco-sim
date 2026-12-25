@@ -1,0 +1,10 @@
+<template>
+  <property name="key">—</property>
+  <property name="panel">—</property>
+  <property name="hint">—</property>
+  <property name="label">—</property>
+
+  <node tag:class="form-row property-row">
+    <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="property.press" tag:panel="{panel}" tag:row="{key}"><text>{label}</text></button>
+  </node>
+</template>

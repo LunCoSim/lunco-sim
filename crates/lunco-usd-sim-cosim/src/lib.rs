@@ -37,8 +37,6 @@ use lunco_modelica_runtime::{
 #[cfg(feature = "python")]
 use lunco_scripting::doc::{ScriptDocument, ScriptLanguage};
 #[cfg(feature = "python")]
-use lunco_scripting::python::{PythonStatus, get_python_status};
-#[cfg(feature = "python")]
 use lunco_scripting::source_asset::PythonSource;
 #[cfg(feature = "python")]
 use lunco_scripting::{SceneOwnedScript, ScriptRegistry, doc::ScriptedModel};
@@ -61,6 +59,7 @@ mod datasets;
 mod initialization;
 mod interfaces;
 mod preparations;
+mod raster_asset;
 pub use initialization::{
     CoupledInitialization, CoupledInitializationPhase, CoupledInitializationReceipt,
     last_coupled_initialization,
@@ -1845,6 +1844,11 @@ fn process_usd_cosim_prim_read(
     // program prim. An omitted property exchanges on every simulation tick;
     // an explicit invalid value is a terminal scene error, not
     // an invitation to run under a different schedule.
+    let solver_tolerance = match modelica_path.as_ref() {
+        None => Ok(None),
+        Some(_) => lunco_usd_sim_domain::network::program_solver_tolerance(reader, sdf_path)
+            .map_err(|reason| format!("{}: {reason}", prim_path.path)),
+    };
     let communication_period_result = match modelica_path.as_ref() {
         None => Ok(None),
         Some(_) => {
@@ -1881,28 +1885,32 @@ fn process_usd_cosim_prim_read(
             .map_err(|error| format!("{}: invalid program source: {error}", prim_path.path))
         })
         .and_then(|path| communication_period_result.map(|period| (path, period)))
-        .and_then(|(path, period)| program_parameters.map(|parameters| (path, period, parameters)));
-    let (source_load_path, communication_period_secs, program_parameters) = match admitted_source {
-        Ok(value) => value,
-        Err(reason) => {
-            let model_name = modelica_path
-                .as_deref()
-                .map_or_else(|| "Modelica".to_string(), |path| format!("Modelica:{path}"));
-            commands.entity(entity).try_insert((
-                lunco_core_session::NotPredictable,
-                SimComponent {
-                    model_name,
-                    inputs: inputs.into(),
-                    outputs: outputs.into(),
-                    status: SimStatus::Error(reason.clone()),
-                    ..default()
-                },
-            ));
-            wiring_dirty.0 = true;
-            error!("[usd-cosim] {reason}");
-            return;
-        }
-    };
+        .and_then(|(path, period)| solver_tolerance.map(|tolerance| (path, period, tolerance)))
+        .and_then(|(path, period, tolerance)| {
+            program_parameters.map(|parameters| (path, period, tolerance, parameters))
+        });
+    let (source_load_path, communication_period_secs, solver_tolerance, program_parameters) =
+        match admitted_source {
+            Ok(value) => value,
+            Err(reason) => {
+                let model_name = modelica_path
+                    .as_deref()
+                    .map_or_else(|| "Modelica".to_string(), |path| format!("Modelica:{path}"));
+                commands.entity(entity).try_insert((
+                    lunco_core_session::NotPredictable,
+                    SimComponent {
+                        model_name,
+                        inputs: inputs.into(),
+                        outputs: outputs.into(),
+                        status: SimStatus::Error(reason.clone()),
+                        ..default()
+                    },
+                ));
+                wiring_dirty.0 = true;
+                error!("[usd-cosim] {reason}");
+                return;
+            }
+        };
 
     // A Python source is not a usable cosim participant until its interpreter
     // is available. Check at the authoritative USD bind boundary, before
@@ -1910,17 +1918,7 @@ fn process_usd_cosim_prim_read(
     // the runtime contract honest on binaries built without the Python feature
     // and on machines whose shared Python library cannot be loaded.
     if let Some(asset_path) = python_path.as_deref() {
-        let python_available = {
-            #[cfg(feature = "python")]
-            {
-                get_python_status() == PythonStatus::Available
-            }
-            #[cfg(not(feature = "python"))]
-            {
-                false
-            }
-        };
-        if !python_available {
+        if !lunco_scripting::python_available() {
             let reason =
                 format!("Python runtime unavailable; cannot run `{asset_path}` in this binary");
             python_unavailable.paths.insert(prim_path.path.clone());
@@ -2045,6 +2043,7 @@ fn process_usd_cosim_prim_read(
     if let Some(communication_period_secs) = communication_period_secs {
         commands.entity(entity).try_insert(UsdModelicaSchedule {
             communication_period_secs,
+            solver_tolerance,
         });
     }
     if modelica_path.is_some() {
@@ -2391,6 +2390,12 @@ fn dispatch_admitted_modelica_sources(
             continue;
         };
 
+        let live_solver = lunco_modelica_runtime::ModelicaLiveSolverRequest {
+            // Declared, never inferred. A program without the promise is
+            // authoritative live co-simulation, not client prediction.
+            realtime_safe: q_realtime_safe.contains(entity),
+            tolerance: schedule.solver_tolerance,
+        };
         let authored_bindings = lunco_modelica_runtime::ModelicaAuthoredBindings {
             values: usd_defaults
                 .map(|defaults| {
@@ -2442,9 +2447,7 @@ fn dispatch_admitted_modelica_sources(
                         authored_bindings,
                         initial_inputs,
                         initial_state_values,
-                        // Declared, never inferred. A program without the promise is
-                        // authoritative live co-simulation, not client prediction.
-                        realtime_safe: q_realtime_safe.contains(entity),
+                        live_solver,
                     })
                     .err()
                     .map(|_| {
@@ -2469,6 +2472,7 @@ fn dispatch_admitted_modelica_sources(
             parameters: parameters.into_iter().collect(),
             inputs: inputs.into_iter().collect(),
             communication_period_secs: schedule.communication_period_secs,
+            live_solver,
             // Durable verdict: `modelica_status` reads this first, so the
             // component reports `Error` on every subsequent tick instead of
             // reverting to `Compiling`.
@@ -3130,7 +3134,8 @@ impl Plugin for UsdSimCosimPlugin {
         app.add_systems(lunco_core::SceneTeardown, preparations::retire);
         app.init_schedule(lunco_cosim_core::schedule::InitializationSampling);
         app.init_asset::<lunco_assets_runtime::TimeSeriesAsset>()
-            .init_asset::<lunco_assets_runtime::RasterAsset>();
+            .init_asset::<raster_asset::RasterAsset>()
+            .init_asset_loader::<raster_asset::RasterLoader>();
         let datasets_can_publish = || {
             any_with_component::<datasets::DatasetParticipant>
                 .and_then(resource_exists::<lunco_time::MissionClock>)

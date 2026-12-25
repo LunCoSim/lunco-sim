@@ -1510,15 +1510,16 @@ pub fn on_set_collider_enabled(
 /// journal and every networked peer see — there is no second, in-memory editor stack to
 /// disagree with it.
 ///
-/// Ignored while egui holds the keyboard, so Ctrl+Z in a text field (the rhai editor, a
+/// Ignored while a text is written in, so Ctrl+Z in a text field (the rhai editor, a
 /// name box) edits the text instead of silently reverting the scene.
 pub fn handle_undo_input(
     keys: Res<ButtonInput<KeyCode>>,
     egui_focus: Res<lunco_control_core::EguiFocus>,
+    retained_ui: Option<Res<lunco_control_core::RetainedUiKeyboard>>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     mut commands: Commands,
 ) {
-    if egui_focus.wants_keyboard {
+    if egui_focus.wants_keyboard || retained_ui.is_some_and(|keyboard| keyboard.captured) {
         return;
     }
     if !keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {

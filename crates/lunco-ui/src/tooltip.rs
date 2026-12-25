@@ -2,12 +2,13 @@
 //! surface.
 //!
 //! The hint appears after the pointer has rested on the element, or while the
-//! keyboard focus is on it. Class: `tooltip`.
+//! keyboard focus is on it, but not while a menu is open. Class: `tooltip`.
 
 use super::*;
 use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::picking::events::{PointerOut, PointerOver};
 use bevy::ui::OverrideClip;
+use bevy_ui_widgets::MenuPopup;
 use bevy_ui_widgets::popover::{Popover, PopoverAlign, PopoverPlacement, PopoverSide};
 use std::time::Duration;
 
@@ -19,11 +20,24 @@ const MAX_LINE_CHARS: usize = 48;
 /// The element under the pointer, when the pointer came to it, and the tooltip
 /// on screen.
 #[derive(Resource, Default)]
-struct RuntimeUiTooltip {
+pub(super) struct RuntimeUiTooltip {
     hovered: Option<(Entity, Duration)>,
     shown: Option<Shown>,
 }
 impl lunco_core::SceneResource for RuntimeUiTooltip {}
+
+impl RuntimeUiTooltip {
+    /// The pointer came to what `element` stands for, or left it.
+    pub(super) fn hover(&mut self, element: Entity, since: Option<Duration>) {
+        match since {
+            Some(since) => self.hovered = Some((element, since)),
+            None if self.hovered.is_some_and(|(hovered, _)| hovered == element) => {
+                self.hovered = None;
+            }
+            None => {}
+        }
+    }
+}
 
 struct Shown {
     target: Entity,
@@ -120,6 +134,7 @@ fn show_tooltip(
     mut anchors: Query<&mut Node>,
     roots: Query<(Entity, &RuntimeUiSurface)>,
     parents: Query<&ChildOf>,
+    menus: Query<(), With<MenuPopup>>,
     theme: Option<Res<lunco_theme::Theme>>,
 ) {
     let hint = |target: Entity| {
@@ -137,6 +152,9 @@ fn show_tooltip(
                 .then(|| hint(target))
                 .flatten()
         });
+
+    // A menu is opened where the pointer rests, so a hint would cover it.
+    let wanted = wanted.filter(|_| menus.is_empty());
 
     if let Some(shown) = &tooltip.shown {
         let current = wanted
@@ -185,9 +203,9 @@ fn show_tooltip(
     let anchor = commands
         .spawn((node, OverrideClip, Pickable::IGNORE, ChildOf(root)))
         .id();
-    let side = |side| PopoverPlacement {
+    let place = |side, align| PopoverPlacement {
         side,
-        align: PopoverAlign::Start,
+        align,
         gap: 6.0,
     };
     // A short hint is one line; a long one wraps in a box of fixed width.
@@ -213,7 +231,12 @@ fn show_tooltip(
         ClassList::new("tooltip"),
         GlobalZIndex(TOOLTIP_Z),
         Popover {
-            positions: vec![side(PopoverSide::Bottom), side(PopoverSide::Top)],
+            positions: vec![
+                place(PopoverSide::Bottom, PopoverAlign::Start),
+                place(PopoverSide::Bottom, PopoverAlign::End),
+                place(PopoverSide::Top, PopoverAlign::Start),
+                place(PopoverSide::Top, PopoverAlign::End),
+            ],
             window_margin: 4.0,
         },
         Pickable::IGNORE,

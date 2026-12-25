@@ -212,18 +212,29 @@ pub(crate) fn sync_runtime_ui_collection_scroll_areas(
 /// host without its own overflow correctly scrolls its containing form.
 pub(crate) fn scroll_runtime_ui_new_collection_rows_into_view(
     mut commands: Commands,
-    hosts: Query<(Entity, &RuntimeUiScrollIntoViewPending)>,
+    mut hosts: Query<(
+        Entity,
+        &mut RuntimeUiScrollIntoViewPending,
+        Option<&LazyRows>,
+    )>,
     rows: Query<(&RuntimeUiCollectionRow, Option<&ComputedNode>)>,
 ) {
-    for (host, pending) in &hosts {
+    for (host, mut pending, lazy) in &mut hosts {
         match rows.get(pending.target) {
             Ok((row, Some(computed))) if row.host == host && !computed.is_empty() => {
                 commands.trigger(bevy_ui_widgets::ScrollIntoView {
                     entity: pending.target,
                 });
-                commands
-                    .entity(host)
-                    .try_remove::<RuntimeUiScrollIntoViewPending>();
+                // Rows built around the target can push it out of view again.
+                pending.settled = match lazy {
+                    Some(lazy) if !lazy.settled => 0,
+                    _ => pending.settled + 1,
+                };
+                if lazy.is_none() || pending.settled >= REVEAL_SETTLED_FRAMES {
+                    commands
+                        .entity(host)
+                        .try_remove::<RuntimeUiScrollIntoViewPending>();
+                }
             }
             Ok((row, _)) if row.host == host => {}
             _ => {
@@ -235,10 +246,39 @@ pub(crate) fn scroll_runtime_ui_new_collection_rows_into_view(
     }
 }
 
+/// Keep the control the keyboard moved to in view.
+pub(crate) fn scroll_runtime_ui_focus_into_view(
+    mut commands: Commands,
+    focus: Res<bevy::input_focus::InputFocus>,
+    visible: Res<bevy::input_focus::InputFocusVisible>,
+    roots: Query<(Entity, &RuntimeUiSurface)>,
+    parents: Query<&ChildOf>,
+) {
+    if !focus.is_changed() || !visible.0 {
+        return;
+    }
+    if let Some(entity) = focus.get()
+        && runtime_ui_surface_ancestor(entity, &roots, &parents).is_some()
+    {
+        commands.trigger(bevy_ui_widgets::ScrollIntoView { entity });
+    }
+}
+
 #[derive(Component)]
 pub(crate) struct RuntimeUiScrollbarThumb;
 
 #[derive(Component)]
 pub(crate) struct RuntimeUiScrollIntoViewPending {
     pub(crate) target: Entity,
+    /// Frames the target was shown without a row being built.
+    settled: u8,
+}
+
+/// A scroll shows in the layout one frame later and builds rows the frame after.
+const REVEAL_SETTLED_FRAMES: u8 = 4;
+
+impl RuntimeUiScrollIntoViewPending {
+    pub(crate) fn new(target: Entity) -> Self {
+        Self { target, settled: 0 }
+    }
 }

@@ -1,6 +1,6 @@
 //! Terrain-sculpt tools — click-to-edit with a brush ghost preview.
 //!
-//! The Tools palette ([`ui::terrain_tools`]) arms a [`TerrainTool`]; while one
+//! The Tools panel arms a [`TerrainTool`]; while one
 //! is armed every scene left-click applies a terrain edit at the cursor instead
 //! of possessing / selecting. The edit is emitted as the existing
 //! [`BrushTerrain`] / [`FlattenTerrain`] command, so it flows through the one
@@ -82,6 +82,23 @@ impl lunco_core::SceneResource for TerrainToolState {
 }
 
 impl TerrainToolState {
+    /// A brush radius and strength in metres, or why they are out of range.
+    pub fn sizes(radius: f64, strength: f64) -> Result<(f32, f32), String> {
+        let check = |name: &str, value: f64, min: f32, max: f32| {
+            if (f64::from(min)..=f64::from(max)).contains(&value) {
+                Ok(value as f32)
+            } else {
+                Err(format!(
+                    "the brush {name} {value} m is not between {min} and {max}"
+                ))
+            }
+        };
+        Ok((
+            check("radius", radius, RADIUS_MIN, RADIUS_MAX)?,
+            check("strength", strength, STRENGTH_MIN, STRENGTH_MAX)?,
+        ))
+    }
+
     /// Whether a brush is currently armed.
     pub fn armed(&self) -> bool {
         self.tool != TerrainTool::None

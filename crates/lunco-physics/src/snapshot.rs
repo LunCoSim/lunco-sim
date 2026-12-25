@@ -82,6 +82,34 @@ pub enum SnapshotFrame {
     Unidentified,
 }
 
+/// The active physics frame as another World can name it, readable before any
+/// tick has been integrated.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct ActiveSnapshotFrame<'w, 's> {
+    active: Option<Res<'w, lunco_spatial::ActivePhysicsFrame>>,
+    frames: Query<
+        'w,
+        's,
+        (
+            Has<lunco_spatial::WorldGrid>,
+            Option<&'static GlobalEntityId>,
+        ),
+    >,
+}
+
+impl ActiveSnapshotFrame<'_, '_> {
+    /// Identity of the frame that is active now.
+    pub fn identity(&self) -> SnapshotFrame {
+        self.active.as_ref().map_or(SnapshotFrame::None, |frame| {
+            match self.frames.get(frame.0) {
+                Ok((true, _)) => SnapshotFrame::WorldGrid,
+                Ok((false, Some(id))) => SnapshotFrame::Identified(*id),
+                _ => SnapshotFrame::Unidentified,
+            }
+        })
+    }
+}
+
 /// Immutable state published after one integrated fixed cycle.
 #[derive(Clone, Debug, Default)]
 pub struct SimSnapshot {
@@ -115,6 +143,14 @@ impl SimSnapshot {
     /// Every raycast wheel row, sorted by id.
     pub fn wheels(&self) -> &[WheelSample] {
         &self.wheels
+    }
+
+    /// The row for one raycast wheel, if it was published in this tick.
+    pub fn wheel(&self, id: GlobalEntityId) -> Option<&WheelSample> {
+        self.wheels
+            .binary_search_by_key(&id.get(), |wheel| wheel.id.get())
+            .ok()
+            .map(|index| &self.wheels[index])
     }
 
     /// Every body row, sorted by id.
@@ -279,8 +315,7 @@ pub(crate) fn install(app: &mut App) {
 fn publish_sim_snapshot(
     tick: Option<Res<lunco_core_runtime::SimTick>>,
     scenes: Option<Res<lunco_core::SceneTransitionCoordinator>>,
-    frame: Option<Res<lunco_spatial::ActivePhysicsFrame>>,
-    frames: Query<(Has<lunco_spatial::WorldGrid>, Option<&GlobalEntityId>)>,
+    frame: ActiveSnapshotFrame,
     physics: Res<Time<avian3d::prelude::Physics>>,
     fixed: Res<Time<Fixed>>,
     holds: Res<crate::PhysicsHolds>,
@@ -320,11 +355,7 @@ fn publish_sim_snapshot(
     let snapshot = SimSnapshot {
         tick: tick.map_or(0, |tick| tick.0),
         scene_generation: scenes.and_then(|scenes| scenes.lifecycle_generation()),
-        physics_frame: frame.map_or(SnapshotFrame::None, |frame| match frames.get(frame.0) {
-            Ok((true, _)) => SnapshotFrame::WorldGrid,
-            Ok((false, Some(id))) => SnapshotFrame::Identified(*id),
-            _ => SnapshotFrame::Unidentified,
-        }),
+        physics_frame: frame.identity(),
         physics_secs: physics.elapsed_secs_f64(),
         step_secs: fixed.timestep().as_secs_f64(),
         physics_paused: physics.is_paused(),

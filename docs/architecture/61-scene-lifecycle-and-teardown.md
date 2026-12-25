@@ -96,6 +96,27 @@ root prim. `RestartScene` requires a reloadable asset address; use
 `ResetSceneRuntime` for an in-memory stage. A stage asset load failure after
 teardown follows the ordinary terminal scene-load failure boundary.
 
+`OpenTwinScene` can open a scene from a given state: `start_bodies` sets pose
+and velocity by prim path, `start_parameters` sets Modelica parameters. This is
+how one scene continues where another ended. Body values use the scene frame
+(metres, Y up, radians per second), as `world_pose` and the velocity ports
+report them. The scene preparation worker converts them to the attributes that
+the projection reads (`xformOp:*`, `physics:velocity`,
+`physics:angularVelocity`, `parameters:*` or an unconnected `inputs:*`) and
+keeps them as the strongest opinions in the session layer of the stage. They are
+therefore in place before the first simulation step, and they never enter the
+document, its undo history or its saved file. An edit to an attribute that has a
+start value shows only after the scene is opened without that value.
+
+Values that are not finite, given twice or empty are refused in the command
+result. An unknown path, a prim of the wrong kind or a value that does not fit
+the authored type needs the composed scene, so it is refused during preparation
+with the runtime error `SCENE_START_VALUES_REFUSED`. In both cases the running
+scene stays. `RestartScene` and `ResetSceneRuntime` start from the same values
+again; the next `OpenTwinScene` replaces them, and one without start values
+returns to the authored state. The Twin gate `open_scene_start_values` covers
+this contract.
+
 Failed loads leave the viewport in its normal empty-scene presentation. The
 typed transition failure and runtime diagnostics retain the cause; the failure
 text does not replace the empty-state headline.
@@ -107,8 +128,9 @@ with scene preparation for the CPU. Once the simulation is prepared, the camera
 renders behind the backdrop (`SceneViewport::rendering_behind_cover`) until the
 window World draws the view's first complete frame (`first_frame`
 presentation readiness: meshes loaded, no surface waiting for its textures, no
-visual subsystem busy on the status bus, and the view's mesh items drawn with
-compiled pipelines). Camera-local terrain selection and GPU pipeline
+visual subsystem busy on the status bus, the view's mesh items drawn with
+compiled pipelines, and the active Twin's workbench layout restored, so no panel
+that is about to be replaced covers the scene). Camera-local terrain selection and GPU pipeline
 preparation therefore run behind the backdrop, which lifts once per scene. A
 camera is bound to the view some frames after the scene is prepared, and the
 backdrop waits for it; a scene whose camera contract failed has no frame to wait
@@ -153,7 +175,12 @@ through the deferred workspace commit and Twin asset mount, until the active
 Twin loading policy successfully submits `OpenTwinScene` or `ClearScene`. This
 keeps readiness closed across the handoff from workspace ownership to scene
 admission, including when the scan task has completed but its deferred commit
-has not run. Additive workspace scans leave the active simulation ready. Once
+has not run. Additive workspace scans leave the active simulation ready. In an
+application with a window, a scanned Twin commits only after the window has
+drawn its interface once (`InterfaceDrawn`, `PendingTwinOpens::hold_commits`).
+Scene work fills the task pool that compiles render pipelines, so a load that
+started earlier would keep the window, and its loading notice, blank. A
+minimized or absent window releases the commit at once. Once
 the Twin loading policy submits `OpenTwinScene`, the USD owner holds
 `SimulationProgress` from the source request through document preparation and
 stage-input publication. A failed replacement scan or asset mount ends the
@@ -169,12 +196,16 @@ that frame for the scene generation it follows; with no view on screen, or after
 a failed load, there is no frame to wait for. A run without a window starts at
 the structural edge. `SimulationProgress::is_preparing` leaves this hold out:
 the window draws the frame only once the simulation has prepared the scene.
+`scenes/tests/terrain_start_gate.usda` covers the terrain part of this contract on
+load and restart; `terrain_start_gate_failure.usda` covers terrain that fails to
+load.
 CPU mesh builds and other presentation streaming continue independently.
 `SCENE_VISUAL_SOURCE` reports geometry still pending after structural
 projection.
 Visual-readiness consumers keep reading that source after scene admission, while
 the workbench treats terrain and scene-visual progress as a loading notice only
-for an admitted or active scene transition. The gate pauses `Time<Virtual>`;
+for an admitted or active scene transition or while the backdrop is up. The
+notice is shown for as long as the backdrop is, with or without a progress entry. The gate pauses `Time<Virtual>`;
 the outgoing scene's rate resets to 1× at teardown, and the replacement's
 play/pause intent is resolved by the scene-time owner. Physics readiness
 stays in its existing owner and continues to control physics admission; the
@@ -399,8 +430,7 @@ the same publisher-owned playback release path without deleting run history.
 
 Visualization widgets that only receive an egui context store scene-derived
 data through `lunco-viz::scene_state::scene_data`, a single scoped egui
-`IdTypeMap`. This includes history snapshots, async plot tasks, canvas interest
-and value snapshots, pending input writes and plot-drop requests. The viz owner
+`IdTypeMap`. This includes the history snapshots of sparklines. The viz owner
 tracks Bevy egui context insertion, replacement and removal, including contexts already present
 at plugin installation. Its registered scene resource removes the entire store
 after callbacks and entity retirement, including removed contexts. Hidden
@@ -418,7 +448,9 @@ pending tree builds, port snapshots, row indexes and edit drafts are resources
 rather than fields on application-owned panel objects; hidden panels therefore
 release outgoing data without painting. Tree publication revisions remain
 monotonic across reset and are independent of worker submission revisions.
-The live Inspector snapshot is a registered scene resource. Parameter drafts
+The live Inspector snapshot and the edits of its shown rows are registered scene
+resources. A row's key names the selected object, so an edit that arrives after the
+selection changed is refused. Parameter drafts
 belong to an explicit preview and document, survive unrelated scene reloads,
 and retire immediately at `DocumentClosed` or when the preview owner removes
 or replaces that session. Draft retirement runs independently of panel paint.

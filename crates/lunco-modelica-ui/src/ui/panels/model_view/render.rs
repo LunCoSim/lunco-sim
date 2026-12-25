@@ -3,33 +3,28 @@
 use bevy::prelude::*;
 use bevy_egui::egui;
 use lunco_doc::DocumentId;
-use lunco_modelica_ast::ModelicaDefinitionExt;
 use lunco_workbench_core::commands::{FocusPanel, OpenTab};
 use lunco_workbench_core::tabs::PendingTabCloses;
-use lunco_workbench_core::{InstancePanel, Panel, PanelCtx, PanelId, PanelScrollPolicy, PanelSlot};
+use lunco_workbench_core::{InstancePanel, PanelCtx, PanelId, PanelScrollPolicy, PanelSlot};
 
 use super::context::{resolve_tab_target, resolve_tab_title, sync_active_tab_to_doc};
 use crate::model_tabs::ModelTabs;
 use crate::model_tabs_types::{ModelViewMode, TabId, TabRenderContext};
 use crate::ui::MODEL_VIEW_KIND;
 use crate::ui::document_context::{ModelicaDocuments, is_generated_document};
-use crate::ui::panels::canvas_diagram::CanvasDiagramPanel;
-use crate::ui::panels::code_editor::{CodeEditorPanel, EditorBufferState};
+use crate::ui::panels::code_editor;
+use crate::ui::panels::{canvas_diagram, documentation, icon_view, tab_page};
 use lunco_doc::CompileState;
 use lunco_doc_bevy::DocumentDiagnostics;
-use lunco_modelica_runner::resolve_setup_bounds;
 use lunco_workbench_widgets::UiIcon;
 
-pub struct ModelViewPanel {
-    code: CodeEditorPanel,
-    canvas: CanvasDiagramPanel,
-}
+#[derive(Default)]
+pub struct ModelViewPanel;
 
 /// Synchronize the active tab projection after panel paint.
 #[derive(Event)]
 pub(crate) struct SyncModelTabRequested {
     pub(crate) doc: DocumentId,
-    pub(crate) drilled: Option<String>,
 }
 
 pub(crate) fn on_sync_model_tab_requested(
@@ -37,119 +32,9 @@ pub(crate) fn on_sync_model_tab_requested(
     mut commands: Commands,
 ) {
     let doc = trigger.doc;
-    let drilled = trigger.drilled.clone();
     commands.queue(move |world: &mut World| {
-        sync_active_tab_to_doc(world, doc, drilled.as_deref());
+        sync_active_tab_to_doc(world, doc);
     });
-}
-
-/// Prepare the fast-run setup modal from the authoritative document state.
-#[derive(Event, Clone, Copy)]
-pub(crate) struct FastRunSetupRequested {
-    pub(crate) doc: DocumentId,
-}
-
-pub(crate) fn on_fast_run_setup_requested(
-    trigger: On<FastRunSetupRequested>,
-    mut commands: Commands,
-) {
-    let doc = trigger.doc;
-    commands.queue(move |world: &mut World| {
-        let model_ref = crate::sim_default::default_simulation_class(world, doc)
-            .map(lunco_experiments::ModelRef);
-        if let Some(model_ref) = model_ref {
-            let bounds = match resolve_setup_bounds(world, doc, &model_ref) {
-                Ok(bounds) => bounds,
-                Err(error) => {
-                    bevy::log::warn!("[FastRun] {error}");
-                    world.commands().trigger(lunco_core::RuntimeError {
-                        name: "experiment-admission-failed".to_owned(),
-                        message: error.to_string(),
-                    });
-                    return;
-                }
-            };
-            let overrides_count = world
-                .get_resource::<lunco_modelica_runner::ExperimentDrafts>()
-                .and_then(|d| d.get(doc, &model_ref).map(|dr| dr.overrides.len()))
-                .unwrap_or(0);
-            let Some(members) = world
-                .get_resource::<lunco_modelica_core::engine_resource::ModelicaEngineHandle>()
-                .and_then(|handle| handle.try_lock())
-                .and_then(|mut engine| engine.inherited_members_typed(&model_ref.0))
-            else {
-                world.trigger(lunco_core::RuntimeError {
-                    name: "experiment-admission-failed".to_owned(),
-                    message: "Class type metadata is not resolved".to_owned(),
-                });
-                return;
-            };
-            let detected = lunco_modelica_runner::input_rows(&members);
-            let prefilled = world
-                .get_resource::<lunco_modelica_runner::ExperimentDrafts>()
-                .and_then(|d| d.get(doc, &model_ref).map(|dr| dr.inputs.clone()))
-                .unwrap_or_default();
-            let inputs = detected
-                .into_iter()
-                .map(|d| {
-                    let value_text = prefilled
-                        .get(&lunco_experiments::ParamPath(d.name.clone()))
-                        .map(|v| match v {
-                            lunco_experiments::ParamValue::Real(x) => format!("{x}"),
-                            lunco_experiments::ParamValue::Int(x) => format!("{x}"),
-                            lunco_experiments::ParamValue::Bool(b) => b.to_string(),
-                            lunco_experiments::ParamValue::String(s)
-                            | lunco_experiments::ParamValue::Enum(s) => s.clone(),
-                            lunco_experiments::ParamValue::RealArray(_) => "(array)".into(),
-                        })
-                        .unwrap_or_default();
-                    crate::ui::commands::FastRunInput {
-                        name: d.name,
-                        type_name: d.type_name,
-                        scalar_type: d.scalar_type,
-                        value_text,
-                    }
-                })
-                .collect();
-            let candidates = world
-                .get_resource::<ModelicaDocuments>()
-                .and_then(|r| r.host(doc))
-                .map(|h| h.document().index().simulation_candidates())
-                .unwrap_or_default();
-            if let Some(mut setup) =
-                world.get_resource_mut::<crate::ui::commands::FastRunSetupState>()
-            {
-                setup.0 = Some(crate::ui::commands::FastRunSetupEntry {
-                    doc,
-                    model_ref,
-                    candidates,
-                    bounds,
-                    overrides_count,
-                    inputs,
-                });
-            }
-        } else {
-            world.trigger(crate::ui::commands::FastRunActiveModel {
-                doc_id: doc,
-                class: None,
-                t_end: None,
-                dt: None,
-                n_intervals: None,
-                tolerance: None,
-                solver: None,
-                h0: None,
-            });
-        }
-    });
-}
-
-impl Default for ModelViewPanel {
-    fn default() -> Self {
-        Self {
-            code: CodeEditorPanel,
-            canvas: CanvasDiagramPanel,
-        }
-    }
 }
 
 impl InstancePanel for ModelViewPanel {
@@ -169,6 +54,10 @@ impl InstancePanel for ModelViewPanel {
 
     fn scroll_policy(&self) -> PanelScrollPolicy {
         PanelScrollPolicy::SelfManaged
+    }
+
+    fn shows_retained_body(&self, _world: &World, _instance: u64) -> bool {
+        true
     }
 
     fn title(&self, world: &World, instance: u64) -> String {
@@ -233,11 +122,7 @@ impl InstancePanel for ModelViewPanel {
             return;
         };
 
-        let drilled_for_sync = drilled.clone();
-        ctx.trigger(SyncModelTabRequested {
-            doc,
-            drilled: drilled_for_sync,
-        });
+        ctx.trigger(SyncModelTabRequested { doc });
 
         let view_mode = ctx
             .resource::<ModelTabs>()
@@ -245,19 +130,9 @@ impl InstancePanel for ModelViewPanel {
             .map(|s| s.view_mode)
             .unwrap_or_default();
 
+        let backdrop = tab_page::reserve_backdrop(ui);
         let new_view_mode = render_unified_toolbar(doc, drilled.as_deref(), view_mode, ui, ctx);
         if new_view_mode != view_mode {
-            if view_mode == ModelViewMode::Text {
-                let pending = ctx
-                    .resource::<EditorBufferState>()
-                    .map(|b| b.pending_commit_at.is_some())
-                    .unwrap_or(false);
-                if pending {
-                    ctx.trigger(
-                        crate::ui::panels::code_editor::CommitEditorBufferRequested { doc },
-                    );
-                }
-            }
             let _ = ctx.resource_scope::<ModelTabs, _>(|_, tabs| {
                 if let Some(state) = tabs.get_mut(tab_id) {
                     state.view_mode = new_view_mode;
@@ -325,10 +200,21 @@ impl InstancePanel for ModelViewPanel {
             trc.drilled_class = drilled.clone();
         });
         match new_view_mode {
-            ModelViewMode::Text => self.code.render(ui, ctx),
-            ModelViewMode::Canvas => self.canvas.render(ui, ctx),
-            ModelViewMode::Icon => render_icon_view(ui, ctx),
-            ModelViewMode::Docs => render_docs_view(ui, ctx),
+            ModelViewMode::Text => {
+                tab_page::leave_room(ui, ctx, code_editor::CODE, backdrop);
+            }
+            ModelViewMode::Canvas => {
+                let page = tab_page::leave_room(ui, ctx, canvas_diagram::DIAGRAM, backdrop);
+                if let Some(page) = page {
+                    canvas_diagram::take_drops(ui, ctx, tab_id, page);
+                }
+            }
+            ModelViewMode::Icon => {
+                tab_page::leave_room(ui, ctx, icon_view::ICON, backdrop);
+            }
+            ModelViewMode::Docs => {
+                tab_page::leave_room(ui, ctx, documentation::DOCUMENTATION, backdrop);
+            }
         }
         ctx.resource_scope::<TabRenderContext, _>(|_ctx, trc| {
             *trc = restore_ctx.clone();
@@ -894,7 +780,7 @@ fn render_unified_toolbar(
     if fast_run_clicked {
         // The whole setup-resolution path is owned by the typed observer and
         // only fires on a click.
-        ctx.trigger(FastRunSetupRequested { doc });
+        ctx.trigger(crate::ui::commands::OpenFastRunSetup { doc_id: doc });
     }
     if graphs_clicked {
         ctx.trigger(OpenTab {
@@ -912,187 +798,4 @@ fn render_unified_toolbar(
         });
     }
     new_view_mode
-}
-
-fn render_docs_view(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-    let doc_id = ctx
-        .resource::<lunco_workspace::WorkspaceResource>()
-        .and_then(|ws| ws.active_document);
-    let Some(doc) = doc_id else {
-        crate::ui::panels::no_model_open(
-            ui,
-            ctx,
-            "Open or create a model to read its documentation.",
-        );
-        return;
-    };
-
-    // Single lookup point — `resolve_metadata_for_doc` owns the
-    // within-prefix fallback chain so the docs view doesn't have to
-    // re-derive it (and drift from the badge / inspector lookups).
-    let (class_name, class_description, info, revisions) = {
-        let drilled = crate::ui::context::drilled_class_for_doc(ctx, doc);
-        crate::ui::context::resolve_metadata_for_doc(ctx, doc, drilled.as_deref())
-            .map(|m| {
-                let (info, revs) = m.documentation;
-                (
-                    Some(m.qualified),
-                    (!m.description.is_empty()).then_some(m.description),
-                    info,
-                    revs,
-                )
-            })
-            .unwrap_or((None, None, None, None))
-    };
-
-    egui::ScrollArea::vertical()
-        .auto_shrink([false; 2])
-        .show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                if let Some(name) = &class_name {
-                    ui.label(
-                        egui::RichText::new(name)
-                            .text_style(lunco_theme::TypographyRole::Title.text_style())
-                            .strong(),
-                    );
-                    if let Some(desc) = &class_description {
-                        ui.label(egui::RichText::new(desc).italics());
-                    }
-                    ui.add_space(12.0);
-                }
-                if let Some(html) = info.as_deref().filter(|s| !s.trim().is_empty()) {
-                    lunco_modelica_docs_ui::render_html_as_markdown(ui, ctx, 760.0, html);
-                } else {
-                    ui.label(egui::RichText::new("(no documentation)").italics().weak());
-                }
-                if let Some(revs) = revisions.as_deref().filter(|s| !s.trim().is_empty()) {
-                    ui.add_space(24.0);
-                    ui.separator();
-                    ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new("Revisions")
-                            .strong()
-                            .text_style(lunco_theme::TypographyRole::Section.text_style()),
-                    );
-                    ui.add_space(6.0);
-                    lunco_modelica_docs_ui::render_html_as_markdown(ui, ctx, 760.0, revs);
-                }
-            });
-        });
-}
-
-fn render_icon_view(ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-    let theme = ctx
-        .resource::<lunco_theme::Theme>()
-        .cloned()
-        .unwrap_or_else(lunco_theme::Theme::default);
-    let active = ctx
-        .resource::<lunco_workspace::WorkspaceResource>()
-        .and_then(|ws| ws.active_document);
-    let Some(doc) = active else {
-        crate::ui::panels::no_model_open(ui, ctx, "Open or create a model to see its icon.");
-        return;
-    };
-
-    let (qualified, authored_icon, parameters) = {
-        let Some(registry) = ctx.resource::<ModelicaDocuments>() else {
-            return;
-        };
-        let Some(host) = registry.host(doc) else {
-            return;
-        };
-        let document = host.document();
-        let Some(ast) = document.strict_ast() else {
-            return;
-        };
-        let Some(requested) = crate::ui::context::default_simulation_class(ctx, doc) else {
-            return;
-        };
-        let candidates = document.index().classes.keys().cloned().collect::<Vec<_>>();
-        let Ok(qualified) = lunco_modelica_core::sim_target::resolve_requested_class(
-            &requested,
-            &candidates,
-            document.index().within_path.as_deref(),
-        ) else {
-            return;
-        };
-        let Some(class) = ast.class_by_path(&qualified) else {
-            return;
-        };
-
-        // Icon view is a paint path. It may use a completed background merge,
-        // but it must not synchronously walk Modelica inheritance or wait for
-        // the shared engine mutex. Direct parameters and a local Icon are
-        // available from the already-owned AST; the projection task will
-        // repaint the view when the merged standard icon is ready.
-        let icon = ctx
-            .resource::<crate::engine_resource::ModelicaEngineHandle>()
-            .and_then(|handle| handle.try_cached_icon_for(&qualified))
-            .or_else(|| lunco_modelica_ast::annotations::extract_icon(&class.annotation));
-        let parameters: Vec<(String, String)> = class
-            .components
-            .iter()
-            .filter(|(_, component)| {
-                matches!(
-                    component.variability,
-                    lunco_modelica_ast::Variability::Parameter(_)
-                )
-            })
-            .map(|(name, component)| {
-                (
-                    name.clone(),
-                    component
-                        .binding
-                        .as_ref()
-                        .map(ToString::to_string)
-                        .unwrap_or_default(),
-                )
-            })
-            .collect();
-        (qualified, icon, parameters)
-    };
-
-    let painter = ui.painter();
-    let rect = ui.available_rect_before_wrap();
-
-    if let Some(icon) = authored_icon {
-        let side = (rect.width().min(rect.height()) * 0.6).max(100.0);
-        let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(side, side));
-        let short_name = qualified
-            .rsplit('.')
-            .next()
-            .unwrap_or(&qualified)
-            .to_string();
-        let sub = lunco_modelica_icon_ui::TextSubstitution {
-            name: Some(short_name.as_str()),
-            class_name: Some(short_name.as_str()),
-            parameters: (!parameters.is_empty()).then_some(parameters.as_slice()),
-        };
-        lunco_modelica_icon_ui::paint_graphics_themed(
-            painter,
-            icon_rect,
-            icon.coordinate_system,
-            lunco_modelica_icon_ui::IconOrientation::default(),
-            Some(&sub),
-            None,
-            Some(&lunco_theme::diagram_icon_palette(ui.ctx())),
-            &icon.graphics,
-        );
-        return;
-    }
-
-    crate::ui::panels::placeholder::render_centered_card(
-        ui,
-        rect,
-        egui::vec2(380.0, 170.0),
-        &theme,
-        |ui| {
-            ui.label(
-                egui::RichText::new("Icon")
-                    .text_style(lunco_theme::TypographyRole::Title.text_style()),
-            );
-            ui.label(egui::RichText::new("No icon defined for this class").strong());
-            ui.label(egui::RichText::new("Add an Icon annotation in the Text tab.").italics());
-        },
-    );
 }

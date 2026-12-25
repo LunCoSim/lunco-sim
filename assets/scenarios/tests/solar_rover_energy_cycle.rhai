@@ -98,6 +98,8 @@ fn on_start(me, ctx) {
     this.night_clock_after = ();
     this.night_first_sample_rate = ();
     this.track_clock_before = ();
+    this.track_rate_started = false;
+    this.night_rate_started = false;
     this.track_first_sample_rate = ();
     this.track_rate_command_ok = false;
     this.track_rate_reset_ok = false;
@@ -190,7 +192,13 @@ fn on_tick(me, ctx) {
     if this.phase == "track_sun" {
         let clock = clock_snapshot();
         let world_step = clock.world_sim_s - this.track_clock_before.world_sim_s;
-        if this.track_first_sample_rate == () && world_step > 0.0 {
+        // A step reads the clock at its start, and a new rate holds from the
+        // tick it was set on. The first step after the command still ends the
+        // old rate, so the comparison starts there.
+        if !this.track_rate_started && world_step > 0.0 {
+            this.track_rate_started = true;
+            this.track_clock_before = clock;
+        } else if this.track_first_sample_rate == () && world_step > 0.0 {
             let celestial_step_s = (clock.celestial_epoch_jd -
                 this.track_clock_before.celestial_epoch_jd) * 86400.0;
             this.track_first_sample_rate = celestial_step_s / world_step;
@@ -329,7 +337,10 @@ fn on_tick(me, ctx) {
             let world_step = clock.world_sim_s - this.night_clock_before.world_sim_s;
             let celestial_step_s = (clock.celestial_epoch_jd -
                 this.night_clock_before.celestial_epoch_jd) * 86400.0;
-            if world_step > 0.0 {
+            if !this.night_rate_started && world_step > 0.0 {
+                this.night_rate_started = true;
+                this.night_clock_before = clock;
+            } else if world_step > 0.0 {
                 this.night_first_sample_rate = celestial_step_s / world_step;
             }
         }
@@ -444,14 +455,14 @@ fn verdict(s) {
     if s.track_first_sample_rate != () {
         f.push(t_true(s.track_first_sample_rate > 99000.0 &&
                       s.track_first_sample_rate < 101000.0,
-            "CelestialTime must immediately apply the 100000x Sun-tracking rate"));
+            "the first whole step after the command must run at the 100000x Sun-tracking rate"));
     }
     f.push(t_present(s.night_first_sample_rate,
         "first celestial sample after changing rate"));
     if s.night_first_sample_rate != () {
         f.push(t_true(s.night_first_sample_rate > 99000.0 &&
                       s.night_first_sample_rate < 101000.0,
-            "changing CelestialTime rate must preserve the current sample and apply immediately"));
+            "the first whole step after the command must run at the 100000x night rate"));
     }
     f.push(t_true(s.night_reached && s.night_power <= NIGHT_POWER_MAX_W,
         "solar panel incidence and power did not fall to zero below the local horizon"));

@@ -81,17 +81,6 @@ pub(crate) fn visible_tab_for_doc(
     world: &World,
     doc: DocumentId,
 ) -> Option<crate::model_tabs_types::TabId> {
-    let layout = world.get_resource::<lunco_workbench_core::WorkbenchSnapshot>();
-    if layout.is_some_and(|layout| {
-        layout.is_panel_visible(crate::ui::panels::canvas_diagram::CANVAS_DIAGRAM_PANEL_ID)
-    }) {
-        if let Some(tab) = world
-            .get_resource::<crate::ui::panels::canvas_diagram::CanvasDiagramState>()
-            .and_then(|state| state.singleton_tab_for(doc))
-        {
-            return Some(tab);
-        }
-    }
     let active_instance = world
         .get_resource::<lunco_workbench_core::WorkbenchSnapshot>()
         .and_then(|layout| layout.active_tab_instance());
@@ -194,11 +183,7 @@ pub fn on_set_zoom(trigger: On<SetZoom>, mut commands: Commands) {
         };
         let docstate = state.get_mut_for_tab(tab_id, doc);
         if zoom <= 0.0 {
-            if let Some(bounds) = docstate.canvas.scene.bounds() {
-                let sr = super::approx_screen_rect();
-                let (c, z) = docstate.canvas.viewport.fit_values(bounds, sr, 40.0);
-                docstate.canvas.viewport.set_target(c, z);
-            }
+            docstate.pending_fit = true;
         } else {
             let vp = &mut docstate.canvas.viewport;
             let c = vp.target_center;

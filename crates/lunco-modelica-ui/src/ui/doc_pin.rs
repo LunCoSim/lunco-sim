@@ -28,6 +28,22 @@ pub struct DocPinState {
 }
 
 impl DocPinState {
+    fn pin(&self, kind: PinKind) -> Option<DocumentId> {
+        match kind {
+            PinKind::Telemetry => self.telemetry,
+            PinKind::Inspector => self.inspector,
+            PinKind::Experiments => self.experiments,
+        }
+    }
+
+    fn pin_mut(&mut self, kind: PinKind) -> &mut Option<DocumentId> {
+        match kind {
+            PinKind::Telemetry => &mut self.telemetry,
+            PinKind::Inspector => &mut self.inspector,
+            PinKind::Experiments => &mut self.experiments,
+        }
+    }
+
     pub fn forget(&mut self, doc: DocumentId) {
         if self.telemetry == Some(doc) {
             self.telemetry = None;
@@ -135,74 +151,32 @@ pub enum PinKind {
     Experiments,
 }
 
-/// Render a one-line "follow active tab | 📌 pinned to {name}" row
-/// at the top of an inspector panel. Click the pin button to lock
-/// the panel onto the currently-active doc; click again to release.
-pub fn render_pin_header(
-    ui: &mut bevy_egui::egui::Ui,
-    ctx: &mut lunco_workbench_core::PanelCtx,
+/// Name the model a property panel shows, and offer to keep the panel on it while
+/// other tabs are used.
+pub(crate) fn pin_rows(
+    rows: &mut lunco_ui::property_panel::Rows,
+    ctx: &lunco_workbench_core::PanelCtx,
     kind: PinKind,
 ) {
-    use bevy_egui::egui;
-
-    let current_pin = ctx
+    let pinned = ctx
         .resource::<DocPinState>()
-        .map(|s| match kind {
-            PinKind::Telemetry => s.telemetry,
-            PinKind::Inspector => s.inspector,
-            PinKind::Experiments => s.experiments,
-        })
-        .unwrap_or(None);
+        .and_then(|state| state.pin(kind));
     let active = active_doc_ctx(ctx);
-    let target = current_pin.or(active);
-    let muted = ctx
-        .resource_expect::<lunco_theme::Theme>()
-        .tokens
-        .text_subdued;
-
-    let label = target
+    let Some(name) = pinned
+        .or(active)
         .and_then(|doc| modelica_doc_name_ctx(ctx, doc))
-        .unwrap_or_else(|| "no Modelica model".to_string());
-    let (icon, hover) = match current_pin {
-        Some(_) => (
-            "Pinned",
-            "Pinned to this model. Click to release and follow the active tab.",
-        ),
-        None => (
-            "Follow",
-            "Following the active tab. Click to pin to the current model.",
-        ),
+    else {
+        return;
     };
-    // Visual accent when pinned — the 📍 / 📌 distinction alone is
-    // too subtle in some fonts. A coloured PIN badge reads at a
-    // glance and matches Dymola's "Current model" indicator.
-    let accent = ctx.resource_expect::<lunco_theme::Theme>().tokens.accent;
-
-    let mut toggle = false;
-    ui.horizontal(|ui| {
-        if ui.small_button(icon).on_hover_text(hover).clicked() {
-            toggle = true;
-        }
-        let mut text = egui::RichText::new(label).small();
-        if current_pin.is_some() {
-            text = text.color(accent).strong();
-            ui.label(egui::RichText::new("PIN").color(accent).strong().small());
-        } else {
-            text = text.color(muted);
-        }
-        ui.label(text);
+    let (label, action) = if pinned.is_some() {
+        ("Pinned model", "Follow the active tab")
+    } else {
+        ("Model", "Pin to this model")
+    };
+    rows.value("model", label, name);
+    rows.action("pin", action, move |ctx| {
+        ctx.resource_scope::<DocPinState, _>(|_, state| {
+            *state.pin_mut(kind) = if pinned.is_some() { None } else { active };
+        });
     });
-    if toggle {
-        let mut state = ctx.resource::<DocPinState>().cloned().unwrap_or_default();
-        let slot = match kind {
-            PinKind::Telemetry => &mut state.telemetry,
-            PinKind::Inspector => &mut state.inspector,
-            PinKind::Experiments => &mut state.experiments,
-        };
-        *slot = match *slot {
-            Some(_) => None,
-            None => active,
-        };
-        ctx.set_resource(state);
-    }
 }

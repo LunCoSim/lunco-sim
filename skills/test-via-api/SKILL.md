@@ -465,6 +465,10 @@ never by pixel coordinates:
   through `InjectWindowInput`, so picking, focus and callbacks run exactly as
   for a user. Assert the effect afterwards (`InspectRuntimeUiForm`, the node's
   `text`), not the acknowledgement.
+- `RevealRuntimeUiRow { surface, source, key }` scrolls a row of a keyed
+  collection into view. A collection with a `row_height`, such as the Inspector,
+  builds only the rows near the view, so reveal a far row before you inspect or
+  press its controls. A text is not proven absent until its row is in view.
 - A control that cannot be used fails with a reason prefix: `not-found`,
   `ambiguous` (two visible controls share the label; name it by id),
   `hidden` (not shown, including `display: none` or not yet laid out),
@@ -552,7 +556,9 @@ curl -s -X POST http://127.0.0.1:4101/api/commands \
 Successful fire-and-forget response: `{"data":{"accepted":true}}`. Typed result
 commands place their payload in the same `data` envelope. Malformed envelopes
 reject at transport admission; invalid typed parameters return HTTP 422.
-Completion belongs to the command's owner: `RunExperiment` returns its exact
+A command whose owner finishes it later, such as `OpenFile` or `SaveDocument`,
+answers when it is finished, so do not poll after it. Completion belongs to the
+command's owner: `RunExperiment` returns its exact
 `experiment_id` after registration, then `RunStatus` and `GetExperimentResult`
 report the asynchronous solve. `CompileModel` resolves only after the requested
 session installs initialized state or fails; a paused initialized session is a

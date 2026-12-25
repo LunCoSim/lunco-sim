@@ -354,9 +354,17 @@ closure before committing either the source or prepared AST registry. Native
 load completion alone is insufficient; pending publication retains the request
 and hold. Invalid closures commit neither registry. Built-in preludes and Twin
 tool libraries use that same closure owner. Load, identity or import-closure
-failure raises `scenario-source-failed` at the scripting owner and retains the
+failure raises `scenario-source-failed` at the scripting owner, with the source
+as its subject and the file that failed in its detail, and retains the
 authored input and its admission until replacement or removal. Failed sources
 are terminal for that revision rather than retried every frame.
+
+The hold of an authored source says what the source waits for: a file that is
+still being read, the dataset manifests of its scope, or a dataset that is not
+installed. `/api/ready` lists it under `preparation`. A wait of more than 30
+seconds for one thing also raises the `scenario-source-waiting` finding and a
+log warning. Slow storage is not a failure, so the hold stays and the finding
+leaves when the source loads.
 
 Rhai compilation, dependency planning, initialization and `on_start` run in an
 ordered pre-tick lifecycle pass; the preparation hold remains active until

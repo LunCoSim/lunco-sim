@@ -48,5 +48,8 @@ bincode = { workspace = true }
 ruzstd = "0.7"
 web-time = { workspace = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+tempfile = { workspace = true }
+
 [lints]
 workspace = true

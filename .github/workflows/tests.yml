@@ -1,0 +1,143 @@
+# Runs every test that needs no graphics chip or window, once a night on main.
+#
+#   source checks  the structural rules in scripts/check_*.sh
+#   unit tests     every workspace package, divided over several machines
+#   scene tests    every headless scene, on the newest public nightly build
+#
+# The scenes run at the commit that build was made from, so the program and the
+# scenes always belong together. Graphics, render-contract and editor scenes need
+# a graphics chip and a window; run them with `scripts/run_scene_tests.sh` before
+# a release.
+name: Nightly Tests
+
+on:
+  schedule:
+    # After the nightly build of LunCoSim/lunco-sim-updates, which starts at
+    # 22:00 UTC and takes about four hours.
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-tests
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  LINUX_PACKAGES: >-
+    libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+    libx11-dev xorg-dev
+
+jobs:
+  checks:
+    name: Check ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [no_bare_spawn, disabled_reasons, ui_boundary, render_decoupling, ui_actions]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup toolchain install
+      - run: ./scripts/check_${{ matrix.check }}.sh
+
+  unit:
+    name: Unit tests ${{ matrix.part }}/8
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      # Test programs without debug information fit on the runner's disk.
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v4
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: unit-${{ matrix.part }}
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq $LINUX_PACKAGES
+      - run: ./scripts/run_unit_test_shard.sh ${{ matrix.part }}/8
+
+  build:
+    name: Find the newest nightly build
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.find.outputs.tag }}
+      commit: ${{ steps.find.outputs.commit }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release="$(gh api 'repos/LunCoSim/lunco-sim-updates/releases?per_page=30' \
+            --jq '[.[] | select(.tag_name | startswith("nightly-"))][0]')"
+          tag="$(jq -r .tag_name <<<"$release")"
+          commit="$(jq -r .body <<<"$release" | grep -oP 'lunco-sim/commit/\K[0-9a-f]{40}' | tail -1)"
+          echo "Testing $tag, built from $commit" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  scenes:
+    name: Scene tests ${{ matrix.part }}/4
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.commit }}
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq $LINUX_PACKAGES
+      - name: Unpack the nightly build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p target/nightly
+          cd target/nightly
+          gh release download '${{ needs.build.outputs.tag }}' \
+            -R LunCoSim/lunco-sim-updates -p LunCoSim-Linux-x86_64.AppImage
+          chmod +x LunCoSim-Linux-x86_64.AppImage
+          ./LunCoSim-Linux-x86_64.AppImage --appimage-extract > /dev/null
+      - name: Download the Modelica library
+        env:
+          LUNCO_ASSET_ROOT: ${{ github.workspace }}/assets
+        run: |
+          target/nightly/squashfs-root/usr/bin/luncosim test --datasets --readiness-timeout 1200 \
+            --scene scenes/tests/annotated_rocket_stage.usda
+      - name: Run the scenes
+        env:
+          LUNCO_ASSET_ROOT: ${{ github.workspace }}/assets
+        run: |
+          ./scripts/run_scene_tests.sh --no-build --headless --shard ${{ matrix.part }}/4 -j 2 \
+            --bin "$PWD/target/nightly/squashfs-root/usr/bin/luncosim"
+      - name: Keep the logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scene-logs-${{ matrix.part }}
+          path: target/scene-tests/*.log

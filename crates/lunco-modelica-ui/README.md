@@ -8,8 +8,6 @@ execution. Hosts install both before adding these UI plugins. LunCoSim does so
 in its shared simulation composition; `lunica` does so for both modes.
 The reusable Modelica
 graphics renderer lives in [`lunco-modelica-icon-ui`](../lunco-modelica-icon-ui/).
-The reusable HTML documentation renderer lives in
-[`lunco-modelica-docs-ui`](../lunco-modelica-docs-ui/).
 The shared render-independent experiment plot state and trajectory cache live
 in [`lunco-experiments-ui`](../lunco-experiments-ui/).
 This package adds the egui/workbench presentation. The standalone application
@@ -112,8 +110,8 @@ Op set: `ReplaceSource`, `EditText`, `AddComponent`,
 ones — is applied as a span-located text patch, so comments and
 formatting outside the edited range stay intact.
 
-See [`src/document/core.rs`](src/document/core.rs) for the full op surface and
-[`src/pretty.rs`](src/pretty.rs) for the subset pretty-printer used
+See [`lunco-modelica-document/src/document/core.rs`](../lunco-modelica-document/src/document/core.rs) for the full op surface and
+[`lunco-modelica-ast/src/pretty.rs`](../lunco-modelica-ast/src/pretty.rs) for the subset pretty-printer used
 when emitting new nodes.
 
 ### Entity viewer pattern
@@ -171,7 +169,8 @@ lines scroll horizontally, matching VS Code's default).
 | Code Editor | `modelica_preview` | Center tab | Source code editing, compile & run |
 | Diagram | `modelica_diagram_preview` | Center tab | Component block diagram (`lunco-canvas`) |
 | Telemetry | `modelica_inspector` | Right dock | Parameters, inputs, variable toggles |
-| Graphs | `modelica_console` | Bottom dock | Time-series plots |
+| Console | `modelica_console` | Bottom dock | Messages of compiling, saving and opening models (HTML) |
+| Diagnostics | `modelica_diagnostics` | Bottom dock | Findings of the active model; a press opens the source line (HTML) |
 
 Users can drag, split, tab, and float panels freely. Layout persists via `lunco-workbench` persistence.
 

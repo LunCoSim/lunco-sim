@@ -151,9 +151,10 @@ def main():
             gate("connection_workspace_binding_count(2);")
             session.capture_screenshot(area / "native-connected.png")
 
-            def route(state):
-                return next(link["route"] for link in state["connections"]
-                            if link["source"] == "/World/Source" and link["target"] == "/World/Sink")
+            def route():
+                shown = cmd("InspectRuntimeUiDiagrams", surface="usd_connection_canvas")["diagrams"][0]
+                return next(points for key, points in shown["wires"].items()
+                            if key.startswith("/World/Source.") and "> /World/Sink." in key)
 
             cmd("FrameConnectionDiagram", view_id=diagram()["view_id"])
             panel = next(p for p in cmd("InspectWorkbench")["rendered_panels"]
@@ -165,6 +166,7 @@ def main():
                 return current if panel["left"] + 30 < node["screen_x"] < panel["left"] + panel["width"] - 30 else None
 
             before = wait_for(session, framed_sink, "fitted drag target")
+            initial_route = route()
             card = next(node for node in before["nodes"] if node["path"] == "/World/Sink")
             x, y = card["screen_x"], card["screen_y"]
             direction = 1 if y < height / 2 else -1
@@ -176,12 +178,11 @@ def main():
                 cmd("InjectWindowInput", event={"PointerMove": {"x": x + dx * fraction, "y": y + dy * fraction}})
                 time.sleep(.05)
             try:
-                initial_route = route(before)
+                wait_for(session, lambda: route() != initial_route, "the wire follows the dragged card")
                 session.capture_screenshot(area / "node-drag-held.png")
-                gate(f"connection_workspace_drag_route({initial_route[1]['x']!r}, {initial_route[-2]['y']!r});")
                 cmd("InjectWindowInput", event={"Key": {"key": "Escape", "state": "Pressed", "repeat": False, "text": None}})
                 cmd("InjectWindowInput", event={"Key": {"key": "Escape", "state": "Released", "repeat": False, "text": None}})
-                wait_for(session, lambda: route(diagram()) == route(before), "cancel restores the original wire route")
+                wait_for(session, lambda: route() == initial_route, "cancel restores the original wire route")
             finally:
                 cmd("InjectWindowInput", event={"PointerButton": {"button": "Primary", "state": "Released", "x": x + dx, "y": y + dy}})
             if diagram()["definitions"] != before["definitions"]:

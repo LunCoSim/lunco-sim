@@ -2,7 +2,7 @@
 
 **Feature Branch**: `008-developer-experience`
 **Created**: 2026-03-29
-**Status**: Partial — scripting is rhai, not Lua/Python.
+**Status**: Partial — Rhai is the scripting language; Python programs run only in builds with the `python` feature; no Lua.
 **Input**: Unified Editor UI, Quake-style REPL, Dynamic Scripting (Lua/Python), Attribute Inspection, Remote API.
 **Consolidates**: Former specs `006-unified-scripting-repl`, `007-unified-editor`, `008-dynamic-scripting`.
 

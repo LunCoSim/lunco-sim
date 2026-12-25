@@ -171,8 +171,9 @@ Live reveal reads those facts immediately. Once a canonical stage is mounted
 the same query reads its current composed namespace, including view-layer edits.
 The runtime resolver uses native
 Imageable schema accessors to substitute the live ordinary visibility opinion;
-no USD layer is mutated. `SetObjectProperty(visible, Interactive)` is the
-same visibility owner, not a direct Bevy component write; persistent visibility
+no USD layer is mutated. `SetObjectProperty(visible, Interactive)`
+is a `SetSceneView` write, so it needs a prim of the mounted scene and shows in
+a window as well; persistent visibility
 edits author the document and leave independent scene-view opinions intact.
 
 `MoveEntity`, `RotateEntity`, `TransformEntity`, and compound poses share one
@@ -223,8 +224,9 @@ lifts the rule for that object's labels with `billboard.occlude`
 (`#{Bool: #{value: false}}`, and `"Clear"` to return to the authored value);
 the value retires with the scenario, as the runtime text does.
 
-Inspector material sliders preview the changed intent fields during a drag
-and submit one USD transaction on release. Render binders consume the intent
+A live Inspector material edit changes the intent fields once, when the drag
+ends. An edit of a USD preview joins a draft that Apply submits as one USD
+transaction. Render binders consume the intent
 through Bevy change detection. Authored value changes can fan out to multiple
 geometry targets through shared material bindings.
 
@@ -235,9 +237,10 @@ queries and Bevy change detection.
 
 Engine systems that own continuously changing values write through their
 typed ECS queries or resolved port slots at the owner's cadence. Use commands
-for requests that cross the scripting or external API boundary. In-process
-Inspector previews use typed Bevy events and update only the fields that
-changed, so pointer motion stays out of the reflected command dispatcher.
+for requests that cross the scripting or external API boundary. The
+Inspector's row edits become typed Bevy events that update only the fields that
+changed. A row reports a drag once, at its end, so pointer motion stays out of
+the reflected command dispatcher.
 
 ## Why not gizmos
 
@@ -337,9 +340,8 @@ independent curve mesh is hidden on terrain. Pointer context resolves the
 annotation identity only on a foreground terrain hit, preserving occlusion by
 vehicles/props and the curve's authored pointer policy.
 
-The same typed upload owner accepts complete R8Unorm horizon visibility updates.
-Equal-size shadow bakes keep both the Image handle and GPU texture allocation;
-the CPU recovery bytes update without emitting an asset modification. The render
+Sparse updates keep both the Image handle and GPU texture allocation; the CPU
+recovery bytes update without emitting an asset modification. The render
 adapter acknowledges bytes, batches, sequence and observed texture allocations.
 Format/extent violations are reported at that boundary.
 
@@ -556,6 +558,27 @@ the camera prepass and disables proxy-face depth rejection for that material;
 the shader must stop each ray at the opaque surface. The bound itself neither
 writes depth nor represents the emitting surface. See the plume architecture's
 occlusion contract for camera-inside, orthographic and MSAA handling.
+
+**Order of see-through surfaces.** Opaque surfaces are drawn first. Then the
+see-through ones (`primvars:displayOpacity` below 1, `lunco:surface:additive`, or
+a preview surface with opacity) are drawn back to front by the view depth of
+their centres. `token lunco:surface:drawOrder` of `LunCoSurfaceAPI`, on the
+geometry, sets another place:
+
+| Value | Drawn | Use |
+|---|---|---|
+| `behind` | before the other see-through surfaces, so they show on top | air, haze, fog: a volume round the camera or round other volumes |
+| `normal` (default) | by the depth of the centre | separate objects and flames |
+| `front` | after the others, so it shows on top of them | a marker or glow that air must not cover |
+
+Surfaces with the same value keep the depth order among themselves. A volume
+that contains the camera has no special default: it is `normal`, and its centre
+can be on either side of what it contains, so the order changes with the view.
+Author `behind` on it. The setting only orders see-through surfaces: an opaque
+surface still hides what is behind it, and a `lunco.volume-depth.v1` volume still
+stops its rays there. It works for preview surfaces and WESL materials, does not
+split shared materials, and can be edited in a running scene. The gate
+`surface_draw_order` looks at it level, up and down.
 
 `computeFreeJetProfile` owns gas expansion; `computePlumePhotometry` owns
 per-nozzle normalization and optical estimates; `PlumePhotometry` and `RCSJet`

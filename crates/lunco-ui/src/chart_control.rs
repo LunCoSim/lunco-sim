@@ -10,7 +10,9 @@
 //!
 //! With `"accepts_signals": true` an element with `tag:ui_signal_prim`,
 //! `tag:ui_signal` and `tag:ui_signal_label` can be dragged onto the chart. The
-//! added series has a legend entry that removes it when pressed.
+//! A drag that begins elsewhere, on a row of a tree say, names its signal in
+//! [`RuntimeUiHeldSignal`]. The added series has a legend entry that removes it
+//! when pressed.
 //! [`SetRuntimeUiChartSignals`] replaces the added series. They last until the
 //! scene closes.
 //!
@@ -19,6 +21,7 @@
 //! `drop-target` or `drop-refused` on a chart with a signal held over it.
 
 use super::chart::*;
+use super::chart_published::*;
 use super::controls::*;
 use super::*;
 use bevy::ecs::system::SystemParam;
@@ -94,17 +97,19 @@ impl ChartAxes {
             .take(MAX_SERIES)
     }
 
-    /// Why a chart cannot take another signal.
+    /// Why a chart cannot take another signal. The owner of a `published` chart
+    /// knows other sources than prims.
     fn refusal(
         &self,
         surface: &str,
         chart: &RuntimeUiChartDefinition,
+        published: bool,
         signal: &RuntimeUiChartSeriesDefinition,
     ) -> Option<String> {
         if !chart.accepts_signals {
             return Some(format!("chart `{}` does not accept signals", chart.id));
         }
-        if !signal.prim.starts_with('/') || signal.signal.trim().is_empty() {
+        if !(published || signal.prim.starts_with('/')) || signal.signal.trim().is_empty() {
             return Some("a signal needs an absolute `prim` path and a `signal`".to_owned());
         }
         if self
@@ -223,12 +228,14 @@ pub struct SetRuntimeUiChartSignals {
 #[lunco_core::on_command(SetRuntimeUiChartSignals)]
 fn on_set_runtime_ui_chart_signals(
     trigger: On<SetRuntimeUiChartSignals>,
-    manifest: Res<RuntimeUiManifestState>,
+    charts: AllCharts,
     mut axes: ResMut<ChartAxes>,
 ) -> Result<Ack, String> {
     let request = trigger.event();
-    let (_, chart) = charts_of(manifest.manifest())
-        .find(|(surface, chart)| surface.id == request.surface && chart.id == request.chart)
+    let chart = charts
+        .find(&request.surface, &request.chart)
+        .filter(|found| found.declared.is_some())
+        .map(|found| found.chart)
         .ok_or_else(|| {
             format!(
                 "surface `{}` declares no chart `{}`",
@@ -239,7 +246,7 @@ fn on_set_runtime_ui_chart_signals(
     for row in &request.signals {
         let signal = signal_series(|name| row.get(name).cloned())
             .ok_or("a signal needs a `prim` and a `signal`")?;
-        if let Some(reason) = next.refusal(&request.surface, chart, &signal) {
+        if let Some(reason) = next.refusal(&request.surface, chart, false, &signal) {
             return Err(reason);
         }
         next.add(&request.surface, &request.chart, signal);
@@ -259,7 +266,7 @@ fn signal_series(field: impl Fn(&str) -> Option<String>) -> Option<RuntimeUiChar
         prim: filled("prim")?,
         label: filled("label").unwrap_or_else(|| signal.clone()),
         signal,
-        color: None,
+        ..default()
     })
 }
 
@@ -267,6 +274,8 @@ pub(super) fn install<M>(app: &mut App, draw_charts: impl IntoSystemSet<M>) {
     register_all_commands(app);
     app.init_scene_resource::<ChartAxes>()
         .init_scene_resource::<ChartCursor>()
+        .init_resource::<RuntimeUiHeldSignal>()
+        .add_systems(Last, forget_held_signal)
         .add_systems(
             Update,
             (
@@ -282,11 +291,19 @@ pub(super) fn format_time(seconds: f64, window: f64) -> String {
     format!("{seconds:.decimals$} s")
 }
 
-/// One legend entry. An added series names its chart and is removed on a press.
+/// The chart a removable legend entry belongs to.
+pub(super) struct ChartEntry {
+    pub(super) surface: String,
+    pub(super) chart: String,
+    pub(super) published: bool,
+}
+
+/// One legend entry. A series the user may remove names its chart, and a press
+/// removes it.
 pub(super) fn spawn_legend_entry(
     commands: &mut Commands,
     legend: Entity,
-    added: Option<(String, String)>,
+    added: Option<ChartEntry>,
     series: &RuntimeUiChartSeriesDefinition,
     color: Color,
     drawn: bool,
@@ -316,7 +333,7 @@ pub(super) fn spawn_legend_entry(
     let label = format!("Remove {}", series.label);
     let mut node = accesskit::Node::new(accesskit::Role::Button);
     node.set_label(label.clone());
-    let (prim, signal) = (series.prim.clone(), series.signal.clone());
+    let series = series.clone();
     entry
         .insert((
             ButtonWidget,
@@ -329,11 +346,22 @@ pub(super) fn spawn_legend_entry(
                 label,
             },
         ))
-        .observe(move |_: On<Activate>, mut axes: ResMut<ChartAxes>| {
-            if let Some(added) = axes.added.get_mut(&chart) {
-                added.retain(|series| series.prim != prim || series.signal != signal);
-            }
-        });
+        .observe(
+            move |_: On<Activate>, mut commands: Commands, mut axes: ResMut<ChartAxes>| {
+                let key = (chart.surface.clone(), chart.chart.clone());
+                if chart.published {
+                    commands.trigger(RuntimeUiChartSignalEdit {
+                        surface: key.0,
+                        chart: key.1,
+                        signal: series.clone(),
+                        add: false,
+                    });
+                } else if let Some(added) = axes.added.get_mut(&key) {
+                    added
+                        .retain(|other| other.prim != series.prim || other.signal != series.signal);
+                }
+            },
+        );
 }
 
 /// Give a chart the input and the nodes its manifest entry asks for.
@@ -342,6 +370,7 @@ pub(super) fn equip_chart(
     chart: Entity,
     plot: Entity,
     definition: &RuntimeUiChartDefinition,
+    published: bool,
     colors: &[Color],
     theme: &lunco_theme::Theme,
 ) {
@@ -357,7 +386,8 @@ pub(super) fn equip_chart(
                 .observe(release_signal)
                 .observe(drop_signal);
         }
-        if !definition.interactive {
+        // The pointer reads and moves time, which such a chart does not show.
+        if !definition.interactive || definition.x.is_some() {
             return;
         }
         if world.get::<ChartPlot>(plot).is_none() {
@@ -388,6 +418,11 @@ pub(super) fn equip_chart(
                 .observe(pan_chart)
                 .observe(end_chart_pan)
                 .observe(click_chart)
+                .observe(move |event: On<PointerClick>, pick: ChartPick| {
+                    if published {
+                        pick.press(&event);
+                    }
+                })
                 .observe(move_chart_cursor)
                 .observe(leave_chart_cursor)
                 .observe(chart_key);
@@ -630,6 +665,43 @@ fn end_chart_pan(mut event: On<PointerDragEnd>, mut commands: Commands) {
     commands.entity(event.entity).try_remove::<ChartPan>();
 }
 
+/// Tells the owner of a published chart which time was pressed.
+#[derive(SystemParam)]
+struct ChartPick<'w, 's> {
+    commands: Commands<'w, 's>,
+    views: Query<'w, 's, &'static ChartView>,
+    pans: Query<'w, 's, &'static ChartPan>,
+    mover: ChartMover<'w, 's>,
+}
+
+impl ChartPick<'_, '_> {
+    fn press(mut self, event: &On<PointerClick>) {
+        let plot = event.entity;
+        if event.button != PointerButton::Primary
+            || event.count != 1
+            || self.pans.get(plot).is_ok_and(|pan| pan.moved)
+        {
+            return;
+        }
+        let view = self
+            .mover
+            .parents
+            .get(plot)
+            .and_then(|parent| self.views.get(parent.parent()));
+        if let (Ok(view), Some(time), Some(at)) = (
+            view,
+            self.mover.time(plot),
+            self.mover.at(plot, event.pointer.position),
+        ) {
+            self.commands.trigger(RuntimeUiChartPicked {
+                surface: view.surface.clone(),
+                chart: view.chart.clone(),
+                time: time.end - time.window * (1.0 - at),
+            });
+        }
+    }
+}
+
 /// A double click shows the authored window at the newest sample.
 fn click_chart(mut event: On<PointerClick>, pans: Query<&ChartPan>, mut mover: ChartMover) {
     if event.button != PointerButton::Primary {
@@ -798,23 +870,46 @@ fn end_signal_drag(
     }
 }
 
+/// The drag ends with the button's release; the charts saw it before this.
+fn forget_held_signal(
+    buttons: Option<Res<ButtonInput<MouseButton>>>,
+    mut held: ResMut<RuntimeUiHeldSignal>,
+) {
+    let pressed = buttons.is_some_and(|buttons| buttons.pressed(MouseButton::Left));
+    if held.0.is_some() && !pressed {
+        held.0 = None;
+    }
+}
+
 /// The chart and signal of a drag over a chart.
 #[derive(SystemParam)]
 struct SignalDrop<'w, 's> {
     commands: Commands<'w, 's>,
     sources: Query<'w, 's, &'static SignalSource>,
+    held: Res<'w, RuntimeUiHeldSignal>,
     charts: Query<'w, 's, (&'static ChartView, &'static Tags), With<ChartDrop>>,
-    manifest: Res<'w, RuntimeUiManifestState>,
+    defined: AllCharts<'w>,
     axes: ResMut<'w, ChartAxes>,
 }
 
 impl SignalDrop<'_, '_> {
+    /// The signal that dragging `source` carries.
+    fn signal(&self, source: Entity) -> Option<&RuntimeUiChartSeriesDefinition> {
+        match self.sources.get(source) {
+            Ok(SignalSource(signal)) => signal.as_ref(),
+            Err(_) => self.held.0.as_ref(),
+        }
+    }
+
     fn refusal(&self, chart: Entity, source: Entity) -> Option<Option<String>> {
-        let signal = self.sources.get(source).ok()?.0.as_ref()?;
+        let signal = self.signal(source)?;
         let (view, _) = self.charts.get(chart).ok()?;
-        let (_, definition) = charts_of(self.manifest.manifest())
-            .find(|(surface, chart)| surface.id == view.surface && chart.id == view.chart)?;
-        Some(self.axes.refusal(&view.surface, definition, signal))
+        let found = self.defined.find(&view.surface, &view.chart)?;
+        let published = found.declared.is_none();
+        Some(
+            self.axes
+                .refusal(&view.surface, found.chart, published, signal),
+        )
     }
 
     fn mark(&mut self, chart: Entity, class: &str) {
@@ -834,7 +929,7 @@ fn hold_signal(event: On<PointerDragEnter>, mut drop: SignalDrop) {
 }
 
 fn release_signal(event: On<PointerDragLeave>, mut drop: SignalDrop) {
-    if drop.sources.contains(event.dragged) {
+    if drop.signal(event.dragged).is_some() {
         drop.mark(event.entity, "");
     }
 }
@@ -847,9 +942,23 @@ fn drop_signal(mut event: On<PointerDragDrop>, mut drop: SignalDrop) {
     drop.mark(event.entity, "");
     if refusal.is_none()
         && let Ok((view, _)) = drop.charts.get(event.entity)
-        && let Ok(SignalSource(Some(signal))) = drop.sources.get(event.dropped)
+        && let Some(signal) = drop.signal(event.dropped).cloned()
     {
-        drop.axes.add(&view.surface, &view.chart, signal.clone());
+        let (surface, chart) = (&view.surface, &view.chart);
+        let published = drop
+            .defined
+            .find(surface, chart)
+            .is_some_and(|found| found.declared.is_none());
+        if published {
+            drop.commands.trigger(RuntimeUiChartSignalEdit {
+                surface: surface.clone(),
+                chart: chart.clone(),
+                signal,
+                add: true,
+            });
+        } else {
+            drop.axes.add(surface, chart, signal);
+        }
     }
 }
 

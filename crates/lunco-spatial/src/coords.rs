@@ -526,7 +526,9 @@ mod active_frame_pose_tests {
             unit_direction_between_frames(direction, active, target, &parents, &grids, &spatial)
                 .expect("target is in the active BigSpace frame");
 
-        let expected = target_rotation.inverse() * direction.components();
+        // A `Transform` keeps its rotation in f32; the conversion adds no error to it.
+        let stored_rotation = target_rotation.as_quat().as_dquat().normalize();
+        let expected = stored_rotation.inverse() * direction.components();
         assert!((converted.components() - expected).length() < 1.0e-10);
         assert!((converted.components().length() - 1.0).abs() < 1.0e-10);
         assert!(UnitDirection3::from_unit(DVec3::ZERO).is_none());
@@ -1300,6 +1302,16 @@ pub fn grid_local_remainder(
         .and_then(|parent| q_grids.get(parent).ok())
         .ok_or(CoordinateError::CellCoordWithoutGrid { entity, parent })?;
     Ok(abs.0 - grid.cell_to_float(cell))
+}
+
+/// The offset, in `cell`, of the place that `local` names in the cell `from`.
+///
+/// One place has a `(CellCoord, Transform)` pair for every cell of its grid.
+/// Offsets of different cells are not comparable; convert one before
+/// subtracting, blending or easing them.
+pub fn grid_local_in_cell(grid: &Grid, from: &CellCoord, local: Vec3, cell: &CellCoord) -> DVec3 {
+    grid.grid_position_double(from, &Transform::from_translation(local))
+        - grid.grid_position_double(cell, &Transform::IDENTITY)
 }
 
 /// Why a solved body pose has no stored `Transform`.

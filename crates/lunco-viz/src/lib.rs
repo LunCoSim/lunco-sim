@@ -21,11 +21,16 @@
 #[cfg(feature = "ui")]
 pub mod kinds;
 #[cfg(feature = "ui")]
-pub mod multi_series_plot;
 #[cfg(feature = "ui")]
 pub mod panel;
 #[cfg(feature = "ui")]
+mod plot_charts;
+#[cfg(feature = "ui")]
 pub mod plot_fmt;
+#[cfg(feature = "ui")]
+mod plot_options;
+#[cfg(feature = "ui")]
+mod plot_sheets;
 #[cfg(feature = "ui")]
 pub mod registry;
 #[cfg(feature = "ui")]
@@ -45,9 +50,8 @@ pub mod view;
 pub mod viz;
 #[cfg(feature = "ui")]
 pub use ui::graph_hud::{
-    CreateGraphHud, GraphHudSnapshot, RemoveGraphHud, SetGraphHud, draw_graph_hud,
-    graph_hud_menu_ui, workspace_ids as graph_hud_workspace_ids,
-    workspace_revision as graph_hud_workspace_revision,
+    CreateGraphHud, GraphHudSnapshot, RemoveGraphHud, SetGraphHud, graph_hud_menu_ui,
+    workspace_ids as graph_hud_workspace_ids, workspace_revision as graph_hud_workspace_revision,
     workspace_snapshots as graph_hud_workspace_snapshots,
 };
 #[cfg(feature = "ui")]
@@ -60,7 +64,13 @@ pub use lunco_viz_core::VizId;
 #[cfg(feature = "ui")]
 pub use panel::{VIZ_PANEL_KIND, VizPanel};
 #[cfg(feature = "ui")]
-pub use registry::{AppVizExt, VisualizationRegistry, VizFitRequests, VizKindCatalog};
+pub use plot_charts::{PlotOverlay, PlotOverlays, is_scene_source, plot_of};
+#[cfg(feature = "ui")]
+pub use plot_options::{PlotOptionRows, ShowPlotOptions};
+#[cfg(feature = "ui")]
+pub use plot_sheets::{PlotTabKinds, host_plot};
+#[cfg(feature = "ui")]
+pub use registry::{AppVizExt, VisualizationRegistry, VizKindCatalog};
 pub use signal::{
     PersistedSignalRef, ScalarHistory, ScalarHistorySnapshot, ScalarSample,
     SignalDescriptorsChanged, SignalExposure, SignalMeta, SignalPresentation, SignalRef,
@@ -69,18 +79,17 @@ pub use signal::{
 };
 #[cfg(feature = "ui")]
 pub use telemetry_browser::{
-    ChannelDragPayload, PlotDropRequest, SetTelemetryBrowserView, TELEMETRY_BROWSER_PANEL_ID,
-    TelemetryBrowserPanel, TelemetryBrowserView, TelemetryDisplaySettings, bind_dropped_channel,
-    drain_plot_drops, plot_node_at,
+    ChannelDragPayload, SetTelemetryBrowserView, SetTelemetryDisplay, TelemetryBrowserView,
+    TelemetryDisplaySettings, held_channel, plot_node_at,
 };
 #[cfg(feature = "ui")]
 pub use telemetry_sparkline::{
     TelemetrySparklineOptions, TelemetrySparklineStats, cached_telemetry_sparkline_stats,
-    render_telemetry_sparkline, render_values_sparkline, telemetry_history_stats,
-    telemetry_values_stats,
+    render_telemetry_sparkline, render_timed_sparkline, render_values_sparkline,
+    telemetry_history_stats, telemetry_values_stats,
 };
 #[cfg(feature = "ui")]
-pub use view::{Panel2DCtx, ViewKind, ViewTarget};
+pub use view::{ViewKind, ViewTarget};
 #[cfg(feature = "ui")]
 pub use viz::{RoleSpec, SignalBinding, Visualization, VisualizationConfig, VizKindId};
 
@@ -109,7 +118,7 @@ pub const DEFAULT_SIGNAL_HISTORY: usize = 20_000;
 /// * `VisualizationRegistry` + `VizKindCatalog` resources.
 /// * Built-in `LinePlot` viz kind.
 /// * `VizPanel` as a multi-instance workbench panel.
-/// * [`TelemetryBrowserPanel`] as a singleton side-browser panel.
+/// * The Signals panel ([`telemetry_browser`]).
 ///
 /// Domain plugins (`ModelicaPlugin`, future Avian bridge, …) are
 /// expected to be added *after* this plugin so they see the registry
@@ -133,24 +142,36 @@ impl Plugin for LuncoVizPlugin {
         .init_resource::<VisualizationRegistry>()
         .init_resource::<ui::signal_grid::SignalGrids>()
         .init_scene_resource::<ui::graph_hud::GraphHuds>()
-        .init_scene_resource::<telemetry_browser::TelemetryBrowserView>()
-        .init_scene_resource::<telemetry_browser::TelemetryBrowserState>()
         .init_scene_resource::<telemetry_browser::TelemetryCatalogBuildState>()
         .init_resource::<VizKindCatalog>()
-        .init_scene_resource::<VizFitRequests>()
         .register_visualization::<LinePlot>()
         .register_instance_panel(VizPanel)
         .register_instance_panel(ui::signal_grid::SignalGridPanel)
-        .register_panel(TelemetryBrowserPanel)
         .add_systems(lunco_core::SceneTeardown, ui::graph_hud::retire_graph_hud)
-        .add_observer(ui::graph_hud::add_graph_hud)
-        .add_observer(ui::graph_hud::on_graph_hud_measured)
         .add_observer(ui::graph_hud::set_all_graph_hud_visibility)
         .add_observer(ui::graph_hud::set_graph_hud_menu_visibility)
-        .add_observer(kinds::line_plot::on_line_plot_edit_requested)
-        .add_observer(kinds::line_plot::on_line_plot_fit_requested)
-        .add_observer(panel::on_bind_channel_requested)
-        .add_observer(telemetry_browser::on_open_visualization_requested)
+        .add_observer(plot_charts::edit_plot_signals)
+        .init_resource::<plot_options::PlotOptions>()
+        .init_resource::<plot_options::PlotOptionRows>()
+        .init_resource::<plot_charts::PlotOverlays>()
+        .init_resource::<plot_sheets::PlotTabKinds>()
+        .add_systems(
+            Update,
+            (
+                plot_sheets::sync_sheets,
+                (plot_sheets::publish_sheets, plot_options::publish_options).run_if(
+                    bevy::time::common_conditions::on_real_timer(
+                        std::time::Duration::from_secs_f32(
+                            1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ,
+                        ),
+                    ),
+                ),
+                plot_charts::feed_plots,
+            )
+                .chain()
+                .in_set(lunco_workbench_core::view_model::ViewModelSet)
+                .after(lunco_workbench_core::WorkbenchSnapshotPublishSet),
+        )
         .add_systems(
             Update,
             (
@@ -176,7 +197,8 @@ impl Plugin for LuncoVizPlugin {
             .register(ui::graph_hud::InspectGraphHudProvider);
         ui::graph_hud::register_all_commands(app);
         ui::signal_grid::register_all_commands(app);
-        telemetry_browser::register_all_commands(app);
+        telemetry_browser::install(app);
+        plot_options::register_all_commands(app);
         kinds::line_plot::register_all_commands(app);
     }
 }

@@ -18,6 +18,15 @@ pub enum RuntimeUiSurfaceOwner {
     #[default]
     Workspace,
     Application,
+    /// The application's layer above every other, which a Twin cannot change.
+    System,
+}
+
+impl RuntimeUiSurfaceOwner {
+    /// Whether the application owns the surface, whatever Twin is active.
+    pub fn is_application(self) -> bool {
+        self != Self::Workspace
+    }
 }
 
 /// One authored perspective or a bounded set, using the same field and gate
@@ -89,6 +98,14 @@ pub struct RuntimeUiSurfaceDefinition {
     pub template: String,
     pub stylesheet: String,
     pub namespace: String,
+    /// The [`RuntimeUiCapabilities`] entry this surface shows. An application
+    /// without it does not have the surface. Only the engine library's
+    /// manifest, which several applications share, declares it.
+    #[serde(default)]
+    pub requires: Option<String>,
+    /// The surface is shown as the copies in [`RuntimeUiInstances`].
+    #[serde(default)]
+    pub instances: bool,
     #[serde(default)]
     pub owner: RuntimeUiSurfaceOwner,
     /// Paint in the workbench overlay pass above docked panels.
@@ -301,7 +318,7 @@ pub struct RuntimeUiWorkspacePageDefinition {
     pub template: String,
     pub stylesheet: String,
     pub namespace: String,
-    /// Legacy Twin boolean selecting this page. Rhai remains the route policy owner.
+    /// Twin boolean setting that selects this page. Rhai remains the route policy owner.
     #[serde(default)]
     pub setting: Option<String>,
     #[serde(default)]
@@ -331,7 +348,14 @@ pub struct RuntimeUiActionDefinition {
 pub struct RuntimeUiCollectionDefinition {
     pub source: String,
     pub container: String,
+    /// Draws the rows that have no template of their own in `row_templates`.
     pub template: String,
+    /// The row field that chooses one of `row_templates`.
+    #[serde(default)]
+    pub template_field: Option<String>,
+    /// Templates by the value of `template_field`, for a list of unlike rows.
+    #[serde(default)]
+    pub row_templates: BTreeMap<String, String>,
     pub key: String,
     /// Row fields explicitly admitted to Flair's CSS custom-property stream.
     #[serde(default)]
@@ -339,6 +363,44 @@ pub struct RuntimeUiCollectionDefinition {
     /// Optional authored vertical scrollbar track id, sharing this collection's scroll position.
     #[serde(default)]
     pub scrollbar: Option<String>,
+    /// Usual height of a row in logical pixels. Given, only the rows near the
+    /// view of the enclosing scroll area are built.
+    #[serde(default)]
+    pub row_height: Option<f32>,
+}
+
+impl RuntimeUiCollectionDefinition {
+    /// Every template path of the collection.
+    pub(crate) fn templates_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        std::iter::once(&mut self.template).chain(self.row_templates.values_mut())
+    }
+
+    fn check_templates(&self) -> Result<(), String> {
+        require_asset_path("collection template", &self.template)?;
+        if self
+            .row_height
+            .is_some_and(|height| !height.is_finite() || height <= 0.0)
+        {
+            return Err(format!(
+                "collection `{}` needs a `row_height` above zero",
+                self.source
+            ));
+        }
+        for (value, template) in &self.row_templates {
+            require_non_empty("collection row_templates value", value)?;
+            require_asset_path("collection row template", template)?;
+        }
+        if self.template_field.is_some() == self.row_templates.is_empty() {
+            return Err(format!(
+                "collection `{}` needs both `template_field` and `row_templates`, or neither",
+                self.source
+            ));
+        }
+        match &self.template_field {
+            Some(field) => require_non_empty("collection template_field", field),
+            None => Ok(()),
+        }
+    }
 }
 
 /// An authored data source consumed by a generic runtime control such as a
@@ -352,13 +414,15 @@ pub struct RuntimeUiDataSourceDefinition {
 }
 
 /// A chart of recent signal history, drawn by `<chart tag:ui_chart="id">`.
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeUiChartDefinition {
     pub id: String,
-    /// Seconds of simulation time shown, ending at the newest sample.
-    pub window_s: f64,
-    /// Up to eight series; they share the chart's unit.
+    /// Seconds of simulation time shown, ending at the newest sample. Omitted,
+    /// the chart shows everything that was recorded.
+    #[serde(default)]
+    pub window_s: Option<f64>,
+    /// Up to sixteen series; they share the chart's unit.
     #[serde(default)]
     pub series: Vec<RuntimeUiChartSeriesDefinition>,
     /// A horizontal line at a fixed value, in the series' unit.
@@ -384,10 +448,46 @@ pub struct RuntimeUiChartDefinition {
     /// cursor.
     #[serde(default)]
     pub time_axis: Option<String>,
+    /// Values the axis always includes, so that a steady signal does not fill
+    /// the plot with its noise.
+    #[serde(default)]
+    pub y_include: Option<[f64; 2]>,
+    /// A logarithmic value axis. Values up to zero are gaps.
+    #[serde(default)]
+    pub log_y: bool,
+    /// Draw the values in another unit than the recorded one.
+    #[serde(default)]
+    pub unit: Option<RuntimeUiChartUnit>,
+    /// Line width in logical pixels.
+    #[serde(default)]
+    pub line_width: Option<f32>,
+    /// Write the newest value of a single line in the plot.
+    #[serde(default)]
+    pub show_latest: bool,
+    /// The signal along the horizontal axis instead of time, which only a chart
+    /// of [`RuntimeUiCharts`] can have. Such a chart does not zoom.
+    #[serde(skip)]
+    pub x: Option<RuntimeUiChartSeriesDefinition>,
+    /// Series in different units are drawn on one axis without a unit.
+    #[serde(skip)]
+    pub mixed_units: bool,
+    /// A time to mark with a vertical line.
+    #[serde(skip)]
+    pub picked: Option<f64>,
+}
+
+/// A unit to draw a chart in: a recorded `v` is drawn as `v * scale + offset`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiChartUnit {
+    pub symbol: String,
+    pub scale: f64,
+    #[serde(default)]
+    pub offset: f64,
 }
 
 /// One charted signal: the prim that records it and its signal path.
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeUiChartSeriesDefinition {
     pub prim: String,
@@ -398,6 +498,14 @@ pub struct RuntimeUiChartSeriesDefinition {
     /// then the theme's plot colours.
     #[serde(default)]
     pub color: Option<String>,
+    #[serde(default)]
+    pub dashed: bool,
+    /// A colour the user chose, before `color`.
+    #[serde(skip)]
+    pub rgb: Option<[u8; 3]>,
+    /// The line ends at its newest sample instead of holding it.
+    #[serde(skip)]
+    pub ends: bool,
 }
 
 /// A table of one data source's rows, drawn by `<table tag:ui_table="id">`.
@@ -414,6 +522,29 @@ pub struct RuntimeUiTableDefinition {
     /// with the row's `key` and the table id as parameters.
     #[serde(default)]
     pub row_action: Option<String>,
+    /// Row field whose value `v` gives the row the class `table-row-v`.
+    #[serde(default)]
+    pub row_class: Option<String>,
+    /// Keep the last row in view while rows are added, until the user scrolls
+    /// away from it.
+    #[serde(default)]
+    pub follow_end: bool,
+    /// Makes the rows a tree; see the module of `<table>` trees.
+    #[serde(default)]
+    pub tree: Option<RuntimeUiTreeDefinition>,
+}
+
+/// What a table with tree rows reads besides its rows.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RuntimeUiTreeDefinition {
+    /// The data source whose rows' `key` names the selected rows, the one chosen
+    /// last at the end.
+    pub selected: String,
+    /// The data source of the menu items. An item has `key`, `label` and
+    /// `list`; a row's `menu` names its list.
+    #[serde(default)]
+    pub menus: Option<String>,
 }
 
 /// One table column: the row field it shows and its header.
@@ -422,7 +553,9 @@ pub struct RuntimeUiTableDefinition {
 pub struct RuntimeUiTableColumn {
     pub field: String,
     pub header: String,
-    /// `px`, `rem` or `%`; omitted columns share the remaining width.
+    /// `px`, `rem` or `%`; omitted columns share the remaining width. The last
+    /// column may be `fit`: its texts are never cut and the table scrolls
+    /// sideways to the end of the longest one.
     #[serde(default)]
     pub width: Option<String>,
     /// `start` (default), `center` or `end`.
@@ -436,11 +569,30 @@ pub struct RuntimeUiTableColumn {
 pub struct RuntimeUiDiagramDefinition {
     pub id: String,
     /// The data source of the nodes. A row has `kind`, `x` and `y` (the
-    /// node's top left corner) and the fields its kind's template shows.
+    /// node's top left corner) and the fields its kind's template shows. It may
+    /// have its own `width` and `height`, the name of a `picture`, and the key
+    /// of another node that moves it along as `carried_by`.
     pub nodes: String,
     /// The data source of the wires. A row has `from` and `to`, each
-    /// `<node key>.<port id>`, and may have a `color`.
+    /// `<node key>.<port id>`, and may have a `color`, `arrow` = `true`,
+    /// `route` = `direct`, a `label`, the `points` it bends at as `x,y x,y`, a
+    /// `width` relative to the others, and `smooth` = `true`. Between two node
+    /// keys it is a dashed link that cannot be selected.
     pub wires: String,
+    /// The data source of ports that belong to one node, in addition to its
+    /// kind's. A row has `node`, `port` (unique in the node), `x` and `y` from
+    /// the node's corner, and may have a `label`, a `color` and a `shape`:
+    /// `dot`, `diamond` or `none`. While a wire is drawn, the ports marked are
+    /// those that share a word between `gives` of one end and `takes` of the
+    /// other.
+    #[serde(default)]
+    pub ports: Option<String>,
+    /// The data source of texts on wires, by the wire's key: `text`, and
+    /// `active` = `true` for the class `active`. It replaces the wire's
+    /// `label` and may change often without the diagram being laid out again.
+    /// `flow` = `forward` or `back` shows something moving along the wire.
+    #[serde(default)]
+    pub labels: Option<String>,
     /// The kinds of node, by the name a node row's `kind` gives.
     pub kinds: BTreeMap<String, RuntimeUiDiagramKind>,
     /// Action emitted when the user moves nodes, connects ports or deletes the
@@ -450,8 +602,36 @@ pub struct RuntimeUiDiagramDefinition {
     /// Action emitted when the selection changes.
     #[serde(default)]
     pub select_action: Option<String>,
+    /// Action emitted for a double click on a node.
+    #[serde(default)]
+    pub open_action: Option<String>,
     #[serde(default)]
     pub menu: Option<RuntimeUiDiagramMenu>,
+    /// Emphasize the wires at the selected node or port.
+    #[serde(default)]
+    pub trace: bool,
+    /// The wires run left to right, and those that run back pass above the
+    /// nodes.
+    #[serde(default)]
+    pub feedback_over_nodes: bool,
+    /// The user bends wires: an edit `bend`. Not with `feedback_over_nodes`.
+    #[serde(default)]
+    pub bends: bool,
+    /// Length of the first and last piece of a wire without `points`, in diagram
+    /// units.
+    #[serde(default = "default_diagram_wire_stub")]
+    pub wire_stub: f64,
+    /// The largest zoom, in logical pixels per diagram unit.
+    #[serde(default = "default_diagram_zoom_max")]
+    pub zoom_max: f64,
+}
+
+fn default_diagram_wire_stub() -> f64 {
+    18.0
+}
+
+fn default_diagram_zoom_max() -> f64 {
+    20.0
 }
 
 /// How the nodes of one kind look, in diagram units: logical pixels at zoom 1,
@@ -469,6 +649,28 @@ pub struct RuntimeUiDiagramKind {
     pub icon: Vec<RuntimeUiDiagramShape>,
     #[serde(default)]
     pub ports: Vec<RuntimeUiDiagramPort>,
+    /// Where the picture a row names is drawn: `[x, y, width, height]`. Without
+    /// it, a picture keeps its size and starts at the node's corner. The
+    /// application's owners provide the pictures.
+    #[serde(default)]
+    pub picture: Option<[f64; 4]>,
+    /// Row fields the stylesheet reads as `var(--ui-<field>)`.
+    #[serde(default)]
+    pub css: Vec<String>,
+    /// Row field with the colour, as `#rrggbb`, of the plain box that stands for
+    /// the node where its HTML and icon could not be read. These are then built
+    /// only near the view, which a kind with hundreds of nodes needs.
+    #[serde(default)]
+    pub far: Option<String>,
+    /// Draw the node under the wires, as a frame around others.
+    #[serde(default)]
+    pub behind: bool,
+    /// The user cannot select or move the node: only its picture is seen.
+    #[serde(default)]
+    pub inert: bool,
+    /// The user sizes the node by its lower right corner: an edit `resize`.
+    #[serde(default)]
+    pub resizable: bool,
 }
 
 /// A point of a node where wires connect.
@@ -481,7 +683,8 @@ pub struct RuntimeUiDiagramPort {
 }
 
 /// One vector shape of an icon. Colours are theme colours: `accent`, `ok`,
-/// `caution`, `danger`, `text` or `muted`; an omitted colour is not drawn.
+/// `caution`, `danger`, `text`, `muted`, `input`, `output`, `signal`, `physical`
+/// or `mechanical`; an omitted colour is not drawn.
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeUiDiagramShape {
@@ -636,19 +839,31 @@ pub enum RuntimeUiWindowAnchor {
 impl RuntimeUiManifest {
     pub(crate) fn apply_workspace_layer(&mut self, layer: &Self) -> Result<(), String> {
         for surface in &layer.surfaces {
-            if surface.owner == RuntimeUiSurfaceOwner::Application || surface.built_in_hud {
+            if surface.owner.is_application() || surface.built_in_hud {
                 return Err(format!(
-                    "Twin runtime UI surface '{}' cannot declare application ownership or built-in HUD membership",
+                    "Twin runtime UI surface '{}' cannot declare application or system ownership or built-in HUD membership",
                     surface.id
                 ));
             }
             if self.surfaces.iter().any(|existing| {
-                existing.owner == RuntimeUiSurfaceOwner::Application
+                existing.owner.is_application()
                     && (existing.id == surface.id || existing.namespace == surface.namespace)
             }) {
                 return Err(format!(
                     "Twin runtime UI surface '{}' conflicts with an application surface",
                     surface.id
+                ));
+            }
+            if let Some(action) = surface.actions.iter().find(|action| {
+                self.surfaces
+                    .iter()
+                    .filter(|existing| existing.owner.is_application())
+                    .flat_map(|existing| &existing.actions)
+                    .any(|existing| existing.callback == action.callback)
+            }) {
+                return Err(format!(
+                    "Twin runtime UI surface '{}' cannot redefine the application callback '{}'",
+                    surface.id, action.callback
                 ));
             }
             let mut surface = surface.clone();
@@ -769,7 +984,7 @@ impl RuntimeUiManifest {
                 require_non_empty("workspace page host", &workspace.host)?;
                 require_non_empty("workspace default page", &workspace.default_page)?;
                 if let Some(setting) = &workspace.selection_setting {
-                    if surface.owner == RuntimeUiSurfaceOwner::Application {
+                    if surface.owner.is_application() {
                         return Err(format!(
                             "application workspace `{}` cannot bind Twin page settings",
                             surface.id
@@ -822,7 +1037,7 @@ impl RuntimeUiManifest {
                         default_found = true;
                     }
                     if let Some(setting) = &page.setting {
-                        if surface.owner == RuntimeUiSurfaceOwner::Application {
+                        if surface.owner.is_application() {
                             return Err(format!(
                                 "application workspace `{}` cannot bind Twin page settings",
                                 surface.id
@@ -852,7 +1067,7 @@ impl RuntimeUiManifest {
                     for collection in &page.collections {
                         require_non_empty("workspace collection source", &collection.source)?;
                         require_non_empty("workspace collection container", &collection.container)?;
-                        require_asset_path("workspace collection template", &collection.template)?;
+                        collection.check_templates()?;
                         require_non_empty("workspace collection key", &collection.key)?;
                         if let Some(scrollbar) = &collection.scrollbar {
                             require_non_empty("workspace collection scrollbar", scrollbar)?;
@@ -964,7 +1179,7 @@ impl RuntimeUiManifest {
                 require_non_empty("surface gate", gate)?;
             }
             if let Some(setting) = &surface.setting {
-                if surface.owner == RuntimeUiSurfaceOwner::Application {
+                if surface.owner.is_application() {
                     return Err(format!(
                         "application surface '{}' cannot bind a Twin setting",
                         surface.id
@@ -1022,6 +1237,22 @@ impl RuntimeUiManifest {
                     }
                 }
             }
+            // Nothing outside the layer may decide whether or where it shows.
+            if surface.owner == RuntimeUiSurfaceOwner::System
+                && (surface.workspace.is_some()
+                    || surface.gate.is_some()
+                    || surface.visible_in_perspective.is_some()
+                    || matches!(
+                        surface.placement,
+                        RuntimeUiPlacementDefinition::DockPanel { .. }
+                            | RuntimeUiPlacementDefinition::Panel { .. }
+                    ))
+            {
+                return Err(format!(
+                    "system runtime UI surface `{}` cannot have pages, a gate, a perspective or a dock placement",
+                    surface.id
+                ));
+            }
             if surface.modal && !surface.interactive {
                 return Err(format!(
                     "modal runtime UI surface `{}` must be interactive",
@@ -1041,6 +1272,7 @@ impl RuntimeUiManifest {
             }
             validate_placement(&surface.placement)?;
             dock_panels::validate(surface)?;
+            surface_instances::validate(surface)?;
 
             for (target, binding) in &surface.bindings {
                 require_non_empty("binding target", target)?;
@@ -1057,7 +1289,7 @@ impl RuntimeUiManifest {
                 require_non_empty("collection container", &collection.container)?;
                 require_non_empty("collection template", &collection.template)?;
                 require_non_empty("collection key", &collection.key)?;
-                require_asset_path("collection template", &collection.template)?;
+                collection.check_templates()?;
                 if let Some(scrollbar) = &collection.scrollbar {
                     require_non_empty("collection scrollbar", scrollbar)?;
                 }

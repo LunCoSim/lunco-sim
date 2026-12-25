@@ -29,12 +29,22 @@ fn on_tick(me, ctx) {
         for row in ["F", "M", "R"] {
             let link = if row == "F" { "Rocker" } else { "Bogie" };
             let wheel = rover + "/" + link + side + "/Wheel_" + row + side;
-            let hub = wheel + "/Hub";
+            let render = wheel + "/Render";
+            let proxy = query("QueryUsdPrim", #{path: wheel, attrs: [
+                "height", "radius", "physxVehicleWheel:width", "physxVehicleWheel:radius"]});
+            let drum = query("QueryUsdPrim", #{path: render + "/Drum", attrs: ["height", "radius"]});
+            checks.push(t_true(proxy != () && proxy.ok != false && drum != () && drum.ok != false
+                && proxy.attrs["height"] == drum.attrs["height"] && proxy.attrs["radius"] == drum.attrs["radius"]
+                && near(proxy.attrs["physxVehicleWheel:width"], drum.attrs["height"], 0.000001)
+                && near(proxy.attrs["physxVehicleWheel:radius"], drum.attrs["radius"], 0.000001)
+                && bound(render + "/Drum", wheel + "/TireLook"),
+                wheel + " tire dimensions must match the drum"));
+            let hub = render + "/Hub";
             let mount = query("QueryUsdPrim", #{path: hub, attrs: ["xformOp:translate"]});
             let outboard = if side == "L" { -0.09 } else { 0.09 };
             checks.push(t_true(mount != () && mount.attrs["xformOp:translate"] == [outboard, 0.0, 0.0]
                 && bound(hub + "/BeadAndFlange", hub + "/Looks/MachinedAlloy")
-                && bound(wheel + "/Tread/Chevrons", wheel + "/Tread/Looks/GraphiteLaminate"),
+                && bound(render + "/Tread/Chevrons", render + "/Tread/Looks/GraphiteLaminate"),
                 wheel + " outboard hub or tread"));
         }
     }

@@ -63,6 +63,13 @@ pub(crate) struct EditorSessionSelection {
     realized: LiveSceneSelection,
 }
 
+/// When a panel's values are due for publication.
+fn publication_due() -> impl FnMut(Res<Time<Real>>) -> bool + Clone {
+    bevy::time::common_conditions::on_real_timer(std::time::Duration::from_secs_f32(
+        1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ,
+    ))
+}
+
 /// Session-owned editor selection. `SelectedEntities` remains the shared ECS
 /// highlight/gizmo projection, while this resource owns which preview lease
 /// that projection belongs to and restores it after focus changes.
@@ -463,8 +470,9 @@ impl Plugin for SceneEditUiPlugin {
                 .after(bevy::picking::PickingSystems::Last)
                 .before(lunco_core::RuntimeCycleSet::Ui),
         );
-        app.add_observer(spawn_palette::on_spawn_state_requested);
-        app.add_observer(terrain_tools::on_terrain_ui_action);
+        spawn_palette::install(app);
+        terrain_tools::install(app);
+        cinematic::install(app);
         lunco_api::add_plugin_once(app, lunco_scene_commands::commands::SceneSelectionPlugin);
         app.add_observer(crate::selection::on_select_entity_target);
         app.add_systems(Update, crate::selection::handle_deselect_keys);
@@ -518,16 +526,7 @@ impl Plugin for SceneEditUiPlugin {
         // then an early return — an O(1) live readout, the sanctioned
         // `every_frame` shape.
         app.add_view_model_every_frame(refresh_view_help_controls);
-        app.register_panel(spawn_palette::SpawnPalette::default())
-            .register_panel(entity_list::EntityList::default())
-            .register_panel(ports::PortPanel::default())
-            .register_panel(terrain_tools::ToolsPanel)
-            .register_panel(cinematic::CinematicPanel)
-            .register_panel(connection_canvas::UsdCanvasPanel)
-            .register_panel(command_deck::CommandDeck)
-            .register_panel(authoring_review::AuthoringReviewPanel)
-            .register_panel(joint_state::JointStatePanel)
-            .register_panel(ViewportPanel)
+        app.register_panel(ViewportPanel)
             // Task descriptions come from Rhai; domains supply control references.
             .register_perspective_help(
                 PerspectiveId::new("sandbox_view"),
@@ -755,16 +754,7 @@ impl Plugin for SceneEditUiPlugin {
             entity_list::entity_tree_build_due,
         );
 
-        // The universal port table is a live diagnostic/control surface. Its
-        // producer samples requested live values at 10 Hz, while the shared
-        // port-surface generation invalidates candidate discovery only at an
-        // owner mutation boundary. The panel itself remains a pure view and
-        // emits SetPorts/ReleasePort.
-        app.init_scene_resource::<ports::PortView>()
-            .init_scene_resource::<ports::PortPanelState>()
-            .init_scene_resource::<ports::PortInspectionRequest>()
-            .init_resource::<lunco_port_core::ports::PortTopologyRevision>();
-        app.add_view_model(ports::populate_port_view, ports::port_view_due);
+        ports::install(app);
 
         // USD connection canvas: the scene is derived from the live composed
         // stage by a main-thread producer (the stage is `!Send`). Its view-model
@@ -788,40 +778,32 @@ impl Plugin for SceneEditUiPlugin {
             connection_canvas::editor_canvas_changed,
         );
 
-        // Command Deck view-model: selection + possession for its visible
-        // panel. A hidden panel has no reader, so do not allocate its label or
-        // query control state in the frame loop.
-        app.init_scene_resource::<command_deck::CommandDeckView>();
+        // The HTML panels of this crate read live values, so their producers
+        // run at the exposure cadence, and only while the panel has a reader.
+        lunco_ui::RuntimeUiCapabilities::provide(app, "scene-editor");
+        app.init_scene_resource::<lunco_exposure_core::EngineExposures>();
+        let exposure_period =
+            std::time::Duration::from_secs_f32(1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ);
         app.add_systems(
             Update,
-            command_deck::populate_command_deck_view
+            (
+                command_deck::publish_command_deck.run_if(command_deck::command_deck_visible),
+                joint_state::publish_joint_state.run_if(joint_state::joint_state_visible),
+                connection_canvas::publish_connections
+                    .run_if(connection_canvas::connections_visible),
+            )
                 .in_set(ViewModelSet)
                 .after(lunco_workbench_core::WorkbenchSnapshotPublishSet)
-                .run_if(command_deck::command_deck_visible),
+                .run_if(bevy::time::common_conditions::on_real_timer(
+                    exposure_period,
+                )),
         );
 
         // One generic human-facing evidence surface. It reads the existing
         // selection, possession, camera, runtime-diagnostic, and diagnostic
         // lease owners; it does not add a second policy or status store. Its
         // gate ignores repeated writes that leave diagnostic facts unchanged.
-        app.init_scene_resource::<authoring_review::AuthoringReviewView>();
-        authoring_review::install_view_model_tracking(app);
-        app.add_view_model(
-            authoring_review::populate_authoring_review_view,
-            authoring_review::authoring_review_view_due,
-        );
-
-        // Joint State view-model: live physics readouts are rebuilt only while
-        // their panel is visible. Hidden dock tabs have no consumer and must
-        // not scan the scene's joints and wheels every app frame.
-        app.init_scene_resource::<joint_state::JointStateView>();
-        app.add_systems(
-            Update,
-            joint_state::populate_joint_state_view
-                .in_set(ViewModelSet)
-                .after(lunco_workbench_core::WorkbenchSnapshotPublishSet)
-                .run_if(joint_state::joint_state_visible),
-        );
+        authoring_review::install(app);
 
         // Debug-viz settings menu rows (joint + wheel-force gizmos).
         app.add_systems(Startup, register_debug_viz_settings);
@@ -843,6 +825,13 @@ impl Plugin for SceneEditUiPlugin {
                     .after(lunco_theme::ThemeApplySet)
                     .before(lunco_workbench_core::WorkbenchRenderSet),
             )
+            // The browsers still drag in egui, whose pass has the payload.
+            .add_systems(
+                bevy_egui::EguiPrimaryContextPass,
+                connection_canvas::receive_drops
+                    .run_if(connection_canvas::connections_visible)
+                    .after(lunco_workbench_core::WorkbenchRenderSet),
+            )
             .init_resource::<billboard_overlay::BillboardOcclusion>()
             .add_systems(
                 lunco_workbench_core::SceneOverlayContextPass,
@@ -853,7 +842,6 @@ impl Plugin for SceneEditUiPlugin {
                 )
                     .chain(),
             );
-        cinematic::register_all_commands(app);
     }
 }
 

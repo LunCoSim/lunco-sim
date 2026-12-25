@@ -248,6 +248,9 @@ fn add_protocol(app: &mut App) {
         SyncChannel::CommandBus,
     );
     app.declare_channel::<lunco_core_session::commands::UpdateProfile>(SyncChannel::CommandBus);
+    // Pause, play and rate are one session-wide state the host owns: a client's
+    // request rides the bus and the host reports the result to every peer.
+    app.declare_channel::<lunco_time::SetTimeTransport>(SyncChannel::CommandBus);
     // `SpawnEntity`'s TYPE lives in lunco-core (review A6) — declaring its channel
     // needs the type, not the editor that handles it. This crate has no dependency
     // on either editor package.

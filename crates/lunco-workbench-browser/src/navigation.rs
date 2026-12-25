@@ -1,30 +1,35 @@
 //! Browser navigation uses the existing file inventory and document dispatch.
 
-use crate::{
-    BrowserAction, BrowserActions, BrowserQuery, BrowserSectionRegistry, TWIN_BROWSER_PANEL_ID,
-};
+use crate::{BrowserSections, FILES_SECTION_ID, LIBRARY_SECTION_ID, TWIN_BROWSER_PANEL_ID, view};
 use bevy::prelude::*;
 use lunco_doc::{Ack, OpId};
+use lunco_ui::RuntimeUiForms;
 use lunco_workbench_core::commands::{FocusPanel, RevealNavigationSource};
 use lunco_workbench_core::navigation::{NavigationEntry, NavigationRegistry};
-use lunco_workbench_core::source::{OpenSourceView, OpenTwinSource};
+use lunco_workbench_core::source::OpenSourceView;
 use std::sync::Arc;
 
+/// What the Twin panel shows.
 #[derive(Resource, Reflect, Clone, Debug)]
 #[reflect(Resource)]
 pub struct BrowserView {
+    /// Id of the view.
     pub section: String,
+    /// Key of the row that was asked for with [`RevealNavigationSource`], until
+    /// the user does something to a row.
+    pub revealed: String,
 }
 
 impl Default for BrowserView {
     fn default() -> Self {
         Self {
-            section: crate::twin_browser::files_section::FILES_SECTION_ID.into(),
+            section: FILES_SECTION_ID.into(),
+            revealed: String::new(),
         }
     }
 }
 
-/// Select one registered browser view. View changes clear the local filter.
+/// Show another view in the Twin panel, without a search. An unknown one is refused.
 #[lunco_core::Command(default, window)]
 pub struct SetBrowserSection {
     pub id: String,
@@ -39,15 +44,16 @@ pub struct OpenBrowserFile {
 #[lunco_core::on_command(SetBrowserSection)]
 fn set_section(
     trigger: On<SetBrowserSection>,
-    registry: Res<BrowserSectionRegistry>,
+    sections: Res<BrowserSections>,
     mut view: ResMut<BrowserView>,
-    mut query: ResMut<BrowserQuery>,
+    mut forms: ResMut<RuntimeUiForms>,
 ) -> Result<Ack, String> {
-    if !registry.iter().any(|section| section.id() == trigger.id) {
+    if sections.get(&trigger.id).is_none() {
         return Err(format!("Unknown browser view: {}", trigger.id));
     }
     view.section = trigger.id.clone();
-    query.text.clear();
+    view.revealed.clear();
+    view::clear_search(&mut forms);
     Ok(Ack::new(OpId::new()))
 }
 
@@ -55,8 +61,6 @@ fn set_section(
 fn open_file(
     trigger: On<OpenBrowserFile>,
     workspace: Res<lunco_workspace::WorkspaceResource>,
-    kinds: Option<Res<lunco_twin::DocumentKindRegistry>>,
-    mut actions: ResMut<BrowserActions>,
     mut commands: Commands,
 ) -> Result<Ack, String> {
     let twin = workspace
@@ -69,18 +73,8 @@ fn open_file(
     {
         return Err("File is not in the current Twin inventory".into());
     }
-    if crate::twin_browser::files_section::should_open_as_document(path, kinds.as_deref(), true) {
-        actions.push(BrowserAction::OpenFile {
-            relative_path: twin.root.join(path),
-        });
-    } else {
-        commands.trigger(OpenTwinSource {
-            twin_root: twin.root.display().to_string(),
-            relative_path: trigger.relative_path.clone(),
-            pinned: true,
-            focus: None,
-        });
-    }
+    let (root, path) = (twin.root.clone(), path.to_owned());
+    commands.queue(move |world: &mut World| crate::files::open_file(world, &root, &path, true));
     Ok(Ack::new(OpId::new()))
 }
 
@@ -88,24 +82,26 @@ fn open_file(
 fn reveal(
     trigger: On<RevealNavigationSource>,
     workspace: Res<lunco_workspace::WorkspaceResource>,
-    mut query: ResMut<BrowserQuery>,
+    mut forms: ResMut<RuntimeUiForms>,
     mut view: ResMut<BrowserView>,
     mut commands: Commands,
 ) -> Result<Ack, String> {
     let uri = &trigger.uri;
-    if let Some(relative) = workspace
+    let path = std::path::Path::new(uri);
+    if workspace
         .active_twin
         .and_then(|id| workspace.twin(id))
-        .and_then(|twin| std::path::Path::new(uri).strip_prefix(&twin.root).ok())
+        .is_some_and(|twin| path.starts_with(&twin.root))
     {
-        view.section = crate::twin_browser::files_section::FILES_SECTION_ID.into();
-        query.text = relative.display().to_string();
+        view.section = FILES_SECTION_ID.into();
+        view.revealed = crate::files::file_key(path);
     } else if let Some(relative) = lunco_assets_core::parse_lunco_uri(uri) {
-        view.section = crate::twin_browser::library_section::LIBRARY_SECTION_ID.into();
-        query.text = relative.to_owned();
+        view.section = LIBRARY_SECTION_ID.into();
+        view.revealed = crate::library::asset_key(relative);
     } else {
         return Err("This source is outside the active Twin and bundled library; inspect its exact path from the document tab".into());
     }
+    view::clear_search(&mut forms);
     commands.trigger(FocusPanel {
         id: TWIN_BROWSER_PANEL_ID.as_str().into(),
     });

@@ -75,14 +75,14 @@ for state in [
         checks.push(t_true(view.rows[0].status.contains("25%")
             && view.rows[0].action == "cancel", "download shows real progress and cancellation"));
         checks.push(t_true(view.phase_color=="var(--caution-color)"
-            && view.rows[0].status_color=="var(--caution-color)" && view.activity_display=="flex",
+            && view.rows[0].status_color=="var(--caution-color)" && view.working,
             "active downloads are amber and show activity"));
     }
     if state.kind == "failed" {
         checks.push(t_true(view.rows[0].detail.contains("checksum mismatch")
             && view.rows[0].action_label == "Retry download", "failure retains its cause and retry action"));
         checks.push(t_true(view.phase_color=="var(--danger-color)"
-            && view.rows[0].status_color=="var(--danger-color)" && view.activity_display=="none",
+            && view.rows[0].status_color=="var(--danger-color)" && !view.working,
             "failed downloads are red and stop showing activity"));
     }
 }
@@ -100,16 +100,16 @@ let complete = provisioned_view(facts);
 checks.push(t_true(complete.visible && complete.rows.len() == 1
     && complete.title == "Data ready" && complete.actions[0].action == "dismiss",
     "completed downloads retain an explicit completion view"));
-checks.push(t_true(complete.rows[0].stages_display=="none" && complete.rows[0].min_height=="80px","ready rows use compact summaries"));
+checks.push(t_true(!complete.rows[0].shows_stages && complete.rows[0].min_height=="80px","ready rows use compact summaries"));
 checks.push(t_eq(complete.rows[0].rebuild_action,"rebuild","only an installed processed artifact offers forced rebuild"));
 checks.push(t_true(complete.phase_color=="var(--ok-color)"
-    && complete.rows[0].status_color=="var(--ok-color)" && complete.activity_display=="none",
+    && complete.rows[0].status_color=="var(--ok-color)" && !complete.working,
     "completed preparation is green and stops showing activity"));
 facts.datasets[0].available=true;
 facts.datasets[0].state=#{kind:"processing",detail:"replacement"};
 let rebuild=provisioned_view(facts);
 checks.push(t_true(rebuild.rows[0].ready && rebuild.rows[0].action=="cancel"
-    && rebuild.title=="Data ready · rebuilding" && rebuild.activity_display=="flex",
+    && rebuild.title=="Data ready · rebuilding" && rebuild.working,
     "a rebuild reports activity without removing the verified previous artifact"));
 facts.datasets[0].state=#{kind:"failed",detail:"processing failed: fixture"};
 let failed_rebuild=provisioned_view(facts);
@@ -131,7 +131,7 @@ checks.push(t_true(maps.description.contains("Terrain will appear once")
     && maps.scope_label.contains("1 / 1 datasets installed") && maps.rows[0].status=="Installed",
     "the map stage says which work is still outstanding and labels disk installation explicitly"));
 checks.push(t_true(maps.phase_color=="var(--caution-color)"
-    && maps.rows[0].status_color=="var(--ok-color)" && maps.activity_display=="flex",
+    && maps.rows[0].status_color=="var(--ok-color)" && maps.working,
     "the scene stays amber and active while installed data rows turn green"));
 facts.simulation.terrain_maps_pending=false;
 let views=provisioned_view(facts);
@@ -146,7 +146,7 @@ checks.push(t_true(provisioned_view(facts).simulation_detail.contains("Source fi
 facts.datasets[0].inputs_ready=false;
 let missing=provisioned_view(facts);
 checks.push(t_true(missing.phase_color=="var(--danger-color)"
-    && missing.rows[0].status_color=="var(--danger-color)" && missing.activity_display=="none",
+    && missing.rows[0].status_color=="var(--danger-color)" && !missing.working,
     "missing data is red and waits without showing activity"));
 checks.push(t_true(provisioned_view(facts).simulation_detail.contains("Download the required files"),"missing files explain the required action"));
 facts.datasets[0].state=#{kind:"queued",detail:()};

@@ -147,6 +147,21 @@
 //       continuation-required entry belongs to a generated visual handoff;
 //       measured DEM and collider geometry are outside this material contract.
 //
+//   facts.shader_prim_wires[] #{ shader, input, source, wesl, geometry[] }
+//       connections on `inputs:*` of a Shader prim from outside its material
+//       network. One material shares one value, so the projection reads such a
+//       wire on the geometry that draws with the shader, never here.
+//
+//   facts.shader_parameter_wires[] #{ geometry, input, source, shader,
+//                                      shader_path, parameter, declared, scalar,
+//                                      program }
+//       connections on drawn geometry whose name is a parameter of the bound
+//       WESL file, but not an input that the Shader prim declares. `declared`
+//       says that the Shader prim has `parameter` and only the spelling on the
+//       geometry differs. `program` says that the geometry is also a program,
+//       which can have an input of that name. File and Twin validation read the
+//       WESL file for this; live lint supplies an empty array.
+//
 // ── WHAT A RULE RETURNS ─────────────────────────────────────────────────────
 //
 //   #{ rule, severity, subject, message }
@@ -390,9 +405,65 @@ fn shader_interface_contract(facts) {
     out
 }
 
+/// A wire on a Shader prim is valid USD, but nothing reads it.
+fn shader_prim_wire_unread(facts) {
+    let out = [];
+    if facts.shader_prim_wires == () { return out; }
+    for wire in facts.shader_prim_wires {
+        let name = "`inputs:" + wire.input + "`";
+        let m = "nothing reads the connection of " + name + " to <" + wire.source + "> — ";
+        if !wire.wesl {
+            m += "only a Shader with a WESL source has values that a connection can drive.";
+        } else {
+            m += "keep a constant " + name + " here as the resting value, and author the connection on ";
+            if wire.geometry.is_empty() {
+                m += "the geometry that binds this material; no geometry of this stage does.";
+            } else {
+                m += "the geometry that draws with it: ";
+                let first = true;
+                for path in wire.geometry {
+                    if !first { m += ", "; }
+                    first = false;
+                    m += path;
+                }
+                m += ".";
+            }
+        }
+        out.push(finding("shader-prim-wire-unread", "error", wire.shader, m));
+    }
+    out
+}
+
+/// A wire on geometry that names a parameter of the WESL file reaches it only
+/// when the Shader prim declares that parameter.
+fn shader_parameter_wire_undeclared(facts) {
+    let out = [];
+    if facts.shader_parameter_wires == () { return out; }
+    for wire in facts.shader_parameter_wires {
+        if wire.program { continue; }
+        let m = "the connection of `inputs:" + wire.input + "` does not reach the shader value `";
+        m += wire.parameter + "` of " + wire.shader_path + " — ";
+        if !wire.scalar {
+            m += "a connection can drive only an `f32` value.";
+        } else if wire.declared {
+            m += "name it `inputs:" + wire.parameter + "` here.";
+        } else {
+            m += "declare `float inputs:" + wire.parameter + "` with its resting value on "
+                + wire.shader + ".";
+            if wire.input != wire.parameter {
+                m += " Name the connected input `inputs:" + wire.parameter + "` here.";
+            }
+        }
+        out.push(finding("shader-parameter-wire-undeclared", "error", wire.geometry, m));
+    }
+    out
+}
+
 fn lint_usd(facts) {
     let out = [];
     for f in shader_interface_contract(facts) { out.push(f); }
+    for f in shader_prim_wire_unread(facts) { out.push(f); }
+    for f in shader_parameter_wire_undeclared(facts) { out.push(f); }
     for f in control_binding_contract(facts) { out.push(f); }
     for f in stage_meters_per_unit_missing(facts) { out.push(f); }
     for f in epoch_api_requires_authored_time(facts) { out.push(f); }

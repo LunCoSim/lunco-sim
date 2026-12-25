@@ -2,7 +2,7 @@
 
 **Feature Branch**: `021-asset-pipeline`
 **Created**: 2026-03-29
-**Status**: Partial — sourcing/caching of Modelica source libraries built; no decimation/KTX/GIS.
+**Status**: Partial — dataset downloads and caching, GeoTIFF terrain and imagery processing built; no geometry decimation or KTX output.
 **Input**: Raw Engineering and Artistic Data (CAD, GeoTIFF, PNG, SysML/JSON).
 
 ## Problem Statement

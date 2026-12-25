@@ -1,0 +1,31 @@
+<template>
+  <property name="text">none</property>
+  <property name="document">0</property>
+  <property name="status">—</property>
+  <property name="status_color">var(--muted-color)</property>
+  <property name="progress">—</property>
+  <property name="error">—</property>
+  <property name="empty_title">—</property>
+  <node id="rhai-editor" tag:class="panel">
+    <node id="script" tag:ui_show="state=script" tag:class="source-body">
+      <node tag:class="panel-bar">
+        <button tag:class="panel-button source-run" tag:ui_show="can_run" on_press="runtime_ui_authored_action" tag:action="behaviour.run" tag:document="{document}" tag:ui_tooltip="Compile and run this draft. The scene document and saved file are unchanged."><text>Run draft</text></button>
+        <button tag:class="panel-button source-run" tag:ui_show="can_run" on_press="runtime_ui_authored_action" tag:action="behaviour.revert" tag:document="{document}" tag:ui_tooltip="Discard this draft and show the running source"><text>Revert</text></button>
+        <button tag:class="panel-button source-apply" tag:ui_show="can_apply" on_press="runtime_ui_authored_action" tag:action="behaviour.apply" tag:document="{document}" tag:ui_tooltip="Copy the compiled source into the scene document. File → Save writes it to disk."><text>Apply running source to document</text></button>
+        <text id="script-status">{status}</text>
+        <text id="script-dirty" tag:ui_show="dirty">Draft changes</text>
+      </node>
+      <text id="script-progress" tag:ui_show="busy" tag:class="panel-note">{progress}</text>
+      <text id="script-error" tag:ui_show="has_error">{error}</text>
+      <text tag:class="panel-note">Run previews a draft. Apply updates the scene document; File → Save writes it to disk.</text>
+      <code id="rhai-editor-text" tag:ui_code="{text}" tag:aria_label="Rhai behaviour of the selected prim" />
+      <node id="script-diagnostics" tag:ui_show="has_diagnostics">
+        <table tag:ui_table="diagnostics" tag:class="panel-table" />
+      </node>
+    </node>
+    <node id="source-empty" tag:ui_show="state!=script" tag:class="panel-empty">
+      <text tag:class="panel-empty-title">{empty_title}</text>
+      <text tag:class="panel-note">Click an object, then edit its Rhai behaviour here.</text>
+    </node>
+  </node>
+</template>

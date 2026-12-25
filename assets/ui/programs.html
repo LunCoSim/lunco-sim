@@ -1,0 +1,29 @@
+<template>
+  <property name="chosen">—</property>
+  <property name="error">—</property>
+  <property name="contracts_error">—</property>
+
+  <node id="programs" tag:class="panel">
+    <node tag:class="form-row">
+      <text tag:class="panel-note">Search</text>
+      <input type="text" id="programs-search" tag:class="form-input" tag:ui_form="rover_models" tag:ui_field="search" tag:aria_label="Search programs" />
+    </node>
+    <node tag:class="panel-bar" tag:ui_show="attaching">
+      <text tag:class="placing-text">Attaching {chosen}. Click a USD body in the scene.</text>
+      <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="programs.cancel"
+              tag:ui_tooltip="Stop attaching (Escape)"><text>Cancel</text></button>
+    </node>
+    <text tag:class="panel-note" tag:ui_show="contracts_failed">Ports of the programs are unknown: {contracts_error}</text>
+    <node tag:class="form-scroll" tag:ui_scroll_area="vertical" tag:ui_show="state=listed">
+      <node id="programs-rows" tag:class="form-rows"></node>
+    </node>
+    <node tag:class="panel-empty" tag:ui_show="state!=listed">
+      <text tag:class="panel-empty-title" tag:ui_show="state=loading">Loading programs…</text>
+      <text tag:class="panel-empty-title" tag:ui_show="state=empty">No programs found</text>
+      <text tag:class="panel-empty-title" tag:ui_show="state=no_match">No matching programs</text>
+      <text tag:class="panel-empty-title" tag:ui_show="state=failed">The programs could not be listed</text>
+      <text tag:class="panel-note" tag:ui_show="state=failed">{error}</text>
+    </node>
+    <text tag:class="panel-note" tag:ui_show="!attaching">Click a program, then a body in the scene, or drag it onto a prim in Connections.</text>
+  </node>
+</template>

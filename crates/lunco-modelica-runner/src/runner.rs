@@ -1191,6 +1191,9 @@ pub struct ExperimentDraft {
     pub bounds_override: Option<RunBounds>,
 }
 
+/// The drafts of one document by model.
+pub type DocumentDrafts = Vec<(ModelRef, ExperimentDraft)>;
+
 impl ExperimentDrafts {
     pub fn get(&self, doc: lunco_doc::DocumentId, model: &ModelRef) -> Option<&ExperimentDraft> {
         self.drafts.get(&(doc, model.clone()))
@@ -1200,6 +1203,23 @@ impl ExperimentDrafts {
     }
     pub fn clear(&mut self, doc: lunco_doc::DocumentId, model: &ModelRef) {
         self.drafts.remove(&(doc, model.clone()));
+    }
+    /// The drafts of `doc`, to return to with [`Self::restore_doc`].
+    pub fn of_doc(&self, doc: lunco_doc::DocumentId) -> DocumentDrafts {
+        self.drafts
+            .iter()
+            .filter(|((of, _), _)| *of == doc)
+            .map(|((_, model), draft)| (model.clone(), draft.clone()))
+            .collect()
+    }
+    /// Replace the drafts of `doc` with `before`.
+    pub fn restore_doc(&mut self, doc: lunco_doc::DocumentId, before: DocumentDrafts) {
+        self.forget_doc(doc);
+        self.drafts.extend(
+            before
+                .into_iter()
+                .map(|(model, draft)| ((doc, model), draft)),
+        );
     }
     /// Drop every draft attached to `doc`. Called from the
     /// document-close cleanup observer.

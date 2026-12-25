@@ -17,7 +17,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::signal::{PersistedSignalRef, SignalRef, SignalType};
-use crate::view::{Panel2DCtx, ViewKind, ViewTarget};
+use crate::view::{ViewKind, ViewTarget};
 use lunco_viz_core::VizId;
 
 /// Identifier for a kind of visualization.
@@ -146,11 +146,8 @@ pub struct VisualizationConfig {
     pub style: serde_json::Value,
 }
 
-/// The contract a viz kind implements.
-///
-/// Only `render_panel_2d` is required in v0.1. 3D rendering paths will
-/// land as additional (default no-op) trait methods once the
-/// `Viewport3D` / `Panel3D` views are wired.
+/// What a kind of visualization is: its name, the signal roles it takes and
+/// the views it fits. Drawing is the runtime UI's, see `crate::plot_charts`.
 pub trait Visualization: Send + Sync + 'static {
     /// Identifier for this kind. Must be unique across the process.
     fn kind_id(&self) -> VizKindId;
@@ -163,13 +160,4 @@ pub trait Visualization: Send + Sync + 'static {
 
     /// Which view kinds this viz can render into.
     fn compatible_views(&self) -> &'static [ViewKind];
-
-    /// Render into a 2D panel. Default: no-op. Implement if your viz
-    /// declares `ViewKind::Panel2D` compatibility.
-    fn render_panel_2d(&self, _ctx: &mut Panel2DCtx<'_, '_>, _config: &VisualizationConfig) {}
-
-    // Future:
-    // fn render_viewport_3d(&self, ctx: &mut Viewport3DCtx, config: &...) {}
-    // fn render_panel_3d(&self, ctx: &mut Panel3DCtx, config: &...) {}
-    // fn inspector_ui(&self, ui: &mut egui::Ui, config: &mut VisualizationConfig) {}
 }

@@ -22,12 +22,13 @@
 //!   registry directly.
 //!
 //! Registers the `usd` document kind in
-//! [`DocumentKindRegistry`] on build
+//! [`DocumentKindRegistry`](lunco_twin::DocumentKindRegistry) on build
 //! so File menus, picker dialogs, and `twin.toml` parsers see USD
 //! without any central edit.
 
 mod authoring_preparation;
 mod camera_prim;
+mod write_layer;
 pub use camera_prim::AddCameraPrim;
 
 use lunco_usd_document::document::UsdDocument;
@@ -52,13 +53,14 @@ use lunco_doc_bevy::{
     NewDocument, OpenFile, RedoDocument, SaveAsDocument, SaveDocument, UndoDocument,
 };
 use lunco_storage::Storage; // brings `write_sync` / `read_sync` into scope
-use lunco_twin::{DocumentKindId, DocumentKindMeta, DocumentKindRegistry};
+use lunco_twin::DocumentKindId;
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneRoot};
 use lunco_usd_bevy_stage::{StageView, UsdStageAsset};
 use lunco_usd_core::commands::{
     ApplyUsdOp, ApplyUsdOps, ApplyUsdTransientOps, AttachComponent, AttachProgram,
     CommitUsdProposal, CreateUsdProposal, DetachComponent, OpenUsdSourceDocument,
-    ReviewUsdProposal, USD_DOCUMENT_KIND, UsdDocumentReady, UsdProposalReviewAction, is_usd_path,
+    RestoreUsdDocument, ReviewUsdProposal, USD_DOCUMENT_KIND, UsdDocumentReady,
+    UsdProposalReviewAction, is_usd_path,
 };
 use lunco_usd_core::edit_session::{
     UsdEditSessions, UsdProposalId, UsdProposalState, validate_proposal,
@@ -89,15 +91,24 @@ pub enum UsdOpenFileSource {
 
 /// The host's USD file-open entry point. Document-only hosts open native
 /// documents. The scene runtime installs its exclusive document/scene router.
+///
+/// The last argument is the `OpenFile` command that waits for the result. The
+/// route owns it: it records the document id or the failure in
+/// [`CommandResults`], at once or when the open finishes.
 #[derive(Resource)]
-pub struct UsdFileOpenRoute(pub fn(&mut World, UsdOpenFileSource));
+pub struct UsdFileOpenRoute(pub fn(&mut World, UsdOpenFileSource, Option<u64>));
 
 impl Default for UsdFileOpenRoute {
     fn default() -> Self {
-        Self(|world, source| {
-            if let UsdOpenFileSource::File { path, admission } = source {
-                spawn_usd_load(world, path, admission);
+        Self(|world, source, command| match source {
+            UsdOpenFileSource::File { path, admission } => {
+                spawn_usd_load(world, path, admission, command);
             }
+            UsdOpenFileSource::Asset(address) => record_usd_open_error(
+                world,
+                command,
+                format!("`{address}` names a scene, and this host opens no scenes"),
+            ),
         })
     }
 }
@@ -283,25 +294,10 @@ impl Plugin for UsdCommandsPlugin {
         app.init_resource::<DocumentRegistry<UsdDocument>>();
         app.init_resource::<UsdEditSessions>();
         app.init_resource::<UsdFileOpenRoute>();
+        app.init_resource::<ActiveCommandId>()
+            .init_resource::<CommandResults>();
         authoring_preparation::install(app);
-        // Self-register with the workbench's plugin-driven document
-        // kind registry. `init_resource` defends against the case where
-        // the workbench plugin hasn't been added yet — we still own
-        // our entry, the workbench picks it up when it boots.
-        app.init_resource::<DocumentKindRegistry>();
-        app.world_mut()
-            .resource_mut::<DocumentKindRegistry>()
-            .register(
-                DocumentKindId::new(USD_DOCUMENT_KIND),
-                DocumentKindMeta {
-                    display_name: "USD Stage".into(),
-                    extensions: vec!["usda", "usdc", "usd"],
-                    can_create_new: true,
-                    default_filename: Some("NewStage.usda"),
-                    uri_scheme: Some("usd"),
-                    manifest_section: Some("usd"),
-                },
-            );
+        lunco_usd_core::commands::register_usd_document_kind(app);
 
         // Document *open/load* pipeline (domain-layer, so it works in
         // headless / sandbox bins that don't add `UsdUiPlugin`). Reads
@@ -318,6 +314,7 @@ impl Plugin for UsdCommandsPlugin {
             (drain_pending_usd_file_loads, drain_pending_usd_discards),
         );
         camera_prim::register(app);
+        write_layer::install(app);
         app.register_deferred_command::<ApplyUsdOp>()
             .register_deferred_command::<ApplyUsdOps>()
             .register_deferred_command::<AttachComponent>()
@@ -375,6 +372,7 @@ register_commands!(
     on_new_document,
     on_open_file_for_usd,
     on_open_usd_source_document,
+    on_restore_usd_document,
     on_save_document,
     on_save_as_document,
 );
@@ -415,8 +413,8 @@ enum PreparedUsdLoad {
 struct PendingUsdLoad {
     request: UsdLoadRequest,
     task: Task<Result<PreparedUsdLoad, String>>,
-    /// API command awaiting this open's terminal result, if any.
-    command_id: Option<u64>,
+    /// The commands awaiting this open's terminal result.
+    commands: Vec<u64>,
 }
 
 #[derive(Resource, Default)]
@@ -490,6 +488,8 @@ fn on_open_file_for_usd(
     connection: Option<Res<lunco_core_session::ClientConnection>>,
     replica: Option<Res<lunco_core_session::ReplicatedScene>>,
     route: Res<UsdFileOpenRoute>,
+    active: Res<ActiveCommandId>,
+    mut results: ResMut<CommandResults>,
 ) {
     let path = &trigger.event().path;
     let file = |path| {
@@ -516,12 +516,90 @@ fn on_open_file_for_usd(
         }
         Ok(_) => return,
         Err(error) => {
+            // Not an address of any kind, so no other domain opens it either.
             bevy::log::warn!("[UsdOpenFile] {error}");
+            if let Some(id) = active.get() {
+                results.record(id, Err(error.to_string()));
+            }
             return;
         }
     };
     let open = route.0;
-    commands.queue(move |world: &mut World| open(world, source));
+    let command = active.get();
+    if let Some(id) = command {
+        results.insert(id, lunco_core::CommandOutcome::Pending);
+    }
+    commands.queue(move |world: &mut World| open(world, source, command));
+}
+
+#[on_command(RestoreUsdDocument)]
+fn on_restore_usd_document(
+    trigger: On<RestoreUsdDocument>,
+    mut registry: ResMut<DocumentRegistry<UsdDocument>>,
+    workspace: Option<ResMut<WorkspaceResource>>,
+) -> Result<Ack, String> {
+    let RestoreUsdDocument {
+        doc,
+        source,
+        origin,
+        owner,
+        dirty,
+    } = trigger.event().clone();
+    let origin = origin.into_origin();
+    if let lunco_doc::DocumentOrigin::File { path, .. } = &origin
+        && let Some(open) = registry.doc_for_file(path)
+        && open != doc
+    {
+        return Err(format!(
+            "{} is already open as document {open}; its saved edits stay in the session file",
+            path.display()
+        ));
+    }
+    if registry.contains(doc) {
+        if let lunco_doc::DocumentOrigin::File { path, writable } = &origin {
+            match registry
+                .open_file_with_writable(path.clone(), source, *writable)
+                .1
+            {
+                OpenOutcome::KeptDirty => {
+                    return Ok(Ack::with_data(
+                        OpId::new(),
+                        lunco_api_core::api_value!({ "doc_id": doc.raw(), "kept": true }),
+                    ));
+                }
+                OpenOutcome::KeptUnparsable => {
+                    return Err(format!(
+                        "the saved source of {} is not valid USD; document {doc} is unchanged",
+                        path.display()
+                    ));
+                }
+                OpenOutcome::Allocated | OpenOutcome::Refreshed => {}
+            }
+        }
+    } else {
+        registry
+            .install_prebuilt(doc, UsdDocument::with_origin(doc, source, origin.clone()))
+            .map_err(|error| format!("Failed to restore document {doc}: {error}"))?;
+        registry.watch_files(doc, []);
+    }
+    if dirty && let Some(host) = registry.host_mut(doc) {
+        host.document_mut().mark_restored_dirty();
+        registry.mark_changed(doc);
+    }
+    if let Some(mut workspace) = workspace {
+        workspace.add_document(lunco_workspace::DocumentEntry {
+            id: doc,
+            kind: DocumentKindId::new(USD_DOCUMENT_KIND),
+            title: origin.display_name(),
+            origin,
+            runtime_context: owner.into_owner(),
+            dirty,
+        });
+    }
+    Ok(Ack::with_data(
+        OpId::new(),
+        lunco_api_core::api_value!({ "doc_id": doc.raw() }),
+    ))
 }
 
 /// Resolve through the shared asset owner on a worker, then use the document
@@ -585,7 +663,7 @@ fn on_open_usd_source_document(
                     admission,
                 },
                 task,
-                command_id: command.get(),
+                commands: command.get().into_iter().collect(),
             });
             if let Some(id) = command.get() {
                 results.insert(id, lunco_core::CommandOutcome::Pending);
@@ -616,13 +694,21 @@ async fn prepare_usd_file(
 /// [`PendingUsdLoads`]. Callers should have already established that the
 /// path looks like a USD file and capture its admission before dispatch.
 /// Browser actions reach this pipeline through the [`OpenFile`] observer.
-pub fn spawn_usd_load(world: &mut World, abs_path: PathBuf, admission: FileDocumentAdmission) {
-    if world
-        .resource::<PendingUsdLoads>()
+///
+/// `command` receives the document id or the failure when the load finishes.
+pub fn spawn_usd_load(
+    world: &mut World,
+    abs_path: PathBuf,
+    admission: FileDocumentAdmission,
+    command: Option<u64>,
+) {
+    if let Some(load) = world
+        .resource_mut::<PendingUsdLoads>()
         .tasks
-        .iter()
-        .any(|load| matches!(&load.request, UsdLoadRequest::File { path, admission: captured } if path == &abs_path && captured == &admission))
+        .iter_mut()
+        .find(|load| matches!(&load.request, UsdLoadRequest::File { path, admission: captured } if path == &abs_path && captured == &admission))
     {
+        load.commands.extend(command);
         return;
     }
     let pool = AsyncComputeTaskPool::get();
@@ -637,7 +723,7 @@ pub fn spawn_usd_load(world: &mut World, abs_path: PathBuf, admission: FileDocum
                 admission,
             },
             task,
-            command_id: None,
+            commands: command.into_iter().collect(),
         });
 }
 
@@ -701,17 +787,39 @@ fn on_browser_usd_file(
     pending.tasks.push(PendingUsdLoad {
         request: identity,
         task,
-        command_id: None,
+        commands: Vec::new(),
     });
 }
 
-/// Publish the terminal failure of an API-requested USD open.
-fn record_usd_load_error(world: &mut World, command_id: Option<u64>, error: String) {
-    if let Some(id) = command_id {
-        world
-            .resource_mut::<CommandResults>()
-            .record(id, Err(error));
+/// Publish the terminal failure of a requested USD open.
+pub fn record_usd_open_error(
+    world: &mut World,
+    commands: impl IntoIterator<Item = u64>,
+    error: String,
+) {
+    let mut results = world.resource_mut::<CommandResults>();
+    for id in commands {
+        results.record(id, Err(error.clone()));
     }
+}
+
+/// Publish the document a requested USD open ended in.
+pub fn record_usd_opened(
+    world: &mut World,
+    commands: impl IntoIterator<Item = u64>,
+    doc: DocumentId,
+) {
+    let mut results = world.resource_mut::<CommandResults>();
+    for id in commands {
+        results.record(id, Ok(document_ack(doc)));
+    }
+}
+
+fn document_ack(doc: DocumentId) -> Ack {
+    Ack::with_data(
+        OpId::new(),
+        lunco_api_core::api_value!({ "doc_id": doc.raw() }),
+    )
 }
 
 /// Poll outstanding [`PendingUsdLoads`] and finish the open once each
@@ -730,7 +838,7 @@ pub(crate) fn drain_pending_usd_file_loads(world: &mut World) {
             None => still_pending.push(load),
             Some(Err(err)) => {
                 bevy::log::warn!("[UsdOpenFile] {}", err);
-                record_usd_load_error(world, load.command_id, err.clone());
+                record_usd_open_error(world, load.commands, err.clone());
                 if matches!(load.request, UsdLoadRequest::Browser { .. }) {
                     world.trigger(lunco_core::RuntimeError {
                         name: "usd-browser-open-failed".to_owned(),
@@ -750,7 +858,7 @@ pub(crate) fn drain_pending_usd_file_loads(world: &mut World) {
                         resolved.path.display()
                     );
                     bevy::log::warn!("[UsdOpenFile] {error}");
-                    record_usd_load_error(world, load.command_id, error);
+                    record_usd_open_error(world, load.commands, error);
                     continue;
                 }
                 let registry = world.resource::<DocumentRegistry<UsdDocument>>();
@@ -770,7 +878,7 @@ pub(crate) fn drain_pending_usd_file_loads(world: &mut World) {
                         "refusing to rebind dirty document {doc} to a different runtime owner"
                     );
                     bevy::log::warn!("[UsdOpenFile] {error}");
-                    record_usd_load_error(world, load.command_id, error);
+                    record_usd_open_error(world, load.commands, error);
                     continue;
                 }
                 // Idempotent re-open: the registry owns one document per file and
@@ -808,18 +916,7 @@ pub(crate) fn drain_pending_usd_file_loads(world: &mut World) {
                     OpenOutcome::Allocated => {}
                 }
                 world.trigger(UsdDocumentReady { doc, outcome });
-                if let Some(id) = load.command_id {
-                    world.resource_mut::<CommandResults>().record(
-                        id,
-                        Ok(Ack::with_data(
-                            OpId::new(),
-                            lunco_api_core::ApiValue::map([(
-                                "doc_id",
-                                lunco_api_core::ApiValue::UInt(doc.raw()),
-                            )]),
-                        )),
-                    );
-                }
+                record_usd_opened(world, load.commands, doc);
             }
             Some(Ok(PreparedUsdLoad::Browser { id, document })) => {
                 if let Err(error) = world
@@ -1172,9 +1269,15 @@ fn on_new_document(
     workspace: Option<Res<WorkspaceResource>>,
     connection: Option<Res<lunco_core_session::ClientConnection>>,
     replica: Option<Res<lunco_core_session::ReplicatedScene>>,
+    active: Res<ActiveCommandId>,
+    mut results: ResMut<CommandResults>,
 ) {
     if trigger.event().kind != USD_DOCUMENT_KIND {
         return;
+    }
+    let command = active.get();
+    if let Some(id) = command {
+        results.insert(id, lunco_core::CommandOutcome::Pending);
     }
     let replication =
         lunco_core_session::current_replication_owner(connection.as_deref(), replica.as_deref());
@@ -1191,7 +1294,9 @@ fn on_new_document(
                 .map(|workspace| &workspace.0),
             current_replication.as_ref(),
         ) {
-            bevy::log::warn!("[NewUsd] document creation owner retired before allocation");
+            let error = "document creation owner retired before allocation".to_owned();
+            bevy::log::warn!("[NewUsd] {error}");
+            record_usd_open_error(world, command, error);
             return;
         }
         let doc_id = {
@@ -1208,6 +1313,7 @@ fn on_new_document(
             doc: doc_id,
             outcome: OpenOutcome::Allocated,
         });
+        record_usd_opened(world, command, doc_id);
         bevy::log::info!("[NewUsd] created untitled USD stage as {}", doc_id);
     });
 }
@@ -1227,10 +1333,18 @@ fn validate_saved_source_references(
     document: &UsdDocument,
     roots: Option<&lunco_assets_core::TwinRoots>,
 ) -> Result<(), String> {
-    for reference in lunco_usd_compose::layer_dependency_paths(document.data())
-        .map_err(|error| error.to_string())?
-    {
-        let Some((identity, _)) = lunco_assets_core::parse_twin_uri(&reference) else {
+    let references = lunco_usd_compose::layer_dependency_paths(document.data())
+        .map_err(|error| error.to_string())?;
+    validate_portable_references(&references, roots)
+}
+
+/// Refuse asset references that name a temporary Twin mount.
+fn validate_portable_references(
+    references: &[String],
+    roots: Option<&lunco_assets_core::TwinRoots>,
+) -> Result<(), String> {
+    for reference in references {
+        let Some((identity, _)) = lunco_assets_core::parse_twin_uri(reference) else {
             continue;
         };
         let Some(roots) = roots else {
@@ -1246,9 +1360,9 @@ fn validate_saved_source_references(
             }
             Err(lunco_assets_core::TwinRootsError::UnknownAuthority(_)) => {
                 if roots
-                    .stable_source_text(&reference)
+                    .stable_source_text(reference)
                     .map_err(|error| error.to_string())?
-                    != reference
+                    != *reference
                 {
                     return Err("An authored asset reference contains an unresolved temporary Twin mount. Use its stable source identity or a document-relative reference before saving.".into());
                 }
@@ -2655,7 +2769,6 @@ fn document_composition_context(
             path.display()
         )
     })?;
-    let assets_root = lunco_assets_core::shipped_asset_root(&absolute_path).map(Path::to_path_buf);
     let twin = world
         .get_resource::<WorkspaceResource>()
         .and_then(|workspace| {
@@ -2663,6 +2776,25 @@ fn document_composition_context(
             let owner = workspace.twin(workspace.twin_for(entry)?)?;
             owner.find_owning(&StorageHandle::File(absolute_path.clone()))
         });
+    file_composition_context(world, twin, absolute_path)
+}
+
+/// The identity and asset roots the layer file at `absolute_path` composes
+/// with, inside `twin` when that Twin owns the file.
+#[cfg(not(target_arch = "wasm32"))]
+fn file_composition_context(
+    world: &World,
+    twin: Option<&lunco_twin::Twin>,
+    absolute_path: PathBuf,
+) -> Result<
+    (
+        String,
+        Option<PathBuf>,
+        Option<lunco_assets_core::TwinReadScope>,
+    ),
+    String,
+> {
+    let assets_root = lunco_assets_core::shipped_asset_root(&absolute_path).map(Path::to_path_buf);
 
     if let Some(twin) = twin {
         let roots = world
@@ -4027,6 +4159,53 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_buffer_takes_its_identity_and_never_replaces_unsaved_edits() {
+        use lunco_workspace::restored::{RestoredOrigin, RestoredOwner};
+        let mut app = App::new();
+        app.init_resource::<DocumentRegistry<UsdDocument>>()
+            .init_resource::<CommandResults>()
+            .init_resource::<ActiveCommandId>();
+        __register_on_restore_usd_document(&mut app);
+        let restore = |app: &mut App, id: u64, doc: u64, name: &str| {
+            app.world_mut()
+                .resource_mut::<ActiveCommandId>()
+                .set(Some(id));
+            app.world_mut().trigger(RestoreUsdDocument {
+                doc: DocumentId::new(doc),
+                source: format!("#usda 1.0\ndef Xform \"{name}\" {{}}\n"),
+                origin: RestoredOrigin::File {
+                    path: "/session/part.usda".into(),
+                    writable: true,
+                },
+                owner: RestoredOwner::Application,
+                dirty: true,
+            });
+            app.world_mut().flush();
+            app.world().resource::<CommandResults>().get(id).cloned()
+        };
+        let source = |app: &App| {
+            let registry = app.world().resource::<DocumentRegistry<UsdDocument>>();
+            let document = registry.host(DocumentId::new(901)).unwrap().document();
+            assert!(document.is_dirty());
+            document.source().unwrap()
+        };
+        restore(&mut app, 1, 901, "Saved");
+        assert!(source(&app).contains("Saved"));
+
+        // The document has unsaved edits now: they win over an older buffer.
+        restore(&mut app, 2, 901, "Older");
+        assert!(source(&app).contains("Saved"));
+
+        let refused = restore(&mut app, 3, 902, "Other");
+        assert!(
+            matches!(&refused, Some(lunco_core::CommandOutcome::Failed(reason)) if reason.contains("already open")),
+            "{refused:?}"
+        );
+        let registry = app.world().resource::<DocumentRegistry<UsdDocument>>();
+        assert!(!registry.contains(DocumentId::new(902)));
+    }
+
+    #[test]
     fn browser_usd_payload_preparation_preserves_pathless_source_identity() {
         let bytes = b"#usda 1.0\ndef Xform \"Fixture\" {}\n";
         let first =
@@ -4062,9 +4241,9 @@ mod tests {
         let connection = app.world_mut().spawn_empty().id();
         let remote = lunco_workspace::ReplicationOwner::Application { connection };
         let replicated = FileDocumentAdmission::capture(None, Some(&remote));
-        spawn_usd_load(app.world_mut(), path.clone(), application.clone());
-        spawn_usd_load(app.world_mut(), path.clone(), application.clone());
-        spawn_usd_load(app.world_mut(), path.clone(), replicated.clone());
+        spawn_usd_load(app.world_mut(), path.clone(), application.clone(), None);
+        spawn_usd_load(app.world_mut(), path.clone(), application.clone(), None);
+        spawn_usd_load(app.world_mut(), path.clone(), replicated.clone(), None);
         let pending = app.world().resource::<PendingUsdLoads>();
         assert_eq!(pending.tasks.len(), 2);
         assert!(

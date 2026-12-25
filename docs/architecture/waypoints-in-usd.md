@@ -350,7 +350,8 @@ Scene pointer consumers use the picked hit to distinguish scene input from
 chrome; they do not gate that hit
 with the later-published `EguiFocus` snapshot. Rhai opens a keyed mesh preview with
 `SetSceneViewObject`. The preview retains the selected waypoint as its
-subject and shares the projected dome mesh and local transform. The
+subject and shares the projected dome mesh and local transform. The command
+stays pending while the window still builds the waypoint or its dome. The
 `route.drag` key scopes the operation to its mounted route. Hover sends
 `SetSceneViewObjectPosition` with the stable preview identity and the
 active-frame pointer position. The owner resolves parent coordinates and

@@ -165,9 +165,8 @@ mod tests {
         assert!(!is_usd_open_file(&BrowserAction::OpenFile {
             relative_path: std::path::PathBuf::from("scene.usdz"),
         }));
-        assert!(!is_usd_open_file(&BrowserAction::OpenModelicaClass {
-            relative_path: std::path::PathBuf::from("scene.usd"),
-            qualified_path: "Scene".to_string(),
+        assert!(!is_usd_open_file(&BrowserAction::CloseDoc {
+            doc: lunco_doc::DocumentId::new(1),
         }));
     }
 }

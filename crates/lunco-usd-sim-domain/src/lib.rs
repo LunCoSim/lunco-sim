@@ -87,6 +87,8 @@ impl UsdModelicaPortContract {
 pub struct UsdModelicaSchedule {
     /// Authored period; `None` exchanges on every simulation tick.
     pub communication_period_secs: Option<f64>,
+    /// Authored solver tolerance; `None` takes the live default.
+    pub solver_tolerance: Option<f64>,
 }
 
 fn retire_sim_interface(commands: &mut Commands, entity: Entity) {
@@ -522,6 +524,8 @@ pub struct DomainNetwork {
     /// wrapper. Every composed member must resolve to the same lattice point;
     /// a single solver cannot honor conflicting member schedules.
     pub communication_period_secs: Option<f64>,
+    /// Strictest solver tolerance a member asks for: one solver runs them all.
+    pub solver_tolerance: Option<f64>,
     /// At least one member's `.mo` has not loaded and therefore its declared
     /// class is not available. The projector waits instead of compiling a
     /// partial network. See [`MemberClasses`].
@@ -734,6 +738,19 @@ pub struct PendingGeneratedSourceDocuments(PendingEntityWork);
 impl Default for PendingGeneratedSourceDocuments {
     fn default() -> Self {
         Self(PendingEntityWork::with_initial_discovery())
+    }
+}
+
+impl GeneratedModelicaSource {
+    /// Top-level packages this source needs: those its policy names and those
+    /// of its member classes.
+    fn roots(&self) -> impl Iterator<Item = String> + '_ {
+        self.source_roots.iter().cloned().chain(
+            self.members
+                .iter()
+                .filter_map(|(_, _, class)| class.split('.').next())
+                .map(str::to_string),
+        )
     }
 }
 
@@ -1422,6 +1439,10 @@ fn commit_domain_projection(
         parameters: interface.parameters.into_iter().collect(),
         inputs: Default::default(),
         communication_period_secs: synthesized.communication_period_secs,
+        live_solver: lunco_modelica_runtime::ModelicaLiveSolverRequest {
+            realtime_safe: false,
+            tolerance: synthesized.solver_tolerance,
+        },
         session_id,
         // The generated source is published below, then linked to its standard
         // Modelica document by `sync_generated_network_documents`. The normal
@@ -1506,6 +1527,7 @@ fn commit_domain_projection(
         UsdModelicaPortContract::new(synthesized.inputs.iter().cloned(), declared_output_ports),
         UsdModelicaSchedule {
             communication_period_secs: synthesized.communication_period_secs,
+            solver_tolerance: synthesized.solver_tolerance,
         },
         DomainProjectionState { fingerprint },
         generated_source,
@@ -2068,10 +2090,15 @@ pub fn sync_generated_network_documents(
         lunco_core_session::current_replication_owner(connection.as_deref(), replica.as_deref());
     // Wait before claiming work so each generated document resolves against
     // the same published Twin namespaces as its runtime interface.
-    if source_roots.as_deref().is_some_and(
-        lunco_modelica_source_roots::SourceRootRegistry::twin_namespace_inventory_pending,
-    ) {
-        return;
+    // A package of the source library waits for the library in the same way.
+    if let Some(registry) = source_roots.as_deref_mut() {
+        let needed = generated
+            .iter()
+            .flat_map(|(_, source, _)| source.roots())
+            .collect::<BTreeSet<_>>();
+        if registry.namespaces_pending(needed.iter().map(String::as_str)) {
+            return;
+        }
     }
     let mut entities = pending.0.take_queued();
     if pending.0.take_initial_discovery() {
@@ -2102,14 +2129,7 @@ pub fn sync_generated_network_documents(
         // Generated documents use the same source-aware class resolver as
         // authored Modelica documents. The source-root registry owns identity,
         // load state, and dispatch to the Modelica worker.
-        let mut roots: BTreeSet<String> = source.source_roots.iter().cloned().collect();
-        roots.extend(
-            source
-                .members
-                .iter()
-                .filter_map(|(_, _, class)| class.split('.').next())
-                .map(str::to_string),
-        );
+        let roots: BTreeSet<String> = source.roots().collect();
         if !roots.is_empty() {
             let admission = match (source_roots.as_deref_mut(), channels.as_deref()) {
                 (Some(registry), Some(channels)) => {
@@ -3715,6 +3735,7 @@ mod tests {
                 ),
             ]),
             communication_period_secs: None,
+            solver_tolerance: None,
             pending_sources: false,
         };
 
@@ -3748,6 +3769,7 @@ mod tests {
             input_sources: BTreeMap::new(),
             outputs: BTreeMap::new(),
             communication_period_secs: None,
+            solver_tolerance: None,
             pending_sources: false,
         };
         let units = vec![
@@ -4154,6 +4176,7 @@ def Scope "Rig"
             input_sources: BTreeMap::new(),
             outputs: BTreeMap::new(),
             communication_period_secs: None,
+            solver_tolerance: None,
             pending_sources: false,
         };
         let errors = network::validate_network(&network);
@@ -4264,6 +4287,7 @@ def Scope "Rig"
             ]),
             outputs: BTreeMap::new(),
             communication_period_secs: None,
+            solver_tolerance: None,
             pending_sources: false,
         };
         assert!(
@@ -4285,6 +4309,7 @@ def Scope "Rig"
             input_sources: BTreeMap::new(),
             outputs: BTreeMap::new(),
             communication_period_secs: None,
+            solver_tolerance: None,
             pending_sources: false,
         };
         assert!(

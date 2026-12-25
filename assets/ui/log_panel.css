@@ -1,0 +1,14 @@
+@import "engine_panel.css";
+
+/* Console, Diagnostics and Change history: a log under a bar. */
+
+#log-messages {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  min-height: 0px;
+}
+
+.table-row-info .table-cell { color: var(--text-color); }
+.table-row-warn .table-cell { color: var(--caution-color); }
+.table-row-error .table-cell { color: var(--danger-color); }

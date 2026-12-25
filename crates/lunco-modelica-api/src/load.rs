@@ -15,11 +15,14 @@
 use bevy::prelude::*;
 use bevy::tasks::Task;
 use lunco_command_contracts::{Ack, OpId};
-use lunco_core::{Command, on_command, register_commands};
+use lunco_core::{
+    ActiveCommandId, Command, CommandOutcome, CommandResults, on_command, register_commands,
+};
 use lunco_doc::{DocumentId, DocumentOrigin};
 use lunco_doc_bevy::OpenFile;
 use lunco_modelica_document::ModelicaDocument;
 use lunco_workspace::DocumentRuntimeOwner;
+use lunco_workspace::restored::{RestoredOrigin, RestoredOwner};
 
 use crate::ModelicaDocuments;
 
@@ -44,73 +47,6 @@ pub enum ModelicaLoadSource {
 pub struct LoadModelicaDocument {
     pub doc: DocumentId,
     pub source: ModelicaLoadSource,
-}
-
-/// The origin a [`RestoreModelicaDocument`] gives its document.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, Reflect)]
-#[serde(tag = "kind", deny_unknown_fields)]
-pub enum RestoredOrigin {
-    Untitled { name: String },
-    Bundled { filename: String },
-    File { path: String, writable: bool },
-}
-
-impl RestoredOrigin {
-    /// The restorable form of `origin`; `None` for a file path that is not
-    /// UTF-8 text.
-    pub fn of(origin: &DocumentOrigin) -> Option<Self> {
-        Some(match origin {
-            DocumentOrigin::Untitled { name } => Self::Untitled { name: name.clone() },
-            DocumentOrigin::Bundled { filename } => Self::Bundled {
-                filename: filename.clone(),
-            },
-            DocumentOrigin::File { path, writable } => Self::File {
-                path: path.to_str()?.to_owned(),
-                writable: *writable,
-            },
-        })
-    }
-
-    fn into_origin(self) -> DocumentOrigin {
-        match self {
-            Self::Untitled { name } => DocumentOrigin::Untitled { name },
-            Self::Bundled { filename } => DocumentOrigin::Bundled { filename },
-            Self::File { path, writable } => DocumentOrigin::File {
-                path: path.into(),
-                writable,
-            },
-        }
-    }
-}
-
-/// The lifetime a [`RestoreModelicaDocument`] admits its document under: the
-/// owner of the workspace-state file that holds the snapshot.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, Reflect)]
-#[serde(tag = "kind", deny_unknown_fields)]
-pub enum RestoredOwner {
-    Application,
-    Twin { twin: u64 },
-}
-
-impl RestoredOwner {
-    /// The restorable form of `owner`; `None` for a replicated owner, which
-    /// no local state file holds.
-    pub fn of(owner: &DocumentRuntimeOwner) -> Option<Self> {
-        match owner {
-            DocumentRuntimeOwner::Application => Some(Self::Application),
-            DocumentRuntimeOwner::LocalTwin(twin) => Some(Self::Twin { twin: twin.raw() }),
-            DocumentRuntimeOwner::Replicated(_) => None,
-        }
-    }
-
-    fn into_owner(self) -> DocumentRuntimeOwner {
-        match self {
-            Self::Application => DocumentRuntimeOwner::Application,
-            Self::Twin { twin } => {
-                DocumentRuntimeOwner::LocalTwin(lunco_workspace::TwinId::new(twin))
-            }
-        }
-    }
 }
 
 /// Recreate a document from a saved buffer under the reserved identity
@@ -248,6 +184,8 @@ type PreparedLoad = Result<
 struct PendingLoad {
     requested: DocumentId,
     task: Task<PreparedLoad>,
+    /// The `OpenFile` that waits for this load, if one does.
+    open_command: Option<u64>,
 }
 
 /// Loads running on the task pool, in admission order.
@@ -388,6 +326,7 @@ pub fn on_load_modelica_document(
     pending.loads.push(PendingLoad {
         requested: doc,
         task,
+        open_command: None,
     });
     Ok(Ack::with_data(
         OpId::new(),
@@ -437,6 +376,7 @@ pub fn drive_modelica_loads(
     mut workspace: Option<ResMut<lunco_workspace::WorkspaceResource>>,
     connection: Option<Res<lunco_core_session::ClientConnection>>,
     replica: Option<Res<lunco_core_session::ReplicatedScene>>,
+    mut results: ResMut<CommandResults>,
     mut commands: Commands,
 ) {
     if pending.loads.is_empty() {
@@ -453,7 +393,11 @@ pub fn drive_modelica_loads(
             index += 1;
             continue;
         };
-        let requested = pending.loads.remove(index).requested;
+        let PendingLoad {
+            requested,
+            open_command,
+            ..
+        } = pending.loads.remove(index);
         let outcome = match result {
             Err(message) => Err((message, false)),
             Ok((_, runtime, _))
@@ -481,6 +425,15 @@ pub fn drive_modelica_loads(
         };
         match outcome {
             Ok(document) => {
+                if let Some(id) = open_command {
+                    results.record(
+                        id,
+                        Ok(Ack::with_data(
+                            OpId::new(),
+                            lunco_api_core::api_value!({ "doc_id": document.raw() }),
+                        )),
+                    );
+                }
                 commands.trigger(ModelicaDocumentLoaded {
                     requested,
                     document,
@@ -488,6 +441,9 @@ pub fn drive_modelica_loads(
             }
             Err((message, cancelled)) => {
                 warn!("[ModelicaLoad] {message}");
+                if let Some(id) = open_command {
+                    results.record(id, Err(message.clone()));
+                }
                 commands.trigger(lunco_core::RuntimeError {
                     name: if cancelled {
                         "modelica-file-open-cancelled"
@@ -596,6 +552,8 @@ fn install(
 pub fn on_open_modelica_file(
     trigger: On<OpenFile>,
     registry: Res<ModelicaDocuments>,
+    active: Res<ActiveCommandId>,
+    mut results: ResMut<CommandResults>,
     mut commands: Commands,
 ) {
     let path = trigger.event().path.clone();
@@ -607,10 +565,12 @@ pub fn on_open_modelica_file(
         .clone()
         .unwrap_or_else(|| std::path::PathBuf::from(&path));
     if is_modelica_path(&named) {
-        commands.trigger(LoadModelicaDocument {
-            doc: registry.reserve_id(),
-            source: ModelicaLoadSource::File { path },
-        });
+        let doc = registry.reserve_id();
+        let active = active.clone();
+        if let Some(id) = active.get() {
+            results.insert(id, CommandOutcome::Pending);
+        }
+        commands.queue(move |world: &mut World| open_file(world, doc, path, active));
     } else if file.is_none()
         && !named
             .extension()
@@ -630,6 +590,31 @@ pub fn on_open_modelica_file(
     }
 }
 
+/// Load the file `OpenFile` names. The load answers with a reserved identity;
+/// the open answers with the document it ended in, or the load's failure.
+fn open_file(world: &mut World, doc: DocumentId, path: String, active: ActiveCommandId) {
+    let command = active.get();
+    lunco_api::executor::trigger_command_with_context(
+        world,
+        LoadModelicaDocument {
+            doc,
+            source: ModelicaLoadSource::File { path },
+        },
+        active,
+        None,
+    );
+    let Some(command) = command else {
+        return;
+    };
+    let mut pending = world.resource_mut::<PendingModelicaLoads>();
+    if let Some(load) = pending.loads.iter_mut().find(|load| load.requested == doc) {
+        load.open_command = Some(command);
+        world
+            .resource_mut::<CommandResults>()
+            .insert(command, CommandOutcome::Pending);
+    }
+}
+
 register_commands!(
     on_load_modelica_document,
     on_restore_modelica_document,
@@ -643,6 +628,8 @@ pub struct ModelicaLoadPlugin;
 impl Plugin for ModelicaLoadPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PendingModelicaLoads>()
+            .init_resource::<ActiveCommandId>()
+            .init_resource::<CommandResults>()
             .add_systems(Update, drive_modelica_loads);
         register_all_commands(app);
     }

@@ -1,0 +1,38 @@
+#usda 1.0
+(
+    defaultPrim = "PlumeDenseAir"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "PlumeDenseAir" (
+    doc = "One engine jet while the air around it thins from two atmospheres to vacuum."
+)
+{
+    def Scope "Jet" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Propulsion/Examples/JetFromDenseAirToVacuum.mo@
+        custom double outputs:end_radius_m = 0.0
+        custom double outputs:pressure_ratio = 0.0
+        custom double outputs:vacuum_difference = 1.0
+        custom double outputs:first_radius_m = 0.0
+        custom double outputs:first_light_reach = 0.0
+        custom double outputs:largest_step = 0.0
+        custom double outputs:worst_residual = 0.0
+    }
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/plume_dense_air.rhai@
+    }
+}

@@ -68,6 +68,10 @@ impl Panel for AuthoredPanelHost {
         let Some(panels) = ctx.resource::<AuthoredPanels>() else {
             return;
         };
+        if ui.layer_id().order != egui::Order::Background {
+            ui.weak("Dock this panel to show it.");
+            return;
+        }
         let tokens = ctx
             .resource::<lunco_theme::Theme>()
             .map(|theme| &theme.tokens);
@@ -84,6 +88,28 @@ impl Panel for AuthoredPanelHost {
         ctx.panel_content_frame().show(ui, |ui| {
             ui.colored_label(color.unwrap_or(ui.visuals().text_color()), text);
         });
+    }
+}
+
+/// Tell retained panel bodies which fill the dock paints behind its tabs.
+pub(crate) fn publish_body_fill(
+    mut commands: Commands,
+    theme: Option<Res<lunco_theme::Theme>>,
+    appearance: Res<crate::WorkbenchAppearanceSettings>,
+    published: Option<Res<lunco_workbench_core::DockBodyFill>>,
+) {
+    let Some(theme) = theme else {
+        return;
+    };
+    if published.is_some() && !theme.is_changed() && !appearance.is_changed() {
+        return;
+    }
+    let fill = lunco_workbench_core::DockBodyFill(crate::panel_surface_fill(
+        &theme,
+        appearance.translucent_tab_content,
+    ));
+    if published.as_deref() != Some(&fill) {
+        commands.insert_resource(fill);
     }
 }
 

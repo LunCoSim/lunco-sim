@@ -1,0 +1,11 @@
+/* Every color a surface reads, made equal. */
+:root {
+  --text: rgb(120, 0, 0);
+  --text-subdued: rgb(120, 0, 0);
+  --accent: rgb(120, 0, 0);
+  --error: rgb(120, 0, 0);
+  --overlay-backdrop: rgb(120, 0, 0);
+  --overlay-border: rgb(120, 0, 0);
+  --surface-raised: rgb(120, 0, 0);
+  --surface-raised-border: rgb(120, 0, 0);
+}

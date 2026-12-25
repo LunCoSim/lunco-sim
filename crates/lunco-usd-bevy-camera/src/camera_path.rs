@@ -40,10 +40,11 @@
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use big_space::prelude::{CellCoord, Grid};
+use lunco_command_contracts::Ack;
 use lunco_core::{Command, on_command};
 use lunco_time::{
-    Clocks, Playback, ResolvedDomains, TimeBinding, TimeDomain, TransportMode,
-    spawn_derived_domain, spawn_driven_domain,
+    Clocks, ControlAnimation, Playback, ResolvedDomains, TimeBinding, TimeDomain,
+    apply_control_animation, spawn_derived_domain, spawn_driven_domain,
 };
 use lunco_usd_bevy_scene::UsdPrimPath;
 use lunco_usd_bevy_stage::{UsdRead, UsdStageAsset, canonical::CanonicalStages};
@@ -286,39 +287,9 @@ pub fn release_camera_path_gate(domain: &mut TimeDomain, parent_t: f64) {
     domain.scale = 1.0;
 }
 
-/// What [`CameraPathTransport`] does to the addressed path.
-///
-/// `serde` as well as `Reflect`: `#[Command]` types cross the HTTP/MCP wire, so
-/// every field type has to be (de)serializable — the variant names are the wire
-/// form (`"Play"` / `"Pause"` / `"Rewind"`).
-#[derive(
-    Reflect,
-    Clone,
-    Copy,
-    Debug,
-    Default,
-    PartialEq,
-    Eq,
-    lunco_core::serde::Serialize,
-    lunco_core::serde::Deserialize,
-)]
-#[serde(crate = "lunco_core::serde")]
-pub enum CameraPathAction {
-    /// Roll the shot: release the engine hold (idempotent) **and** clear any user
-    /// pause. The one explicit way to start a path outside a recording.
-    #[default]
-    Play,
-    /// User pause. Leaves the gate alone — a paused shot that has not started yet
-    /// stays held, and `Play` is still what starts it.
-    Pause,
-    /// Scrub the playhead back to the path's range start. Does not change
-    /// play/pause, so rewinding a rolling shot restarts it and rewinding a paused
-    /// one parks it at frame 0 ready to `Play`.
-    Rewind,
-}
-
-/// **Transport verb for an authored camera path** — play / pause / rewind, addressed
-/// by the path prim's USD path (full path or its leaf, like [`SetActiveCamera`]).
+/// **Transport verb for an authored camera path** — play, pause, seek, speed and
+/// loop, addressed by the path prim's USD path (full path or its leaf, like
+/// [`SetActiveCamera`]). An omitted field stays as it is.
 ///
 /// Exists because path release is otherwise owned entirely by the offline recorder
 /// (`start_camera_paths_when_recording_starts` in `lunco-luncosim`), and in an
@@ -330,7 +301,7 @@ pub enum CameraPathAction {
 /// introduced to kill; adding a fallback here would reintroduce it.
 ///
 /// Typed [`Command`], so it is reachable everywhere with no per-language binding:
-/// rhai `cmd("CameraPathTransport", #{ path: "/World/Shot01", action: "Play" })`,
+/// rhai `cmd("CameraPathTransport", #{ path: "/World/Shot01", playing: true })`,
 /// the HTTP API, and MCP.
 ///
 /// # Per-shot camera paths are now viable
@@ -348,10 +319,16 @@ pub enum CameraPathAction {
 #[Command(default, window)]
 pub struct CameraPathTransport {
     /// The path prim's USD path (e.g. `/World/Shots/Shot01`), or just its leaf
-    /// (`Shot01`).
+    /// (`Shot01`). Empty means the scene's only path.
     pub path: String,
-    /// Play, pause, or rewind.
-    pub action: CameraPathAction,
+    /// Play or pause. Playing also starts a path the engine still holds.
+    pub playing: Option<bool>,
+    /// Go to this time of the path, in seconds.
+    pub seek_secs: Option<f64>,
+    /// Speed, where 1 is real time.
+    pub rate: Option<f64>,
+    /// Start again at the end.
+    pub looping: Option<bool>,
 }
 
 /// Handler for [`CameraPathTransport`]. See that type for why this verb exists.
@@ -372,60 +349,55 @@ pub fn camera_path_transport(
     // `TimeDomain`s. Borrows are taken one at a time via `get_mut`, so this is fine
     // even though the two entities are fetched from the same query.
     mut q_domains: Query<(&mut TimeDomain, Option<&mut Playback>)>,
-) {
+) -> Result<Ack, String> {
+    let cmd = trigger.event();
     let want = cmd.path.trim();
     let mut matches = q_paths.iter().filter(|(p, _)| {
         let s = p.path.as_str();
-        s == want || s.rsplit('/').next() == Some(want)
+        want.is_empty() || s == want || s.rsplit('/').next() == Some(want)
     });
-    let Some((_, path)) = matches.next() else {
-        warn!("[camera-path] CameraPathTransport: no camera path at '{want}'");
-        return;
-    };
+    let (_, path) = matches
+        .next()
+        .ok_or_else(|| format!("the scene has no camera path `{want}`"))?;
     if matches.next().is_some() {
-        warn!("[camera-path] CameraPathTransport: '{want}' resolves to multiple camera paths");
-        return;
+        return Err(format!("`{want}` names more than one camera path"));
     }
 
     // Hop 1: the playback domain — the playhead and the user's play/pause bit.
-    let Ok((playback_domain, playback)) = q_domains.get_mut(path.domain) else {
-        warn!("[camera-path] CameraPathTransport: path '{want}' has no playback domain");
-        return;
-    };
+    let (playback_domain, playback) = q_domains
+        .get_mut(path.domain)
+        .map_err(|_| format!("the camera path `{want}` has no clock"))?;
     let gate_entity = playback_domain.parent;
-    if let Some(mut pb) = playback {
-        match cmd.action {
-            CameraPathAction::Play => pb.mode = TransportMode::Playing,
-            CameraPathAction::Pause => pb.mode = TransportMode::Paused,
-            // `start` is the authored range start, which `resolve_camera_paths` sets
-            // to 0.0 — go through the field rather than hardcoding it, so a path with
-            // an authored non-zero range rewinds to its own beginning.
-            CameraPathAction::Rewind => pb.head = pb.start,
-        }
+    if let Some(mut playback) = playback {
+        apply_control_animation(
+            &mut playback,
+            &ControlAnimation {
+                target: None,
+                playing: cmd.playing,
+                seek_secs: cmd.seek_secs,
+                rate: cmd.rate,
+                looping: cmd.looping,
+            },
+        )?;
     }
 
-    // Hop 2: the gate domain — the engine hold. Only `Play` touches it, and only to
+    // Hop 2: the gate domain — the engine hold. Only playing touches it, and only to
     // release. Nothing here ever re-freezes a gate: re-arming would make the shot's
-    // time origin depend on when it was re-armed, which is the reproducibility bug
-    // the recorder-owned release fixed. `Rewind` moves the PLAYHEAD instead, which
-    // is the deterministic way back to frame 0.
-    if cmd.action == CameraPathAction::Play {
-        let Some(gate_entity) = gate_entity else {
-            return;
-        };
-        let Ok(parent) = q_gate.get(gate_entity).map(|g| g.parent) else {
-            return;
-        };
-        let Some(parent_t) = resolved.get(parent) else {
-            warn!("[camera-path] CameraPathTransport: '{want}' gate parent clock not resolved yet");
-            return;
-        };
+    // time origin depend on when it was re-armed. Seeking moves the playhead instead,
+    // which is the deterministic way back to the first frame.
+    if cmd.playing == Some(true)
+        && let Some(gate_entity) = gate_entity
+        && let Ok(gate) = q_gate.get(gate_entity)
+    {
+        let parent_t = resolved
+            .get(gate.parent)
+            .ok_or_else(|| format!("the parent clock of `{want}` is not resolved yet"))?;
         if let Ok((mut gate_domain, _)) = q_domains.get_mut(gate_entity) {
             // Idempotent — a no-op on an already-rolling shot.
             release_camera_path_gate(&mut gate_domain, parent_t);
         }
     }
-    info!("[camera-path] {want}: {:?}", cmd.action);
+    Ok(Ack::default())
 }
 
 /// Clock ancestry follows time; ECS ancestry follows the owning path's lifetime.

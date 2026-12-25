@@ -90,6 +90,12 @@ assembly. Each part brings its own local bindings to the
 |---|---|---|
 | [Landing foot](mobility/footpad_crown.usda) | `/FootpadCrown` | Centre on the top face of a radius 0.455 pad, +Y up. |
 | [Strut fittings](mobility/strut_collars.usda) | `/StrutCollars` | Centre on the fixed radius 0.22, length 3.2 housing with the moving rod exiting along −Y. |
+| [Running gear](mobility/running_gear.usda) | `/FourWheel`, `/SixWheel`, `/Spindle` | Compose a layout on the vehicle root. Use the spindle separately for a rigid axle. See [rover wiring](../vessels/rovers/README.md#choosing-a-running-gear-layout). |
+| [Assembled wheel](mobility/rover_wheel.usda) | `/Left`, `/Right`, `/CompactLeft`, `/CompactRight` | Choose the outboard side and drum size. Supply the suspension at the same wheel path. |
+| [Sprint wheel](mobility/sprint_wheel.usda) | `/SprintWheel` | Mount as the sole visible render root on a 0.4 m wheel. Rotate the left instance 180° about Y. |
+| [Box chassis](mobility/chassis/box_chassis.usda) | `/Chassis` | Set the structural envelope and mass on the cube. Its grille and service panels follow its scale. |
+| [Deck array](power/rover_array.usda) | `/RoverArray`, `/SkidArray` | Place 0.05 above the hull top. Size the 0.02 thick frame for the deck or use the skid rack with its fixed frame and mast collars. |
+| [Stereo camera](cameras/inspection_head.usda) | `/InspectionHead`, `/DeckMast` | Mount the housing on a yoke or place the short tower by its foot. The optical axis faces −Z. |
 | [Wheel hub](mobility/hub_cover.usda) | `/HubCover` | Put the origin on the outer face, +X outboard. Scale uniformly by wheel radius divided by 0.4. |
 | [Chevron tread](mobility/wheel_tread.usda) | `/WheelTread` | Centre on an X-axis wheel. Scale by (width, radius, radius). The bars extend 1.2% above the contact radius. |
 | [Chassis trim](mobility/chassis/box_trim.usda) | `/ChassisTrim` | Inherit the unit box's scale. The front grille faces −Z. |

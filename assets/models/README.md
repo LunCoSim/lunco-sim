@@ -40,9 +40,12 @@ Arduino, one class per layer. The soil water and the sensing element come from
 (`SerialFeed`: calibration to wetness, sequence, unreadable, out-of-order and
 stale frames). `ProbeFeed` is the boundary its consumers read, and its one
 `SerialFeed` owns those rules for both sources. Its `inputs:simulated` selects
-where frames come from: `0` reads the live bridge's raw frames (`SetPorts` on
+where frames come from: `0` reads the live device's raw frames (`SetPorts` on
 `line_id`, `frame_counts`, `line_frames`, `frame_readable`, `frame_time_s` and
-`feed_mode`), `1` reads the simulated sketch with `feed_mode` 1. The bridge is
+`feed_mode`), `1` reads the simulated sketch with `feed_mode` 1. The Rhai tool
+`serial_feed` writes them from the lines a board prints, with no program outside
+LunCoSim: declare `#{ prefix, baud, target, mode }`, call `serial_feed::watch` when
+the scenario starts, and `serial_feed::apply` on each `serial.lines` event. It is
 transport only and never calibrates: each connection writes a new `line_id` and
 counts `line_frames` from zero, and a new line restarts frame order, so a replay
 may reuse older timestamps. Calibration is authored on the prim as
@@ -56,11 +59,27 @@ names either way, so a scene flips sources by changing that one authored input.
 
 `LunCo/Orbits/` owns spacecraft motion around one central body. `SecularOrbit`
 is the closed-form orbit with secular J2 drift, exact at any celestial rate;
-`OrbitDynamics` integrates gravity, J2 and an applied acceleration, for thrust
-and drag. Both publish a state that names its own celestial time; wire it to a
+`OrbitDynamics` integrates gravity, J2 and an applied acceleration.
+`EarthOrbitForces` supplies that acceleration for air drag, the Sun and the Moon.
+Both orbits publish a state that names its own celestial time; wire it to a
 prim with `LunCoOrbitStateAPI` (see
 [`43-orbital-view.md`](../../docs/architecture/43-orbital-view.md)).
-`assets/scenes/tests/orbit_state.usda` is the gate.
+`assets/scenes/tests/orbit_state.usda` and `orbit_forces.usda`, beside a flight in
+NASA's GMAT, are the gates.
+`gravity` is the field both this package and `LunCo.Flight` fall in, and
+`elementsFromState` is the inverse of `stateFromElements`.
+
+`LunCo/Flight/` flies a point mass in axes that turn with the planet, where
+the ground and the air stand still: launch, entry and landing.
+`PlanetFixedFlight` adds the centrifugal and Coriolis terms to the same
+gravity, takes thrust, drag and lift as one acceleration, and gives height,
+latitude, longitude and the velocity over the ground, east, north and up. It
+also gives the state in axes that do not turn, so a flight can hand over to
+`LunCo.Orbits` with `elementsFromState`. `LunCo/Atmosphere/` has
+`standardAtmosphere1976`: temperature, pressure and density of the U.S.
+Standard Atmosphere 1976 by height; above 86 km it keeps the last temperature
+and is no model of the thermosphere.
+`assets/scenes/tests/flight_frames.usda` is the gate for both.
 
 ## Library version and interface changes
 
@@ -80,6 +99,29 @@ commit.
 The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
+
+### 2.2.0 (2026-12-24)
+
+- Added `LunCo.Flight` with the model `PlanetFixedFlight` and the runnable
+  `Examples.OrbitInBothFrames`.
+- Added `LunCo.Atmosphere` with the function `standardAtmosphere1976` and the
+  runnable `Examples.StandardHeights`.
+- Added the functions `LunCo.Orbits.gravity` and `LunCo.Orbits.elementsFromState`.
+  `OrbitDynamics` now takes its gravity from `gravity`; its ports, parameters
+  and results are unchanged.
+- `LunCo.Propulsion`: engine jets in air. `computeFreeJetGeometry` has a new
+  last input, the ratio of ambient to exit pressure (its default, 0, gives the
+  vacuum shape as before), and `PlumePhotometry` and `RCSJet` no longer stop when the exit
+  pressure is below the ambient pressure. Added the functions
+  `computeAdaptedJet` and `freeJetExitState` and the runnable
+  `Examples.JetFromDenseAirToVacuum`.
+
+### 2.1.0 (2026-12-23)
+
+- Added `LunCo.Orbits.EarthOrbitForces` (air drag, Sun and Moon), the functions
+  `airDensity`, `sunPosition`, `moonPosition` and `tidalPull`, and the runnable
+  `Examples.ForcesAgainstGmat`.
+- `SecularOrbit` gained the parameter `decay_m_day`, 0 by default.
 
 ### 2.0.0 (2026-12-22)
 

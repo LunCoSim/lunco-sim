@@ -281,6 +281,8 @@ struct Cli {
     determinism_reference: Option<std::path::PathBuf>,
     /// Wall-clock budget for scene and participant readiness.
     readiness_timeout: Duration,
+    /// Install dataset provisioning, so the run may download missing data.
+    datasets: bool,
     /// Optional prim path to select and measure selection AABB bounds for.
     #[cfg(feature = "ui")]
     select_prim: Option<String>,
@@ -828,6 +830,7 @@ fn parse_args() -> Result<Cli, String> {
     let mut seed = DEFAULT_SEED;
     let mut determinism_reference = None;
     let mut readiness_timeout = Duration::from_secs(DEFAULT_READINESS_TIMEOUT_SECS);
+    let mut datasets = false;
     #[cfg(feature = "ui")]
     let mut select_prim: Option<String> = None;
 
@@ -932,6 +935,13 @@ fn parse_args() -> Result<Cli, String> {
                 readiness_timeout = Duration::from_secs(seconds);
                 i += 2;
             }
+            "--datasets" => {
+                if cfg!(not(feature = "datasets")) {
+                    return Err("--datasets needs a build with the `datasets` feature".to_string());
+                }
+                datasets = true;
+                i += 1;
+            }
             #[cfg(feature = "ui")]
             "--select-prim" => {
                 select_prim = Some(need(i, "--select-prim")?);
@@ -983,6 +993,7 @@ fn parse_args() -> Result<Cli, String> {
         seed,
         determinism_reference,
         readiness_timeout,
+        datasets,
         #[cfg(feature = "ui")]
         select_prim,
     })
@@ -1046,11 +1057,14 @@ USAGE:
     luncosim test --scene <PATH> [--verification QUALIFIED_NAME]
                [--max-ticks N] [--tick-hz HZ] [--verdict-channel NAME]
                [--threads N] [--jitter FRAC] [--seed U64] [--readiness-timeout SECS]
+               [--datasets]
     luncosim test-component --twin <PATH> --component <NAME>
                [--max-ticks N] [--tick-hz HZ] [--verdict-channel NAME]
                [--threads N] [--jitter FRAC] [--seed U64] [--readiness-timeout SECS]
+               [--datasets]
     luncosim test --list
-    luncosim test-twin --twin <PATH>   (preflight plus every [verification] case; see `test-twin --help`)
+    luncosim test-twin --twin <PATH> [--case TEXT] [--jobs N] [--case-timeout SECS]
+               (preflight plus every [verification] case; see `test-twin --help`)
 
     --list                   Print the execution kind and every discovered test scene,
                              using the test Rhai program's literal TEST_KIND declaration.
@@ -1095,6 +1109,9 @@ DIAGNOSTIC AXES (default settings match the gate profile):
                              Same seed => same jitter dt sequence.
     --determinism-reference PATH
                              Load a typed JSON state reference for Rhai comparisons.
+    --datasets               Let the run download missing datasets that declare a
+                             checksum, such as the Modelica library. Allow for
+                             the download with --readiness-timeout.
     --readiness-timeout SECS Wall-clock budget for scene materialization and
                              asynchronous Modelica/physics readiness (default
                              {readiness_timeout}s). A timeout is a no-verdict
@@ -2071,6 +2088,11 @@ pub fn run() -> u8 {
             return 2;
         }
     };
+    if cli.datasets {
+        // Without the feature, `parse_args` refuses the flag.
+        #[cfg(feature = "datasets")]
+        lunco_luncosim_runtime::install_dataset_provisioning(&mut app);
+    }
     app.add_plugins(LunCoSimHeadlessPlugin::default());
     if let Err(error) = install_scene_test_queries(&mut app, &cli, determinism_reference) {
         eprintln!("scene-test query setup failed: {error}");
@@ -3021,8 +3043,11 @@ pub fn run() -> u8 {
 }
 
 /// Print the authoritative scene-test catalog without constructing Bevy or a
-/// renderer. The shell gates consume this as `KIND<TAB>assets-relative-scene`.
+/// renderer. The shell gates consume this as `KIND<TAB>assets-relative-scene`,
+/// with a third column naming a required runtime this program cannot provide.
 fn list_scene_tests() -> u8 {
+    use lunco_scene_validation::test_discovery::SceneTestRequirement;
+
     let assets_root = match lunco_assets_core::assets_dir_abs() {
         Ok(root) => root,
         Err(error) => {
@@ -3052,7 +3077,13 @@ fn list_scene_tests() -> u8 {
             .expect("discovered scene is below assets root")
             .to_string_lossy()
             .replace(std::path::MAIN_SEPARATOR, "/");
-        println!("{}\t{scene}", test.kind.as_str());
+        let missing = test.requires.filter(|requirement| match requirement {
+            SceneTestRequirement::Python => !lunco_scripting::python_available(),
+        });
+        match missing {
+            Some(runtime) => println!("{}\t{scene}\t{}", test.kind.as_str(), runtime.as_str()),
+            None => println!("{}\t{scene}", test.kind.as_str()),
+        }
     }
     0
 }

@@ -1,0 +1,3 @@
+@import "form_controls.css";
+
+.cinematic-label { width: 5rem; flex-shrink: 0; font-size: var(--font-body); color: var(--text-color); }

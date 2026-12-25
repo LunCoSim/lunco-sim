@@ -36,7 +36,8 @@ steps to the logarithmic area residual. It retains the supersonic Mach bracket
 and uses bisection when a Newton step would leave that bracket. The area-Mach
 relation and supersonic root are unchanged.
 
-Station radii and their Mach roots depend only on nozzle geometry. The
+Station radii and their Mach roots depend on nozzle geometry and, in air, on
+the ratio of ambient to exit pressure (see "In air"). The
 `computeFreeJetGeometry` owner computes that ten-value station vector once for
 `RCSJet` parameters and at each `PlumePhotometry` 60 Hz geometry sample. The
 profile calculation consumes that vector during Modelica residual evaluation;
@@ -68,13 +69,65 @@ enthalpy gives T and u; `rho = mdot/(pi*r^2*u)` closes mass. Outputs include
 station radius, density, temperature, speed and engineering residuals. The
 thrust residual also compares F against mdot times effective Isp velocity.
 
+### In air
+
+With an ambient pressure the jet cannot widen without end. `computeAdaptedJet`
+gives the jet that the pressure allows, the "fully expanded jet" of
+[Tam and Tanna (1982)](https://doi.org/10.1016/0022-460X(82)90244-9): the same
+gas taken without loss from the exit to the ambient pressure.
+
+```
+1 + (gamma-1)/2*M_j^2 = (1 + (gamma-1)/2*M_e^2) * (p_e/p_a)^((gamma-1)/gamma)
+r_j = r_e * sqrt( areaMach(M_j) / areaMach(M_e) )
+L_cell = 1.306*sqrt(M_j^2-1)*2*r_j        shock cell, Prandtl (1904), Pack (1950)
+x_c    = (4.2 + 1.1*M_j^2)*2*r_j          potential core, Lau, Morris and Fisher (1979)
+```
+
+`computeFreeJetGeometry` takes `p_a/p_e` and bounds the vacuum shape with it:
+
+| Nozzle | Radius along the jet |
+|---|---|
+| Underexpanded, `p_e > p_a` | `r_e + (g^-4 + c^-4)^(-1/4)`, with `g` the vacuum widening `r(z) - r_e` and `c = r_j - r_e`: as in vacuum near the nozzle, held at `r_j` further out |
+| Matched, `p_e = p_a` | `r_e` |
+| Overexpanded, `p_e < p_a` | `r_e + (r_j - r_e)*(1 - exp(-z/L_cell))`: narrowed to `r_j` within about one shock cell |
+
+As `p_a` falls, `r_j` grows without bound and the vacuum shape returns; the two
+branches meet at matched pressure. `p_a/p_e = 0` selects the vacuum shape
+itself. `PlumePhotometry` takes the ratio from the delivered thrust and flow at
+each geometry sample, `RCSJet` from its nominal thrust, both through
+`freeJetExitState`, which is also where the profile takes `u_e` and `p_e`.
+
+Still air mixes into the jet after the potential core. The stations stay the
+exhaust stream tube, so mass, energy and thrust residuals are unchanged; mixing
+changes only where the jet shines. The emission weight of a station is
+`(rho*f)^2` with the exhaust fraction on the axis `f = min(1, x_c/z)`.
+
+Where this stops being valid:
+
+- The shock cells themselves are not resolved: the radius is the mean jet, and
+  the narrowing length is one cell of a slightly mismatched jet.
+- Below `p_e` of about 0.4 `p_a` the flow separates from the nozzle wall
+  (Summerfield criterion, see
+  [MIT 16.512, lecture 3](https://ocw.mit.edu/courses/16-512-rocket-propulsion-fall-2005/));
+  the adapted jet is then only an estimate of the jet that leaves.
+- At very low flow no supersonic jet leaves the nozzle. `M_j` is held at 1.02
+  so that an engine can start and stop in air; the shape there is not physics.
+- The core length comes from air jets at Mach 0.28 to 1.37 and at ambient
+  temperature. Hot exhaust and higher Mach numbers are an extrapolation, and
+  the ambient density is not an input.
+- Afterburning of fuel-rich exhaust in air is not modelled.
+
+`Propulsion.Examples.JetFromDenseAirToVacuum` runs one nozzle from two
+atmospheres to vacuum and checks that the jet widens without a break; the scene
+test `plume_dense_air` runs it in the engine.
+
 L is an explicit rendering observation horizon, default 20 exit radii. Vacuum
 exhaust does not physically stop there. The model rejects invalid gas/nozzle
-parameters, positive thrust without flow, and overexpanded conditions requiring
-shock compression. Zero thrust produces no modeled hot gas, including residual
+parameters and positive thrust without flow. Zero thrust produces no modeled hot gas, including residual
 unburnt feed during shutdown; the propulsion owner still drains that feed.
-It does not predict rarefied backflow, chemistry, shocks,
-entrainment, interaction between adjacent jets, or plume-surface interaction.
+It does not predict rarefied backflow, chemistry, resolved shocks, the gas
+state of the air mixed in, interaction between adjacent jets, or plume-surface
+interaction.
 NASA's [plume-surface interaction overview](https://www.nasa.gov/plume-surface-interaction/)
 illustrates why those are separate physical problems.
 

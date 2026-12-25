@@ -10,9 +10,10 @@ name = "lunco_luncosim_runtime"
 path = "src/lib.rs"
 
 [dependencies]
+lunco-materials = { path = "../lunco-materials" }
 # Native dataset provisioning (download, verify, prepare). Opt-in through the
 # `datasets` feature: the GUI always has it; servers enable it explicitly.
-lunco-assets = { path = "../lunco-assets", features = ["shader-processing", "modelica-processing"], optional = true }
+lunco-assets = { path = "../lunco-assets", features = ["modelica-processing"], optional = true }
 lunco-assets-core = { path = "../lunco-assets-core" }
 lunco-assets-runtime = { path = "../lunco-assets-runtime" }
 openusd = { workspace = true }
@@ -54,6 +55,7 @@ lunco-port-core = { path = "../lunco-port-core" }
 lunco-cosim-core = { path = "../lunco-cosim-core" }
 lunco-usd-sim-core = { path = "../lunco-usd-sim-core" }
 lunco-settings = { path = "../lunco-settings" }
+lunco-input-core = { path = "../lunco-input-core" }
 lunco-telemetry = { path = "../lunco-telemetry" }
 lunco-scripting = { path = "../lunco-scripting", default-features = false, features = ["rhai"] }
 lunco-scripting-bridge-core = { path = "../lunco-scripting-bridge-core" }
@@ -89,6 +91,9 @@ experiments = ["lunco-luncosim-services/experiments"]
 server = ["api-transport", "transport-http", "networking", "experiments", "datasets"]
 # Native dataset provisioning: `RequestDataset`, `ProcessDataset`, `CancelDataset`.
 datasets = ["dep:lunco-assets"]
+# WESL image steps for dataset preparation. They link wgpu, so only the desktop
+# composition selects them; the headless server must stay free of a GPU stack.
+shader-processing = ["datasets", "lunco-assets/shader-processing"]
 python = [
     "lunco-scripting/python",
     "lunco-luncosim-simulation/python",

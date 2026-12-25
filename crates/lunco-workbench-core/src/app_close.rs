@@ -1,8 +1,16 @@
 //! Application close admission before document and renderer teardown.
 //! Document registries retain ownership of the ordinary dirty-document flow.
 
-use bevy::prelude::{Resource, World};
+use bevy::prelude::{Event, Resource, World};
 use std::collections::BTreeMap;
+
+/// The user asked, in the interface, to leave the application. The owner of the
+/// close flow answers it.
+#[derive(Event, Clone, Copy, Debug)]
+pub struct CloseApplication {
+    /// Leave at once. Otherwise unsaved documents are asked about first.
+    pub discard_changes: bool,
+}
 
 /// A live editor owner can reveal the unapplied work that prevents closing.
 pub struct AppCloseBlocker {

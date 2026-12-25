@@ -59,7 +59,6 @@ members = [
     "crates/lunco-modelica-ui",
     "crates/lunco-modelica-ui-core",
     "crates/lunco-modelica-icon-ui",
-    "crates/lunco-modelica-docs-ui",
     "crates/lunco-modelica-core",
     "crates/lunco-modelica-compiler",
     "crates/lunco-modelica-library",
@@ -198,6 +197,7 @@ members = [
     "crates/lunco-scripting-rhai-world",
     "crates/lunco-scripting-rhai-core",
     "crates/lunco-scripting-rhai",
+    "crates/lunco-scripting-ui",
     "crates/lunco-rhai-repl",
     "crates/lunco-scripting-bridge-core",
     "crates/lunco-scripting-bridge-spatial",
@@ -422,7 +422,6 @@ smol_str = { version = "0.3", features = ["serde"] }
 crossbeam-channel = "0.5"
 crossbeam-queue = "0.3"
 bevy_transform_interpolation = "0.6.0"
-egui_plot = "0.37.0"
 rfd = "0.17"
 tempfile = "3.27"
 thiserror = "2.0"
@@ -483,6 +482,8 @@ multihash-codetable = { version = "0.2", default-features = false, features = ["
 bevy_reflect = "0.20.0"
 bevy_math = "0.20.0"
 bevy_mesh = "0.20.0"
+# Shader checks without a GPU. The renderer brings the same Naga through wgpu.
+naga = { version = "30.0.0", features = ["wgsl-in"] }
 wesl = { version = "0.6.0", features = ["naga-ext"] }
 bevy_asset = "0.20.0"
 

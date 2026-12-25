@@ -1122,6 +1122,44 @@ impl Twin {
         Ok(())
     }
 
+    /// Add the file at `path`, just created inside this Twin, to the index of
+    /// this Twin and of the child that holds it. The index keeps the files a
+    /// scan of the folder would list. Returns whether the index changed.
+    pub fn index_file(&mut self, path: &Path) -> bool {
+        let mut added = false;
+        for child in &mut self.children {
+            added |= child.index_file(path);
+        }
+        let Ok(relative) = path.strip_prefix(&self.root) else {
+            return added;
+        };
+        let folders = relative.parent().map_or(0, |dir| dir.components().count());
+        let hidden = relative.parent().is_some_and(|dir| {
+            dir.components()
+                .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+        });
+        if hidden
+            || relative == Path::new(MANIFEST_FILENAME)
+            || (folders > 0 && self.manifest.is_none())
+        {
+            return added;
+        }
+        if let Err(place) = self
+            .files
+            .binary_search_by(|entry| entry.relative_path.as_path().cmp(relative))
+        {
+            self.files.insert(
+                place,
+                FileEntry {
+                    relative_path: relative.to_path_buf(),
+                    kind: FileKind::classify(relative),
+                },
+            );
+            added = true;
+        }
+        added
+    }
+
     /// Write the current manifest to `<root>/twin.toml`. Returns an error
     /// if `self.manifest` is `None` (there is nothing to save).
     pub fn save_manifest(&self) -> Result<(), TwinError> {
@@ -1160,6 +1198,35 @@ fn is_sysml_path(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_file_joins_the_index_a_scan_would_build() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        write(
+            &root.join(MANIFEST_FILENAME),
+            "name = \"t\"\nversion = \"0.1.0\"\n",
+        );
+        write(&root.join("scenes/b.usda"), "#usda 1.0\n");
+        let TwinMode::Twin(mut twin) = TwinMode::open(root).unwrap() else {
+            panic!("a folder with a manifest is a Twin");
+        };
+        for name in ["scenes/a.usda", ".hidden/c.usda"] {
+            write(&root.join(name), "#usda 1.0\n");
+        }
+        assert!(twin.index_file(&twin.root.join("scenes/a.usda")));
+        assert!(!twin.index_file(&twin.root.join("scenes/a.usda")));
+        assert!(!twin.index_file(&twin.root.join(".hidden/c.usda")));
+        let mut scanned = twin.clone();
+        scanned.reload().unwrap();
+        let names = |twin: &Twin| -> Vec<PathBuf> {
+            twin.files()
+                .iter()
+                .map(|file| file.relative_path.clone())
+                .collect()
+        };
+        assert_eq!(names(&twin), names(&scanned));
+    }
 
     fn write(path: &Path, contents: &str) {
         if let Some(parent) = path.parent() {

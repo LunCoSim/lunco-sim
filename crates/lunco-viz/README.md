@@ -4,24 +4,17 @@ Domain-agnostic visualization framework for LunCoSim.
 
 ## Viewport telemetry HUD
 
-Turn on a graph HUD in **View → HUDs → Built-in HUDs → Telemetry graphs** in View. On the card, open
-**Parameters** to browse sources and component groups, optionally filter names,
-descriptions and source paths, and select up to four parameters. Selected
-parameters stay pinned above the groups. Each uses its own native plot,
-unit and Y scale, with a shared time axis. Internal model variables are an
-explicit picker option. The telemetry browser's **Show in HUD** action starts
-with its selected parameter. No document or dock tab opens.
+Turn on a graph HUD in **View → HUDs → Built-in HUDs → Telemetry graphs** in View. In its title,
+**Parameters** opens the options window: tick up to four measured parameters,
+found with the search. Each has its own chart, unit and value scale; the charts
+share one time axis. No document or dock tab opens.
 
-The presentation uses compact captions, current values, sparse grids, thick
-curves and a short following history, as in the Roadster native analysis
-scenarios. The title-bar history dropdown chooses 5/15/30/60 seconds or all retained data. **Style**
-provides card-size presets, one/two-column layout and each plot's ordinary
-appearance controls: caption, colour, line width, text size, ranges and follow
-mode. Drag empty header space to move it and drag an edge or corner to resize.
-The title-bar **+** creates an independent HUD; **×** closes and releases that
-instance. Up to eight HUDs can coexist. The Settings menu lists their individual
-visibility controls, which retain selections while hidden. The parameter picker
-stays open while browsing or selecting; use **Done** or click outside to dismiss it.
+The HUD is the window surface `graph_hud` (`assets/ui/graph_hud.html`), one
+copy per HUD, drawn over the scene. Drag its title to move it and its corner to
+size it. The options window offers three sizes, one or two columns and the
+history shown. The title's **+** makes another HUD and **×** closes this one. Up
+to eight HUDs can coexist. View → HUDs lists their visibility controls, which
+keep the selection while hidden.
 
 A Twin uses the same typed command. Omitting `hud` selects the primary HUD
 (identity 1), creating it on first use:
@@ -36,9 +29,9 @@ cmd("SetGraphHud", #{visible: true, signals: [
 Use `CreateGraphHud {}` to allocate another instance; its acknowledgement data
 contains `hud`. Pass that identity in `SetGraphHud { hud, ... }`. Explicit
 unknown identities reject. `RemoveGraphHud { hud }` closes one instance.
-Optional paired `x` and `y` set its logical-pixel position; widths and heights
-apply through the native resize owner, which also publishes operator drag
-measurements. Each HUD has independent parameter selection, layout and history
+Optional paired `x` and `y` set its logical-pixel position, and `width` and
+`height` its size; both are the surface's saved window layout, the same one a
+drag changes. Each HUD has independent parameter selection, layout and history
 window. A parameter keeps its chosen colour when added to another HUD.
 A HUD shows in one perspective only: View, unless it was added from the menu or
 a `+` in another one. `perspective` moves it; an unregistered name rejects.
@@ -55,19 +48,40 @@ height must be finite and at least 320 × 240 logical pixels.
 `InspectGraphHud` returns a `huds` collection containing instance identity,
 parameters, units, native plot ids, appearance, visibility and painted bounds. `ConfigureLinePlot` styles those ids directly;
 changing parameters retains the identity and style of channels still selected.
-The HUD shares `ConfigureSignalGrid`'s mutation owner and renderer, the native
-picker catalog, and `SignalRegistry` history. It records no second measurement
-stream. Its grid and plots retire at scene teardown, including while hidden.
-The workbench's `HelpAnchors::scene_area` supplies the measured scene area;
-`hud.graph.<id>` reports each painted window. The application draws it outside
-offline recording.
+The HUD shares `ConfigureSignalGrid`'s mutation owner, the plot sheet that
+draws grids and plot tabs, and `SignalRegistry` history. It records no second
+measurement stream. Its grid and plots retire at scene teardown, including
+while hidden. The workbench's `HelpAnchors::scene_area` supplies the scene
+area a new HUD is placed in.
 
-Run `python3 scripts/api/test_graph_hud.py --port <free-port>` with a built
-production binary (`LUNCOSIM_BIN`). Its authored Rhai verdicts cover parameter
-selection, independent units, style retention, atomic rejection, history and
-document/tab preservation, instance isolation, native drag resizing, rendering
-bounds and scene retirement. Inspect the
-captures in `target/graph-hud-evidence/` for visual acceptance.
+The scene test `scenes/tests/plot_sheets.usda` covers a grid tab, a plot tab
+and a HUD: units, the shared time axis, the buttons, the options window, size,
+refused selections and what closing releases.
+`scenes/tests/scene_window_perspectives.usda` covers the perspective a HUD
+belongs to.
+
+## Plot sheets
+
+A plot tab (`lunco_viz_panel`), a signal grid tab (`signal_grid`) and a graph
+HUD are the same thing drawn in three places: a sheet of plots. `plot_sheets`
+publishes one copy of the surface `plots` per open tab and of `graph_hud` per
+HUD, each with one cell per plot (`assets/ui/plot_cell.html`). `plot_charts`
+turns a plot's bindings and `LinePlotStyle` into a chart of `lunco-ui` and
+answers the charts' requests from `SignalRegistry` on the compute pool, at most
+20 times a second. A chart draws 16 signals; a plot with more says how many it
+leaves out. A signal dropped on a chart, or removed in its legend, edits the
+plot's bindings. `ShowPlotOptions { plot }` or `{ hud }` opens the options
+window, a property panel (`plot_options`); with neither it closes. A sheet
+shows in a docked tab and in a floating host that a perspective keeps over the
+scene; a tab torn off into another floating window says to dock it.
+
+Another crate's tab can show a plot's sheet: it adds its tab kind to
+`PlotTabKinds` and calls `host_plot` in its panel. It adds curves that are no
+signals of the scene with `PlotOverlays::publish`, giving each series a source
+name of its own and answering the requests for that name in
+`RuntimeUiChartFeeds`; `PlotOptionRows` adds its rows to the plot's options.
+The Modelica Graphs tabs do this for the runs of an experiment
+(`lunco-modelica-ui/src/ui/panels/graphs.rs`).
 
 ## Native signal grids
 
@@ -86,9 +100,9 @@ channels. These example paths only exist when their physics publisher is active.
 
 `InspectSignalGrid` returns each grid's ordered native plot ids. Apply ordinary
 `ConfigureLinePlot` settings to those ids before revealing a view. Registered
-instance kind `signal_grid`, instance equal to `grid`, works in docks or the
-shared borderless floating hosts. The grid keeps each plot's native history,
-source-reconnection, transform, follow-window and appearance owner. It creates
+instance kind `signal_grid`, instance equal to `grid`, opens as a tab, docked
+or in a floating host over the scene. The grid keeps each plot's history,
+source reconnection and appearance owner. It creates
 no measurements and does not derive acceleration in the presentation layer.
 Keep a few readable channels for explanation; dense grids are overview views.
 
@@ -129,85 +143,59 @@ telemetry browser and channel dictionary show vector components with a shared
 group and a defined headline formula, without parsing channel names or
 duplicating a derived-value registry.
 
-The telemetry browser snapshots channel metadata and the relevant owner
-hierarchy when `SignalRegistry::catalog_revision` or `TelemetryFocus` changes.
-It sorts and derives the grouped tree on the async-compute pool; sample updates
-do not rebuild the catalog, and panel rendering never waits for a pending tree.
-Rows read their latest values from the shared registry when painted. Lowercased
-filter fields are prepared with the catalog, and descendant visibility counts
-are cached until the catalog, focus, filter, scope, or archived-row setting
-changes; repainting an unchanged tree does not rescan its descendants.
-The panel rebuilds a lightweight index for the expanded groups and paints only
-the group/channel rows inside the scroll viewport; values and interaction
-handlers are not created for offscreen rows.
-Visible row labels, unit labels, and formatted numeric text are retained by
-channel catalog revision; formatted values refresh only when the sample value
-or display settings change. The panel copies only its three used theme tokens,
-not the full theme, and empty-unit help is registered only on hover. Persistent
-requested signal selections are resolved when the request or catalog revision
-changes and reused across repaints; focus roots are inspected without copying
-the selection list.
-Each catalog row retains its drag payload with an `Arc<str>` path, so visible
-row repaints clone only the shared handle; a `String` path is materialized when
-a drop is committed into a visualization or canvas node.
-The line-plot signal pickers enumerate scalar channels only while a picker is
-open and reuse signal references and metadata until the signal catalog changes;
-owner labels are resolved live while the menu is visible. Decimated plot points
-are borrowed from the retained cache on steady frames. A changing history is
-snapshotted at most 20 times per second, and pairing, log conversion, and
-decimation run on the async-compute pool; the plot keeps drawing its latest
-completed buffer while that work runs. This bounds presentation lag to roughly
-50 ms without making the UI wait for history conversion.
-The active line plot keeps its binding and frame-series lists inline for the
-usual small curve count and moves each formatted label into its plot item once
-per paint, without cloning retained point buffers.
+The Signals panel (`telemetry_browser`, `assets/ui/signals.html`) is a tree
+panel of `lunco-ui`. Its catalog snapshots channel metadata and the relevant
+owner hierarchy when `SignalRegistry::catalog_revision` or `TelemetryFocus`
+changes. It sorts and derives the grouped tree on the async-compute pool; sample
+updates do not rebuild the catalog, and the panel never waits for a pending
+tree. Lowercased filter fields are prepared with the catalog, and descendant
+visibility counts are cached until the catalog, focus, filter, scope or
+archived-row setting changes.
 
-Each line plot's toolbar has a `Line` thickness control (0.5–8 logical pixels).
-The value belongs to `LinePlotStyle`, survives visualization save/load and
-duplication, and affects only the curve stroke. It does not scale interface
-text or modify samples, history decimation, axes, or physical state. Omitted
-widths use 1.5 pixels. The toolbar emits `LinePlotEditRequested`; its observer
-owns the registry update consumed by the native `egui_plot::Line` renderer.
+While the panel is on screen, `publish_signals` gives it rows ten times a
+second. The rows are those of the open groups: the groups of the first two
+levels start open, a search opens every group, and at most 1000 channels are
+listed at once, with a note that says so. The rows are listed again only when the
+catalog, the search, the scope, a display setting or an open group changes;
+otherwise only the value text of the listed rows is read from the registry.
+The search, "Selected only" and "Internal variables" are the form fields
+`search`, `selected_only` and `internal` of the form `telemetry_browser`.
 
-Right-click a plot for appearance settings: axis titles (including units),
-editing-control visibility, and a reference Y range. The range stays visible
-during autoscaling but does not clip measurements outside it. This prevents
-nearly constant signals magnifying numerical noise. Automation uses the same
-persisted style through `ConfigureLinePlot`, for example:
+The chosen channel is described under the list with its latest value, its
+sample time and a chart (`preview`). A double click or "Open as plot tab"
+opens it in a plot tab, "Show in HUD" shows it over the scene. A row can be
+dragged onto any chart that accepts signals, and onto a Modelica diagram, where
+it becomes a plot node: the drag names its signal in
+`lunco_ui::RuntimeUiHeldSignal`. `SetTelemetryBrowserView` searches, pins a
+source and chooses a channel; `SetTelemetryDisplay` sets the digits, the
+near-zero threshold, generated names, archived channels and the chart.
+A line plot is drawn as a chart of the runtime UI, see "Plot sheets" below. Its
+histories are read at most 20 times per second and reduced on the
+async-compute pool; the chart keeps drawing its latest points while that work
+runs.
+
+A plot's appearance is its `LinePlotStyle`, which is saved with the plot and
+copied when the plot is duplicated. The "Signals and options" button above a
+plot opens the options window, and `ShowPlotOptions` opens it for a plot whose
+buttons are hidden. Automation sets the same style through
+`ConfigureLinePlot`, for example:
 
 ```json
-{"plot":1,"x_label":"Time [s]","y_label":"°C","line_width":4.0,"text_size":28,"show_controls":false,"show_legend":false,"simplified_grid":true,"caption":"Air temperature","compact_layout":true,"y_reference_range":[-140,30]}
+{"plot":1,"line_width":4.0,"text_size":28,"show_controls":false,"show_legend":false,"caption":"Air temperature","y_reference_range":[-140,30]}
 ```
 
-`show_legend:false` removes redundant curve names when the axes explain a single
-trace. `simplified_grid:true` keeps sparse major guides; `caption` adds a concise
-title above the native chart. With `compact_layout:true`, the title moves inside
-the upper center of the native plot frame, Y units sit horizontally at the upper-left,
-and the X quantity/units sit at the lower-right. Numeric ticks also move inside, using the same native plot transform and major
-grid marks. Labels that collide with corner titles or other values are omitted;
-no outer axis rows are reserved. These text anchors do not enter data bounds or
-autoscaling. Keep titles short and use a separate explanatory caption for provenance.
-Empty caption removes it. Both renderers
-use the same settings, also exposed in the context menu. Keep provenance in a separate contextual caption when a bench experiment sits
-beside a different live scene.
-
-Omitted fields preserve the style and signal bindings. An empty axis title
-restores automatic labelling; an empty `y_reference_range` removes the reference
-interval. Invalid widths or ranges reject the whole edit. Restore hidden
-controls from the plot context menu.
-
-`text_size` sets axis numbers, axis titles, legends and hover values together,
-in logical pixels (8–64). The change is scoped to the plot; application chrome
-and editing controls retain their theme sizes. Omission preserves the setting;
-zero restores the theme. The context menu exposes the same customization.
-
-`follow_latest: true` preserves the current horizontal time span and advances
-it with the latest displayed sample. `time_window_s: 5` seeds a five-second
-window; later user zoom changes are retained. Zero clears that requested span
-and follows with the current window. Turning follow off restores fit-all
-history. Both live and experiment plots use the same controls and renderer
-policy. Following is inactive for a phase-space X signal. This only changes the
-view; recording and telemetry retention are independent.
+`line_width` (0.5–8 logical pixels, 1.5 when omitted) changes only the curve's
+stroke. `show_legend:false` removes curve names when the caption explains a
+single trace, and `caption` is the title above the chart; empty removes it.
+`y_reference_range` stays visible during autoscaling but does not clip
+measurements outside it, so a nearly constant signal does not fill the plot
+with its noise; an empty range removes it. `text_size` sets the plot's text in
+logical pixels (8–64) and zero restores the theme. `time_window_s: 5` shows the
+last five seconds up to the newest sample, and zero shows everything recorded.
+`log_y` draws a logarithmic value axis. `x_label` names the horizontal axis of
+a plot over a signal. Omitted fields keep the style and the signal bindings,
+and an invalid width or range rejects the whole edit. None of this changes
+recording or telemetry retention.
 
 Persisted bindings are reconciled from stable `GlobalEntityId` identity only
 when the visualization registry or an identity publication changes. Unchanged
@@ -215,15 +203,11 @@ scenes do not rebuild entity lookup maps or rewrite plot bindings; missing
 identities remain explicitly unresolved until the authoritative scene
 projection publishes them.
 
-Scene-derived widget data uses `scene_state::scene_data`, a scoped egui
-`IdTypeMap`: history buffers, pending plot tasks, canvas snapshots and interests,
-input-write queues and plot-drop requests share one lifetime. `LuncoVizPlugin`
-tracks all Bevy egui context lifetimes; final resource retirement
-removes the entire store, telemetry drag payloads and native plot interaction
-memory after shutdown callbacks, including bounds from the outgoing clock.
-Hidden widgets need no repaint to release their data. New scene-derived entries
-must use this store; layout preferences and visualization configurations
-remain application-owned.
+Scene-derived data of the egui sparklines uses `scene_state::scene_data`, a
+scoped egui `IdTypeMap`. `LuncoVizPlugin` tracks all Bevy egui context
+lifetimes; final resource retirement removes the entire store after shutdown
+callbacks. Hidden widgets need no repaint to release their data. Layout
+preferences and visualization configurations remain application-owned.
 
 ## Crate layout
 
@@ -234,13 +218,15 @@ visualization framework.
 | Module              | Role                                                        |
 |---------------------|-------------------------------------------------------------|
 | `signal`            | `SignalRef`, `SignalType`, `SignalMeta`, `SignalPresentation`, `SignalRegistry` |
-| `viz`               | `Visualization` trait, `VisualizationConfig`, `VizKindId`   |
+| `viz`               | `Visualization` trait (a kind's name, roles and views), `VisualizationConfig`, `VizKindId` |
 | `view`              | `ViewTarget`, `ViewKind`, compatibility matrix              |
 | `registry`          | `VisualizationRegistry` (Bevy resource)                     |
 | `scene_state`       | Scene-scoped widget data and final egui retirement         |
-| `panel`             | `VizPanel` — generic `InstancePanel` keyed by `VizId`       |
-| `kinds::line_plot`  | First concrete viz kind (time-series line on `Panel2D`)     |
-| `multi_series_plot` | Reusable completed-run/live trajectory comparison widget    |
+| `panel`             | `VizPanel`: the tab of a plot, keyed by `VizId`             |
+| `kinds::line_plot`  | What a line plot shows: `LinePlotStyle`, `ConfigureLinePlot` |
+| `plot_charts`       | A plot as a runtime UI chart, its feed, and `PlotOverlay` for curves of another owner |
+| `plot_sheets`       | Plot tabs, grid tabs and graph HUDs as runtime UI surfaces; `PlotTabKinds`, `host_plot` |
+| `plot_options`      | The options window of a plot or HUD; `PlotOptionRows` for another owner's rows |
 
 All of these are wired by `LuncoVizPlugin`.
 
@@ -251,10 +237,9 @@ Implemented:
 - [x] `SignalRegistry` with scalar time-series support
 - [x] Producer-owned compound-value presentation metadata and telemetry grouping
 - [x] `Visualization` trait + registration via `App` extension
-- [x] `LinePlot` viz kind (2D time-series, feature-parity with the
-      Modelica Graphs panel)
-- [x] Reusable multi-series trajectory plot with overlays, log-Y, fit, and
-      scrub interaction
+- [x] `LinePlot` viz kind (2D time-series), drawn by the runtime UI's charts
+- [x] Curves of another owner in a plot (`PlotOverlay`): the Modelica Graphs
+      tabs add the runs of an experiment and a time cursor
 - [x] `VizPanel` — multi-instance workbench panel keyed by `VizId`
 - [x] `LuncoVizPlugin`
 
@@ -269,7 +254,6 @@ Not yet implemented (all accommodated by the data model):
 - [ ] Workspace JSON persistence (save / load plot presets)
 - [ ] Shared X-axis / shared cursor across multiple `VizPanel` instances
 - [ ] Event markers (compile / reset / user-defined) as first-class annotations
-- [ ] Drag-from-Telemetry signal binding
 - [ ] **[Rerun](https://rerun.io) sidecar logging** — see "Rerun integration" below
 
 ## Future: Rerun integration (sidecar logger, not embedded)
@@ -372,8 +356,8 @@ lunco-modelica-core     lunco-cosim (Avian bridge)      USD projection packages
 ```
 
 `lunco-viz` depends only on `lunco-workbench` (for the `Panel` /
-`InstancePanel` traits) and the rendering backends (`bevy`, `bevy_egui`,
-`egui_plot`). Nothing viz-side knows about Modelica, USD, Avian, or any
+`InstancePanel` traits), `lunco-ui` for the charts and the Signals panel, and
+`bevy_egui` for the tabs that host them. Nothing viz-side knows about Modelica, USD, Avian, or any
 specific domain.
 
 ## Modelica samples
@@ -391,7 +375,6 @@ reference Y bounds remain effective when a completed experiment is present.
 selection in the current document scope.
 
 `show_latest_value:true` adds the last measured value for a single displayed
-trace, with the Y unit, in the upper-right of the compact chart. The title stays
-centered on the same row. It uses the actual series endpoint; multiple traces
-omit that readout to avoid assigning one number to several quantities. For live
-presentation, combine it with `follow_latest:true,time_window_s:5`.
+trace, with its unit, in the chart. It uses the actual series endpoint; multiple
+traces omit that readout to avoid assigning one number to several quantities.
+For live presentation, combine it with `time_window_s:5`.

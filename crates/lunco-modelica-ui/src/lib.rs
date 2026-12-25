@@ -36,20 +36,6 @@ impl Plugin for ModelicaPlugin {
         app.add_plugins(ui::ModelicaUiPlugin);
         app.add_plugins(lunco_ui::ViewSyncPlugin);
 
-        app.init_resource::<lunco_twin::DocumentKindRegistry>();
-        app.world_mut()
-            .resource_mut::<lunco_twin::DocumentKindRegistry>()
-            .register(
-                lunco_twin::DocumentKindId::new("modelica"),
-                lunco_twin::DocumentKindMeta {
-                    display_name: "Modelica Model".into(),
-                    extensions: vec!["mo"],
-                    can_create_new: true,
-                    default_filename: Some("NewModel.mo"),
-                    uri_scheme: Some("modelica"),
-                    manifest_section: Some("modelica"),
-                },
-            );
         pretty::set_options(pretty::PrettyOptions::tabs());
 
         // The frame-time probe is an opt-in diagnostic: its schedule-boundary
@@ -87,7 +73,6 @@ impl Plugin for ModelicaWorkbenchPlugin {
 
         #[cfg(target_arch = "wasm32")]
         {
-            app.add_plugins(ui::wasm_clipboard::WasmClipboardPlugin);
             app.add_plugins(ui::wasm_autosave::WasmAutosavePlugin);
         }
 

@@ -12,6 +12,7 @@ mod debug_console;
 #[cfg(all(feature = "package-icons", any(target_os = "linux", test)))]
 mod desktop_launcher;
 mod frame_schedules;
+mod interface_format;
 mod interface_timings;
 #[cfg(feature = "api-transport")]
 mod offscreen;
@@ -25,6 +26,7 @@ mod viewport_readiness;
 pub use application::run_gui;
 #[cfg(windows)]
 pub use debug_console::initialize_windows_console;
+pub use lunco_render_bevy::shader_compile::check_shaders;
 #[cfg(feature = "api-transport")]
 pub use offscreen::LunCoSimOffscreenPlugin;
 #[cfg(feature = "package-icons")]

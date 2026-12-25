@@ -676,16 +676,15 @@ fn draw_items_inner(
         });
         let enabled = item.enabled && action_available;
         if item.children.is_empty() {
-            let response = match &item.selection {
-                Some(ScriptWorkbenchSelection::Radio(selected)) => {
-                    ui.add_enabled(enabled, egui::RadioButton::new(*selected, &item.label))
-                }
+            let control = |ui: &mut egui::Ui| match &item.selection {
+                Some(ScriptWorkbenchSelection::Radio(selected)) => ui.radio(*selected, &item.label),
                 Some(ScriptWorkbenchSelection::Checkbox(selected)) => {
                     let mut checked = *selected;
-                    ui.add_enabled(enabled, egui::Checkbox::new(&mut checked, &item.label))
+                    ui.checkbox(&mut checked, &item.label)
                 }
-                None => ui.add_enabled(enabled, egui::Button::new(&item.label).wrap()),
+                None => ui.add(egui::Button::new(&item.label).wrap()),
             };
+            let response = ui.add_enabled(enabled, control);
             // An authored tooltip also explains an authored disabled state.
             let response = if !action_available {
                 response.on_disabled_hover_text("The Rhai action is currently unavailable.")

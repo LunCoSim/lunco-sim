@@ -1,9 +1,13 @@
-//! Avatar UI panels — camera mode display and surface coordinates.
+//! Avatar interface: the Camera & Control panel, name tags and avatar settings.
+//!
+//! The panel shows property rows: what the avatar drives, its camera, its place on
+//! the surface and the controls that act now.
 
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use bevy_egui::egui;
+use lunco_ui::property_panel::{Rows, publish_property_panel};
 use lunco_workbench_core::viewport::{PanelRects, VIEWPORT_PANEL_ID};
-use lunco_workbench_core::{Panel, PanelCtx, PanelId, PanelSlot, WorkbenchPanelAppExt};
+use lunco_workbench_core::{PanelCtx, PanelId, WorkbenchSnapshot};
 
 use lunco_avatar_policy::{
     AVATAR_ALLOW_THROUGH_SOIL_SETTING, AvatarSoilCollisionPolicy, avatar_soil_collision_policy,
@@ -18,7 +22,6 @@ use lunco_core::GlobalEntityId;
 use lunco_core_session::{SessionProfiles, SessionRegistry};
 use lunco_embodiment_core::roles::{Embodiment, LocalEmbodiment};
 use lunco_input_core::resolved_input_label;
-use lunco_notifications_core::ScreenNotifications;
 
 use lunco_camera_core::{FreeFlightCamera, OrbitCamera, SpringArmCamera, SurfaceCamera};
 
@@ -127,72 +130,29 @@ pub fn register_avatar_settings(world: &mut World) {
     });
 }
 
-/// Semantic colour bucket for the camera-mode label.
-///
-/// The view-model can't carry an `egui::Color32` derived from the theme
-/// (the theme is a render-time concern and may be absent headless), so the
-/// producer records *which* palette slot the mode maps to and the panel
-/// resolves it against the live [`lunco_theme::Theme`] at paint.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum ModeColor {
-    Yellow,
-    Maroon,
-    Blue,
-    Peach,
-    #[default]
-    Text,
-}
-
-impl ModeColor {
-    /// Resolve to a concrete colour from the active palette, or
-    /// `PLACEHOLDER` (egui's default text colour) when headless / no theme.
-    fn resolve(self, palette: Option<&lunco_theme::ColorPalette>) -> egui::Color32 {
-        let Some(p) = palette else {
-            return egui::Color32::PLACEHOLDER;
-        };
-        match self {
-            ModeColor::Yellow => p.yellow,
-            ModeColor::Maroon => p.maroon,
-            ModeColor::Blue => p.blue,
-            ModeColor::Peach => p.peach,
-            ModeColor::Text => p.text,
-        }
-    }
-}
-
 /// Surface-mode readout for the avatar's current body.
 #[derive(Clone, Default)]
 struct SurfaceInfo {
-    /// The celestial body the avatar is on (for the `LeaveSurface` target).
-    body: Option<Entity>,
+    /// Name of the celestial body the avatar is on.
+    body: String,
     /// Local surface gravity, m/s².
     surface_g: f64,
     /// Geodetic lat (°), lon (°), altitude (m) — `None` until derivable.
     lat_lon_height: Option<(f64, f64, f64)>,
 }
 
-/// Change-driven view-model for [`AvatarStatusPanel`] (WP-8).
-///
-/// `AvatarStatusPanel::render` formerly ran ~8 world scans per frame
-/// (avatar lookup, gravity field, lat/lon/height derivation across
-/// `Transform`/`CellCoord`/`ChildOf`/`Grid`/`CelestialBody`, and five
-/// camera-mode `single()` queries). [`populate_avatar_status_view`]
-/// flattens all of that into derived data here; the panel becomes a thin
-/// reader + deferred-action emitter. The readout is inherently live
-/// (it tracks the avatar as it moves), so the producer runs every
-/// `Update` — a deliberate 1-frame lag, no scans in paint.
-#[derive(Resource, Default)]
+/// What [`publish_avatar_status`] shows, read from the avatar while the panel is
+/// visible.
+#[derive(Resource, Clone, Default)]
 pub struct AvatarStatusView {
     /// The avatar entity, if spawned (target of `LeaveSurface`).
     avatar: Option<Entity>,
     /// Surface readout, present only when on a body.
     surface: Option<SurfaceInfo>,
-    /// Camera-mode palette slot.
-    mode_color: ModeColor,
-    /// Camera-mode label, e.g. `"SPRING ARM"`.
+    /// Camera mode, such as `spring arm`.
     mode_label: String,
-    /// Secondary mode detail, e.g. `"Distance: 12.0 m"` (empty if none).
-    mode_detail: String,
+    /// Distance of a following camera from its target, in metres.
+    camera_distance: Option<f64>,
     /// The vessel the local avatar is currently controlling (`ControlLink`
     /// target), or `None` when free-flying. Drives the "Driving: <vessel>" /
     /// "Free flight" readout.
@@ -201,184 +161,134 @@ pub struct AvatarStatusView {
     possessed_label: String,
 }
 
-/// Avatar status panel — camera mode and surface coordinates.
-pub struct AvatarStatusPanel;
+/// Panel id, exposure namespace and form id.
+const STATUS: &str = "avatar_status";
 
-impl Panel for AvatarStatusPanel {
-    fn id(&self) -> PanelId {
-        PanelId("avatar_status")
-    }
-    fn title(&self) -> String {
-        "Camera & Control".into()
-    }
-    fn default_slot(&self) -> PanelSlot {
-        PanelSlot::RightInspector
-    }
-    fn menu_group(&self) -> lunco_workbench_core::PanelMenuGroup {
-        lunco_workbench_core::PanelMenuGroup::Builder
-    }
+fn status_visible(workbench: Option<Res<WorkbenchSnapshot>>) -> bool {
+    workbench.is_some_and(|snapshot| snapshot.is_panel_visible(PanelId(STATUS)))
+}
 
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut PanelCtx) {
-        // Capture the palette up front: semantic status colours for this
-        // panel come from the active Theme (falls back to plain white when
-        // headless / no theme registered).
-        let palette = ctx
-            .resource::<lunco_theme::Theme>()
-            .map(|t| t.colors.clone());
-        if let Some(theme) = ctx.resource::<lunco_theme::Theme>() {
-            let raised = theme.tokens.surface_raised;
-            ui.style_mut().visuals.widgets.inactive.weak_bg_fill = raised;
-            ui.style_mut().visuals.widgets.inactive.bg_fill = raised;
-        }
-        // No theme (headless) → PLACEHOLDER lets egui use its default text colour.
-        let body_color = palette
-            .as_ref()
-            .map(|p| p.peach)
-            .unwrap_or(egui::Color32::PLACEHOLDER);
-        // "Driving: <vessel>" readout uses the success semantic token (green),
-        // resolved from `Theme.tokens` (§3.1) — not the raw palette.
-        let success_color = ctx
-            .resource::<lunco_theme::Theme>()
-            .map(|t| t.tokens.success)
-            .unwrap_or(egui::Color32::PLACEHOLDER);
-
-        ui.heading("Camera & Control");
-        ui.separator();
-
-        // The panel is a pure reader of the change-driven view-model; if it
-        // hasn't been produced yet there's nothing to draw.
-        let Some(view) = ctx.resource::<AvatarStatusView>() else {
-            return;
-        };
-
-        // ── Possession readout ──
-        // Step 6: surface "Driving: <vessel>" when the avatar's `ControlLink`
-        // targets a vessel, else "Free flight". The producer
-        // (`populate_avatar_status_view`) resolves `ControlLink` → label.
-        if let Some(_vessel) = view.possessing_vessel {
-            ui.horizontal(|ui| {
-                ui.label("Driving:");
-                ui.colored_label(success_color, &view.possessed_label);
-            });
-        } else {
-            ui.horizontal(|ui| {
-                ui.label("Status:");
-                ui.weak("Free flight");
-            });
-        }
-        ui.separator();
-
-        // ── Surface Mode Info ──
-        // `leave_target` holds the command until after the `view` borrow ends.
-        let mut leave_target: Option<Entity> = None;
-        if let Some(surface) = &view.surface {
-            if let Some(body) = surface.body {
-                ui.horizontal(|ui| {
-                    ui.label("Surface Mode — Body:");
-                    ui.colored_label(body_color, format!("{:?}", body));
-                });
-                ui.label(format!("Gravity: {:.3} m/s²", surface.surface_g));
-
-                if let Some((lat, lon, height)) = surface.lat_lon_height {
-                    ui.separator();
-                    ui.heading("Position");
-                    let lat_dir = if lat >= 0.0 { "N" } else { "S" };
-                    let lon_dir = if lon >= 0.0 { "E" } else { "W" };
-                    ui.label(format!("Lat: {:.4}° {}", lat.abs(), lat_dir));
-                    ui.label(format!("Lon: {:.4}° {}", lon.abs(), lon_dir));
-                    ui.label(format!("Alt: {:.1} m", height));
-                }
-
-                ui.separator();
-                if ui.button("Return to Orbit").clicked() {
-                    leave_target = view.avatar;
-                }
-                ui.separator();
-            }
-        }
-
-        // ── Camera Mode ──
-        let mode_color = view.mode_color.resolve(palette.as_ref());
-        let mode_label = view.mode_label.clone();
-        let mode_detail = view.mode_detail.clone();
-        ui.horizontal(|ui| {
-            ui.label("Mode:");
-            ui.colored_label(mode_color, &mode_label);
-        });
-        if !mode_detail.is_empty() {
-            ui.label(&mode_detail);
-        }
-
-        ui.separator();
-        let settings = ctx.resource::<lunco_input_core::ActiveInputBindings>();
-        if let Some(vessel) = view.possessing_vessel {
-            ui.heading("Vehicle controls");
-            if let Some(binding) = ctx.get::<ControlBinding>(vessel) {
-                for (intent, port, factor) in &binding.binds {
-                    let label = settings
-                        .map(|settings| resolved_input_label(settings, *intent))
-                        .unwrap_or_else(|| intent.to_string());
-                    ui.label(format!("{label} → {port} ({factor:+.1})"));
-                }
+/// Show what the avatar drives, where it is and how it sees, as property rows in
+/// the `avatar_status` namespace.
+fn publish_avatar_status(world: &mut World) {
+    let view = world.resource::<AvatarStatusView>().clone();
+    publish_property_panel(world, STATUS, "avatar".to_owned(), |rows, ctx| {
+        if rows.section("status", "Status", true) {
+            let driving = if view.possessing_vessel.is_some() {
+                view.possessed_label.as_str()
             } else {
-                ui.weak("No authored vehicle control profile");
+                "nothing, free flight"
+            };
+            rows.value("driving", "Driving", driving);
+            rows.value("camera", "Camera", &view.mode_label);
+            if let Some(distance) = view.camera_distance {
+                rows.value("distance", "Distance", format!("{distance:.1} m"));
             }
+        }
+        if let Some(surface) = &view.surface
+            && rows.section("surface", "Surface", true)
+        {
+            surface_rows(rows, surface, view.avatar);
+        }
+        if rows.section("controls", "Controls", true) {
+            control_rows(rows, ctx, view.possessing_vessel);
+        }
+    });
+}
 
+fn surface_rows(rows: &mut Rows, surface: &SurfaceInfo, avatar: Option<Entity>) {
+    rows.value("body", "Body", &surface.body);
+    rows.value(
+        "gravity",
+        "Gravity",
+        format!("{:.3} m/s²", surface.surface_g),
+    );
+    if let Some((lat, lon, height)) = surface.lat_lon_height {
+        let north = if lat >= 0.0 { "N" } else { "S" };
+        let east = if lon >= 0.0 { "E" } else { "W" };
+        rows.value("latitude", "Latitude", format!("{:.4}° {north}", lat.abs()));
+        rows.value(
+            "longitude",
+            "Longitude",
+            format!("{:.4}° {east}", lon.abs()),
+        );
+        rows.value("altitude", "Altitude", format!("{height:.1} m"));
+    }
+    if let Some(target) = avatar {
+        rows.action("leave", "Return to orbit", move |ctx| {
+            ctx.trigger(LeaveSurface { target });
+        });
+    }
+}
+
+fn control_rows(rows: &mut Rows, ctx: &PanelCtx, vessel: Option<Entity>) {
+    let settings = ctx.resource::<lunco_input_core::ActiveInputBindings>();
+    if let Some(vessel) = vessel {
+        match ctx.get::<ControlBinding>(vessel) {
+            Some(binding) => {
+                for (index, (intent, port, factor)) in binding.binds.iter().enumerate() {
+                    let input = settings.map_or_else(
+                        || intent.to_string(),
+                        |settings| resolved_input_label(settings, *intent),
+                    );
+                    rows.value(
+                        &format!("bind-{index}"),
+                        &input,
+                        format!("{port} ({factor:+.1})"),
+                    );
+                }
+            }
+            None => rows.note("This vehicle has no control profile."),
+        }
+        rows.note(
             match ctx.get::<CameraFollow>(vessel).copied().unwrap_or_default() {
                 CameraFollow::Orbit => {
-                    ui.weak("Orbit camera is stable; vehicle commands stay in body axes.");
+                    "The orbit camera stays still; vehicle commands stay in body axes."
                 }
-                CameraFollow::Chase => {
-                    ui.weak("Chase camera follows the vehicle attitude.");
-                }
+                CameraFollow::Chase => "The chase camera follows the vehicle's attitude.",
                 CameraFollow::Heading => {
-                    ui.weak("Heading camera follows the vehicle surface heading.");
+                    "The heading camera follows the vehicle's heading on the surface."
                 }
-            }
-        } else if let Some(settings) = settings {
-            let label = |intent| resolved_input_label(settings, intent);
-            ui.label(format!(
-                "{} / {}: move forward/back",
-                label(UserIntent::MoveForward),
-                label(UserIntent::MoveBackward)
-            ));
-            ui.label(format!(
-                "{} / {}: move left/right",
-                label(UserIntent::MoveLeft),
-                label(UserIntent::MoveRight)
-            ));
-            ui.label(format!(
-                "{} / {}: move down/up",
-                label(UserIntent::MoveDown),
-                label(UserIntent::MoveUp)
-            ));
-            ui.label(format!("{}: speed boost", label(UserIntent::SpeedBoost)));
-            ui.label(format!("{}: pause/unpause", label(UserIntent::Pause)));
-            ui.label(format!(
-                "{}: rotate camera",
+            },
+        );
+    } else if let Some(settings) = settings {
+        let label = |intent| resolved_input_label(settings, intent);
+        let pair = |a, b| format!("{} / {}", label(a), label(b));
+        for (name, action, input) in [
+            (
+                "forward",
+                "Move forward / back",
+                pair(UserIntent::MoveForward, UserIntent::MoveBackward),
+            ),
+            (
+                "left",
+                "Move left / right",
+                pair(UserIntent::MoveLeft, UserIntent::MoveRight),
+            ),
+            (
+                "down",
+                "Move down / up",
+                pair(UserIntent::MoveDown, UserIntent::MoveUp),
+            ),
+            ("boost", "Move faster", label(UserIntent::SpeedBoost)),
+            ("pause", "Pause or resume", label(UserIntent::Pause)),
+            (
+                "look",
+                "Turn the camera",
                 settings
                     .label("look_button")
-                    .unwrap_or_else(|| "unbound pointer".into())
-            ));
-            ui.label("Scroll: zoom");
-        }
-
-        // Emit the typed surface-leave intent only after the view-model borrow
-        // is no longer needed by the control readout below.
-        if let Some(target) = leave_target {
-            ctx.trigger(LeaveSurface { target });
+                    .unwrap_or_else(|| "not bound".into()),
+            ),
+            ("zoom", "Zoom", "Scroll".to_owned()),
+        ] {
+            rows.value(name, action, input);
         }
     }
 }
 
-/// Producer for [`AvatarStatusView`]. Runs every `Update`: the surface
-/// readout tracks the avatar's live position, so unlike a static browser
-/// list there is no useful change-gate — but all reads are O(1)
-/// single-entity lookups (or a `single()` on the camera), not the
-/// per-frame scans the old in-paint code did.
+/// Read the avatar's status. All reads are single-entity lookups.
 pub fn populate_avatar_status_view(
     mut view: ResMut<AvatarStatusView>,
-    palette: Option<Res<lunco_theme::Theme>>,
     gravity: Option<Res<LocalGravityField>>,
     avatars: Query<Entity, (With<Embodiment>, With<LocalEmbodiment>)>,
     surface_pose: SurfacePoseQuery,
@@ -391,7 +301,6 @@ pub fn populate_avatar_status_view(
     q_name: Query<&Name>,
     q_gid: Query<&GlobalEntityId>,
 ) {
-    let _ = &palette; // colours resolved at paint; producer only records slots.
     let avatar_ent = avatars.single().ok();
     view.avatar = avatar_ent;
 
@@ -417,8 +326,8 @@ pub fn populate_avatar_status_view(
 
     // ── Surface readout ──
     view.surface = gravity.as_ref().and_then(|gf| {
-        let body = gf.body_entity?;
-        let body_id = bodies.get(body).ok()?.ephemeris_id;
+        let body = bodies.get(gf.body_entity?).ok()?;
+        let body_id = body.ephemeris_id;
         let lat_lon_height = avatar_ent.and_then(|avatar| {
             let pose = surface_pose.get(avatar)?;
             (pose.body == body_id).then_some((
@@ -428,39 +337,26 @@ pub fn populate_avatar_status_view(
             ))
         });
         Some(SurfaceInfo {
-            body: Some(body),
+            body: body.name.clone(),
             surface_g: gf.surface_g,
             lat_lon_height,
         })
     });
 
     // ── Camera mode ──
-    let (color, label, detail) = if let Ok(arm) = spring.single() {
-        (
-            ModeColor::Maroon,
-            "SPRING ARM".to_string(),
-            format!("Distance: {:.1} m", arm.distance),
-        )
-    } else if let Ok(o) = orbit.single() {
-        (
-            ModeColor::Blue,
-            "ORBIT".to_string(),
-            format!("Distance: {:.1} m", o.distance),
-        )
+    let (mode, distance) = if let Ok(arm) = spring.single() {
+        ("follows on a spring arm", Some(f64::from(arm.distance)))
+    } else if let Ok(orbit) = orbit.single() {
+        ("orbits its target", Some(f64::from(orbit.distance)))
     } else if free_flight.single().is_ok() {
-        (ModeColor::Peach, "FREE FLIGHT".to_string(), String::new())
+        ("flies freely", None)
     } else if surface.single().is_ok() {
-        (ModeColor::Yellow, "SURFACE".to_string(), String::new())
+        ("stands on the surface", None)
     } else {
-        (
-            ModeColor::Text,
-            "No active avatar".to_string(),
-            String::new(),
-        )
+        ("no active avatar", None)
     };
-    view.mode_color = color;
-    view.mode_label = label;
-    view.mode_detail = detail;
+    view.mode_label = mode.to_owned();
+    view.camera_distance = distance;
 }
 
 /// Plugin that registers avatar UI panels.
@@ -471,24 +367,27 @@ impl Plugin for AvatarUiPlugin {
         if !app.is_plugin_added::<lunco_embodiment_core::roles::EmbodimentCorePlugin>() {
             app.add_plugins(lunco_embodiment_core::roles::EmbodimentCorePlugin);
         }
-        // This World draws the toasts, so it owns their queue and command.
-        if !app.is_plugin_added::<lunco_notifications_core::NotificationsPlugin>() {
-            app.add_plugins(lunco_notifications_core::NotificationsPlugin);
-        }
         app.init_resource::<AvatarStatusView>()
             .init_resource::<RoverNameTagSettings>()
             .register_type::<RoverNameTagSettings>();
-        app.add_systems(Update, populate_avatar_status_view);
+        app.add_systems(
+            Update,
+            (populate_avatar_status_view, publish_avatar_status)
+                .chain()
+                .in_set(lunco_workbench_core::view_model::ViewModelSet)
+                .after(lunco_workbench_core::WorkbenchSnapshotPublishSet)
+                .run_if(status_visible)
+                .run_if(bevy::time::common_conditions::on_real_timer(
+                    std::time::Duration::from_secs_f32(
+                        1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ,
+                    ),
+                )),
+        );
         app.add_systems(Startup, register_avatar_settings);
         app.add_systems(
             lunco_workbench_core::SceneOverlayContextPass,
             draw_rover_name_tags,
         );
-        app.add_systems(
-            EguiPrimaryContextPass,
-            draw_notifications.in_set(lunco_workbench_core::ApplicationOverlayRenderSet),
-        );
-        app.register_panel(AvatarStatusPanel);
     }
 }
 
@@ -613,75 +512,5 @@ pub fn draw_rover_name_tags(
             egui::Color32::from_black_alpha((150.0 * fade) as u8),
         );
         painter.galley(top_left, galley, text_color);
-    }
-}
-
-/// Final seconds of a toast's lifetime over which it fades out.
-const TOAST_FADE_SECONDS: f32 = 1.0;
-
-/// Draw active [`ScreenNotifications`] toasts as a centered stack near the
-/// top of the screen, newest at the bottom; each fades out over its final second.
-///
-/// Screen-space overlay (the scene has only a `Camera3d`, so a world-anchored
-/// `Text2d` HUD never renders) registered by [`AvatarUiPlugin`]. Mission scripts
-/// drive it through rhai `notify`.
-pub fn draw_notifications(mut egui_ctx: EguiContexts, notes: Res<ScreenNotifications>) {
-    if notes.toasts.is_empty() {
-        return;
-    }
-    let Ok(ctx) = egui_ctx.ctx_mut() else { return };
-    // Toasts are opaque until their final second and fade continuously in it.
-    // Repaint every frame only while one fades; otherwise wake for the next fade.
-    let next_fade = notes
-        .toasts
-        .iter()
-        .map(|toast| toast.remaining - TOAST_FADE_SECONDS)
-        .fold(f32::INFINITY, f32::min);
-    if next_fade <= 0.0 {
-        ctx.request_repaint();
-    } else if next_fade.is_finite() {
-        ctx.request_repaint_after_secs(next_fade);
-    }
-    let painter = ctx.layer_painter(
-        lunco_theme::HudTier::General.layer(ctx, egui::Id::new("lunco_notifications")),
-    );
-    let rect = ctx.content_rect();
-    let cx = rect.center().x;
-    let mut y = rect.top() + 56.0;
-    let pad = egui::vec2(14.0, 8.0);
-
-    for t in &notes.toasts {
-        // Fully opaque until the final second, then linearly fade out.
-        let fade = (t.remaining / TOAST_FADE_SECONDS).clamp(0.0, 1.0);
-        let a = |base: f32| (base * fade) as u8;
-        // Toast backgrounds are severity-specific contrast treatments; the
-        // available theme tokens cover the corresponding semantic foregrounds.
-        let (bg, fg) = match t.kind.as_str() {
-            "success" => (
-                egui::Color32::from_rgba_unmultiplied(28, 92, 44, a(225.0)),
-                egui::Color32::from_rgba_unmultiplied(205, 255, 215, a(255.0)),
-            ),
-            "warn" => (
-                egui::Color32::from_rgba_unmultiplied(120, 88, 20, a(225.0)),
-                egui::Color32::from_rgba_unmultiplied(255, 232, 160, a(255.0)),
-            ),
-            "error" => (
-                egui::Color32::from_rgba_unmultiplied(120, 32, 32, a(225.0)),
-                egui::Color32::from_rgba_unmultiplied(255, 190, 190, a(255.0)),
-            ),
-            _ => (
-                egui::Color32::from_rgba_unmultiplied(24, 36, 58, a(225.0)),
-                egui::Color32::from_rgba_unmultiplied(196, 218, 255, a(255.0)),
-            ),
-        };
-
-        let font = lunco_theme::TypographyRole::Body.font_id(ctx.global_style().as_ref());
-        let galley = painter.layout_no_wrap(t.text.clone(), font, fg);
-        let size = galley.size();
-        let top_left = egui::pos2(cx - size.x * 0.5, y);
-        let bg_rect = egui::Rect::from_min_size(top_left, size).expand2(pad);
-        painter.rect_filled(bg_rect, 6.0, bg);
-        painter.galley(top_left, galley, fg);
-        y += size.y + pad.y * 2.0 + 8.0;
     }
 }

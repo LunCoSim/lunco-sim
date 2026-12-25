@@ -1,19 +1,14 @@
 <template>
   <property name="surface_background">var(--button-background)</property>
   <property name="surface_color">var(--muted-color)</property>
-  <property name="moon_display">none</property>
   <property name="moon_background">var(--button-background)</property>
   <property name="moon_color">var(--muted-color)</property>
-  <property name="earth_display">none</property>
   <property name="earth_background">var(--button-background)</property>
   <property name="earth_color">var(--muted-color)</property>
-  <property name="mission_card_display">none</property>
   <property name="map_top">62px</property>
-  <property name="map_display">none</property>
   <property name="map_status">NO LUNAR FIX</property>
   <property name="map_coordinates">LAT — · LON —</property>
   <property name="map_altitude">ALT —</property>
-  <property name="map_marker_display">none</property>
   <property name="map_marker_left">0%</property>
   <property name="map_marker_top">0%</property>
 
@@ -23,22 +18,22 @@
         <button id="runtime-view-mode-surface" on_press="runtime_view_surface">
           <text>Surface</text>
         </button>
-        <button id="runtime-view-mode-moon" on_press="runtime_view_moon">
+        <button id="runtime-view-mode-moon" tag:ui_show="body_moon_present" on_press="runtime_view_moon">
           <text>Moon</text>
         </button>
-        <button id="runtime-view-mode-earth" on_press="runtime_view_earth">
+        <button id="runtime-view-mode-earth" tag:ui_show="body_earth_present" on_press="runtime_view_earth">
           <text>Earth</text>
         </button>
       </node>
     </node>
 
-    <node id="runtime-mission-site-card">
+    <node id="runtime-mission-site-card" tag:ui_show="mission_view_available">
       <button id="runtime-mission-site-action" on_press="runtime_ui_authored_action" tag:action="camera.focus.mission-site">
         <text>Focus mission site</text>
       </button>
     </node>
 
-    <node id="runtime-lunar-map">
+    <node id="runtime-lunar-map" tag:ui_show="map_shown">
       <node id="runtime-lunar-map-heading">
         <text id="runtime-lunar-map-title">LUNAR MAP</text>
         <text id="runtime-lunar-map-status">{map_status}</text>
@@ -50,7 +45,7 @@
         <node id="runtime-lunar-map-latitude-south" />
         <node id="runtime-lunar-map-longitude-east" />
         <node id="runtime-lunar-map-longitude-west" />
-        <node id="runtime-lunar-map-marker" />
+        <node id="runtime-lunar-map-marker" tag:ui_show="map_marker_shown" />
       </node>
       <node id="runtime-lunar-map-footer">
         <text id="runtime-lunar-map-coordinates">{map_coordinates}</text>

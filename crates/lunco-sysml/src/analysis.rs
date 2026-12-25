@@ -103,22 +103,26 @@ pub enum TwinSysmlAnalysisState {
     Failed(Vec<String>),
 }
 
-/// Prepared Twin snapshots and their in-flight worker operations.
-#[derive(Resource)]
+/// The analysis of each mounted Twin. A clone shares the snapshots, so another
+/// World can hold a copy to read.
+#[derive(Resource, Clone, Default)]
 pub struct TwinSysmlAnalyses {
     states: BTreeMap<String, TwinSysmlAnalysisState>,
     owners: BTreeMap<String, (u64, std::path::PathBuf, String)>,
+}
+
+/// The source sets of the mounted Twins and the analyses being made of them.
+#[derive(Resource)]
+struct TwinAnalysisWork {
     source_sets: HashMap<u64, TwinAnalysisSourceSet>,
     pending: HashMap<u64, PendingAnalysis>,
     completions: Arc<Mutex<Vec<AnalysisCompletion>>>,
     next_operation: u64,
 }
 
-impl Default for TwinSysmlAnalyses {
+impl Default for TwinAnalysisWork {
     fn default() -> Self {
         Self {
-            states: BTreeMap::new(),
-            owners: BTreeMap::new(),
             source_sets: HashMap::new(),
             pending: HashMap::new(),
             completions: Arc::default(),
@@ -213,6 +217,7 @@ pub(crate) fn register(app: &mut App) {
         app.add_plugins(lunco_core_runtime::AsyncWorkAdmissionPlugin);
     }
     app.init_resource::<TwinSysmlAnalyses>()
+        .init_resource::<TwinAnalysisWork>()
         .init_resource::<lunco_core_runtime::SimulationDependencyStates>()
         .add_systems(Update, prepare_ready_sysml_analyses)
         .add_observer(clear_closed_twin_analysis)
@@ -241,6 +246,7 @@ fn prepare_twin_sysml_analysis(
     asset_server: Option<Res<AssetServer>>,
     assets: Option<Res<Assets<SysmlSource>>>,
     mut analyses: ResMut<TwinSysmlAnalyses>,
+    mut work: ResMut<TwinAnalysisWork>,
     mut dependency_states: ResMut<lunco_core_runtime::SimulationDependencyStates>,
     mut admission: ResMut<AsyncWorkAdmission>,
 ) -> Result<lunco_command_contracts::Ack, String> {
@@ -295,10 +301,10 @@ fn prepare_twin_sysml_analysis(
     }
 
     if expected.is_empty() {
-        if let Some(previous) = analyses.pending.remove(&request.twin_id) {
+        if let Some(previous) = work.pending.remove(&request.twin_id) {
             retire_pending_analysis(previous, &mut admission);
         }
-        analyses.source_sets.remove(&request.twin_id);
+        work.source_sets.remove(&request.twin_id);
         let analysis = build_analysis_snapshot(&source_identity, Vec::new());
         let source_revision = analysis.source_revision();
         analyses
@@ -320,8 +326,8 @@ fn prepare_twin_sysml_analysis(
     if assets.is_none() {
         return Err("SysML source Assets are not installed".to_owned());
     }
-    let operation = analyses.next_operation;
-    analyses.next_operation = operation
+    let operation = work.next_operation;
+    work.next_operation = operation
         .checked_add(1)
         .ok_or_else(|| "SysML analysis operation id exhausted".to_owned())?;
     let sources: Vec<SourceHandle> = expected
@@ -339,7 +345,7 @@ fn prepare_twin_sysml_analysis(
             })
         })
         .collect::<Result<_, String>>()?;
-    analyses.source_sets.insert(
+    work.source_sets.insert(
         request.twin_id,
         TwinAnalysisSourceSet {
             twin_id,
@@ -350,10 +356,10 @@ fn prepare_twin_sysml_analysis(
             sources: sources.clone(),
         },
     );
-    if let Some(previous) = analyses.pending.remove(&request.twin_id) {
+    if let Some(previous) = work.pending.remove(&request.twin_id) {
         retire_pending_analysis(previous, &mut admission);
     }
-    analyses.pending.insert(
+    work.pending.insert(
         request.twin_id,
         PendingAnalysis {
             twin_id,
@@ -392,10 +398,11 @@ fn queue_twin_sysml_analysis(
     raw_id: u64,
     awaiting_asset_refresh: HashSet<AssetId<SysmlSource>>,
     analyses: &mut TwinSysmlAnalyses,
+    work: &mut TwinAnalysisWork,
     dependency_states: &mut lunco_core_runtime::SimulationDependencyStates,
     admission: &mut AsyncWorkAdmission,
 ) {
-    let Some(source_set) = analyses.source_sets.get(&raw_id).cloned() else {
+    let Some(source_set) = work.source_sets.get(&raw_id).cloned() else {
         return;
     };
     let TwinAnalysisSourceSet {
@@ -406,9 +413,9 @@ fn queue_twin_sysml_analysis(
         display_name,
         sources,
     } = source_set;
-    let operation = analyses.next_operation;
+    let operation = work.next_operation;
     let Some(next_operation) = operation.checked_add(1) else {
-        if let Some(previous) = analyses.pending.remove(&raw_id) {
+        if let Some(previous) = work.pending.remove(&raw_id) {
             retire_pending_analysis(previous, admission);
         }
         let state = TwinSysmlAnalysisState::Failed(vec![format!(
@@ -423,11 +430,11 @@ fn queue_twin_sysml_analysis(
         }
         return;
     };
-    analyses.next_operation = next_operation;
-    if let Some(previous) = analyses.pending.remove(&raw_id) {
+    work.next_operation = next_operation;
+    if let Some(previous) = work.pending.remove(&raw_id) {
         retire_pending_analysis(previous, admission);
     }
-    analyses.pending.insert(
+    work.pending.insert(
         raw_id,
         PendingAnalysis {
             twin_id,
@@ -461,10 +468,11 @@ fn fail_pending_twin_sysml_analysis(
     raw_id: u64,
     detail: String,
     analyses: &mut TwinSysmlAnalyses,
+    work: &mut TwinAnalysisWork,
     dependency_states: &mut lunco_core_runtime::SimulationDependencyStates,
     admission: &mut AsyncWorkAdmission,
 ) {
-    let Some(pending) = analyses.pending.remove(&raw_id) else {
+    let Some(pending) = work.pending.remove(&raw_id) else {
         return;
     };
     let authority = pending.authority.clone();
@@ -490,6 +498,7 @@ fn refresh_saved_twin_sysml_source(
     registry: Res<DocumentRegistry<SysmlDocument>>,
     asset_server: Option<Res<AssetServer>>,
     mut analyses: ResMut<TwinSysmlAnalyses>,
+    mut work: ResMut<TwinAnalysisWork>,
     mut dependency_states: ResMut<lunco_core_runtime::SimulationDependencyStates>,
     mut admission: ResMut<AsyncWorkAdmission>,
 ) {
@@ -500,7 +509,7 @@ fn refresh_saved_twin_sysml_source(
         return;
     };
 
-    let refreshes: Vec<_> = analyses
+    let refreshes: Vec<_> = work
         .source_sets
         .iter()
         .filter_map(|(raw_id, source_set)| {
@@ -531,6 +540,7 @@ fn refresh_saved_twin_sysml_source(
             raw_id,
             HashSet::from([asset_id]),
             &mut analyses,
+            &mut work,
             &mut dependency_states,
             &mut admission,
         );
@@ -545,6 +555,7 @@ fn refresh_saved_twin_sysml_source(
                 raw_id,
                 message,
                 &mut analyses,
+                &mut work,
                 &mut dependency_states,
                 &mut admission,
             );
@@ -567,6 +578,7 @@ fn prepare_ready_sysml_analyses(
     mut failures: MessageReader<AssetLoadFailedEvent<SysmlSource>>,
     mut asset_events: MessageReader<AssetEvent<SysmlSource>>,
     mut analyses: ResMut<TwinSysmlAnalyses>,
+    mut work: ResMut<TwinAnalysisWork>,
     mut dependency_states: ResMut<lunco_core_runtime::SimulationDependencyStates>,
     mut admission: ResMut<AsyncWorkAdmission>,
 ) {
@@ -590,7 +602,7 @@ fn prepare_ready_sysml_analyses(
         },
     );
 
-    let mut changed_twins: Vec<_> = analyses
+    let mut changed_twins: Vec<_> = work
         .source_sets
         .iter()
         .filter(|(_, source_set)| {
@@ -604,8 +616,7 @@ fn prepare_ready_sysml_analyses(
     changed_twins.sort_unstable();
     for raw_id in changed_twins {
         let awaiting_asset_refresh = remaining_asset_refreshes(
-            analyses
-                .pending
+            work.pending
                 .get(&raw_id)
                 .map(|pending| &pending.awaiting_asset_refresh),
             &changed_assets,
@@ -615,18 +626,19 @@ fn prepare_ready_sysml_analyses(
             raw_id,
             awaiting_asset_refresh,
             &mut analyses,
+            &mut work,
             &mut dependency_states,
             &mut admission,
         );
     }
 
-    let completion_sender = Arc::clone(&analyses.completions);
-    let mut pending_ids: Vec<_> = analyses.pending.keys().copied().collect();
+    let completion_sender = Arc::clone(&work.completions);
+    let mut pending_ids: Vec<_> = work.pending.keys().copied().collect();
     pending_ids.sort_unstable();
     let mut state_updates = Vec::new();
     let mut terminal_pending_ids = Vec::new();
     for raw_id in pending_ids {
-        let Some(pending) = analyses.pending.get_mut(&raw_id) else {
+        let Some(pending) = work.pending.get_mut(&raw_id) else {
             continue;
         };
         if pending.submitted {
@@ -764,13 +776,13 @@ fn prepare_ready_sysml_analyses(
     terminal_pending_ids.sort_unstable();
     terminal_pending_ids.dedup();
     for raw_id in terminal_pending_ids {
-        if let Some(pending) = analyses.pending.remove(&raw_id) {
+        if let Some(pending) = work.pending.remove(&raw_id) {
             retire_pending_analysis(pending, &mut admission);
         }
     }
 
     let completions = {
-        let mut queue = analyses
+        let mut queue = work
             .completions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -779,7 +791,7 @@ fn prepare_ready_sysml_analyses(
         ready
     };
     for completion in completions {
-        let Some(pending) = analyses.pending.get(&completion.twin_id.raw()) else {
+        let Some(pending) = work.pending.get(&completion.twin_id.raw()) else {
             continue;
         };
         if !completion_matches(pending, &completion) {
@@ -801,7 +813,7 @@ fn prepare_ready_sysml_analyses(
             }
         }
         analyses.states.insert(completion.authority.clone(), state);
-        if let Some(pending) = analyses.pending.remove(&completion.twin_id.raw()) {
+        if let Some(pending) = work.pending.remove(&completion.twin_id.raw()) {
             retire_pending_analysis(pending, &mut admission);
         }
     }
@@ -810,11 +822,12 @@ fn prepare_ready_sysml_analyses(
 fn clear_closed_twin_analysis(
     trigger: On<TwinClosed>,
     mut analyses: ResMut<TwinSysmlAnalyses>,
+    mut work: ResMut<TwinAnalysisWork>,
     mut dependency_states: ResMut<lunco_core_runtime::SimulationDependencyStates>,
     mut admission: ResMut<AsyncWorkAdmission>,
 ) {
     let twin_id = trigger.event().twin;
-    if let Some(pending) = analyses.pending.remove(&twin_id.raw()) {
+    if let Some(pending) = work.pending.remove(&twin_id.raw()) {
         retire_pending_analysis(pending, &mut admission);
     }
     let removed: Vec<_> = analyses
@@ -830,7 +843,7 @@ fn clear_closed_twin_analysis(
             dependency_states.retire(&key);
         }
     }
-    analyses.source_sets.remove(&twin_id.raw());
+    work.source_sets.remove(&twin_id.raw());
 }
 
 #[cfg(test)]

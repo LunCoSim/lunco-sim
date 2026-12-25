@@ -6,6 +6,7 @@ use crate::oracle::SurfaceOracle;
 use bevy::math::DVec3;
 use bevy::platform::collections::HashMap;
 use lunco_terrain_core::HeightSource;
+use std::ops::ControlFlow;
 
 /// Maximum interval examinations admitted by a physical terrain query.
 #[derive(bevy::prelude::Resource, Clone, Copy, Debug)]
@@ -373,6 +374,17 @@ impl OcclusionRay {
         interval.map(|t| self.origin + self.direction * t)
     }
 
+    /// The ground rectangle under a span, inside the rectangle it was cut from.
+    fn footprint(self, interval: [f64; 2], rect: [f64; 4]) -> [f64; 4] {
+        let [a, b] = self.endpoints(interval);
+        [
+            a.x.min(b.x).clamp(rect[0], rect[2]),
+            a.z.min(b.z).clamp(rect[1], rect[3]),
+            a.x.max(b.x).clamp(rect[0], rect[2]),
+            a.z.max(b.z).clamp(rect[1], rect[3]),
+        ]
+    }
+
     fn clip(self, [mut near, mut far]: [f64; 2], rect: [f64; 4]) -> Option<[f64; 2]> {
         for axis in 0..2 {
             let origin = if axis == 0 {
@@ -435,26 +447,9 @@ impl SurfaceOracle {
             return Err("invalid terrain occlusion budget".into());
         }
         let ray = OcclusionRay { origin, direction };
-        let half = self.domain_half_extent() as f64;
-        let slab = |o: f64, d: f64| -> Option<(f64, f64)> {
-            if d == 0.0 {
-                (o.abs() <= half).then_some((f64::NEG_INFINITY, f64::INFINITY))
-            } else {
-                let a = (-half - o) / d;
-                let b = (half - o) / d;
-                Some((a.min(b), a.max(b)))
-            }
-        };
-        let (Some((xn, xf)), Some((zn, zf))) =
-            (slab(origin.x, direction.x), slab(origin.z, direction.z))
-        else {
+        let Some([near, far]) = self.domain_interval(ray)? else {
             return Ok(false);
         };
-        let mut near = xn.max(zn).max(0.0);
-        let far = xf.min(zf);
-        if near > far {
-            return Ok(false);
-        }
         if direction.x == 0.0 && direction.z == 0.0 {
             let height = self.height_at(origin.x, origin.z);
             if !height.is_finite() {
@@ -462,12 +457,8 @@ impl SurfaceOracle {
             }
             return Ok(origin.y < height || direction.y < 0.0);
         }
-        if !near.is_finite() || !far.is_finite() {
-            return Err("terrain ray interval exceeds finite coordinates".into());
-        }
         cache.prepare(self, budget.max_cached_cells);
-        let shared_regional_cells = self.has_regional_surface() && cache.batch.is_some();
-        let spacing = self.occlusion_spacing();
+        let cache_batched = cache.batch.is_some();
         let mut examined = 0;
         let mut ambiguous = false;
         let mut pending = std::collections::VecDeque::new();
@@ -539,103 +530,24 @@ impl SurfaceOracle {
                 }
                 Ok(None)
             };
-        let p = origin + direction * near;
-        let cell_axis = |v: f64, d: f64| {
-            let f = ((v + half) / spacing).clamp(0.0, (self.domain_resolution() - 1) as f64);
-            let i = if d < 0.0 {
-                f.ceil() as isize - 1
-            } else {
-                f.floor() as isize
-            };
-            i.clamp(0, self.domain_resolution() as isize - 2) as usize
-        };
-        let mut cell = [cell_axis(p.x, direction.x), cell_axis(p.z, direction.z)];
-        // Advance integer cell identities at the crossed boundaries. Recovering
-        // them from origin + direction * t can round into the cell just exited.
-        // Each iteration crosses at least one boundary, including zero-length
-        // entry spans; no offset or epsilon changes the physical ray.
         let coarse_span = bevy::log::debug_span!("terrain_occlusion_coarse_traversal").entered();
-        while near < far {
-            let exit = |axis: usize, d: f64, o: f64| {
-                if d == 0.0 {
-                    f64::INFINITY
-                } else {
-                    let i = cell[axis] + usize::from(d > 0.0);
-                    let boundary = if i == self.domain_resolution() - 1 {
-                        half
-                    } else {
-                        -half + i as f64 * spacing
-                    };
-                    (boundary - o) / d
+        let mut blocked = false;
+        self.traverse_cells(ray, [near, far], |cell, [a, b], rect| {
+            let (key, rect) = self.cell_certificate(cache_batched, ray, cell, [a, b], rect);
+            match classify(key, a, b, rect)? {
+                Some(true) => {
+                    blocked = true;
+                    return Ok(ControlFlow::Break(()));
                 }
-            };
-            let exits = [
-                exit(0, direction.x, origin.x),
-                exit(1, direction.z, origin.z),
-            ];
-            let end = far.min(exits[0]).min(exits[1]);
-            let boundary = |i: usize| {
-                if i == self.domain_resolution() - 1 {
-                    half
-                } else {
-                    -half + i as f64 * spacing
-                }
-            };
-            let rect = [
-                boundary(cell[0]),
-                boundary(cell[1]),
-                boundary(cell[0] + 1),
-                boundary(cell[1] + 1),
-            ];
-            if end > near {
-                // A regional cell may contain hundreds of finer site cells.
-                // Enclose the ray footprint, not the full coarse square, so
-                // transverse site detail cannot exhaust the fixed work quota.
-                let (key, rect) = if self.has_regional_surface() && !shared_regional_cells {
-                    let [a, b] = ray.endpoints([near, end]);
-                    let footprint = [
-                        a.x.min(b.x).clamp(rect[0], rect[2]),
-                        a.z.min(b.z).clamp(rect[1], rect[3]),
-                        a.x.max(b.x).clamp(rect[0], rect[2]),
-                        a.z.max(b.z).clamp(rect[1], rect[3]),
-                    ];
-                    (
-                        CellBoundsKey::Rectangle {
-                            cell,
-                            coordinates: footprint.map(f64::to_bits),
-                        },
-                        footprint,
-                    )
-                } else {
-                    (
-                        CellBoundsKey::Cell {
-                            x: cell[0],
-                            z: cell[1],
-                        },
-                        rect,
-                    )
-                };
-                match classify(key, near, end, rect)? {
-                    Some(true) => return Ok(true),
-                    Some(false) => {}
-                    None => pending.push_back((cell, near, end, 0, rect)),
-                }
+                Some(false) => {}
+                None => pending.push_back((cell, a, b, 0, rect)),
             }
-            near = near.max(end);
-            if near >= far {
-                break;
-            }
-            for axis in 0..2 {
-                if exits[axis] <= end {
-                    let d = if axis == 0 { direction.x } else { direction.z };
-                    cell[axis] = cell[axis]
-                        .checked_add_signed(if d > 0.0 { 1 } else { -1 })
-                        .filter(|index| *index < self.domain_resolution() - 1)
-                        .ok_or("terrain cell traversal left its clipped interval")?;
-                }
-            }
-        }
+            Ok(ControlFlow::Continue(()))
+        })?;
         drop(coarse_span);
+        if blocked {
+            return Ok(true);
+        }
         // Search all coarse cells before refining uncertain boundaries. A
         // grazing contact must not consume the budget before a later definite
         // blocker can be found. Breadth-first refinement has the same property
@@ -691,7 +603,313 @@ impl SurfaceOracle {
             Ok(false)
         }
     }
+
+    /// The part of a ray above the surface's domain, or `None` when it misses it.
+    fn domain_interval(&self, ray: OcclusionRay) -> Result<Option<[f64; 2]>, String> {
+        let half = self.domain_half_extent() as f64;
+        let slab = |o: f64, d: f64| -> Option<(f64, f64)> {
+            if d == 0.0 {
+                (o.abs() <= half).then_some((f64::NEG_INFINITY, f64::INFINITY))
+            } else {
+                let a = (-half - o) / d;
+                let b = (half - o) / d;
+                Some((a.min(b), a.max(b)))
+            }
+        };
+        let (Some((xn, xf)), Some((zn, zf))) = (
+            slab(ray.origin.x, ray.direction.x),
+            slab(ray.origin.z, ray.direction.z),
+        ) else {
+            return Ok(None);
+        };
+        let near = xn.max(zn).max(0.0);
+        let far = xf.min(zf);
+        if near > far {
+            return Ok(None);
+        }
+        let vertical = ray.direction.x == 0.0 && ray.direction.z == 0.0;
+        if !vertical && (!near.is_finite() || !far.is_finite()) {
+            return Err("terrain ray interval exceeds finite coordinates".into());
+        }
+        Ok(Some([near, far]))
+    }
+
+    /// Visit every raster cell under a ray in order, with the ray's span over
+    /// it and the cell's rectangle, until the visitor breaks.
+    fn traverse_cells(
+        &self,
+        ray: OcclusionRay,
+        [mut near, far]: [f64; 2],
+        mut visit: impl FnMut([usize; 2], [f64; 2], [f64; 4]) -> Result<ControlFlow<()>, String>,
+    ) -> Result<(), String> {
+        let OcclusionRay { origin, direction } = ray;
+        let half = self.domain_half_extent() as f64;
+        let spacing = self.occlusion_spacing();
+        let last = self.domain_resolution() - 1;
+        let p = origin + direction * near;
+        let cell_axis = |v: f64, d: f64| {
+            let f = ((v + half) / spacing).clamp(0.0, last as f64);
+            let i = if d < 0.0 {
+                f.ceil() as isize - 1
+            } else {
+                f.floor() as isize
+            };
+            i.clamp(0, last as isize - 1) as usize
+        };
+        let boundary = |i: usize| {
+            if i == last {
+                half
+            } else {
+                -half + i as f64 * spacing
+            }
+        };
+        let mut cell = [cell_axis(p.x, direction.x), cell_axis(p.z, direction.z)];
+        // Advance integer cell identities at the crossed boundaries. Recovering
+        // them from origin + direction * t can round into the cell just exited.
+        // Each iteration crosses at least one boundary, including zero-length
+        // entry spans; no offset or epsilon changes the physical ray.
+        while near < far {
+            let exit = |axis: usize, d: f64, o: f64| {
+                if d == 0.0 {
+                    f64::INFINITY
+                } else {
+                    (boundary(cell[axis] + usize::from(d > 0.0)) - o) / d
+                }
+            };
+            let exits = [
+                exit(0, direction.x, origin.x),
+                exit(1, direction.z, origin.z),
+            ];
+            let end = far.min(exits[0]).min(exits[1]);
+            if end > near {
+                let rect = [
+                    boundary(cell[0]),
+                    boundary(cell[1]),
+                    boundary(cell[0] + 1),
+                    boundary(cell[1] + 1),
+                ];
+                if visit(cell, [near, end], rect)?.is_break() {
+                    return Ok(());
+                }
+            }
+            near = near.max(end);
+            if near >= far {
+                break;
+            }
+            for axis in 0..2 {
+                if exits[axis] <= end {
+                    let d = if axis == 0 { direction.x } else { direction.z };
+                    cell[axis] = cell[axis]
+                        .checked_add_signed(if d > 0.0 { 1 } else { -1 })
+                        .filter(|index| *index < last)
+                        .ok_or("terrain cell traversal left its clipped interval")?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The enclosure that stands for a whole cell crossing. A regional cell may
+    /// contain hundreds of finer site cells: outside a batch, which shares cell
+    /// enclosures, only the ray's footprint is enclosed, so transverse site
+    /// detail cannot exhaust the fixed work quota.
+    fn cell_certificate(
+        &self,
+        batched: bool,
+        ray: OcclusionRay,
+        cell: [usize; 2],
+        interval: [f64; 2],
+        rect: [f64; 4],
+    ) -> (CellBoundsKey, [f64; 4]) {
+        if !self.has_regional_surface() || batched {
+            return (
+                CellBoundsKey::Cell {
+                    x: cell[0],
+                    z: cell[1],
+                },
+                rect,
+            );
+        }
+        let footprint = ray.footprint(interval, rect);
+        (
+            CellBoundsKey::Rectangle {
+                cell,
+                coordinates: footprint.map(f64::to_bits),
+            },
+            footprint,
+        )
+    }
+
+    /// The slope of the terrain skyline seen from `origin` along the horizontal
+    /// unit vector `heading`, for a target whose disc spans the slopes `low` to
+    /// `high`. Every ray in that vertical plane passes over the same ground, so
+    /// one walk replaces a march for each of them.
+    ///
+    /// Returns positive infinity when the skyline reaches `high`, a slope within
+    /// `tolerance` of the true one when it rises above `low`, and negative
+    /// infinity when it does not, to the same tolerance. Like [`Self::occludes_ray`] it depends
+    /// on the surface and the arguments only, and fails instead of guessing when
+    /// its work quota ends.
+    #[allow(clippy::too_many_arguments)]
+    pub fn skyline_slope(
+        &self,
+        origin: DVec3,
+        heading: DVec3,
+        [low, high]: [f64; 2],
+        tolerance: f64,
+        budget: SurfaceOcclusionBudget,
+        remaining: &mut usize,
+        cache: &mut SurfaceOcclusionCache,
+    ) -> Result<f64, String> {
+        if !origin.is_finite()
+            || !heading.is_finite()
+            || heading.y != 0.0
+            || (heading.length_squared() - 1.0).abs() > 1.0e-8
+            || !low.is_finite()
+            || high.is_nan()
+            || low >= high
+            || !tolerance.is_finite()
+            || tolerance <= 0.0
+        {
+            return Err("terrain skyline requires a finite horizontal heading and range".into());
+        }
+        if budget.max_cached_cells == 0 {
+            return Err("invalid terrain occlusion budget".into());
+        }
+        let ray = OcclusionRay {
+            origin,
+            direction: heading,
+        };
+        let Some(interval) = self.domain_interval(ray)? else {
+            return Ok(f64::NEG_INFINITY);
+        };
+        cache.prepare(self, budget.max_cached_cells);
+        let batched = cache.batch.is_some();
+        let spend = |remaining: &mut usize| {
+            *remaining = remaining
+                .checked_sub(1)
+                .ok_or("solar fixed-tick interval budget exceeded")?;
+            Ok::<_, String>(())
+        };
+        // Steepest slope to a height anywhere on a span of distances.
+        let steepest = |height: f64, [a, b]: [f64; 2]| {
+            let rise = height - origin.y;
+            let distance = if rise > 0.0 { a } else { b };
+            if rise == 0.0 { 0.0 } else { rise / distance }
+        };
+        // The skyline is at least `reached`; no open span rises above its `limit`.
+        let mut reached = low;
+        let mut open = std::collections::BinaryHeap::new();
+        let mut order = 0;
+        self.traverse_cells(ray, interval, |cell, span, rect| {
+            spend(remaining)?;
+            let (key, enclosed) = self.cell_certificate(batched, ray, cell, span, rect);
+            let bounds = cache.bounds(self, key, enclosed, budget.max_cached_cells, remaining)?;
+            if bounds.iter().any(|bound| bound.is_nan()) {
+                return Err("non-finite terrain sample".into());
+            }
+            reached = reached.max(steepest(bounds[0], span));
+            let limit = steepest(bounds[1], span);
+            if limit > reached {
+                open.push(SkylineSpan {
+                    limit,
+                    order,
+                    cell,
+                    span,
+                    rect,
+                    exact: false,
+                });
+                order += 1;
+            }
+            Ok(if reached >= high {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            })
+        })?;
+        while reached < high {
+            // The steepest open span decides; the others cannot rise above it.
+            let limit = open.peek().map_or(reached, |top| top.limit.min(high));
+            if limit - reached <= tolerance {
+                return Ok(if reached > low {
+                    0.5 * (reached + limit.max(reached))
+                } else {
+                    f64::NEG_INFINITY
+                });
+            }
+            let Some(top) = open.pop() else {
+                return Err("terrain skyline search lost its open spans".into());
+            };
+            // A cell enclosure includes terrain beside the ray: enclose the ground
+            // under the span itself before cutting it.
+            let [a, b] = top.span;
+            let middle = a + (b - a) * 0.5;
+            let spans = if !top.exact {
+                [Some([a, b]), None]
+            } else if middle > a && middle < b {
+                [Some([a, middle]), Some([middle, b])]
+            } else {
+                return Err("terrain grazing skyline could not be certified".into());
+            };
+            for span in spans.into_iter().flatten() {
+                spend(remaining)?;
+                let bounds =
+                    self.height_bounds_in_cell(top.cell, ray.footprint(span, top.rect), remaining)?;
+                let point = origin + heading * span[1];
+                let height = self.height_at(point.x, point.z);
+                if !height.is_finite() || bounds.iter().any(|bound| bound.is_nan()) {
+                    return Err("non-finite terrain sample".into());
+                }
+                reached = reached
+                    .max(steepest(bounds[0], span))
+                    .max(steepest(height, [span[1]; 2]));
+                let limit = steepest(bounds[1], span);
+                if limit > reached {
+                    open.push(SkylineSpan {
+                        limit,
+                        order,
+                        cell: top.cell,
+                        span,
+                        rect: top.rect,
+                        exact: true,
+                    });
+                    order += 1;
+                }
+            }
+        }
+        Ok(f64::INFINITY)
+    }
 }
+
+/// A stretch of ground whose slope is not known closely enough yet.
+struct SkylineSpan {
+    limit: f64,
+    order: usize,
+    cell: [usize; 2],
+    span: [f64; 2],
+    rect: [f64; 4],
+    /// Whether `limit` encloses only the ground under the span.
+    exact: bool,
+}
+
+impl Ord for SkylineSpan {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.limit
+            .total_cmp(&other.limit)
+            .then(other.order.cmp(&self.order))
+    }
+}
+impl PartialOrd for SkylineSpan {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl PartialEq for SkylineSpan {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+impl Eq for SkylineSpan {}
 
 #[cfg(test)]
 mod tests {
@@ -1381,6 +1599,79 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The skyline must separate blocked from clear rays exactly where the ray
+    /// march finds the change, for every heading and also for a grazing Sun.
+    #[test]
+    fn skyline_separates_blocked_from_clear_rays() {
+        let surface = SurfaceOracle::new(
+            Arc::new(HeightGrid::new_flat(257, 512.0)),
+            vec![HeightContribution {
+                modifier: Arc::new(lunco_terrain_core::Overzoom::default()),
+                content_key: 7,
+            }],
+        );
+        let budget = SurfaceOcclusionBudget {
+            max_intervals: 1 << 20,
+            ..Default::default()
+        };
+        let radius = 0.265_f64.to_radians();
+        let tolerance = radius / 256.0;
+        let mut warm = SurfaceOcclusionCache::default();
+        let mut inside = 0;
+        for step in 0..48 {
+            let azimuth = step as f64 / 48.0 * std::f64::consts::TAU;
+            let heading = DVec3::new(azimuth.cos(), 0.0, azimuth.sin());
+            for (x, z) in [(-60.0, 20.0), (35.0, -80.0)] {
+                let origin = DVec3::new(x, surface.height_at(x, z) + 0.4, z);
+                for elevation in [0.0_f64, 0.01, 0.05] {
+                    let range = [(elevation - radius).tan(), (elevation + radius).tan()];
+                    let sample = |cache: &mut SurfaceOcclusionCache| {
+                        let mut remaining = 1 << 24;
+                        cache.begin_batch();
+                        let slope = surface
+                            .skyline_slope(
+                                origin,
+                                heading,
+                                range,
+                                tolerance,
+                                budget,
+                                &mut remaining,
+                                cache,
+                            )
+                            .unwrap();
+                        (slope, remaining)
+                    };
+                    let (skyline, used) = sample(&mut SurfaceOcclusionCache::default());
+                    assert_eq!(
+                        (skyline, used),
+                        sample(&mut warm),
+                        "an earlier walk must not change the answer or its cost"
+                    );
+                    let blocked = |slope: f64| {
+                        surface
+                            .occludes_ray(
+                                origin,
+                                (heading + DVec3::Y * slope).normalize(),
+                                budget,
+                                &mut (1 << 24),
+                                &mut SurfaceOcclusionCache::default(),
+                            )
+                            .unwrap()
+                    };
+                    if skyline == f64::INFINITY {
+                        assert!(blocked(range[1] - tolerance));
+                    } else if skyline == f64::NEG_INFINITY {
+                        assert!(!blocked(range[0] + tolerance));
+                    } else {
+                        inside += 1;
+                        assert!(blocked(skyline - tolerance) && !blocked(skyline + tolerance));
+                    }
+                }
+            }
+        }
+        assert!(inside > 10, "the fixture must put skylines inside the disc");
     }
 
     #[test]

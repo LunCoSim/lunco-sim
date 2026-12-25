@@ -9,7 +9,7 @@ def Xform "SkidRover" (
     doc = "Four-wheel skid-steer lunar rover with selectable raycast or joint-based drivetrain."
     kind = "assembly"
     prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysxRigidBodyAPI", "PhysicsMassAPI", "PhysxVehicleContextAPI", "LunCoCatalogAPI", "CollectionAPI:components", "PhysxVehicleAPI"]
-    prepend references = @lunco://components/mobility/drive_laws/modelica_skid.usda@</DriveLaw>
+    prepend references = [@lunco://components/mobility/drive_laws/modelica_skid.usda@</DriveLaw>, @lunco://components/mobility/running_gear.usda@</FourWheel>]
     prepend variantSets = ["drivetrain", "power", "generation", "thermal"]
     variants = { string "drivetrain" = "raycast"; string "generation" = "none"; string "power" = "battery"; string "thermal" = "none" }
 )
@@ -255,7 +255,7 @@ def Xform "SkidRover" (
             custom double outputs:solar_available_power
             double outputs:solar_available_power.connect = </SkidRover/SolarPanel.outputs:available_power_w>
             def Xform "SolarPanel" (
-                prepend references = @lunco://components/power/solar_panel.usda@</SolarPanel>
+                prepend references = @lunco://components/power/rover_array.usda@</SkidArray>
             )
             {
                 double3 xformOp:translate = (0.0, 0.2, 0.0)
@@ -272,24 +272,9 @@ def Xform "SkidRover" (
                 double inputs:target_mount_y.connect = </SkidRover.inputs:target_mount_y>
                 custom double inputs:target_mount_z
                 double inputs:target_mount_z.connect = </SkidRover.inputs:target_mount_z>
-                double parameters:area = 5.76 (
-                    doc = "Collecting area of the deck-sized array: the 1.8 m x 3.2 m PanelSurface authored below."
-                )
                 custom double parameters:v_mp = 32.0 (
                     doc = "Direct-energy-transfer array strung for the 28 V bus: its maximum-power voltage sits above the 24.5 V to 31.5 V battery range, so the bus draws near-peak current without a converter."
                 )
-                over "PanelFrame"
-                {
-                    double3 xformOp:scale = (1.9, 0.02, 3.3)
-                }
-                over "PanelSurface"
-                {
-                    double3 xformOp:scale = (1.8, 0.003, 3.2)
-                }
-                over "Environment"
-                {
-                    point3f[] points = [(-0.6000000238418579, 0.014499999582767487, -1.100000023841858), (0.0, 0.014499999582767487, -1.100000023841858), (0.6000000238418579, 0.014499999582767487, -1.100000023841858), (-0.6000000238418579, 0.014499999582767487, 0.0), (0.0, 0.014499999582767487, 0.0), (0.6000000238418579, 0.014499999582767487, 0.0), (-0.6000000238418579, 0.014499999582767487, 1.100000023841858), (0.0, 0.014499999582767487, 1.100000023841858), (0.6000000238418579, 0.014499999582767487, 1.100000023841858)]
-                }
             }
         }
     }
@@ -482,11 +467,6 @@ def Xform "SkidRover" (
                 color3f inputs:accent_color = (0.7200000286102295, 0.1599999964237213, 0.11999999731779099)
             }
         }
-        def Xform "Trim" (
-            prepend references = @lunco://components/mobility/chassis/box_trim.usda@</ChassisTrim>
-        )
-        {
-        }
     }
     def Xform "Headlight_L" (
         prepend references = @lunco://components/lights/headlight.usda@</Headlight>
@@ -503,224 +483,6 @@ def Xform "SkidRover" (
         double3 xformOp:translate = (0.8, 0.2, -1.75)
         double3 xformOp:rotateXYZ = (-15.0, 0.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-    }
-    def Xform "Suspension_FL" (
-        prepend references = @lunco://components/mobility/suspensions/physical_carrier.usda@</SuspensionCarrier>
-    )
-    {
-        double3 xformOp:translate = (-1.0, -0.65, -1.225)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-        def Cylinder "Wheel_FL" (
-            prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-            prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
-        )
-        {
-            double3 xformOp:translate = (0.0, 0.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
-            int physxVehicleWheelAttachment:index = 0
-            float physxVehicleWheel:moi = 6.800000190734863
-            double inputs:drive
-            double inputs:drive.connect = </SkidRover/Shaft_FL.outputs:torque>
-            def Xform "Hub" (
-                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-            )
-            {
-                custom double3 xformOp:translate = (-0.15, 0.0, 0.0)
-                custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-            }
-            def Xform "Tread" (
-                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-            )
-            {
-                custom double3 xformOp:scale = (0.3, 0.4, 0.4)
-                uniform token[] xformOpOrder = ["xformOp:scale"]
-            }
-            over "SuspensionPiston"
-            {
-                def Cylinder "Spindle" (
-                    prepend apiSchemas = ["MaterialBindingAPI"]
-                )
-                {
-                    uniform token axis = "X"
-                    double height = 0.17
-                    double radius = 0.065
-                    custom bool physics:collisionEnabled = false
-                    custom double3 xformOp:translate = (0.199, -0.1, 0.0)
-                    uniform token[] xformOpOrder = ["xformOp:translate"]
-                    custom rel material:binding = </SkidRover/Looks/MachinedAlloy>
-                }
-            }
-        }
-        def Xform "Guide" (
-            prepend references = @lunco://components/mobility/suspensions/slide_guide.usda@</SlideGuide>
-        )
-        {
-            custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
-        }
-    }
-    def Xform "Suspension_FR" (
-        prepend references = @lunco://components/mobility/suspensions/physical_carrier.usda@</SuspensionCarrier>
-    )
-    {
-        double3 xformOp:translate = (1.0, -0.65, -1.225)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-        def Cylinder "Wheel_FR" (
-            prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-            prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
-        )
-        {
-            double3 xformOp:translate = (0.0, 0.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
-            int physxVehicleWheelAttachment:index = 1
-            float physxVehicleWheel:moi = 6.800000190734863
-            double inputs:drive
-            double inputs:drive.connect = </SkidRover/Shaft_FR.outputs:torque>
-            def Xform "Hub" (
-                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-            )
-            {
-                custom double3 xformOp:translate = (0.15, 0.0, 0.0)
-                uniform token[] xformOpOrder = ["xformOp:translate"]
-            }
-            def Xform "Tread" (
-                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-            )
-            {
-                custom double3 xformOp:scale = (0.3, 0.4, 0.4)
-                uniform token[] xformOpOrder = ["xformOp:scale"]
-            }
-            over "SuspensionPiston"
-            {
-                def Cylinder "Spindle" (
-                    prepend apiSchemas = ["MaterialBindingAPI"]
-                )
-                {
-                    uniform token axis = "X"
-                    double height = 0.17
-                    double radius = 0.065
-                    custom bool physics:collisionEnabled = false
-                    custom double3 xformOp:translate = (-0.199, -0.1, 0.0)
-                    uniform token[] xformOpOrder = ["xformOp:translate"]
-                    custom rel material:binding = </SkidRover/Looks/MachinedAlloy>
-                }
-            }
-        }
-        def Xform "Guide" (
-            prepend references = @lunco://components/mobility/suspensions/slide_guide.usda@</SlideGuide>
-        )
-        {
-        }
-    }
-    def Xform "Suspension_RL" (
-        prepend references = @lunco://components/mobility/suspensions/physical_carrier.usda@</SuspensionCarrier>
-    )
-    {
-        double3 xformOp:translate = (-1.0, -0.65, 1.225)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-        def Cylinder "Wheel_RL" (
-            prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-            prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
-        )
-        {
-            double3 xformOp:translate = (0.0, 0.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
-            int physxVehicleWheelAttachment:index = 2
-            float physxVehicleWheel:moi = 6.800000190734863
-            double inputs:drive
-            double inputs:drive.connect = </SkidRover/Shaft_RL.outputs:torque>
-            def Xform "Hub" (
-                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-            )
-            {
-                custom double3 xformOp:translate = (-0.15, 0.0, 0.0)
-                custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-            }
-            def Xform "Tread" (
-                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-            )
-            {
-                custom double3 xformOp:scale = (0.3, 0.4, 0.4)
-                uniform token[] xformOpOrder = ["xformOp:scale"]
-            }
-            over "SuspensionPiston"
-            {
-                def Cylinder "Spindle" (
-                    prepend apiSchemas = ["MaterialBindingAPI"]
-                )
-                {
-                    uniform token axis = "X"
-                    double height = 0.17
-                    double radius = 0.065
-                    custom bool physics:collisionEnabled = false
-                    custom double3 xformOp:translate = (0.199, -0.1, 0.0)
-                    uniform token[] xformOpOrder = ["xformOp:translate"]
-                    custom rel material:binding = </SkidRover/Looks/MachinedAlloy>
-                }
-            }
-        }
-        def Xform "Guide" (
-            prepend references = @lunco://components/mobility/suspensions/slide_guide.usda@</SlideGuide>
-        )
-        {
-            custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
-        }
-    }
-    def Xform "Suspension_RR" (
-        prepend references = @lunco://components/mobility/suspensions/physical_carrier.usda@</SuspensionCarrier>
-    )
-    {
-        double3 xformOp:translate = (1.0, -0.65, 1.225)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-        def Cylinder "Wheel_RR" (
-            prepend apiSchemas = ["PhysxVehicleWheelAttachmentAPI", "PhysxVehicleWheelAPI"]
-            prepend references = [@lunco://components/mobility/wheel.usda@</Wheel>, @lunco://components/mobility/suspensions/standard.usda@</Suspension>]
-        )
-        {
-            double3 xformOp:translate = (0.0, 0.0, 0.0)
-            uniform token[] xformOpOrder = ["xformOp:translate"]
-            int physxVehicleWheelAttachment:index = 3
-            float physxVehicleWheel:moi = 6.800000190734863
-            double inputs:drive
-            double inputs:drive.connect = </SkidRover/Shaft_RR.outputs:torque>
-            def Xform "Hub" (
-                prepend references = @lunco://components/mobility/hub_cover.usda@</HubCover>
-            )
-            {
-                custom double3 xformOp:translate = (0.15, 0.0, 0.0)
-                uniform token[] xformOpOrder = ["xformOp:translate"]
-            }
-            def Xform "Tread" (
-                prepend references = @lunco://components/mobility/wheel_tread.usda@</WheelTread>
-            )
-            {
-                custom double3 xformOp:scale = (0.3, 0.4, 0.4)
-                uniform token[] xformOpOrder = ["xformOp:scale"]
-            }
-            over "SuspensionPiston"
-            {
-                def Cylinder "Spindle" (
-                    prepend apiSchemas = ["MaterialBindingAPI"]
-                )
-                {
-                    uniform token axis = "X"
-                    double height = 0.17
-                    double radius = 0.065
-                    custom bool physics:collisionEnabled = false
-                    custom double3 xformOp:translate = (-0.199, -0.1, 0.0)
-                    uniform token[] xformOpOrder = ["xformOp:translate"]
-                    custom rel material:binding = </SkidRover/Looks/MachinedAlloy>
-                }
-            }
-        }
-        def Xform "Guide" (
-            prepend references = @lunco://components/mobility/suspensions/slide_guide.usda@</SlideGuide>
-        )
-        {
-        }
     }
     def Xform "Motor_FL" (
         prepend references = @lunco://components/mobility/motor.usda@</Motor>
@@ -932,49 +694,36 @@ def Xform "SkidRover" (
         {
         }
     }
-    def Scope "Looks"
+    over "Suspension_FL"
     {
-        def Material "MachinedAlloy" (
-            prepend references = @lunco://materials/vehicle_finishes.usda@</VehicleFinishes/MachinedAlloy>
-        )
+        over "Wheel_FL"
         {
+            double inputs:drive
+            double inputs:drive.connect = </SkidRover/Shaft_FL.outputs:torque>
         }
     }
-    def Xform "Cradle_FL" (
-        prepend references = @lunco://components/mobility/drive_cradle.usda@</DriveCradle>
-    )
+    over "Suspension_FR"
     {
-        custom double3 xformOp:translate = (0.0, 0.0, -1.225)
-        custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        over "Wheel_FR"
+        {
+            double inputs:drive
+            double inputs:drive.connect = </SkidRover/Shaft_FR.outputs:torque>
+        }
     }
-    def Xform "Cradle_RL" (
-        prepend references = @lunco://components/mobility/drive_cradle.usda@</DriveCradle>
-    )
+    over "Suspension_RL"
     {
-        custom double3 xformOp:translate = (0.0, 0.0, 1.225)
-        custom double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
-        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        over "Wheel_RL"
+        {
+            double inputs:drive
+            double inputs:drive.connect = </SkidRover/Shaft_RL.outputs:torque>
+        }
     }
-    def Xform "Cradle_FR" (
-        prepend references = @lunco://components/mobility/drive_cradle.usda@</DriveCradle>
-    )
+    over "Suspension_RR"
     {
-        custom double3 xformOp:translate = (0.0, 0.0, -1.225)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-    }
-    def Xform "Cradle_RR" (
-        prepend references = @lunco://components/mobility/drive_cradle.usda@</DriveCradle>
-    )
-    {
-        custom double3 xformOp:translate = (0.0, 0.0, 1.225)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
-    }
-    def Xform "AftServicePack" (
-        prepend references = @lunco://components/mobility/chassis/aft_service_pack.usda@</AftServicePack>
-    )
-    {
-        custom double3 xformOp:translate = (0.0, 0.0, 1.75)
-        uniform token[] xformOpOrder = ["xformOp:translate"]
+        over "Wheel_RR"
+        {
+            double inputs:drive
+            double inputs:drive.connect = </SkidRover/Shaft_RR.outputs:torque>
+        }
     }
 }

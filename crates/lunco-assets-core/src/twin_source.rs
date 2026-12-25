@@ -53,7 +53,7 @@ pub struct TwinReadScope {
 }
 
 impl TwinReadScope {
-    pub(crate) fn root(&self) -> &Path {
+    pub fn root(&self) -> &Path {
         &self.root
     }
     /// The `twin://` identity of a file inside this Twin, `None` for any other
@@ -1244,7 +1244,7 @@ impl TwinRoots {
     /// Whether this logical Twin path is owned by a manifest-declared route.
     /// This lets USD search-path preparation prefer an explicit dataset owner
     /// over an incidental layer-relative copy.
-    pub(crate) fn has_asset_route(
+    pub fn has_asset_route(
         &self,
         authority: &str,
         relative: &Path,

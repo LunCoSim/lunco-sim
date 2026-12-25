@@ -1,0 +1,15 @@
+<template>
+  <property name="key">—</property>
+  <property name="title">—</property>
+  <property name="text">—</property>
+  <property name="hint">—</property>
+
+  <node tag:class="palette-component">
+    <node tag:class="palette-copy" tag:ui_drag_action="palette.drag" tag:component="{key}" tag:ui_tooltip="{hint}">
+      <text tag:class="palette-name">{title}</text>
+      <node><text tag:class="panel-note">{text}</text></node>
+    </node>
+    <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="palette.add" tag:component="{key}"
+            tag:aria_description="{title}" tag:ui_tooltip="Add to the active model"><text>Add</text></button>
+  </node>
+</template>

@@ -32,7 +32,8 @@ export LUNCOSIM_EPHEMERAL_SETTINGS=1
 export LUNCOSIM_ISOLATED_RUN=1
 
 BIN="${LUNCOSIM_BIN:-target/debug/luncosim}"
-RENDER_TIMEOUT="${RENDER_TIMEOUT:-120}"
+# Ends a hung process. A test that waits for loading reports its own stall.
+RENDER_TIMEOUT="${RENDER_TIMEOUT:-900}"
 RENDER_FRAMES="${RENDER_FRAMES:-3}"
 RENDER_SIZE="${RENDER_SIZE:-320x180}"
 RENDER_QUALITY="${RENDER_QUALITY:-high}"
@@ -120,8 +121,12 @@ LIST_OUTPUT="$("$BIN" test --list)" || {
     exit 2
 }
 SCENES=()
-while IFS=$'\t' read -r kind scene; do
+while IFS=$'\t' read -r kind scene missing; do
     [[ "$kind" == "graphics" && -n "${scene:-}" ]] || continue
+    if [[ -n "$missing" ]]; then
+        echo "==> SKIP $(basename "$scene" .usda) — needs $missing"
+        continue
+    fi
     SCENES+=("$scene")
 done <<< "$LIST_OUTPUT"
 if [[ -n "$FILTER" ]]; then
@@ -213,7 +218,7 @@ for scene in "${SCENES[@]}"; do
         fi
     fi
 
-    if [[ -z "$reason" && "$name" =~ ^(noise_continuity|terrain_normal_transform|shadow_cache_sampling)$ ]]; then
+    if [[ -z "$reason" && "$name" =~ ^(noise_continuity|regolith_detail_edges|terrain_normal_transform|shadow_cache_sampling)$ ]]; then
         # Numerical GPU panels turn red on a contract violation. Ignore the
         # frame margin; the authored panel covers the central half.
         read -r green_min red_max < <(

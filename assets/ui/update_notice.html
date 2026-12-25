@@ -1,0 +1,18 @@
+<template>
+  <property name="text">—</property>
+  <property name="error">—</property>
+
+  <node id="update-notice-root" pickable="true false">
+    <text id="update-notice-title">LunCoSim update</text>
+    <text id="update-notice-text">{text}</text>
+    <text id="update-notice-error" tag:ui_show="failed">{error}</text>
+    <node id="update-notice-track" tag:ui_show="step=wait"><node id="update-notice-fill" /></node>
+    <node id="update-notice-actions">
+      <button tag:ui_show="step=download" on_press="runtime_ui_authored_action" tag:action="system.update.download" tag:class="system-button"><text>Download update</text></button>
+      <button tag:ui_show="step=retry_download" on_press="runtime_ui_authored_action" tag:action="system.update.download" tag:class="system-button"><text>Retry download</text></button>
+      <button tag:ui_show="step=install" on_press="runtime_ui_authored_action" tag:action="system.update.install" tag:class="system-button"><text>Install and restart</text></button>
+      <button tag:ui_show="step=retry_install" on_press="runtime_ui_authored_action" tag:action="system.update.install" tag:class="system-button"><text>Retry install and restart</text></button>
+      <button on_press="runtime_ui_authored_action" tag:action="system.update.later" tag:class="system-button"><text>Later</text></button>
+    </node>
+  </node>
+</template>

@@ -24,13 +24,15 @@ part of the failure.
 For a Twin-specific keymap, declare `input_bindings = "<file>.json"` in the
 `twin.toml` [documents] table; the file has `kind: "lunco.input-bindings.v1"`
 and semantic bindings/chords or `command_bindings`. Settings → Keybindings edits
-the global map through typed setters. A Twin chord displaces conflicting global
+the global map through typed setters, and its controls are pressed and typed in
+with the runtime UI test commands on surface `input_keybindings`. A Twin chord displaces conflicting global
 chords only in the effective map; inspect `InspectInputBindings` and Recent Events
 for the winning and displaced identities. Command shortcuts use reflected command
 dispatch, including terminal rejection reporting.
 Normal Twin loading discovers it. `InputBindingsSettings` retains user
 preferences; all input consumers and `input_binding(...)` read the composed
-`ActiveInputBindings`. Omitted entries inherit; explicit empty lists unbind.
+`ActiveInputBindings`. The window owns rebinding; the simulation's scripts see it
+a few updates after the command succeeds, so wait for the new label. Omitted entries inherit; explicit empty lists unbind.
 Verify a fresh direct `OpenTwin` without launcher configuration, actual actuator
 response and release, then replacement/restoration of user bindings. Scene
 profiles must never be copied into the global settings file.
@@ -50,20 +52,6 @@ measures completed simulation time without a forced frame cadence or API wake-up
 After publishing or switching a surface, capture its rendered layout before
 injecting pointer input. A command acknowledgement precedes widget layout and
 does not establish a hit target.
-
-For shared resource-window layout, run
-`scripts/api/test_resource_preview_layout.py` with `LUNCOSIM_BIN`, an explicit
-free `LUNCOSIM_API_PORT`, and a fresh `LUNCOSIM_PREVIEW_TEST_OUTPUT` directory.
-Supply `--uri-point X Y` and `--text-point X Y` measured from a current capture,
-converting screenshot physical pixels to logical window coordinates with the
-window's scale factor. The driver records these points and disables throttling
-for its timed gestures. Do not infer widget positions from screenshot dimensions.
-Repeat with `--compact` for the 960x540 production window profile. Inspect all
-captures: the four colored image corners, title/close controls, long URI hover
-text/copy action, text-size notice and image-after-text transition must remain reachable
-inside the window. The capture driver's exit status verifies lifecycle and
-render-log health; it is not an automatic layout verdict. Browser HTTP byte
-allocation remains a separate TODO in the asset-resolution review.
 
 Build or resolve the production binary as `LUNCOSIM_BIN`, launch exactly one
 windowed `luncosim` process with an explicit free API port, and wait for

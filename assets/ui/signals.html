@@ -1,0 +1,49 @@
+<template>
+  <!-- The Signals panel (crates/lunco-viz/src/telemetry_browser.rs). -->
+  <property name="note">—</property>
+  <property name="problem">—</property>
+  <property name="empty_title">—</property>
+  <property name="empty_note">—</property>
+  <property name="tree">—</property>
+  <property name="source">—</property>
+  <property name="signal_key">—</property>
+  <property name="signal_path">—</property>
+  <property name="signal_value">—</property>
+  <property name="signal_about">—</property>
+
+  <node id="tree-panel" tag:class="panel">
+    <node tag:class="form-row">
+      <text tag:class="panel-note">Search</text>
+      <input type="text" id="tree-search" tag:class="form-input" tag:ui_form="{tree}" tag:ui_field="search" tag:aria_label="Search" />
+      <menu id="signals-display" tag:ui_label="Display" tag:ui_source="display" tag:ui_action="signals.display" />
+    </node>
+    <node tag:class="form-row">
+      <checkbox id="signals-selected" tag:ui_form="telemetry_browser" tag:ui_field="selected_only" tag:ui_label="Selected only" tag:ui_tooltip="List only the channels of what is selected in the scene and of every part under it" />
+      <checkbox id="signals-internal" tag:ui_form="telemetry_browser" tag:ui_field="internal" tag:ui_label="Internal variables" tag:ui_tooltip="List the generated inputs, connector values and component states of models too" />
+    </node>
+    <text tag:class="panel-note" tag:ui_show="has_source">{source}</text>
+    <text tag:class="panel-note" tag:ui_show="internal_shown">Amber names are internal values of a model; rest the pointer on a row for its exact path.</text>
+    <text tag:class="panel-note" tag:ui_show="has_note">{note}</text>
+    <node tag:class="form-row" tag:ui_show="has_problem">
+      <text tag:class="form-warning">{problem}</text>
+      <button tag:class="panel-button" tag:ui_show="telemetry_off" on_press="runtime_ui_authored_action" tag:action="signals.telemetry_on"><text>Turn telemetry on</text></button>
+    </node>
+    <node tag:class="panel-empty" tag:ui_show="empty">
+      <text tag:class="panel-empty-title">{empty_title}</text>
+      <text tag:class="panel-note">{empty_note}</text>
+    </node>
+    <table tag:ui_table="tree" tag:class="panel-table" tag:ui_show="!empty" />
+    <node id="signal-details" tag:class="signal-details" tag:ui_show="has_signal">
+      <text tag:class="signal-path">{signal_path}</text>
+      <text tag:class="signal-value">{signal_value}</text>
+      <text tag:class="panel-note" tag:ui_show="has_about">{signal_about}</text>
+      <chart id="signal-preview" tag:class="signal-chart" tag:ui_show="has_preview" tag:ui_chart="preview" />
+      <node tag:class="form-row">
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="signals.menu" tag:row="{signal_key}" tag:item="plot"
+                tag:ui_tooltip="Draw this signal in a plot tab of its own"><text>Open as plot tab</text></button>
+        <button tag:class="panel-button" tag:ui_show="can_hud" on_press="runtime_ui_authored_action" tag:action="signals.menu" tag:row="{signal_key}" tag:item="hud"
+                tag:ui_tooltip="Show this signal over the scene in View"><text>Show in HUD</text></button>
+      </node>
+    </node>
+  </node>
+</template>

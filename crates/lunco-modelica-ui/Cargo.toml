@@ -26,11 +26,11 @@ ui = [
     "dep:lunco-modelica-assets",
     # Workbench API queries are UI-only, and NOT on `lunco-api` (a server build enables that).
     "lunco-workbench/api",
-    "dep:bevy_egui", "dep:lunco-theme", "dep:lunco-workbench", "dep:lunco-workbench-state", "dep:lunco-workbench-window", "dep:lunco-workbench-browser", "dep:lunco-workbench-datasets-ui", "dep:lunco-workbench-core", "dep:lunco-workbench-guided-ui", "dep:lunco-workbench-file-dialog", "dep:lunco-workbench-file-ops", "dep:lunco-workbench-widgets", "dep:lunco-workbench-help-ui", "dep:lunco-status-core", "dep:lunco-ui",
+    "dep:bevy_egui", "dep:lunco-theme", "dep:lunco-workbench", "dep:lunco-workbench-state", "dep:lunco-workbench-window", "dep:lunco-workbench-browser", "dep:lunco-workbench-datasets-ui", "dep:lunco-workbench-core", "dep:lunco-workbench-guided-ui", "dep:lunco-workbench-file-dialog", "dep:lunco-workbench-file-ops", "dep:lunco-workbench-widgets", "dep:lunco-workbench-help-ui", "dep:lunco-status-core", "dep:lunco-ui", "dep:lunco-exposure-core", "dep:lunco-scripting-ui",
     "dep:lunco-viz", "dep:lunco-canvas",
     "dep:arboard",
     "dep:lunco-modelica-icon-ui",
-    "dep:lunco-modelica-docs-ui",
+    "dep:htmd", "dep:pulldown-cmark",
     "dep:lunco-modelica-library",
     "dep:lunco-modelica-source-roots",
     "dep:lunco-modelica-api",
@@ -111,7 +111,8 @@ lunco-modelica-index = { path = "../lunco-modelica-index" }
 lunco-modelica-library = { path = "../lunco-modelica-library", optional = true }
 lunco-modelica-source-roots = { path = "../lunco-modelica-source-roots", optional = true }
 lunco-modelica-icon-ui = { path = "../lunco-modelica-icon-ui", optional = true }
-lunco-modelica-docs-ui = { path = "../lunco-modelica-docs-ui", optional = true }
+htmd = { version = "0.5", optional = true }
+pulldown-cmark = { version = "0.13", default-features = false, optional = true }
 lunco-modelica-api = { path = "../lunco-modelica-api", default-features = false, optional = true }
 lunco-modelica-runtime = { path = "../lunco-modelica-runtime" }
 lunco-modelica-ui-core = { path = "../lunco-modelica-ui-core" }
@@ -146,8 +147,10 @@ lunco-workbench-help-ui = { path = "../lunco-workbench-help-ui", optional = true
 lunco-status-core = { path = "../lunco-status-core", optional = true }
 lunco-web = { workspace = true }
 lunco-ui = { path = "../lunco-ui", optional = true }
+lunco-exposure-core = { path = "../lunco-exposure-core", optional = true }
+lunco-scripting-ui = { path = "../lunco-scripting-ui", optional = true }
 lunco-viz = { path = "../lunco-viz", features = ["ui"], optional = true }
-lunco-canvas = { path = "../lunco-canvas", features = ["ui"], optional = true }
+lunco-canvas = { path = "../lunco-canvas", optional = true }
 lunco-twin = { path = "../lunco-twin", features = ["bevy"] }
 lunco-workspace = { path = "../lunco-workspace" }
 lunco-storage = { path = "../lunco-storage" }
@@ -212,13 +215,7 @@ log = { version = "0.4", features = ["max_level_debug", "release_max_level_info"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 mimalloc = { version = "0.1", optional = true }
 lunco-modelica-assets = { path = "../lunco-modelica-assets", optional = true }
-# OS clipboard for the code editor's menu / toolbar / right-click Paste
-# buttons on native. Ctrl/Cmd+V already works through bevy_egui's own
-# arboard plumbing, but the buttons go through
-# `ui/wasm_clipboard.rs::request_paste_from_clipboard()` which was
-# wasm-only; the native branch reads via arboard so the buttons match
-# the keyboard path. Already transitively present via bevy_egui's
-# `manage_clipboard` feature — no new compile.
+# Copies share links and diagnostics to the OS clipboard.
 arboard = { version = "3", optional = true }
 
 # Web-specific: wasm32-unknown-unknown needs JS interop for console output,
@@ -256,19 +253,9 @@ web-sys = { workspace = true, features = [
     # `?example=…` URL parameter parsing in lunica.rs.
     "Location",
     "UrlSearchParams",
-    # Clipboard wiring for the wasm code editor.
-    # `Navigator` + `Clipboard` for the menu's async paste fallback;
-    # `ClipboardEvent` + `DataTransfer` for the synchronous paste-event
-    # interception (Ctrl/Cmd+V); `KeyboardEvent` +
-    # `AddEventListenerOptions` for the capture-phase keydown
-    # interception that lets the browser fire the native paste event
-    # at all.  See `ui/wasm_clipboard.rs`.
+    # Copies share links and diagnostics to the browser's clipboard.
     "Navigator",
     "Clipboard",
-    "ClipboardEvent",
-    "DataTransfer",
-    "KeyboardEvent",
-    "AddEventListenerOptions",
 ] }
 console_error_panic_hook = { workspace = true }
 

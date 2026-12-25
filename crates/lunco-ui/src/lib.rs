@@ -8,9 +8,10 @@
 //!
 //! Twin-authored forms use the same retained HUI tree: put `tag:ui_form` and
 //! `tag:ui_field` on an `<input type="text">` or `<input type="number">`.
-//! Legacy `<text>` fields can opt in with `tag:ui_input="text|number"`.
+//! A `<text>` becomes a field with `tag:ui_input="text|number"`.
 //! Use `tag:ui_value` for labels projected from the form state,
-//! `tag:ui_status="true"` for status text, and
+//! `tag:ui_status="true"` for status text,
+//! `tag:ui_show="state=ready"` to show an element only sometimes, and
 //! `tag:ui_scroll_area="vertical|horizontal|both"` on a scrollable `<node>`.
 //! A button tagged with `ui_form` receives its current form snapshot as
 //! `parameters.fields` alongside its authored action tags. Values remain
@@ -28,35 +29,59 @@ pub mod busy;
 mod capture;
 mod chart;
 mod chart_control;
+mod chart_published;
 mod checkbox;
 mod choice;
+mod code_input;
+mod code_language;
+mod code_text;
+#[cfg(test)]
+mod code_text_tests;
+mod code_view;
 mod collections;
 mod color;
 mod controls;
 mod diagnostics;
 mod diagram;
 mod diagram_draw;
+mod diagram_html;
+mod diagram_owner;
+mod diagram_text;
 mod dock_panels;
-pub mod egui_images;
+mod folds;
 mod forms;
 mod huds;
+mod images;
 mod input_regions;
+mod layout_gate;
+mod lazy_rows;
 pub mod log;
 mod manifest;
 mod manifest_state;
 mod menu;
 pub mod modal;
 mod number;
+mod offscreen;
 mod placement;
 mod popup;
+pub mod property_panel;
+mod rich_text;
+mod rows;
 mod scroll;
 mod select;
+mod shortcut;
+pub use shortcut::RuntimeUiShortcutRecording;
+mod show_when;
 mod slider;
 mod style;
 mod surface;
+mod surface_instances;
+mod system_layer;
+pub mod tab_page;
 mod table;
 mod text_input;
 mod tooltip;
+mod tree_panel;
 mod ui_probe;
 mod values;
 mod view_sync;
@@ -66,18 +91,48 @@ mod workspace_pages;
 
 pub use actions::*;
 pub use capture::*;
+pub use chart_published::{
+    RuntimeUiChartFeeds, RuntimeUiChartPicked, RuntimeUiChartSignalEdit, RuntimeUiCharts,
+    RuntimeUiHeldSignal,
+};
+pub use code_input::{EditRuntimeUiCode, InspectRuntimeUiCode, SelectRuntimeUiCode};
+pub use code_language::{CodeColor, CodeLanguage};
+pub use code_text::{
+    CodeCommand, CodeMark, CodeMarkKind, CodeOptions, CodePosition, RuntimeUiCodeText,
+    RuntimeUiCodeTexts,
+};
 pub use collections::*;
 pub use diagnostics::{RuntimeUiDiagnostic, RuntimeUiDiagnosticKind, RuntimeUiDiagnostics};
+pub use diagram_draw::{DiagramOutline, DiagramShape, DiagramStroke};
+pub use diagram_owner::{
+    RuntimeUiDiagramRequest, RuntimeUiDiagramView, RuntimeUiDiagrams, RuntimeUiPicture,
+    RuntimeUiPictureImage, RuntimeUiPictureText, RuntimeUiPictures,
+};
+pub use folds::{RuntimeUiFolds, ToggleRuntimeUiRow};
 pub use forms::*;
 pub use huds::*;
+pub use images::{
+    AssetUiSettings, ResourceAddresses, ResourceResolver, RuntimeUiImageState, RuntimeUiImages,
+};
 pub use input_regions::*;
+use lazy_rows::*;
 pub use manifest::*;
 pub use manifest_state::*;
 pub use placement::*;
+pub use rich_text::escape_rich_text;
+use rows::*;
 use scroll::*;
 use style::*;
 pub use surface::*;
+pub use surface_instances::{RuntimeUiInstances, instance_surface, runtime_ui_surface_rect};
+pub use system_layer::SystemLayerAction;
+use system_layer::emit_action;
+pub use table::RenameRuntimeUiRow;
 use text_input::*;
+pub use tree_panel::{
+    ActOnTreeRow, TreeAct, TreeHandler, TreeMenuItem, TreePanelSet, TreePanels, TreeRow, TreeText,
+    add_tree_panel,
+};
 pub use values::{
     ClearRuntimeUiValues, InspectRuntimeUiValues, RuntimeUiValue, RuntimeUiValues,
     SetRuntimeUiValues,
@@ -101,7 +156,7 @@ use bevy_egui::{PrimaryEguiContext, egui};
 use bevy_flair::prelude::{ClassList, InlineStyle, StyleSheet, Styled};
 use bevy_hui::prelude::{
     CompileContextEvent, CompileNodeEvent, FunctionBindings, HtmlFunctions, HtmlNode, HtmlStyle,
-    HtmlTemplate, OnUiPress, Tags, TemplateProperties, UiId,
+    HtmlTemplate, OnUiPress, Tags, TemplateProperties, TemplateScope, UiId,
 };
 use lunco_assets_runtime::JsonAssetScopeChanged;
 use lunco_command_contracts::{Ack, OpId};
@@ -213,24 +268,35 @@ impl Plugin for RuntimeUiPlugin {
                 ));
             });
         accessibility::install(app);
-        select::install(app);
         choice::install(app);
         controls::install(app);
         ui_probe::install(app);
         values::install(app);
+        property_panel::install(app);
+        rich_text::install(app);
+        images::install(app);
         chart::install(app);
         diagram::install(app);
+        code_view::install(app);
         table::install(app);
+        tree_panel::install(app);
+        app.init_resource::<tab_page::TabPages>();
         app.init_resource::<RemSize>()
             .add_systems(Update, sync_runtime_rem_size);
         app.add_systems(Startup, register_runtime_hud_menu)
             .add_observer(set_runtime_hud_visibility)
             .add_observer(set_all_runtime_hud_visibility)
             .add_observer(dispatch_runtime_ui_press)
+            .add_observer(text_input_key)
+            .add_observer(leave_text_input)
             .init_resource::<RuntimeSurfaceLayouts>()
             .init_resource::<RuntimeUiRenderState>()
             .init_resource::<RuntimeUiPresentationGeneration>()
             .init_resource::<RuntimeUiForms>()
+            .init_resource::<RuntimeUiInstances>()
+            .init_resource::<RuntimeUiCapabilities>()
+            .init_resource::<lunco_core::PresentationFaults>()
+            .init_scene_resource::<EngineExposures>()
             .init_resource::<RuntimeUiRecordingContract>()
             .init_resource::<RuntimeUiCaptureState>()
             .init_resource::<RuntimeUiGates>()
@@ -287,6 +353,14 @@ impl Plugin for RuntimeUiPlugin {
                     update_runtime_ui_form_text
                         .after(attach_runtime_ui_text_inputs)
                         .before(bevy_hui::HuiSystems::Style),
+                    (
+                        sync_drag_actions.after(bevy_hui::HuiSystems::Build),
+                        show_when::apply_show_when
+                            .after(reconcile_runtime_ui_collections)
+                            .after(apply_runtime_ui_workspace_page_exposures)
+                            .after(bevy_hui::HuiSystems::Build)
+                            .before(bevy_hui::HuiSystems::Style),
+                    ),
                     sync_runtime_ui_html_classes
                         .after(bevy_hui::HuiSystems::Build)
                         .after(sync_runtime_ui_workspace_tab_states)
@@ -300,8 +374,13 @@ impl Plugin for RuntimeUiPlugin {
             .add_systems(
                 Update,
                 (
-                    sync_runtime_ui_manifest,
-                    sync_runtime_ui_workspace_selection.after(sync_runtime_ui_manifest),
+                    (
+                        sync_runtime_ui_manifest,
+                        surface_instances::sync_runtime_ui_instances,
+                    )
+                        .chain(),
+                    sync_runtime_ui_workspace_selection
+                        .after(surface_instances::sync_runtime_ui_instances),
                     mount_runtime_ui_surfaces
                         .after(sync_runtime_ui_workspace_selection)
                         .before(bevy_hui::HuiSystems::Build),
@@ -330,6 +409,7 @@ impl Plugin for RuntimeUiPlugin {
                         .after(apply_runtime_ui_exposures)
                         .after(bevy_hui::HuiSystems::Build)
                         .before(bevy_hui::HuiSystems::Style),
+                    build_rows_near_view.before(bevy_hui::HuiSystems::Build),
                     resolve_runtime_ui_html_input_attributes
                         .after(apply_runtime_ui_exposures)
                         .after(reconcile_runtime_ui_collections)
@@ -357,6 +437,7 @@ impl Plugin for RuntimeUiPlugin {
                         .before(bevy::ui::UiSystems::Content),
                     update_runtime_ui_recording_contract
                         .after(apply_runtime_ui_placement_after_style),
+                    scroll_runtime_ui_focus_into_view.after(bevy::ui::UiSystems::PostLayout),
                     scroll_runtime_ui_new_collection_rows_into_view
                         .after(bevy::ui::UiSystems::PostLayout)
                         .after(sync_runtime_ui_collection_scroll_areas),
@@ -372,6 +453,10 @@ impl Plugin for RuntimeUiPlugin {
             );
         install_runtime_ui_style_handoff(app);
         install_runtime_ui_render_readiness(app);
+        layout_gate::install(app);
+        system_layer::install(app);
+        modal::install(app);
+        offscreen::install(app);
         register_runtime_ui_form_commands(app);
     }
 }

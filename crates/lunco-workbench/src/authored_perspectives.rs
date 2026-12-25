@@ -37,6 +37,7 @@ struct Revision {
     policy: u64,
     twin_policy: Option<u64>,
     twin: Option<u64>,
+    default_interface: bool,
     document: Option<u64>,
     scene: Option<u64>,
     scene_mounted: bool,
@@ -232,6 +233,7 @@ fn compose(
     twin_hooks: Option<Res<lunco_hooks::TwinHookRegistry>>,
     authored: Option<Res<lunco_workbench_core::AuthoredPanels>>,
     hosts: Res<crate::authored_panels::AuthoredPanelHosts>,
+    default_interface: Res<lunco_workbench_core::DefaultInterface>,
 ) {
     let revision = Revision {
         capabilities: layout.capability_revision,
@@ -241,6 +243,12 @@ fn compose(
             .as_ref()
             .and_then(|w| w.active_twin)
             .map(|id| id.raw()),
+        default_interface: default_interface.covers(
+            workspace
+                .as_ref()
+                .and_then(|w| w.active_twin)
+                .map(|id| id.raw()),
+        ),
         document: workspace
             .as_ref()
             .and_then(|w| w.active_document)
@@ -272,6 +280,7 @@ fn compose(
         let defaults = hooks.get(DEFAULTS);
         let twin = revision
             .twin
+            .filter(|_| !revision.default_interface)
             .and(twin_hooks.as_ref())
             .and_then(|twin| twin.0.get(TWIN));
         let input = facts(&layout, &revision);
@@ -316,7 +325,8 @@ fn compose(
     admission.preparing = false;
     // A product Twin may keep only the scene view of the application's tasks in the title bar.
     // They stay registered, so View → Perspectives and commands still reach them.
-    let hide_app_tabs = twin_flag(workspace.as_deref(), "ui.hide_app_tabs") == Some(true);
+    let hide_app_tabs = !revision.default_interface
+        && twin_flag(workspace.as_deref(), "ui.hide_app_tabs") == Some(true);
     let result = result.and_then(|(application, twin)| {
         let mut application = parse(&application, &layout, false)?;
         if hide_app_tabs {
@@ -744,6 +754,9 @@ impl lunco_api::ApiQueryProvider for InspectWorkbench {
                 .get_resource::<lunco_hooks::TwinHookRegistry>()
                 .map(|twin| twin.0.generation()),
             twin: workspace.and_then(|w| w.active_twin).map(|id| id.raw()),
+            default_interface: world
+                .resource::<lunco_workbench_core::DefaultInterface>()
+                .covers(workspace.and_then(|w| w.active_twin).map(|id| id.raw())),
             document: workspace.and_then(|w| w.active_document).map(|id| id.raw()),
             scene: world
                 .get_resource::<lunco_core::SceneTransitionCoordinator>()
@@ -868,8 +881,8 @@ impl lunco_api::ApiQueryProvider for InspectWorkbench {
         values.push((
             "help_open".into(),
             world
-                .get_resource::<lunco_workbench_help_ui::HelpPopup>()
-                .and_then(|popup| popup.0.as_ref())
+                .get_resource::<lunco_workbench_help_ui::HelpDialog>()
+                .and_then(|help| help.perspective())
                 .map_or(HookValue::Unit, |id| HookValue::str(id.as_str())),
         ));
         values.push((

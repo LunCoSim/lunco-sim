@@ -983,7 +983,15 @@ pub(super) fn render_layout(
     let show_status_bar = crate::authored_perspectives::twin_flag(
         world.get_resource::<lunco_workspace::WorkspaceResource>(),
         "ui.status_bar",
-    ) != Some(false);
+    ) != Some(false)
+        || world
+            .resource::<lunco_workbench_core::DefaultInterface>()
+            .covers(
+                world
+                    .get_resource::<lunco_workspace::WorkspaceResource>()
+                    .and_then(|workspace| workspace.active_twin)
+                    .map(|twin| twin.raw()),
+            );
     if show_status_bar {
         egui::Panel::bottom("lunco_workbench_status_bar")
             .frame(egui::Frame::NONE.fill(status_surface_fill))
@@ -1415,7 +1423,25 @@ fn render_floating_panels(
     if !bounds.is_finite() || bounds.width() < 32.0 || bounds.height() < 32.0 {
         return;
     }
-    let floating = layout.floating_panels.clone();
+    // A panel whose body is a retained surface is drawn behind egui: its host
+    // paints nothing over it.
+    let floating: Vec<_> = layout
+        .floating_panels
+        .iter()
+        .map(|panel| {
+            let retained = match panel.tab {
+                TabId::Singleton(id) => layout
+                    .panels
+                    .get(&id)
+                    .is_some_and(|panel| panel.shows_retained_body(world)),
+                TabId::Instance { kind, instance } => layout
+                    .instance_panels
+                    .get(&kind)
+                    .is_some_and(|panel| panel.shows_retained_body(world, instance)),
+            };
+            (panel.clone(), retained)
+        })
+        .collect();
     let surface = panel_content_surface_style(theme, false);
     let mut viewer = PanelTabViewer {
         panels: &mut layout.panels,
@@ -1423,8 +1449,13 @@ fn render_floating_panels(
         world,
         surface,
     };
-    for panel in floating {
+    for (panel, retained) in floating {
         let mut tab = panel.tab;
+        let fill = if retained {
+            egui::Color32::TRANSPARENT
+        } else {
+            theme.tokens.overlay_backdrop
+        };
         let rect = floating_rect(bounds, &panel);
         egui::Window::new(tab.debug_id())
             .id(egui::Id::new(("workbench_floating_panel", tab.debug_id())))
@@ -1433,12 +1464,9 @@ fn render_floating_panels(
             .resizable(false)
             .movable(false)
             .fixed_rect(rect)
-            .frame(
-                egui::Frame::NONE
-                    .fill(theme.tokens.overlay_backdrop)
-                    .inner_margin(8),
-            )
+            .frame(egui::Frame::NONE.fill(fill).inner_margin(8))
             .show(ctx, |ui| {
+                lunco_workbench_core::viewport::SceneHost::mark(ui);
                 ui.set_min_size((rect.size() - egui::vec2(16.0, 16.0)).max(egui::Vec2::ZERO));
                 viewer.ui(ui, &mut tab);
             });

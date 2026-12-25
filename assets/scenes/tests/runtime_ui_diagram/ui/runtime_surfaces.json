@@ -13,6 +13,8 @@
       "data_sources": [
         { "source": "parts", "key": "key" },
         { "source": "pipes", "key": "key" },
+        { "source": "part_ports", "key": "key" },
+        { "source": "pipe_values", "key": "key" },
         { "source": "part_commands", "key": "key" },
         { "source": "canvas_commands", "key": "key" }
       ],
@@ -28,6 +30,11 @@
           "id": "cooling",
           "nodes": "parts",
           "wires": "pipes",
+          "ports": "part_ports",
+          "labels": "pipe_values",
+          "trace": true,
+          "bends": true,
+          "open_action": "cooling.open",
           "edit_action": "cooling.edit",
           "select_action": "cooling.select",
           "menu": { "action": "cooling.menu", "node": "part_commands", "canvas": "canvas_commands" },
@@ -41,7 +48,7 @@
                 { "outline": { "box": [108, 44, 24, 30] }, "fill": "accent" }
               ]
             },
-            "pump": {
+            "pump": { "far": "far_color",
               "template": "ui/part.html",
               "width": 150, "height": 90,
               "ports": [ { "id": "in", "x": 0, "y": 45 }, { "id": "out", "x": 150, "y": 45 } ],
@@ -52,7 +59,7 @@
             },
             "plot": {
               "template": "ui/plot.html",
-              "width": 260, "height": 160,
+              "width": 260, "height": 160, "resizable": true,
               "ports": [ { "id": "in", "x": 0, "y": 80 } ]
             }
           }

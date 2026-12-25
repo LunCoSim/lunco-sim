@@ -17,12 +17,16 @@
 //! shown while the source has no rows.
 
 use super::controls::FieldWriter;
-use super::select::{RuntimeUiSelectOption, options};
+use super::menu::menu_rows;
 use super::*;
 use bevy::picking::events::PointerPress;
 
 #[derive(Component)]
 pub(super) struct RuntimeUiHtmlChoice;
+
+/// One option of a choice.
+#[derive(Component)]
+pub(super) struct RuntimeUiChoiceOption;
 
 /// What a choice draws: its rows, the stored key and the empty text.
 #[derive(Clone, PartialEq)]
@@ -63,17 +67,21 @@ pub(super) fn install(app: &mut App) {
 
 fn choice_view(
     tags: &bevy::platform::collections::HashMap<String, String>,
-    forms: &RuntimeUiForms,
+    sources: &SurfaceRows,
     namespace: &str,
 ) -> ChoiceView {
-    let rows = options(
+    let rows = menu_rows(
         tags.get("ui_source")
-            .and_then(|source| forms.published_rows(namespace, source)),
-    );
+            .and_then(|source| sources.get(namespace, source)),
+        tags.get("ui_list").map(String::as_str),
+    )
+    .into_iter()
+    .map(|row| (row.key, row.label))
+    .collect();
     let value = tags
         .get("ui_form")
         .zip(tags.get("ui_field"))
-        .and_then(|(form, field)| forms.forms.get(form)?.values.get(field))
+        .and_then(|(form, field)| sources.forms.form(form)?.values.get(field))
         .cloned();
     let empty = tags
         .get("ui_empty")
@@ -87,7 +95,7 @@ fn sync_choices(
     choices: Query<(Entity, &Tags, Option<&ChoiceShown>), With<RuntimeUiHtmlChoice>>,
     roots: Query<(Entity, &RuntimeUiSurface)>,
     parents: Query<&ChildOf>,
-    forms: Res<RuntimeUiForms>,
+    sources: SurfaceRows,
 ) {
     for (entity, tags, shown) in &choices {
         let tags = tags.tags();
@@ -100,7 +108,7 @@ fn sync_choices(
         let Ok((_, surface)) = roots.get(root) else {
             continue;
         };
-        let view = choice_view(tags, &forms, &surface.namespace);
+        let view = choice_view(tags, &sources, &surface.namespace);
         if shown.is_some_and(|shown| shown.view == view) {
             continue;
         }
@@ -158,7 +166,7 @@ fn spawn_option(
             },
             ClassList::new(classes),
             Pickable::default(),
-            RuntimeUiSelectOption,
+            RuntimeUiChoiceOption,
             ChildOf(choice),
         ))
         .with_child((

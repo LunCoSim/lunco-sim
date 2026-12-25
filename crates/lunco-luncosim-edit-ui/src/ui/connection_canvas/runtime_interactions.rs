@@ -1,8 +1,7 @@
-//! Live scenario authorization overlay, independent of authored USD wiring.
+//! Live scenario authorization links, independent of authored USD wiring.
 
 use super::{CanvasSourceLease, UsdCanvasSessionState, projection};
 use bevy::prelude::*;
-use bevy_egui::egui;
 use lunco_canvas::NodeId;
 use lunco_core::{Command, on_command, register_commands};
 use lunco_doc::{Ack, OpId};
@@ -14,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub struct SetConnectionRuntimeInteractions {
     /// Exact live Connections view identity.
     pub view_id: u64,
-    /// Whether declared accesses are painted over the static graph.
+    /// Whether declared accesses are shown over the static graph.
     pub enabled: bool,
 }
 
@@ -66,7 +65,8 @@ pub(super) struct DisplayedInteraction {
     pub target: NodeId,
     pub access: Access,
     pub count: usize,
-    label: String,
+    /// `N reads` for a link that stands for several.
+    pub label: String,
 }
 
 #[derive(Default)]
@@ -210,115 +210,4 @@ pub(super) fn bind(state: &mut UsdCanvasSessionState) {
             },
         })
         .collect();
-}
-
-pub(super) fn paint(ui: &mut egui::Ui, state: &UsdCanvasSessionState, rect: egui::Rect) {
-    if !state.runtime_interactions.enabled {
-        return;
-    }
-    let theme = lunco_theme::active(ui.ctx());
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    let dash = theme.spacing.window_padding.max(1.0);
-    let gap = theme.spacing.item_spacing.max(1.0);
-    let stroke_width = ui.visuals().widgets.noninteractive.fg_stroke.width;
-    let viewport = lunco_canvas::Rect::from_min_max(
-        lunco_canvas::Pos::new(rect.min.x, rect.min.y),
-        lunco_canvas::Pos::new(rect.max.x, rect.max.y),
-    );
-    for link in &state.runtime_interactions.displayed_links {
-        let (scenario, target) = (link.scenario, link.target);
-        let (from, to) = match link.access {
-            Access::Read => (target, scenario),
-            Access::Write => (scenario, target),
-        };
-        let (Some(from), Some(to)) = (state.canvas.scene.node(from), state.canvas.scene.node(to))
-        else {
-            continue;
-        };
-        let screen = |node: &lunco_canvas::Node| {
-            let min = state
-                .canvas
-                .viewport
-                .world_to_screen(node.rect.min, viewport);
-            let max = state
-                .canvas
-                .viewport
-                .world_to_screen(node.rect.max, viewport);
-            egui::Rect::from_min_max(egui::pos2(min.x, min.y), egui::pos2(max.x, max.y))
-        };
-        let from = screen(from);
-        let to = screen(to);
-        if !from.is_finite() || !to.is_finite() {
-            continue;
-        }
-        let delta = to.center() - from.center();
-        let length = delta.length();
-        if !length.is_finite() || length < 1.0 {
-            continue;
-        }
-        let direction = delta / length;
-        let normal = egui::vec2(-direction.y, direction.x);
-        let lane = normal * gap * 0.5;
-        let start = from.intersects_ray_from_center(direction) + lane;
-        let end = to.intersects_ray_from_center(-direction) + lane;
-        if (end - start).dot(direction) <= 0.0 {
-            continue;
-        }
-        let clip = rect.intersect(ui.clip_rect());
-        let Some((clipped_start, clipped_end)) = lunco_canvas::geometry::clip_segment(
-            lunco_canvas::Pos::new(start.x, start.y),
-            lunco_canvas::Pos::new(end.x, end.y),
-            lunco_canvas::Rect::from_min_max(
-                lunco_canvas::Pos::new(clip.min.x, clip.min.y),
-                lunco_canvas::Pos::new(clip.max.x, clip.max.y),
-            ),
-        ) else {
-            continue;
-        };
-        let visible_start = egui::pos2(clipped_start.x, clipped_start.y);
-        let visible_end = egui::pos2(clipped_end.x, clipped_end.y);
-        let length = (visible_end - visible_start).length();
-        if !length.is_finite() || length < 1.0 {
-            continue;
-        }
-        let color = match link.access {
-            Access::Read => theme.tokens.port_input,
-            Access::Write => theme.tokens.port_output,
-        };
-        let mut distance = 0.0;
-        while distance < length {
-            painter.line_segment(
-                [
-                    visible_start + direction * distance,
-                    visible_start + direction * (distance + dash).min(length),
-                ],
-                egui::Stroke::new(stroke_width, color),
-            );
-            distance += dash + gap;
-        }
-        let tip = visible_end - direction * gap;
-        painter.line_segment(
-            [tip - direction * dash + normal * gap, tip],
-            egui::Stroke::new(stroke_width, color),
-        );
-        painter.line_segment(
-            [tip - direction * dash - normal * gap, tip],
-            egui::Stroke::new(stroke_width, color),
-        );
-        if !link.label.is_empty() {
-            lunco_canvas::CanvasText::role(
-                link.label.as_str(),
-                lunco_theme::TypographyRole::Caption,
-                ui.style(),
-                color,
-            )
-            .detail()
-            .paint(
-                &painter,
-                state.canvas.viewport.zoom,
-                visible_start + (visible_end - visible_start) * 0.5 + normal * dash,
-                egui::Align2::CENTER_CENTER,
-            );
-        }
-    }
 }

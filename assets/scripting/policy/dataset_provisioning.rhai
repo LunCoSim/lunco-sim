@@ -93,11 +93,11 @@ fn dataset_preparation_row(dataset,scope) {
         status_color:preparation_color(state=="installed",dataset_working(state)),
         download_status:"1  Source files · "+sources.count+" downloaded",
         source_files:sources.files,
-        details_display:provision_choice(dataset.expanded==true,"flex","none"),
+        expanded:dataset.expanded==true,
         details_label:provision_choice(dataset.expanded==true,"Hide details","Details"),
         min_height:provision_choice(dataset.expanded==true,"220px",provision_choice(state=="installed","80px","112px")),
-        stages_display:provision_choice(state=="installed" && dataset.expanded!=true,"none","flex"),
-        action_display:provision_choice(state=="installed","none","flex"),
+        shows_stages:state!="installed" || dataset.expanded==true,
+        can_act:state!="installed",
         rebuild_action:"",rebuild_label:"",ready:state=="installed",
         preparation_status:provision_choice(dataset.processed,"2  Prepare artifacts · not started","2  Install · no processing required"),
         detail:sources.errors,source_url:sources.url,storage:dataset_storage_summary(dataset),
@@ -163,7 +163,7 @@ fn startup_assets_view(ctx) {
         if row.ready {ready+=1;row.status="Ready";}
         if state=="queued" {row.status="Queued";}
         if state=="processing" {row.status="Preparing for the simulator";}
-        if state=="cancelling" {row.action_display="none";}
+        if state=="cancelling" {row.can_act=false;}
         if dataset_working(state) {working=true;}
         if state=="failed" || row.status=="Source validation failed" {failed=true;}
         rows.push(row);
@@ -189,7 +189,7 @@ fn startup_assets_view(ctx) {
         preparation_color(complete,working && !failed));
     #{visible:ctx.interactive && ctx.scene_notice_visible!=true && !rows.is_empty(),
       title:title,description:description,phase_color:color,
-      activity_display:provision_choice(working,"flex","none"),
+      working:working,
       scope_label:ready.to_string()+" / "+rows.len().to_string()+" ready",
       simulation_status:"",simulation_detail:"",rows:rows,
       actions:[#{key:"dismiss",label:dismiss,action:"dismiss",scope:"startup-assets"}]}
@@ -277,6 +277,6 @@ fn dataset_provisioning(ctx) {
     actions.push(#{key:"dismiss",label:dismiss,action:"dismiss",scope:ctx.scope_id});
     #{visible:ctx.interactive && recommended>0,
       title:title,phase_color:preparation_color(complete && !working && !simulation.fault,working && failed==0 && !simulation.fault),
-      activity_display:provision_choice(working,"flex","none"),description:description,simulation_status:simulation.status,simulation_detail:simulation.detail,
+      working:working,description:description,simulation_status:simulation.status,simulation_detail:simulation.detail,
       scope_label:ctx.owner+" · "+installed_count.to_string()+" / "+recommended.to_string()+" datasets installed",rows:rows,actions:actions}
 }

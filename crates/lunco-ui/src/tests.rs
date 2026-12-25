@@ -572,6 +572,35 @@ fn keyed_collection_reconciliation_reuses_rows_updates_fields_and_retires_remove
         );
     }
 
+    // Only a row appended to rows that stay is revealed: one inserted above them, or
+    // a list replaced as a whole, leaves the form where the user put it.
+    for keys in [
+        ["ingredient-0", "ingredient-2", "ingredient-3"].as_slice(),
+        ["other-1", "other-2"].as_slice(),
+        ["ingredient-2", "ingredient-3"].as_slice(),
+    ] {
+        app.world_mut()
+            .entity_mut(container)
+            .remove::<RuntimeUiScrollIntoViewPending>();
+        let records: Vec<_> = keys
+            .iter()
+            .map(|key| BTreeMap::from([("row_key".to_owned(), (*key).to_owned())]))
+            .collect();
+        let rows =
+            runtime_ui_data_source_value("row_key", &records, DataSourceLimits::MOUNTED).unwrap();
+        app.world_mut()
+            .resource_mut::<EngineExposures>()
+            .writer("factory-studio")
+            .property("ingredient_rows", rows);
+        app.update();
+        assert!(
+            app.world()
+                .get::<RuntimeUiScrollIntoViewPending>(container)
+                .is_none(),
+            "{keys:?} must not scroll the form"
+        );
+    }
+
     // Reordering the same keys is still a hierarchy change.
     let reordered = runtime_ui_data_source_value(
         "row_key",
@@ -836,7 +865,7 @@ fn authored_value_and_status_labels_follow_the_active_twins_form() {
         RuntimeUiFormState {
             values: BTreeMap::from([("mixer".to_owned(), "Paddle".to_owned())]),
             status: "Ready to run".to_owned(),
-            pending_fields: HashSet::new(),
+            ..default()
         },
     );
     app.insert_resource(forms);
@@ -886,9 +915,10 @@ fn authored_text_inputs_round_trip_form_values_only_for_the_active_twin() {
     );
     app.insert_resource(forms);
     let input = RuntimeUiTextInput {
-        owner_twin_id: 23,
+        owner_twin_id: Some(23),
         form_id: "factory_recipe".to_owned(),
         field_id: "fraction_1".to_owned(),
+        reported: String::new(),
     };
     let entity = app
         .world_mut()
@@ -1107,6 +1137,7 @@ fn collection_template_inputs_resolve_dynamic_tags_and_form_values() {
             .with("field", "ingredient_1")
             .with("tab", "3"),
         RuntimeUiCollectionRow {
+            template: Handle::default(),
             host: surface_root,
             key: "ingredient-1".to_owned(),
             property_names: vec!["field".to_owned(), "tab".to_owned()],
@@ -1143,6 +1174,18 @@ fn collection_template_inputs_resolve_dynamic_tags_and_form_values() {
             .get::<bevy_ui_widgets::TextInput>(input)
             .is_some()
     );
+
+    // A later value of the row reaches the mounted input too.
+    let row = **app.world().get::<TemplateScope>(input).unwrap();
+    let mut properties = app.world_mut().get_mut::<TemplateProperties>(row).unwrap();
+    properties.set("field", "ingredient_2");
+    compile_runtime_ui_context(app.world_mut(), row);
+    app.update();
+    let tags = app.world().get::<Tags>(input).unwrap();
+    assert_eq!(
+        tags.tags().get("ui_field").map(String::as_str),
+        Some("ingredient_2")
+    );
 }
 
 #[test]
@@ -1169,9 +1212,10 @@ fn form_value_commands_project_back_into_retained_text_inputs() {
         .world_mut()
         .spawn((
             RuntimeUiTextInput {
-                owner_twin_id: 23,
+                owner_twin_id: Some(23),
                 form_id: "factory_recipe".to_owned(),
                 field_id: "batch_kg".to_owned(),
+                reported: String::new(),
             },
             EditableText::new("1000.0"),
         ))
@@ -1343,6 +1387,8 @@ fn workspace_layer_preserves_reserved_application_surfaces() {
         r#"{
         "kind":"lunco.runtime-ui-manifest.v1","surfaces":[
           {"id":"global","owner":"application","namespace":"global-state","template":"global.html","stylesheet":"a.css","placement":{"mode":"viewport"}},
+          {"id":"prompt","owner":"system","namespace":"prompt-state","template":"prompt.html","stylesheet":"a.css","interactive":true,"placement":{"mode":"viewport"},
+           "actions":[{"callback":"prompt_approve","action":"approve"}]},
           {"id":"local","namespace":"local-state","template":"local.html","stylesheet":"a.css","placement":{"mode":"viewport"}}
         ]}"#,
     );
@@ -1355,11 +1401,14 @@ fn workspace_layer_preserves_reserved_application_surfaces() {
     let mut merged = application.clone();
     merged.apply_workspace_layer(&workspace).unwrap();
     assert_eq!(merged.surfaces[0].template, "global.html");
-    assert_eq!(merged.surfaces[1].template, "edited.html");
+    assert_eq!(merged.surfaces[2].template, "edited.html");
     for (id, owner, namespace) in [
         ("global", "workspace", "other"),
         ("other", "workspace", "global-state"),
         ("other", "application", "other"),
+        ("prompt", "workspace", "other"),
+        ("other", "workspace", "prompt-state"),
+        ("other", "system", "other"),
     ] {
         let source = format!(
             r#"{{
@@ -1370,6 +1419,19 @@ fn workspace_layer_preserves_reserved_application_surfaces() {
         let layer = parse(&source);
         assert!(application.clone().apply_workspace_layer(&layer).is_err());
     }
+    // Callbacks share one table, so a Twin's must not replace the application's.
+    let hijack = parse(
+        r#"{
+        "kind":"lunco.runtime-ui-manifest.v1","surfaces":[
+          {"id":"other","namespace":"other","template":"twin.html","stylesheet":"a.css","interactive":true,"placement":{"mode":"viewport"},
+           "actions":[{"callback":"prompt_approve","action":"nothing"}]}
+        ]}"#,
+    );
+    let error = application
+        .clone()
+        .apply_workspace_layer(&hijack)
+        .unwrap_err();
+    assert!(error.contains("callback"), "{error}");
 }
 
 use super::*;
@@ -1990,6 +2052,7 @@ fn only_explicit_drag_handle_moves_its_draggable_surface_root() {
         .add_message::<RuntimeUiSurfaceResized>()
         .add_message::<RuntimeUiSurfaceReset>()
         .init_resource::<RuntimeSurfaceLayouts>()
+        .init_resource::<system_layer::SystemLayer>()
         .init_resource::<RuntimeUiDiagnostics>()
         .add_systems(Update, apply_runtime_ui_surface_interactions);
     app.world_mut().spawn((Window::default(), PrimaryWindow));
@@ -2101,6 +2164,7 @@ fn only_explicit_resize_handle_changes_resizable_surface_size() {
         .add_message::<RuntimeUiSurfaceResized>()
         .add_message::<RuntimeUiSurfaceReset>()
         .init_resource::<RuntimeSurfaceLayouts>()
+        .init_resource::<system_layer::SystemLayer>()
         .init_resource::<RuntimeUiDiagnostics>()
         .add_systems(Update, apply_runtime_ui_surface_interactions);
     app.world_mut().spawn((Window::default(), PrimaryWindow));
@@ -2265,6 +2329,7 @@ fn new_collection_row_scrolls_its_outer_form_without_a_host_scroll_area() {
             },
             UiGlobalTransform::from_xy(0.0, 180.0),
             RuntimeUiCollectionRow {
+                template: Handle::default(),
                 host,
                 key: "last".to_owned(),
                 property_names: Vec::new(),
@@ -2274,7 +2339,7 @@ fn new_collection_row_scrolls_its_outer_form_without_a_host_scroll_area() {
         .id();
     app.world_mut()
         .entity_mut(host)
-        .insert(RuntimeUiScrollIntoViewPending { target: row });
+        .insert(RuntimeUiScrollIntoViewPending::new(row));
 
     app.update();
 
@@ -2425,6 +2490,7 @@ fn non_recording_surface_does_not_wait_for_render_acknowledgement() {
     let initial_revision = exposures.revision;
     app.insert_resource(exposures)
         .init_resource::<RuntimeSurfaceLayouts>()
+        .init_resource::<system_layer::SystemLayer>()
         .init_resource::<RuntimeUiDiagnostics>()
         .insert_resource(RuntimeUiManifestState {
             applied: Some(1),
@@ -2520,7 +2586,9 @@ fn non_recording_surface_does_not_wait_for_render_acknowledgement() {
     );
     assert_eq!(
         root_ref.get::<RuntimeUiSurface>().unwrap().applied_revision,
-        app.world().resource::<EngineExposures>().revision,
+        app.world()
+            .resource::<EngineExposures>()
+            .namespace_revision("control-hud"),
         "the projection still records the revision it applied"
     );
     assert_eq!(
@@ -2598,6 +2666,7 @@ fn mounted_surface_is_fully_despawned_when_exposure_or_user_visibility_turns_off
         let revision = exposures.revision;
         app.insert_resource(exposures)
             .init_resource::<RuntimeSurfaceLayouts>()
+            .init_resource::<system_layer::SystemLayer>()
             .init_resource::<RuntimeUiDiagnostics>()
             .insert_resource(RuntimeUiManifestState {
                 applied: Some(1),
@@ -2681,6 +2750,7 @@ fn retained_unmounted_surface_is_fully_despawned_when_exposure_turns_off() {
     let revision = exposures.revision;
     app.insert_resource(exposures)
         .init_resource::<RuntimeSurfaceLayouts>()
+        .init_resource::<system_layer::SystemLayer>()
         .init_resource::<RuntimeUiDiagnostics>()
         .insert_resource(RuntimeUiManifestState {
             applied: Some(1),
@@ -3296,4 +3366,49 @@ fn an_idle_interface_marks_nothing_changed() {
     app.update();
     let marked = app.world().resource::<Marked>();
     assert_eq!((marked.nodes, marked.forms), (1, 1));
+}
+
+#[test]
+fn live_values_wait_for_an_edit_in_progress() {
+    let shown = |forms: &RuntimeUiForms| {
+        forms
+            .application_value("panel", "yaw")
+            .map(str::to_owned)
+            .unwrap_or_default()
+    };
+    let mut forms = RuntimeUiForms::default();
+    forms.follow_application("panel", [("yaw", "1".to_owned())]);
+    assert_eq!(shown(&forms), "1");
+
+    // A gesture stores a value and has not ended.
+    let form = forms.form_mut("panel").unwrap();
+    form.values.insert("yaw".to_owned(), "9".to_owned());
+    form.held.insert("yaw".to_owned(), HeldField::new(false));
+    forms.follow_application("panel", [("yaw", "2".to_owned())]);
+    assert_eq!(shown(&forms), "9");
+
+    // Reported, and refused by the owner: the live value returns.
+    let form = forms.form_mut("panel").unwrap();
+    form.held.insert("yaw".to_owned(), HeldField::new(true));
+    forms.follow_application("panel", [("yaw", "2".to_owned())]);
+    assert_eq!(shown(&forms), "9");
+    std::thread::sleep(std::time::Duration::from_millis(450));
+    forms.follow_application("panel", [("yaw", "2".to_owned())]);
+    assert_eq!(shown(&forms), "2");
+}
+
+#[test]
+fn a_system_surface_takes_its_files_from_the_application() {
+    let admit = |template: &str| {
+        let source = format!(
+            r#"{{
+            "kind":"lunco.runtime-ui-manifest.v1","surfaces":[
+              {{"id":"prompt","owner":"system","namespace":"prompt","template":"{template}","stylesheet":"a.css","placement":{{"mode":"viewport"}}}}
+            ]}}"#
+        );
+        let manifest = super::parse_runtime_ui_manifest("test manifest", &source).unwrap();
+        manifest_state::require_application_files(&manifest.surfaces[0])
+    };
+    assert!(admit("ui/prompt.html").is_ok());
+    assert!(admit("twin://someone/ui/prompt.html").is_err());
 }

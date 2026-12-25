@@ -36,6 +36,17 @@ pub struct PressRuntimeUiNode {
     pub label: String,
 }
 
+/// Scroll the row `key` of a keyed collection into view. A list with a
+/// `row_height` builds only the rows near the view, so the controls of another
+/// row can be inspected and pressed only after this. `surface` names the list's
+/// surface and `source` its data source.
+#[lunco_core::Command(default, window)]
+pub struct RevealRuntimeUiRow {
+    pub surface: String,
+    pub source: String,
+    pub key: String,
+}
+
 /// Click a text input by element `id` or exact `label` and type `text` into
 /// it, one native key press per character. The text is appended.
 #[lunco_core::Command(default, window)]
@@ -122,9 +133,8 @@ struct ProbeView<'w, 's> {
             Option<&'static Text>,
             Option<&'static bevy::text::TextLayoutInfo>,
             Has<RuntimeUiPressCallbacks>,
-            Has<select::RuntimeUiHtmlSelect>,
             Has<InteractionDisabled>,
-            Has<select::RuntimeUiSelectOption>,
+            Has<choice::RuntimeUiChoiceOption>,
             Option<&'static controls::RuntimeUiControl>,
             Option<&'static controls::RuntimeUiPartName>,
         ),
@@ -132,6 +142,7 @@ struct ProbeView<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     parents: Query<'w, 's, &'static ChildOf>,
     texts: Query<'w, 's, &'static Text>,
+    spans: Query<'w, 's, &'static TextSpan>,
     windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     focus: Res<'w, bevy::input_focus::InputFocus>,
 }
@@ -165,7 +176,6 @@ impl ProbeView<'_, '_> {
                     text,
                     layout,
                     pressable,
-                    select,
                     disabled,
                     option,
                     control,
@@ -178,20 +188,20 @@ impl ProbeView<'_, '_> {
                     match control.kind {
                         controls::ControlKind::Checkbox => Role::Checkbox,
                         controls::ControlKind::Slider => Role::Slider,
+                        controls::ControlKind::Select => Role::Select,
                         controls::ControlKind::Menu => Role::Menu,
                         controls::ControlKind::MenuItem | controls::ControlKind::Button => {
                             Role::Button
                         }
                         controls::ControlKind::Color => Role::Color,
                         controls::ControlKind::Chart => Role::Chart,
+                        controls::ControlKind::Code => Role::Input,
                     }
                 } else if editable.is_some() {
                     Role::Input
-                } else if select {
-                    Role::Select
                 } else if pressable || option {
                     Role::Button
-                } else if text.is_some_and(|text| !text.0.trim().is_empty()) {
+                } else if text.is_some() && !self.whole_text(entity).trim().is_empty() {
                     Role::Text
                 } else if part.is_some() {
                     Role::Slider
@@ -212,7 +222,7 @@ impl ProbeView<'_, '_> {
                         .map(|control| control.text.clone())
                         .unwrap_or_default(),
                     Role::Input => editable.map(|e| e.value().to_string()).unwrap_or_default(),
-                    Role::Text => text.map(|text| text.0.clone()).unwrap_or_default(),
+                    Role::Text => self.whole_text(entity),
                     _ => accessibility::control_label(entity, None, &self.children, &self.texts),
                 };
                 let label = if let Some(control) = control {
@@ -255,6 +265,16 @@ impl ProbeView<'_, '_> {
         out
     }
 
+    /// The text of an element with the spans that continue it.
+    fn whole_text(&self, entity: Entity) -> String {
+        let own = self.texts.get(entity).map(|text| text.0.as_str());
+        let spans = self.children.iter_descendants(entity);
+        let spans = spans.filter_map(|span| self.spans.get(span).ok());
+        own.into_iter()
+            .chain(spans.map(|span| span.0.as_str()))
+            .collect()
+    }
+
     fn inside_control(&self, entity: Entity, root: Entity) -> bool {
         let mut current = entity;
         while current != root {
@@ -263,7 +283,7 @@ impl ProbeView<'_, '_> {
             };
             current = parent.parent();
             if let Ok(node) = self.nodes.get(current)
-                && (node.6.is_some() || node.9 || node.10 || node.12 || node.13.is_some())
+                && (node.6.is_some() || node.9 || node.11 || node.12.is_some())
             {
                 return true;
             }
@@ -573,6 +593,42 @@ fn on_press_runtime_ui_node(
     ))
 }
 
+#[lunco_core::on_command(RevealRuntimeUiRow)]
+fn on_reveal_runtime_ui_row(
+    trigger: On<RevealRuntimeUiRow>,
+    roots: Query<(Entity, &RuntimeUiSurface)>,
+    rows: Query<(Entity, &RuntimeUiCollectionRow)>,
+    ids: Query<&UiId>,
+    parents: Query<&ChildOf>,
+    mut commands: Commands,
+) -> Result<Ack, String> {
+    let request = trigger.event();
+    let row = rows.iter().find(|(entity, row)| {
+        row.key == request.key
+            && runtime_ui_surface_ancestor(*entity, &roots, &parents)
+                .and_then(|root| roots.get(root).ok())
+                .is_some_and(|(_, surface)| {
+                    surface.layout_id == request.surface
+                        && surface.collections.iter().any(|collection| {
+                            collection.source == request.source
+                                && ids
+                                    .get(row.host)
+                                    .is_ok_and(|id| id.id() == &collection.container)
+                        })
+                })
+    });
+    let Some((entity, row)) = row else {
+        return Err(format!(
+            "not-found: `{}` shows no row `{}` of `{}`",
+            request.surface, request.key, request.source
+        ));
+    };
+    commands
+        .entity(row.host)
+        .insert(RuntimeUiScrollIntoViewPending::new(entity));
+    Ok(Ack::new(OpId::new()))
+}
+
 #[lunco_core::on_command(TypeRuntimeUiNode)]
 fn on_type_runtime_ui_node(
     trigger: On<TypeRuntimeUiNode>,
@@ -620,6 +676,7 @@ pub(super) fn deliver_probe_input(mut queue: ResMut<RuntimeUiProbeInput>, mut co
 lunco_core::register_commands!(
     on_inspect_runtime_ui_nodes,
     on_press_runtime_ui_node,
+    on_reveal_runtime_ui_row,
     on_type_runtime_ui_node,
 );
 

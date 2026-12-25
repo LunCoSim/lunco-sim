@@ -2,7 +2,7 @@
 
 **Feature Branch**: `025-terramechanics`
 **Created**: 2026-03-29
-**Status**: Partial — wheel kinematics built; Bekker-Wong soil model absent.
+**Status**: Partial — wheel–soil contact with sinkage, shear and lateral force built (`LunCo.Mobility.RegolithWheelContact`); used by both wheel types on ground with a soil material.
 **Input**: Basic wheel-soil interaction model for lunar regolith.
 
 ## Problem Statement

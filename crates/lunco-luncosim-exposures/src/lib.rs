@@ -1735,11 +1735,11 @@ mod exposure_tests {
             ))),
         );
 
-        assert_eq!(projection.display, "flex");
+        assert!(projection.shown);
         assert_eq!(projection.status, "SURFACE FIX");
         assert_eq!(projection.coordinates, "LAT +45.00° · LON +180.00°");
         assert_eq!(projection.altitude, "ALT +12 m");
-        assert_eq!(projection.marker_display, "flex");
+        assert!(projection.marker_shown);
         assert_eq!(projection.marker_left, "0.00%");
         assert_eq!(projection.marker_top, "25.00%");
     }
@@ -1747,9 +1747,9 @@ mod exposure_tests {
     #[test]
     fn lunar_map_projection_hides_marker_without_a_valid_lunar_surface_pose() {
         let orbit = project_lunar_map(true, true, Some(301), None);
-        assert_eq!(orbit.display, "flex");
+        assert!(orbit.shown);
         assert_eq!(orbit.status, "AWAITING LUNAR FIX");
-        assert_eq!(orbit.marker_display, "none");
+        assert!(!orbit.marker_shown);
 
         let hidden = project_lunar_map(
             false,
@@ -1759,20 +1759,20 @@ mod exposure_tests {
                 45.0, 180.0, 12.0,
             ))),
         );
-        assert_eq!(hidden.display, "none");
+        assert!(!hidden.shown);
         assert_eq!(hidden.status, "MOON UNAVAILABLE");
-        assert_eq!(hidden.marker_display, "none");
+        assert!(!hidden.marker_shown);
     }
 
     #[test]
     fn link_snapshot_publishes_explicit_unavailable_state() {
         let values = link_snapshot(None, "muted", "ok", "danger");
-        assert_eq!(values.0, "none");
+        assert!(!values.0);
         assert_eq!(values.1, "NO LINK");
         assert!(!values.2.is_empty());
         assert!(!values.3.is_empty());
         assert_eq!(values.4, "—");
-        assert_eq!(values.5, "none");
+        assert!(!values.5);
         assert_eq!(values.6, "muted");
 
         let no_peers = LinkInfo {
@@ -1787,7 +1787,7 @@ mod exposure_tests {
         assert!(!values.2.is_empty());
         assert!(!values.3.is_empty());
         assert_eq!(values.4, "—");
-        assert_eq!(values.5, "none");
+        assert!(!values.5);
     }
 
     #[test]
@@ -2402,11 +2402,11 @@ fn publish_celestial_capability(
     } else {
         ui.remove_property("site_orbit_position_m");
     }
-    ui.property("map_display", lunar_map.display);
+    ui.property("map_shown", lunar_map.shown);
     ui.property("map_status", lunar_map.status);
     ui.property("map_coordinates", lunar_map.coordinates);
     ui.property("map_altitude", lunar_map.altitude);
-    ui.property("map_marker_display", lunar_map.marker_display);
+    ui.property("map_marker_shown", lunar_map.marker_shown);
     ui.property("map_marker_left", lunar_map.marker_left);
     ui.property("map_marker_top", lunar_map.marker_top);
 }
@@ -2420,11 +2420,11 @@ fn publish_celestial_capability(
 /// fabricated location.
 #[derive(Debug, PartialEq)]
 struct LunarMapProjection {
-    display: &'static str,
+    shown: bool,
     status: &'static str,
     coordinates: String,
     altitude: String,
-    marker_display: &'static str,
+    marker_shown: bool,
     marker_left: String,
     marker_top: String,
 }
@@ -2432,11 +2432,11 @@ struct LunarMapProjection {
 impl LunarMapProjection {
     fn hidden() -> Self {
         Self {
-            display: "none",
+            shown: false,
             status: "MOON UNAVAILABLE",
             coordinates: "—".into(),
             altitude: "—".into(),
-            marker_display: "none",
+            marker_shown: false,
             marker_left: "0%".into(),
             marker_top: "0%".into(),
         }
@@ -2474,7 +2474,7 @@ fn project_lunar_map(
 
     let Some(pose) = pose else {
         return LunarMapProjection {
-            display: "flex",
+            shown: true,
             status: if active_body == Some(301) {
                 "AWAITING LUNAR FIX"
             } else {
@@ -2482,7 +2482,7 @@ fn project_lunar_map(
             },
             coordinates: "LAT — · LON —".into(),
             altitude: "ALT —".into(),
-            marker_display: "none",
+            marker_shown: false,
             marker_left: "0%".into(),
             marker_top: "0%".into(),
         };
@@ -2495,11 +2495,11 @@ fn project_lunar_map(
         || !geo.height_m.is_finite()
     {
         return LunarMapProjection {
-            display: "flex",
+            shown: true,
             status: "NO LUNAR FIX",
             coordinates: "LAT — · LON —".into(),
             altitude: "ALT —".into(),
-            marker_display: "none",
+            marker_shown: false,
             marker_left: "0%".into(),
             marker_top: "0%".into(),
         };
@@ -2508,11 +2508,11 @@ fn project_lunar_map(
     let left = ((geo.lon_deg + 180.0).rem_euclid(360.0) / 360.0 * 100.0).clamp(0.0, 100.0);
     let top = ((90.0 - geo.lat_deg.clamp(-90.0, 90.0)) / 180.0 * 100.0).clamp(0.0, 100.0);
     LunarMapProjection {
-        display: "flex",
+        shown: true,
         status: "SURFACE FIX",
         coordinates: format!("LAT {:+.2}° · LON {:+.2}°", geo.lat_deg, geo.lon_deg),
         altitude: format!("ALT {:+.0} m", geo.height_m),
-        marker_display: "flex",
+        marker_shown: true,
         marker_left: format!("{left:.2}%"),
         marker_top: format!("{top:.2}%"),
     }
@@ -3285,10 +3285,7 @@ pub(crate) fn on_camera_selection_status_changed(
     // A delegated World publishes the camera fact only once the presenting
     // World has sent its selection (PresentCameraSelection): its scripts read
     // the camera the window shows, never one this World guessed.
-    if delegated.is_some()
-        && presented
-            .is_none()
-    {
+    if delegated.is_some() && presented.is_none() {
         return;
     }
     queue_camera_exposure(
@@ -3408,27 +3405,27 @@ fn link_snapshot(
     muted: &str,
     ok: &str,
     danger: &str,
-) -> (&'static str, String, String, String, String, String, String) {
+) -> (bool, String, String, String, String, bool, String) {
     let Some(link) = link else {
         return (
-            "none",
+            false,
             "NO LINK".into(),
             "—".into(),
             "—".into(),
             "—".into(),
-            "none".into(),
+            false,
             muted.to_string(),
         );
     };
 
     if link.no_peers {
         return (
-            "flex",
+            true,
             "NO PEERS".into(),
             "—".into(),
             "—".into(),
             "—".into(),
-            "none".into(),
+            false,
             muted.to_string(),
         );
     }
@@ -3441,16 +3438,15 @@ fn link_snapshot(
     let elevation = link
         .elevation_deg
         .map_or_else(|| "—".to_string(), |e| format!("{e:+.0}°"));
-    let los_display = if link.connected { "none" } else { "flex" };
     let color = if link.connected { ok } else { danger };
 
     (
-        "flex",
+        true,
         if link.connected { "LINK" } else { "NO LINK" }.into(),
         link.peer_label.clone(),
         range,
         elevation,
-        los_display.into(),
+        !link.connected,
         color.to_string(),
     )
 }
@@ -3507,8 +3503,7 @@ fn publish_vessel_values(
     ui.set_property("heading", format!("{:.0}°", v.heading_deg));
 
     if let Some(geo) = v.pose.geodetic() {
-        ui.set_property("geo_display", "flex");
-        ui.set_property("local_display", "none");
+        ui.set_property("has_geodetic", true);
         let lat = if geo.lat_deg >= 0.0 { "N" } else { "S" };
         let lon = if geo.lon_deg >= 0.0 { "E" } else { "W" };
         ui.set_property(
@@ -3520,8 +3515,7 @@ fn publish_vessel_values(
             ),
         );
     } else {
-        ui.set_property("geo_display", "none");
-        ui.set_property("local_display", "flex");
+        ui.set_property("has_geodetic", false);
         ui.set_property(
             "local_position",
             format!(
@@ -3533,12 +3527,12 @@ fn publish_vessel_values(
     }
 
     let (
-        comms_display,
+        has_comms,
         comms_status,
         comms_peer,
         comms_range,
         comms_elevation,
-        comms_los_display,
+        comms_blocked,
         comms_color,
     ) = link_snapshot(
         v.link.as_ref(),
@@ -3546,19 +3540,17 @@ fn publish_vessel_values(
         "var(--ok-color)",
         "var(--danger-color)",
     );
-    ui.set_property("comms_display", comms_display);
+    ui.set_property("has_comms", has_comms);
     ui.set_property("comms_status", comms_status);
     ui.set_property("comms_peer", comms_peer);
     ui.set_property("comms_range", comms_range);
     ui.set_property("comms_elevation", comms_elevation);
-    ui.set_property("comms_los_display", comms_los_display);
+    ui.set_property("comms_blocked", comms_blocked);
     ui.set_property("comms_color", comms_color);
 
     if telemetry.is_empty() {
-        ui.set_property("telemetry_display", "none");
         ui.set_property("telemetry_summary", "TELEMETRY UNAVAILABLE");
     } else {
-        ui.set_property("telemetry_display", "flex");
         ui.set_property("telemetry_summary", format_telemetry_summary(telemetry));
     }
 }

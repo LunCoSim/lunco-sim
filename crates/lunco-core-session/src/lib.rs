@@ -57,7 +57,9 @@ impl Plugin for LunCoCoreSessionPlugin {
                     .run_if(lunco_time::simulation_is_running)
                     .run_if(lunco_core_runtime::not_rolling_back),
             )
-            .add_systems(FixedFirst, sync_applied_seq_owners);
+            .add_systems(FixedFirst, sync_applied_seq_owners)
+            .add_observer(end_deleted_endpoint_stream)
+            .add_observer(session::publish_external_event);
         commands::register_all_commands(app);
     }
 }
@@ -71,8 +73,7 @@ fn reset_session_scene_state(
     mut pending_session_inputs: ResMut<PendingSessionInputs>,
 ) {
     owned.0.clear();
-    buffered.pending.clear();
-    buffered.applied.clear();
+    buffered.clear();
     local_drive.0.clear();
     applied.retain_gids(|_| false);
     pending_session_inputs.clear();
@@ -88,19 +89,22 @@ pub fn sync_applied_seq_owners(
     if !role.is_host() || !registry.is_changed() {
         return;
     }
-    let mut changed = applied.changed_owner_gids(&registry);
-    changed.extend(buffered.pending.iter().filter_map(|(&gid, frames)| {
-        frames
-            .values()
-            .any(|frame| registry.owner_of(gid) != Some(frame.producer))
-            .then_some(gid)
-    }));
-    changed.sort_unstable();
-    changed.dedup();
-    for gid in changed {
-        buffered.clear_gid(gid);
+    for gid in buffered.stream_gids() {
+        buffered.end_stream_unless_owned(gid, registry.owner_of(gid));
     }
     applied.sync_owners(&registry);
+}
+
+/// Queued actions belong to the exact endpoint they were sent to. A deleted
+/// endpoint takes them along, so they cannot reach a replacement with its id.
+fn end_deleted_endpoint_stream(
+    trigger: On<Remove<lunco_core::GlobalEntityId>>,
+    ids: Query<&lunco_core::GlobalEntityId>,
+    mut buffered: ResMut<BufferedClientInputs>,
+) {
+    if let Ok(gid) = ids.get(trigger.entity) {
+        buffered.end_stream(gid.get());
+    }
 }
 
 /// Admit identity-bearing runtime entities after their provenance and role
@@ -196,6 +200,41 @@ mod tests {
                 .get::<lunco_core::GlobalEntityId>(local_entity)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_deleted_endpoint_takes_its_queued_inputs_along() {
+        let mut app = App::new();
+        app.add_plugins(LunCoCoreSessionPlugin);
+        let id = lunco_core::GlobalEntityId::from_raw;
+        let deleted = app.world_mut().spawn(id(1)).id();
+        app.world_mut().spawn(id(2));
+        let push = |app: &mut App, gid, seq| {
+            app.world_mut().resource_mut::<BufferedClientInputs>().push(
+                gid,
+                InputFrame {
+                    seq,
+                    tick: u64::from(seq),
+                    producer: lunco_command_contracts::SessionId(7),
+                    action: PortControlAction::ReleaseControl,
+                    control_levels: Vec::new(),
+                    input_values: Vec::new(),
+                },
+            )
+        };
+        push(&mut app, 1, 3).unwrap();
+        push(&mut app, 2, 3).unwrap();
+
+        app.world_mut().despawn(deleted);
+        app.world_mut().spawn(id(1));
+
+        assert!(
+            push(&mut app, 1, 2).is_err(),
+            "late for the deleted endpoint"
+        );
+        let buffered = app.world().resource::<BufferedClientInputs>();
+        assert!(buffered.peek_for_tick(1).is_empty());
+        assert_eq!(buffered.peek_for_tick(2).len(), 1);
     }
 
     #[test]

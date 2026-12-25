@@ -26,8 +26,14 @@ model RCSJet
   parameter Real geometry_capacity_m = 0.0;
   parameter Real observation_length_m = if geometry_capacity_m > 0.0
     then geometry_capacity_m else 20.0*plume_width_m;
+  parameter Real nominal_exit_state[2] = freeJetExitState(
+    f_nom_n/max(minimum_isp_g0,isp_sec*g0),f_nom_n,plume_width_m,nozzle_exit_mach,
+    gas_gamma,ambient_pressure_pa)
+    "Exit pressure (Pa) and gas speed with the valve fully open; the jet shape is set for them";
   parameter Real profile_geometry[10] = computeFreeJetGeometry(
-    plume_width_m,nozzle_exit_mach,gas_gamma,observation_length_m,exit_lip_angle_rad);
+    plume_width_m,nozzle_exit_mach,gas_gamma,observation_length_m,exit_lip_angle_rad,
+    if nominal_exit_state[1] > 0.0
+      then ambient_pressure_pa/nominal_exit_state[1] else 0.0);
 
   input Real valve_opening "RCS valve opening, 0..1";
   output Real thrust_n "Nozzle thrust magnitude (N)";

@@ -132,6 +132,8 @@ pub struct SynthesisPlan {
     pub layout: SynthesisLayout,
     /// Communication period inherited from the composed Modelica members.
     pub communication_period_secs: Option<f64>,
+    /// Strictest solver tolerance of the composed Modelica members.
+    pub solver_tolerance: Option<f64>,
 }
 
 /// One way of turning a composed USD network root into ONE Modelica compilation unit.
@@ -459,6 +461,7 @@ impl HookSynthesizer {
             units,
             layout,
             communication_period_secs: network.communication_period_secs,
+            solver_tolerance: network.solver_tolerance,
         })))
     }
 }
@@ -1242,7 +1245,7 @@ pub(super) fn parse_policy_layout(
 /// The composed network, as a map an authored policy can read.
 ///
 /// Deliberately the WHOLE graph, flat and self-describing: member identity,
-/// class, constants, acausal edges, causal edges, and the wrapper boundary.
+/// class, input and parameter values (`modifications`), acausal edges, causal edges, and the wrapper boundary.
 /// Unit facts contain only the USD-derived partition and boundary; generated
 /// Modelica instance names and presentation layout are policy outputs. A
 /// policy that needs another authored fact is a reason to extend this function
@@ -2066,6 +2069,7 @@ impl ActuatorWrenchSynthesizer {
             units: Vec::new(),
             layout: SynthesisLayout::default(),
             communication_period_secs: None,
+            solver_tolerance: None,
         })))
     }
 }

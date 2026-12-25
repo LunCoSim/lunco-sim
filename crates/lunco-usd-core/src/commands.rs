@@ -7,17 +7,56 @@
 
 use crate::edit_session::{UsdEditScope, UsdProposalId};
 use bevy::ecs::reflect::ReflectEvent;
-use bevy::prelude::{Reflect, Resource};
+use bevy::prelude::{App, Reflect, Resource};
 use bevy::reflect::std_traits::ReflectDefault;
 use lunco_core::Command;
 use lunco_doc::{DocumentId, OpenOutcome};
+use lunco_twin::{DocumentKindId, DocumentKindMeta, DocumentKindRegistry};
 use lunco_usd_document::document::UsdOp;
+use lunco_workspace::restored::{RestoredOrigin, RestoredOwner};
 
 /// Open an addressable USD source as an editable document without loading a scene.
 #[Command(default, simulation)]
 pub struct OpenUsdSourceDocument {
     /// Exact registered asset URI or native file path.
     pub source: String,
+}
+
+/// Bring back a document of an earlier session from its saved buffer under the
+/// identity `doc`, admitted under `owner`. `dirty` records unsaved edits.
+///
+/// A document that already has the file open under `doc` takes the buffer
+/// unless it has unsaved edits of its own. The file being open under another
+/// identity is an error.
+#[Command(simulation)]
+pub struct RestoreUsdDocument {
+    pub doc: DocumentId,
+    pub source: String,
+    pub origin: RestoredOrigin,
+    pub owner: RestoredOwner,
+    pub dirty: bool,
+}
+
+/// Write a complete USD text layer to a file, in one step.
+///
+/// The text is checked first: it must parse, and every layer and prim it
+/// references must exist. A refused layer is not written, the file keeps its
+/// earlier content, and the answer gives the reason with its line. The file's
+/// folders are created. An open document of that file takes the new content,
+/// and one with unsaved edits refuses the write.
+///
+/// The answer arrives after the file is written: `path`, `created`, `doc_id`
+/// when a document has the file open, and `warnings` for problems inside the
+/// layers this one references. Requests are written one after another, so a
+/// layer may reference the one written just before it.
+#[Command(default, simulation)]
+pub struct WriteUsdLayer {
+    /// Absolute file path, `file://` URI, or registered asset address such as
+    /// `twin://…`, ending in `.usda` or `.usd`. A `lunco://` address must name
+    /// a file that exists.
+    pub path: String,
+    /// The whole layer as USDA text.
+    pub text: String,
 }
 
 /// Apply one [`UsdOp`] to a document through the typed command bus.
@@ -71,6 +110,25 @@ pub struct ApplyUsdTransientOps {
 
 /// Stable id for the USD document kind in the shared document registry.
 pub const USD_DOCUMENT_KIND: &str = "usd";
+
+/// Tell the application that it can create and open USD documents. The World that
+/// loads them and the one that offers them to the user each need to know.
+pub fn register_usd_document_kind(app: &mut App) {
+    app.init_resource::<DocumentKindRegistry>()
+        .world_mut()
+        .resource_mut::<DocumentKindRegistry>()
+        .register(
+            DocumentKindId::new(USD_DOCUMENT_KIND),
+            DocumentKindMeta {
+                display_name: "USD Stage".into(),
+                extensions: vec!["usda", "usdc", "usd"],
+                can_create_new: true,
+                default_filename: Some("NewStage.usda"),
+                uri_scheme: Some("usd"),
+                manifest_section: Some("usd"),
+            },
+        );
+}
 
 /// An authored explanation for an intentionally empty USD viewport, read by
 /// UI or headless hosts. Failed scene transitions remain diagnostics and do

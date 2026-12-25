@@ -57,6 +57,86 @@ fn size_of(b) {
     [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]]
 }
 
+fn geometry(path) {
+    let record = query("QueryUsdPrim", #{ path: path, geometry_bounds: true });
+    if !query_ok(record) { return (); }
+    record.geometry_bounds
+}
+
+fn transverse_rack_seated(root) {
+    let deck = bounds(root + "/Chassis");
+    let panel = bounds(root + "/SolarPanel/PanelFrame");
+    let rack = geometry(root + "/SolarPanel/Mount/RailsAndFasteners");
+    if deck == () || panel == () || rack == () { return false; }
+    for i in [0, 2] {
+        if rack.min[i] < deck.min[i] || rack.max[i] > deck.max[i]
+            || rack.min[i] > panel.min[i] || rack.max[i] < panel.max[i] { return false; }
+    }
+    rack.min[1] <= deck.max[1] && rack.max[1] >= panel.min[1]
+}
+
+fn rail_seated(root, body, side) {
+    let frame = root + "/SolarPanel/PanelFrame";
+    let rail = frame + "/Rail_" + side;
+    let deck = bounds(root + "/" + body);
+    let panel = bounds(frame);
+    let foot = geometry(rail + "/Foot");
+    let channel = geometry(rail + "/Channel");
+    if deck == () || panel == () || foot == () || channel == () { return false; }
+    for i in [0, 2] {
+        if foot.min[i] < deck.min[i] - EPS || foot.max[i] > deck.max[i] + EPS
+            || channel.min[i] < foot.min[i] - EPS || channel.max[i] > foot.max[i] + EPS
+            || channel.min[i] < panel.min[i] - EPS || channel.max[i] > panel.max[i] + EPS {
+            return false;
+        }
+    }
+    let centre = (deck.min[0] + deck.max[0]) * 0.5;
+    (if side == "L" { foot.max[0] < centre } else { foot.min[0] > centre })
+        && (foot.min[1] - deck.max[1]).abs() <= EPS
+        && (foot.max[1] - channel.min[1]).abs() <= EPS
+        && (channel.max[1] - panel.min[1]).abs() <= EPS
+}
+
+fn rigid_axle_connected(id, gearbox) {
+    let root = "/BatteryMountsTest/Rucheyok";
+    let wheel = root + "/Wheel_" + id;
+    let drum = geometry(wheel + "/Render/Drum");
+    let spindle = geometry(wheel + "/SuspensionCasing/Spindle");
+    let housing = geometry(root + "/Gearbox_" + gearbox + "/Housing");
+    let hub = geometry(wheel + "/Render/Hub/BeadAndFlange");
+    if drum == () || spindle == () || housing == () || hub == () { return false; }
+    for i in [1, 2] {
+        let axis = drum.min[i] + drum.max[i];
+        for part in [spindle, housing, hub] {
+            if (part.min[i] + part.max[i] - axis).abs() > EPS { return false; }
+        }
+    }
+    let outboard = if id.ends_with("L") { hub.min[0] < drum.min[0] } else { hub.max[0] > drum.max[0] };
+    outboard
+        && spindle.min[0] <= housing.max[0] && spindle.max[0] >= housing.min[0]
+        && spindle.min[0] <= drum.max[0] && spindle.max[0] >= drum.min[0]
+}
+
+fn navigation_mast_seated() {
+    let root = "/BatteryMountsTest/Rucheyok";
+    let deck = bounds(root + "/Chassis");
+    let frame = bounds(root + "/SolarPanel/PanelFrame");
+    if deck == () || frame == () { return false; }
+    let previous = deck;
+    for part in ["Foot", "Post", "Saddle", "Head", "Head/Sunshade"] {
+        let next = geometry(root + "/NavigationMast/" + part);
+        if next == () || (previous.max[1] - next.min[1]).abs() > EPS { return false; }
+        for i in [0, 2] {
+            if next.min[i] >= previous.max[i] || next.max[i] <= previous.min[i] { return false; }
+        }
+        if part == "Foot" && (next.min[2] < deck.min[2] || next.max[2] > frame.min[2]) {
+            return false;
+        }
+        previous = next;
+    }
+    true
+}
+
 fn contains(outer, inner) {
     let ok = true;
     for i in 0..3 {
@@ -149,7 +229,26 @@ fn on_tick(me, ctx) {
         failures.push(t_true(battery_ok(spec),
             "/BatteryMountsTest/" + spec[0]
                 + " battery does not fit its body or clear the solar hardware, or its array area mismatches its cells"));
+        let root = "/BatteryMountsTest/" + spec[0];
+        if spec[0] == "Skid" {
+            failures.push(t_true(transverse_rack_seated(root), "Skid rack must bridge the deck and surround the panel"));
+            let frame = root + "/SolarPanel/PanelFrame";
+            let backing = query("QueryUsdPrim", #{path: frame, children: true});
+            failures.push(t_true(query_ok(backing) && backing.children.contains(frame + "/Trim")
+                && !backing.children.contains(frame + "/Rail_L") && !backing.children.contains(frame + "/Rail_R"),
+                "Skid must have only its transverse rack"));
+        } else {
+            for side in ["L", "R"] {
+                failures.push(t_true(rail_seated(root, spec[2], side),
+                    spec[0] + " array rail " + side + " must span the deck and frame"));
+            }
+        }
     }
+    for id in ["FL", "FR", "RL", "RR"] {
+        failures.push(t_true(rigid_axle_connected(id, id), "Rucheyok axle alignment " + id));
+    }
+    failures.push(t_true(!rigid_axle_connected("FL", "FR"), "Reject the opposite gearbox"));
+    failures.push(t_true(navigation_mast_seated(), "Rucheyok camera must seat on the free deck lip"));
 
     this.done = true;
     report_verdict(failures, "BATTERY MOUNTS", "BATTERY_MOUNTS");

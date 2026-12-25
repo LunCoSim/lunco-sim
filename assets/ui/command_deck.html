@@ -1,0 +1,27 @@
+<template>
+  <property name="selected">—</property>
+  <property name="control">—</property>
+  <property name="target">—</property>
+  <property name="avatar">—</property>
+
+  <node id="command-deck" tag:class="panel">
+    <text tag:class="panel-heading">Command Deck</text>
+    <text id="command-deck-empty" tag:ui_show="state=nothing_selected" tag:class="panel-note">Select an entity in the scene</text>
+    <node id="command-deck-selection" tag:ui_show="state!=nothing_selected">
+      <node tag:class="panel-bar">
+        <text tag:class="panel-note">Selected:</text>
+        <text id="command-deck-selected">{selected}</text>
+      </node>
+      <node tag:class="panel-bar">
+        <text tag:class="panel-note">Control:</text>
+        <text id="command-deck-control">{control}</text>
+      </node>
+      <button id="command-deck-request" tag:ui_show="state=available" tag:class="panel-button" on_press="runtime_ui_authored_action"
+              tag:action="command_deck.request" tag:target="{target}"
+              tag:ui_tooltip="The control authority checks ownership and permissions. A rejected request is reported in Recent events."><text>Request control</text></button>
+      <node id="command-deck-blocked" tag:ui_show="state=no_inputs" tag:ui_tooltip="Select an entity with live writable inputs to request control"><text>Request control</text></node>
+      <button id="command-deck-release" tag:ui_show="state=controlled" tag:class="panel-button" on_press="runtime_ui_authored_action"
+              tag:action="command_deck.release" tag:avatar="{avatar}"><text>Release control</text></button>
+    </node>
+  </node>
+</template>

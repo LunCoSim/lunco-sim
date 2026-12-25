@@ -1,13 +1,11 @@
 //! View-only group plans, exact collapsed endpoints, and journaled group gestures.
 use super::{UsdCanvasSessionState, UsdCanvasState, projection, view_files::state_for};
 use bevy::prelude::*;
-use bevy_egui::egui;
 use lunco_canvas::{Node, NodeId, Port, PortId, PortRef, Pos, Rect, Scene};
 use lunco_core::{Command, on_command, register_commands};
 use lunco_doc::diagram_view::{DiagramGroup, DiagramPosition, DiagramViewOp};
-use lunco_doc::{Ack, Document, Mutation, OpId};
+use lunco_doc::{Ack, Mutation, OpId};
 use lunco_hooks::{HookValue, RuntimeExecutionContext};
-use lunco_workbench_core::PanelCtx;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -224,14 +222,14 @@ pub(super) fn size_summaries(groups: &mut [Group], facts: &HookValue) -> Result<
             } else {
                 None
             };
-            let caption = super::visuals::endpoint_caption(port, member);
+            let caption = super::captions::endpoint(port, member);
             let side = usize::from(*output);
             widths[side] = widths[side].max(caption.chars().count());
             rows[side] += 1;
         }
         // Explicit rendering boundary: conservative glyph advance in canvas
         // units; canvas text and the card scale together with the viewport.
-        group.summary_width = super::visuals::caption_card_width(widths[0].max(widths[1]));
+        group.summary_width = super::captions::card_width(widths[0].max(widths[1]));
         group.summary_height =
             (70.0 + rows[0].max(rows[1]).min(16) as f32 * projection::PORT_ROW_H).max(96.0);
     }
@@ -450,10 +448,8 @@ pub(super) fn project(state: &mut UsdCanvasSessionState) {
         if let Some(endpoint) = portals.get(&(edge.to.node, edge.to.port.clone())) {
             edge.to = endpoint.clone();
         }
-        edge.waypoints.clear();
         visible.insert_edge(edge);
     }
-    projection::route_edges(&mut visible);
     state.canvas.scene = visible;
 }
 
@@ -493,7 +489,8 @@ pub struct SetConnectionGrouping {
     pub enabled: bool,
 }
 
-pub(super) fn edit(
+/// Change the selected named view, and nothing on screen yet.
+pub(super) fn store(
     state: &mut UsdCanvasSessionState,
     mutate: impl FnOnce(&mut lunco_doc::diagram_view::DiagramView) -> Result<(), String>,
 ) -> Result<Ack, String> {
@@ -509,12 +506,19 @@ pub(super) fn edit(
         .ok_or("Named view is absent")?
         .clone();
     mutate(&mut view)?;
-    let ack = host
-        .apply(Mutation::local(DiagramViewOp::SetView {
-            name: state.selected_view.clone(),
-            view: Some(view),
-        }))
-        .map_err(|e| e.to_string())?;
+    host.apply(Mutation::local(DiagramViewOp::SetView {
+        name: state.selected_view.clone(),
+        view: Some(view),
+    }))
+    .map_err(|e| e.to_string())
+}
+
+/// Change the selected named view and lay the graph out again.
+pub(super) fn edit(
+    state: &mut UsdCanvasSessionState,
+    mutate: impl FnOnce(&mut lunco_doc::diagram_view::DiagramView) -> Result<(), String>,
+) -> Result<Ack, String> {
+    let ack = store(state, mutate)?;
     state.navigation_restore = Some((state.canvas.viewport.center, state.canvas.viewport.zoom));
     state.rebuild_view();
     Ok(ack)
@@ -589,6 +593,34 @@ fn remove_group(
         Ok(())
     })
 }
+/// Where the members of a group are after moving it.
+pub(super) fn displaced(
+    state: &UsdCanvasSessionState,
+    group: &Group,
+    dx: f64,
+    dy: f64,
+) -> Result<Vec<(String, DiagramPosition)>, String> {
+    let stored = state
+        .view_document
+        .as_ref()
+        .and_then(|host| host.document().data().views.get(&state.selected_view));
+    let mut positions = Vec::new();
+    for (_, node) in super::workspace::full_scene(state).nodes() {
+        let Some(key) = projection::diagram_key(node).filter(|key| group.members.contains(*key))
+        else {
+            continue;
+        };
+        let at = stored.and_then(|view| view.positions.get(key));
+        let x = at.map_or_else(|| f64::from(node.rect.min.x), |at| at.x) + dx;
+        let y = at.map_or_else(|| f64::from(node.rect.min.y), |at| at.y) + dy;
+        if !(x.abs() <= f64::from(f32::MAX) && y.abs() <= f64::from(f32::MAX)) {
+            return Err("Group displacement exceeds the rendering range".into());
+        }
+        positions.push((key.to_owned(), DiagramPosition { x, y }));
+    }
+    Ok(positions)
+}
+
 #[on_command(MoveConnectionGroup)]
 fn move_group(
     trigger: On<MoveConnectionGroup>,
@@ -604,34 +636,7 @@ fn move_group(
         .iter()
         .find(|g| g.id == cmd.group_id)
         .ok_or("Group is absent from the current view")?;
-    let full = state.expanded_scene.as_ref().unwrap_or(&state.canvas.scene);
-    let mut positions = Vec::new();
-    for (_, node) in full.nodes() {
-        if projection::diagram_key(node).is_some_and(|key| group.members.contains(key)) {
-            let stored = state
-                .view_document
-                .as_ref()
-                .and_then(|host| host.document().data().views.get(&state.selected_view))
-                .and_then(|view| {
-                    projection::diagram_key(node).and_then(|key| view.positions.get(key))
-                });
-            let x = stored
-                .map(|p| p.x)
-                .unwrap_or_else(|| f64::from(node.rect.min.x))
-                + cmd.dx;
-            let y = stored
-                .map(|p| p.y)
-                .unwrap_or_else(|| f64::from(node.rect.min.y))
-                + cmd.dy;
-            if x.abs() > f64::from(f32::MAX) || y.abs() > f64::from(f32::MAX) {
-                return Err("Group displacement exceeds the rendering range".into());
-            }
-            positions.push((
-                projection::diagram_key(node).unwrap().to_string(),
-                DiagramPosition { x, y },
-            ));
-        }
-    }
+    let positions = displaced(state, group, cmd.dx, cmd.dy)?;
     edit(state, |view| {
         view.positions.extend(positions);
         Ok(())
@@ -655,126 +660,6 @@ register_commands!(
     move_group,
     grouping
 );
-
-/// Paint cached group bounds; interactions dispatch the same typed view commands.
-/// World-space height of a group frame's title band above its member nodes.
-const GROUP_HEADER_BAND: f32 = 48.0;
-/// World-space gap between a group title and its frame edges.
-const GROUP_TITLE_INSET: f32 = 6.0;
-
-pub(super) fn frames(
-    ui: &mut egui::Ui,
-    ctx: &mut PanelCtx,
-    state: &UsdCanvasSessionState,
-    graph: egui::Rect,
-) {
-    let Some(host) = &state.view_document else {
-        return;
-    };
-    let view_id = host.document().id().raw();
-    let theme = lunco_theme::active(ui.ctx());
-    let viewport_rect = Rect::from_min_max(
-        Pos::new(graph.min.x, graph.min.y),
-        Pos::new(graph.max.x, graph.max.y),
-    );
-    for group in state.group_plan.iter().filter(|g| !g.collapsed) {
-        let Some(bounds) = group.rect else {
-            continue;
-        };
-        let a = state.canvas.viewport.world_to_screen(
-            Pos::new(bounds.min.x - 24.0, bounds.min.y - GROUP_HEADER_BAND),
-            viewport_rect,
-        );
-        let b = state.canvas.viewport.world_to_screen(
-            Pos::new(bounds.max.x + 24.0, bounds.max.y + 24.0),
-            viewport_rect,
-        );
-        let frame = egui::Rect::from_min_max(egui::pos2(a.x, a.y), egui::pos2(b.x, b.y));
-        if !frame.intersects(graph) {
-            continue;
-        }
-        // The header is the frame's top band above the member nodes; it and
-        // its title scale with the zoom like the frame.
-        let zoom = state.canvas.viewport.zoom;
-        let header = egui::Rect::from_min_size(
-            frame.min,
-            egui::vec2(frame.width(), GROUP_HEADER_BAND * zoom),
-        );
-        let response = ui.interact(
-            header.intersect(graph),
-            egui::Id::new(("diagram_group", view_id, &group.id)),
-            egui::Sense::click_and_drag(),
-        );
-        let drag_id = response.id.with("displacement");
-        let mut displacement = ui
-            .ctx()
-            .data_mut(|data| data.get_temp::<egui::Vec2>(drag_id).unwrap_or_default());
-        if response.drag_started() {
-            displacement = egui::Vec2::ZERO;
-        }
-        if response.dragged() {
-            displacement += response.drag_delta();
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(drag_id, displacement));
-        }
-        let painter = ui.painter().with_clip_rect(graph);
-        painter.rect_stroke(
-            frame.translate(displacement),
-            egui::CornerRadius::same(theme.rounding.panel as u8),
-            egui::Stroke::new(1.0, theme.tokens.accent),
-            egui::StrokeKind::Outside,
-        );
-        // Group titles are canvas text, cut to the frame width.
-        let header = header.translate(displacement);
-        lunco_canvas::CanvasText::role(
-            format!("{} · {} members", group.label, group.members.len()),
-            lunco_theme::TypographyRole::Label,
-            ui.style(),
-            theme.tokens.text,
-        )
-        .max_width(header.width() - 2.0 * GROUP_TITLE_INSET * zoom)
-        .paint(
-            &painter.with_clip_rect(header.intersect(graph)),
-            zoom,
-            egui::pos2(header.left() + GROUP_TITLE_INSET * zoom, header.center().y),
-            egui::Align2::LEFT_CENTER,
-        );
-        if response.double_clicked() {
-            ctx.trigger(SetConnectionGroupCollapsed {
-                view_id,
-                group_id: group.id.clone(),
-                collapsed: true,
-            });
-        }
-        if response.drag_stopped() {
-            let d = displacement / state.canvas.viewport.zoom;
-            ui.ctx().data_mut(|data| data.remove::<egui::Vec2>(drag_id));
-            ctx.trigger(MoveConnectionGroup {
-                view_id,
-                group_id: group.id.clone(),
-                dx: f64::from(d.x),
-                dy: f64::from(d.y),
-            });
-        }
-        response.context_menu(|ui| {
-            if ui.button("Collapse group").clicked() {
-                ctx.trigger(SetConnectionGroupCollapsed {
-                    view_id,
-                    group_id: group.id.clone(),
-                    collapsed: true,
-                });
-                ui.close();
-            }
-            if ui.button("Ungroup").clicked() {
-                ctx.trigger(RemoveConnectionGroup {
-                    view_id,
-                    group_id: group.id.clone(),
-                });
-                ui.close();
-            }
-        });
-    }
-}
 
 pub(super) fn init(app: &mut App) {
     register_all_commands(app);

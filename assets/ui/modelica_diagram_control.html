@@ -1,0 +1,15 @@
+<template>
+  <property name="key">—</property>
+  <property name="label">—</property>
+  <property name="text">0</property>
+  <property name="min">0</property>
+  <property name="max">1</property>
+  <property name="step">0.01</property>
+  <property name="document">0</property>
+  <node tag:class="modelica-diagram-row">
+    <text tag:class="modelica-diagram-label">{label}</text>
+    <slider tag:ui_form="modelica_diagram_inputs" tag:ui_field="{key}" tag:ui_min="{min}" tag:ui_max="{max}"
+            tag:ui_step="{step}" tag:ui_action="modelica_diagram.input" tag:document="{document}" tag:name="{key}" tag:aria_label="{label}" />
+    <text tag:class="modelica-diagram-value">{text}</text>
+  </node>
+</template>

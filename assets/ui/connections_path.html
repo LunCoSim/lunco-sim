@@ -1,0 +1,10 @@
+<template>
+  <property name="key">—</property>
+  <property name="label">—</property>
+  <property name="view_id">0</property>
+
+  <node tag:class="panel-bar">
+    <button tag:class="panel-button connections-level" on_press="runtime_ui_authored_action"
+            tag:action="connections.enter" tag:scope="{key}" tag:view_id="{view_id}" tag:ui_tooltip="{key}"><text>{label}</text></button>
+  </node>
+</template>

@@ -32,7 +32,7 @@ lunco-assets-runtime = { path = "../lunco-assets-runtime" }
 # render side, for the same reason `tonemapping_luts` does: it is a GPU resource,
 # not a scene concept. Authored by `UsdLuxRectLight` (deck-ceiling panels, softbox
 # fills) — see `lunco-usd-bevy-light::light`.
-bevy = { workspace = true, features = ["bevy_pbr", "bevy_mesh", "bevy_light", "bevy_image", "bevy_post_process", "bevy_anti_alias", "bevy_solari", "tonemapping_luts", "area_light_luts", "bevy_text", "bevy_sprite_render", "default_font", "bevy_gizmos", "bevy_gizmos_render", "zstd_rust"] }
+bevy = { workspace = true, features = ["bevy_pbr", "bevy_gltf", "bevy_ui_render", "bevy_mesh", "bevy_light", "bevy_image", "bevy_post_process", "bevy_anti_alias", "bevy_solari", "tonemapping_luts", "area_light_luts", "bevy_text", "bevy_sprite_render", "default_font", "bevy_gizmos", "bevy_gizmos_render", "zstd_rust"] }
 lunco-render = { path = "../lunco-render" }
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
 # `ShaderLook` (the custom-shader intent) + `ShaderMaterial` (the thing it binds
@@ -64,6 +64,9 @@ lunco-celestial-spatial-core = { path = "../lunco-celestial-spatial-core" }
 # so it reads the same final `GlobalTransform` the renderer uses for the lander mesh.
 # big_space is a transform crate — it pulls no wgpu, so it stays clear of the GPU boundary.
 big_space = { workspace = true }
+lunco-status-core = { path = "../lunco-status-core" }
+naga = { workspace = true }
+wesl = { workspace = true }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [lints]

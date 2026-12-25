@@ -2306,6 +2306,7 @@ mod compile_fault_tests {
             .add_message::<ModelicaSessionStarted>()
             .init_resource::<lunco_core_runtime::SimulationBarrier>()
             .init_resource::<ModelicaResponseBacklog>()
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .add_systems(First, handle_modelica_responses);
         let (results, received) = crossbeam_channel::unbounded();
         let (commands, _requests) = crossbeam_channel::unbounded();
@@ -2509,6 +2510,7 @@ mod compile_fault_tests {
                 .init_resource::<lunco_doc_bevy::DocumentDiagnostics>()
                 .init_resource::<lunco_core_runtime::SimulationBarrier>()
                 .init_resource::<ModelicaResponseBacklog>()
+                .init_resource::<lunco_core_runtime::SimulationTimeline>()
                 .add_systems(First, handle_modelica_responses);
             let (tx_result, rx_result) = crossbeam_channel::unbounded();
             let (tx_command, _rx_command) = crossbeam_channel::unbounded();
@@ -2631,6 +2633,7 @@ mod compile_fault_tests {
             .add_message::<ModelicaSessionStarted>()
             .init_resource::<lunco_core::RuntimeFaults>()
             .init_resource::<ModelicaResponseBacklog>()
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .add_systems(
                 First,
                 (
@@ -2721,6 +2724,7 @@ mod compile_fault_tests {
             .add_message::<ModelicaSessionStarted>()
             .init_resource::<lunco_doc_bevy::DocumentDiagnostics>()
             .init_resource::<ModelicaResponseBacklog>()
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .add_systems(First, handle_modelica_responses);
         let document = lunco_doc::DocumentId::new(1);
         app.world_mut()
@@ -2954,6 +2958,7 @@ mod compile_fault_tests {
         app.add_message::<ModelicaNotice>()
             .add_message::<ModelicaSessionStarted>()
             .init_resource::<ModelicaResponseBacklog>()
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .add_systems(First, handle_modelica_responses);
         let (results, received) = crossbeam_channel::unbounded();
         let (commands, _requests) = crossbeam_channel::unbounded();
@@ -3052,6 +3057,7 @@ mod compile_fault_tests {
         app.add_message::<ModelicaNotice>()
             .add_message::<ModelicaSessionStarted>()
             .init_resource::<ModelicaResponseBacklog>()
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .add_systems(First, handle_modelica_responses);
 
         let (tx_result, rx_result) = crossbeam_channel::unbounded();
@@ -3178,6 +3184,7 @@ mod compile_fault_tests {
             .init_resource::<lunco_core_runtime::SimulationBarrier>()
             .init_resource::<lunco_core::RuntimeFaults>()
             .init_resource::<ModelicaResponseBacklog>()
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .add_systems(First, handle_modelica_responses);
 
         let (tx_result, rx_result) = crossbeam_channel::unbounded();
@@ -3313,6 +3320,7 @@ mod compile_fault_tests {
             .unwrap();
 
         app.init_resource::<ModelicaResponseBacklog>()
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .add_systems(First, handle_modelica_responses);
         app.add_systems(
             Update,
@@ -3432,6 +3440,7 @@ mod document_runtime_owner_tests {
             .add_observer(on_remove_modelica)
             .add_observer(retire_closed_twin_models)
             .init_resource::<ModelicaResponseBacklog>()
+            .init_resource::<lunco_core_runtime::SimulationTimeline>()
             .add_systems(First, handle_modelica_responses);
         let (tx, rx) = crossbeam_channel::unbounded();
         let (results, result_rx) = crossbeam_channel::unbounded();

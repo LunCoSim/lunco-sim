@@ -13,7 +13,6 @@ lunco-assets-datasets = { path = "../lunco-assets-datasets" }
 lunco-assets-catalog.workspace = true
 lunco-assets-path = { path = "../lunco-assets-path" }
 lunco-core = { path = "../lunco-core" }
-lunco-geotiff = { path = "../lunco-geotiff" }
 lunco-settings = { path = "../lunco-settings" }
 lunco-storage = { path = "../lunco-storage" }
 lunco-twin = { path = "../lunco-twin" }

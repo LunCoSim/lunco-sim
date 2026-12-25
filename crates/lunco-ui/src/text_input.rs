@@ -4,9 +4,12 @@ use super::*;
 
 #[derive(Component, Clone, Debug)]
 pub(crate) struct RuntimeUiTextInput {
-    pub(crate) owner_twin_id: u64,
+    /// The Twin whose form this is; `None` for one of the application's.
+    pub(crate) owner_twin_id: Option<u64>,
     pub(crate) form_id: String,
     pub(crate) field_id: String,
+    /// The text last published to the field or reported through `ui_action`.
+    pub(crate) reported: String,
 }
 
 #[derive(Component)]
@@ -27,16 +30,10 @@ pub(crate) fn attach_runtime_ui_text_inputs(
     workspace: Option<Res<WorkspaceResource>>,
     forms: Res<RuntimeUiForms>,
 ) {
-    let Some(owner) = workspace
+    let active_twin = workspace
         .as_deref()
         .and_then(|workspace| workspace.active_twin)
-        .map(TwinId::raw)
-    else {
-        return;
-    };
-    if forms.owner_twin_id != Some(owner) {
-        return;
-    }
+        .map(TwinId::raw);
     for (entity, tags, text, properties) in &candidates {
         let tags = tags.tags();
         let (Some(form_id), Some(field_id)) = (tags.get("ui_form"), tags.get("ui_field")) else {
@@ -57,17 +54,19 @@ pub(crate) fn attach_runtime_ui_text_inputs(
         let Ok((_, surface)) = roots.get(surface_root) else {
             continue;
         };
-        if !surface.mounted || !forms.forms.contains_key(form_id) {
+        let Some(owner) = forms.owner(form_id, active_twin) else {
+            continue;
+        };
+        if !surface.mounted {
             continue;
         }
-        let initial = forms.forms[form_id]
-            .values
-            .get(field_id)
-            .cloned()
+        let initial = forms
+            .form(form_id)
+            .and_then(|form| form.values.get(field_id).cloned())
             .or_else(|| properties.and_then(|properties| properties.get("value").cloned()))
             .or_else(|| text.map(|text| text.0.clone()))
             .unwrap_or_default();
-        let mut editable = EditableText::new(initial);
+        let mut editable = EditableText::new(initial.clone());
         editable.max_characters = tags
             .get("ui_max_chars")
             .and_then(|value| value.parse::<usize>().ok())
@@ -88,6 +87,7 @@ pub(crate) fn attach_runtime_ui_text_inputs(
                 owner_twin_id: owner,
                 form_id: form_id.clone(),
                 field_id: field_id.clone(),
+                reported: initial,
             },
             bevy_ui_widgets::TextInput,
             bevy_ui_widgets::SelectAllOnFocus,
@@ -121,6 +121,57 @@ pub(crate) fn attach_runtime_ui_text_inputs(
     }
 }
 
+/// Report the text of an input that has a `ui_action` when Enter is pressed.
+/// Escape restores the text last reported.
+pub(crate) fn text_input_key(
+    event: On<bevy::input_focus::FocusedInput<bevy::input::keyboard::KeyboardInput>>,
+    mut inputs: Query<(&mut RuntimeUiTextInput, &mut EditableText, &Tags)>,
+    mut writer: controls::FieldWriter,
+) {
+    if event.input.state != bevy::input::ButtonState::Pressed {
+        return;
+    }
+    match event.input.key_code {
+        KeyCode::Enter | KeyCode::NumpadEnter => {
+            report_text_input(event.focused_entity, &mut inputs, &mut writer);
+        }
+        KeyCode::Escape => {
+            if let Ok((input, mut editable, tags)) = inputs.get_mut(event.focused_entity)
+                && tags.tags().contains_key("ui_action")
+            {
+                editable.editor_mut().set_text(&input.reported);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// An input that loses the keyboard reports what was typed.
+pub(crate) fn leave_text_input(
+    event: On<bevy::input_focus::FocusLost>,
+    mut inputs: Query<(&mut RuntimeUiTextInput, &mut EditableText, &Tags)>,
+    mut writer: controls::FieldWriter,
+) {
+    report_text_input(event.entity, &mut inputs, &mut writer);
+}
+
+fn report_text_input(
+    entity: Entity,
+    inputs: &mut Query<(&mut RuntimeUiTextInput, &mut EditableText, &Tags)>,
+    writer: &mut controls::FieldWriter,
+) {
+    let Ok((mut input, editable, tags)) = inputs.get_mut(entity) else {
+        return;
+    };
+    let text = editable.value().to_string();
+    if !tags.tags().contains_key("ui_action") || text == input.reported {
+        return;
+    }
+    input.reported.clone_from(&text);
+    writer.store(entity, &text);
+    writer.report(entity, "value", HookValue::str(text));
+}
+
 /// Publish whether retained UI owns the keyboard. A pointer press focuses any
 /// control with a `TabIndex`, including buttons; only an editable text field, an
 /// open menu or keyboard-navigated focus (the visible focus indicator) takes the
@@ -129,9 +180,11 @@ pub(crate) fn publish_retained_ui_keyboard(
     focus: Res<bevy::input_focus::InputFocus>,
     visible: Res<bevy::input_focus::InputFocusVisible>,
     key_owners: Query<(), RuntimeUiKeyOwner>,
+    system_layer: Res<system_layer::SystemLayer>,
     mut keyboard: ResMut<lunco_control_core::RetainedUiKeyboard>,
 ) {
-    let captured = retained_ui_has_keys(&focus, &visible, &key_owners);
+    let captured =
+        system_layer.holds_keyboard() || retained_ui_has_keys(&focus, &visible, &key_owners);
     keyboard.set_if_neq(lunco_control_core::RetainedUiKeyboard { captured });
 }
 
@@ -141,6 +194,8 @@ pub(crate) type RuntimeUiKeyOwner = Or<(
     With<bevy_ui_widgets::MenuItem>,
     With<color::ColorArea>,
     With<chart_control::ChartPlot>,
+    With<code_view::CodeView>,
+    With<shortcut::RuntimeUiShortcutRecording>,
 )>;
 
 fn retained_ui_has_keys(
@@ -156,28 +211,40 @@ fn retained_ui_has_keys(
 /// Give every key press to one UI. egui reads its own copy of the window's
 /// keys, so a Tab that moves the retained focus would also move egui's, and a
 /// typed character would reach both. Shortcuts with a command modifier stay
-/// with egui, which owns the application menus.
+/// with egui, which owns the application menus, unless a shortcut is recorded.
 pub(crate) fn keep_retained_ui_keys_from_egui(
     focus: Res<bevy::input_focus::InputFocus>,
     visible: Res<bevy::input_focus::InputFocusVisible>,
     key_owners: Query<(), RuntimeUiKeyOwner>,
+    recording: Query<(), With<shortcut::RuntimeUiShortcutRecording>>,
+    editors: Query<(), With<code_view::CodeView>>,
+    system_layer: Res<system_layer::SystemLayer>,
     mut contexts: Query<
         (&mut bevy_egui::EguiInput, &mut bevy_egui::EguiContext),
         With<PrimaryEguiContext>,
     >,
 ) {
-    if !retained_ui_has_keys(&focus, &visible, &key_owners) {
+    let system = system_layer.holds_keyboard();
+    if !system && !retained_ui_has_keys(&focus, &visible, &key_owners) {
         return;
     }
+    // An editor of source has shortcuts of its own.
+    let editing = focus.get().is_some_and(|entity| editors.contains(entity));
     for (mut input, mut context) in &mut contexts {
-        if context.get_mut().egui_wants_keyboard_input() {
+        if !system && context.get_mut().egui_wants_keyboard_input() {
             continue;
         }
         input.0.events.retain(|event| match event {
-            egui::Event::Key { modifiers, .. } => {
-                modifiers.ctrl || modifiers.command || modifiers.alt
+            egui::Event::Key { key, modifiers, .. } => {
+                !system
+                    && !(editing && code_input::takes_shortcut(*key))
+                    && recording.is_empty()
+                    && (modifiers.ctrl || modifiers.command || modifiers.alt)
             }
             egui::Event::Text(_) => false,
+            egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => {
+                !system && !editing && recording.is_empty()
+            }
             _ => true,
         });
     }
@@ -186,69 +253,46 @@ pub(crate) fn keep_retained_ui_keys_from_egui(
 /// HUI 0.8 compiles template properties on custom nodes but leaves dynamic
 /// `tag:*` attributes unresolved. Standard HTML `<input>` is a custom node in
 /// HUI, so collection-backed field names and tab indices would otherwise stay
-/// literal and never become editable form controls. Re-run HUI's normal node
-/// compiler when an input mounts or its owning collection row changes.
+/// literal and never become editable form controls. Run HUI's normal node
+/// compiler when such a node mounts; `compile_runtime_ui_context` runs it again
+/// when a property of its template changes.
 pub(crate) fn resolve_runtime_ui_html_input_attributes(
     mut commands: Commands,
-    inputs: Query<Entity, With<RuntimeUiHtmlInput>>,
-    uncompiled_inputs: Query<
+    uncompiled: Query<
         Entity,
         (
             With<RuntimeUiHtmlInput>,
             Without<RuntimeUiHtmlInputAttributesCompiled>,
         ),
     >,
-    changed_rows: Query<
-        Entity,
-        (
-            With<RuntimeUiCollectionRow>,
-            Or<(Added<TemplateProperties>, Changed<TemplateProperties>)>,
-        ),
-    >,
-    row_entities: Query<Entity, With<RuntimeUiCollectionRow>>,
-    parents: Query<&ChildOf>,
 ) {
-    let changed_rows = changed_rows.iter().collect::<HashSet<_>>();
-    let mut targets = uncompiled_inputs.iter().collect::<HashSet<_>>();
-    if !changed_rows.is_empty() {
-        for input in &inputs {
-            let mut current = input;
-            while let Ok(parent) = parents.get(current) {
-                current = parent.parent();
-                if row_entities.get(current).is_ok() {
-                    if changed_rows.contains(&current) {
-                        targets.insert(input);
-                    }
-                    break;
-                }
-            }
-        }
+    for entity in &uncompiled {
+        commands.queue(move |world: &mut World| compile_html_input(world, entity));
     }
+}
 
-    for entity in targets {
-        commands.queue(move |world: &mut World| {
-            if let Some(style) = world
-                .get::<RuntimeUiTemplateStyle>(entity)
-                .map(|style| style.0.clone())
-            {
-                world
-                    .entity_mut(entity)
-                    .insert(style)
-                    .remove::<RuntimeUiTemplateStyle>();
-            }
-            // HUI gives each custom `<input>` an isolated property map that
-            // contains its own static attributes (such as `type`). Dynamic
-            // field tags belong to the collection row's context, so compile
-            // them against that scope and then restore the input's attributes.
-            let own_properties = world.get::<TemplateProperties>(entity).cloned();
-            world.entity_mut(entity).remove::<TemplateProperties>();
-            world.trigger(CompileNodeEvent { entity });
-            if let Some(own_properties) = own_properties {
-                world.entity_mut(entity).insert(own_properties);
-            }
-            world
-                .entity_mut(entity)
-                .insert(RuntimeUiHtmlInputAttributesCompiled);
-        });
+/// Resolve the `{property}` attributes of one custom node.
+pub(crate) fn compile_html_input(world: &mut World, entity: Entity) {
+    if let Some(style) = world
+        .get::<RuntimeUiTemplateStyle>(entity)
+        .map(|style| style.0.clone())
+    {
+        world
+            .entity_mut(entity)
+            .insert(style)
+            .remove::<RuntimeUiTemplateStyle>();
     }
+    // HUI gives each custom node an isolated property map that contains its own
+    // static attributes (such as `type`). Dynamic tags belong to the surface or
+    // collection row the node is in, so compile them against that scope and
+    // then restore the node's attributes.
+    let own_properties = world.get::<TemplateProperties>(entity).cloned();
+    world.entity_mut(entity).remove::<TemplateProperties>();
+    world.trigger(CompileNodeEvent { entity });
+    if let Some(own_properties) = own_properties {
+        world.entity_mut(entity).insert(own_properties);
+    }
+    world
+        .entity_mut(entity)
+        .insert(RuntimeUiHtmlInputAttributesCompiled);
 }

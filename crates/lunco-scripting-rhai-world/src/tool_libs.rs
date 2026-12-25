@@ -352,7 +352,7 @@ fn drain_pending_twin_tools(
         {
             continue;
         }
-        if crate::source_asset::required_source_data_pending(
+        if crate::source_asset::required_source_data_wait(
             &item.handle,
             &assets,
             &asset_server,
@@ -360,7 +360,9 @@ fn drain_pending_twin_tools(
             roots.as_deref(),
             mount.as_ref().and_then(|mount| mount.active_root()),
             &mut commands,
-        ) {
+        )
+        .is_some()
+        {
             still_pending.push(item);
             continue;
         }

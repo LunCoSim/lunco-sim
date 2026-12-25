@@ -896,6 +896,18 @@ impl ScenarioPreparationAdmissions {
         );
     }
 
+    /// Say what a held source waits for.
+    pub fn describe_source(
+        &self,
+        entity: Entity,
+        reason: String,
+        progress: &mut lunco_core_runtime::SimulationProgress,
+    ) {
+        if let Some(key) = self.pending_sources.get(&entity) {
+            progress.update_reason(*key, reason);
+        }
+    }
+
     pub fn cancel_source(
         &mut self,
         entity: Entity,
@@ -5209,7 +5221,16 @@ mod lifecycle_readiness_tests {
         let (started_tx, started_rx) = mpsc::channel();
         let committed = Arc::new(Mutex::new(Vec::new()));
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, lunco_core_runtime::AsyncWorkAdmissionPlugin));
+        // Both compiles must be under way at once. The default pool has a single
+        // worker on a computer with few cores.
+        let mut pools = TaskPoolOptions::default();
+        pools.async_compute.min_threads = 2;
+        app.add_plugins((
+            MinimalPlugins.set(TaskPoolPlugin {
+                task_pool_options: pools,
+            }),
+            lunco_core_runtime::AsyncWorkAdmissionPlugin,
+        ));
         app.init_resource::<lunco_core_runtime::SimulationProgress>()
             .init_resource::<ScriptRegistry>()
             .init_resource::<DocumentDiagnostics>()

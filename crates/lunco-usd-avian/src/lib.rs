@@ -62,7 +62,7 @@ use lunco_usd_bevy_scene::{
     UsdVisualProjectionSet, instance_key, is_preview_only,
 };
 use lunco_usd_bevy_stage::{
-    TransformReadError, UsdInstanceMember, UsdInstanceRoot, UsdRead, UsdStageAsset, world_transform,
+    TransformReadError, UsdInstanceMember, UsdInstanceRoot, UsdRead, UsdStageAsset,
 };
 use openusd::sdf::Path as SdfPath;
 use openusd_schemas::geom::Purpose;
@@ -2129,7 +2129,9 @@ fn local_vector_to_world(
     path: &SdfPath,
     local: DVec3,
 ) -> Result<DVec3, TransformReadError> {
-    Ok(world_transform(reader, path)?.rotation.as_dquat() * local)
+    let matrix = lunco_usd_bevy_stage::world_transform_matrix_d_at(reader, path, 0.0)?;
+    let (_, rotation, _) = matrix.to_scale_rotation_translation();
+    Ok(rotation * local)
 }
 
 /// Observer that fires when a USD prim entity is added.

@@ -16,6 +16,15 @@
 //! This lets a runner classify a test without executing user code.  An omitted
 //! declaration means `headless`, which keeps existing scenario tests concise
 //! while making graphics tests an explicit opt-in.
+//!
+//! A test of an optional runtime names it the same way:
+//!
+//! ```rhai
+//! const TEST_REQUIRES = "python";
+//! ```
+//!
+//! `luncosim test --list` marks such a test when this program cannot provide
+//! the runtime, and the runners report it as skipped instead of failed.
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::BTreeSet;
@@ -38,6 +47,36 @@ pub const GRAPHICS_TEST_KIND: &str = "graphics";
 pub const RENDER_CONTRACT_TEST_KIND: &str = "render-contract";
 /// The value for tests that require the windowed production editor.
 pub const EDITOR_TEST_KIND: &str = "editor";
+
+/// The Rhai constant that names an optional runtime the test needs.
+pub const TEST_REQUIRES_CONST: &str = "TEST_REQUIRES";
+/// The value for tests whose scene runs a Python program.
+pub const PYTHON_REQUIREMENT: &str = "python";
+
+/// An optional runtime that not every build or computer provides.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum SceneTestRequirement {
+    /// The Python interpreter.
+    Python,
+}
+
+impl SceneTestRequirement {
+    /// Returns the authored spelling, also used by `luncosim test --list`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Python => PYTHON_REQUIREMENT,
+        }
+    }
+}
+
+/// What a test program declares about itself.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct SceneTestDeclaration {
+    /// The runtime domain.
+    pub kind: SceneTestKind,
+    /// The optional runtime, if the test needs one.
+    pub requires: Option<SceneTestRequirement>,
+}
 
 /// Which runtime a scene test needs.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -71,10 +110,12 @@ pub struct SceneTest {
     pub scene_path: PathBuf,
     /// The runtime domain selected by the observer's static declaration.
     pub kind: SceneTestKind,
+    /// The optional runtime the observer declares, if any.
+    pub requires: Option<SceneTestRequirement>,
 }
 
 /// Classify one Rhai source without running it.
-pub fn classify_rhai_source(source: &str) -> Result<SceneTestKind, String> {
+pub fn classify_rhai_source(source: &str) -> Result<SceneTestDeclaration, String> {
     // This is a parser-only pass, but it still uses the workspace Rhai resource
     // policy. Discovery must not turn an authored source file into an
     // unbounded parser input merely because it is only being catalogued.
@@ -84,34 +125,42 @@ pub fn classify_rhai_source(source: &str) -> Result<SceneTestKind, String> {
         .compile(source)
         .map_err(|error| format!("Rhai test source does not compile: {error}"))?;
 
-    let declaration = ast
-        .iter_literal_variables(true, true)
-        .find(|(name, _, _)| *name == TEST_KIND_CONST);
-
-    let Some((_, is_const, value)) = declaration else {
-        return Ok(SceneTestKind::Headless);
+    let kind = match literal_declaration(&ast, TEST_KIND_CONST)?.as_deref() {
+        None | Some(HEADLESS_TEST_KIND) => SceneTestKind::Headless,
+        Some(GRAPHICS_TEST_KIND) => SceneTestKind::Graphics,
+        Some(RENDER_CONTRACT_TEST_KIND) => SceneTestKind::RenderContract,
+        Some(EDITOR_TEST_KIND) => SceneTestKind::Editor,
+        Some(value) => {
+            return Err(format!(
+                "`{TEST_KIND_CONST}` has unsupported value {value:?}; expected `{HEADLESS_TEST_KIND}`, `{GRAPHICS_TEST_KIND}`, `{RENDER_CONTRACT_TEST_KIND}`, or `{EDITOR_TEST_KIND}`"
+            ));
+        }
     };
+    let requires = match literal_declaration(&ast, TEST_REQUIRES_CONST)?.as_deref() {
+        None => None,
+        Some(PYTHON_REQUIREMENT) => Some(SceneTestRequirement::Python),
+        Some(value) => {
+            return Err(format!(
+                "`{TEST_REQUIRES_CONST}` has unsupported value {value:?}; expected `{PYTHON_REQUIREMENT}`"
+            ));
+        }
+    };
+    Ok(SceneTestDeclaration { kind, requires })
+}
 
+/// Reads a top-level `const NAME = "…"`, without running the script.
+fn literal_declaration(ast: &rhai::AST, constant: &str) -> Result<Option<String>, String> {
+    let Some((_, is_const, value)) = ast
+        .iter_literal_variables(true, true)
+        .find(|(name, _, _)| *name == constant)
+    else {
+        return Ok(None);
+    };
+    let problem = || format!("`{constant}` must be a top-level const with a literal string value");
     if !is_const {
-        return Err(format!(
-            "`{TEST_KIND_CONST}` must be a top-level const with a literal string value"
-        ));
+        return Err(problem());
     }
-
-    let value = value.into_string().map_err(|_| {
-        format!(
-            "`{TEST_KIND_CONST}` must be `\"headless\"`, `\"graphics\"`, `\"render-contract\"`, or `\"editor\"`"
-        )
-    })?;
-    match value.as_str() {
-        HEADLESS_TEST_KIND => Ok(SceneTestKind::Headless),
-        GRAPHICS_TEST_KIND => Ok(SceneTestKind::Graphics),
-        RENDER_CONTRACT_TEST_KIND => Ok(SceneTestKind::RenderContract),
-        EDITOR_TEST_KIND => Ok(SceneTestKind::Editor),
-        _ => Err(format!(
-            "`{TEST_KIND_CONST}` has unsupported value {value:?}; expected `{HEADLESS_TEST_KIND}`, `{GRAPHICS_TEST_KIND}`, `{RENDER_CONTRACT_TEST_KIND}`, or `{EDITOR_TEST_KIND}`"
-        )),
-    }
+    value.into_string().map(Some).map_err(|_| problem())
 }
 
 /// Discover every test scene recursively below `scenes_dir` through composed USD reads.
@@ -251,10 +300,11 @@ fn discover_scene_test(
         assets_root.as_deref(),
         scene_path,
     )
-    .map(|kind| {
-        kind.map(|kind| SceneTest {
+    .map(|declaration| {
+        declaration.map(|declaration| SceneTest {
             scene_path: scene_path.to_path_buf(),
-            kind,
+            kind: declaration.kind,
+            requires: declaration.requires,
         })
     })
 }
@@ -266,8 +316,8 @@ fn classify_scene_programs(
     roots: &lunco_assets_core::TwinRoots,
     assets_root: Option<&Path>,
     scene_path: &Path,
-) -> Result<Option<SceneTestKind>, String> {
-    let mut kinds = BTreeSet::new();
+) -> Result<Option<SceneTestDeclaration>, String> {
+    let mut declarations = BTreeSet::new();
     let mut sources = BTreeSet::new();
 
     for prim in view.prim_paths() {
@@ -344,28 +394,28 @@ fn classify_scene_programs(
         })?;
         let source = String::from_utf8(bytes)
             .map_err(|error| format!("{scene_path:?}: invalid test source {source_id}: {error}"))?;
-        let kind = classify_rhai_source(&source).map_err(|error| {
+        let declaration = classify_rhai_source(&source).map_err(|error| {
             format!(
                 "{}: invalid test declaration in {}: {error}",
                 scene_path.display(),
                 source_id
             )
         })?;
-        kinds.insert(kind);
+        declarations.insert(declaration);
     }
 
-    let kind = match kinds.len() {
+    let declaration = match declarations.len() {
         0 => return Ok(None),
-        1 => *kinds.first().expect("one kind exists"),
+        1 => *declarations.first().expect("one declaration exists"),
         _ => {
             return Err(format!(
-                "{}: test Rhai programs disagree on TEST_KIND",
+                "{}: test Rhai programs disagree on {TEST_KIND_CONST} or {TEST_REQUIRES_CONST}",
                 scene_path.display()
             ));
         }
     };
 
-    Ok(Some(kind))
+    Ok(Some(declaration))
 }
 
 #[cfg(test)]
@@ -377,7 +427,7 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     use super::scene_paths;
-    use super::{SceneTestKind, classify_rhai_source};
+    use super::{SceneTestKind, SceneTestRequirement, classify_rhai_source};
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
@@ -453,6 +503,7 @@ def Scope "Program" (prepend apiSchemas = ["LunCoProgramAPI"])
                 Some(&assets_root),
                 Path::new("root.usda"),
             )
+            .map(|declaration| declaration.map(|test| test.kind))
         };
         assert_eq!(
             classify("scripts/probe.rhai").unwrap(),
@@ -522,15 +573,30 @@ def Scope "Program" (prepend apiSchemas = ["LunCoProgramAPI"])
                 .unwrap();
         assert_eq!(
             super::classify_scene_programs(&plan, &origin, &roots, None, Path::new("root.usda"))
-                .unwrap(),
+                .unwrap()
+                .map(|test| test.kind),
             Some(SceneTestKind::Graphics)
         );
     }
 
     #[test]
+    fn required_runtime_is_optional_and_checked() {
+        let requires = |source| classify_rhai_source(source).map(|test| test.requires);
+        assert_eq!(requires("fn on_start(me, ctx) {}"), Ok(None));
+        assert_eq!(
+            requires("const TEST_REQUIRES = \"python\";"),
+            Ok(Some(SceneTestRequirement::Python))
+        );
+        let error = requires("const TEST_REQUIRES = \"pyton\";").unwrap_err();
+        assert!(error.contains("unsupported value"), "{error}");
+    }
+
+    #[test]
     fn omitted_kind_is_headless() {
         assert_eq!(
-            classify_rhai_source("fn on_start(me, ctx) { let value = me; }").unwrap(),
+            classify_rhai_source("fn on_start(me, ctx) { let value = me; }")
+                .unwrap()
+                .kind,
             SceneTestKind::Headless
         );
     }
@@ -538,7 +604,9 @@ def Scope "Program" (prepend apiSchemas = ["LunCoProgramAPI"])
     #[test]
     fn literal_graphics_kind_is_static_and_deterministic() {
         assert_eq!(
-            classify_rhai_source("const TEST_KIND = \"graphics\";").unwrap(),
+            classify_rhai_source("const TEST_KIND = \"graphics\";")
+                .unwrap()
+                .kind,
             SceneTestKind::Graphics
         );
     }
@@ -546,7 +614,9 @@ def Scope "Program" (prepend apiSchemas = ["LunCoProgramAPI"])
     #[test]
     fn literal_editor_kind_is_static_and_deterministic() {
         assert_eq!(
-            classify_rhai_source("const TEST_KIND = \"editor\";").unwrap(),
+            classify_rhai_source("const TEST_KIND = \"editor\";")
+                .unwrap()
+                .kind,
             SceneTestKind::Editor
         );
     }
@@ -554,7 +624,9 @@ def Scope "Program" (prepend apiSchemas = ["LunCoProgramAPI"])
     #[test]
     fn literal_render_contract_kind_is_static_and_deterministic() {
         assert_eq!(
-            classify_rhai_source("const TEST_KIND = \"render-contract\";").unwrap(),
+            classify_rhai_source("const TEST_KIND = \"render-contract\";")
+                .unwrap()
+                .kind,
             SceneTestKind::RenderContract
         );
     }
@@ -574,7 +646,9 @@ def Scope "Program" (prepend apiSchemas = ["LunCoProgramAPI"])
     #[test]
     fn computed_kind_cannot_opt_into_graphics() {
         assert_eq!(
-            classify_rhai_source("const TEST_KIND = choose_kind();").unwrap(),
+            classify_rhai_source("const TEST_KIND = choose_kind();")
+                .unwrap()
+                .kind,
             SceneTestKind::Headless
         );
     }
@@ -586,7 +660,8 @@ def Scope "Program" (prepend apiSchemas = ["LunCoProgramAPI"])
                 r#"// const TEST_KIND = \"graphics\";
                    let text = `const TEST_KIND = \"graphics\";`;"#
             )
-            .unwrap(),
+            .unwrap()
+            .kind,
             SceneTestKind::Headless
         );
     }

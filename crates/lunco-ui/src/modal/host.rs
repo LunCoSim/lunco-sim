@@ -1,87 +1,73 @@
-//! Single-host modal renderer.
-//!
-//! Drains [`super::ModalQueue::pending`] one entry at a time and
-//! renders it via `egui::Modal`, which provides the scrim,
-//! pointer-event blocking, and Esc handling. Outcomes land in
-//! `ModalQueue::results` for the requester to poll.
+//! Shows the first dialog of the queue in the `dialog` system surface.
 
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, egui};
+use lunco_exposure_core::{EngineExposures, ExposureValue};
 
-use super::{ModalBody, ModalButton, ModalOutcome, ModalQueue};
+use super::{ModalBody, ModalButton, ModalQueue};
+use crate::property_panel::publish_property_panel;
 
-/// Renders the head of the modal queue. Runs every frame from
-/// [`super::ModalPlugin`].
-pub fn render_modal_host(
-    mut egui_ctx: EguiContexts,
-    mut queue: ResMut<ModalQueue>,
-    theme: Option<Res<lunco_theme::Theme>>,
-) {
-    let Ok(ctx) = egui_ctx.ctx_mut() else { return };
-    if queue.pending.is_empty() {
-        return;
-    }
-    let destructive_fill = theme
-        .as_ref()
-        .map(|t| t.tokens.error)
-        .unwrap_or(egui::Color32::from_rgb(180, 60, 60));
-    // Take the head; we put it back if the user didn't resolve it.
-    let (id, request) = queue.pending.remove(0);
-    let mut outcome: Option<ModalOutcome> = None;
+/// Surface id, exposure namespace and form id.
+const DIALOG: &str = "dialog";
 
-    let modal_response = egui::Modal::new(egui::Id::new(("lunco_ui_modal", id))).show(ctx, |ui| {
-        ui.set_max_width(420.0);
-        ui.heading(&request.title);
-        ui.separator();
-
-        match &request.body {
-            ModalBody::Text(text) => {
-                ui.label(text);
-            }
-            ModalBody::Custom(paint) => {
-                paint(ui);
-            }
-        }
-
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            for button in &request.buttons {
-                match button {
-                    ModalButton::Confirm(label) => {
-                        if ui.button(label).clicked() {
-                            outcome = Some(ModalOutcome::Confirmed(label.clone()));
-                        }
-                    }
-                    ModalButton::Cancel(label) => {
-                        if ui.button(label).clicked() {
-                            outcome = Some(ModalOutcome::Cancelled);
-                        }
-                    }
-                    ModalButton::Destructive(label) => {
-                        if ui
-                            .add(egui::Button::new(label).fill(destructive_fill))
-                            .clicked()
-                        {
-                            outcome = Some(ModalOutcome::Destructive(label.clone()));
-                        }
-                    }
-                }
-            }
+pub(super) fn publish_dialog(world: &mut World, mut shown: Local<bool>) {
+    let request = world
+        .resource::<ModalQueue>()
+        .pending
+        .first()
+        .map(|(id, request)| {
+            let mut buttons: Vec<_> = request.buttons.iter().collect();
+            buttons.sort_by_key(|button| matches!(button, ModalButton::Destructive(_)));
+            let buttons = buttons
+                .into_iter()
+                .enumerate()
+                .map(|(index, button)| {
+                    // The keyboard starts on a button that loses nothing.
+                    let safe = !matches!(button, ModalButton::Destructive(_));
+                    let start = if index == 0 && safe { "true" } else { "false" };
+                    ExposureValue::row(
+                        button.label(),
+                        &[
+                            ("label", button.label()),
+                            ("kind", button.kind()),
+                            ("start", start),
+                        ],
+                    )
+                })
+                .collect();
+            (
+                id.0,
+                request.title.clone(),
+                request.body.clone(),
+                ExposureValue::Array(buttons),
+            )
         });
+    let Some((id, title, body, buttons)) = request else {
+        if std::mem::take(&mut *shown) {
+            // Drop the rows, and with them the edits of the closed dialog.
+            publish_property_panel(world, DIALOG, "none".to_owned(), |_, _| {});
+            world
+                .resource_mut::<EngineExposures>()
+                .writer(DIALOG)
+                .visible(false);
+        }
+        return;
+    };
+    *shown = true;
+    let text = match &body {
+        ModalBody::Text(text) => text.clone(),
+        ModalBody::Rows(_) => String::new(),
+    };
+    publish_property_panel(world, DIALOG, id.to_string(), |rows, ctx| {
+        if let ModalBody::Rows(describe) = &body {
+            describe(rows, ctx);
+        }
     });
-
-    // Esc / scrim click → Cancelled (only when permitted).
-    if outcome.is_none() && request.dismiss_on_esc && modal_response.should_close() {
-        outcome = Some(ModalOutcome::Cancelled);
-    }
-
-    match outcome {
-        Some(o) => {
-            queue.results.insert(id, o);
-        }
-        None => {
-            // User hasn't acted yet — put the request back at the head.
-            queue.pending.insert(0, (id, request));
-        }
-    }
+    let mut exposures = world.resource_mut::<EngineExposures>();
+    let mut surface = exposures.writer(DIALOG);
+    surface.property("title", title);
+    surface.property("has_text", !text.is_empty());
+    surface.property("text", text);
+    surface.property("has_rows", matches!(body, ModalBody::Rows(_)));
+    surface.property("buttons", buttons);
+    surface.visible(true);
 }

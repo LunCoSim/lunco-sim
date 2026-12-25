@@ -78,9 +78,13 @@ weights and the flag stays off. The look reconciler treats an engine-filled
 slot as matching a look without detail textures, so live parameter updates do
 not rebuild the material. Both shaders sample through the shared
 `regolith_detail.wesl` module by hex tiling with per-cell rotation, so the 8 m
-repeat is not visible, and the mipmaps filter every sub-DEM scale continuously
-instead of fading independent noise bands. Until the bake lands the surfaces
-render without detail; nothing waits for it.
+repeat is not visible. A cell takes its rotation and offset from the integer
+hash in `lunco_noise.wesl`, and a cell whose blend weight is zero has no effect
+on the others, so the detail has one value on every cell edge; the
+`regolith_detail_edges` graphics fixture checks this on the GPU. The mipmaps
+filter every sub-DEM scale continuously instead of fading independent noise
+bands. Until the bake lands the surfaces render without detail; nothing waits
+for it.
 
 ## Terrain material decision record (2026-09-21)
 
@@ -140,6 +144,18 @@ shared `morph_floor` in eight steps. A same-depth edge uses the larger floor
 of the two tiles and a coarser neighbour requires full stitching. The terrain
 vertex stage, overlay, diagnostic shader and presented-surface query consume
 the same weight. `TerrainLodStatus` exposes it on the draw cover for each view.
+
+Because detail fades in one level at a time, the streamer prepares it before a
+camera arrives. `collect_terrain_detail_demands` averages the velocity of every
+camera that draws terrain, in each terrain's frame, and predicts its movement for
+the next `TerrainSettings.visual_lead_time_s` seconds (2.5 by default, zero turns
+it off). The cover is then judged from the eye and from points along that path.
+Near the ground the path receives the finest whole pieces that fit in half the
+tile budget, the nearest first. The tile budget and the fade do not change. A
+camera at rest, a cut to another place and an offline recording have no path.
+`TerrainLodStatus.camera_cover[].approach_local_m` reports the predicted
+displacement, or null at rest. The `terrain_look_ahead` editor gate flies a
+drone camera that is neither the viewport camera nor an avatar.
 
 The CPU tile bake evaluates morph targets on the parent's indexed triangles,
 including the diagonal shared by each pair. The same barycentric weights select
@@ -428,8 +444,8 @@ feed. Daytime angular drift is coalesced, but a change across local `sun_dir.y =
 always reaches the material because it changes the shader's night branch.
 Authored angular-radius changes compare exact GPU values, including zero.
 
-The visibility cache stores an endpoint-inclusive nodal grid, matching the CPU
-bake's `i / (resolution - 1)` footprint coordinates. Its shader maps those nodes
+The visibility cache stores an endpoint-inclusive nodal grid: node `i` lies at
+`i / (resolution - 1)` of the footprint. Its shader maps those nodes
 to texel centres before bilinear sampling and clamps at the footprint boundary;
 raw normalized UVs would shift shadow edges by up to half a cache texel. The
 `shadow_cache_sampling` graphics fixture checks nodes, fractional interpolation,
@@ -439,19 +455,52 @@ The cache binding stays resident across the local horizon. A shared shader gate
 checks the current Sun direction before sampling: at or below the DEM's horizontal
 plane, visibility is zero even inside native cascade range. This finite-site
 point-source gate is separate from whole-body occlusion and from sky visibility.
-Sunrise uses the same angular replacement scheduler as daytime; small direction
-changes use chord distance so f32 cosine rounding cannot suppress a refresh.
+Sunrise asks for a drawing in the same way as daytime; small direction changes
+use chord distance so f32 cosine rounding cannot suppress one.
 The shared light projector compares its rendered quaternion directly, preserving
 small direction changes through the horizon without an angular dead zone.
-One native worker per terrain retains the last completed angular presentation
-sample until the next bake finishes. It does not delay physics or claim that
-old pixels represent the current Sun exactly. Completed results are fenced by
-heightfield identity and sampling quality. Equal-size R8 updates use the shared
-`lunco-render::data_texture` queue, preserving GPU allocation and material binding. Uploads run strictly
-before the render submission set because the GPU queue uses interior mutability.
-`TerrainLodStatus.shadow_caches` exposes sampled direction, pending work, binding,
-and acknowledged upload/allocation counts. The `sunrise_shadow_cache` editor
-fixture exercises repeated crossings and fixed physics cadence.
+
+#### The moving Sun: owners and what is shared
+
+At 100,000 times the normal rate the Sun crosses the lunar sky at about 14 degrees
+per second, so a shadow image that takes a second to prepare shows as a jump. The
+image is therefore drawn on the GPU, in the frame that shows it.
+
+| Owner | What it holds |
+|---|---|
+| Celestial clock and ephemeris, or the authored `UsdLuxDistantLight` | The Sun's direction and angular size. This is the only source; everything below reads it. |
+| `lunco-environment::horizon` | Which Sun a terrain's shadow image is for. It asks for a drawing when the Sun has turned by the Graphics threshold, crossed the horizon, or changed size, and when the heightfield or quality changed. |
+| `lunco-render-bevy::horizon_cache` | The drawing: one pass over the terrain's height texture with the `sun_visibility` march of `heightfield_sun.wesl`, before the cameras of the same frame. |
+| `lunco-terrain-surface::solar_visibility` | The light on panels and probes, per fixed tick, from the f64 terrain. |
+
+Drawing and physics share the Sun and the terrain, and nothing else. The image is
+never read back, so the frame rate, the graphics settings and a missing GPU cannot
+change the power of a panel. The image and the fragment march share one WESL
+function, so near and far ground follow one law.
+
+Each drawing replaces the whole image, and the texture and its material binding
+stay the same. The `lunco_horizon_cache` GPU span measures it: about 0.5 ms for
+512 by 512 nodes and 0.02 ms of CPU time. A Sun that stands still, or is down,
+draws nothing. Without a renderer nobody asks for a drawing.
+`TerrainLodStatus.shadow_caches` reports the Sun of the latest request, the
+`requested` and `drawn` counts, and the binding.
+
+A probe point needs the height of the skyline under the Sun's disc. All rays of
+one vertical plane cross the same ground, so `SurfaceOracle::skyline_slope` walks
+it once, keeps the steepest certified slope, and refines only the ground that
+could still rise above it. The result and its cost depend on the terrain, the
+point and the Sun only, never on earlier ticks. Work stays far below the tick
+quota with the Sun on the horizon, where separate rays would each refine the same
+grazing ground. A quota that does run out stops the simulation with
+`solar-sample-unavailable`; no light value is guessed.
+
+The `accelerated_sun_shadows` editor fixture runs the sky at 100,000 times through
+two lunar days. It checks the turn of the Sun per drawing, that a still Sun draws
+nothing, and every fully lit or fully dark panel reading against the public
+terrain ray query. `sunrise_shadow_cache` covers repeated horizon crossings and
+the fixed physics cadence.
+
+#### Sun disc
 
 Procedural sky disc radius and heightfield penumbra use the same authored
 `UsdLuxDistantLight.inputs:angle`. Opaque scene depth clips the disc from the
@@ -472,8 +521,9 @@ the probe's explicitly authored sampling points, capped by what natural bodies
 leave clear ([`23-domain-environment.md`](23-domain-environment.md)). The disc size is the target's
 resolved apparent angular radius: `asin(R/d)` from its real radius and live
 distance, or the angle a directional light authored. For each point the sampler
-tests the lower and upper limbs, then bisects ray elevation across the disc in
-the target's vertical plane to locate the occluding edge, and converts it with
+finds the terrain skyline in the target's vertical plane with one walk
+(`SurfaceOracle::skyline_slope`), bisects ray elevation across the disc for the
+optical proxies and the far skyline above it, and converts the occluding edge with
 the shared `disc_fraction_above_edge` circle-segment law that the rendered
 horizon also uses. The edge is treated as horizontal across the disc: exact for
 a heightfield skyline, an approximation for an optical proxy that clips the disc
@@ -1097,9 +1147,10 @@ returns a bounded mesh page: `vertex_offset` and `vertex_limit` (1..4096), plus
 `index_offset` and `index_limit` (1..12288). Positions are available in local and
 active physics coordinates; index values address the complete mesh. This
 explicit query reads retained CPU collar geometry and performs no per-frame
-readback. Finite DEM boundary tiles retain CPU mesh data within the mesh-cache
-budget; interior tiles remain GPU-only. `tiles` lists current visible tiles and
-whether their boundary geometry is inspectable. Supply `mesh_entity` with the
+readback. A local terrain tile gives its drawn mesh to the renderer on upload
+and keeps, in `TerrainTileGeometry`, only the arrays that camera collision,
+publication admission and this query read. `mesh_cpu_bytes` reports them.
+`tiles` lists current visible tiles and whether their geometry is inspectable. Supply `mesh_entity` with the
 same paging parameters to read a selected tile's positions and morph positions
 in the active physics frame. `boundary_only: true` selects the finite crop's UV
 perimeter before paging; `vertex_indices` retains original mesh indices. Index

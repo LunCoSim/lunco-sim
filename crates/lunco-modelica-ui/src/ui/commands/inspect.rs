@@ -99,7 +99,7 @@ impl lunco_api::ApiQueryProvider for InspectDiagramSelection {
         let state = world.get_resource::<crate::ui::panels::canvas_diagram::CanvasDiagramState>();
         let view = super::nav::visible_tab_for_doc(world, doc)
             .zip(state)
-            .map(|(tab, state)| state.get_for_tab(tab));
+            .and_then(|(tab, state)| state.tab(tab));
         let primary = view.and_then(|view| match view.canvas.selection.primary() {
             Some(lunco_canvas::SelectItem::Node(id)) => {
                 view.canvas.scene.node(id)?.origin.as_deref()

@@ -2,9 +2,8 @@
 //!
 //! # Why this is not the Files section
 //!
-//! [`FilesSection`](lunco_workbench_browser::FilesSection) shows a FOLDER (the active
-//! Twin's tree) and [`UsdSceneSection`](crate::browser_section::UsdSceneSection)
-//! shows the open STAGES. Neither answers "what is this scene composed of", which
+//! The Files view shows a FOLDER (the active Twin's tree) and
+//! [`STAGES`](crate::browser_section::STAGES) the open documents. Neither answers "what is this scene composed of", which
 //! is a graph question: a scene pulls its rovers from `assets/vessels/…`, those
 //! pull components from `assets/components/…`, and those bind `.mo` models,
 //! `.rhai` policies, shaders and textures by attribute. None of that is in the
@@ -36,16 +35,18 @@
 //! One bounded native worker prepares an immutable document/mount snapshot when
 //! its inputs change or the user requests refresh. The latest request coalesces
 //! behind it. Publication checks exact owners, generations and mount revision;
-//! paint reads only the published rows. Scope retirement clears the old view.
+//! the view reads only the published rows. Scope retirement clears the old view.
 
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
-use egui;
 use lunco_assets_core::{FileClosureLimits, TwinRootsSnapshot};
 use lunco_doc::DocumentOrigin;
 use lunco_doc_bevy::{DocumentRegistry, OpenFile};
-use lunco_workbench_browser::{BrowserAction, BrowserCtx, BrowserQuery, BrowserSection};
+use lunco_ui::{TreeAct, TreeMenuItem, TreeRow};
+use lunco_workbench_browser::{
+    BrowserAction, BrowserActions, BrowserRows, BrowserSection, toggle_row,
+};
 
 use lunco_usd_core::commands::is_usd_path;
 use lunco_usd_document::document::UsdDocument;
@@ -105,12 +106,6 @@ impl SceneFileKind {
         Self::Shader,
         Self::Asset,
     ];
-
-    /// True for source files owned by the shared text viewer rather than a
-    /// typed USD or Modelica document editor.
-    fn opens_in_source_view(self) -> bool {
-        matches!(self, Self::Script | Self::Shader)
-    }
 }
 
 /// One file in the scene's closure.
@@ -131,7 +126,7 @@ pub struct SceneFileRow {
 }
 
 /// Change-gated view-model of the loaded scene's file closure. Produced by
-/// [`produce_scene_file_view`]; read (never built) by [`SceneFilesSection`].
+/// [`produce_scene_file_view`]; read (never built) by [`SECTION`].
 #[derive(Resource, Default)]
 pub struct SceneFileView {
     /// The scene roots the closure was walked from.
@@ -591,204 +586,121 @@ pub fn produce_scene_file_view(world: &mut World) {
     });
 }
 
-/// Browser section listing the loaded scene's file closure.
-///
-/// Files scope: it answers "what is on disk behind this scene", the same question
-/// the Files tree answers for a folder. The Models tab keeps the typed views
-/// (stages, Modelica classes).
-#[derive(Default)]
-pub struct SceneFilesSection;
+const FILE: &str = "scene-file:";
 
-impl BrowserSection for SceneFilesSection {
-    fn id(&self) -> &str {
-        "lunco.usd.scene-files"
-    }
+/// The files the open scene is made of, as a view of the Twin panel.
+pub(crate) const SECTION: BrowserSection = BrowserSection {
+    id: "lunco.usd.scene-files",
+    title: "Scene files",
+    order: 150,
+    menus: &[TreeMenuItem {
+        list: "scene",
+        key: "rescan",
+        label: "Read the files again",
+    }],
+    changed: |world| world.is_resource_changed::<SceneFileView>(),
+    rows,
+    act,
+};
 
-    fn title(&self) -> &str {
-        "Scene files"
-    }
-
-    fn search_hint(&self) -> &'static str {
-        "Search files used by the open scene…"
-    }
-
-    fn order(&self) -> u32 {
-        // Above the raw folder tree (200): what the scene IS comes before what
-        // happens to sit next to it on disk.
-        150
-    }
-
-    fn render(&mut self, ui: &mut egui::Ui, ctx: &mut BrowserCtx<'_, '_>) {
-        ui.label(
-            egui::RichText::new(
-                "Files referenced by the open scene. Select a Modelica file to inspect its model.",
-            )
-            .weak(),
+fn rows(world: &mut World, _search: &str) -> BrowserRows {
+    let mut found = BrowserRows::default();
+    let Some(view) = world.get_resource::<SceneFileView>() else {
+        return found;
+    };
+    found.text.problem = view.error.clone().unwrap_or_default();
+    if view.preparing {
+        found.text.note = "Reading the files of the scene…".to_owned();
+    } else if view.unresolved > 0 {
+        found.text.note = format!(
+            "Not complete: {} references name a Twin that is not open or an unknown address.",
+            view.unresolved
         );
-        let Some(view) = ctx.resource::<SceneFileView>() else {
-            ui.label(
-                egui::RichText::new("SceneFileView resource missing")
-                    .weak()
-                    .italics(),
-            );
-            return;
-        };
-        // Snapshot before any `&mut` dispatch below.
-        let query = ctx.resource::<BrowserQuery>().cloned().unwrap_or_default();
-        let rows: Vec<SceneFileRow> = view
-            .rows
-            .iter()
-            .filter(|row| {
-                !query.is_active()
-                    || query.matches(&row.label)
-                    || query.matches(&row.path.to_string_lossy())
-                    || query.matches(row.kind.title())
-            })
-            .cloned()
-            .collect();
-        let unresolved = view.unresolved;
-        let no_roots = view.roots.is_empty();
-        if let Some(error) = &view.error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
+    }
+    if view.roots.is_empty() {
+        found.text.empty_title = "No scene open".to_owned();
+        found.text.empty_note = "Open a scene to see the files it is made of.".to_owned();
+    }
+    for kind in SceneFileKind::ORDER {
+        let files: Vec<_> = view.rows.iter().filter(|row| row.kind == kind).collect();
+        if files.is_empty() {
+            continue;
         }
-        if view.preparing {
-            ui.label("Preparing scene files…");
-        }
-
-        if lunco_workbench_widgets::icon_button(
-            ui,
-            lunco_workbench_widgets::UiIcon::Refresh,
-            "Re-walk the scene's references",
-        )
-        .clicked()
-        {
-            ctx.set_resource(SceneFileRescan(true));
-        }
-
-        if no_roots {
-            ui.label(
-                egui::RichText::new("Open a scene to browse its referenced files.")
-                    .weak()
-                    .italics(),
-            );
-            return;
-        }
-
-        if rows.is_empty() {
-            ui.label(
-                egui::RichText::new("No scene files match the filter.")
-                    .weak()
-                    .italics(),
-            );
-            return;
-        }
-
-        let mut clicked: Option<(PathBuf, SceneFileKind)> = None;
-        for kind in SceneFileKind::ORDER {
-            let group: Vec<&SceneFileRow> = rows.iter().filter(|r| r.kind == kind).collect();
-            if group.is_empty() {
-                continue;
-            }
-            egui::CollapsingHeader::new(format!("{} ({})", kind.title(), group.len()))
-                .id_salt(("scene_files_group", kind.title()))
-                .default_open(kind == SceneFileKind::Modelica)
-                .open(query.is_active().then_some(true))
-                .show(ui, |ui| {
-                    for row in group {
-                        // Openable rows are routed through the normal typed
-                        // `OpenFile` surface. USD and Modelica have richer
-                        // editors; Rhai and WESL intentionally open in the
-                        // shared source viewer so the exact behaviour/shader
-                        // driving the scene is inspectable from the closure.
-                        let openable = !row.missing
-                            && (matches!(row.kind, SceneFileKind::Layer | SceneFileKind::Modelica)
-                                || row.kind.opens_in_source_view());
-                        let resp = ui
-                            .horizontal(|ui| {
-                                if row.missing {
-                                    let (icon_rect, _) = ui.allocate_exact_size(
-                                        egui::vec2(18.0, 18.0),
-                                        egui::Sense::hover(),
-                                    );
-                                    lunco_workbench_widgets::paint_icon(
-                                        ui.painter(),
-                                        lunco_workbench_widgets::UiIcon::Warning,
-                                        icon_rect,
-                                        ui.visuals().error_fg_color,
-                                    );
-                                }
-                                if openable {
-                                    ui.selectable_label(false, row.label.clone())
-                                } else {
-                                    // `sense(hover)` so the tooltip below still fires —
-                                    // a bare `Label` senses nothing and would swallow it.
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(row.label.clone()).weak(),
-                                        )
-                                        .sense(egui::Sense::hover()),
-                                    )
-                                }
-                            })
-                            .inner;
-                        let resp = if row.missing {
-                            resp.on_hover_text("Referenced by the scene but not on disk")
-                        } else if openable {
-                            resp.on_hover_text(row.path.to_string_lossy())
-                        } else {
-                            resp.on_hover_text(format!(
-                                "{} — part of the scene; no editor is bound to this type",
-                                row.path.to_string_lossy()
-                            ))
-                        };
-                        if openable && resp.clicked() {
-                            clicked = Some((row.path.clone(), row.kind));
-                        }
-                    }
-                });
-        }
-
-        if unresolved > 0 {
-            ui.label(
-                egui::RichText::new(format!(
-                    "{unresolved} reference(s) could not be resolved (unmounted Twin or unknown \
-                     scheme) — the list is partial."
-                ))
-                .weak(),
-            );
-        }
-
-        if let Some((path, kind)) = clicked {
-            if kind.opens_in_source_view() {
-                // Scripts and shaders are source text, not USD/Modelica
-                // documents. The shared text viewer owns the absolute
-                // scene-closure path; carry the local user origin through the
-                // deferred panel render boundary with the typed command.
-                ctx.trigger_command(
-                    OpenFile {
-                        path: path.to_string_lossy().into_owned(),
-                    },
-                    lunco_core::CommandOrigin::LocalUser {
-                        session_id: lunco_command_contracts::SessionId::LOCAL,
-                    },
-                );
+        found.rows.push(TreeRow {
+            branch: Some(kind == SceneFileKind::Modelica),
+            note: files.len().to_string(),
+            menu: "scene",
+            ..TreeRow::branch(format!("scene-kind:{}", kind.title()), 0, kind.title())
+        });
+        found.rows.extend(files.into_iter().map(|file| {
+            let path = file.path.to_string_lossy().into_owned();
+            let (hint, class) = if file.missing {
+                (
+                    format!("The scene names this file, but it is not there: {path}"),
+                    "problem",
+                )
+            } else if kind == SceneFileKind::Asset {
+                (format!("{path}: nothing here opens it"), "muted")
             } else {
-                // Absolute path: the domain dispatchers (`.mo` → Modelica model
-                // tab, `.usda` → USD) take it as-is rather than anchoring on the
-                // active Twin, because a scene's files routinely live outside it.
-                ctx.actions.push(BrowserAction::OpenFile {
-                    relative_path: path,
-                });
+                (path.clone(), "")
+            };
+            TreeRow {
+                note: if file.missing { "missing" } else { "" }.to_owned(),
+                hint,
+                class,
+                menu: "scene",
+                search: path.clone(),
+                ..TreeRow::leaf(format!("{FILE}{path}"), 1, &file.label)
             }
+        }));
+    }
+    found
+}
+
+fn act(world: &mut World, key: &str, act: TreeAct) {
+    if act == TreeAct::Menu("rescan".to_owned()) {
+        world.resource_mut::<SceneFileRescan>().0 = true;
+        return;
+    }
+    if act != TreeAct::Press {
+        return;
+    }
+    let Some(path) = key.strip_prefix(FILE).map(PathBuf::from) else {
+        toggle_row(world, key);
+        return;
+    };
+    let file = world
+        .resource::<SceneFileView>()
+        .rows
+        .iter()
+        .find(|file| file.path == path)
+        .map(|file| (file.kind, file.missing));
+    match file {
+        Some((SceneFileKind::Script | SceneFileKind::Shader, false)) => {
+            // Text without a document of its own, shown by the source viewer.
+            lunco_workbench_core::trigger_command_with_origin(
+                world,
+                OpenFile {
+                    path: path.to_string_lossy().into_owned(),
+                },
+                lunco_core::CommandOrigin::LocalUser {
+                    session_id: lunco_command_contracts::SessionId::LOCAL,
+                },
+            );
         }
+        // Absolute, because the files of a scene are often outside the Twin.
+        Some((SceneFileKind::Layer | SceneFileKind::Modelica, false)) => world
+            .resource_mut::<BrowserActions>()
+            .push(BrowserAction::OpenFile {
+                relative_path: path,
+            }),
+        _ => {}
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lunco_assets_core::TwinRoots;
-    use lunco_storage::Storage;
 
     #[test]
     fn browser_retirement_cancels_file_preparation_at_active_twin_close() {
@@ -1048,14 +960,6 @@ mod tests {
             SceneFileKind::of(Path::new("/a/rover.glb")),
             SceneFileKind::Asset
         );
-    }
-
-    #[test]
-    fn scripts_and_shaders_use_the_shared_source_viewer() {
-        assert!(SceneFileKind::Script.opens_in_source_view());
-        assert!(SceneFileKind::Shader.opens_in_source_view());
-        assert!(!SceneFileKind::Layer.opens_in_source_view());
-        assert!(!SceneFileKind::Modelica.opens_in_source_view());
     }
 
     #[test]

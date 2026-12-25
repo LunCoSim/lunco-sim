@@ -7,8 +7,8 @@
 # before the next `add_enabled(` call and within WINDOW lines. Workbench menu
 # rows use `menu_item`, which takes the disabled reason as a required argument.
 #
-# This is a structural reminder, not a full static analysis. A control whose
-# reason is attached elsewhere belongs on the allowlist with a justification.
+# This is a structural reminder, not a full static analysis. Attach the reason
+# next to the call; a control with several forms goes in one `add_enabled`.
 #
 # Usage: scripts/check_disabled_reasons.sh [path...]   (default: crates)
 
@@ -19,22 +19,9 @@ cd "$ROOT"
 
 WINDOW=16
 
-# One `path:line` per entry, '#' comments allowed.
-ALLOWLIST=$(cat <<'EOF'
-# Radio, checkbox and button arms of one `match`; the shared response gets
-# its authored disabled reason once, after the match (line 659 is checked).
-crates/lunco-luncosim-ui/src/ui/scripted_menus.rs:653
-crates/lunco-luncosim-ui/src/ui/scripted_menus.rs:657
-EOF
-)
-allowed=$(echo "$ALLOWLIST" | grep -vE '^\s*(#|$)' || true)
-
 violations=0
 while IFS= read -r site; do
     [[ -z "$site" ]] && continue
-    if [[ -n "$allowed" ]] && grep -qxF "$site" <<<"$allowed"; then
-        continue
-    fi
     if [[ $violations -eq 0 ]]; then
         echo "error: disabled control without a disabled reason."
         echo "       Chain .on_disabled_hover_text(\"why it is disabled\") after ui.add_enabled(...)."

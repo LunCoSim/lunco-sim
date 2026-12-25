@@ -3627,7 +3627,13 @@ impl RhaiScenarioRuntime {
             // Bevy state retains failed dependencies across child reloads;
             // traverse this explicit import graph using current source states.
             match asset_server.load_state(handle) {
-                bevy::asset::LoadState::Failed(error) => return Err(error.to_string()),
+                bevy::asset::LoadState::Failed(error) => {
+                    // An import fails its importer, so name the source itself.
+                    return Err(match asset_server.get_path(handle.id()) {
+                        Some(path) => format!("cannot load Rhai source `{path}`: {error}"),
+                        None => error.to_string(),
+                    });
+                }
                 bevy::asset::LoadState::Loaded => {}
                 _ => return Ok(false),
             }
@@ -5594,6 +5600,17 @@ impl Default for WorldScriptExecutionLimits {
 pub struct PendingWorldScripts {
     queue: Vec<PendingWorldScript>,
     ui_queue: Vec<PendingWorldScript>,
+    awaited: Vec<AwaitedCommand>,
+}
+
+/// A tool call that answered with the pending result of a command it issued.
+/// The call is finished with that command's own outcome.
+struct AwaitedCommand {
+    command: u64,
+    id: u64,
+    correlation_id: Option<u64>,
+    /// What the hook printed before it returned.
+    stdout: String,
 }
 
 impl PendingWorldScripts {
@@ -5644,6 +5661,11 @@ impl PendingWorldScripts {
     /// Whether UI-tool work is waiting for the next pre-simulation input pass.
     pub fn has_ui_pending(&self) -> bool {
         !self.ui_queue.is_empty()
+    }
+
+    /// Whether a finished tool call still waits for the command it issued.
+    pub fn has_awaited(&self) -> bool {
+        !self.awaited.is_empty()
     }
 
     fn take_batch(&mut self, maximum: usize) -> Vec<PendingWorldScript> {
@@ -6190,7 +6212,87 @@ pub fn drain_world_scripts(world: &mut World) {
 /// simulation work, so pointer and menu input is handled on the UI thread
 /// without waiting behind physics or general REPL requests.
 pub fn drain_ui_world_scripts(world: &mut World) {
+    settle_awaited_commands(world);
     drain_world_script_queue(world, true);
+}
+
+/// Finish the tool calls whose issued command has reached its outcome.
+fn settle_awaited_commands(world: &mut World) {
+    let mut awaited = std::mem::take(&mut world.resource_mut::<PendingWorldScripts>().awaited);
+    awaited.retain(|call| {
+        let outcome = world
+            .resource::<lunco_core::CommandResults>()
+            .get(call.command);
+        if matches!(outcome, Some(lunco_core::CommandOutcome::Pending)) {
+            return true;
+        }
+        let answer = lunco_api::executor::command_result_value(call.command, outcome);
+        let answer = bridge_core::build_from_value(&RhaiBuilder, &answer);
+        let result = match ToolAnswer::of(&answer) {
+            ToolAnswer::Refused(error) => Err(error),
+            ToolAnswer::Done | ToolAnswer::Awaits(_) => Ok(format!("{}{answer}", call.stdout)),
+        };
+        finish_world_script(world, call.id, call.correlation_id, result);
+        false
+    });
+    let newer = &mut world.resource_mut::<PendingWorldScripts>().awaited;
+    awaited.append(newer);
+    *newer = awaited;
+}
+
+/// Record the terminal result of one queued request.
+/// `id == 0` means an in-process trigger with no internal result key.
+fn finish_world_script(
+    world: &mut World,
+    id: u64,
+    correlation_id: Option<u64>,
+    result: Result<String, String>,
+) {
+    let result = result.map(|stdout| {
+        lunco_api::executor::ack_with_string_field(
+            lunco_command_contracts::OpId::new(),
+            "stdout",
+            stdout,
+        )
+    });
+    lunco_api::executor::finish_command_result(
+        world,
+        (id != 0).then_some(id),
+        correlation_id,
+        result,
+        lunco_api_core::ApiErrorCode::InternalError,
+    );
+}
+
+/// What a tool hook's return value says about the work it started. A hook that
+/// returns a `cmd()` result, or a map of that shape, answers with it.
+enum ToolAnswer {
+    Done,
+    /// `ok: false`: the reason.
+    Refused(String),
+    /// `status: "pending"`: the command that decides the answer.
+    Awaits(u64),
+}
+
+impl ToolAnswer {
+    fn of(value: &Dynamic) -> Self {
+        let Some(map) = value.read_lock::<Map>() else {
+            return Self::Done;
+        };
+        let field = |name: &str| map.get(name);
+        if field("ok").and_then(|ok| ok.as_bool().ok()) == Some(false) {
+            let reason = field("error").filter(|error| !error.is_unit());
+            return Self::Refused(match reason {
+                Some(reason) => reason.to_string(),
+                None => format!("the tool refused the request: {value}"),
+            });
+        }
+        let pending = field("status").is_some_and(|status| status.to_string() == "pending");
+        match field("id").and_then(|id| unsigned_id(id, "tool result").ok()) {
+            Some(command) if pending => Self::Awaits(command),
+            _ => Self::Done,
+        }
+    }
 }
 
 fn drain_world_script_queue(world: &mut World, ui: bool) {
@@ -6247,7 +6349,7 @@ fn drain_world_script_queue(world: &mut World, ui: bool) {
                 cadence.observe_repl_at(wall_secs);
             }
         }
-        let (id, correlation_id, outcome) = match request {
+        let (id, correlation_id, result) = match request {
             PendingWorldScript::Code {
                 id,
                 code,
@@ -6255,11 +6357,11 @@ fn drain_world_script_queue(world: &mut World, ui: bool) {
                 workspace: _,
                 execution,
             } => {
-                let outcome = match &engine {
+                let result = match &engine {
                     Ok(engine) => eval_with_engine(world, engine, &code, execution),
                     Err(error) => Err(error.clone()),
                 };
-                (id, correlation_id, outcome)
+                (id, correlation_id, result)
             }
             PendingWorldScript::Tool {
                 id,
@@ -6270,7 +6372,7 @@ fn drain_world_script_queue(world: &mut World, ui: bool) {
                 owner,
                 execution,
             } => {
-                let outcome = match &engine {
+                let result = match &engine {
                     Ok(engine) => {
                         let _span = bevy::log::info_span!(
                             "world_script_tool_eval",
@@ -6296,26 +6398,36 @@ fn drain_world_script_queue(world: &mut World, ui: bool) {
                     }
                     Err(error) => Err(error.clone()),
                 };
-                (id, correlation_id, outcome)
+                let result = match result {
+                    Ok((stdout, answer)) => match ToolAnswer::of(&answer) {
+                        ToolAnswer::Done => Ok(with_answer(stdout, &answer)),
+                        ToolAnswer::Refused(error) => Err(error),
+                        ToolAnswer::Awaits(command) => {
+                            let awaited = &mut world.resource_mut::<PendingWorldScripts>().awaited;
+                            awaited.push(AwaitedCommand {
+                                command,
+                                id,
+                                correlation_id,
+                                stdout,
+                            });
+                            continue;
+                        }
+                    },
+                    Err(error) => Err(error),
+                };
+                (id, correlation_id, result)
             }
         };
-        let outcome = match outcome {
-            Ok(stdout) => Ok(lunco_api::executor::ack_with_string_field(
-                lunco_command_contracts::OpId::new(),
-                "stdout",
-                stdout,
-            )),
-            Err(e) => Err(e),
-        };
-        // `id == 0` means an in-process trigger with no internal result key.
-        lunco_api::executor::finish_command_result(
-            world,
-            (id != 0).then_some(id),
-            correlation_id,
-            outcome,
-            lunco_api_core::ApiErrorCode::InternalError,
-        );
+        finish_world_script(world, id, correlation_id, result);
     }
+}
+
+/// Printed output followed by the value an evaluation returned, if any.
+fn with_answer(mut stdout: String, answer: &Dynamic) -> String {
+    if !answer.is_unit() {
+        stdout.push_str(&answer.to_string());
+    }
+    stdout
 }
 
 /// Evaluate `code` against `world`, capturing `print(...)` as stdout. The
@@ -6366,14 +6478,11 @@ fn eval_with_engine(
     let (_scope, _actor) = execution.enter(world, context);
     let result = engine.eval::<Dynamic>(code).map_err(|e| e.to_string())?;
 
-    let mut captured = out
+    let captured = out
         .lock()
         .map_err(|_| "print buffer poisoned".to_string())?
         .clone();
-    if !result.is_unit() {
-        captured.push_str(&result.to_string());
-    }
-    Ok(captured)
+    Ok(with_answer(captured, &result))
 }
 
 /// Invoke a registered one-argument tool hook with a native Rhai value.
@@ -6414,9 +6523,11 @@ pub fn eval_tool_with_world_as(
         lunco_core::RuntimeCycle::Repl,
         &owner,
     )
+    .map(|(stdout, answer)| with_answer(stdout, &answer))
 }
 
 /// Invoke a typed tool hook against the warmed engine used by scenario scripts.
+/// Returns what the hook printed and its return value.
 fn eval_tool_with_engine(
     world: &mut World,
     engine: &Engine,
@@ -6426,7 +6537,7 @@ fn eval_tool_with_engine(
     execution: WorldScriptExecution,
     cycle: lunco_core::RuntimeCycle,
     owner: &WorldToolOwner,
-) -> Result<String, String> {
+) -> Result<(String, Dynamic), String> {
     world
         .get_resource::<lunco_tools::ToolRegistry>()
         .ok_or("tool registry is unavailable")?
@@ -6464,14 +6575,11 @@ fn eval_tool_with_engine(
         .eval_with_scope::<Dynamic>(&mut scope, &dispatch)
         .map_err(|error| error.to_string())?;
 
-    let mut captured = out
+    let captured = out
         .lock()
         .map_err(|_| "print buffer poisoned".to_string())?
         .clone();
-    if !result.is_unit() {
-        captured.push_str(&result.to_string());
-    }
-    Ok(captured)
+    Ok((captured, result))
 }
 
 fn application_execution_context(
@@ -6555,6 +6663,10 @@ mod tests {
         );
         files.insert_asset_text(Path::new("a.rhai"), "fn value() { 1 }");
         files.insert_asset_text(Path::new("z.rhai"), "fn value() { 2 }");
+        files.insert_asset_text(
+            Path::new("broken.rhai"),
+            "import \"lunco://gone.rhai\" as gone;",
+        );
         let mut app = App::new();
         app.register_asset_source(
             AssetSourceId::Name(lunco_assets_core::LUNCO_SCHEME.into()),
@@ -6650,6 +6762,20 @@ mod tests {
                 .get("lunco://z.rhai", "fn value() { 2 }")
                 .is_some()
         );
+
+        // A missing import fails the program that needs it, by name.
+        let broken = server.load::<RhaiSource>("lunco://broken.rhai");
+        let error = loop {
+            app.update();
+            let assets = app.world().resource::<Assets<RhaiSource>>();
+            match runtime.try_commit_asset_dependency_closure(&broken, assets, &server) {
+                Ok(committed) => assert!(!committed),
+                Err(error) => break error,
+            }
+            assert!(Instant::now() < deadline, "the missing import never failed");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert!(error.contains("`lunco://gone.rhai`"), "{error}");
     }
 
     #[test]
@@ -6958,7 +7084,7 @@ mod tests {
                 correlation_id: None,
                 workspace: super::WorldScriptWorkspace::Detached,
             }],
-            ui_queue: Vec::new(),
+            ..Default::default()
         });
         world.insert_resource(WorldScriptExecutionLimits::default());
 
@@ -7419,9 +7545,56 @@ mod tests {
             lunco_core::RuntimeCycle::Ui,
             &owner,
         )
-        .unwrap();
-        assert_eq!(result, format!("application:ui:application:{}", twin.raw()));
+        .unwrap()
+        .1;
+        assert_eq!(
+            result.to_string(),
+            format!("application:ui:application:{}", twin.raw())
+        );
         tools.unregister(name);
+    }
+
+    #[test]
+    fn a_tool_call_ends_with_the_outcome_of_the_command_it_returns() {
+        use super::World;
+        use lunco_core::{CommandOutcome, CommandResults};
+        let mut world = World::new();
+        let mut results = CommandResults::default();
+        for id in [1, 2, 11, 12] {
+            results.insert(id, CommandOutcome::Pending);
+        }
+        world.insert_resource(results);
+        let mut pending = PendingWorldScripts::default();
+        for (command, id) in [(11, 1), (12, 2)] {
+            pending.awaited.push(super::AwaitedCommand {
+                command,
+                id,
+                correlation_id: None,
+                stdout: String::new(),
+            });
+        }
+        world.insert_resource(pending);
+        super::settle_awaited_commands(&mut world);
+        let results = |world: &World, id| world.resource::<CommandResults>().get(id).cloned();
+        assert!(matches!(results(&world, 1), Some(CommandOutcome::Pending)));
+        world
+            .resource_mut::<CommandResults>()
+            .insert(11, CommandOutcome::Failed("the file is read-only".into()));
+        super::settle_awaited_commands(&mut world);
+        assert!(matches!(
+            results(&world, 1),
+            Some(CommandOutcome::Failed(reason)) if reason == "the file is read-only"
+        ));
+        assert!(matches!(results(&world, 2), Some(CommandOutcome::Pending)));
+        world
+            .resource_mut::<CommandResults>()
+            .insert(12, CommandOutcome::Succeeded(Default::default()));
+        super::settle_awaited_commands(&mut world);
+        assert!(matches!(
+            results(&world, 2),
+            Some(CommandOutcome::Succeeded(_))
+        ));
+        assert!(!world.resource::<PendingWorldScripts>().has_awaited());
     }
 
     #[test]

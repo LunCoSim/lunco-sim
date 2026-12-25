@@ -1,23 +1,15 @@
-//! Optional Twin dataset controls for the workbench browser.
+//! The view of a Twin's downloadable resources in the Twin panel.
 //!
-//! The generic browser remains independent from dataset provisioning. Hosts
-//! that install [`TwinDatasetsPlugin`] get the active Twin's declared resources
-//! as a browser section. The host still chooses separately whether to install
-//! the native provisioning runtime.
+//! The browser itself does not depend on dataset provisioning. A host that
+//! installs [`TwinDatasetsPlugin`] gets the view, and chooses separately whether
+//! to install the native provisioning runtime.
 
 use bevy::prelude::*;
-
-use lunco_workbench_browser::{BrowserSectionRegistry, TwinBrowserPlugin};
+use lunco_workbench_browser::{BrowserSections, TwinBrowserPlugin};
 
 mod twin_datasets;
 
-pub use twin_datasets::TwinDatasetsSection;
-
-/// Installs the Twin resource browser section.
-///
-/// The generic browser is installed automatically when needed. Dataset
-/// lifecycle and authorization remain owned by `lunco-assets`; this package
-/// only renders the registry and emits its typed request/cancel events.
+/// Add the Twin resources view, and the Twin panel when it is not there yet.
 pub struct TwinDatasetsPlugin;
 
 impl Plugin for TwinDatasetsPlugin {
@@ -25,9 +17,8 @@ impl Plugin for TwinDatasetsPlugin {
         if !app.is_plugin_added::<TwinBrowserPlugin>() {
             app.add_plugins(TwinBrowserPlugin);
         }
-        app.init_resource::<BrowserSectionRegistry>();
         app.world_mut()
-            .resource_mut::<BrowserSectionRegistry>()
-            .register(TwinDatasetsSection);
+            .resource_mut::<BrowserSections>()
+            .add(twin_datasets::SECTION);
     }
 }

@@ -1,0 +1,16 @@
+<template>
+  <property name="error">—</property>
+
+  <node id="navigation-root" pickable="true false">
+    <node id="navigation-box" pickable="true false">
+      <node id="navigation-head">
+        <text id="navigation-title">Go to…</text>
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="navigation.close"><text>Close</text></button>
+      </node>
+      <input type="text" id="navigation-query" tag:class="form-input" tag:ui_form="navigation" tag:ui_field="query" tag:ui_table_keys="entries" tag:ui_focus_start="true" tag:aria_label="Find files, scenes, tutorials, libraries or actions" />
+      <choice id="navigation-category" tag:ui_form="navigation" tag:ui_field="category" tag:ui_source="categories" tag:aria_label="Where to look" />
+      <text tag:class="form-problem" tag:ui_show="has_error">{error}</text>
+      <table tag:ui_table="entries" tag:class="panel-table" />
+    </node>
+  </node>
+</template>

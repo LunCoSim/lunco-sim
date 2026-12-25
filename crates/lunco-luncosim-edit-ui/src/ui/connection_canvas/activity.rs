@@ -1,7 +1,6 @@
 //! Bounded read-only projection of existing binding and port owners.
 use super::{UsdCanvasState, workspace::BindingRow};
 use bevy::prelude::*;
-use bevy_egui::egui;
 use lunco_cosim_core::{ConnectionBinding, CosimDiagnostics, PortHolds, SimConnection};
 use lunco_port_core::ports::PortRegistry;
 use lunco_usd_sim_core::UsdWiredConnection;
@@ -227,91 +226,4 @@ pub fn sample(world: &mut World) {
         state.activity.fixed_time = Some(fixed);
         state.activity.running = progressing;
     });
-}
-
-/// An observed-change pulse uses elapsed time since an actual sampled change.
-/// Its distance is decorative, never a physical velocity or transfer rate.
-pub(super) fn paint(
-    ui: &mut egui::Ui,
-    state: &mut super::UsdCanvasSessionState,
-    rect: egui::Rect,
-    now: f64,
-) {
-    if !state.workspace.live_values {
-        return;
-    }
-    let trace = super::workspace::SelectionTrace::new(state);
-    let selected: Vec<_> = state
-        .workspace
-        .rows
-        .iter()
-        .filter(|row| trace.matches(row))
-        .cloned()
-        .collect();
-    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    let theme = lunco_theme::active(ui.ctx());
-    for row in selected {
-        state.activity.requested.insert(row.source.clone());
-        state.activity.requested.insert(row.target.clone());
-        let Some(edge) = state.canvas.scene.edge(row.id) else {
-            continue;
-        };
-        let Some((from, to)) = state.canvas.scene.edge_endpoint_positions(edge) else {
-            continue;
-        };
-        let screen = lunco_canvas::Rect::from_min_max(
-            lunco_canvas::Pos::new(rect.min.x, rect.min.y),
-            lunco_canvas::Pos::new(rect.max.x, rect.max.y),
-        );
-        let points: Vec<_> = std::iter::once(from)
-            .chain(edge.waypoints.iter().copied())
-            .chain(std::iter::once(to))
-            .map(|point| state.canvas.viewport.world_to_screen(point, screen))
-            .collect();
-        let Some(segment) = points.windows(2).max_by(|a, b| {
-            let length = |p: &[lunco_canvas::Pos]| (p[1].x - p[0].x).hypot(p[1].y - p[0].y);
-            length(a).total_cmp(&length(b))
-        }) else {
-            continue;
-        };
-        let center = egui::pos2(
-            (segment[0].x + segment[1].x) * 0.5,
-            (segment[0].y + segment[1].y) * 0.5,
-        );
-        if let Some(value) = state.activity.ports.get(&row.source) {
-            lunco_canvas::CanvasText::role(
-                value.display(),
-                lunco_theme::TypographyRole::DenseData,
-                ui.style(),
-                theme.tokens.text,
-            )
-            .detail()
-            .paint(
-                &painter,
-                state.canvas.viewport.zoom,
-                center,
-                egui::Align2::CENTER_BOTTOM,
-            );
-        }
-        if state
-            .activity
-            .animating(&row, now, state.workspace.animate_changes)
-        {
-            let age = state
-                .activity
-                .ports
-                .get(&row.source)
-                .and_then(|sample| sample.changed_at)
-                .map(|at| ((now - at) / 0.6).clamp(0.0, 1.0) as f32)
-                .unwrap_or_default();
-            painter.circle_stroke(
-                center,
-                theme.spacing.item_spacing * (1.0 + age),
-                egui::Stroke::new(
-                    2.0,
-                    theme.tokens.node_border_selected.gamma_multiply(1.0 - age),
-                ),
-            );
-        }
-    }
 }

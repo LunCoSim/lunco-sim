@@ -67,7 +67,7 @@ impl Plugin for WasmAutosavePlugin {
             // Mirror the editor's debounced-commit window into the
             // `text` source. Single-driver system: caller-side
             // setters in panel renders only handle their own field
-            // (canvas in canvas_diagram::panel; modal — TODO), and
+            // (canvas in canvas_diagram::publish; modal — TODO), and
             // the text field is decoupled from the editor's render
             // path because `pending_commit_at` is just a timestamp
             // we can observe headlessly.
@@ -87,16 +87,15 @@ impl Plugin for WasmAutosavePlugin {
     }
 }
 
-/// Mirror `EditorBufferState.pending_commit_at.is_some()` into
-/// [`IsGestureActive::text`] every frame. Active while the editor
-/// has uncommitted bytes; clears on the debounce flush (which sets
-/// `pending_commit_at = None`). Cheap — two resource reads + one
-/// write.
+/// Mirror [`ModelicaCodeTexts::uncommitted`] into [`IsGestureActive::text`]:
+/// active while something typed is not in its document yet.
+///
+/// [`ModelicaCodeTexts::uncommitted`]: crate::ui::panels::code_editor::ModelicaCodeTexts::uncommitted
 fn drive_text_gesture_flag(
-    buf: bevy::prelude::Res<crate::ui::panels::code_editor::EditorBufferState>,
+    texts: bevy::prelude::Res<crate::ui::panels::code_editor::ModelicaCodeTexts>,
     mut gesture: bevy::prelude::ResMut<IsGestureActive>,
 ) {
-    let active = buf.pending_commit_at.is_some();
+    let active = texts.uncommitted();
     if gesture.text != active {
         gesture.text = active;
     }
@@ -239,7 +238,7 @@ fn restore_from_localstorage(world: &mut World) {
         // Was this doc an open tab last session, and into which class was it
         // drilled? Looked up before `full_key` is moved into `AutosaveKeys`.
         let tab_drilled = session_tabs.get(&full_key).cloned();
-        let Some(restored) = lunco_modelica_api::load::RestoredOrigin::of(&origin) else {
+        let Some(restored) = lunco_workspace::restored::RestoredOrigin::of(&origin) else {
             continue;
         };
         let doc_id = world
@@ -302,10 +301,10 @@ fn restore_from_localstorage(world: &mut World) {
 ///
 /// Default is "all clear" — autosave runs as before until setters
 /// wire in. Setters land incrementally:
-/// - `canvas`: written from `canvas_diagram/panel.rs` per frame
-///   from `response.is_pointer_button_down_on()`. **Wired.R1.**
-/// - `text`: written by the code editor while
-///   `EditorBufferState.pending_commit_at` is `Some(_)`. **TODO.**
+/// - `canvas`: written from `canvas_diagram/publish.rs` while the user moves
+///   something on the diagram.
+/// - `text`: written by `drive_text_gesture_flag` while a typed text is not
+///   committed yet.
 /// - `modal`: written by Open/Save As/prompt dialogs while open.
 ///   **TODO.**
 #[derive(bevy::prelude::Resource, Default, Debug, Clone, Copy)]

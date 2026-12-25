@@ -6,16 +6,11 @@
 //! presenting only entries in the active Workspace scope. Workspace docs,
 //! future bundled stages, and future Twin externals share the same row model.
 //!
-//! ## WP-8 view-model split
+//! ## View-model
 //!
-//! Under the reactive-egui contract the Twin-browser `BrowserCtx` is
-//! capability-narrowed (no `&mut World`, no `remove_resource`), so the
-//! `UsdSceneSection` can no longer take `LoadedUsdStages` out of the
-//! world and parse inline during paint. Parsing + naming now run in a
-//! change-gated producer system ([`produce_usd_browser_view`]) that
-//! refreshes each entry's parse cache and flattens the result into the
-//! cloneable [`UsdBrowserView`] resource. The section reads that
-//! view-model immutably and only paints.
+//! A change-gated producer system ([`produce_usd_browser_view`]) refreshes the
+//! parse cache of each entry and flattens the result into the cloneable
+//! [`UsdBrowserView`] resource, which the view of the Twin panel reads.
 //!
 //! ## Lifecycle
 //!
@@ -75,7 +70,7 @@ pub trait LoadedStage: Send + Sync + 'static {
     /// Refresh this entry's internal parse cache against the registry
     /// and flatten it into a cloneable [`UsdStageRow`]. Called by the
     /// change-gated [`produce_usd_browser_view`] producer — never during
-    /// egui paint. Returns `None` when the backing source is gone (e.g.
+    /// drawing. Returns `None` when the backing source is gone (e.g.
     /// the document closed between the gate check and the rebuild).
     fn build_row(&mut self, registry: &DocumentRegistry<UsdDocument>) -> Option<UsdStageRow>;
 }
@@ -111,15 +106,13 @@ impl LoadedUsdStages {
 }
 
 // ─────────────────────────────────────────────────────────────────────
-// View-model — the cloneable render snapshot the section reads
+// View-model — what the documents view reads
 // ─────────────────────────────────────────────────────────────────────
 
-/// One stage's pre-derived render row. Cloneable so the section can
-/// snapshot the whole list out of `BrowserCtx` (immutable read) before
-/// painting, releasing the borrow ahead of any deferred dispatch.
+/// What the documents view needs of one stage.
 #[derive(Clone)]
 pub struct UsdStageRow {
-    /// Stable egui id salt (the entry's [`LoadedStage::id`]).
+    /// The entry's [`LoadedStage::id`], which its row keys start with.
     pub salt: String,
     /// Backing document, if this row corresponds to an open doc.
     pub doc_id: Option<DocumentId>,
@@ -143,8 +136,7 @@ pub struct UsdStageRow {
     pub parse_error: Option<String>,
 }
 
-/// Change-gated view-model the [`UsdSceneSection`](crate::browser_section::UsdSceneSection)
-/// reads each frame. Rebuilt only when an entry is added/removed or a
+/// Change-gated view-model that [`STAGES`](crate::browser_section::STAGES) reads. Rebuilt only when an entry is added/removed or a
 /// document's generation, dirty state, or review-session revision advances — see
 /// [`produce_usd_browser_view`].
 #[derive(Resource, Default)]
@@ -313,12 +305,23 @@ impl LoadedStage for WorkspaceStage {
         let (base, revision, name) = {
             let host = registry.host(self.doc_id)?;
             let doc = host.document();
-            (doc.base_layer(), doc.base_revision(), doc.origin().display_name())
+            (
+                doc.base_layer(),
+                doc.base_revision(),
+                doc.origin().display_name(),
+            )
         };
         match base {
             Some(data) => {
-                if !self.parsed.as_ref().is_some_and(|parsed| Arc::ptr_eq(&parsed.data, &data)) {
-                    self.parsed = Some(ParsedStage { generation: revision, data });
+                if !self
+                    .parsed
+                    .as_ref()
+                    .is_some_and(|parsed| Arc::ptr_eq(&parsed.data, &data))
+                {
+                    self.parsed = Some(ParsedStage {
+                        generation: revision,
+                        data,
+                    });
                 }
                 self.parse_error = None;
             }

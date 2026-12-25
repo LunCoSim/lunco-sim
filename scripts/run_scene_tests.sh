@@ -21,6 +21,8 @@
 #   ./scripts/run_scene_tests.sh -j 4         # four headless processes (default)
 #   ./scripts/run_scene_tests.sh -j 1         # serial execution for diagnosis
 #   ./scripts/run_scene_tests.sh --stress     # + optional diagnostic second pass
+#   ./scripts/run_scene_tests.sh --headless   # only scenes that need no graphics
+#   ./scripts/run_scene_tests.sh --headless --shard 2/4  # the second quarter of them
 #
 # Exits non-zero if ANY scene fails, produces no verdict, or hangs past
 # SCENE_TIMEOUT (default 900s) IN THE GATE PASS. READINESS_TIMEOUT is a separate
@@ -104,6 +106,9 @@ DETERMINISM_REFERENCE="$(resolve_determinism_reference "$REPO_ROOT")" || exit 2
 # a stale executable from another worktree.
 FILTER=""
 EXACT=0
+HEADLESS_ONLY=0
+SHARD_INDEX=1
+SHARD_COUNT=1
 while (($# > 0)); do
     case "$1" in
         --stress)
@@ -121,6 +126,20 @@ while (($# > 0)); do
         --exact)
             EXACT=1
             shift
+            ;;
+        --headless)
+            HEADLESS_ONLY=1
+            shift
+            ;;
+        --shard)
+            if ! [[ "${2:-}" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] \
+                || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+                echo "--shard needs INDEX/COUNT, for example 2/4" >&2
+                exit 2
+            fi
+            SHARD_INDEX="${BASH_REMATCH[1]}"
+            SHARD_COUNT="${BASH_REMATCH[2]}"
+            shift 2
             ;;
         --bin)
             if (($# < 2)); then
@@ -151,7 +170,7 @@ while (($# > 0)); do
             shift
             ;;
         -h|--help)
-            sed -n '2,46p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+            sed -n '2,48p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         --*)
@@ -171,6 +190,11 @@ done
 
 if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
     echo "--jobs/-j needs a positive integer: $JOBS" >&2
+    exit 2
+fi
+
+if ((SHARD_COUNT > 1 && !HEADLESS_ONLY)); then
+    echo "--shard divides the headless scenes; add --headless" >&2
     exit 2
 fi
 
@@ -234,8 +258,14 @@ SCENES=()
 GRAPHICS_SCENES=()
 RENDER_CONTRACT_SCENES=()
 EDITOR_SCENES=()
-while IFS=$'\t' read -r kind scene; do
+SKIPPED_SCENES=()
+while IFS=$'\t' read -r kind scene missing; do
     [[ -n "${scene:-}" ]] || continue
+    # The program lacks an optional runtime this test declares.
+    if [[ -n "$missing" ]]; then
+        [[ "$scene" == *"$FILTER"* ]] && SKIPPED_SCENES+=("$(basename "$scene" .usda) — needs $missing")
+        continue
+    fi
     case "$kind" in
         headless) SCENES+=("$scene") ;;
         graphics) GRAPHICS_SCENES+=("$scene") ;;
@@ -287,8 +317,22 @@ if [[ -n "$FILTER" ]]; then
     EDITOR_SCENES=("${filtered[@]}")
 fi
 
+if ((HEADLESS_ONLY)); then
+    GRAPHICS_SCENES=()
+    RENDER_CONTRACT_SCENES=()
+    EDITOR_SCENES=()
+    shard=()
+    for index in "${!SCENES[@]}"; do
+        if ((index % SHARD_COUNT == SHARD_INDEX - 1)); then
+            shard+=("${SCENES[$index]}")
+        fi
+    done
+    SCENES=("${shard[@]}")
+fi
+
 if [[ ${#SCENES[@]} -eq 0 && ${#GRAPHICS_SCENES[@]} -eq 0 && ${#RENDER_CONTRACT_SCENES[@]} -eq 0 && ${#EDITOR_SCENES[@]} -eq 0 ]]; then
-    echo "no scene matches filter '${FILTER:-all}'" >&2
+    for skipped in "${SKIPPED_SCENES[@]}"; do echo "skipped: $skipped" >&2; done
+    echo "no runnable scene matches filter '${FILTER:-all}'" >&2
     exit 2
 fi
 for s in "${GRAPHICS_SCENES[@]}"; do
@@ -578,6 +622,9 @@ printf '%-28s %-12s %s\n' "SCENE" "RESULT" "DETAIL"
 for i in "${!names[@]}"; do
     printf '%-28s %-12s %s\n' "${names[$i]}" "${statuses[$i]}" "${details[$i]}"
 done
+for skipped in "${SKIPPED_SCENES[@]}"; do
+    printf '%-28s %-12s %s\n' "${skipped%% — *}" "SKIPPED" "${skipped#* — }"
+done
 echo "============================================================"
 echo "logs: $LOG_DIR"
 
@@ -612,7 +659,7 @@ if [[ $STRESS -eq 1 ]]; then
 fi
 
 if [[ $overall -eq 0 ]]; then
-    echo "ALL $total_scene_tests SCENE TESTS PASSED (gate pass)"
+    echo "ALL $total_scene_tests SCENE TESTS PASSED (gate pass), ${#SKIPPED_SCENES[@]} SKIPPED"
 else
     echo "SOME SCENE TESTS FAILED (gate pass)"
 fi

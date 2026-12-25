@@ -26,10 +26,11 @@ pub use run_bounds::{bounds_from_annotation, resolve_setup_bounds, resolve_setup
 #[cfg(target_arch = "wasm32")]
 pub use runner::pump_wasm_forwarders;
 pub use runner::{
-    DEFAULT_TOLERANCE, DetectedInput, DetectedParam, ExperimentDraft, ExperimentDrafts,
-    ModelSource, ModelicaRunner, PendingHandles, PendingRun, RunConfigurationError, RunSink,
-    apply_experiment_settings, apply_run_values, drain_pending_handles, drive_run, input_rows,
-    parameter_rows, parse_scalar_run_value, stepper_options_from_bounds,
+    DEFAULT_TOLERANCE, DetectedInput, DetectedParam, DocumentDrafts, ExperimentDraft,
+    ExperimentDrafts, ModelSource, ModelicaRunner, PendingHandles, PendingRun,
+    RunConfigurationError, RunSink, apply_experiment_settings, apply_run_values,
+    drain_pending_handles, drive_run, input_rows, parameter_rows, parse_scalar_run_value,
+    stepper_options_from_bounds,
 };
 
 /// Bevy resource wrapping the singleton [`ModelicaRunner`].

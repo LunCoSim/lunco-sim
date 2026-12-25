@@ -103,6 +103,8 @@ luncosim --api 4101 --offscreen --render-quality high \
 | `--record-offline <dir\|out.mp4>` | Arm recording; destination picks PNG sequence vs video (§3). |
 | `--record-fps N` | Output frame rate (default 60). |
 | `--record-frames N` | Stop automatically after N frames. |
+| `--record-at T1,T2,...` | Take one picture at each of these simulation times instead of one every `1/fps`, then stop. Seconds since the scene's mission start, the `world_sim_s` a script reads; ascending. Nothing is drawn in between, so ten pictures of a ten-minute flight cost ten pictures. Picture `n` shows the last completed step at or before time `n`. The take fails if the first time has already passed when the scene is ready, or if a model compresses time inside itself: the engine sees scene seconds only. |
+| `--record-allow-sleep` | Let the computer go to sleep during the take. Without it a take holds the system's sleep inhibitor (`systemd-inhibit` on Linux, `caffeinate` on macOS), because a computer that sleeps loses the graphics device and with it the take. |
 | `--offscreen` | Windowless GPU mode. The scene renders into an offscreen target image; the process exits when the recording drains. Also usable with `--api` for a windowless interactive instance (API `CaptureScreenshot` reads the offscreen target). |
 | `--record-size WxH` | Offscreen target resolution (default 1280x720 — the windowed default, so offscreen takes match windowed ones). |
 | `--render-quality <low\|balanced\|high>` | Explicit renderer quality for this process. `high` is the highest shipped preset and raises shadow, sky-cubemap, lunar-terrain, LOD, and tessellation budgets. It does not replace shader sources authored by the USD scene. |
@@ -216,12 +218,12 @@ and rejects a readback with whole cycles pending.
 
 ## 3. The pipelined advance / capture cycle
 
-Every render frame advances the clock exactly `1/fps` **and** requests a capture of the
-frame just stepped — capture-before-advance, so a taken step is always captured. The
-expensive halves overlap instead of serialising:
+A picture is requested when the clock has settled on its step, and the clock is granted
+its next step when that picture has landed: one capture is in flight at a time, so a
+picture always shows the step it is numbered for.
 
-- **GPU readback** snapshots pixels at request time and delivers frames later — several
-  captures are in flight at once, each carrying its own frame index and destination.
+- **GPU readback** snapshots pixels in the frame that requests the picture and delivers
+  them at the next frame's extraction.
 - **Encode + write** runs on worker tasks, never on the main thread (the main thread does
   zero per-pixel work; the image buffer is *stolen* from the delivery event in O(1)).
 - **Back-pressure, not freezing:** when too many captures or saves are in flight
@@ -235,6 +237,68 @@ expensive halves overlap instead of serialising:
 
 The consequence for anything sequencing shots: **several `FixedUpdate` ticks can elapse
 per captured frame**, and the count varies with machine speed. See §5.
+
+### One drawn frame per picture
+
+A take is a batch job: a sequence of pictures, each of one settled simulation
+step. Nothing in it is paced by time.
+
+1. **Step.** The recorder grants the held clock `1/fps` (or the time to the
+   next `--record-at` entry). The simulation thread steps and publishes the
+   settled tick.
+2. **Draw once.** The cameras of the capture image are extracted only in the
+   frame that requests the picture (`hold_capture_views`). The app's loop also
+   runs while the simulation steps and while the readback returns; those frames
+   draw nothing.
+3. **Read.** The render World waits for the card to finish what that frame
+   submitted (`wait_for_the_card`), so the picture's copy is mapped in the
+   frame that drew it and the card never holds a queue of frames.
+
+A path-traced image needs many draws of one step, so its views stay on until
+its samples are complete.
+
+One second of a 1920x1080 film shot with ray-marched flames, measured on an
+RTX 5060 Laptop:
+
+| Loop | App frames a picture | Draws a picture | Seconds a picture |
+|---|---|---|---|
+| Free-running, every frame drawn | 126 | 126 | 6.0 |
+| The same, waiting for the card each frame | 4 | 4 | 0.21 |
+| One draw per picture | 4 | 1 | 0.07 to 0.12 |
+
+Of the last row the card's draw is 50 to 95 ms, the frame's own render
+preparation about 20 ms, and the simulation step with its hand-offs about
+10 ms. Overlapping the step with the draw would gain less than a tenth and
+would leave the simulation one step ahead of the last picture, so the step is
+not granted ahead.
+
+Do not pace a take from outside (a CPU quota, a sleep) and do not record
+lead-in pictures to cut off afterwards: neither is needed.
+
+### Every object in the first picture
+
+A windowless run compiles each render pipeline in the frame that first needs
+it (`synchronous_pipeline_compilation`). With background compilation Bevy
+leaves an object out of the frames drawn before its pipeline is ready, so a
+body that first comes into view was missing from one picture and a depth-only
+black silhouette in the next ones.
+
+### Progress lines
+
+Every five seconds a take logs how far it is:
+
+```text
+[offline-record] 29 pictures of 38 written, simulation time 23.167 s; the last took 0.22 s and 4 app frames
+```
+
+A picture that takes more than two seconds gets one line that says what it
+waits for (the scene's visuals, the simulation's step, the card). The take ends
+with its totals, `279 pictures in 20.3 s: 0.07 s and 7.6 app frames a picture (0.02 s stepping the
+simulation, 0.05 s drawing and reading back)`. The split says which side to make cheaper:
+the models and scripts of the scene, or its materials.
+`GetOfflineRecordingStatus` reports the same as `frames_last_picture` and
+`seconds_last_picture`. A take that ends with fewer pictures than
+`--record-frames` or `--record-at` asked for exits with an error.
 
 ### Destination decides the format
 

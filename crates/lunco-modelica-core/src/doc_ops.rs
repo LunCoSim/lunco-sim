@@ -5,8 +5,7 @@
 //! queue, and journal recording. Lifted out of the (egui-gated)
 //! `ui::panels::canvas_diagram::ops` module so the headless / server build
 //! and the core `api::*` command observers can apply ops without pulling in
-//! egui. The batch `apply_ops` path (egui-using: pins tabs, wakes the canvas
-//! panel) stays in `ops.rs` and calls back into these helpers.
+//! egui. The batch `apply_ops` path (pins tabs) stays in `ops.rs` and calls back into these helpers.
 
 use bevy::prelude::*;
 use lunco_core::{on_command, register_commands};

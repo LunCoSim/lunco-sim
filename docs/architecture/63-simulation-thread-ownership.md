@@ -388,6 +388,14 @@ the stage that moves it.
      binds each simulation id to its own entity with the same prim path or
      content provenance. It keeps the followed stage's ids, so a prim it
      rebuilds takes the same identity again.
+   - Mirrored rows. The simulation sends a row only when its own state
+     changes, and the presentation World can rebuild a prim without the
+     simulation changing anything. A mirror therefore holds the newest row
+     for as long as the simulation has it, and applies it each time an entity
+     takes an identity the row names (`presentation_world/held_rows.rs` for
+     rows that name several). The bound entity also gets its body, wheel and
+     frame state from the latest snapshot, which a paused simulation does not
+     send again. A new mirror follows the same rule.
    - State. `SimSnapshot::scene_generation` names the scene that owns the
      rows. A snapshot of another generation is ignored; each matching row
      becomes a `MirroredBody` with f64 pose and velocities.
@@ -450,12 +458,23 @@ the stage that moves it.
      move. A routed command crosses with its typed params and origin over an
      unbounded `crossbeam_channel`. The owning World admits it in `First`,
      which in the simulation World is a tick boundary, and validates and runs
-     it. A handler that needs the calling script's Twin, phase or identity reads
+     it. A command never overtakes the state it was sent against: the
+     simulation end marks its messages as admissible in
+     `CommandRouteSet::Publish`, after the feed published that update, and the
+     window drains the feed between `CommandRouteSet::Receive` and
+     `CommandRouteSet::Admit`. The window can still be projecting what the feed
+     brought. `SetSceneViewObject` therefore keeps its reply until the prims
+     it names are built, and refuses only once projection has settled. A
+     handler that needs the calling script's Twin, phase or identity reads
      it from that origin (`ActiveCommandId::origin`); the script bridge's
      `execution_context()` is set only on the thread that runs the script. The
      outcome returns under the caller's id, so `cmd()` callers and
      transports see `pending` and then the owner's terminal result in their
-     own `CommandResults`. A command forwarded while another command is
+     own `CommandResults`. The store keeps a bounded number of outcomes, so
+     the route takes the owner's record of a routed command when it sends the
+     outcome back, and the window records none for a command its own systems
+     trigger: a caller held off its clock still finds its outcome after any
+     number of presentation commands. A command forwarded while another command is
      active keeps that identity, and its terminal outcome also settles that
      command if it is still `pending`, so a window handler can delegate to a
      simulation owner and wait for it. A closed route fails waiting commands and rejects
@@ -616,11 +635,21 @@ the stage that moves it.
       reads the same fact the single-World host reads.
       The window's `ActivePhysicsFrame` is the presentation entity of the
       snapshot's physics frame, and, as in the simulation, its `WorldGrid`
-      while none is mirrored. The GUI host forwards
+      while none is mirrored. The first tick waits for the window's first
+      complete frame, so the simulation also names the committed scene's
+      physics frame in the feed, before any snapshot; the window places its
+      camera and terrain in that frame from the start.
+      Port declarations cross once per change of an entity's port topology.
+      Samples cross only for the entities the window reads, only when a value
+      or hold changed, and share the declarations they belong to. The GUI host forwards
       `ScriptInstanceRetired` (the guided HUD, scene views and runtime
       markers retire a script's leases), `SceneSourceRepairReady` and
       `DatasetScopeReady` to their window consumers; a removed
       `ScriptedModel` retires its card through the mirrored component.
+      The window edits the user's `InputBindingsSettings` and reports them, so
+      the simulation's `input_binding(...)` and `input-binding-collision`
+      events follow a rebinding. Both Worlds share one settings document
+      (`Settings::shared`), which only the window writes to disk.
       The window also reports what only it knows: the port readouts and chart
       series its runtime UI asks for, the diagnostics of the runtime UI and of
       the camera rigs, the Twin
@@ -750,9 +779,10 @@ the stage that moves it.
       window sends each of its occurrences to the simulation, whose scripts
       (tours, tutorials) sequence on them, so the simulation's bus sees every
       command once. The workspace and document verbs (`RenameOpenDocument`,
-      `RenameTwinEntry`, `SaveAll`, `SaveAsTwin`, the default-kind
-      `NewDocument`) are `DocumentCommandsPlugin`, which the simulation
-      installs; the window keeps the pickers. A picker seam is a plain window
+      `RenameTwinEntry`, `SaveAll`, `SaveAsTwin`) are
+      `DocumentCommandsPlugin`, which the simulation installs; the window
+      keeps the pickers. `WorkspacePlugin` resolves the default kind of
+      `NewDocument` and refuses an unknown one. A picker seam is a plain window
       observer that answers an empty path the window itself triggers, and
       `ShowSaveAsTwinPicker` asks for the folder `SaveAsTwin` requires. Editor
       buffer and keymap commands (`SaveSourceText`, `InvokeEditorIntent`) and
@@ -806,7 +836,10 @@ the stage that moves it.
       load; a tree id or `mem://` name it receives is sent on as the window's
       `OpenModelicaSource`. Session restore reserves the identity, opens the
       tab and sends the saved buffer as `RestoreModelicaDocument`, admitted
-      under the owner of the state file that held it (`RestoredOwner`).
+      under the owner of the state file that held it (`RestoredOwner`). A USD
+      document is restored the same way with `RestoreUsdDocument`; the window
+      opens a stand-in of the same identity so its previews open at once, and
+      the simulation's copy replaces it.
 
       The window runs its own clock from the mirrored `SimTick`,
       `TimeTransport`, `MissionClock`, `SimulationTimeline` and
@@ -838,7 +871,13 @@ the stage that moves it.
       The window resolves the scene's materials with `UsdShaderPlugin`; the
       simulation's `ShaderPortsPlugin` drives live shader values, which reach
       the window as `MirroredShaderLive` and are written onto its resolved
-      looks. The application presentation (`lunco_luncosim_presentation`)
+      looks. The simulation also owns live appearance edits
+      (`SetObjectProperty`): it records the edited look as `LiveLook`, the
+      window puts the recorded look on its entity, and a look authored later
+      retires the record. The simulation holds the source of every shader its
+      looks name (`LookShaders`), because it checks a value against the
+      shader's declared parameters and has no material that keeps the source
+      loaded. The application presentation (`lunco_luncosim_presentation`)
       runs in the window with replicas of the simulation's
       `SceneTransitionCoordinator`, `RuntimeFaults` and `TerrainGenStatus`.
       `mirror_signals_to_presentation` carries the simulation's live scalar
@@ -859,6 +898,9 @@ the stage that moves it.
       history; afterwards it contributes its new `(slot, sample)` pairs. A
       released slot's replica keeps the samples it has, so a plot shown again
       draws its last curve until the whole history replaces it in one step.
+      A recorder that stops publishing, as every signal of a restarting model
+      does, crosses as inactive and its replica keeps its samples; the window
+      drops a channel only when the simulation removes the recorder.
       The simulation scans the
       whole registry only when its `catalog_revision` moves or signal
       owners' identities change; otherwise it visits only the demanded slots,
@@ -911,7 +953,8 @@ the stage that moves it.
       interaction step's restore and record. Scene clicks resolve through the
       `PossessionRole` that the avatar owner derives in the simulation from
       `InputPorts`, `ControlBinding`, `MobilityRoot` and `Embodiment`; the
-      window mirrors it with `ControlBinding`. Possession commits in the
+      window mirrors it with `ControlBinding`. The Command Deck offers
+      control from the same role. Possession commits in the
       simulation, and its local `BindCameraTarget` and `ClearCameraBinding`
       cross by subject `GlobalEntityId`, so the window binds its own avatar
       camera and `ControlLink` to the same subject. The window

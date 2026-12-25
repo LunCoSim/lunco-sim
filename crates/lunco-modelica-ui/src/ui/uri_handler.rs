@@ -3,9 +3,20 @@
 
 use bevy::prelude::*;
 use lunco_modelica_ast::resource_uri::ModelicaUri;
+use lunco_modelica_source_roots::resources::ResourceContextHandle;
+use lunco_ui::ResourceAddresses;
 use lunco_workbench_core::uri::{UriClicked, UriHandler, UriResolution};
 
-/// Modelica link semantics; resource I/O runs through the shared asset loader.
+/// Tell the resource window where the files of admitted packages are.
+pub(crate) fn register_addresses(app: &mut App) {
+    app.world_mut()
+        .get_resource_or_init::<ResourceAddresses>()
+        .register("modelica", |world, uri| {
+            world.resource::<ResourceContextHandle>().resolve(uri)
+        });
+}
+
+/// Modelica link semantics.
 pub struct ModelicaUriHandler;
 impl UriHandler for ModelicaUriHandler {
     fn scheme(&self) -> &'static str {

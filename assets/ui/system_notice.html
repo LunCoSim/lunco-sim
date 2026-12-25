@@ -1,0 +1,13 @@
+<template>
+  <property name="title">Problem</property>
+  <property name="message">none</property>
+
+  <node id="system-notice-root" pickable="true false">
+    <text id="system-notice-title">{title}</text>
+    <text id="system-notice-message">{message}</text>
+    <node id="system-notice-actions">
+      <button id="system-notice-menu" on_press="runtime_ui_authored_action" tag:action="system.open" tag:class="system-button"><text>Options (F10)</text></button>
+      <button id="system-notice-dismiss" on_press="runtime_ui_authored_action" tag:action="system.dismiss" tag:class="system-button"><text>Dismiss</text></button>
+    </node>
+  </node>
+</template>

@@ -212,7 +212,9 @@ retained mesh contact needs measured rolling, slip and penetration validation.
 projection slice. Its default loading scale of three applies to the time and
 entity limits for both prim projection and direct-child admission. The host
 returns between updates to service status and input. A completed scene uses
-the regular budgets for subsequent updates and edits.
+the regular budgets for subsequent updates and edits. Resetting or retiring a prim
+discards its unfinished child admission, so a rebuild that starts during another
+admits every child again.
 
 `UsdSimulationProjectionSettings` keeps simulation and ownerless marker work
 separately bounded (32 and 128 per Update by default); zero limits raise a
@@ -1757,7 +1759,7 @@ codes. Native ordered-transform variation and consumed appearance samples determ
 An animated rigid body is demoted to `RigidBody::Kinematic` (`lunco-usd-avian`) so the
 sampler's writes don't fight the physics solver. Unbound authored animation follows
 `SimulationPresentationTime`; an explicit `TimeBinding` may select the editor's
-**animation-preview** domain, driven by `ControlAnimation` and the Inspector
+**animation-preview** domain, driven by `ControlAnimation` and the Environment panel's
 **Animation** section. See [`19-unified-time-and-clock.md`](19-unified-time-and-clock.md)
 for the clock model.
 

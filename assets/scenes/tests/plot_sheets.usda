@@ -1,0 +1,39 @@
+#usda 1.0
+(
+    defaultPrim = "PlotSheets"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "PlotSheets" (
+    doc = "Editor test scene for plot tabs, signal grids and graph HUDs: two bodies whose motion is plotted."
+)
+{
+    def PhysicsScene "PhysicsScene"
+    {
+        vector3f physics:gravityDirection = (0.0, -1.0, 0.0)
+        float physics:gravityMagnitude = 1.62
+    }
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 10000
+        double3 xformOp:rotateXYZ = (-35, 40, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def Cube "Probe" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        double size = 0.5
+        float physics:mass = 10.0
+        double3 xformOp:translate = (0.0, 60.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/plot_sheets.rhai@
+    }
+}

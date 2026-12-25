@@ -43,10 +43,11 @@ telemetry summaries, simple buttons, and new dock panels. A surface with
 `"placement": { "mode": "panel", "slot": "right" }` is a dock tab that
 perspective policies place by id; see
 [HTML dock panels](../../docs/architecture/runtime-authored-ui.md#html-dock-panels)
-for its fields and for the reasons that still justify an egui panel.
+for its fields, for the steps that move an egui panel to HTML, and for the
+reasons that still justify an egui panel.
 
-Use `lunco-workbench`/egui for the application shell, docking, code editors,
-large inspectors, rich text input, complex forms, modal dialogs, and controls
+Use `lunco-workbench`/egui for the application shell, docking,
+large inspectors, complex forms, modal dialogs, and controls
 that need semantics not present in the runtime contract. Runtime UI shares
 the workbench's dock geometry and pointer ownership. An authored overlay
 draws above the shell through the workbench overlay pass.
@@ -137,13 +138,15 @@ simulation. Choose the owner by what the value is:
 | State | Owner | API |
 |---|---|---|
 | Selected tab, open form, chosen date, caption, a shown number | Twin screen value, held until the Twin closes | `SetRuntimeUiValues`, `InspectRuntimeUiValues`, `ClearRuntimeUiValues` |
-| What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm`; pick with `<select>` (a list) or `<choice>` (inline options: segmented control, or a toggle over two rows) over a data source; `<checkbox>` for on/off and `<slider>` for a number in a range; `<number>` for an exact number with a unit, `<vector>` for two to four of them, `<color>` for a colour |
+| What the user typed or picked | Twin form | `SetRuntimeUiFormValues` (publishes the form; inputs attach and choices store only after it), `InspectRuntimeUiForm`; pick with `<select>` (a list) or `<choice>` (inline options: segmented control, or a toggle over two rows) over a data source; `<checkbox>` for on/off and `<slider>` for a number in a range; `<number>` for an exact number with a unit, `<vector>` for two to four of them, `<color>` for a colour, `<shortcut>` to record a key |
 | A list of commands behind one button | Twin data source | `<menu tag:ui_source="id" tag:ui_action="id">`; the action carries the row's `key` |
 | Option lists and rows | Twin data source | `SetRuntimeUiDataSource`; show rows with a manifest table and `<table tag:ui_table="id">` |
 | Nodes and wires the user arranges and connects | Twin data sources; the Twin answers every edit by publishing again | `diagrams` + `<diagram tag:ui_diagram="id">`, `InspectRuntimeUiDiagrams` |
 | A preference that should persist, a workspace page | Twin setting | `set_twin_setting`, `selection_setting` |
 | A simulated quantity | Its port or exposure | a `port` binding, or a projection policy |
 | Recent history of a recorded signal | A manifest chart | `charts` + `<chart tag:ui_chart="id">`, `InspectRuntimeUiCharts` |
+| A plot the user makes while the app runs | A published chart | `RuntimeUiCharts::publish` from the owner crate, same `<chart>`; the owner answers `RuntimeUiChartFeeds` |
+| One surface per item, such as a plot tab | A surface with `"instances": true` | `RuntimeUiInstances::set`; copy `name` of `plots` is surface `plots-name` |
 
 Screen values are typed, never JSON: from Rhai pass
 `#{ Text: "soil" }`, `#{ Number: 4.25 }`, `#{ Bool: true }` or
@@ -179,7 +182,11 @@ the body scrolls. A table takes up to 10,000 rows and mounts only those in view:
 publish long lists in parts and change single rows with `merge: true`. A
 publication over the limits is rejected with a `data-rejected` diagnostic. See "Tables" in
 `docs/architecture/runtime-authored-ui.md`;
-`assets/scenarios/tests/runtime_ui_table.rhai` is the reference test.
+`assets/scenarios/tests/runtime_ui_table.rhai` is the reference test. For a log,
+set `follow_end`, `row_class` and the width `fit` on the last column. For a
+hierarchy set `tree`: rows then have a depth and a sign that opens them, a menu, a
+name to edit and can be dragged; see "Trees" there and
+`assets/scenarios/tests/runtime_ui_tree.rhai`.
 
 ## User visibility
 
@@ -416,10 +423,13 @@ port names with `ListPorts`; a wrong name raises
 `runtime-ui-binding-source-missing`.
 
 Only bindings with `"css": true` also project `--ui-<property-name>` into CSS.
+For a list of unlike rows, declare `template_field` and `row_templates`.
 For collection rows, explicitly list presentation fields in the collection's
 `css` array. Each row publishes its own `--ui-<field-name>` custom properties.
-Use these in Flair for dynamic layout, including collapsed details and hidden
-actions; HUI inline styles do not own rendered layout.
+Use these in Flair for sizes and colours; HUI inline styles do not own rendered
+layout. To show an element only sometimes, write `tag:ui_show="state=ready|failed"`
+(or `state!=idle`, `busy`, `!busy`) on it: it reads a published property or a
+field of its row, and needs no `<property>`, binding or CSS.
 Use that flag for authored CSS values, never labels, descriptions, or error
 messages. An omitted bindings map projects text only. Keep
 the manifest-owned outer rectangle separate from CSS-owned internal layout:
@@ -445,6 +455,7 @@ Size a surface from theme tokens and `rem`, never from a private pixel scale:
 
 | Tokens | Theme source |
 |---|---|
+| `--dock-background` | Fill the dock paints behind its tabs; the background of a dock panel's root |
 | `--panel-background`, `--panel-border`, `--panel-inner`, `--button-background`, `--button-border`, `--text-color`, `--muted-color`, `--accent-color`, `--active-text-color`, `--ok-color`, `--caution-color`, `--warm-color`, `--danger-color`, `--highlight-color` | `DesignTokens` colours |
 | `--space-item`, `--space-panel`, `--button-padding-x`, `--button-padding-y` | `SpacingScale` |
 | `--radius-window`, `--radius-button`, `--radius-panel` | `RoundingScale` |
@@ -480,7 +491,10 @@ for scene and Twin controls. A Twin can add or replace shared workspace
 surfaces by ID. Set `"owner": "application"` in the application manifest for
 a surface that stays available across Twin changes. Its ID and namespace are
 reserved, and its actions carry no Twin target. Set `"overlay": true` when
-either kind of surface needs to draw above dock panels.
+either kind of surface needs to draw above dock panels. Use `"owner": "system"`
+only for what a Twin must never cover or restyle, such as a permission prompt;
+F10 opens that layer's menu and cannot be bound. Test changes to it with
+`scenes/tests/hostile_twin/runner.usda` and `scenes/tests/impostor_twin/runner.usda`.
 [Ownership and publisher requirements](../../docs/architecture/runtime-authored-ui.md#application-and-workspace-surface-ownership)
 
 Paths resolve from the manifest's source root. Use explicit `lunco://`
@@ -657,6 +671,12 @@ share a scene card by supplying the same explicit `hud` id, for example
 `hint("mission-controls", text)` and
 `guided_hud_actions("mission-controls", tool, hook, actions)`. The Twin is part
 of the identity; never choose a card by last writer, hook name, or label.
+
+A lesson or mission that needs one live value shows it on this card with
+`guided_hud_signals(list)`: small charts with a threshold line, or gauges, bound
+by prim path and signal name. Do not draw them from Rhai or format numbers into
+`hint`. For a dashboard, declare `<chart>` elements in a Twin surface. Fields
+and limits: `docs/architecture/runtime-authored-ui.md`.
 
 `GuidedHudVisibility` supplies the host default (View in LunCoSim).
 `hud_perspectives(ids)` or `hud_perspectives(hud, ids)` declares a per-card
@@ -835,7 +855,8 @@ checks the Twin's manifests: a named template or stylesheet that is missing
 (`ui-file-missing`), a template that does not parse, a binding to a property
 the template does not declare (`ui-binding-undeclared`, the value is never
 shown) and a `{name}` the template uses without declaring it
-(`ui-property-undeclared`). Sources and surface visibility are checked at
+(`ui-property-undeclared`), and a `tag:ui_show` condition it cannot read
+(`ui-condition-invalid`). Sources and surface visibility are checked at
 runtime by the diagnostics below.
 
 For a markup/style-only change:

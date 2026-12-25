@@ -154,7 +154,7 @@ pub(crate) fn sync_runtime_ui_workspace_selection(
 /// The page entity owns the ordinary HUI template lifecycle; the draggable,
 /// resizable root and its persisted layout identity remain unchanged.
 pub(crate) fn mount_runtime_ui_workspace_page(
-    theme: Option<Res<lunco_theme::Theme>>,
+    theme: SurfaceTheme,
     mut commands: Commands,
     roots: Query<(Entity, &RuntimeUiSurface, &Visibility)>,
     ids: Query<(Entity, &UiId)>,
@@ -201,7 +201,7 @@ pub(crate) fn mount_runtime_ui_workspace_page(
             Node::default(),
             HtmlNode(page.template.clone()),
             Styled::new(page.stylesheet.clone()),
-            themed_inline_style(theme.as_deref()),
+            theme.inline_style(RuntimeUiSurfaceOwner::Workspace),
             TemplateProperties::default(),
             RuntimeUiWorkspacePageRoot {
                 owner: root,
@@ -265,7 +265,7 @@ pub(crate) fn sync_runtime_ui_workspace_tab_states(
 pub(crate) fn apply_runtime_ui_workspace_page_exposures(
     mut commands: Commands,
     exposures: Res<EngineExposures>,
-    theme: Option<Res<lunco_theme::Theme>>,
+    theme: SurfaceTheme,
     mut pages: Query<(
         Entity,
         &mut RuntimeUiWorkspacePageRoot,
@@ -274,8 +274,9 @@ pub(crate) fn apply_runtime_ui_workspace_page_exposures(
     )>,
 ) {
     for (entity, mut page, properties, existing_style) in &mut pages {
-        let theme_changed = theme.as_ref().is_some_and(|theme| theme.is_changed());
-        if page.applied_revision == Some(exposures.revision) && !theme_changed {
+        let theme_changed = theme.is_changed();
+        let revision = exposures.namespace_revision(&page.namespace);
+        if page.applied_revision == Some(revision) && !theme_changed {
             continue;
         }
         let Some(exposure) = exposures.surfaces.get(&page.namespace) else {
@@ -287,14 +288,12 @@ pub(crate) fn apply_runtime_ui_workspace_page_exposures(
         let mut style = existing_style.as_deref().cloned().unwrap_or_default();
         let mut properties_changed = false;
         let mut style_changed = false;
-        let default_theme;
-        let theme = if let Some(theme) = theme.as_deref() {
-            theme
-        } else {
-            default_theme = lunco_theme::Theme::default();
-            &default_theme
-        };
-        apply_runtime_theme(theme, &mut style, &mut style_changed);
+        // A system surface has no pages, so a page follows the live theme.
+        theme.apply(
+            RuntimeUiSurfaceOwner::Workspace,
+            &mut style,
+            &mut style_changed,
+        );
         if page.bindings.is_empty() {
             for (name, value) in &exposure.properties {
                 if let Some(rendered) = value.scalar_render() {
@@ -342,6 +341,6 @@ pub(crate) fn apply_runtime_ui_workspace_page_exposures(
         if properties_changed {
             commands.queue(move |world: &mut World| compile_runtime_ui_context(world, entity));
         }
-        page.applied_revision = Some(exposures.revision);
+        page.applied_revision = Some(revision);
     }
 }

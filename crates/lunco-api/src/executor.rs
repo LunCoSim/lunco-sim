@@ -26,6 +26,7 @@ use lunco_api_core::{
 };
 use lunco_celestial::CelestialBody;
 use lunco_core::{CommandSettled, DeferredCommands, PendingApiRequest};
+use std::collections::HashMap;
 
 /// Events that transport adapters send to request API operations.
 #[derive(Event, Debug)]
@@ -366,22 +367,21 @@ impl CommandReply<'_> {
         commands: &mut Commands,
         apply: impl FnOnce(&mut World) -> Result<lunco_command_contracts::Ack, String> + Send + 'static,
     ) -> lunco_core::CommandOutcome {
-        let id = self.active.get();
-        let correlation = (self.pending.correlation_id != 0).then_some(self.pending.correlation_id);
+        let reply = self.defer();
         commands.queue(move |world: &mut World| {
             let result = apply(world);
-            if let Err(error) = &result {
-                warn!("command rejected: {error}");
-            }
-            finish_command_result(
-                world,
-                id,
-                correlation,
-                result,
-                ApiErrorCode::CommandRejected,
-            );
+            reply.finish(world, result);
         });
         lunco_core::CommandOutcome::Pending
+    }
+
+    /// Keep the reply for a command its owner finishes in a later update.
+    pub fn defer(&self) -> DeferredReply {
+        DeferredReply {
+            command_id: self.active.get(),
+            correlation_id: (self.pending.correlation_id != 0)
+                .then_some(self.pending.correlation_id),
+        }
     }
 
     /// Return the terminal outcome to the command macro and its waiting transport.
@@ -402,6 +402,29 @@ impl CommandReply<'_> {
     }
 }
 
+/// The reply a deferred command still owes its caller and waiting transport.
+#[must_use = "the caller waits until the reply is finished"]
+pub struct DeferredReply {
+    command_id: Option<u64>,
+    correlation_id: Option<u64>,
+}
+
+impl DeferredReply {
+    /// Deliver the command's terminal result.
+    pub fn finish(self, world: &mut World, result: Result<lunco_command_contracts::Ack, String>) {
+        if let Err(error) = &result {
+            warn!("command rejected: {error}");
+        }
+        finish_command_result(
+            world,
+            self.command_id,
+            self.correlation_id,
+            result,
+            ApiErrorCode::CommandRejected,
+        );
+    }
+}
+
 /// Trigger a typed command with the exact captured request context. Deferred
 /// observers copy the context before it is restored; nested local commands never
 /// inherit an unrelated transport correlation.
@@ -417,6 +440,30 @@ pub fn trigger_command_with_context<E>(
     for<'a> E::Trigger<'a>: Default,
 {
     with_command_context(world, active, correlation_id, |world| world.trigger(event));
+}
+
+/// Run a command for the user of this window and return its id. Its outcome in
+/// `CommandResults` is `Pending` until the World that runs it has answered.
+pub fn submit_user_command<E>(world: &mut World, command: E) -> u64
+where
+    E: bevy::ecs::event::Event,
+    for<'a> E::Trigger<'a>: Default,
+{
+    let id = world.resource_mut::<ApiIdCounter>().next_id();
+    let mut active = lunco_core::ActiveCommandId::default();
+    active.set_with_origin(
+        id,
+        Some(lunco_core::CommandOrigin::LocalUser {
+            session_id: lunco_command_contracts::SessionId::LOCAL,
+        }),
+    );
+    // The handler replaces this when it runs here; the command route settles it
+    // when the simulation runs the command.
+    world
+        .resource_mut::<lunco_core::CommandResults>()
+        .insert(id, lunco_core::CommandOutcome::Pending);
+    trigger_command_with_context(world, command, active, None);
+    id
 }
 
 fn with_command_context(
@@ -628,8 +675,10 @@ pub fn api_command_dispatcher(
                                     | lunco_core::CommandOutcome::Failed(_)
                             )
                         });
-                    if !deferred || admission_failed {
+                    if admission_failed {
                         emit_command_response(world, correlation_id, cmd_id);
+                    } else if !deferred {
+                        answer_or_hold(world, correlation_id, cmd_id);
                     }
                 }
             });
@@ -1354,6 +1403,63 @@ fn execute_request(
     }
 }
 
+/// Transport requests whose command its owner still finishes: command id to
+/// the request's correlation id.
+#[derive(Resource, Default)]
+struct HeldCommandReplies(HashMap<u64, u64>);
+
+/// Answer a finished command now. A command its owner left
+/// [`Pending`](lunco_core::CommandOutcome::Pending) keeps its request until
+/// [`answer_held_commands`] sees the terminal outcome.
+fn answer_or_hold(world: &mut World, correlation_id: Option<u64>, id: u64) {
+    let pending = matches!(
+        world.resource::<lunco_core::CommandResults>().get(id),
+        Some(lunco_core::CommandOutcome::Pending)
+    );
+    match correlation_id {
+        Some(correlation_id) if pending => {
+            world
+                .resource_mut::<HeldCommandReplies>()
+                .0
+                .insert(id, correlation_id);
+        }
+        _ => emit_command_response(world, correlation_id, id),
+    }
+}
+
+/// Answer the held requests whose command reached its terminal outcome. An
+/// outcome the bounded result store dropped is reported as lost.
+fn answer_held_commands(world: &mut World) {
+    if world.resource::<HeldCommandReplies>().0.is_empty() {
+        return;
+    }
+    let results = world.resource::<lunco_core::CommandResults>();
+    let settled: Vec<(u64, u64, bool)> = world
+        .resource::<HeldCommandReplies>()
+        .0
+        .iter()
+        .filter_map(|(&id, &correlation_id)| match results.get(id) {
+            Some(lunco_core::CommandOutcome::Pending) => None,
+            outcome => Some((id, correlation_id, outcome.is_some())),
+        })
+        .collect();
+    for (id, correlation_id, retained) in settled {
+        world.resource_mut::<HeldCommandReplies>().0.remove(&id);
+        if retained {
+            emit_command_response(world, Some(correlation_id), id);
+        } else {
+            world.commands().trigger(ApiResponseEvent {
+                response: ApiResponse::error(
+                    ApiErrorCode::InternalError,
+                    "The command's result was dropped before it finished.",
+                ),
+                correlation_id,
+            });
+        }
+    }
+    world.flush();
+}
+
 /// Answer a deferred command's waiting request once its owner has recorded
 /// the terminal outcome, through the same mapper as ordinary dispatch.
 fn answer_settled_command(settled: On<CommandSettled>, mut commands: Commands) {
@@ -1395,6 +1501,8 @@ impl Plugin for ApiExecutorPlugin {
         // that owns one calls `register_deferred_command::<T>()`.
         app.init_resource::<DeferredCommands>()
             .init_resource::<PendingApiRequest>()
+            .init_resource::<HeldCommandReplies>()
+            .add_systems(Last, answer_held_commands)
             .add_observer(answer_settled_command);
     }
 }
@@ -1704,6 +1812,72 @@ mod tests {
             origins.lock().unwrap().as_slice(),
             &[Some(CommandOrigin::ApiTransport)]
         );
+    }
+
+    #[Command(default, window)]
+    struct TestLater {}
+
+    #[on_command(TestLater)]
+    fn on_test_later(_: On<TestLater>) -> Result<CommandOutcome, String> {
+        Ok(CommandOutcome::Pending)
+    }
+
+    #[test]
+    fn a_pending_command_answers_with_its_terminal_result() {
+        use std::sync::{Arc, Mutex};
+
+        let mut app = App::new();
+        app.add_plugins(ApiExecutorPlugin)
+            .init_resource::<ApiEntityRegistry>()
+            .init_resource::<ApiQueryRegistry>()
+            .init_resource::<ApiVisibility>();
+        __register_on_test_later(&mut app);
+        let responses = Arc::new(Mutex::new(Vec::<(u64, ApiResponse)>::new()));
+        let sink = Arc::clone(&responses);
+        app.add_observer(move |trigger: On<ApiResponseEvent>| {
+            let event = trigger.event();
+            sink.lock()
+                .unwrap()
+                .push((event.correlation_id, event.response.clone()));
+        });
+        for correlation_id in [7, 8] {
+            app.world_mut().trigger(ApiRequestEvent {
+                request: ApiRequest::ExecuteCommand {
+                    command: "TestLater".into(),
+                    params: api_value!({}),
+                },
+                correlation_id,
+            });
+            app.world_mut().flush();
+        }
+        app.update();
+        assert!(responses.lock().unwrap().is_empty());
+
+        let ids: HashMap<u64, u64> = app
+            .world()
+            .resource::<HeldCommandReplies>()
+            .0
+            .iter()
+            .map(|(&id, &correlation_id)| (correlation_id, id))
+            .collect();
+        let mut results = app.world_mut().resource_mut::<CommandResults>();
+        results.record(
+            ids[&7],
+            Ok(Ack::with_data(OpId::new(), api_value!({ "answer": 1 }))),
+        );
+        results.record(ids[&8], Err("disk full".into()));
+        app.update();
+        app.update();
+        let mut responses = responses.lock().unwrap().clone();
+        responses.sort_by_key(|(correlation_id, _)| *correlation_id);
+        assert!(matches!(
+            responses.as_slice(),
+            [
+                (7, ApiResponse::Ok { data: Some(data) }),
+                (8, ApiResponse::Error { message, .. }),
+            ] if data.get("answer").and_then(ApiValue::as_i64) == Some(1)
+                && message == "disk full"
+        ));
     }
 
     #[test]

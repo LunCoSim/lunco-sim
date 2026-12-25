@@ -13,7 +13,7 @@
 //!                              │
 //!           ┌──────────────────┼──────────────────┐
 //!           ▼                  ▼                  ▼
-//!     DiagramPanel      CodeEditorPanel    TelemetryPanel
+//!     DiagramPanel      code editor        TelemetryPanel
 //!     (lunco-canvas)    (text editor)      (params/inputs)
 //! ```
 //!
@@ -91,23 +91,20 @@ pub use commands::{CompileModel, CreateNewScratchModel, ModelicaCommandsPlugin};
 pub mod context;
 pub(crate) mod document_context;
 pub mod panels;
-pub mod solver_picker;
 pub mod text_node;
 pub mod theme;
 pub mod uri_handler;
 pub mod viz;
 pub mod wasm_autosave;
-pub mod wasm_clipboard;
 pub mod welcome_progress;
 pub mod wire_router;
 pub mod workbench_state;
 
-/// Drains the workbench browser's `BrowserActions` outbox and routes
-/// section-emitted intents (open file, open Modelica class) into the
+/// Takes what the Twin panel asks of Modelica (open a file, show a class, close a
+/// document) and routes it into the
 /// existing document-load and drill-in pipelines.
 pub mod browser_dispatch;
-/// Modelica section of the Twin Browser — class-tree contributed by
-/// this crate to `lunco-workbench-browser`'s `BrowserSectionRegistry`.
+/// The Modelica views of the Twin panel.
 pub mod browser_section;
 
 /// Per-panel "pin to model" overrides for singleton inspector panels.
@@ -263,10 +260,14 @@ fn derive_doc_title(
         if cache.0.get(&doc_id) == Some(&generation) {
             continue;
         }
+        // Not in the workspace yet — retry next frame; don't cache, or we'd
+        // never set the title once it appears. The lookup is read-only: a
+        // mutable one marks the workspace changed on every frame of the wait.
+        if ws.document(doc_id).is_none() {
+            continue;
+        }
         let derived = derive_title_from_doc(document);
         let Some(entry) = ws.document_mut(doc_id) else {
-            // Not in the workspace yet — retry next frame; don't cache,
-            // or we'd never set the title once it appears.
             continue;
         };
         if entry.title != derived {
@@ -300,39 +301,12 @@ fn derive_title_from_doc(doc: &lunco_modelica_document::ModelicaDocument) -> Str
 /// Document views retire through the `CloseDocument` owner.
 fn clear_modelica_selection_on_twin_closed(
     trigger: On<lunco_workspace::TwinClosed>,
-    workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
-    mut rename: Option<ResMut<browser_section::DocRenameState>>,
     mut workbench: Option<ResMut<WorkbenchState>>,
 ) {
-    let Some(workspace) = workspace else {
-        return;
-    };
     let event = trigger.event();
-    let closed_docs: std::collections::HashSet<lunco_doc::DocumentId> = workspace
-        .documents()
-        .iter()
-        .filter(|entry| {
-            entry.runtime_context == lunco_workspace::DocumentRuntimeOwner::LocalTwin(event.twin)
-        })
-        .map(|entry| entry.id)
-        .collect();
-
-    if let Some(state) = rename.as_mut() {
-        if event.was_active
-            || state
-                .editing
-                .as_ref()
-                .is_some_and(|(doc, _)| closed_docs.contains(doc))
-        {
-            state.editing = None;
-            state.needs_focus = false;
-        }
-    }
-
     if event.was_active {
         if let Some(state) = workbench.as_mut() {
             state.selected_entity = None;
-            state.editor_buffer.clear();
         }
     }
 }
@@ -432,16 +406,6 @@ impl Plugin for ModelicaUiPlugin {
         if !app.is_plugin_added::<lunco_modelica_core::modelica_lint::ModelicaLintPlugin>() {
             app.add_plugins(lunco_modelica_core::modelica_lint::ModelicaLintPlugin);
         }
-        #[cfg(target_arch = "wasm32")]
-        app.add_systems(Update, workbench_state::update_file_load_result);
-
-        // ModalQueue + modal host live in lunco-ui. `render_close_dialogs`
-        // (added below by ModelicaCommandsPlugin) consumes ModalQueue, so
-        // ModalPlugin must be present whenever Modelica UI is mounted —
-        // not just in the 3D `lunco-luncosim` binary that originally added it.
-        if !app.is_plugin_added::<lunco_ui::modal::ModalPlugin>() {
-            app.add_plugins(lunco_ui::modal::ModalPlugin);
-        }
 
         // Twin-level change journal subscribes to the generic document
         // lifecycle events this plugin fires. The journal is now CORE substrate
@@ -454,11 +418,7 @@ impl Plugin for ModelicaUiPlugin {
             app.add_plugins(lunco_doc_bevy::TwinJournalPlugin);
         }
 
-        // Per AGENTS.md §3 (Tunability): Journal panel display knobs
-        // go through `lunco-settings`. Registered here so `settings.json`
-        // round-trips them.
         use lunco_settings::AppSettingsExt;
-        app.register_settings_section::<panels::journal::JournalPanelSettings>();
         app.register_settings_section::<panels::code_editor::EditorSettings>();
 
         // Document hot-exit: persist every open Modelica buffer into the
@@ -489,42 +449,42 @@ impl Plugin for ModelicaUiPlugin {
         // supplied by `lunco-modelica-api` and installed by `ModelicaPlugin`.
 
         lunco_core::AppSceneExt::init_scene_resource::<core_observers::PlaybackEntities>(app);
+        lunco_ui::RuntimeUiCapabilities::provide(app, "modelica");
+        lunco_core::AppSceneExt::init_scene_resource::<lunco_exposure_core::EngineExposures>(app);
+        panels::console::install(app);
+        panels::diagnostics::install(app);
+        panels::journal::install(app);
+        panels::workspace::install(app);
+        panels::welcome::install(app);
+        panels::palette::install(app);
+        panels::inspector::install(app);
+        panels::telemetry::install(app);
+        panels::experiment_setup::install(app);
+        panels::documentation::install(app);
+        panels::icon_view::install(app);
+        panels::code_editor::install(app);
+        panels::canvas_diagram::install(app);
         app.init_resource::<WorkbenchState>()
             .init_resource::<lunco_modelica_runner::ExperimentDrafts>()
             .init_resource::<ModelicaDocuments>()
             .init_resource::<DocumentDiagnostics>()
             .init_resource::<crate::model_tabs::ModelTabs>()
-            .init_resource::<browser_section::DocRenameState>()
             .init_resource::<crate::sim_default::RunTargetOverrides>()
             .init_resource::<crate::model_tabs_types::TabRenderContext>()
-            .init_resource::<panels::code_editor::EditorBufferState>()
-            .add_observer(panels::code_editor::on_editor_settings_changed)
-            .add_observer(panels::code_editor::on_code_editor_menu_action)
-            .add_observer(panels::code_editor::on_editor_buffer_changed)
-            .add_observer(panels::code_editor::on_commit_editor_buffer_requested)
-            .add_observer(panels::code_editor::on_ensure_editor_buffer_state)
             .add_observer(panels::canvas_diagram::on_apply_ops_requested)
             .add_observer(panels::canvas_diagram::on_drill_into_class_requested)
             .add_observer(crate::ui::commands::sim::on_set_model_input_requested)
-            .add_observer(panels::palette::on_clear_component_drag_payload)
-            .add_observer(panels::palette::on_place_component_requested)
-            .add_observer(panels::console::on_clear_console_requested)
-            .add_observer(panels::diagnostics::on_clear_diagnostics_requested)
-            .add_observer(panels::diagnostics::on_diagnostic_jump_requested)
             .add_observer(panels::package_browser::on_open_package_class_requested)
             .add_observer(panels::experiments::on_load_experiment_requested)
             .add_observer(panels::experiments::on_export_experiment_requested)
             .add_observer(panels::experiments::on_rerun_experiment_requested)
             .add_observer(panels::experiments::on_set_experiment_run_target_requested)
-            .add_observer(panels::inspector::on_plot_binding_requested)
-            .add_observer(panels::inspector::on_plot_title_requested)
-            .add_observer(panels::inspector::on_diagram_text_requested)
             .add_observer(panels::graphs::on_export_graph_requested)
+            .add_observer(panels::graphs::on_plot_picked)
+            .add_observer(panels::graphs::on_run_curve_removed)
             .add_observer(panels::model_view::on_sync_model_tab_requested)
-            .add_observer(panels::model_view::on_fast_run_setup_requested)
             .add_observer(clear_modelica_selection_on_twin_closed)
             .init_resource::<LogBuffer>()
-            .init_resource::<panels::diagnostics::DiagnosticsLog>()
             // Journal panel reads directly from the canonical
             // `JournalResource` in `lunco-doc-bevy`; no local cache.
             // Registration of `JournalResource` happens in
@@ -573,18 +533,27 @@ impl Plugin for ModelicaUiPlugin {
             // UI→core: workbench Untitled-draft rename → RenameModelicaClass.
             .add_observer(rename_chain::on_rename_open_document_chain_to_modelica)
             .init_resource::<panels::canvas_projection::DiagramAutoLayoutSettings>()
-            .init_resource::<panels::palette::PaletteState>()
-            .init_resource::<panels::palette::ComponentDragPayload>()
-            // WP-8 / CQ-208: the Telemetry panel's active-class parameter
-            // list is a pure view over `TelemetryViewModel`, re-flattened
-            // only when the active doc / class / index generation changes.
-            .init_resource::<panels::telemetry::TelemetryViewModel>()
-            .add_systems(Update, panels::telemetry::populate_telemetry_view_model)
             // WP-8 / CQ-207: the experiments plot reads shared `Arc` sample
             // arrays + the variable catalog from `ExperimentsViewModel`,
             // rebuilt only when the twin's run set / sample totals change.
             .init_resource::<lunco_experiments_ui::ExperimentsViewModel>()
-            .add_systems(Update, panels::experiments::populate_experiments_view_model)
+            .add_systems(
+                Update,
+                (
+                    panels::experiments::populate_experiments_view_model,
+                    panels::graphs::publish_run_curves.run_if(
+                        bevy::time::common_conditions::on_real_timer(
+                            std::time::Duration::from_secs_f32(
+                                1.0 / lunco_exposure_core::EXPOSURE_UPDATE_HZ,
+                            ),
+                        ),
+                    ),
+                    panels::graphs::feed_run_curves,
+                )
+                    .chain()
+                    .in_set(lunco_workbench_core::view_model::ViewModelSet)
+                    .after(lunco_workbench_core::WorkbenchSnapshotPublishSet),
+            )
             .insert_resource(crate::package_tree::PackageTreeCache::new())
             .add_systems(Update, browser_dispatch::drain_browser_actions)
             .add_systems(
@@ -619,56 +588,16 @@ impl Plugin for ModelicaUiPlugin {
             // changes) per fire.
             .init_resource::<ClassRemovedWatermark>()
             .add_observer(close_drilled_tabs_on_class_removed)
-            // Push-driven editor buffer sync — replaces the old
-            // per-frame generation poll in `CodeEditorPanel::render`.
-            .add_observer(panels::code_editor::editor_on_doc_changed)
             .init_resource::<DocTitleGenCache>()
             .add_systems(Update, derive_doc_title)
-            .add_systems(Update, panels::diagnostics::refresh_diagnostics)
             .add_systems(Startup, register_settings_submenu)
             .add_systems(Startup, register_edit_menu)
-            .init_resource::<panels::code_editor::CodeEditorMenuRequest>()
-            // Image-loader install is a first-frame one-shot — runs
-            // in the egui primary-context pass until the context is
-            // ready and the loaders land, then the marker resource
-            // `ImageLoadersInstalled` short-circuits the run_if and
-            // Bevy stops calling us entirely.
-            .add_systems(
-                bevy_egui::EguiPrimaryContextPass,
-                (
-                    refresh_resource_image_cache,
-                    install_image_loaders_once.run_if(bevy::ecs::schedule::common_conditions::not(
-                        bevy::ecs::schedule::common_conditions::resource_exists::<
-                            ImageLoadersInstalled,
-                        >,
-                    )),
-                )
-                    .chain()
-                    .before(lunco_workbench_core::WorkbenchRenderSet),
-            )
-            .init_resource::<panels::welcome::ExamplePathRegistry>()
-            .init_resource::<panels::welcome::ExamplePathCatalogState>()
-            .add_systems(
-                Update,
-                (
-                    panels::welcome::load_example_path_catalog,
-                    panels::welcome::update_example_path_catalog,
-                )
-                    .chain(),
-            )
-            .register_panel(panels::workspace::ModelicaWorkspacePanel)
-            .register_panel(panels::welcome::WelcomePanel)
-            .register_panel(panels::telemetry::TelemetryPanel)
             .register_instance_panel(panels::graphs::ModelicaPlotPanel)
-            .register_panel(panels::console::ConsolePanel)
-            .register_panel(panels::diagnostics::DiagnosticsPanel)
-            .register_panel(panels::journal::JournalPanel)
-            .register_panel(panels::experiments::ExperimentsPanel)
+            .add_systems(Startup, panels::graphs::install_plot_tabs)
             .init_resource::<lunco_experiments_ui::ExperimentVisibility>()
             .init_resource::<lunco_experiments_ui::PlotPanelStates>()
             .init_resource::<doc_pin::DocPinState>()
             .init_resource::<lunco_experiments_ui::ActivePlot>()
-            .register_panel(panels::canvas_diagram::CanvasDiagramPanel)
             .init_resource::<panels::canvas_diagram::CanvasDiagramState>()
             .init_resource::<panels::canvas_diagram::PaletteSettings>()
             .init_resource::<panels::canvas_diagram::DiagramProjectionLimits>()
@@ -691,8 +620,6 @@ impl Plugin for ModelicaUiPlugin {
             // projections steal cycles the active tab's projection
             // needs. See `cancel_inactive_projections` rustdoc.
             .add_systems(Update, panels::canvas_diagram::cancel_inactive_projections)
-            .register_panel(panels::inspector::InspectorPanel::default())
-            .register_panel(panels::palette::ComponentPalettePanel)
             // Multi-instance: one tab per open document. Instances are
             // opened at runtime by the Package Browser.
             .register_instance_panel(panels::model_view::ModelViewPanel::default())
@@ -742,19 +669,13 @@ impl Plugin for ModelicaUiPlugin {
                 },
             );
 
-        // Contribute the Modelica section to the Twin Browser's
-        // section registry. TwinBrowserPlugin installed the registry and
-        // built-in file/library sections; we just append. Ensure it exists
-        // first to avoid
-        // panics during mixed-mode or deferred plugin builds.
-        app.init_resource::<lunco_workbench_browser::BrowserSectionRegistry>();
-        // Authored sources and generated networks use separate views over
-        // their existing owner inventories, without another source cache.
+        // Authored sources and generated networks are separate views of the Twin
+        // panel over their existing owner inventories.
         let mut sections = app
             .world_mut()
-            .resource_mut::<lunco_workbench_browser::BrowserSectionRegistry>();
-        sections.register(browser_section::ModelicaSection);
-        sections.register(browser_section::GeneratedModelicaSection);
+            .resource_mut::<lunco_workbench_browser::BrowserSections>();
+        sections.add(browser_section::MODELICA);
+        sections.add(browser_section::GENERATED_MODELICA);
         // Dataset provisioning is an opt-in browser capability. Keeping it in
         // its own package prevents generic browser hosts from linking the
         // archive, HTTP, raster, and SVG processing stack.
@@ -1137,12 +1058,8 @@ fn render_assets_settings(ui: &mut bevy_egui::egui::Ui, ctx: &mut MenuCtx) {
     }
 }
 
-/// Contribute Cut/Copy/Paste/Select-All entries to the workbench's
-/// global Edit menu. The entries flip flags on
-/// [`panels::code_editor::CodeEditorMenuRequest`]; the code-editor
-/// render reads & clears them next frame, OR-merging into the same
-/// flags the in-panel toolbar uses. Keeps clipboard/selection
-/// handling in one place while letting the menu drive it.
+/// Contribute Cut, Copy, Paste, Select All and Find to the workbench's global
+/// Edit menu. They act on the source that is shown.
 fn register_edit_menu(world: &mut World) {
     let Some(mut menus) = world.get_resource_mut::<WorkbenchMenuRegistry>() else {
         return;
@@ -1161,72 +1078,30 @@ fn register_edit_menu(world: &mut World) {
         Some((host.can_undo(), host.can_redo()))
     });
     menus.register_edit_menu(|ui, ctx| {
-        // TODO: promote Cut / Copy / Paste / Select All to typed
-        // `#[Command]` events so the HTTP API can drive them too
-        // (mirrors the existing `Undo` / `Redo` commands in
-        // `ui/commands.rs`). Today they only flow through the menu /
-        // toolbar / keyboard since the operation is scoped to the
-        // currently-focused egui TextEdit, which has no
-        // representation on the API side — a typed command would
-        // need an explicit `doc` + range/text payload.
+        use lunco_ui::CodeCommand;
+        use panels::code_editor::CodeEditorMenuAction;
         if ui.button("Cut\tCtrl+X").clicked() {
-            ctx.trigger(panels::code_editor::CodeEditorMenuAction::Cut);
+            ctx.trigger(CodeEditorMenuAction(CodeCommand::Cut));
             ui.close();
         }
         if ui.button("Copy\tCtrl+C").clicked() {
-            ctx.trigger(panels::code_editor::CodeEditorMenuAction::Copy);
+            ctx.trigger(CodeEditorMenuAction(CodeCommand::Copy));
             ui.close();
         }
         if ui.button("Paste\tCtrl+V").clicked() {
-            ctx.trigger(panels::code_editor::CodeEditorMenuAction::Paste);
+            ctx.trigger(CodeEditorMenuAction(CodeCommand::Paste));
             ui.close();
         }
         ui.separator();
         if ui.button("Select All\tCtrl+A").clicked() {
-            ctx.trigger(panels::code_editor::CodeEditorMenuAction::SelectAll);
+            ctx.trigger(CodeEditorMenuAction(CodeCommand::SelectAll));
+            ui.close();
+        }
+        if ui.button("Find\tCtrl+F").clicked() {
+            ctx.trigger(CodeEditorMenuAction(CodeCommand::Find));
             ui.close();
         }
     });
-}
-
-/// Marker resource — inserted by
-/// [`install_image_loaders_once`] once the egui context is ready and
-/// the loaders are wired. The system's `run_if(not(resource_exists))`
-/// condition means Bevy stops scheduling the system after this
-/// resource appears, so we pay exactly one successful install plus
-/// however many frames we had to wait for the context to come up
-/// (typically one or two).
-#[derive(bevy::prelude::Resource)]
-struct ImageLoadersInstalled;
-
-/// First-frame egui image-loader registration. Gated by a `run_if`
-/// so Bevy stops scheduling it after the first successful install —
-/// no per-frame cost at all, not even a function-call return.
-fn install_image_loaders_once(
-    mut commands: bevy::prelude::Commands,
-    mut contexts: bevy_egui::EguiContexts,
-    server: Res<bevy::asset::AssetServer>,
-    resources: Res<lunco_modelica_source_roots::resources::ResourceContextHandle>,
-    settings: Res<lunco_ui::egui_images::AssetUiSettings>,
-) {
-    let Ok(ctx) = contexts.ctx_mut() else {
-        // Context not ready yet — the run_if keeps scheduling us so
-        // we get another shot next frame.
-        return;
-    };
-    // The language supplies package facts to the common asset byte loader.
-    let resources = resources.clone();
-    ctx.add_bytes_loader(std::sync::Arc::new(
-        lunco_ui::egui_images::AssetBytesLoader::new(
-            "modelica",
-            server.clone(),
-            settings.max_resource_bytes,
-            move |uri| resources.resolve(uri),
-        ),
-    ));
-    bevy::log::info!("installed shared asset byte loading for Modelica resources");
-
-    commands.insert_resource(ImageLoadersInstalled);
 }
 
 /// Forward newly-pushed [`lunco_status_core::status_bus::StatusBus`]
@@ -1283,6 +1158,37 @@ fn fan_status_bus_to_console(
 mod tests {
     use super::*;
 
+    /// Everything built from the workspace is rebuilt when it changes, so a
+    /// document that never joins it must not mark it changed on every frame.
+    #[test]
+    fn waiting_for_a_document_leaves_the_workspace_unchanged() {
+        #[derive(Resource, Default)]
+        struct Changes(usize);
+        let mut app = App::new();
+        app.init_resource::<ModelicaDocuments>()
+            .init_resource::<DocTitleGenCache>()
+            .init_resource::<Changes>()
+            .insert_resource(lunco_workspace::WorkspaceResource::new())
+            .add_systems(
+                Update,
+                (
+                    derive_doc_title,
+                    |ws: Res<lunco_workspace::WorkspaceResource>, mut changes: ResMut<Changes>| {
+                        changes.0 += usize::from(ws.is_changed());
+                    },
+                )
+                    .chain(),
+            );
+        app.world_mut()
+            .resource_mut::<ModelicaDocuments>()
+            .allocate_untitled("model M end M;".into());
+        for _ in 0..3 {
+            app.update();
+        }
+        // The first update sees the inserted resource.
+        assert_eq!(app.world().resource::<Changes>().0, 1);
+    }
+
     /// THE DATA-LOSS REGRESSION. A despawn must not destroy the document.
     ///
     /// `clear_scene_entities` despawns every `WorldGrid` child on any scene
@@ -1330,22 +1236,5 @@ mod tests {
             "the dead entity must still be unlinked — this system is the only unlinker, \
              so leaking it would hand panels a despawned entity via `simulator_for`"
         );
-    }
-}
-
-/// Resource scope and source revisions invalidate bytes, decoded images and
-/// textures together. Detached workers retain discarded slots, so old results
-/// cannot repopulate a replacement context's cache.
-fn refresh_resource_image_cache(
-    mut contexts: bevy_egui::EguiContexts,
-    resources: Res<lunco_modelica_source_roots::resources::ResourceContextHandle>,
-    mut epoch: Local<Option<u64>>,
-) {
-    let current = lunco_modelica_ast::source_memo::source_epoch();
-    if resources.is_changed() || *epoch != Some(current) {
-        if let Ok(ctx) = contexts.ctx_mut() {
-            lunco_ui::egui_images::invalidate_resource_images(ctx);
-            *epoch = Some(current);
-        }
     }
 }

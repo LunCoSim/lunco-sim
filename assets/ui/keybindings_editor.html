@@ -1,0 +1,12 @@
+<template>
+  <property name="label">—</property>
+  <property name="conflict">—</property>
+
+  <node tag:class="form-row keybinding-editor">
+    <text tag:class="form-label">{label}</text>
+    <input id="keybindings-intent-keys" type="text" tag:class="form-input" tag:aria_label="{label}" tag:ui_form="input_keybindings" tag:ui_field="intent_keys" />
+    <button id="keybindings-save-intent" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:action="keybindings.save" tag:editor="intent"><text>Save global action</text></button>
+    <text tag:class="panel-note">Such as W, ArrowUp. Leave empty to unbind.</text>
+    <text tag:class="form-warning" tag:ui_show="has_conflict">{conflict}</text>
+  </node>
+</template>

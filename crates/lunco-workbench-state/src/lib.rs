@@ -251,7 +251,7 @@ pub struct DocumentSnapshot {
 /// documents **without depending on the domain crate** (domains depend
 /// on the workbench, not the reverse). Each domain registers one impl
 /// via [`AppDocumentSessionExt::register_document_session_codec`];
-/// mirrors the `BrowserSectionRegistry` pattern (11-workbench §5a).
+/// mirrors the `BrowserSections` pattern (11-workbench §5a).
 pub trait DocumentSessionCodec: Send + Sync + 'static {
     /// Stable codec id, stored in [`DocumentSnapshot::kind`].
     fn kind(&self) -> &'static str;
@@ -799,6 +799,30 @@ struct WorkspaceRestoreTask {
 enum WorkspaceRestoreTaskKind {
     Loading(Task<Option<(WorkspaceState, String)>>),
     Preparing(Task<Vec<PreparedDocumentSnapshot>>),
+}
+
+/// Whether the active Twin's layout is still to be restored.
+///
+/// Until it is, the workbench shows a layout that is about to be replaced: its
+/// panels can cover the scene, and a click aimed at the scene lands on them.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct WorkspaceRestoreProgress<'w> {
+    workspace: Option<Res<'w, WorkspaceResource>>,
+    applied: Option<Res<'w, AppliedTwin>>,
+    pending: Option<Res<'w, PendingWorkspaceRestore>>,
+}
+
+impl WorkspaceRestoreProgress<'_> {
+    /// `false` without an active Twin and in a host that restores no layout.
+    pub fn is_pending(&self) -> bool {
+        let (Some(workspace), Some(applied), Some(pending)) =
+            (&self.workspace, &self.applied, &self.pending)
+        else {
+            return false;
+        };
+        let active = workspace.active_twin;
+        active.is_some() && (!applied.initialized || applied.twin != active || pending.0.is_some())
+    }
 }
 
 #[derive(Resource, Default)]
@@ -1747,6 +1771,51 @@ mod tests {
             Some(VIEW_PERSPECTIVE_ID)
         );
         assert_eq!(policy.take_initial_perspective(), None);
+    }
+
+    #[test]
+    fn a_restore_is_pending_from_activation_until_it_is_applied() {
+        use bevy::ecs::system::RunSystemOnce;
+        fn pending(world: &mut World) -> bool {
+            world
+                .run_system_once(|progress: WorkspaceRestoreProgress| progress.is_pending())
+                .unwrap()
+        }
+        let mut world = World::new();
+        assert!(!pending(&mut world), "a host without workspace state");
+
+        world.init_resource::<WorkspaceResource>();
+        world.init_resource::<AppliedTwin>();
+        world.init_resource::<PendingWorkspaceRestore>();
+        assert!(!pending(&mut world), "no Twin is active");
+
+        let twin = lunco_workspace::TwinId::new(7);
+        world.resource_mut::<WorkspaceResource>().active_twin = Some(twin);
+        assert!(pending(&mut world), "the restore has not started");
+
+        {
+            let mut applied = world.resource_mut::<AppliedTwin>();
+            applied.initialized = true;
+            applied.twin = Some(twin);
+        }
+        world.resource_mut::<PendingWorkspaceRestore>().0 = Some(WorkspaceRestoreTask {
+            twin,
+            root: PathBuf::new(),
+            initial_perspective: None,
+            loaded_json: None,
+            state: None,
+            task: WorkspaceRestoreTaskKind::Loading(
+                AsyncComputeTaskPool::get_or_init(Default::default).spawn(async { None }),
+            ),
+        });
+        assert!(pending(&mut world), "the saved state is loading");
+
+        world.resource_mut::<PendingWorkspaceRestore>().0 = None;
+        assert!(!pending(&mut world), "the layout is applied");
+
+        world.resource_mut::<WorkspaceResource>().active_twin =
+            Some(lunco_workspace::TwinId::new(8));
+        assert!(pending(&mut world), "another Twin restores its own layout");
     }
 
     #[test]

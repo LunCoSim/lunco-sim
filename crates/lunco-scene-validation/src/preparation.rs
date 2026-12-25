@@ -993,13 +993,17 @@ async fn prepare(
             } else {
                 crate::runtime_ui_lint::UiCompanions::default()
             };
-            let (report, text) = crate::validate::validate_prepared_bytes(
+            let (mut report, text) = crate::validate::validate_prepared_bytes(
                 &reference,
                 path.path(),
                 bytes,
                 recipe,
                 companions,
             );
+            crate::shader_wires::read_parameters(&mut report, |shader| {
+                registered_read(&server, shader, Some(path.clone()), roots.clone(), limit)
+            })
+            .await;
             Ok(Prepared {
                 facts: PreparedFacts::Asset {
                     report: prepared_policy.finish_asset(report, &text),
@@ -1024,6 +1028,8 @@ async fn prepare(
                 )
                 .map_err(|error| error.to_string())?
             };
+            #[cfg(target_arch = "wasm32")]
+            let wire_server = server.clone();
             let (resolved, mut bytes) = admission.clone().read_bounded(&path, limit).await?;
             let scope = scope
                 .as_ref()
@@ -1133,13 +1139,30 @@ async fn prepare(
             } else {
                 crate::runtime_ui_lint::UiCompanions::default()
             };
-            let (report, text) = crate::validate::validate_prepared_bytes(
+            let (mut report, text) = crate::validate::validate_prepared_bytes(
                 &reference,
                 &resolved.path,
                 bytes,
                 recipe,
                 companions,
             );
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::shader_wires::read_parameters(&mut report, |shader| {
+                native_read(
+                    admission.clone(),
+                    shader,
+                    scope.map(|scope| scope.root.clone()),
+                    limit,
+                )
+            })
+            .await;
+            #[cfg(target_arch = "wasm32")]
+            if let Some(server) = &wire_server {
+                crate::shader_wires::read_parameters(&mut report, |shader| {
+                    registered_read(server, shader, origin.clone(), roots.clone(), limit)
+                })
+                .await;
+            }
             Ok(Prepared {
                 facts: PreparedFacts::Asset {
                     report: prepared_policy.finish_asset(report, &text),
@@ -1150,6 +1173,46 @@ async fn prepare(
             })
         }
     }
+}
+
+/// Read a composed asset identifier through the registered asset sources.
+fn registered_read(
+    server: &AssetServer,
+    identifier: String,
+    origin: Option<AssetPath<'static>>,
+    roots: Option<TwinRoots>,
+    limit: usize,
+) -> crate::runtime_ui_lint::CompanionRead {
+    let server = server.clone();
+    Box::pin(async move {
+        let path = lunco_assets_core::asset_path::load_asset_path(
+            &identifier,
+            origin.as_ref(),
+            roots.as_ref(),
+            None,
+        )
+        .map_err(|error| error.to_string())?;
+        lunco_assets_core::registered_read::read_registered_asset_bytes(&server, &path, limit)
+            .await
+            .map_err(|error| error.to_string())
+    })
+}
+
+/// Read a composed asset identifier of a native file closure.
+#[cfg(not(target_arch = "wasm32"))]
+fn native_read(
+    admission: FileDocumentAdmission,
+    identifier: String,
+    twin: Option<PathBuf>,
+    limit: usize,
+) -> crate::runtime_ui_lint::CompanionRead {
+    Box::pin(async move {
+        let file = crate::validate::native_asset_file(&identifier, twin.as_deref())?;
+        admission
+            .read_bounded(&file, limit)
+            .await
+            .map(|(_, bytes)| bytes)
+    })
 }
 
 enum ReadIdentityScope<'a> {
@@ -1393,7 +1456,7 @@ async fn prepare_twin_sources(
                         .scenes
                         .contains(relative)
                         .then(|| relative.to_string_lossy().replace('\\', "/"));
-                    let scene;
+                    let mut scene;
                     match lunco_usd_bevy_stage::canonical::CanonicalStage::from_recipe(&recipe) {
                         Ok(stage) => {
                             crate::twin_lint::inspect_usd_stage(&stage, relative, &mut entries);
@@ -1408,6 +1471,25 @@ async fn prepare_twin_sources(
                                     .error(format!("compose: {error}"))
                             });
                         }
+                    }
+                    if let Some(scene) = &mut scene {
+                        crate::shader_wires::read_parameters(scene, |shader| {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if origin.is_none()
+                                && let Some(admission) = admission.clone()
+                            {
+                                let root = Some(input.root.clone());
+                                return native_read(admission, shader, root, limits.max_bytes);
+                            }
+                            registered_read(
+                                server,
+                                shader,
+                                origin.clone(),
+                                roots.cloned(),
+                                limits.max_bytes,
+                            )
+                        })
+                        .await;
                     }
                     Ok(PreparedTwinSource::Usd {
                         entries,

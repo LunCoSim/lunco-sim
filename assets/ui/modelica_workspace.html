@@ -1,0 +1,30 @@
+<template>
+  <property name="title">—</property>
+  <property name="guidance">—</property>
+  <property name="show_label">—</property>
+
+  <node id="modelica-workspace" tag:class="panel">
+    <node tag:class="panel-empty">
+      <text tag:class="panel-empty-title">{title}</text>
+      <text id="workspace-guidance" tag:class="panel-note">{guidance}</text>
+      <button id="workspace-show" tag:ui_show="has_model" tag:class="panel-button" on_press="runtime_ui_authored_action"
+              tag:action="modelica_workspace.show" tag:ui_tooltip="Show the active model's view in this perspective">
+        <text>{show_label}</text>
+      </button>
+      <node tag:class="panel-bar">
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action"
+                tag:action="modelica_workspace.new" tag:ui_tooltip="Create a new untitled Modelica model">
+          <text>New Model</text>
+        </button>
+        <button tag:class="panel-button" on_press="runtime_ui_authored_action"
+                tag:action="modelica_workspace.open" tag:ui_tooltip="Choose a Modelica source file to open">
+          <text>Open Modelica File…</text>
+        </button>
+      </node>
+      <button id="workspace-learn" tag:class="panel-button" on_press="runtime_ui_authored_action"
+              tag:action="modelica_workspace.learn" tag:ui_tooltip="Open the Welcome panel">
+        <text>Learning paths and examples</text>
+      </button>
+    </node>
+  </node>
+</template>

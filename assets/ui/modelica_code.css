@@ -1,0 +1,14 @@
+@import "form_controls.css";
+
+#modelica-code-message {
+  display: flex;
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--dock-background);
+}
+.modelica-code-title { font-size: var(--font-section); color: var(--text-color); }

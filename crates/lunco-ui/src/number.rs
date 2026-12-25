@@ -12,7 +12,9 @@
 //! Down change it by one step, and dragging a label sideways changes it by a
 //! step every few pixels. The form follows a drag; the action is emitted once,
 //! at the end of the gesture, so one gesture is one command and one undo step.
-//! `value` is a float, or an array of floats for a vector. Text that is no
+//! An empty limit or step is the same as an omitted one, so a row template can
+//! bind it. `value` is a float, or an array of floats for a vector. `tag:ui_whole="true"`
+//! takes only whole numbers that `f64` holds exactly. Text that is no
 //! number or is outside the limits is refused with a message under the field,
 //! and changes neither the form nor anything else. Escape restores the field.
 //!
@@ -26,13 +28,15 @@ use super::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::KeyboardInput;
 use bevy::input_focus::tab_navigation::TabIndex;
-use bevy::input_focus::{FocusLost, FocusedInput};
+use bevy::input_focus::{FocusLost, FocusedInput, InputFocus};
 use bevy::picking::events::{PointerDrag, PointerDragEnd, PointerDragStart};
 use bevy::text::TextReadWriteMode;
 use bevy::ui::InteractionDisabled;
 
 /// Pointer travel that changes a dragged value by one step, in logical pixels.
 const DRAG_PX_PER_STEP: f32 = 4.0;
+/// The largest whole number up to which `f64` holds every one.
+const MAX_WHOLE: f64 = 9_007_199_254_740_991.0;
 
 #[derive(Component, Default)]
 pub(super) struct RuntimeUiHtmlNumber;
@@ -48,12 +52,15 @@ struct NumberSpec {
     min: f64,
     max: f64,
     step: f64,
+    /// Only whole numbers up to [`MAX_WHOLE`] are taken.
+    whole: bool,
 }
 
 impl NumberSpec {
     fn from_tags(tags: &Tags, vector: bool) -> Result<Self, String> {
         let number = |name: &str, omitted: f64| match tags.tags().get(name) {
             None => Ok(omitted),
+            Some(text) if text.is_empty() => Ok(omitted),
             Some(text) => {
                 finite(text).ok_or_else(|| format!("tag:{name} `{text}` is not a number"))
             }
@@ -75,6 +82,7 @@ impl NumberSpec {
             min: number("ui_min", f64::NEG_INFINITY)?,
             max: number("ui_max", f64::INFINITY)?,
             step: number("ui_step", 1.0)?,
+            whole: tags.tags().get("ui_whole").map(String::as_str) == Some("true"),
         };
         if spec.max < spec.min {
             return Err(format!(
@@ -98,6 +106,11 @@ impl NumberSpec {
             return Ok(Vec::new());
         };
         let values: Option<Vec<f64>> = text.split_whitespace().map(finite).collect();
+        if self.whole && values.iter().flatten().any(|value| value.abs() > MAX_WHOLE) {
+            return Err(format!(
+                "its form value `{text}` is too large to edit exactly"
+            ));
+        }
         values
             .filter(|values| values.len() == self.parts())
             .ok_or_else(|| match self.parts() {
@@ -134,6 +147,9 @@ impl NumberSpec {
                 format!("{of}`{text}` is not a number in {}", self.unit)
             });
         };
+        if self.whole && (value.fract() != 0.0 || value.abs() > MAX_WHOLE) {
+            return Err(format!("{of}`{text}` is not a whole number"));
+        }
         if value < self.min {
             return Err(format!("{of}the least is {}", unit(self.min)));
         }
@@ -175,7 +191,8 @@ fn form_text(values: &[f64]) -> String {
 #[derive(Component)]
 struct NumberShown {
     inputs: Vec<Entity>,
-    error: Entity,
+    /// The message, while the text is refused.
+    error: Option<Entity>,
     state: Result<(NumberSpec, Vec<f64>), String>,
 }
 
@@ -230,9 +247,14 @@ fn sync_numbers(
     mut texts: Query<&mut EditableText, With<NumberPart>>,
     forms: Res<RuntimeUiForms>,
     theme: Option<Res<lunco_theme::Theme>>,
+    focus: Res<InputFocus>,
     mut faults: ControlFaults,
 ) {
     for (entity, tags, shown, vector, id) in &fields {
+        let drawn = |shown: &&NumberShown| shown.inputs.iter().all(|i| texts.contains(*i));
+        if !forms.is_changed() && !tags.is_changed() && shown.is_some_and(|shown| drawn(&shown)) {
+            continue;
+        }
         let state = match field_fault(&tags) {
             Some(fault) => Err(fault),
             None => NumberSpec::from_tags(&tags, vector).and_then(|spec| {
@@ -240,8 +262,7 @@ fn sync_numbers(
                 Ok((spec, values))
             }),
         };
-        let kept = shown
-            .filter(|shown| !tags.is_changed() && shown.inputs.iter().all(|i| texts.contains(*i)));
+        let kept = shown.filter(|shown| !tags.is_changed() && drawn(shown));
         if kept.is_some_and(|shown| shown.state == state) {
             continue;
         }
@@ -262,7 +283,13 @@ fn sync_numbers(
         };
         if let Some(shown) = kept.filter(same_spec) {
             for (index, input) in shown.inputs.iter().enumerate() {
-                if let Ok(mut text) = texts.get_mut(*input) {
+                // A live value does not replace text that is being typed.
+                let before = shown.state.as_ref().ok();
+                let before = before.and_then(|(_, values)| values.get(index));
+                let before = before.map(f64::to_string).unwrap_or_default();
+                if let Ok(mut text) = texts.get_mut(*input)
+                    && (focus.get() != Some(*input) || text.value().to_string() == before)
+                {
                     text.editor_mut().set_text(&shown_text(index));
                 }
             }
@@ -284,7 +311,7 @@ fn sync_numbers(
             },
             |id| id.id().clone(),
         );
-        let (inputs, error) = draw_number(
+        let inputs = draw_number(
             &mut commands,
             entity,
             &tags,
@@ -297,14 +324,14 @@ fn sync_numbers(
             NumberError::default(),
             NumberShown {
                 inputs,
-                error,
+                error: None,
                 state,
             },
         ));
     }
 }
 
-/// Draw the labels, inputs, unit and message of a field.
+/// Draw the labels, inputs and unit of a field.
 fn draw_number(
     commands: &mut Commands,
     field: Entity,
@@ -313,7 +340,7 @@ fn draw_number(
     spec: Option<&NumberSpec>,
     text: impl Fn(usize) -> String,
     theme: Option<&lunco_theme::Theme>,
-) -> (Vec<Entity>, Entity) {
+) -> Vec<Entity> {
     let theme = theme.cloned().unwrap_or_default();
     let tag = |name: &str| tags.tags().get(name).cloned().unwrap_or_default();
     let axes = spec.map(|spec| spec.axes.clone()).unwrap_or_default();
@@ -407,21 +434,7 @@ fn draw_number(
         inputs.push(input.id());
     }
     label(commands, tag("ui_unit"), "number-unit", whole);
-    let error = commands
-        .spawn((
-            Node {
-                display: Display::None,
-                width: percent(100),
-                ..default()
-            },
-            Text::new(""),
-            TextColor(bevy_color(theme.tokens.error)),
-            ClassList::new("number-error"),
-            Pickable::IGNORE,
-            ChildOf(field),
-        ))
-        .id();
-    // The message takes its own line under the field.
+    // The error message takes its own line under the field.
     commands
         .entity(field)
         .entry::<Node>()
@@ -429,30 +442,41 @@ fn draw_number(
             node.flex_wrap = FlexWrap::Wrap;
             node.align_items = AlignItems::Center;
         });
-    (inputs, error)
+    inputs
 }
 
 fn show_number_errors(
     mut commands: Commands,
-    fields: Query<
+    mut fields: Query<
         (
             Entity,
             &Tags,
-            &NumberShown,
+            &mut NumberShown,
             &NumberError,
             Has<RuntimeUiHtmlVector>,
         ),
         Changed<NumberError>,
     >,
-    mut messages: Query<(&mut Text, &mut Node), Without<NumberError>>,
+    theme: Option<Res<lunco_theme::Theme>>,
 ) {
-    for (entity, tags, shown, error, vector) in &fields {
-        if let Ok((mut text, mut node)) = messages.get_mut(shown.error) {
-            text.0 = error.0.clone().unwrap_or_default();
-            node.display = match error.0 {
-                Some(_) => Display::Flex,
-                None => Display::None,
-            };
+    for (entity, tags, mut shown, error, vector) in &mut fields {
+        if let Some(message) = shown.error.take() {
+            commands.entity(message).try_despawn();
+        }
+        if let Some(text) = &error.0 {
+            let theme = theme.as_deref().cloned().unwrap_or_default();
+            let message = commands.spawn((
+                Node {
+                    width: percent(100),
+                    ..default()
+                },
+                Text::new(text),
+                TextColor(bevy_color(theme.tokens.error)),
+                ClassList::new("number-error"),
+                Pickable::IGNORE,
+                ChildOf(entity),
+            ));
+            shown.error = Some(message.id());
         }
         let classes = match (vector, error.0.is_some() || shown.state.is_err()) {
             (false, false) => "number",
@@ -666,10 +690,9 @@ fn end_number_drag(
         return;
     };
     event.propagate(false);
-    if let Some((_, _, Ok(values))) = fields.read(grip.field)
-        && values != start
-    {
-        fields.report(grip.field, &values);
+    match fields.read(grip.field) {
+        Some((_, _, Ok(values))) if values != start => fields.report(grip.field, &values),
+        _ => fields.writer.settle(grip.field),
     }
 }
 
@@ -684,6 +707,7 @@ mod tests {
             min: 0.0,
             max: 40.0,
             step: 0.1,
+            whole: false,
         }
     }
 
@@ -712,6 +736,23 @@ mod tests {
         };
         assert_eq!(vector.typed(1, "").unwrap_err(), "Y: enter a number");
         assert!(vector.stored(Some("1 2 3")).is_err());
+    }
+
+    #[test]
+    fn a_whole_number_takes_neither_fractions_nor_inexact_integers() {
+        let spec = NumberSpec {
+            unit: String::new(),
+            max: f64::INFINITY,
+            whole: true,
+            ..depth()
+        };
+        assert_eq!(spec.typed(0, "9007199254740991"), Ok(MAX_WHOLE));
+        assert_eq!(
+            spec.typed(0, "7.5").unwrap_err(),
+            "`7.5` is not a whole number"
+        );
+        assert!(spec.typed(0, "9007199254740993").is_err());
+        assert!(spec.stored(Some("9007199254740993")).is_err());
     }
 
     #[test]

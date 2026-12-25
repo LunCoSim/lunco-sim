@@ -7,12 +7,10 @@ description = "Optional Twin dataset controls for the LunCoSim workbench browser
 
 [dependencies]
 bevy = { workspace = true }
-egui = { workspace = true }
 lunco-assets-datasets = { path = "../lunco-assets-datasets" }
 lunco-assets-core = { path = "../lunco-assets-core" }
-lunco-theme = { path = "../lunco-theme" }
+lunco-ui = { path = "../lunco-ui" }
 lunco-workbench-browser = { path = "../lunco-workbench-browser" }
-lunco-workbench-widgets = { path = "../lunco-workbench-widgets" }
 lunco-workspace = { path = "../lunco-workspace" }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
