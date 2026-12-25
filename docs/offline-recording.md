@@ -230,7 +230,10 @@ picture, so the simulation steps while the card draws. Up to three pictures are 
 flight (`PICTURES_IN_FLIGHT`); each is read from its own copy of the frame that drew it
 and they are written in the order they were asked for, so a picture always shows the
 step it is numbered for. A path-traced picture and a window screenshot keep one in
-flight: they need the step to stay until they are complete.
+flight: they need the step to stay until they are complete. So does a take without a
+count of its own (`--record-frames`, `--record-at`), which a command ends: a shot of
+`lib/shots.rhai` counts delivered pictures and then stops the take, and a stop retires
+what is in flight.
 
 - **GPU readback** snapshots pixels in the frame that requests the picture and delivers
   them at the next frame's extraction.
