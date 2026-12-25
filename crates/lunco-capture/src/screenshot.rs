@@ -762,6 +762,7 @@ fn report_recording_progress(
     timeline: Option<Res<lunco_core_runtime::SimulationTimeline>>,
     status_bus: Option<Res<lunco_status_core::status_bus::StatusBus>>,
     renderer: Option<Res<lunco_render::RendererStatus>>,
+    sampling: Option<Res<lunco_render::OfflineImageSampling>>,
 ) {
     if !state.active {
         if progress.started.is_some() {
@@ -802,6 +803,22 @@ fn report_recording_progress(
             .as_ref()
             .and_then(|renderer| renderer.error.clone().or_else(|| renderer.pending_reason.clone()))
             .or_else(|| visual_bus_blocker(status_bus.as_deref()))
+            .or_else(|| {
+                // A path-traced picture is many drawn frames of one step, and
+                // it begins again whenever its camera is moved under it.
+                let sampling = sampling.as_ref().filter(|sampling| sampling.requested && !sampling.ready)?;
+                let wanted = renderer.as_ref().map_or(0, |renderer| renderer.samples_per_pixel);
+                let again = match sampling.restarts {
+                    0 => String::new(),
+                    restarts => format!(
+                        "; it has begun again {restarts} times because its camera was moved while the step was held"
+                    ),
+                };
+                Some(format!(
+                    "the path tracer, at sample {} of {wanted}{again}",
+                    sampling.completed_samples
+                ))
+            })
             .unwrap_or_else(|| {
                 if !state.pending_frames.is_empty() {
                     "the graphics card to hand the picture back".to_owned()

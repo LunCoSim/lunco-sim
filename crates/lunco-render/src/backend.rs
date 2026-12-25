@@ -120,6 +120,10 @@ pub struct OfflineImageSampling {
     /// What never enters the accumulation, such as the composite of forward
     /// effects over the traced image, is needed in that frame only.
     pub presents: bool,
+    /// How often the renderer began this image again because its view moved
+    /// while the samples were gathered. An image of a held step that keeps
+    /// starting again is never ready; its owner reports this as the reason.
+    pub restarts: u32,
     pub error: Option<String>,
     /// A take keeps its renderer and sample target until it ends.
     pub capture_settings: Option<RendererSettings>,
@@ -132,6 +136,7 @@ impl lunco_core::SceneResource for OfflineImageSampling {
         self.completed_samples = 0;
         self.ready = false;
         self.presents = false;
+        self.restarts = 0;
         self.error = None;
         self.capture_settings = None;
     }
@@ -145,6 +150,7 @@ impl OfflineImageSampling {
         self.completed_samples = 0;
         self.ready = false;
         self.presents = false;
+        self.restarts = 0;
         self.error = None;
     }
 
@@ -176,6 +182,13 @@ impl OfflineImageSampling {
         if self.requested && revision == self.revision {
             self.completed_samples = samples;
             self.ready = samples >= required;
+        }
+    }
+
+    /// The renderer began the current ticket's image again `restarts` times.
+    pub fn note_restarts(&mut self, revision: u64, restarts: u32) {
+        if self.requested && revision == self.revision {
+            self.restarts = restarts;
         }
     }
 }

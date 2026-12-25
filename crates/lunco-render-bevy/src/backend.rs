@@ -528,6 +528,8 @@ struct SampleAck {
     samples: u32,
     required: u32,
     submitted: Option<(u64, u32, u32)>,
+    /// Times the view moved under this ticket and its image began again.
+    restarts: u32,
     error: Option<String>,
     /// This frame's image is shown or read: a window's, or a ticket's last.
     presents: bool,
@@ -538,17 +540,20 @@ fn extract_sample_request(mut main: ResMut<MainWorld>, mut ack: ResMut<SampleAck
     let mut sampling = main.resource_mut::<OfflineImageSampling>();
     if let Some((revision, samples, required)) = ack.submitted.take() {
         sampling.acknowledge(revision, samples, required);
+        sampling.note_restarts(revision, ack.restarts);
     }
     ack.presents = !sampling.requested || sampling.presents;
     if !sampling.requested {
         ack.revision = None;
         ack.samples = 0;
+        ack.restarts = 0;
         ack.error = None;
         return;
     }
     if ack.revision != Some(sampling.revision()) {
         ack.revision = Some(sampling.revision());
         ack.samples = 0;
+        ack.restarts = 0;
         ack.error = None;
     }
     if let Some(error) = settings.error {
@@ -598,7 +603,13 @@ fn acknowledge_path_sample(
     {
         return;
     }
+    // The integrator also begins again when its camera's world transform is
+    // written (Solari's extraction). The first frame of a ticket begins by
+    // request; any later one is a view that moved under a held step.
     if pathtracer.reset {
+        if ack.samples > 0 {
+            ack.restarts = ack.restarts.saturating_add(1);
+        }
         ack.samples = 0;
     }
     ack.samples = ack.samples.saturating_add(1);

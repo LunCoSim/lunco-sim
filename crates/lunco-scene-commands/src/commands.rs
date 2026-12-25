@@ -1301,13 +1301,22 @@ impl PreparedRuntimePose {
     pub(crate) fn apply(self, world: &mut World) {
         let mut entity = world.entity_mut(self.target);
         {
+            // A pose is state. A command that repeats the pose its target
+            // already has is no move: a presentation script sends its poses in
+            // every frame, and everything that follows change detection (grid
+            // propagation, a path tracer gathering the samples of one step)
+            // would otherwise see the target move in each of them.
             let mut transform = entity
                 .get_mut::<Transform>()
                 .expect("validated pose target");
-            if let Some(translation) = self.translation {
+            if let Some(translation) = self.translation
+                && transform.translation != translation
+            {
                 transform.translation = translation;
             }
-            if let Some(rotation) = self.rotation {
+            if let Some(rotation) = self.rotation
+                && transform.rotation != rotation
+            {
                 transform.rotation = rotation;
             }
         }
@@ -1341,7 +1350,9 @@ impl PreparedRuntimePose {
         if self.translation.is_some() {
             match (self.cell, self.old_cell) {
                 (Some(cell), _) => {
-                    entity.insert(cell);
+                    if entity.get::<CellCoord>() != Some(&cell) {
+                        entity.insert(cell);
+                    }
                 }
                 (None, Some(_)) => {
                     entity.remove::<CellCoord>();
@@ -1860,6 +1871,54 @@ impl Plugin for SpawnCommandPlugin {
 
 #[cfg(test)]
 mod tests {
+    /// A presentation script sends the pose of its camera in every frame. A
+    /// pose the camera already has must leave `Transform` and `CellCoord`
+    /// unchanged for change detection, or a path tracer never gathers a
+    /// second sample of a held step.
+    #[test]
+    fn a_repeated_pose_is_no_change() {
+        use super::*;
+
+        let mut world = World::new();
+        let cell = CellCoord::new(1, 2, 3);
+        let start = Transform::from_xyz(1.0, 2.0, 3.0);
+        let target = world.spawn((start, cell)).id();
+        let pose = |transform: Transform, cell: CellCoord| PreparedRuntimePose {
+            target,
+            local_position: None,
+            local_rotation: None,
+            translation: Some(transform.translation),
+            rotation: Some(transform.rotation),
+            native_pose: None,
+            old_cell: Some(cell),
+            cell: Some(cell),
+            linear_velocity: None,
+            angular_velocity: None,
+            kinematic: None,
+        };
+        let written = |world: &World| {
+            let entity = world.entity(target);
+            (
+                entity.get_ref::<Transform>().unwrap().last_changed(),
+                entity.get_ref::<CellCoord>().unwrap().last_changed(),
+            )
+        };
+        let spawned = written(&world);
+
+        world.increment_change_tick();
+        pose(start, cell).apply(&mut world);
+        assert_eq!(written(&world), spawned, "the same pose again is no write");
+
+        world.increment_change_tick();
+        let moved = Transform::from_xyz(4.0, 2.0, 3.0).with_rotation(Quat::from_rotation_y(0.5));
+        pose(moved, CellCoord::new(1, 2, 4)).apply(&mut world);
+        let after = written(&world);
+        assert_ne!(after.0, spawned.0, "a new pose is written");
+        assert_ne!(after.1, spawned.1, "a new cell is written");
+        assert_eq!(*world.entity(target).get::<Transform>().unwrap(), moved);
+        assert_eq!(*world.entity(target).get::<CellCoord>().unwrap(), CellCoord::new(1, 2, 4));
+    }
+
     #[test]
     fn test_spawn_entity_struct_exists() {
         // Verify the struct can be constructed
