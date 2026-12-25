@@ -2266,9 +2266,12 @@ unresolvable or ambiguous site frame publishes coordinates as unavailable.
 
 ### Mission card layout and camera windows
 
-Named guided HUD cards use `SetGuidedHudLayout` for an authored title, bounded width, text scale
-and dragging. Their native context menu submits this same command; layout and
-content are scene owned and inspectable through `InspectGuidedHud`. Group
+Named guided HUD cards use `SetGuidedHudLayout` for an authored title, bounded width
+and text scale; layout and content are scene owned and inspectable through
+`InspectGuidedHud`. The cards are HTML rows of the surface `guided_hud` (floating,
+stacked at the top left of the scene) or of the panel `tutorial_guidance` (docked);
+their buttons run `ActOnGuidedHudCard { card, act, action }` with the card's `key`
+from `InspectGuidedHud`. Group
 selection and persisted Twin preferences remain authored Rhai policy. See
 `assets/scenarios/tests/guided_hud_layout.rhai` for production admission and
 negative cases. Independent camera image windows are owned by

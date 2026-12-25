@@ -65,6 +65,7 @@ workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 lunco-usd-bevy-scene = { path = "../lunco-usd-bevy-scene" }
+crossbeam-channel.workspace = true
 lunco-usd-bevy-stage = { path = "../lunco-usd-bevy-stage" }
 
 [features]

@@ -118,6 +118,50 @@ struct RasterCameraState {
     hdr: bool,
 }
 
+/// A triangle without area has no direction to face, so a mesh with flat
+/// shading carries a zero normal at its corners. No ray can hit such a
+/// triangle, but the surface frame of every vertex must be finite. A vertex
+/// that a triangle with area also uses takes that triangle's direction.
+fn stand_in_for_zero_normals(mesh: &mut Mesh) {
+    let Some(VertexAttributeValues::Float32x3(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+    else {
+        return;
+    };
+    let zero = |normal: &[f32; 3]| Vec3::from_array(*normal).try_normalize().is_none();
+    if !normals.iter().any(zero) {
+        return;
+    }
+    let mut normals = normals.clone();
+    if let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+    {
+        let corners: Vec<usize> = mesh
+            .indices()
+            .map(|indices| indices.iter().collect())
+            .unwrap_or_else(|| (0..positions.len()).collect());
+        for triangle in corners.chunks_exact(3) {
+            if triangle.iter().any(|&i| i >= positions.len()) {
+                continue;
+            }
+            let [a, b, c] = [0, 1, 2].map(|k| Vec3::from_array(positions[triangle[k]]));
+            let Some(facing) = (b - a).cross(c - a).try_normalize() else {
+                continue;
+            };
+            for &i in triangle {
+                if zero(&normals[i]) {
+                    normals[i] = facing.to_array();
+                }
+            }
+        }
+    }
+    for normal in &mut normals {
+        if zero(normal) {
+            *normal = Vec3::Y.to_array();
+        }
+    }
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+}
+
 fn ray_mesh(source: &Mesh) -> Result<Mesh, String> {
     if source.primitive_topology() != PrimitiveTopology::TriangleList {
         return Err("path tracing requires triangle-list geometry".into());
@@ -142,6 +186,7 @@ fn ray_mesh(source: &Mesh) -> Result<Mesh, String> {
     for id in removed {
         mesh.remove_attribute(id);
     }
+    stand_in_for_zero_normals(&mut mesh);
     let vertices = mesh.count_vertices();
     if !mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0) {
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0, 0.0]; vertices]);
@@ -198,20 +243,29 @@ fn bind_backend(
         Option<&RaytracingMesh3d>,
         Option<&RenderLayers>,
     )>,
-    local_lights: Query<
-        (
-            Option<&InheritedVisibility>,
-            Option<&RenderLayers>,
-            Option<&PointLight>,
-            Option<&SpotLight>,
-            Option<&bevy::light::RectLight>,
-        ),
-        Or<(
-            With<PointLight>,
-            With<SpotLight>,
-            With<bevy::light::RectLight>,
+    (subjects, local_lights): (
+        Query<(
+            Option<&lunco_usd_bevy_scene::UsdPrimPath>,
+            Option<&Name>,
+            Has<lunco_render::PendingPbrLook>,
+            Has<crate::shader_look::ShaderLookSourcePending>,
+            Option<&lunco_render::FailedPbrLook>,
         )>,
-    >,
+        Query<
+            (
+                Option<&InheritedVisibility>,
+                Option<&RenderLayers>,
+                Option<&PointLight>,
+                Option<&SpotLight>,
+                Option<&bevy::light::RectLight>,
+            ),
+            Or<(
+                With<PointLight>,
+                With<SpotLight>,
+                With<bevy::light::RectLight>,
+            )>,
+        >,
+    ),
     oit_cameras: Query<
         &Camera,
         (
@@ -237,6 +291,13 @@ fn bind_backend(
     mut last_request: Local<Option<u64>>,
     mut commands: Commands,
 ) {
+    // How an error names the object it is about: its prim path, else its
+    // name, else its entity.
+    let named = |entity: Entity| match subjects.get(entity) {
+        Ok((Some(prim), ..)) => format!("`{}`", prim.path),
+        Ok((None, Some(name), ..)) => format!("`{name}` ({entity})"),
+        _ => format!("Entity {entity}"),
+    };
     let mut next = RendererStatus {
         hardware_ray_tracing: device
             .features()
@@ -293,10 +354,13 @@ fn bind_backend(
         } else if oit_cameras.iter().any(writes_scene_image) {
             next.error = Some("Offline path tracing supports sorted transparency, not order-independent transparency".into());
         } else {
-            for (_, _, material, custom, visibility, _, mesh_layers) in &instances {
+            for (entity, _, material, custom, visibility, _, mesh_layers) in &instances {
                 if !visible(visibility, mesh_layers) {
                     continue;
                 }
+                // An error that does not say which object it is about cannot
+                // be acted on in a scene of hundreds of meshes.
+                let subject = || named(entity);
                 let alpha = if let Some(custom) = custom {
                     let Some(surface) = custom_materials.get(&custom.0) else {
                         next.pending_reason =
@@ -304,7 +368,10 @@ fn bind_backend(
                         break;
                     };
                     if !forward_transparent(surface.alpha_mode) {
-                        next.error = Some("The scene contains an opaque or alpha-tested custom shader surface that the reference path tracer cannot render".into());
+                        next.error = Some(format!(
+                            "{} has an opaque or alpha-tested custom shader surface, which the reference path tracer cannot render",
+                            subject()
+                        ));
                         break;
                     }
                     surface.alpha_mode
@@ -315,13 +382,35 @@ fn bind_backend(
                     };
                     surface.alpha_mode
                 } else {
-                    next.error = Some(
-                        "The scene contains a surface without a ready supported material".into(),
-                    );
+                    // A material whose textures or shader source are still
+                    // loading arrives in a later frame; only one that failed
+                    // or was never asked for ends the take.
+                    match subjects.get(entity) {
+                        Ok((.., true, _, _)) | Ok((.., true, _)) => {
+                            next.pending_reason =
+                                Some(format!("{} waits for its material to load", subject()));
+                        }
+                        Ok((.., Some(failure))) => {
+                            next.error = Some(format!(
+                                "The material of {} failed: {}",
+                                subject(),
+                                failure.0
+                            ));
+                        }
+                        _ => {
+                            next.error = Some(format!(
+                                "{} is a surface without a supported material",
+                                subject()
+                            ));
+                        }
+                    }
                     break;
                 };
                 if alpha != AlphaMode::Opaque && !forward_transparent(alpha) {
-                    next.error = Some("The scene contains an alpha-tested surface that the reference path tracer cannot render".into());
+                    next.error = Some(format!(
+                        "{} is an alpha-tested surface, which the reference path tracer cannot render",
+                        subject()
+                    ));
                     break;
                 }
             }
@@ -363,7 +452,7 @@ fn bind_backend(
                     handle
                 }
                 Err(error) => {
-                    next.error = Some(error);
+                    next.error = Some(format!("{}: {error}", named(entity)));
                     break;
                 }
             }
@@ -510,4 +599,62 @@ fn acknowledge_path_sample(
     }
     ack.samples = ack.samples.saturating_add(1);
     ack.submitted = Some((revision, ack.samples, ack.required));
+}
+
+#[cfg(test)]
+mod ray_mesh_tests {
+    use super::*;
+    use bevy::asset::RenderAssetUsages;
+
+    fn flat(positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>) -> Mesh {
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    }
+
+    fn normals(mesh: &Mesh) -> Vec<Vec3> {
+        let Some(VertexAttributeValues::Float32x3(normals)) =
+            mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
+        else {
+            panic!("the ray mesh keeps float3 normals");
+        };
+        normals.iter().map(|n| Vec3::from_array(*n)).collect()
+    }
+
+    #[test]
+    fn a_triangle_without_area_does_not_refuse_the_mesh() {
+        // The pole of a lathed tank: two corners of the last triangle coincide.
+        let mesh = flat(
+            vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [1.0, 1.0, 0.0],
+            ],
+            vec![[0.0, -1.0, 0.0]; 3].into_iter().chain([[0.0; 3]; 3]).collect(),
+        );
+        let ray = ray_mesh(&mesh).expect("a zero-area triangle is not an error");
+        let normals = normals(&ray);
+        assert!(normals.iter().all(|n| (n.length() - 1.0).abs() < 1e-5));
+        assert_eq!(&normals[..3], &[Vec3::NEG_Y; 3], "authored normals stay as they are");
+        let Some(VertexAttributeValues::Float32x4(tangents)) =
+            ray.attribute(Mesh::ATTRIBUTE_TANGENT)
+        else {
+            panic!("the ray mesh has tangents");
+        };
+        assert!(tangents.iter().flatten().all(|c| c.is_finite()));
+    }
+
+    #[test]
+    fn a_zero_normal_takes_the_direction_of_a_triangle_that_uses_its_vertex() {
+        let mut mesh = flat(
+            vec![[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
+            vec![[0.0; 3], [0.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+        );
+        mesh.insert_indices(Indices::U32(vec![0, 1, 2]));
+        let ray = ray_mesh(&mesh).expect("the mesh is supported");
+        assert!((normals(&ray)[0] - Vec3::Y).length() < 1e-5);
+    }
 }

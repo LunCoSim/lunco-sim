@@ -297,10 +297,9 @@ route; Twin mutation rejects retired/uncommitted generations, and an application
 caller cannot overwrite a Twin or USD-owned effective policy.
 Derived clock entities follow their scene source through linked ECS ownership;
 `TimeDomain.parent` selects a clock and does not establish entity lifetime.
-Visualization history buffers, async tasks and queued canvas actions use
-`lunco-viz::scene_state::scene_data`; its scoped egui store retires after shutdown
-callbacks even when widgets are hidden. Keep only application preferences and
-saved visualization configuration in ordinary egui data.
+Visualization panels keep scene-derived data in registered scene resources. Keep
+only application preferences and saved visualization configuration in ordinary
+egui data.
 Change-gated producers must consume a one-shot refresh after their scene cache
 resets, including when a surviving source is paused. Explicit document closure
 retires the producer's exact owned signal references through `DocumentClosed`;

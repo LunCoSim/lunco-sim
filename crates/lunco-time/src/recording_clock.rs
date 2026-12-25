@@ -67,6 +67,21 @@ pub struct RecordingClockState {
     pub settled: bool,
     /// The latest completed simulation tick.
     pub tick: u64,
+    /// What an unsettled clock waits for.
+    pub waits_for: Option<RecordingClockWait>,
+}
+
+/// What keeps a held clock from settling, the first that applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordingClockWait {
+    /// A grant the clock has not applied yet.
+    Grant,
+    /// A fixed cycle the grant admitted and that has not run yet.
+    FixedCycle,
+    /// A co-simulated model that has not returned its step.
+    Participant,
+    /// Simulation progress that its owner holds, such as a scene that loads.
+    Progress,
 }
 
 /// Present the latest completed tick instead of easing toward it. A
@@ -242,15 +257,24 @@ fn publish_recording_clock_state(
     let progress_held = progress
         .as_deref()
         .is_some_and(lunco_core_runtime::SimulationProgress::is_held);
+    let waits_for = if !clock.queued.is_empty() {
+        Some(RecordingClockWait::Grant)
+    } else if participants_pending {
+        Some(RecordingClockWait::Participant)
+    } else if progress_held {
+        Some(RecordingClockWait::Progress)
+    } else if cycles_pending {
+        Some(RecordingClockWait::FixedCycle)
+    } else {
+        None
+    };
     let next = RecordingClockState {
         held: clock.held,
         advances: clock.advances,
         advanced_secs: clock.advanced_secs,
-        settled: clock.queued.is_empty()
-            && !cycles_pending
-            && !participants_pending
-            && !progress_held,
+        settled: waits_for.is_none(),
         tick: tick.0,
+        waits_for,
     };
     if *state != next {
         *state = next;
@@ -360,10 +384,31 @@ mod tests {
         step_held: bool,
         progress_held: bool,
     ) -> bool {
+        state_with(mode, rate, step_held, progress_held, false, false).settled
+    }
+
+    /// The same, with a grant still queued or a co-simulated step awaited.
+    fn state_with(
+        mode: crate::TransportMode,
+        rate: f64,
+        step_held: bool,
+        progress_held: bool,
+        grant_queued: bool,
+        participant_awaited: bool,
+    ) -> RecordingClockState {
         use bevy::ecs::system::RunSystemOnce;
         let mut world = World::new();
-        world.insert_resource(RecordingClock {
+        let mut clock = RecordingClock {
             held: true,
+            ..Default::default()
+        };
+        if grant_queued {
+            clock.queued.push_back(std::time::Duration::from_millis(100));
+        }
+        world.insert_resource(clock);
+        world.insert_resource(lunco_core_runtime::SimulationBarrier {
+            held: participant_awaited,
+            active_participants: usize::from(participant_awaited),
             ..Default::default()
         });
         world.init_resource::<RecordingClockState>();
@@ -388,7 +433,43 @@ mod tests {
         world
             .run_system_once(publish_recording_clock_state)
             .unwrap();
-        world.resource::<RecordingClockState>().settled
+        world.resource::<RecordingClockState>().clone()
+    }
+
+    #[test]
+    fn an_unsettled_clock_names_what_it_waits_for() {
+        use crate::TransportMode::{Paused, Playing};
+        let waits = |mode, step_held, progress_held, grant_queued, participant_awaited| {
+            let state = state_with(
+                mode,
+                1.0,
+                step_held,
+                progress_held,
+                grant_queued,
+                participant_awaited,
+            );
+            assert_eq!(state.settled, state.waits_for.is_none());
+            state.waits_for
+        };
+        assert_eq!(waits(Paused, false, false, false, false), None);
+        assert_eq!(
+            waits(Playing, false, false, false, false),
+            Some(RecordingClockWait::FixedCycle)
+        );
+        assert_eq!(
+            waits(Paused, false, true, false, false),
+            Some(RecordingClockWait::Progress)
+        );
+        // The earliest cause is named: a model's step before held progress,
+        // a grant not yet applied before either.
+        assert_eq!(
+            waits(Playing, false, true, false, true),
+            Some(RecordingClockWait::Participant)
+        );
+        assert_eq!(
+            waits(Playing, false, true, true, true),
+            Some(RecordingClockWait::Grant)
+        );
     }
 
     #[test]

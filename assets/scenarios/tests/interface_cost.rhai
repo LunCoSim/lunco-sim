@@ -23,7 +23,8 @@ const PASS_P95_LIMIT = 2.0;
 // is what the panel takes today and only catches a step back.
 const PANEL_FIRST_DRAW_LIMIT = 10.0;
 const HTML_PANELS = [["joints", "Joint State", 0.35], ["environment", "Environment", 0.65], ["inspector", "Inspector", 0.55],
-    ["ports", "Ports", 0.25], ["signals", "Signals", 0.25], ["signals_all", "Signals with a search that opens every group", 0.25], ["plot", "A plot tab", 0.25]];
+    ["ports", "Ports", 0.25], ["signals", "Signals", 0.25], ["signals_all", "Signals with a search that opens every group", 0.25], ["plot", "A plot tab", 0.25],
+    ["guidance", "A guidance card over the scene", 0.25]];
 // The signal grid that makes the measured plot.
 const GRID = 77;
 
@@ -82,6 +83,17 @@ fn measure(key) {
 
 fn show(panel) {
     seq([ act("FocusPanel", #{ id: panel }), wait(SETTLE_S) ])
+}
+
+// Put a guidance card with objectives and a hint over the scene, or take it away.
+fn guidance(on) {
+    seq([
+        once(|m| {
+            cmd("SetObjectives", #{ hud: "cost", text: if on { "✓ Reach the pad\n▸ Stop on the marker\n  Return to the base" } else { "" } });
+            hint("cost", if on { "Drive with W/S, steer with A/D and brake with Space. Stop inside the marker." } else { "" });
+        }),
+        wait(SETTLE_S),
+    ])
 }
 
 // The table must have its rows on screen while it is measured.
@@ -167,6 +179,7 @@ fn compare() {
     for round in 0..ROUNDS {
         steps += [
             show("blank"), measure("blank"),
+            guidance(true), measure("guidance"), guidance(false),
             show("sandbox_joint_state"), joints_shown(), measure("joints"),
             act("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/interface_cost.png" }),
             plot_shown(), measure("plot"),
@@ -220,7 +233,7 @@ fn verdict() {
             id + ": opening it takes no pass longer than " + PANEL_FIRST_DRAW_LIMIT + " ms: " + opening.ms));
     }
     let added = #{};
-    for pair in [["blank", "blank"], ["joints", "blank"], ["plot", "blank"], ["deck", "deck"], ["ports", "deck"], ["signals", "deck"], ["signals_all", "deck"], ["environment", "deck"], ["inspector", "deck"]] {
+    for pair in [["blank", "blank"], ["guidance", "blank"], ["joints", "blank"], ["plot", "blank"], ["deck", "deck"], ["ports", "deck"], ["signals", "deck"], ["signals_all", "deck"], ["environment", "deck"], ["inspector", "deck"]] {
         let key = pair[0];
         let mean = this.typical(key, "frame", "mean_ms");
         added[key] = mean - this.typical(pair[1], "frame", "mean_ms");

@@ -50,7 +50,7 @@
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::Image;
-use bevy::light::{GeneratedEnvironmentMapLight, Skybox};
+use bevy::light::{EnvironmentMapLight, GeneratedEnvironmentMapLight, Skybox};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use lunco_render::{RenderQualityProfile, RenderingQualitySettings, SceneCamera};
@@ -147,7 +147,7 @@ pub struct DomeProjection {
 pub struct DomeDirty;
 
 /// Stamped on a camera that carries a dome's [`Skybox`] /
-/// [`GeneratedEnvironmentMapLight`], so [`bind_dome_to_cameras`] can tell a
+/// [`EnvironmentMapLight`], so [`bind_dome_to_cameras`] can tell a
 /// camera it must strip (dome gone) from one it never touched.
 #[derive(Component)]
 pub struct DomeBoundCamera;
@@ -565,7 +565,7 @@ pub fn refresh_dome_entity(
     e.insert(UsdAuthoredLight);
 }
 
-/// Push the scene's dome onto every 3D camera, and strip it from cameras when
+/// Light every 3D camera from the scene's dome, and strip it from cameras when
 /// the dome goes away.
 ///
 /// `Skybox` and `EnvironmentMapLight` are *view* components in Bevy — they live
@@ -574,35 +574,54 @@ pub fn refresh_dome_entity(
 /// mounts, authored or explicitly host-created avatar cameras), which is why
 /// this reconciles every frame from current world state instead of firing once
 /// on `Add`.
+///
+/// The filtered environment is made once, on the dome: the dome carries the
+/// [`GeneratedEnvironmentMapLight`], Bevy derives the filtered maps beside it,
+/// and each camera gets an [`EnvironmentMapLight`] that refers to those maps.
+/// A generated environment on every camera would be filtered and stored once
+/// per camera, about 0.5 GB of card memory each at 2048² faces, so a scene with
+/// fifteen authored cameras would not fit an 8 GB card.
 fn bind_dome_to_cameras(
     mut commands: Commands,
-    domes: Query<(&UsdDomeEnvironment, &DomeCubemap, Option<&GlobalTransform>)>,
-    cameras: Query<Entity, (With<Camera3d>, With<SceneCamera>)>,
+    domes: Query<(
+        Entity,
+        &UsdDomeEnvironment,
+        &DomeCubemap,
+        Option<&GlobalTransform>,
+        Option<&GeneratedEnvironmentMapLight>,
+        Option<&EnvironmentMapLight>,
+    )>,
+    cameras: Query<
+        (Entity, Option<&Skybox>, Option<&EnvironmentMapLight>),
+        (With<Camera3d>, With<SceneCamera>),
+    >,
     // Include a camera whose intent was removed so stale view components are
     // cleaned up during role transitions; only `cameras` is an authoring owner.
     bound: Query<Entity, (With<DomeBoundCamera>, With<Camera3d>)>,
 ) {
+    let unbind = |commands: &mut Commands| {
+        for camera in &bound {
+            commands.entity(camera).remove::<(
+                Skybox,
+                EnvironmentMapLight,
+                GeneratedEnvironmentMapLight,
+                DomeBoundCamera,
+            )>();
+        }
+    };
     // One sky. A second textured dome is a scene-authoring error, not a feature
     // to blend. Bevy exposes one environment-map view per camera, so choosing
     // one by ECS iteration order would make the result depend on spawn order.
     let mut dome_iter = domes.iter();
-    let Some((dome, cube, xform)) = dome_iter.next() else {
-        for camera in &bound {
-            commands
-                .entity(camera)
-                .remove::<(Skybox, GeneratedEnvironmentMapLight, DomeBoundCamera)>();
-        }
+    let Some((dome_entity, dome, cube, xform, source, filtered)) = dome_iter.next() else {
+        unbind(&mut commands);
         return;
     };
     if dome_iter.next().is_some() {
         warn_once!(
             "[usd-bevy] scene authors more than one textured DomeLight; refusing ambiguous environment binding"
         );
-        for camera in &bound {
-            commands
-                .entity(camera)
-                .remove::<(Skybox, GeneratedEnvironmentMapLight, DomeBoundCamera)>();
-        }
+        unbind(&mut commands);
         return;
     }
     if cube.0 == Handle::default() {
@@ -615,26 +634,69 @@ fn bind_dome_to_cameras(
     // sky rotate together.
     let rotation = xform.map(|t| t.rotation()).unwrap_or(Quat::IDENTITY);
 
-    for camera in &cameras {
-        commands.entity(camera).try_insert((
-            GeneratedEnvironmentMapLight {
-                environment_map: cube.0.clone(),
-                intensity: dome.intensity,
-                rotation,
-                ..default()
-            },
-            DomeBoundCamera,
-        ));
-        if dome.skybox {
-            commands.entity(camera).try_insert(Skybox {
-                image: Some(cube.0.clone()),
-                brightness: dome.intensity,
-                rotation,
-            });
-        } else {
-            commands.entity(camera).remove::<Skybox>();
+    // A new cubemap may have another face size, and Bevy sizes the filtered
+    // maps when it derives them: drop them so they are derived again. Cameras
+    // keep the maps they have until the new ones exist, so the sky does not
+    // flash black.
+    let new_source = source.is_none_or(|source| source.environment_map != cube.0);
+    if new_source
+        || source.is_some_and(|source| {
+            source.intensity != dome.intensity || source.rotation != rotation
+        })
+    {
+        let mut owner = commands.entity(dome_entity);
+        if new_source {
+            owner.remove::<EnvironmentMapLight>();
+        }
+        owner.try_insert(GeneratedEnvironmentMapLight {
+            environment_map: cube.0.clone(),
+            intensity: dome.intensity,
+            rotation,
+            ..default()
+        });
+    }
+    let light = filtered
+        .filter(|_| !new_source)
+        .map(|filtered| EnvironmentMapLight {
+            intensity: dome.intensity,
+            rotation,
+            ..filtered.clone()
+        });
+    let sky = dome.skybox.then(|| Skybox {
+        image: Some(cube.0.clone()),
+        brightness: dome.intensity,
+        rotation,
+    });
+
+    for (camera, has_sky, has_light) in &cameras {
+        let mut view = commands.entity(camera);
+        if let Some(light) = &light
+            && !has_light.is_some_and(|has| same_environment(has, light))
+        {
+            view.try_insert((light.clone(), DomeBoundCamera));
+        }
+        match (&sky, has_sky) {
+            (Some(sky), has) if !has.is_some_and(|has| same_sky(has, sky)) => {
+                view.try_insert((sky.clone(), DomeBoundCamera));
+            }
+            (None, Some(_)) => {
+                view.remove::<Skybox>();
+            }
+            _ => {}
         }
     }
+}
+
+fn same_environment(left: &EnvironmentMapLight, right: &EnvironmentMapLight) -> bool {
+    left.diffuse_map == right.diffuse_map
+        && left.specular_map == right.specular_map
+        && left.intensity == right.intensity
+        && left.rotation == right.rotation
+        && left.affects_lightmapped_mesh_diffuse == right.affects_lightmapped_mesh_diffuse
+}
+
+fn same_sky(left: &Skybox, right: &Skybox) -> bool {
+    left.image == right.image && left.brightness == right.brightness && left.rotation == right.rotation
 }
 
 /// A source equirect flattened to linear RGBA — the projection's input.
@@ -1031,6 +1093,89 @@ def DomeLight "Dome"
         assert!(world.get::<Skybox>(camera).is_none());
         assert!(world.get::<GeneratedEnvironmentMapLight>(camera).is_none());
         assert!(world.get::<DomeBoundCamera>(camera).is_none());
+    }
+
+    #[test]
+    fn every_camera_refers_to_one_filtered_environment() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>();
+        let mut image = || {
+            app.world_mut()
+                .resource_mut::<Assets<Image>>()
+                .add(Image::default())
+        };
+        let (cube, diffuse, specular) = (image(), image(), image());
+        let dome = app
+            .world_mut()
+            .spawn((
+                UsdDomeEnvironment {
+                    texture: Handle::default(),
+                    format: DomeFormat::LatLong,
+                    intensity: 3.0,
+                    tint: LinearRgba::WHITE,
+                    face_size: 1,
+                    skybox: true,
+                },
+                DomeCubemap(cube.clone()),
+            ))
+            .id();
+        let cameras: Vec<Entity> = (0..3)
+            .map(|_| {
+                app.world_mut()
+                    .spawn((Camera3d::default(), SceneCamera::default()))
+                    .id()
+            })
+            .collect();
+        app.add_systems(Update, bind_dome_to_cameras);
+        app.update();
+
+        // The dome asks for the filtering; no camera does, because each request
+        // is filtered and stored on its own.
+        let world = app.world();
+        let source = world
+            .get::<GeneratedEnvironmentMapLight>(dome)
+            .expect("the dome owns the generated environment");
+        assert_eq!(source.environment_map, cube);
+        for &camera in &cameras {
+            assert!(world.get::<GeneratedEnvironmentMapLight>(camera).is_none());
+            assert!(world.get::<EnvironmentMapLight>(camera).is_none());
+            assert_eq!(world.get::<Skybox>(camera).unwrap().image, Some(cube.clone()));
+        }
+
+        // Bevy derives the filtered maps beside the request; stand in for it.
+        app.world_mut().entity_mut(dome).insert(EnvironmentMapLight {
+            diffuse_map: diffuse.clone(),
+            specular_map: specular.clone(),
+            ..default()
+        });
+        app.update();
+        let world = app.world();
+        for &camera in &cameras {
+            let light = world
+                .get::<EnvironmentMapLight>(camera)
+                .expect("the camera is lit by the dome");
+            assert_eq!(light.diffuse_map, diffuse);
+            assert_eq!(light.specular_map, specular);
+            assert_eq!(light.intensity, 3.0);
+            assert!(world.get::<GeneratedEnvironmentMapLight>(camera).is_none());
+        }
+
+        // A new cubemap has the filtered maps derived again; the cameras keep
+        // the ones they have until then.
+        let next = app
+            .world_mut()
+            .resource_mut::<Assets<Image>>()
+            .add(Image::default());
+        app.world_mut().entity_mut(dome).insert(DomeCubemap(next.clone()));
+        app.update();
+        let world = app.world();
+        assert!(world.get::<EnvironmentMapLight>(dome).is_none());
+        assert_eq!(
+            world.get::<GeneratedEnvironmentMapLight>(dome).unwrap().environment_map,
+            next
+        );
+        assert_eq!(world.get::<EnvironmentMapLight>(cameras[0]).unwrap().specular_map, specular);
+        assert_eq!(world.get::<Skybox>(cameras[0]).unwrap().image, Some(next));
     }
 
     #[test]

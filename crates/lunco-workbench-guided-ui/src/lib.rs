@@ -25,8 +25,9 @@
 mod hud;
 mod signals;
 pub use hud::{
-    GuidedHudAction, GuidedHudActionRequested, GuidedHudVisibility, InspectGuidedHud,
-    SetGuidedHudActions, SetGuidedHudPerspectives, SetGuidedHudSignals, SetHint, SetObjectives,
+    ActOnGuidedHudCard, GuidedHudAction, GuidedHudActionRequested, GuidedHudVisibility,
+    InspectGuidedHud, SetGuidedHudActions, SetGuidedHudPerspectives, SetGuidedHudSignals, SetHint,
+    SetObjectives,
 };
 pub use signals::GuidedHudSignal;
 
@@ -1242,12 +1243,7 @@ impl Plugin for GuidedOverlayPlugin {
             .mark_client_local::<ClearGuidedOverlay>();
         app.add_systems(
             EguiPrimaryContextPass,
-            (
-                hud::draw_guided_hud,
-                draw_spotlight,
-                draw_tour,
-                draw_guided_recovery,
-            )
+            (draw_spotlight, draw_tour, draw_guided_recovery)
                 .chain()
                 .in_set(lunco_workbench_core::ApplicationOverlayRenderSet),
         );

@@ -226,11 +226,9 @@ resource and its entities carry `SceneOwned`. Scene reload drops the transient
 playback; document closure drops that document's playback signals and entity.
 Completed experiment trajectories remain queryable from experiment history.
 
-Derived histories of the egui sparklines live in the viz owner's scoped
-`scene_data` store. Final scene-resource retirement drops this store in every
-egui context, even when the corresponding widget is hidden. Add future scene-derived
-widget state through that store so it inherits cleanup; layout preferences and
-saved plot configurations retain their application lifetime.
+Scene-derived presentation state lives in registered scene resources, so final
+scene-resource retirement drops it even while its panel is hidden; layout
+preferences and saved plot configurations retain their application lifetime.
 
 The telemetry browser, plot controls, legends, and exports all label channels through
 `lunco_viz::signal::display_channel_label`, which uses the same identifier humanizer and

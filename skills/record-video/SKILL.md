@@ -81,6 +81,12 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
   stepping the simulation and drawing. The scene is drawn once per picture, so
   a slow take is a costly material or a costly model, not the recorder; a
   picture that takes over two seconds gets a line naming what it waits for.
+- **Slow take? Add `--record-profile`** to a short one (`--record-frames 60`).
+  It logs app frames a picture (about 1.1 to 1.3 is right; more means frames
+  that wait, and the line "by what the recorder did" names for what), the
+  render by stage and by pass, the cameras drawn, and each model's step time.
+  Measure with the card idle (`nvidia-smi`): another process on it distorts
+  every number.
   Do not pace a take from outside or record lead-in pictures. The take keeps the computer awake by itself
   (`--record-allow-sleep` turns that off) and exits with an error if it wrote
   fewer pictures than asked.
@@ -92,7 +98,10 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
 - `--offscreen` is GPU-full windowless — NOT `--no-ui` (which drops the GPU and
   cannot capture anything).
 - `--render-quality high` selects the highest shipped renderer budget for the
-  process: shadows, sky cubemap, lunar terrain LOD, and tessellation. USD still
+  process: shadows, sky cubemap, lunar terrain LOD, and tessellation. The run
+  also saves that profile as the user's Graphics setting, so every later run
+  without the flag uses it: pass the flag on every take of a film, and do not
+  try `low` on a machine whose saved setting you mean to keep. USD still
   owns the authored terrain/sky shader sources; this flag does not swap them.
 - There is no workbench window; the shared authored camera policy and viewport
   selection still own the selected pose. A scene without a valid presentation

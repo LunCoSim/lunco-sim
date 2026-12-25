@@ -92,6 +92,12 @@ impl Plugin for LunCoSimOffscreenPlugin {
         app.insert_resource(lunco_capture::screenshot::ExitAfterRecording);
 
         app.add_systems(Startup, setup_offscreen_target);
+        app.init_resource::<HeldPoseOwners>()
+            .add_systems(First, release_offscreen_pose_owners)
+            .add_systems(
+                Last,
+                hold_offscreen_pose_owners.before(lunco_capture::screenshot::HoldCaptureViewsSet),
+            );
         app.add_systems(
             PostUpdate,
             retarget_cameras_to_offscreen.before(lunco_viewport_core::SceneViewportSet::Reconcile),
@@ -307,6 +313,57 @@ fn retarget_cameras_to_offscreen(
 #[derive(Component)]
 struct OffscreenRenderCamera(Entity);
 
+/// The authored cameras this host keeps out of the frame being extracted.
+#[cfg(feature = "api-transport")]
+#[derive(Resource, Default)]
+struct HeldPoseOwners(Vec<Entity>);
+
+/// Draw the scene once for the capture image, not twice.
+///
+/// The authored camera owns the pose and writes nothing: the image is drawn by
+/// its mirror, which clears it first. Bevy still draws every pass of a camera
+/// that does not write, shadow maps included, so the scene was drawn twice for
+/// each picture and one of the two thrown away. The authored camera is
+/// therefore switched off after every other system of the frame has run, while
+/// its mirror draws, and switched on again in `First`
+/// ([`release_offscreen_pose_owners`]): the main World's systems keep seeing
+/// it as the active camera.
+#[cfg(feature = "api-transport")]
+fn hold_offscreen_pose_owners(
+    mut held: ResMut<HeldPoseOwners>,
+    mirrors: Query<(&OffscreenRenderCamera, &Camera)>,
+    mut owners: Query<
+        &mut Camera,
+        (
+            With<lunco_usd_bevy_camera::camera_switch::OffscreenPoseOwner>,
+            Without<OffscreenRenderCamera>,
+        ),
+    >,
+) {
+    for (mirror, mirror_camera) in &mirrors {
+        if !mirror_camera.is_active {
+            continue;
+        }
+        if let Ok(mut owner) = owners.get_mut(mirror.0)
+            && owner.is_active
+            && matches!(owner.output_mode, bevy::camera::CameraOutputMode::Skip)
+        {
+            owner.is_active = false;
+            held.0.push(mirror.0);
+        }
+    }
+}
+
+/// Give the authored cameras back to the frame that starts.
+#[cfg(feature = "api-transport")]
+fn release_offscreen_pose_owners(mut held: ResMut<HeldPoseOwners>, mut cameras: Query<&mut Camera>) {
+    for entity in held.0.drain(..) {
+        if let Ok(mut camera) = cameras.get_mut(entity) {
+            camera.is_active = true;
+        }
+    }
+}
+
 #[cfg(feature = "api-transport")]
 fn skybox_matches(left: &bevy::light::Skybox, right: &bevy::light::Skybox) -> bool {
     left.image == right.image
@@ -315,25 +372,28 @@ fn skybox_matches(left: &bevy::light::Skybox, right: &bevy::light::Skybox) -> bo
 }
 
 #[cfg(feature = "api-transport")]
-fn generated_environment_map_matches(
-    left: &bevy::light::GeneratedEnvironmentMapLight,
-    right: &bevy::light::GeneratedEnvironmentMapLight,
+fn environment_matches(
+    left: &bevy::light::EnvironmentMapLight,
+    right: &bevy::light::EnvironmentMapLight,
 ) -> bool {
-    left.environment_map == right.environment_map
+    left.diffuse_map == right.diffuse_map
+        && left.specular_map == right.specular_map
         && left.intensity == right.intensity
         && left.rotation == right.rotation
         && left.affects_lightmapped_mesh_diffuse == right.affects_lightmapped_mesh_diffuse
 }
 
+/// The capture camera shows the sky and takes the light of the camera whose
+/// pose it draws. The environment is the scene dome's filtered maps, which
+/// every camera only refers to, so copying it costs no card memory.
 #[cfg(feature = "api-transport")]
 fn sync_offscreen_environment(
     commands: &mut Commands,
     mirror_entity: Entity,
     source_skybox: Option<&bevy::light::Skybox>,
-    source_environment: Option<&bevy::light::GeneratedEnvironmentMapLight>,
+    source_environment: Option<&bevy::light::EnvironmentMapLight>,
     mirror_skybox: Option<&mut bevy::light::Skybox>,
-    mirror_environment: Option<&mut bevy::light::GeneratedEnvironmentMapLight>,
-    mirror_derived_environment: Option<&bevy::light::EnvironmentMapLight>,
+    mirror_environment: Option<&mut bevy::light::EnvironmentMapLight>,
 ) {
     let skybox_changed = match (source_skybox, mirror_skybox.as_deref()) {
         (Some(source), Some(mirror)) => !skybox_matches(source, mirror),
@@ -358,9 +418,9 @@ fn sync_offscreen_environment(
     }
 
     let environment_changed = match (source_environment, mirror_environment.as_deref()) {
-        (Some(source), Some(mirror)) => !generated_environment_map_matches(source, mirror),
+        (Some(source), Some(mirror)) => !environment_matches(source, mirror),
         (Some(_), None) | (None, Some(_)) => true,
-        (None, None) => mirror_derived_environment.is_some(),
+        (None, None) => false,
     };
     if environment_changed {
         match source_environment {
@@ -372,16 +432,10 @@ fn sync_offscreen_environment(
                 }
             }
             None => {
-                commands.entity(mirror_entity).remove::<(
-                    bevy::light::GeneratedEnvironmentMapLight,
-                    bevy::light::EnvironmentMapLight,
-                )>();
+                commands
+                    .entity(mirror_entity)
+                    .remove::<bevy::light::EnvironmentMapLight>();
             }
-        }
-        if mirror_derived_environment.is_some() {
-            commands
-                .entity(mirror_entity)
-                .remove::<bevy::light::EnvironmentMapLight>();
         }
     }
 }
@@ -403,7 +457,7 @@ fn maintain_offscreen_render_camera(
             Option<&ChildOf>,
             Option<&CellCoord>,
             Option<&bevy::light::Skybox>,
-            Option<&bevy::light::GeneratedEnvironmentMapLight>,
+            Option<&bevy::light::EnvironmentMapLight>,
             Option<&bevy::camera::visibility::RenderLayers>,
             Option<&lunco_render::camera::SceneViewLayers>,
             &lunco_usd_bevy_camera::camera_switch::OffscreenPoseOwner,
@@ -424,8 +478,7 @@ fn maintain_offscreen_render_camera(
         Option<&mut bevy::render::view::Msaa>,
         Option<&mut CellCoord>,
         Option<&mut bevy::light::Skybox>,
-        Option<&mut bevy::light::GeneratedEnvironmentMapLight>,
-        Option<&bevy::light::EnvironmentMapLight>,
+        Option<&mut bevy::light::EnvironmentMapLight>,
         Option<&bevy::camera::visibility::RenderLayers>,
         Option<&lunco_render::camera::SceneViewLayers>,
         (
@@ -497,7 +550,6 @@ fn maintain_offscreen_render_camera(
         mut mirror_cell,
         mut mirror_skybox,
         mut mirror_environment,
-        mirror_derived_environment,
         mirror_layers,
         mirror_view_layers,
         (mirror_demand, mirror_target, mirror_parent),
@@ -569,7 +621,6 @@ fn maintain_offscreen_render_camera(
             source_environment,
             mirror_skybox.as_deref_mut(),
             mirror_environment.as_deref_mut(),
-            mirror_derived_environment,
         );
         camera.is_active = true;
     }
@@ -640,4 +691,52 @@ fn parse_record_size() -> (u32, u32) {
         }
     }
     (1280, 720)
+}
+
+#[cfg(all(test, feature = "api-transport"))]
+mod pose_owner_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use lunco_usd_bevy_camera::camera_switch::OffscreenPoseOwner;
+
+    #[test]
+    fn the_authored_camera_stays_out_of_the_frame_its_mirror_draws() {
+        let mut world = World::new();
+        world.init_resource::<HeldPoseOwners>();
+        let target = bevy::camera::ImageRenderTarget::from(Handle::<Image>::default());
+        let authored = |world: &mut World| {
+            world
+                .spawn((
+                    Camera {
+                        output_mode: bevy::camera::CameraOutputMode::Skip,
+                        ..default()
+                    },
+                    OffscreenPoseOwner(target.clone()),
+                ))
+                .id()
+        };
+        let drawn = authored(&mut world);
+        let idle = authored(&mut world);
+        let mirror = world.spawn((Camera::default(), OffscreenRenderCamera(drawn))).id();
+        let idle_mirror = world
+            .spawn((
+                Camera {
+                    is_active: false,
+                    ..default()
+                },
+                OffscreenRenderCamera(idle),
+            ))
+            .id();
+        let active = |world: &World, camera| world.get::<Camera>(camera).unwrap().is_active;
+
+        world.run_system_once(hold_offscreen_pose_owners).unwrap();
+        assert!(!active(&world, drawn), "its mirror draws the picture");
+        assert!(active(&world, mirror));
+        assert!(active(&world, idle), "no mirror draws for it in this frame");
+        assert!(!active(&world, idle_mirror));
+
+        world.run_system_once(release_offscreen_pose_owners).unwrap();
+        assert!(active(&world, drawn), "the next frame's systems see the authored camera");
+        assert!(world.resource::<HeldPoseOwners>().0.is_empty());
+    }
 }

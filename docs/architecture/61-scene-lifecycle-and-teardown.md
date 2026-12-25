@@ -428,17 +428,8 @@ Reload drops both the map and entities; a later completed run publishes through
 a fresh entity. `DocumentClosed`, `TwinClosed`, and replication retirement use
 the same publisher-owned playback release path without deleting run history.
 
-Visualization widgets that only receive an egui context store scene-derived
-data through `lunco-viz::scene_state::scene_data`, a single scoped egui
-`IdTypeMap`. This includes the history snapshots of sparklines. The viz owner
-tracks Bevy egui context insertion, replacement and removal, including contexts already present
-at plugin installation. Its registered scene resource removes the entire store
-after callbacks and entity retirement, including removed contexts. Hidden
-widgets therefore release buffers and queued actions without another paint;
-new entries in that store inherit its lifetime. Telemetry drag payloads and
-native plot interaction memory retire at the same boundary, so outgoing zoom
-bounds cannot hide a restarted clock. Layout preferences and visualization
-configurations keep their application lifetime.
+Visualization panels keep scene-derived data in registered scene resources and
+publish it to HTML surfaces; no egui widget stores it.
 
 Editor cursor modes, armed tool names, context menus, sub-selection and
 cinematic targets use the same registered scene lifetime. A replacement disarms

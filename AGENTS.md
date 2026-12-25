@@ -213,9 +213,8 @@ package checks after changing skill metadata or packaging.
   `SceneOwned`. Use `run_scene_teardown_with_entities` to retire a scene hierarchy
   inside the shared boundary, or `run_scene_teardown` for state-only teardown;
   preserve application state only through an explicit lifetime contract.
-  Within `lunco-viz`, scene-derived widget data uses `scene_state::scene_data`,
-  including snapshots, async tasks and queued actions; ordinary egui data is for
-  application preferences and saved configuration. See
+  Ordinary egui data is for application preferences and saved configuration,
+  never for scene-derived data. See
   `docs/architecture/61-scene-lifecycle-and-teardown.md` for ordering and scope.
   Change-gated producers must wake once when their scene cache resets, including
   surviving paused sources; do not require a new simulation tick to republish.

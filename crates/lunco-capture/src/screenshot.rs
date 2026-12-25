@@ -278,12 +278,14 @@ impl Plugin for ScreenshotPlugin {
                     abort_recording_on_terminal_failure,
                     dispatch_pending_texture_readbacks,
                     drive_offline_clock,
-                    hold_capture_views,
+                    hold_capture_views.in_set(HoldCaptureViewsSet),
                     report_recording_progress,
                     hold_the_computer_awake,
+                    profile_frame_end,
                 )
                     .chain(),
-            );
+            )
+            .add_systems(First, profile_frame_start);
 
         // `init_resource` first: the registry is shared by every plugin that
         // publishes a query, so whether it already exists depends on plugin
@@ -309,14 +311,31 @@ impl Plugin for ScreenshotPlugin {
     fn finish(&self, app: &mut App) {
         // The render World exists by now whichever plugin was built first.
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
-            render_app
-                .init_resource::<RecordingHoldsTheCard>()
-                .add_systems(bevy::render::ExtractSchedule, extract_recording_pace)
-                .add_systems(
-                    bevy::render::Render,
-                    wait_for_the_card.in_set(bevy::render::RenderSystems::PostCleanup),
-                );
+        {
+            let profiled = app.world().contains_resource::<OfflineRecordingProfile>();
+            if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
+                render_app
+                    .init_resource::<RecordingHoldsTheCard>()
+                    .add_systems(bevy::render::ExtractSchedule, extract_recording_pace)
+                    .add_systems(
+                        bevy::render::Render,
+                        wait_for_the_card.in_set(bevy::render::RenderSystems::PostCleanup),
+                    );
+                if profiled {
+                    use bevy::render::RenderSystems::*;
+                    render_app.add_systems(
+                        bevy::render::Render,
+                        (
+                            render_stage_ended::<0>.before(ExtractCommands),
+                            render_stage_ended::<1>.after(PrepareViews).before(Queue),
+                            render_stage_ended::<2>.after(PhaseSort).before(Prepare),
+                            render_stage_ended::<3>.after(Prepare).before(Render),
+                            render_stage_ended::<4>.after(Render).before(Cleanup),
+                            render_stage_ended::<5>.after(Cleanup).before(PostCleanup),
+                        ),
+                    );
+                }
+            }
         }
     }
 }
@@ -325,17 +344,35 @@ impl Plugin for ScreenshotPlugin {
 /// graphics card before the next is drawn.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Resource, Default)]
-struct RecordingHoldsTheCard(bool);
+struct RecordingHoldsTheCard {
+    holds: bool,
+    /// The extracted frame draws a picture, or a sample of one.
+    drawing: bool,
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn extract_recording_pace(
     main_world: Res<bevy::render::MainWorld>,
     mut holds: ResMut<RecordingHoldsTheCard>,
+    profile: Option<Res<OfflineRecordingProfile>>,
+    mut commands: Commands,
 ) {
-    holds.0 = main_world
+    if profile.is_none()
+        && let Some(profile) = main_world.get_resource::<OfflineRecordingProfile>()
+    {
+        commands.insert_resource(profile.clone());
+    }
+    holds.holds = main_world
         .get_resource::<OfflineRecordingState>()
         .is_some_and(|state| state.active)
         || main_world.contains_resource::<PendingShotStart>();
+    holds.drawing = main_world
+        .get_resource::<HeldCaptureViews>()
+        .is_some_and(|held| held.drawing);
+    // The render of this frame starts here: the stages are timed from now.
+    if let Some(profile) = main_world.get_resource::<OfflineRecordingProfile>() {
+        *profile.0.stage_mark.lock().unwrap() = holds.holds.then(web_time::Instant::now);
+    }
 }
 
 /// A take draws frames with nothing to pace them: no display, no frame limit.
@@ -348,11 +385,13 @@ fn extract_recording_pace(
 fn wait_for_the_card(
     holds: Res<RecordingHoldsTheCard>,
     device: Res<bevy::render::renderer::RenderDevice>,
+    profile: Option<Res<OfflineRecordingProfile>>,
     mut warned: Local<bool>,
 ) {
-    if !holds.0 {
+    if !holds.holds {
         return;
     }
+    let started = web_time::Instant::now();
     let wait = bevy::render::render_resource::PollType::Wait {
         submission_index: None,
         timeout: Some(std::time::Duration::from_secs(30)),
@@ -363,6 +402,292 @@ fn wait_for_the_card(
         *warned = true;
         warn!("[offline-record] waiting for the graphics card failed: {error}");
     }
+    if let Some(profile) = profile {
+        OfflineRecordingProfile::add(&profile.0.card_ns, holds.drawing, started.elapsed());
+    }
+}
+
+/// The stages of a frame's render, in order, that a profiled take times.
+const RENDER_STAGES: [&str; 6] = [
+    "extracting the scene",
+    "preparing meshes, views and pipelines",
+    "queueing and sorting",
+    "preparing buffers and bind groups",
+    "running the render passes",
+    "cleaning up",
+];
+
+/// The render stage `STAGE` has ended: its time is the time since the stage
+/// before it ended, or since the frame's extraction began.
+#[cfg(not(target_arch = "wasm32"))]
+fn render_stage_ended<const STAGE: usize>(
+    holds: Res<RecordingHoldsTheCard>,
+    profile: Option<Res<OfflineRecordingProfile>>,
+) {
+    let Some(profile) = profile else { return };
+    let now = web_time::Instant::now();
+    let mut mark = profile.0.stage_mark.lock().unwrap();
+    if let Some(before) = mark.replace(now) {
+        OfflineRecordingProfile::add(&profile.0.stage_ns[STAGE], holds.drawing, now.duration_since(before));
+    }
+}
+
+/// `--record-profile`: the take measures where its time goes and says so when
+/// it ends. Shared by the main World and the render World.
+#[derive(Resource, Clone, Default)]
+pub struct OfflineRecordingProfile(std::sync::Arc<ProfileClock>);
+
+/// Time and frame counts of a take, apart for the app frames that draw a
+/// picture (index 1) and those that only wait for the simulation's step or a
+/// read-back (index 0).
+#[derive(Default)]
+struct ProfileClock {
+    frames: [std::sync::atomic::AtomicU64; 2],
+    /// Nanoseconds in the app's own schedules, `First` to `Last`.
+    app_ns: [std::sync::atomic::AtomicU64; 2],
+    /// Nanoseconds from the end of `Last` to the next `First`: the app waits
+    /// there for the render of the frame before, which runs beside this one,
+    /// and then extracts this frame.
+    render_ns: [std::sync::atomic::AtomicU64; 2],
+    /// Nanoseconds waiting for the graphics card to finish what was submitted.
+    card_ns: [std::sync::atomic::AtomicU64; 2],
+    /// Nanoseconds in each of [`RENDER_STAGES`].
+    stage_ns: [[std::sync::atomic::AtomicU64; 2]; RENDER_STAGES.len()],
+    /// When the last render stage ended, or the frame's extraction began.
+    stage_mark: std::sync::Mutex<Option<web_time::Instant>>,
+    /// App frames of the take by what the recorder did in them.
+    did: [std::sync::atomic::AtomicU64; FRAME_DID.len()],
+    /// When the take began, and the app frames and seconds before its first
+    /// picture was asked for: the scene's looks and the way to the first time.
+    began: std::sync::Mutex<Option<web_time::Instant>>,
+    lead_in: std::sync::Mutex<Option<(u64, f64)>>,
+    /// The frame that ended last draws a picture; so did the one before it.
+    drawing: std::sync::atomic::AtomicBool,
+    drew_before: std::sync::atomic::AtomicBool,
+    frame_started: std::sync::Mutex<Option<web_time::Instant>>,
+    frame_ended: std::sync::Mutex<Option<web_time::Instant>>,
+}
+
+/// What the recorder did in an app frame of a take, in the order of a
+/// picture's cycle.
+const FRAME_DID: [&str; 9] = [
+    "granted the clock its time",
+    "waited for the clock to apply the grant",
+    "waited for a fixed cycle to run",
+    "waited for a co-simulated model's step",
+    "waited for held simulation progress",
+    "waited for this World to present the step",
+    "waited for the renderer or the scene's looks",
+    "asked for the picture or a sample of it",
+    "waited for the picture to be read back",
+];
+const DID_GRANT: usize = 0;
+const DID_AWAIT_PRESENTED: usize = 5;
+const DID_AWAIT_LOOKS: usize = 6;
+const DID_DRAW: usize = 7;
+const DID_AWAIT_READBACK: usize = 8;
+
+fn did(profile: &Option<Res<OfflineRecordingProfile>>, what: usize) {
+    if let Some(profile) = profile {
+        profile.0.did[what].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn did_wait_for_the_clock(
+    profile: &Option<Res<OfflineRecordingProfile>>,
+    clock: Option<&lunco_time::RecordingClockState>,
+) {
+    use lunco_time::RecordingClockWait::*;
+    did(
+        profile,
+        match clock.and_then(|clock| clock.waits_for) {
+            Some(FixedCycle) => 2,
+            Some(Participant) => 3,
+            Some(Progress) => 4,
+            Some(Grant) | None => 1,
+        },
+    );
+}
+
+impl OfflineRecordingProfile {
+    fn add(counter: &[std::sync::atomic::AtomicU64; 2], drawing: bool, spent: std::time::Duration) {
+        counter[drawing as usize]
+            .fetch_add(spent.as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn reset(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        for counter in [&self.0.frames, &self.0.app_ns, &self.0.render_ns, &self.0.card_ns] {
+            counter[0].store(0, Relaxed);
+            counter[1].store(0, Relaxed);
+        }
+        for counter in &self.0.did {
+            counter.store(0, Relaxed);
+        }
+        for counter in &self.0.stage_ns {
+            counter[0].store(0, Relaxed);
+            counter[1].store(0, Relaxed);
+        }
+        *self.0.stage_mark.lock().unwrap() = None;
+        *self.0.frame_ended.lock().unwrap() = None;
+    }
+
+    /// For the frames that draw (`true`) or wait: how many a picture, and the
+    /// milliseconds of one in the app's schedules, between the app's frames
+    /// for its render to finish, and of that render waiting for the card.
+    fn per_frame(&self, drawing: bool, pictures: u64) -> Option<(f64, f64, f64, f64)> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let i = drawing as usize;
+        let frames = self.0.frames[i].load(Relaxed);
+        (pictures > 0 && frames > 0).then(|| {
+            let ms = |counter: &[std::sync::atomic::AtomicU64; 2]| {
+                counter[i].load(Relaxed) as f64 / 1.0e6 / frames as f64
+            };
+            (
+                frames as f64 / pictures as f64,
+                ms(&self.0.app_ns),
+                ms(&self.0.render_ns),
+                ms(&self.0.card_ns),
+            )
+        })
+    }
+}
+
+/// `First`: the time since the previous frame's `Last` went to the render World.
+fn profile_frame_start(profile: Option<Res<OfflineRecordingProfile>>) {
+    let Some(profile) = profile else { return };
+    let now = web_time::Instant::now();
+    if let Some(ended) = profile.0.frame_ended.lock().unwrap().take() {
+        let drew_before = profile.0.drew_before.load(std::sync::atomic::Ordering::Relaxed);
+        OfflineRecordingProfile::add(&profile.0.render_ns, drew_before, now.duration_since(ended));
+    }
+    *profile.0.frame_started.lock().unwrap() = Some(now);
+}
+
+/// `Last`, after the recorder's own systems: the frame's time in the app.
+fn profile_frame_end(
+    profile: Option<Res<OfflineRecordingProfile>>,
+    state: Res<OfflineRecordingState>,
+    held: Res<HeldCaptureViews>,
+    mut was_active: Local<bool>,
+) {
+    let Some(profile) = profile else { return };
+    if state.active && !*was_active {
+        profile.reset();
+        *profile.0.began.lock().unwrap() = Some(web_time::Instant::now());
+        *profile.0.lead_in.lock().unwrap() = None;
+    }
+    *was_active = state.active;
+    // The first picture is asked for in this frame: what came before is the
+    // lead-in, and the counts start again with this frame.
+    if state.active && state.requested == 1 && profile.0.lead_in.lock().unwrap().is_none() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let frames = profile.0.frames[0].load(Relaxed) + profile.0.frames[1].load(Relaxed);
+        let seconds = profile
+            .0
+            .began
+            .lock()
+            .unwrap()
+            .map_or(0.0, |began| began.elapsed().as_secs_f64());
+        profile.reset();
+        *profile.0.lead_in.lock().unwrap() = Some((frames, seconds));
+        profile.0.did[DID_DRAW].store(1, Relaxed);
+    }
+    let drawing = state.active && held.drawing;
+    let before = profile
+        .0
+        .drawing
+        .swap(drawing, std::sync::atomic::Ordering::Relaxed);
+    profile
+        .0
+        .drew_before
+        .store(before, std::sync::atomic::Ordering::Relaxed);
+    if !state.active {
+        *profile.0.frame_ended.lock().unwrap() = None;
+        return;
+    }
+    let now = web_time::Instant::now();
+    if let Some(started) = *profile.0.frame_started.lock().unwrap() {
+        OfflineRecordingProfile::add(&profile.0.app_ns, drawing, now.duration_since(started));
+    }
+    profile.0.frames[drawing as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    *profile.0.frame_ended.lock().unwrap() = Some(now);
+}
+
+/// The lines a profiled take ends with: what a frame that draws a picture
+/// costs, what a frame that waits costs and how many of each a picture takes,
+/// and what each render pass cost the card.
+fn profile_lines(
+    profile: &OfflineRecordingProfile,
+    pictures: u64,
+    passes: Option<&bevy::diagnostic::DiagnosticsStore>,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some((frames, seconds)) = *profile.0.lead_in.lock().unwrap() {
+        lines.push(format!(
+            "profile: the lead-in to the first picture took {seconds:.1} s and {frames} app frames; the lines below are of the pictures"
+        ));
+    }
+    for (drawing, what) in [(true, "that draw a picture"), (false, "that wait for the step or the read-back")] {
+        if let Some((frames, app, render, card)) = profile.per_frame(drawing, pictures) {
+            lines.push(format!(
+                "profile: {frames:.1} app frames a picture {what}: {app:.1} ms each in the app's schedules, then the app waits {render:.1} ms for the frame's render, of which the card takes {card:.1} ms"
+            ));
+        }
+    }
+    let drawn = profile.0.frames[1].load(std::sync::atomic::Ordering::Relaxed);
+    if drawn > 0 {
+        let stages: Vec<String> = RENDER_STAGES
+            .iter()
+            .zip(&profile.0.stage_ns)
+            .map(|(what, ns)| {
+                let ms = ns[1].load(std::sync::atomic::Ordering::Relaxed) as f64 / 1.0e6 / drawn as f64;
+                format!("{ms:.1} {what}")
+            })
+            .collect();
+        lines.push(format!(
+            "profile: the render of a frame that draws, ms by stage: {}, then the wait for the card",
+            stages.join(", ")
+        ));
+    }
+    if pictures > 0 {
+        let frames: Vec<String> = FRAME_DID
+            .iter()
+            .zip(&profile.0.did)
+            .map(|(what, count)| {
+                (what, count.load(std::sync::atomic::Ordering::Relaxed) as f64 / pictures as f64)
+            })
+            .filter(|(_, frames)| *frames >= 0.05)
+            .map(|(what, frames)| format!("{frames:.1} {what}"))
+            .collect();
+        lines.push(format!("profile: app frames a picture, by what the recorder did: {}", frames.join(", ")));
+    }
+    let Some(passes) = passes else { return lines };
+    for (suffix, what) in [
+        ("/elapsed_gpu", "card time by render pass, ms a drawn frame"),
+        ("/elapsed_cpu", "processor time by render pass, ms a drawn frame"),
+    ] {
+        let mut costs: Vec<(String, f64)> = passes
+            .iter()
+            .filter_map(|diagnostic| {
+                let path = diagnostic.path().as_str();
+                let name = path.strip_prefix("render/")?.strip_suffix(suffix)?;
+                Some((name.to_owned(), diagnostic.average()?))
+            })
+            .filter(|(_, ms)| *ms >= 0.05)
+            .collect();
+        if costs.is_empty() {
+            continue;
+        }
+        costs.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let list: Vec<String> = costs
+            .iter()
+            .take(24)
+            .map(|(name, ms)| format!("{name} {ms:.2}"))
+            .collect();
+        lines.push(format!("{what}: {}", list.join(", ")));
+    }
+    lines
 }
 
 /// What the running take has cost, for its progress lines and the status query.
@@ -460,7 +785,7 @@ fn report_recording_progress(
             progress.stepping_secs += spent;
         }
     }
-    progress.drawing = state.pending_frame.is_some();
+    progress.drawing = !state.pending_frames.is_empty();
 
     let waited = progress
         .picture_started
@@ -472,7 +797,7 @@ fn report_recording_progress(
             .and_then(|renderer| renderer.error.clone().or_else(|| renderer.pending_reason.clone()))
             .or_else(|| visual_bus_blocker(status_bus.as_deref()))
             .unwrap_or_else(|| {
-                if state.pending_frame.is_some() {
+                if !state.pending_frames.is_empty() {
                     "the graphics card to hand the picture back".to_owned()
                 } else if clock.as_ref().is_some_and(|clock| !clock.settled) {
                     "the simulation to finish its step".to_owned()
@@ -913,7 +1238,7 @@ fn forward_texture_readback(
     let Ok(Readback::Texture(handle)) = readbacks.get(event.entity) else {
         return;
     };
-    let numbered = recording.active && recording.pending_frame == Some(event.entity);
+    let numbered = recording.active && recording.pending_frames.contains(&event.entity);
     // ReadbackComplete is shared by unrelated GPU consumers. Only the exact
     // API capture receipt or the current numbered lease belongs to this plugin.
     if !numbered && requests.get(event.entity).is_err() {
@@ -1591,11 +1916,12 @@ pub struct OfflineRecordingState {
     pub output_dir: std::path::PathBuf,
     /// Video target FPS (determines input duration per frame).
     pub fps: u32,
-    /// Exact entity of the outstanding numbered image request.
-    pending_frame: Option<Entity>,
-    /// Set by `deliver_offline_frame` when a frame lands; consumed by
-    /// `drive_offline_clock` to schedule exactly one `1/fps` time step.
-    pub frame_just_captured: bool,
+    /// Pictures requested in this take; also the index of the next request.
+    pub requested: u64,
+    /// The numbered image requests that have not been delivered, oldest first.
+    pending_frames: std::collections::VecDeque<Entity>,
+    /// Pictures read back before an older one: kept until their turn.
+    early_frames: Vec<(Entity, Image)>,
     /// One sampling ticket per output image, after the fixed-cycle barriers.
     pub sampling_started: bool,
     /// Primary window present mode as it was before recording uncapped it,
@@ -1606,7 +1932,7 @@ pub struct OfflineRecordingState {
     pub clock_held: bool,
     /// Frames granted to the recording clock since this recorder held it.
     pub clock_grants: u64,
-    /// The picture whose listed simulation time the clock was advanced to.
+    /// The picture whose simulation time the clock was advanced to.
     sought_picture: Option<u64>,
     /// Encode straight to a video file via a spawned `ffmpeg` instead of a PNG
     /// sequence (destination named a video file — see [`output_is_video`]).
@@ -2002,11 +2328,12 @@ fn activate_recording(
     state.video = output_is_video(&dir);
     state.output_dir = dir;
     state.fps = pending.fps;
-    state.pending_frame = None;
-    // The presentation gate has already acknowledged a rendered UI frame. Capture
-    // that state first; subsequent deliveries set this latch and advance virtual
-    // time by exactly one frame before requesting the next capture.
-    state.frame_just_captured = false;
+    state.requested = 0;
+    state.pending_frames.clear();
+    state.early_frames.clear();
+    // The presentation gate has already acknowledged a rendered UI frame. The
+    // first picture is of that state; each later one follows a grant of time.
+    state.sought_picture = None;
     state.sampling_started = false;
     // The clock is normally held since arming; a take that activates without
     // a held clock holds it now. Holding also runs the simulation host at
@@ -2064,10 +2391,10 @@ fn teardown_recording(
     commands: &mut Commands,
 ) {
     state.active = false;
-    if let Some(entity) = state.pending_frame.take() {
+    for entity in state.pending_frames.drain(..) {
         retire_numbered_request(commands, entity);
     }
-    state.frame_just_captured = false;
+    state.early_frames.clear();
     commands.queue(|world: &mut World| {
         if let Some(mut sampling) = world.get_resource_mut::<lunco_render::OfflineImageSampling>() {
             sampling.end_capture();
@@ -2131,6 +2458,8 @@ fn on_stop_offline_recording(
     mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
     mut video_sink: ResMut<OfflineVideoSink>,
     progress: Res<OfflineRecordingProgress>,
+    profile: Option<Res<OfflineRecordingProfile>>,
+    passes: Option<Res<bevy::diagnostic::DiagnosticsStore>>,
     mut commands: Commands,
 ) {
     // Disarm unconditionally: a scenario that gives up on a shot while the gate is
@@ -2149,6 +2478,11 @@ fn on_stop_offline_recording(
         match progress.summary(state.frame_index) {
             Some(summary) => info!("[offline-record] stopped recording: {summary}"),
             None => info!("[offline-record] stopped recording"),
+        }
+        if let Some(profile) = profile {
+            for line in profile_lines(&profile, state.frame_index, passes.as_deref()) {
+                info!("[offline-record] {line}");
+            }
         }
     } else {
         release_recording_clock(&mut state, &mut commands);
@@ -2497,12 +2831,20 @@ fn start_recording_when_scene_ready(
     commands.remove_resource::<PendingShotStart>();
 }
 
+/// `Last`: where the recorder decides which views of the capture image the
+/// frame draws. A host that keeps other cameras out of the frame does so
+/// before this set.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct HoldCaptureViewsSet;
+
 /// The capture views this recorder keeps out of the frame being extracted.
 #[derive(Resource, Default)]
 struct HeldCaptureViews {
     views: Vec<Entity>,
-    /// The readback request the views were last drawn for.
-    drawn_for: Option<Entity>,
+    /// How many pictures the take had requested when the views were last held.
+    drawn_for: u64,
+    /// The frame being extracted draws a picture, or a sample of one.
+    drawing: bool,
 }
 
 /// Draw the capture image only for a picture.
@@ -2523,14 +2865,50 @@ fn hold_capture_views(
     renderer: Option<Res<lunco_render::RendererStatus>>,
     mut held: ResMut<HeldCaptureViews>,
     mut cameras: Query<(Entity, &mut bevy::camera::Camera, &bevy::camera::RenderTarget)>,
+    profile: Option<Res<OfflineRecordingProfile>>,
+    names: Query<NameOrEntity>,
+    mut listed: Local<bool>,
 ) {
-    let requested_now = state.pending_frame.is_some() && state.pending_frame != held.drawn_for;
-    held.drawn_for = state.pending_frame;
-    let Some(target) = capture_target else { return };
+    let requested_now = state.active && state.requested > held.drawn_for;
+    held.drawn_for = if state.active { state.requested } else { 0 };
     let path_traced = renderer
         .as_ref()
         .is_some_and(|renderer| renderer.requested == lunco_render::RenderingBackend::PathTracer);
-    if !state.active || requested_now || path_traced {
+    held.drawing = requested_now || path_traced;
+    if !state.active {
+        *listed = false;
+    }
+    // A profiled take says once which cameras a picture draws.
+    if profile.is_some() && state.active && held.drawing && !*listed {
+        *listed = true;
+        let drawn: Vec<String> = cameras
+            .iter()
+            .filter(|(_, camera, _)| camera.is_active)
+            .map(|(entity, camera, render_target)| {
+                let onto = match (render_target, &capture_target) {
+                    (bevy::camera::RenderTarget::Image(image), Some(target))
+                        if image.handle == target.0 =>
+                    {
+                        "the capture image"
+                    }
+                    (bevy::camera::RenderTarget::Image(_), _) => "another image",
+                    (bevy::camera::RenderTarget::Window(_), _) => "a window",
+                    _ => "another target",
+                };
+                let name = names
+                    .get(entity)
+                    .map_or_else(|_| format!("{entity}"), |name| name.to_string());
+                format!("{name} (order {}) onto {onto}", camera.order)
+            })
+            .collect();
+        info!(
+            "[offline-record] profile: a picture draws {} cameras: {}",
+            drawn.len(),
+            drawn.join(", ")
+        );
+    }
+    let Some(target) = capture_target else { return };
+    if !state.active || held.drawing {
         return;
     }
     for (entity, mut camera, render_target) in &mut cameras {
@@ -2559,17 +2937,20 @@ fn release_capture_views(
 /// requests a capture.
 ///
 /// Runs in `Last`, after every other system — including the
-/// `deliver_offline_frame` observer — has run, so each frame makes exactly one
-/// decision: grant, capture, or wait.
+/// `deliver_offline_frame` observer — has run.
 ///
-/// The cycle per captured frame:
-///   1. **grant** — once the previous image landed, grant the recording clock
-///      exactly `1/fps`.
-///   2. **capture** — once that grant settled and this World presents its
-///      tick, request the image; nothing is granted until it lands.
+/// The cycle of a picture is one app frame when the simulation and the card
+/// keep up:
+///   1. the grant of the picture before has settled and this World presents
+///      its tick: **ask for the picture**;
+///   2. in the same frame, **grant** the clock the time to the next picture.
+///      The frame is extracted before the grant is applied, so the picture
+///      shows the settled step.
 ///
-/// Waiting while a capture is in flight is what keeps a slow (multi-frame)
-/// readback from advancing time more than once per saved frame.
+/// Each picture follows exactly one grant, whatever the read-backs take: the
+/// next picture is asked for only once its own grant has settled, and at most
+/// [`PICTURES_IN_FLIGHT`] wait to be written. A path-traced picture and a
+/// window's screenshot keep the step until the picture is read back.
 #[allow(clippy::too_many_arguments)]
 fn drive_offline_clock(
     mut state: ResMut<OfflineRecordingState>,
@@ -2594,6 +2975,8 @@ fn drive_offline_clock(
     times: Option<Res<OfflineRecordTimes>>,
     mission: Option<Res<lunco_time::MissionClock>>,
     timeline: Option<Res<lunco_core_runtime::SimulationTimeline>>,
+    profile: Option<Res<OfflineRecordingProfile>>,
+    limit: Option<Res<OfflineRecordLimit>>,
     mut commands: Commands,
 ) {
     // PHASE 0 — armed, waiting for the scene. A CLI request can arrive before
@@ -2637,93 +3020,84 @@ fn drive_offline_clock(
         || visual_work_pending(status_bus.as_deref())
         || ui_presentation.as_ref().is_some_and(|ui| !ui.ready())
     {
+        did(&profile, DID_AWAIT_LOOKS);
         return;
     }
 
     // The clock has applied every grant of this take and its cycles and
     // participants have settled.
+    let unsettled = clock.as_deref().cloned();
     let Some(clock) =
         clock.filter(|clock| clock.held && clock.advances >= state.clock_grants && clock.settled)
     else {
+        did_wait_for_the_clock(&profile, unsettled.as_ref());
         return;
     };
 
-    if state.pending_frame.is_some() {
-        // Capture in flight — grant nothing, so the pending frame stays the one
-        // that was rendered when it was requested.
+    let path_traced = renderer
+        .as_ref()
+        .is_some_and(|renderer| renderer.requested == lunco_render::RenderingBackend::PathTracer);
+    // A picture of the capture image is complete in the render World once the
+    // frame that asks for it is extracted, and no grant is applied before the
+    // next frame. So the step to the next picture is granted in the frame that
+    // asks for this one, and the next picture is asked for while this one is
+    // drawn and read back. A path-traced picture keeps its step until its
+    // samples are read back, and a window's screenshot is taken by Bevy in a
+    // frame of its own: those wait for each picture.
+    let eager = capture_target.is_some() && !path_traced;
+    let in_flight = if eager { PICTURES_IN_FLIGHT } else { 1 };
+    if state.pending_frames.len() >= in_flight {
+        did(&profile, DID_AWAIT_READBACK);
         return;
     }
-    if state.frame_just_captured {
-        // A frame landed: let the next frame advance by exactly one step.
-        state.frame_just_captured = false;
-        state.sampling_started = false;
-        sampling.clear();
-        if times.is_none() {
-            state.clock_grants += 1;
-            commands.trigger(lunco_time::AdvanceRecordingClock {
-                seconds: 1.0 / state.fps as f64,
-            });
-            return;
-        }
+    let all_requested =
+        |state: &OfflineRecordingState| limit.as_ref().is_some_and(|limit| state.requested >= limit.0);
+    if all_requested(&state) {
+        // The take stops when its last picture is delivered.
+        did(&profile, DID_AWAIT_READBACK);
+        return;
     }
-    // Pictures at listed simulation times: advance once to the next time, then
-    // take the picture of the step the clock settled on.
-    if let Some(times) = &times
-        && state.sought_picture != Some(state.frame_index)
-    {
-        let Some(&target) = times.0.get(state.frame_index as usize) else {
-            // The last picture is taken; the frame limit stops the take.
-            return;
-        };
-        let (Some(mission), Some(timeline)) = (&mission, &timeline) else {
-            fail_recording(
-                &mut commands,
-                "pictures at simulation times need the simulation clock, which this host does not have"
-                    .to_owned(),
-            );
-            return;
-        };
-        let now = mission.sim_secs(clock.tick, timeline);
-        if now > target + 1.0e-9 && state.frame_index == 0 {
-            fail_recording(
-                &mut commands,
-                format!(
-                    "the first picture is asked for at {target} s of simulation time, but the scene was at {now:.3} s when it was ready to be drawn"
-                ),
-            );
-            return;
+    let now = match (&mission, &timeline) {
+        (Some(mission), Some(timeline)) => Some(mission.sim_secs(clock.tick, timeline)),
+        _ => None,
+    };
+    if state.sought_picture != Some(state.requested) {
+        if state.requested > 0 {
+            state.sampling_started = false;
+            sampling.clear();
         }
-        state.sought_picture = Some(state.frame_index);
-        if target > now {
-            state.clock_grants += 1;
-            commands.trigger(lunco_time::AdvanceRecordingClock {
-                seconds: target - now,
-            });
-            return;
+        match seek_next_picture(&mut state, times.as_deref(), now, &mut commands) {
+            Ok(true) => {
+                did(&profile, DID_GRANT);
+                return;
+            }
+            Ok(false) => {}
+            Err(message) => {
+                fail_recording(&mut commands, message);
+                return;
+            }
         }
     }
     // This World presents the settled tick: in a presentation World, the
     // snapshot of that tick has been taken.
     if presented_tick.as_ref().map(|tick| tick.0) != Some(clock.tick) {
+        did(&profile, DID_AWAIT_PRESENTED);
         return;
     }
     // A path-traced output image can require many GPU render passes. Keep
     // the completed physics state fixed until this image's own ticket has
     // enough samples; rendering throughput never changes the time quantum.
-    let path_traced = renderer
-        .as_ref()
-        .is_some_and(|renderer| renderer.requested == lunco_render::RenderingBackend::PathTracer);
     if path_traced {
         if !state.sampling_started {
             sampling.begin_image();
             state.sampling_started = true;
         }
         if !sampling.ready {
+            did(&profile, DID_DRAW);
             return;
         }
     }
-    // The frame is presentable — capture it, then grant nothing until the
-    // readback delivers.
+    // The frame is presentable: ask for its picture.
     state.last_capture_sim_tick = Some(clock.tick);
     state.last_capture_samples = Some(if path_traced {
         sampling.completed_samples
@@ -2735,7 +3109,59 @@ fn drive_offline_clock(
     } else {
         commands.spawn(Screenshot::primary_window()).id()
     };
-    state.pending_frame = Some(request);
+    state.pending_frames.push_back(request);
+    state.requested += 1;
+    did(&profile, DID_DRAW);
+    if eager
+        && !all_requested(&state)
+        && let Err(message) = seek_next_picture(&mut state, times.as_deref(), now, &mut commands)
+    {
+        fail_recording(&mut commands, message);
+    }
+}
+
+/// Pictures a take may have asked for and not yet written. The render of one
+/// frame runs beside the next frame of the app, so two are in flight when the
+/// card keeps up; the third gives a read-back one frame of slack.
+const PICTURES_IN_FLIGHT: usize = 3;
+
+/// Grant the held clock the time from the settled step, at `now` seconds of
+/// simulation time, to the next picture. False when that picture is of the
+/// settled step itself: the first of a take, or a listed time already reached.
+fn seek_next_picture(
+    state: &mut OfflineRecordingState,
+    times: Option<&OfflineRecordTimes>,
+    now: Option<f64>,
+    commands: &mut Commands,
+) -> Result<bool, String> {
+    state.sought_picture = Some(state.requested);
+    let seconds = match times {
+        None if state.requested == 0 => return Ok(false),
+        None => 1.0 / state.fps as f64,
+        Some(times) => {
+            let Some(&target) = times.0.get(state.requested as usize) else {
+                return Ok(false);
+            };
+            let Some(now) = now else {
+                return Err(
+                    "pictures at simulation times need the simulation clock, which this host does not have"
+                        .to_owned(),
+                );
+            };
+            if now > target + 1.0e-9 && state.requested == 0 {
+                return Err(format!(
+                    "the first picture is asked for at {target} s of simulation time, but the scene was at {now:.3} s when it was ready to be drawn"
+                ));
+            }
+            if target <= now {
+                return Ok(false);
+            }
+            target - now
+        }
+    };
+    state.clock_grants += 1;
+    commands.trigger(lunco_time::AdvanceRecordingClock { seconds });
+    Ok(true)
 }
 
 fn visual_work_pending(bus: Option<&lunco_status_core::status_bus::StatusBus>) -> bool {
@@ -2766,30 +3192,61 @@ fn deliver_offline_frame(
     mut state: ResMut<OfflineRecordingState>,
     mut video_sink: ResMut<OfflineVideoSink>,
     video_settings: Res<OfflineVideoSettings>,
-    progress: Option<ResMut<OfflineRecordingProgress>>,
+    mut progress: Option<ResMut<OfflineRecordingProgress>>,
     mut commands: Commands,
 ) {
     let event = trigger.event();
-    if !state.active || state.pending_frame != Some(event.entity) {
+    if !state.active || !state.pending_frames.contains(&event.entity) {
         return;
     }
-    state.pending_frame = None;
-    let Ok(dyn_img) = event.image.clone().try_into_dynamic() else {
-        fail_recording(
-            &mut commands,
-            format!("failed to convert numbered image {}", state.frame_index),
-        );
+    // Pictures are written in the order they were asked for. One that is read
+    // back before an older one waits for it.
+    if state.pending_frames.front() != Some(&event.entity) {
+        state.early_frames.push((event.entity, event.image.clone()));
         return;
+    }
+    let mut image = Some(event.image.clone());
+    while let Some(picture) = image.take() {
+        state.pending_frames.pop_front();
+        if let Err(message) = write_numbered_frame(&state, &mut video_sink, &video_settings, picture) {
+            fail_recording(&mut commands, message);
+            return;
+        }
+        trace!("[offline-record] delivered frame {}", state.frame_index);
+        state.frame_index += 1;
+        if let Some(progress) = progress.as_mut() {
+            progress.picture_done();
+        }
+        let next = state.pending_frames.front().copied();
+        if let Some(early) = state
+            .early_frames
+            .iter()
+            .position(|(entity, _)| Some(*entity) == next)
+        {
+            image = Some(state.early_frames.swap_remove(early).1);
+        }
+    }
+}
+
+/// Hand one numbered picture to the take's sink.
+fn write_numbered_frame(
+    state: &OfflineRecordingState,
+    video_sink: &mut OfflineVideoSink,
+    video_settings: &OfflineVideoSettings,
+    image: Image,
+) -> Result<(), String> {
+    let Ok(dyn_img) = image.try_into_dynamic() else {
+        return Err(format!("failed to convert numbered image {}", state.frame_index));
     };
     // Backpressure is intentional: no logical frame advances before its sink accepts it.
     let result = if state.video {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            write_video_frame(&state, &mut video_sink, &video_settings, &dyn_img)
+            write_video_frame(state, video_sink, video_settings, &dyn_img)
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = (&mut video_sink, &video_settings);
+            let _ = (video_sink, video_settings);
             Err("video encoding is unavailable on this host".into())
         }
     } else {
@@ -2798,22 +3255,9 @@ fn deliver_offline_frame(
             .join(format!("frame_{:06}.png", state.frame_index));
         save_png(&path, &dyn_img)
     };
-    if let Err(message) = result {
-        fail_recording(
-            &mut commands,
-            format!(
-                "failed to deliver numbered frame {}: {message}",
-                state.frame_index
-            ),
-        );
-        return;
-    }
-    trace!("[offline-record] delivered frame {}", state.frame_index);
-    state.frame_index += 1;
-    if let Some(mut progress) = progress {
-        progress.picture_done();
-    }
-    state.frame_just_captured = true;
+    result.map_err(|message| {
+        format!("failed to deliver numbered frame {}: {message}", state.frame_index)
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2942,7 +3386,7 @@ fn exit_when_recording_drained(
     if exit_requested.is_none() || *fired {
         return;
     }
-    if pending.is_some() || state.active || state.pending_frame.is_some() {
+    if pending.is_some() || state.active || !state.pending_frames.is_empty() {
         return;
     }
     if let Some(failure) = failure {
@@ -3010,7 +3454,7 @@ impl lunco_api::queries::ApiQueryProvider for GetOfflineRecordingStatusProvider 
             "frame_index": state.frame_index,
             "last_capture_sim_tick": state.last_capture_sim_tick,
             "last_capture_samples": state.last_capture_samples,
-            "is_waiting_for_frame": state.pending_frame.is_some(),
+            "is_waiting_for_frame": !state.pending_frames.is_empty(),
             "frames_last_picture": progress.map(|progress| progress.frames_last_picture),
             "seconds_last_picture": progress.map(|progress| progress.seconds_last_picture),
             "pending": pending.is_some(),
@@ -3057,14 +3501,29 @@ mod recording_readiness_tests {
             advanced_secs: advances as f64 / 30.0,
             settled: true,
             tick,
+            waits_for: None,
         }
     }
 
     fn image_requested(world: &World) -> bool {
-        world
-            .resource::<OfflineRecordingState>()
-            .pending_frame
-            .is_some()
+        pictures_in_flight(world) > 0
+    }
+
+    fn pictures_in_flight(world: &World) -> usize {
+        world.resource::<OfflineRecordingState>().pending_frames.len()
+    }
+
+    /// Counts the seconds granted to the recording clock.
+    #[derive(Resource, Default)]
+    struct Grants(Vec<f64>);
+
+    fn count_grants(world: &mut World) {
+        world.init_resource::<Grants>();
+        world.add_observer(
+            |grant: On<lunco_time::AdvanceRecordingClock>, mut grants: ResMut<Grants>| {
+                grants.0.push(grant.event().seconds);
+            },
+        );
     }
 
     #[test]
@@ -3099,38 +3558,153 @@ mod recording_readiness_tests {
     }
 
     #[test]
-    fn a_landed_image_grants_one_frame_and_waits_for_it_to_apply() {
+    fn the_frame_that_asks_for_a_picture_grants_the_step_to_the_next() {
         use bevy::ecs::system::RunSystemOnce;
-        #[derive(Resource, Default)]
-        struct Grants(Vec<f64>);
         let mut world = recorder(settled(0, 10), 10);
-        world.init_resource::<Grants>();
-        world.add_observer(
-            |grant: On<lunco_time::AdvanceRecordingClock>, mut grants: ResMut<Grants>| {
-                grants.0.push(grant.event().seconds);
-            },
-        );
-        world
-            .resource_mut::<OfflineRecordingState>()
-            .frame_just_captured = true;
+        world.insert_resource(OfflineCaptureTarget(Handle::default()));
+        count_grants(&mut world);
         world.run_system_once(drive_offline_clock).unwrap();
         world.flush();
+        assert_eq!(pictures_in_flight(&world), 1, "the first picture is of the scene as found");
         assert_eq!(world.resource::<Grants>().0, vec![1.0 / 30.0]);
-        assert!(
-            !image_requested(&world),
-            "a grant and a capture never share a frame"
-        );
 
-        // The clock has not applied the grant yet: no image, no second grant.
+        // The clock has not applied the grant yet: no picture, no second grant.
         world.run_system_once(drive_offline_clock).unwrap();
         world.flush();
-        assert!(!image_requested(&world));
+        assert_eq!(pictures_in_flight(&world), 1);
         assert_eq!(world.resource::<Grants>().0.len(), 1);
 
+        // Applied and settled: the next picture, while the first is in flight.
         world.insert_resource(settled(1, 12));
         world.insert_resource(lunco_core_runtime::SimTick(12));
         world.run_system_once(drive_offline_clock).unwrap();
-        assert!(image_requested(&world));
+        world.flush();
+        assert_eq!(pictures_in_flight(&world), 2);
+        assert_eq!(world.resource::<Grants>().0.len(), 2);
+        assert_eq!(
+            world.resource::<OfflineRecordingState>().last_capture_sim_tick,
+            Some(12)
+        );
+    }
+
+    #[test]
+    fn a_take_keeps_no_more_pictures_in_flight_than_its_limit() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = recorder(settled(0, 10), 10);
+        world.insert_resource(OfflineCaptureTarget(Handle::default()));
+        count_grants(&mut world);
+        for picture in 0..PICTURES_IN_FLIGHT as u64 + 2 {
+            world.insert_resource(settled(picture, 10 + 2 * picture));
+            world.insert_resource(lunco_core_runtime::SimTick(10 + 2 * picture));
+            world.run_system_once(drive_offline_clock).unwrap();
+            world.flush();
+        }
+        assert_eq!(pictures_in_flight(&world), PICTURES_IN_FLIGHT);
+        assert_eq!(
+            world.resource::<Grants>().0.len(),
+            PICTURES_IN_FLIGHT,
+            "one grant a requested picture, none while the take waits for a read-back"
+        );
+    }
+
+    #[test]
+    fn the_last_picture_asked_for_grants_no_step_after_it() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = recorder(settled(0, 10), 10);
+        world.insert_resource(OfflineCaptureTarget(Handle::default()));
+        world.insert_resource(OfflineRecordLimit(1));
+        count_grants(&mut world);
+        world.run_system_once(drive_offline_clock).unwrap();
+        world.flush();
+        assert_eq!(pictures_in_flight(&world), 1);
+        assert!(world.resource::<Grants>().0.is_empty());
+        world.run_system_once(drive_offline_clock).unwrap();
+        world.flush();
+        assert_eq!(pictures_in_flight(&world), 1, "nothing is asked for past the limit");
+    }
+
+    #[test]
+    fn a_window_screenshot_keeps_the_step_until_it_is_delivered() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = recorder(settled(0, 10), 10);
+        count_grants(&mut world);
+        world.run_system_once(drive_offline_clock).unwrap();
+        world.flush();
+        assert_eq!(pictures_in_flight(&world), 1);
+        assert!(world.resource::<Grants>().0.is_empty());
+        world.run_system_once(drive_offline_clock).unwrap();
+        world.flush();
+        assert!(world.resource::<Grants>().0.is_empty(), "the picture is in flight");
+
+        // Delivered: one grant, and no picture in the frame that grants.
+        let mut state = world.resource_mut::<OfflineRecordingState>();
+        state.pending_frames.clear();
+        state.frame_index = 1;
+        world.run_system_once(drive_offline_clock).unwrap();
+        world.flush();
+        assert_eq!(world.resource::<Grants>().0, vec![1.0 / 30.0]);
+        assert_eq!(pictures_in_flight(&world), 0);
+    }
+
+    #[test]
+    fn pictures_are_written_in_the_order_they_were_asked_for() {
+        let mut world = World::new();
+        let first = world.spawn_empty().id();
+        let second = world.spawn_empty().id();
+        let directory = std::env::temp_dir().join(format!(
+            "lunco-capture-order-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        world.insert_resource(OfflineRecordingState {
+            active: true,
+            output_dir: directory.clone(),
+            requested: 2,
+            pending_frames: [first, second].into(),
+            ..Default::default()
+        });
+        world.init_resource::<OfflineVideoSink>();
+        world.init_resource::<OfflineVideoSettings>();
+        world.add_observer(deliver_offline_frame);
+        let picture = |shade: u8| {
+            Image::new_fill(
+                bevy::render::render_resource::Extent3d {
+                    width: 2,
+                    height: 2,
+                    depth_or_array_layers: 1,
+                },
+                bevy::render::render_resource::TextureDimension::D2,
+                &[shade, shade, shade, 255],
+                bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+                bevy::asset::RenderAssetUsages::default(),
+            )
+        };
+        world.trigger(ScreenshotCaptured {
+            entity: second,
+            image: picture(200),
+        });
+        world.flush();
+        let state = world.resource::<OfflineRecordingState>();
+        assert_eq!(state.frame_index, 0, "the later picture waits for the earlier one");
+        assert_eq!(state.pending_frames.len(), 2);
+
+        world.trigger(ScreenshotCaptured {
+            entity: first,
+            image: picture(100),
+        });
+        world.flush();
+        let state = world.resource::<OfflineRecordingState>();
+        assert_eq!(state.frame_index, 2);
+        assert!(state.pending_frames.is_empty() && state.early_frames.is_empty());
+        let shade = |index: u32| {
+            image::open(directory.join(format!("frame_{index:06}.png")))
+                .unwrap()
+                .to_rgba8()
+                .get_pixel(0, 0)
+                .0[0]
+        };
+        assert_eq!((shade(0), shade(1)), (100, 200));
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]
@@ -3169,7 +3743,7 @@ mod recording_readiness_tests {
         let current = world.spawn_empty().id();
         world.insert_resource(OfflineRecordingState {
             active: true,
-            pending_frame: Some(current),
+            pending_frames: [current].into(),
             ..Default::default()
         });
         world.init_resource::<lunco_core_runtime::SimulationExecutionMode>();
@@ -3182,7 +3756,7 @@ mod recording_readiness_tests {
             image: Image::default(),
         });
         let state = world.resource::<OfflineRecordingState>();
-        assert_eq!(state.pending_frame, Some(current));
+        assert_eq!(state.pending_frames, [current]);
         assert_eq!(state.frame_index, 0);
     }
 
@@ -3193,7 +3767,7 @@ mod recording_readiness_tests {
         let request = world.spawn(Readback::texture(Handle::default())).id();
         world.insert_resource(OfflineRecordingState {
             active: true,
-            pending_frame: Some(request),
+            pending_frames: [request].into(),
             ..Default::default()
         });
         world.add_observer(forward_texture_readback);
@@ -3384,7 +3958,7 @@ mod recording_readiness_tests {
             **render.resource_mut::<bevy::render::MainWorld>() = main;
             render.run_system_once(extract_recording_pace).unwrap();
             let main = std::mem::take(&mut **render.resource_mut::<bevy::render::MainWorld>());
-            (render.resource::<RecordingHoldsTheCard>().0, main)
+            (render.resource::<RecordingHoldsTheCard>().holds, main)
         };
         let (idle, mut main) = holds(main);
         assert!(!idle, "nothing is recorded yet");
@@ -3436,12 +4010,12 @@ mod recording_readiness_tests {
         world.resource_mut::<OfflineRecordingState>().active = true;
         assert_eq!(frame(&mut world), (true, false), "the simulation steps: nothing is drawn");
 
-        let request = world.spawn_empty().id();
-        world.resource_mut::<OfflineRecordingState>().pending_frame = Some(request);
+        world.resource_mut::<OfflineRecordingState>().requested = 1;
         assert_eq!(frame(&mut world), (true, true), "the frame that asks for a picture draws it");
         assert_eq!(frame(&mut world), (true, false), "the readback returns: nothing is drawn");
 
-        world.resource_mut::<OfflineRecordingState>().pending_frame = None;
+        world.resource_mut::<OfflineRecordingState>().requested = 2;
+        assert_eq!(frame(&mut world), (true, true), "the next picture is drawn in its own frame");
         assert_eq!(frame(&mut world), (true, false));
         assert!(world.get::<Camera>(other).unwrap().is_active, "other images keep drawing");
 

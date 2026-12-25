@@ -33,7 +33,12 @@ supported sorted transparent materials, including custom jet effects, are
 composited by Bevy's native forward pass before early post-processing. They do
 not enter path accumulation or secondary-ray reflections. Opaque custom shaders,
 alpha-tested surfaces, order-independent transparency and active local lights
-block capture with an explicit error. Hidden or zero-intensity lights do not
+block capture with an explicit error. An error about a surface names its prim
+(`` `/World/Tower/Deck` has an opaque or alpha-tested custom shader surface ``).
+A material whose textures or shader source are still loading is waited for; one
+that failed to load ends the take with the failure's text. A triangle without
+area is not an error: no ray can hit it, and its corners get a stand-in normal
+in the ray-tracing copy of the mesh. Hidden or zero-intensity lights do not
 contribute to the selected scene view.
 
 After each logical image's fixed-step and participant barriers, the recorder
@@ -103,6 +108,7 @@ luncosim --api 4101 --offscreen --render-quality high \
 | `--record-offline <dir\|out.mp4>` | Arm recording; destination picks PNG sequence vs video (§3). |
 | `--record-fps N` | Output frame rate (default 60). |
 | `--record-frames N` | Stop automatically after N frames. |
+| `--record-profile` | Log at the end where the take spent its time (§3, "Where a take spends its time"). |
 | `--record-at T1,T2,...` | Take one picture at each of these simulation times instead of one every `1/fps`, then stop. Seconds since the scene's mission start, the `world_sim_s` a script reads; ascending. Nothing is drawn in between, so ten pictures of a ten-minute flight cost ten pictures. Picture `n` shows the last completed step at or before time `n`. The take fails if the first time has already passed when the scene is ready, or if a model compresses time inside itself: the engine sees scene seconds only. |
 | `--record-allow-sleep` | Let the computer go to sleep during the take. Without it a take holds the system's sleep inhibitor (`systemd-inhibit` on Linux, `caffeinate` on macOS), because a computer that sleeps loses the graphics device and with it the take. |
 | `--offscreen` | Windowless GPU mode. The scene renders into an offscreen target image; the process exits when the recording drains. Also usable with `--api` for a windowless interactive instance (API `CaptureScreenshot` reads the offscreen target). |
@@ -218,9 +224,13 @@ and rejects a readback with whole cycles pending.
 
 ## 3. The pipelined advance / capture cycle
 
-A picture is requested when the clock has settled on its step, and the clock is granted
-its next step when that picture has landed: one capture is in flight at a time, so a
-picture always shows the step it is numbered for.
+A picture is requested when the clock has settled on its step and this World presents
+that step. The frame that requests it also grants the clock the step of the next
+picture, so the simulation steps while the card draws. Up to three pictures are in
+flight (`PICTURES_IN_FLIGHT`); each is read from its own copy of the frame that drew it
+and they are written in the order they were asked for, so a picture always shows the
+step it is numbered for. A path-traced picture and a window screenshot keep one in
+flight: they need the step to stay until they are complete.
 
 - **GPU readback** snapshots pixels in the frame that requests the picture and delivers
   them at the next frame's extraction.
@@ -244,36 +254,75 @@ A take is a batch job: a sequence of pictures, each of one settled simulation
 step. Nothing in it is paced by time.
 
 1. **Step.** The recorder grants the held clock `1/fps` (or the time to the
-   next `--record-at` entry). The simulation thread steps and publishes the
-   settled tick.
+   next `--record-at` entry). The update that applies the grant runs all its
+   fixed cycles: where a cycle awaits a co-simulated model, the update waits
+   for the worker's answer and runs on (`settle_held_recording_clock`), within
+   the host's ordinary service slice of 1/30 s. A long seek to the first
+   `--record-at` time therefore runs about 50 cycles an update, not one.
 2. **Draw once.** The cameras of the capture image are extracted only in the
-   frame that requests the picture (`hold_capture_views`). The app's loop also
-   runs while the simulation steps and while the readback returns; those frames
-   draw nothing.
-3. **Read.** The render World waits for the card to finish what that frame
+   frame that requests a picture (`hold_capture_views`). The authored camera
+   that owns the pose of an `--offscreen` picture writes nothing, and Bevy
+   would still draw all its passes, so it stays out of that frame
+   (`hold_offscreen_pose_owners`); its mirror draws the picture.
+3. **Grant the next step in the same frame.** The last picture a take asks for
+   grants nothing, so the simulation ends on the step of the last picture.
+4. **Read.** The render World waits for the card to finish what that frame
    submitted (`wait_for_the_card`), so the picture's copy is mapped in the
    frame that drew it and the card never holds a queue of frames.
 
 A path-traced image needs many draws of one step, so its views stay on until
 its samples are complete.
 
-One second of a 1920x1080 film shot with ray-marched flames, measured on an
-RTX 5060 Laptop:
+Two seconds of three 1920x1080 film shots at 30 pictures a second, High
+quality profile, measured on an RTX 5060 Laptop with the card otherwise idle
+(seconds a picture, app frames a picture):
 
-| Loop | App frames a picture | Draws a picture | Seconds a picture |
+| Loop | Lift-off, close | Ship catch, from below | Booster catch |
 |---|---|---|---|
-| Free-running, every frame drawn | 126 | 126 | 6.0 |
-| The same, waiting for the card each frame | 4 | 4 | 0.21 |
-| One draw per picture | 4 | 1 | 0.07 to 0.12 |
+| One draw per picture, one step per app frame | 0.08 s, 4.2 | 0.19 s, 19.1 | 0.14 s, 22.7 |
+| The update settles its grant | 0.09 s, 3.0 | 0.14 s, 3.3 | 0.09 s, 3.5 |
+| The picture's frame grants the next step | 0.05 s, 1.1 | 0.09 s, 1.3 | 0.07 s, 1.4 |
+| The authored camera is not drawn a second time | 0.04 s, 1.1 | 0.06 s, 1.3 | 0.05 s, 1.3 |
 
-Of the last row the card's draw is 50 to 95 ms, the frame's own render
-preparation about 20 ms, and the simulation step with its hand-offs about
-10 ms. Overlapping the step with the draw would gain less than a tenth and
-would leave the simulation one step ahead of the last picture, so the step is
-not granted ahead.
+The seek to a first picture at 22 to 27 s of simulation time fell from 35 to
+41 s to under one second. Of the last row a picture's frame spends 7 to 8 ms
+in the app's schedules and 25 to 41 ms in its render, of which the card takes
+16 to 28 ms; the largest timed pass is the transparent one with the
+ray-marched flames and smoke (5 to 12 ms). 30 pictures a second in real time
+is 33 ms a picture.
 
 Do not pace a take from outside (a CPU quota, a sleep) and do not record
 lead-in pictures to cut off afterwards: neither is needed.
+
+### Where a take spends its time
+
+`--record-profile` makes a take log, when it ends, what a picture cost:
+
+- the lead-in to the first picture, in seconds and app frames;
+- app frames a picture, split into frames that draw and frames that wait, each
+  with its time in the app's schedules, its wait for the render and the card's
+  share of that;
+- the render of a drawn frame by stage (extracting, preparing, queueing,
+  running the passes), and card and processor time by render pass;
+- what the recorder did in each frame (granted a step, waited for a fixed
+  cycle, a co-simulated model, the presentation, the read-back, ...), so a
+  frame that draws nothing names its reason;
+- the cameras a picture draws, with order and target;
+- the mean and longest step of each co-simulated model in its worker.
+
+A path-traced picture is one app frame for each sample. Three 1920x1080
+pictures of the booster catch at 128 samples took 4.7 s each: a sample's frame
+is 3.6 ms in the app's schedules and 29 ms on the card, and under 3 ms of
+render preparation. Of the card's 29 ms the transparent pass takes 8.5 ms, the
+dome light's environment filter 8.8 ms (`lightprobe_*`: Bevy filters the
+generated environment again in every frame), the shadow maps 1.4 ms and the
+acceleration structures 1.2 ms; the rest is the path tracer's own pass, which
+has no timing span yet. The app-frame overhead of a sample is therefore about
+a tenth; the cost of a path-traced picture is the card's.
+
+Rendering is pipelined: the app waits for a frame's render at the end of the
+next frame, and the profile counts that wait for the frame that drew. Measure
+with the card idle; another process on it adds to every number.
 
 ### Every object in the first picture
 
