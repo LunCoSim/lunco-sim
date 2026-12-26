@@ -377,7 +377,7 @@ impl Default for FreeFlightSettings {
 /// Current owner of a camera's spatial pose.
 ///
 /// This is the cross-domain ownership contract for camera writers. USD
-/// projection establishes the authored, interactive, mounted, or path-driven
+/// projection establishes the authored, interactive, mounted, aimed, or path-driven
 /// role; a runtime camera command may establish an explicit pose. Pose writers
 /// must only write while their corresponding mode is active.
 #[derive(Component, Reflect, Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -392,6 +392,9 @@ pub enum CameraPoseMode {
     Mounted,
     /// An authored camera path owns the pose.
     Path,
+    /// An authored aim owns the pose: a target, its place in the picture and
+    /// optionally an anchor the eye keeps its place from.
+    Aimed,
     /// A direct runtime camera command owns the pose.
     Explicit,
 }

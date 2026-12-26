@@ -50,7 +50,10 @@ pub(crate) fn on_move_avatar_to_camera(
         return Err(format!("{source:?} is not a scene camera"));
     }
     let explicit = mode == Some(&CameraPoseMode::Explicit);
-    if matches!(mode, Some(CameraPoseMode::Mounted | CameraPoseMode::Path)) || (locked && !explicit)
+    if matches!(
+        mode,
+        Some(CameraPoseMode::Mounted | CameraPoseMode::Path | CameraPoseMode::Aimed)
+    ) || (locked && !explicit)
     {
         return Err("the avatar pose is owned by another camera behavior".into());
     }

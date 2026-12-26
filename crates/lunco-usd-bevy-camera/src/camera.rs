@@ -31,7 +31,8 @@
 //! The prim's authored transform + visibility come from the shared path in
 //! `instantiate_usd_prim`. An explicitly authored `cameraPose = "mounted"`
 //! camera is then realised by `camera_mount` as a grid-direct presentation
-//! follower; ordinary cameras retain their authored USD hierarchy.
+//! follower, and `cameraPose = "aimed"` by `camera_aim` as one that also turns
+//! to its target; ordinary cameras retain their authored USD hierarchy.
 
 use bevy::prelude::*;
 use lunco_camera_core::{AdaptiveNearPlane, CameraPoseMode};
@@ -293,10 +294,11 @@ pub fn instantiate_camera_prim(
             sdf_path,
             "lunco:cameraPose",
             "authored",
-            &["authored", "mounted"],
+            &["authored", "mounted", "aimed"],
         ) {
             Some(value) if value == "authored" => CameraPoseMode::Authored,
             Some(value) if value == "mounted" => CameraPoseMode::Mounted,
+            Some(value) if value == "aimed" => CameraPoseMode::Aimed,
             None => {
                 reject_camera(
                     commands,
@@ -308,19 +310,26 @@ pub fn instantiate_camera_prim(
             }
             Some(_) => unreachable!("camera token helper validates its allowed values"),
         };
-        // A mounted follower has a fixed camera-local offset. Time samples on
-        // that same prim would create two pose authors, so reject the invalid
-        // combination at projection rather than silently letting a later system
-        // overwrite animation every frame.
-        let invalid_mounted_animation = pose == CameraPoseMode::Mounted
+        // A mounted follower has a fixed camera-local offset, and an aimed
+        // camera a fixed place in its parent. Time samples on that same prim
+        // would create two pose authors, so reject the invalid combination at
+        // projection rather than silently letting a later system overwrite
+        // animation every frame.
+        let follower = match pose {
+            CameraPoseMode::Mounted => Some("mounted"),
+            CameraPoseMode::Aimed => Some("aimed"),
+            _ => None,
+        };
+        let invalid_mounted_animation = follower.is_some()
             && reader
                 .attr_names(sdf_path)
                 .iter()
                 .any(|name| name.starts_with("xformOp:") && name.ends_with(".timeSamples"));
         if invalid_mounted_animation {
             error!(
-                "[usd-bevy] {} declares lunco:cameraPose=mounted and camera xform timeSamples; mounted cameras require a static local offset",
-                sdf_path.as_str()
+                "[usd-bevy] {} declares lunco:cameraPose={} and camera xform timeSamples; such a camera requires a static local offset",
+                sdf_path.as_str(),
+                follower.unwrap_or_default()
             );
             // Reject this camera from runtime roles. Reclassifying it as an
             // authored viewport would hide an invalid two-writer declaration.
@@ -328,7 +337,7 @@ pub fn instantiate_camera_prim(
                 commands,
                 entity,
                 sdf_path,
-                "mounted cameras cannot also author xform timeSamples",
+                "mounted and aimed cameras cannot also author xform timeSamples",
             );
             return CameraProjectionOutcome::Rejected;
         } else {
@@ -379,8 +388,38 @@ pub fn instantiate_camera_prim(
     // `Camera`, `CameraRenderGraph`, and target) as one complete pipeline.
     // Keeping only the projection here also preserves the render-free USD
     // bridge and makes headless camera projection data available immediately.
+    // The aim of an aimed camera is part of its pose contract: a camera whose
+    // aim cannot be read has no pose, so it takes no render role.
+    let aim = if pose == CameraPoseMode::Aimed {
+        let read = lunco_usd_bevy_stage::units::stage_convention(reader)
+            .map_err(|error| format!("stage metrics: {error:?}"))
+            .and_then(|convention| {
+                crate::camera_aim::read_camera_aim(reader, sdf_path, &convention)
+            });
+        match read {
+            Ok(aim) => Some(aim),
+            Err(reason) => {
+                reject_camera(commands, entity, sdf_path, reason);
+                return CameraProjectionOutcome::Rejected;
+            }
+        }
+    } else {
+        None
+    };
+
     let mut camera = commands.entity(entity);
     camera.try_insert((projection, pose));
+    match aim {
+        Some(aim) => {
+            camera.try_insert(aim);
+        }
+        None => {
+            camera.try_remove::<(
+                crate::camera_aim::CameraAim,
+                crate::camera_aim::AimedCameraRig,
+            )>();
+        }
+    }
     if let Some(source_clipping) = source_clipping.filter(|_| is_avatar) {
         camera.try_insert(source_clipping);
     } else {

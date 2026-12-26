@@ -283,6 +283,14 @@ the persistent origin tracker follow the camera without changing its
 hierarchy. A nested camera with `cameraPose =
 "authored"` remains in ordinary USD composition; hierarchy never infers a mount.
 
+`lunco:cameraPose = "aimed"` is the same kind of follower with a solved
+rotation: `aim_cameras` (`camera_aim`) places the eye at the authored place in
+its parent, or at `lunco:cameraAim:anchor` plus an offset, and turns the camera
+so that `lunco:cameraAim:target` lands at `lunco:cameraAim:framing` in the
+picture with a level horizon. It runs after `follow_mounted_cameras` in
+`SceneCameraPoseSet`, before transform propagation, and writes nothing when the
+solve is unchanged. Attribute reference: doc 21, "Camera".
+
 ### 6.5 Camera rigs and input ownership
 
 The *behavior contracts* of the free/possession cameras — `SpringArmCamera`,

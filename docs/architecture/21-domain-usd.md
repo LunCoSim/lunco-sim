@@ -1489,13 +1489,40 @@ complete inactive Bevy `Camera3d` pipeline (see [`17-view-and-intent.md §6`](17
 | `token projection` | `perspective` (default) or `orthographic` |
 | `double3 lunco:cameraLookAt` (`LunCoCameraAPI`) | aim the camera at this point (parent-local); overrides authored rotation |
 | `LunCoCameraAPI` / `lunco:cameraRole` | explicit `viewport` or `sensor` runtime role for a participating camera |
-| `LunCoCameraAPI` / `lunco:cameraPose` | explicit `authored` or `mounted` sole pose authority |
+| `LunCoCameraAPI` / `lunco:cameraPose` | explicit `authored`, `mounted` or `aimed` sole pose authority |
+| `rel lunco:cameraAim:target` | `aimed`: the prim the camera keeps in the picture (required) |
+| `float2 lunco:cameraAim:framing` | `aimed`: where the target sits in the picture, in fractions of half its width and height from the centre, `+x` right, `+y` up; default `(0, 0)` |
+| `token lunco:cameraAim:up` | `aimed`: up in the picture is `+Y` of the `scene` frame (default), of the `target`, or of the `anchor` |
+| `rel lunco:cameraAim:anchor`, `double3 lunco:cameraAim:offset` | `aimed`: the eye is the anchor's origin plus the offset (stage units), in place of the authored place |
+| `token lunco:cameraAim:offsetAxes` | `aimed`: the offset is along the `scene` frame's axes (default: the camera does not turn with the anchor) or the `anchor`'s own |
 
 - **Placement:** `lunco:cameraPose = "authored"` keeps the camera in its USD
   hierarchy. `lunco:cameraPose = "mounted"` explicitly creates an onboard,
   grid-direct follower with a static local offset; it stays jitter-free while
   the persistent `OriginAnchor` tracks the selected camera. A nested prim alone
-  never changes pose authority. Aim either camera with `lunco:cameraLookAt`.
+  never changes pose authority. Aim either camera at a fixed point with
+  `lunco:cameraLookAt`.
+- **A camera that follows:** `lunco:cameraPose = "aimed"` keeps a prim in the
+  picture without a script. The camera looks at `lunco:cameraAim:target` from
+  its authored place (under a moving prim it rides that prim), or from
+  `lunco:cameraAim:anchor` plus `lunco:cameraAim:offset`:
+
+  ```usda
+  def Camera "Chase" (prepend apiSchemas = ["LunCoCameraAPI"]) {
+      uniform token lunco:cameraRole = "viewport"
+      uniform token lunco:cameraPose = "aimed"
+      rel lunco:cameraAim:target = </Scene/Ship>
+      float2 lunco:cameraAim:framing = (0, 0.3)       # the ship sits above the centre
+      rel lunco:cameraAim:anchor = </Scene/Ship>
+      double3 lunco:cameraAim:offset = (60, 10, 0)    # 60 m beside it, whatever its attitude
+  }
+  ```
+
+  The pose is solved in the frame that draws it, after that frame's poses are
+  written, so a take needs no settling frame. A target that is not there yet
+  holds the rotation; a broken aim (no target, an anchor without an offset, a
+  framing outside the picture) rejects the camera with the attribute's name. A
+  runtime pose command on an aimed camera is refused, as for a mounted one.
 
 - **Embodiment behavior:** `LunCoAvatarAPI` only marks the local avatar role. The
   initial interactive rig is generic Rust substrate; the avatar-specific

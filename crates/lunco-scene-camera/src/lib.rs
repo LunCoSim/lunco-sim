@@ -123,10 +123,14 @@ pub fn on_set_camera_look_at(
         return;
     };
     let current_pose = pose.as_deref().copied().unwrap_or_default();
-    if matches!(current_pose, CameraPoseMode::Mounted | CameraPoseMode::Path) {
+    if matches!(
+        current_pose,
+        CameraPoseMode::Mounted | CameraPoseMode::Path | CameraPoseMode::Aimed
+    ) {
         let owner = match current_pose {
             CameraPoseMode::Mounted => "mounted camera follower",
             CameraPoseMode::Path => "authored camera path",
+            CameraPoseMode::Aimed => "authored camera aim",
             _ => unreachable!(),
         };
         let message = format!("camera {entity:?} pose is owned by {owner}");

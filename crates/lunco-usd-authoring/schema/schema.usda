@@ -658,8 +658,28 @@ class "LunCoCameraAPI" (
         doc = "viewport participates in the main workbench view; sensor is an instrument camera and never becomes a window-view candidate."
     )
     uniform token lunco:cameraPose = "authored" (
-        allowedTokens = ["authored", "mounted"]
-        doc = "The sole pose authority. authored keeps USD hierarchy/animation; mounted is a rigid grid-direct follower of this camera's authored parent."
+        allowedTokens = ["authored", "mounted", "aimed"]
+        doc = "The sole pose authority. authored keeps USD hierarchy/animation; mounted is a rigid grid-direct follower of this camera's authored parent; aimed keeps lunco:cameraAim:target in the picture from the authored place or from lunco:cameraAim:anchor."
+    )
+    rel lunco:cameraAim:target (
+        doc = "The prim an aimed camera looks at. Required when lunco:cameraPose is aimed."
+    )
+    float2 lunco:cameraAim:framing = (0, 0) (
+        doc = "Where the target's origin sits in the picture of an aimed camera: fractions of half the picture's width and height from its centre, +x right and +y up. Each part lies between -1 and 1."
+    )
+    uniform token lunco:cameraAim:up = "scene" (
+        allowedTokens = ["scene", "target", "anchor"]
+        doc = "Which way is up in the picture of an aimed camera: +Y of the frame the camera lives in, of the target, or of the anchor (the authored parent when no anchor is authored)."
+    )
+    rel lunco:cameraAim:anchor (
+        doc = "Optional prim an aimed camera keeps its place from. Without it the camera keeps its authored place in its authored parent. Needs lunco:cameraAim:offset."
+    )
+    double3 lunco:cameraAim:offset (
+        doc = "Place of an aimed camera from the origin of lunco:cameraAim:anchor, in stage units."
+    )
+    uniform token lunco:cameraAim:offsetAxes = "scene" (
+        allowedTokens = ["scene", "anchor"]
+        doc = "The axes lunco:cameraAim:offset is measured along: scene keeps the camera's place without turning with the anchor, anchor makes it rigid with the anchor."
     )
 }
 

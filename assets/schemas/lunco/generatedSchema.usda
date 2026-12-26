@@ -249,7 +249,17 @@ class "LunCoCameraAPI"
         allowedTokens = ["viewport", "sensor"]
     )
     uniform token lunco:cameraPose = "authored" (
-        allowedTokens = ["authored", "mounted"]
+        allowedTokens = ["authored", "mounted", "aimed"]
+    )
+    rel lunco:cameraAim:target
+    float2 lunco:cameraAim:framing = (0.0, 0.0)
+    uniform token lunco:cameraAim:up = "scene" (
+        allowedTokens = ["scene", "target", "anchor"]
+    )
+    rel lunco:cameraAim:anchor
+    double3 lunco:cameraAim:offset
+    uniform token lunco:cameraAim:offsetAxes = "scene" (
+        allowedTokens = ["scene", "anchor"]
     )
 }
 

@@ -9,6 +9,7 @@
 //! facade in `lunco-usd-bevy`.
 
 pub mod camera;
+pub mod camera_aim;
 pub mod camera_mount;
 pub mod camera_path;
 pub mod camera_switch;
@@ -49,6 +50,7 @@ impl Plugin for UsdCameraPlugin {
             .init_scene_resource::<camera_path::CameraPathScanState>()
             .register_type::<lunco_camera_core::CameraPoseMode>()
             .register_type::<camera_track::CameraTrack>()
+            .register_type::<camera_aim::CameraAim>()
             .configure_sets(Update, UsdCameraProjectionSet)
             .add_observer(camera_switch::on_activate_camera)
             .add_observer(camera_switch::on_request_local_avatar_view)
@@ -84,6 +86,7 @@ impl Plugin for UsdCameraPlugin {
                 Update,
                 (
                     camera_mount::resolve_camera_mounts,
+                    camera_aim::resolve_aimed_cameras,
                     camera_path::resolve_camera_paths,
                     camera_switch::ensure_standalone_presentation
                         .run_if(camera_switch::scene_avatar_inputs_changed)
@@ -131,7 +134,13 @@ impl Plugin for UsdCameraPlugin {
             )
             .add_systems(
                 PostUpdate,
-                camera_mount::follow_mounted_cameras
+                (
+                    camera_mount::follow_mounted_cameras,
+                    // After the mount follower: an aimed camera may look at,
+                    // or keep its place from, something a mounted camera rides.
+                    camera_aim::aim_cameras,
+                )
+                    .chain()
                     .in_set(lunco_render::SceneCameraPoseSet)
                     .before(bevy::transform::TransformSystems::Propagate),
             );
