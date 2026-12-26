@@ -242,6 +242,12 @@ canonical summary of the shipped shape:
   - *Everything else* (interpolated proxies): kinematic, **velocity-driven** toward the
     snapshot curve each tick (not teleported), so motion enters contact resolution.
     Cosim-opaque bodies (`NotPredictable`) are never predicted.
+- **Proxy playback instant.** `ProxyPlaybackClock` renders proxies at host time minus a
+  delay, advancing at this peer's own fixed rate. Each snapshot arrival measures the
+  host-minus-local clock offset; the least-delayed arrival of the recent window stands for
+  the host clock, and the worst lateness of the recent arrivals is added to the 0.18 s
+  baseline delay (0.5 s at most). A late or early snapshot changes the delay through a
+  correction of at most 5 % of real time, so jitter never shows as a speed change.
 - **Correction is physics-space, never render-space.** A diverging reconciler does not touch
   `Transform`; it parks the delta in `PendingCorrection` and `drain_pending_corrections`
   (FixedUpdate, pre-solve) bleeds it into avian `Position`/`Rotation` at a hard cap

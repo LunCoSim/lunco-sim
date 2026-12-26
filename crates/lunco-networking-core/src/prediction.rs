@@ -123,69 +123,152 @@ struct InterpSample {
 #[derive(Resource, Default)]
 pub struct InterpBuffers(HashMap<u64, VecDeque<InterpSample>>);
 
-/// Render this far behind real time so two samples normally bracket the render
-/// instant to interpolate between (≈3–4 snapshots at the 20 Hz default). Higher
-/// = smoother under jitter (less buffer starvation → less reliance on
-/// extrapolation) but more visible lag on the bodies you watch. 0.18 keeps a
-/// fast-moving proxy reliably bracketed by two real samples so it lerps instead
-/// of extrapolate-then-snapping (~1 m jumps under the old 0.12).
+/// Render at least this far behind the host so two samples normally bracket the
+/// render instant to interpolate between (≈3–4 snapshots at the 20 Hz default).
+/// A link that delivers snapshots late adds its measured lateness on top, up to
+/// [`INTERP_DELAY_MAX`].
 const INTERP_DELAY: f64 = 0.18;
-/// Per-frame easing of the playback clock toward its target (`newest_gen −
-/// INTERP_DELAY`). The clock advances at real time between snapshots and is gently
-/// nudged so it tracks the host's tick stream without stepping. ~0.1 ⇒ smooth
-/// correction of small drift; large desyncs snap (see [`CLOCK_SNAP`]).
-const CLOCK_EASE: f64 = 0.1;
-/// If the playback clock is more than this far from its target (seconds), snap
-/// instead of easing — e.g. first sample, a long stall, or a tick discontinuity.
+/// Largest delay the playback clock grows to on a link with late snapshots. The
+/// per-body buffers ([`INTERP_MAX_SAMPLES`]) hold more history than this.
+const INTERP_DELAY_MAX: f64 = 0.5;
+/// Per-tick easing of the render instant toward its target. The target moves at
+/// real time, so this only absorbs a changed delay or a re-estimated host clock.
+const CLOCK_EASE: f64 = 0.03;
+/// Largest share of real time by which that easing may speed playback up or
+/// slow it down, so a correction is never seen as a lurch.
+const CLOCK_SLEW: f64 = 0.05;
+/// If the render instant is more than this far from its target (seconds), snap
+/// instead of easing — e.g. a long stall or a tick discontinuity.
 const CLOCK_SNAP: f64 = 1.0;
+/// Snapshot arrivals that define the host clock estimate (about 3 s at 20 Hz).
+const CLOCK_OFFSET_WINDOW: usize = 64;
+/// Snapshot arrivals whose worst lateness sets the delay (about 25 s at 20 Hz).
+/// The delay holds for that long after a late arrival, so lateness that recurs
+/// within the window never starves the buffer.
+const LATENESS_WINDOW: usize = 512;
 
-/// Shared interpolation playback clock, in the host-tick timebase (anchored to the
-/// snapshot stream, NOT wall time). Was a pair of `Local`s private to
-/// [`interpolate_proxies`]; promoted to a resource so the upcoming
-/// `drive_kinematic_proxies` (FixedUpdate) and `interpolate_proxies` (render) read
-/// **one** render instant — otherwise the physics-driven `RigidBody` proxies and
-/// the Transform-written `RigidBody`-less proxies would sample two slightly
-/// different clocks and drift apart.
+/// Shared interpolation playback clock, in the host-tick timebase.
 ///
-/// `t` is the current render instant (seconds, host-tick timebase); `init` guards
-/// the first-sample snap. Advanced once per fixed tick by
-/// [`advance_playback_clock`].
-#[derive(Resource, Clone, Copy, Debug, Default)]
+/// `t` is the render instant that `drive_kinematic_proxies` (FixedUpdate) and
+/// `interpolate_proxies` (render) both read, so physics-driven and
+/// Transform-written proxies sample one instant.
+///
+/// The clock runs at this peer's own fixed rate. Each snapshot arrival
+/// ([`Self::observe_arrival`], from `ingest_snapshots`) measures the offset
+/// between the host's generation time and this peer's simulation time, which is
+/// the fixed clock's elapsed time plus the time it has yet to step
+/// ([`simulation_now`]). The largest offset of the recent window is the
+/// least-delayed arrival and stands for the host clock.
+/// How far later than that the other snapshots arrive is the link's lateness,
+/// and the render instant stays that much further behind. The arrival time of
+/// one snapshot therefore never changes the playback speed by more than
+/// [`CLOCK_SLEW`].
+#[derive(Resource, Clone, Debug)]
 pub struct ProxyPlaybackClock {
+    /// Render instant (seconds, host-tick timebase), never past the freshest sample.
     pub t: f64,
     pub init: bool,
+    /// Render instant before the freshest-sample bound, advancing at real time.
+    free: f64,
+    /// Freshest host generation time seen.
+    newest: f64,
+    /// Host-minus-local offsets of the latest arrivals, as a ring.
+    offsets: [f64; CLOCK_OFFSET_WINDOW],
+    /// Lateness of the latest arrivals against the host clock estimate, as a ring.
+    lateness: [f64; LATENESS_WINDOW],
+    /// Arrivals observed since the clock was reset.
+    arrivals: usize,
 }
 
-/// Advance the shared playback clock toward `newest_gen − INTERP_DELAY` by `dt`
-/// seconds (snap on first sample / large desync, else ease). Returns
+impl Default for ProxyPlaybackClock {
+    fn default() -> Self {
+        Self {
+            t: 0.0,
+            init: false,
+            free: 0.0,
+            newest: f64::NEG_INFINITY,
+            offsets: [0.0; CLOCK_OFFSET_WINDOW],
+            lateness: [0.0; LATENESS_WINDOW],
+            arrivals: 0,
+        }
+    }
+}
+
+impl ProxyPlaybackClock {
+    /// Interpolation delay in force: the baseline plus the measured lateness.
+    pub fn delay(&self) -> f64 {
+        let lateness = self.lateness[..self.arrivals.min(LATENESS_WINDOW)]
+            .iter()
+            .copied()
+            .fold(0.0, f64::max);
+        (INTERP_DELAY + lateness).min(INTERP_DELAY_MAX)
+    }
+
+    fn host_offset(&self) -> f64 {
+        self.offsets[..self.arrivals.min(CLOCK_OFFSET_WINDOW)]
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max)
+    }
+
+    /// Record that a snapshot generated at host time `gen_t` arrived at local
+    /// simulation time `now`. Only a snapshot fresher than every earlier one is
+    /// a measurement.
+    pub fn observe_arrival(&mut self, gen_t: f64, now: f64) {
+        if !gen_t.is_finite() || gen_t <= self.newest {
+            return;
+        }
+        let offset = gen_t - now;
+        let lateness = if self.arrivals > 0 {
+            (self.host_offset() - offset).max(0.0)
+        } else {
+            0.0
+        };
+        self.offsets[self.arrivals % CLOCK_OFFSET_WINDOW] = offset;
+        self.lateness[self.arrivals % LATENESS_WINDOW] = lateness;
+        self.arrivals += 1;
+        self.newest = gen_t;
+    }
+}
+
+/// This peer's simulation time now: what the fixed clock has stepped plus what
+/// it has accumulated and not stepped yet. A burst of catch-up ticks or a
+/// backlog therefore does not move it.
+fn simulation_now(fixed: &Time<Fixed>) -> f64 {
+    fixed.elapsed_secs_f64() + fixed.overstep().as_secs_f64()
+}
+
+/// Advance the shared playback clock by one fixed tick of `dt` seconds that
+/// ends at local simulation time `now`. Returns
 /// `(render_instant, snapped)` — `snapped == true` on the first sample or a large
 /// desync, which the FixedUpdate driver turns into a teleport instead of a
-/// velocity command. `None` if there are no samples yet. Pure given its args so it
-/// is unit-testable. `newest_gen` is the freshest host generation time across all
-/// buffered bodies (the busiest body anchors the clock — a resting body stops
-/// emitting). Advanced once per fixed tick by `drive_kinematic_proxies`.
+/// velocity command. `None` until a snapshot arrival has been observed. Pure
+/// given its args so it is unit-testable. `newest_gen` is the freshest host
+/// generation time across all buffered bodies (the busiest body anchors the
+/// clock — a resting body stops emitting). Advanced once per fixed tick by
+/// `drive_kinematic_proxies`.
 fn advance_playback_clock(
     clock: &mut ProxyPlaybackClock,
     newest_gen: f64,
+    now: f64,
     dt: f64,
 ) -> Option<(f64, bool)> {
-    if !newest_gen.is_finite() {
+    if !newest_gen.is_finite() || clock.arrivals == 0 {
         return None; // no samples yet
     }
-    let target = newest_gen - INTERP_DELAY;
-    let snapped = !clock.init || (target - clock.t).abs() > CLOCK_SNAP;
+    let target = now + clock.host_offset() - clock.delay();
+    let snapped = !clock.init || (target - (clock.free + dt)).abs() > CLOCK_SNAP;
     if snapped {
         // First run, or a large desync (long stall / tick discontinuity): snap.
-        clock.t = target;
+        clock.free = target;
         clock.init = true;
     } else {
-        clock.t += dt;
-        clock.t += (target - clock.t) * CLOCK_EASE;
-        // Never render past the freshest sample we hold.
-        if clock.t > newest_gen {
-            clock.t = newest_gen;
-        }
+        clock.free += dt;
+        let slew = CLOCK_SLEW * dt;
+        clock.free += ((target - clock.free) * CLOCK_EASE).clamp(-slew, slew);
     }
+    // Never render past the freshest sample we hold.
+    clock.t = clock.free.min(newest_gen);
     Some((clock.t, snapped))
 }
 
@@ -328,10 +411,13 @@ pub fn ingest_snapshots(
     mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
     mut holds: Option<ResMut<lunco_physics::PhysicsHolds>>,
     timeline: Res<lunco_core_runtime::SimulationTimeline>,
+    fixed: Res<Time<Fixed>>,
+    mut clock: ResMut<ProxyPlaybackClock>,
 ) {
     if snaps.0.is_empty() {
         return;
     }
+    let mut freshest = f64::NEG_INFINITY;
     // Drain in place — the body writes only into `buffers` (a separate
     // resource), never back into `snaps`, so the `.collect::<Vec<_>>()`
     // was a pure-waste allocation per ingest (CQ-216).
@@ -376,6 +462,7 @@ pub fn ingest_snapshots(
         if buf.back().is_some_and(|last| gen_t <= last.gen_t) {
             continue;
         }
+        freshest = freshest.max(gen_t);
         buf.push_back(InterpSample {
             gen_t,
             pos: Vec3::from(s.t),
@@ -391,6 +478,7 @@ pub fn ingest_snapshots(
             buf.pop_front();
         }
     }
+    clock.observe_arrival(freshest, simulation_now(&fixed));
 }
 
 /// L1: free a despawned proxy's interpolation buffer. `ingest_snapshots` inserts a
@@ -563,6 +651,7 @@ pub fn drive_kinematic_proxies(
     buffers: Res<InterpBuffers>,
     mut clock: ResMut<ProxyPlaybackClock>,
     timeline: Res<lunco_core_runtime::SimulationTimeline>,
+    fixed: Res<Time<Fixed>>,
     // Excluded: locally-simulated bodies (owned rover, predicted props) run their
     // own Dynamic step + reconcile, not curve-following.
     q_local_sim: Query<
@@ -597,9 +686,12 @@ pub fn drive_kinematic_proxies(
         .filter_map(|b| b.back())
         .map(|s| s.gen_t)
         .fold(f64::NEG_INFINITY, f64::max);
-    let Some((render_t, snapped)) =
-        advance_playback_clock(&mut clock, newest_gen, timeline.secs_per_tick())
-    else {
+    let Some((render_t, snapped)) = advance_playback_clock(
+        &mut clock,
+        newest_gen,
+        fixed.elapsed_secs_f64(),
+        timeline.secs_per_tick(),
+    ) else {
         return; // no samples yet
     };
     for (gid, buf) in buffers.0.iter() {
@@ -2959,6 +3051,130 @@ mod tests {
 #[cfg(test)]
 mod pose_write_tests {
     use super::*;
+
+    /// Run the playback clock against 20 Hz snapshots whose k-th arrival is
+    /// `delay(k)` seconds after its generation time. Returns, per tick after the
+    /// warm-up, the render-instant step and whether the instant was held back by
+    /// the freshest sample.
+    fn play(
+        clock: &mut ProxyPlaybackClock,
+        seconds: f64,
+        warm_up: f64,
+        delay: impl Fn(usize) -> Option<f64>,
+    ) -> (Vec<f64>, usize) {
+        let dt = 1.0 / 60.0;
+        let mut steps = Vec::new();
+        let mut starved = 0;
+        let mut newest = f64::NEG_INFINITY;
+        let mut last_t = None;
+        for tick in 1..=(seconds / dt) as usize {
+            let now = tick as f64 * dt;
+            for k in 0..=(now / 0.05) as usize {
+                let generated = k as f64 * 0.05;
+                if delay(k).is_some_and(|late| generated + late <= now) {
+                    newest = newest.max(generated);
+                }
+            }
+            clock.observe_arrival(newest, now);
+            let Some((t, snapped)) = advance_playback_clock(clock, newest, now, dt) else {
+                continue;
+            };
+            if now > warm_up {
+                assert!(!snapped, "a steady stream never snaps");
+                if let Some(last) = last_t {
+                    steps.push(t - last);
+                }
+                starved += usize::from(t >= newest);
+            }
+            last_t = Some(t);
+        }
+        (steps, starved)
+    }
+
+    #[test]
+    fn playback_runs_at_real_time_whatever_the_arrival_jitter() {
+        // Arrivals 40–160 ms after generation, in an irregular pattern.
+        let late = |k: usize| Some(0.04 + 0.12 * ((k * 7919) % 13) as f64 / 12.0);
+        let mut clock = ProxyPlaybackClock::default();
+        let (steps, starved) = play(&mut clock, 30.0, 5.0, late);
+        let dt = 1.0 / 60.0;
+        for step in &steps {
+            assert!(
+                (step / dt - 1.0).abs() <= CLOCK_SLEW + 1e-9,
+                "playback speed left real time: {}",
+                step / dt
+            );
+        }
+        assert_eq!(starved, 0, "the delay covers the measured lateness");
+        // 0.12 s of lateness on top of the baseline.
+        assert!((clock.delay() - (INTERP_DELAY + 0.12)).abs() < 0.03);
+    }
+
+    #[test]
+    fn playback_measures_no_lateness_from_bursts_of_catch_up_ticks() {
+        // Frames of 100 ms: six ticks run in a burst, then the frame's snapshots
+        // are received at the true local time.
+        let dt = 1.0 / 60.0;
+        let mut clock = ProxyPlaybackClock::default();
+        let mut stepped = 0.0;
+        for frame in 1..=200 {
+            let now = frame as f64 * 0.1;
+            let newest = ((now - 0.02) / 0.05).floor() * 0.05;
+            while stepped + dt <= now + 1e-9 {
+                stepped += dt;
+                advance_playback_clock(&mut clock, newest - 0.05, stepped, dt);
+            }
+            clock.observe_arrival(newest, now);
+        }
+        assert!(
+            clock.delay() < INTERP_DELAY + 1e-9,
+            "delay {}",
+            clock.delay()
+        );
+    }
+
+    #[test]
+    fn playback_keeps_the_baseline_delay_on_a_steady_link() {
+        let mut clock = ProxyPlaybackClock::default();
+        let (_, starved) = play(&mut clock, 20.0, 2.0, |_| Some(0.02));
+        assert_eq!(starved, 0);
+        // Arrivals are seen at tick boundaries, so one tick of lateness at most.
+        assert!(clock.delay() < INTERP_DELAY + 1.0 / 60.0 + 1e-9);
+    }
+
+    #[test]
+    fn playback_resumes_on_time_after_a_quiet_stream() {
+        // Nothing moves on the host between 5 s and 9 s, so nothing is sent.
+        let quiet = |k: usize| (!(100..180).contains(&k)).then_some(0.03);
+        let mut clock = ProxyPlaybackClock::default();
+        let dt = 1.0 / 60.0;
+        let mut newest = f64::NEG_INFINITY;
+        for tick in 1..=(12.0 / dt) as usize {
+            let now = tick as f64 * dt;
+            for k in 0..=(now / 0.05) as usize {
+                let generated = k as f64 * 0.05;
+                if quiet(k).is_some_and(|late| generated + late <= now) {
+                    newest = newest.max(generated);
+                }
+            }
+            clock.observe_arrival(newest, now);
+            let Some((t, snapped)) = advance_playback_clock(&mut clock, newest, now, dt) else {
+                continue;
+            };
+            if now > 1.0 {
+                assert!(!snapped);
+            }
+            if now > 9.3 {
+                // Host time is `now - 0.03`; the render instant is the delay behind.
+                let behind = now - 0.03 - t;
+                assert!(
+                    (behind - clock.delay()).abs() < 0.03,
+                    "render instant is {behind} s behind the host at {now} s"
+                );
+            }
+        }
+    }
+
     use bevy::ecs::system::RunSystemOnce;
 
     fn registry_with(world: &mut World, e: Entity, gid: u64) {
@@ -3093,6 +3309,7 @@ mod pose_write_tests {
         world.insert_resource(ProxyPlaybackClock {
             t: -INTERP_DELAY,
             init: true,
+            ..Default::default()
         });
 
         let gid = 0x00AB_0002u64;
@@ -3156,12 +3373,14 @@ mod pose_write_tests {
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.init_resource::<InterpBuffers>();
         world.init_resource::<IncomingSnapshots>();
+        world.init_resource::<Time<Fixed>>();
         // newest_gen 0.50 − INTERP_DELAY 0.18 = 0.32 render instant (the clock is
         // external now; seat it where the old self-advancing clock would have eased
         // to on first sight).
         world.insert_resource(ProxyPlaybackClock {
             t: 0.32,
             init: true,
+            ..Default::default()
         });
 
         let gid = 0x00AB_0003u64;
@@ -3241,7 +3460,11 @@ mod pose_write_tests {
             connected: true,
             ..Default::default()
         });
-        world.insert_resource(ProxyPlaybackClock { t: 0.5, init: true });
+        world.insert_resource(ProxyPlaybackClock {
+            t: 0.5,
+            init: true,
+            ..Default::default()
+        });
 
         let gid = 0x00BB_0001u64;
         let e = world
@@ -3302,7 +3525,11 @@ mod pose_write_tests {
             connected: true,
             ..Default::default()
         });
-        world.insert_resource(ProxyPlaybackClock { t: 0.5, init: true });
+        world.insert_resource(ProxyPlaybackClock {
+            t: 0.5,
+            init: true,
+            ..Default::default()
+        });
 
         let gid = 0x00BB_0002u64;
         let local_vel = DVec3::new(5.0, 0.0, 0.0); // the prop's own local velocity
