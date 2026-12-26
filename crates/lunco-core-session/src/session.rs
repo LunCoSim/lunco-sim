@@ -497,39 +497,39 @@ pub struct PredictedDynamic;
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct NotPredictable;
 
-/// **Articulated-body guard:** this entity is the ROOT of a multi-body assembly
-/// whose child rigid bodies are joined to it by physics joints (a *Physical*
-/// rover: chassis + wheels on `RevoluteJoint`s). Its child links ARE now
-/// per-link replicated ([`ArticulatedLink`] + [`NetReplicate`]), so a remote
-/// client renders the host's true articulation. The root must still **never be
-/// single-body predicted** on a client: making only the chassis `Dynamic` and
-/// state-reconciling its pose/velocity each snapshot — while the jointed wheels
-/// follow their own snapshot streams — violates the joint constraints every
-/// snapshot, and the solver injects energy until the rover flips. Instead a
-/// remote articulated rover is a fully pose-forced assembly: a *kinematic proxy*
-/// chassis AND kinematic-proxy wheels, each driven by its own snapshot stream
-/// (the inter-link joints are inert between two kinematic bodies), so it
-/// physically cannot flip (`maintain_predicted_vehicles` excludes
-/// `With<ArticulatedVehicle>`). Derived declaratively from the USD joint graph
-/// (a `PhysicsRevoluteJoint` `physics:body0` target / `PhysicsArticulationRootAPI`
-/// prim) by `lunco-usd-sim`'s `process_usd_sim_prims` on both peers; only the
-/// client reads it. Single-body (raycast) rovers never carry it and predict normally.
+/// **Articulated-body guard:** this entity is the ROOT of a vehicle: a
+/// multi-body assembly whose other rigid bodies are joined below it by physics
+/// joints (chassis, then suspension sliders, knuckles or rockers, then wheels).
+/// The root must **never be single-body predicted** on a client: making only the
+/// chassis `Dynamic` and state-reconciling its pose/velocity each snapshot while
+/// the jointed links stay pose-forced violates the joint constraints every
+/// snapshot, and the solver injects energy until the rover flips. A remote
+/// vehicle is therefore a fully pose-forced assembly: a *kinematic proxy* root
+/// and kinematic links (the joints are inert between two kinematic bodies), so
+/// it physically cannot flip (`maintain_predicted_vehicles` excludes
+/// `With<ArticulatedVehicle>`). The vehicle a client drives is simulated locally
+/// as a whole: the root and every link.
+///
+/// Derived declaratively from the USD joint graph by `lunco-usd-sim`'s
+/// `process_usd_sim_prims` on both peers: the root of a joint tree that carries a
+/// declared vehicle wheel, or a `PhysicsArticulationRootAPI` prim. Only the
+/// client reads it. Single-body (raycast) rovers never carry it and predict
+/// normally.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct ArticulatedVehicle;
 
-/// **Articulated child link:** this entity is a *wheel* (or other jointed child
-/// body) of an [`ArticulatedVehicle`] root, and is itself per-link replicated.
-/// Derived from the USD joint graph (the prim is a `PhysicsRevoluteJoint`
-/// `physics:body1` target) by `lunco-usd-sim`'s `process_usd_sim_prims`; the
-/// default membership pass (`apply_net_replication`) then adds [`NetReplicate`].
-/// It exists to disambiguate a replicated wheel from the replicated chassis:
-/// - `maintain_owned_locally` skips it (a wheel is never owned in the registry —
-///   only the chassis gid is claimed — so without this it would strip the
-///   `OwnedLocally` that `propagate_owned_to_wheels` mirrors onto owned wheels,
-///   and the two systems would fight every frame);
-/// - `propagate_owned_to_wheels` selects exactly these links and mirrors the
-///   parent chassis's `OwnedLocally` onto them, so an owned rover's wheels run
-///   local predicted physics instead of becoming kinematic snapshot proxies.
+/// **Articulated link:** this entity is a rigid body jointed, directly or through
+/// other links, below an [`ArticulatedVehicle`] root. Derived from the USD joint
+/// graph by `lunco-usd-sim`'s `process_usd_sim_prims`.
+/// - `maintain_owned_locally` skips it: a link is never owned in the registry
+///   (only the root's gid is claimed), so without this it would strip the
+///   `OwnedLocally` that `propagate_owned_to_links` mirrors onto it.
+/// - `propagate_owned_to_links` mirrors the root's `OwnedLocally` onto it, so an
+///   owned vehicle's links run local predicted physics instead of being
+///   pose-forced.
+///
+/// A link replicates like any other body, except a wheel, which carries
+/// [`NetExcluded`] because a client reconstructs a proxy wheel from its chassis.
 ///
 /// Always-on substrate; only the client reads it. Stamped on both peers.
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -710,8 +710,8 @@ pub struct VesselInputLog {
     pub next_seq: u32,
     /// Unacked input frames, oldest first (the reconcile drops `seq <= acked`).
     pub frames: VecDeque<InputFrame>,
-    /// Client-only: the most recent `SimTick` at which THIS peer supplied
-    /// **nonzero** control input to this vessel. Prediction membership keys off it
+    /// Client-only: the most recent `SimTick` at which THIS peer supplied or
+    /// still held **nonzero** control input to this vessel. Prediction membership keys off it
     /// (computability, not ownership — see design in git history): a
     /// vessel you possess but are *not actively driving* is dominated by external
     /// forces you can't reproduce locally, so it must fall back to the interpolated
@@ -719,6 +719,10 @@ pub struct VesselInputLog {
     /// Stamped regardless of `OwnedLocally` so the first nonzero frame can
     /// *bootstrap* prediction. `0` = never driven by this peer.
     pub last_active_tick: u64,
+    /// Client-only: `(seq, step)` for the newest acknowledged frame and every
+    /// frame after it, where `step` is the local prediction step that first
+    /// integrated the frame.
+    pub integrated: VecDeque<(u32, u64)>,
 }
 
 /// Client-side unacked input logs keyed by [`lunco_core::GlobalEntityId`] raw `u64`.
@@ -2221,6 +2225,9 @@ pub struct AppliedSlot {
     pub owner: Option<SessionId>,
     /// Highest `seq` from that owner the host has actually **integrated** (0 = none).
     pub seq: u32,
+    /// The host tick whose physics step first integrated `seq` (0 = no step has
+    /// run since `seq` was recorded).
+    pub first_step: u64,
 }
 
 /// Largest forward `seq` jump the host will accept in one step.
@@ -2280,7 +2287,11 @@ impl AppliedInputSeq {
     pub fn record(&mut self, gid: u64, owner: Option<SessionId>, seq: u32) {
         let slot = self.slots.entry(gid).or_default();
         if slot.owner != owner {
-            *slot = AppliedSlot { owner, seq: 0 };
+            *slot = AppliedSlot {
+                owner,
+                seq: 0,
+                first_step: 0,
+            };
         }
         // The FIRST seq of a stream is the baseline and is taken as given: a client's
         // `seq` counter is per (vessel, client) and does NOT restart when the vessel
@@ -2292,9 +2303,34 @@ impl AppliedInputSeq {
         // out of reach. A hostile FIRST seq (e.g. `u32::MAX`) can only strand the
         // sender's own prediction on the vessel it possesses, and is cleared the
         // moment the vessel changes hands.
-        if slot.seq == 0 || (seq > slot.seq && seq - slot.seq <= MAX_SEQ_JUMP) {
-            slot.seq = slot.seq.max(seq);
+        if (slot.seq == 0 || (seq > slot.seq && seq - slot.seq <= MAX_SEQ_JUMP)) && seq > slot.seq {
+            slot.seq = seq;
+            slot.first_step = 0;
         }
+    }
+
+    /// Mark every recorded input that no step has integrated yet as first
+    /// integrated by the step of `tick`. Called once per fixed tick after the
+    /// physics step.
+    pub fn stamp_integrated(&mut self, tick: u64) {
+        for slot in self.slots.values_mut() {
+            if slot.seq != 0 && slot.first_step == 0 {
+                slot.first_step = tick;
+            }
+        }
+    }
+
+    /// How many physics steps, up to and including the step of `tick`, have
+    /// integrated the acknowledged input of `gid` (0 = none yet). The owning
+    /// client compares a snapshot with its own prediction the same number of
+    /// steps after it integrated that input.
+    pub fn input_steps(&self, gid: u64, tick: u64) -> u32 {
+        self.slots
+            .get(&gid)
+            .filter(|slot| slot.first_step != 0 && tick >= slot.first_step)
+            .map_or(0, |slot| {
+                u32::try_from(tick - slot.first_step + 1).unwrap_or(u32::MAX)
+            })
     }
 
     /// Re-key every slot against the authoritative ownership table, zeroing the
@@ -2306,7 +2342,11 @@ impl AppliedInputSeq {
         for (&gid, slot) in self.slots.iter_mut() {
             let owner = registry.owner_of(gid);
             if slot.owner != owner {
-                *slot = AppliedSlot { owner, seq: 0 };
+                *slot = AppliedSlot {
+                    owner,
+                    seq: 0,
+                    first_step: 0,
+                };
             }
         }
     }
@@ -3145,6 +3185,28 @@ mod tests {
         applied.record(R1, Some(B), 1);
         assert_eq!(applied.ack(R1), 1, "B's seq stream is its own, not A's");
         assert_eq!(applied.slot(R1).owner, Some(B));
+    }
+
+    /// The acknowledgement says how many steps have integrated the input, so the
+    /// owning client can place a snapshot on its own prediction timeline.
+    #[test]
+    fn ack_counts_the_steps_that_integrated_the_input() {
+        let mut applied = AppliedInputSeq::default();
+        applied.record(R1, Some(A), 3);
+        assert_eq!(applied.input_steps(R1, 100), 0, "no step has run yet");
+        applied.stamp_integrated(100);
+        assert_eq!(applied.input_steps(R1, 100), 1);
+        assert_eq!(applied.input_steps(R1, 105), 6);
+        // A later tick's stamp does not move the first step of the same input.
+        applied.stamp_integrated(101);
+        assert_eq!(applied.input_steps(R1, 105), 6);
+        // A newer input starts its own count at the next step.
+        applied.record(R1, Some(A), 4);
+        assert_eq!(applied.input_steps(R1, 105), 0);
+        applied.stamp_integrated(106);
+        assert_eq!(applied.input_steps(R1, 106), 1);
+        // A body with no input stream reports none.
+        assert_eq!(applied.input_steps(R2, 106), 0);
     }
 
     /// A hostile (or corrupt) `SetPorts { seq: u32::MAX }` used to poison the gid

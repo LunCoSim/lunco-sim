@@ -39,15 +39,14 @@ pub struct ReconcileParams {
 impl Default for ReconcileParams {
     fn default() -> Self {
         Self {
-            // Dead-zone: tolerate small prediction divergence instead of nudging
-            // every ack. Measured free-driving divergence is ~13–27 cm / 2–6° per
-            // 20 Hz ack — well-predicted, but the old 0.25 m / 1.7° thresholds fired
-            // a tiny correction on nearly EVERY ack, and at 20 Hz that out-paces the
-            // render smoothing → a continuous wobble even with nothing touching the
-            // rover. Widened so ordinary noise reads as InSync (no pull); genuine
-            // divergence past these still corrects, gross past `snap_pos` still snaps.
-            eps_pos: 0.40,
-            eps_rot: 0.10, // ≈5.7°
+            // Dead-zone. The comparison is made at the same instant on both
+            // timelines, so what is left is the real prediction error: a few
+            // millimetres of wire quantization on a rover that tracks the host,
+            // growing by about half a percent of the distance driven. Below the
+            // dead-zone nothing is corrected; above it the error is drained in
+            // small steps.
+            eps_pos: 0.03,
+            eps_rot: 0.02, // ≈1.1°
             snap_pos: 6.0,
             blend: 0.3,
         }
@@ -205,7 +204,7 @@ mod tests {
         assert!(matches!(big, Reconciliation::Correct { .. }));
         // once the prediction lands within eps of auth → InSync
         let converged = reconcile_decision(
-            Vec3::new(1.9, 0.0, 0.0),
+            Vec3::new(1.99, 0.0, 0.0),
             Quat::IDENTITY,
             current,
             Quat::IDENTITY,

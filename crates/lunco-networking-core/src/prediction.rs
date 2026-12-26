@@ -114,6 +114,9 @@ struct InterpSample {
     /// Highest input seq the host applied for this gid as of this snapshot (the
     /// reconcile ack). 0 = none.
     last_input_seq: u32,
+    /// How many of the host's physics steps, including this snapshot's, have
+    /// integrated `last_input_seq` (0 = none).
+    input_steps: u32,
 }
 
 /// Per-[`lunco_core::GlobalEntityId`] ring of recent snapshot samples. The
@@ -473,6 +476,7 @@ pub fn ingest_snapshots(
             lv: linear,
             av: angular,
             last_input_seq: s.last_input_seq,
+            input_steps: s.input_steps,
         });
         while buf.len() > INTERP_MAX_SAMPLES {
             buf.pop_front();
@@ -874,7 +878,8 @@ pub fn maintain_owned_locally(
     // must interpolate as a normal proxy — else it free-runs local physics with no
     // working correction ("pushed without contact").
     tick: Res<lunco_core_runtime::SimTick>,
-    input_log: Res<lunco_core_session::OwnedInputLog>,
+    mut input_log: ResMut<lunco_core_session::OwnedInputLog>,
+    holds: Res<lunco_cosim_core::PortHolds>,
     // Freshest authoritative snapshot per gid — the seed for a newly-promoted
     // predicted body (see the promote arm). The deterministic replay contract means
     // aligning the prediction's START to authority makes
@@ -891,7 +896,7 @@ pub fn maintain_owned_locally(
         ),
         // Skip articulated wheels: they are never owned in the registry (only the
         // chassis gid is claimed), so this system would strip the `OwnedLocally`
-        // that `propagate_owned_to_wheels` mirrors onto an owned rover's wheels.
+        // that `propagate_owned_to_links` mirrors onto an owned rover's wheels.
         (
             With<lunco_core_session::NetReplicate>,
             Without<lunco_core_session::ArticulatedLink>,
@@ -907,6 +912,16 @@ pub fn maintain_owned_locally(
         // Kinematic↔Dynamic; when it does lapse the body cleanly returns to
         // interpolation (`force_kinematic_proxies` re-pins it).
         let owns = reg.owns(local.0, gid.get());
+        // A control level this peer still holds drives the body on every tick,
+        // whether or not a new input frame was written, so the grace window
+        // starts when the last level is released.
+        if owns
+            && holds.holds_control_above(e, lunco_core_session::PREDICTION_INPUT_ACTIVITY_EPS)
+            && let Some(log) = input_log.0.get_mut(&gid.get())
+            && log.last_active_tick != 0
+        {
+            log.last_active_tick = tick.0;
+        }
         let last_active = input_log
             .0
             .get(&gid.get())
@@ -978,58 +993,57 @@ pub fn maintain_owned_locally(
     }
 }
 
-/// Client-only: mirror an [`lunco_core_session::ArticulatedVehicle`] chassis's
-/// [`lunco_core_session::OwnedLocally`] state onto its wheels ([`lunco_core_session::ArticulatedLink`]).
+/// Client-only: hand an owned vehicle's local simulation down to its links.
 ///
-/// With per-link replication the wheels carry [`lunco_core_session::NetReplicate`], so by
-/// default a client would pin them `Kinematic` and snapshot-drive them
-/// (`force_kinematic_proxies` / `drive_kinematic_proxies`). That is correct for a
-/// *remote* rover (a fully pose-forced assembly), but WRONG for the rover this
-/// client possesses and drives: its chassis runs local predicted physics
-/// (`maintain_owned_locally`), and its wheels must run the **same** local physics
-/// (real joints + drive motors) — otherwise the wheels of the rover you are
-/// driving freeze while the chassis predicts.
+/// A vehicle is an [`lunco_core_session::ArticulatedVehicle`] root and the
+/// [`lunco_core_session::ArticulatedLink`] bodies jointed below it (suspension
+/// sliders, knuckles, rockers, wheels). For a *remote* vehicle every one of them
+/// is pose-forced. For the vehicle this client drives the root runs local
+/// predicted physics (`maintain_owned_locally`), and every link must run the
+/// **same** local physics (real joints, drive motors, tire contact): a link left
+/// pose-forced drags the root along the host's delayed curve through its joint.
 ///
-/// `OwnedLocally` is the marker every proxy seam already keys off, so mirroring it
-/// onto the wheels excludes them from the kinematic-proxy path
+/// `OwnedLocally` is the marker every proxy seam keys off, so mirroring it onto
+/// the links excludes them from the kinematic-proxy path
 /// (`force_kinematic_proxies`' `Without<OwnedLocally>` + `drive_kinematic_proxies`'
-/// `q_local_sim`) exactly like the chassis. Runs right after
-/// `maintain_owned_locally`; one fixed/Update tick of latency on a possession flip
-/// is imperceptible and self-corrects. Wheel→chassis is read from `ChildOf` (the
-/// wheel keeps its chassis parent), so this needs no `lunco-usd-sim` types.
-pub fn propagate_owned_to_wheels(
+/// `q_local_sim`) exactly like the root. Runs right after
+/// `maintain_owned_locally`; one tick of latency on a possession flip
+/// self-corrects. A link finds its vehicle as its nearest
+/// `ArticulatedVehicle` ancestor.
+pub fn propagate_owned_to_links(
     role: Res<lunco_core_session::NetworkRole>,
-    q_owned_chassis: Query<
-        (),
-        (
-            With<lunco_core_session::OwnedLocally>,
-            With<lunco_core_session::ArticulatedVehicle>,
-        ),
+    q_vehicles: Query<
+        Has<lunco_core_session::OwnedLocally>,
+        With<lunco_core_session::ArticulatedVehicle>,
     >,
-    q_wheels: Query<
-        (Entity, &ChildOf, Has<lunco_core_session::OwnedLocally>),
+    q_links: Query<
+        (Entity, Has<lunco_core_session::OwnedLocally>),
         With<lunco_core_session::ArticulatedLink>,
     >,
+    q_parents: Query<&ChildOf>,
     mut commands: Commands,
 ) {
     if !matches!(*role, lunco_core_session::NetworkRole::Client) {
         return;
     }
-    for (e, child_of, has_marker) in q_wheels.iter() {
-        let owned = q_owned_chassis.contains(child_of.parent());
+    for (e, has_marker) in q_links.iter() {
+        let owned = q_parents
+            .iter_ancestors(e)
+            .find_map(|ancestor| q_vehicles.get(ancestor).ok())
+            .unwrap_or(false);
         match (owned, has_marker) {
             (true, false) => {
-                // Chassis just became owned: claim the wheel for local physics.
-                // Restore `Dynamic` too — the wheel may have been pinned
-                // `Kinematic` for many frames as a proxy (mirrors the chassis
-                // restore in `maintain_owned_locally`).
+                // The vehicle just became owned: claim the link for local
+                // physics. Restore `Dynamic` too, because the link was pinned
+                // `Kinematic` as a proxy (mirrors the root's restore in
+                // `maintain_owned_locally`).
                 commands
                     .entity(e)
                     .try_insert((lunco_core_session::OwnedLocally, RigidBody::Dynamic));
             }
             (false, true) => {
-                // Chassis released: hand the wheel back to the snapshot-driven
-                // proxy path (`force_kinematic_proxies` re-pins it `Kinematic`).
+                // The vehicle was released: hand the link back to the proxy
+                // path, which pins it `Kinematic` again.
                 commands
                     .entity(e)
                     .remove::<lunco_core_session::OwnedLocally>();
@@ -1266,57 +1280,95 @@ fn predicts_locally(owns: bool, last_active: u64, now: u64, grace: u64) -> bool 
 // `ReconcileParams::default()` — the single source of truth shared by this live
 // system and the `reconcile` unit tests (no avian/render build needed to test).
 
-/// One recorded predicted state of the owned rover after the fixed step that
-/// applied input `seq`. Compared against the authoritative snapshot acking that
-/// same `seq` — apples-to-apples, so the latency lead cancels.
+/// One recorded predicted state of the owned rover after one local fixed step.
+/// The pose is the one the body reaches once its parked correction has drained,
+/// so the history is the trajectory the corrections already account for.
 #[derive(Clone, Copy)]
 struct PredictedState {
-    seq: u32,
+    step: u64,
     pos: Vec3,
     rot: Quat,
+    lv: DVec3,
+    av: DVec3,
 }
 
-/// Per-vessel predicted-state history + the highest seq we've reconciled. Keyed
-/// by [`lunco_core::GlobalEntityId`] raw `u64`. Client-only; empty otherwise.
+/// Per-vessel predicted-state history. Keyed by [`lunco_core::GlobalEntityId`]
+/// raw `u64`. Client-only; empty otherwise.
 #[derive(Default)]
 struct BodyPredictionLog {
     ring: VecDeque<PredictedState>,
+    /// The highest input seq the host has acknowledged to this peer.
     last_reconciled: u32,
+    /// Host generation time of the newest snapshot already reconciled.
+    last_sample: Option<f64>,
+}
+
+impl BodyPredictionLog {
+    /// Move the whole recorded trajectory by a correction that was just parked.
+    fn shift(&mut self, dpos: Vec3, drot: Quat, dlv: DVec3, dav: DVec3) {
+        for state in &mut self.ring {
+            state.pos += dpos;
+            state.rot = (drot * state.rot).normalize();
+            state.lv += dlv;
+            state.av += dav;
+        }
+    }
 }
 
 /// History of the owned rover's predicted poses, keyed by gid.
 #[derive(Resource, Default)]
 pub struct PredictedStateLog(HashMap<u64, BodyPredictionLog>);
 
-/// Client predict-own: record the owned rover's post-step pose each fixed tick,
-/// keyed by the input `seq` applied that tick (from [`lunco_core_session::OwnedInputLog`]).
-/// Runs in `FixedPostUpdate` after avian writeback, after [`reconcile_owned_prediction`]
-/// so the history reflects any correction. Reads `Transform` (post-writeback =
-/// the avian pose, f32) so it never touches avian's f64 `Rotation` component.
+/// The number of fixed steps this client has run. Predicted states and the
+/// steps that first integrated each input frame are counted on it, because the
+/// simulation tick follows the host's and is not a local step count.
+#[derive(Resource, Default)]
+pub struct PredictionStep(pub u64);
+
+/// Client predict-own: record the owned rover's post-step state each fixed
+/// tick, and the step that first integrated each new input frame.
+/// Runs in `FixedPostUpdate` after avian writeback, after
+/// [`reconcile_owned_prediction`]. Reads `Transform` (post-writeback = the
+/// avian pose, f32) so it never touches avian's f64 `Rotation` component.
 pub fn record_predicted_state(
-    input_log: Res<lunco_core_session::OwnedInputLog>,
+    role: Res<lunco_core_session::NetworkRole>,
+    mut step: ResMut<PredictionStep>,
+    mut input_log: ResMut<lunco_core_session::OwnedInputLog>,
     mut hist: ResMut<PredictedStateLog>,
-    q: Query<(&lunco_core::GlobalEntityId, &Transform), With<lunco_core_session::OwnedLocally>>,
+    q: Query<
+        (
+            &lunco_core::GlobalEntityId,
+            &Transform,
+            Option<&LinearVelocity>,
+            Option<&AngularVelocity>,
+            Option<&PendingCorrection>,
+        ),
+        (
+            With<lunco_core_session::OwnedLocally>,
+            Without<lunco_core_session::ArticulatedLink>,
+        ),
+    >,
 ) {
-    for (gid, tf) in q.iter() {
-        let g = gid.get();
-        // The seq the controller emitted for this fixed tick (newest input frame).
-        let Some(seq) = input_log
-            .0
-            .get(&g)
-            .and_then(|l| l.frames.back())
-            .map(|f| f.seq)
-        else {
-            continue;
-        };
-        let vlog = hist.0.entry(g).or_default();
-        if vlog.ring.back().is_some_and(|s| s.seq == seq) {
-            continue; // already recorded this seq (multiple FixedUpdates, one input)
+    if !matches!(*role, lunco_core_session::NetworkRole::Client) {
+        return;
+    }
+    step.0 += 1;
+    // A frame committed since the previous step was first integrated by this one.
+    for log in input_log.0.values_mut() {
+        let stamped = log.integrated.back().map_or(0, |(seq, _)| *seq);
+        for frame in log.frames.iter().filter(|frame| frame.seq > stamped) {
+            log.integrated.push_back((frame.seq, step.0));
         }
+    }
+    for (gid, tf, lin, ang, pending) in q.iter() {
+        let pending = pending.copied().unwrap_or_default();
+        let vlog = hist.0.entry(gid.get()).or_default();
         vlog.ring.push_back(PredictedState {
-            seq,
-            pos: tf.translation,
-            rot: tf.rotation,
+            step: step.0,
+            pos: tf.translation + pending.pos,
+            rot: (pending.rot * tf.rotation).normalize(),
+            lv: lin.map_or(DVec3::ZERO, |v| v.0.as_dvec3()),
+            av: ang.map_or(DVec3::ZERO, |v| v.0.as_dvec3()),
         });
         while vlog.ring.len() > MAX_PREDICTED_HISTORY {
             vlog.ring.pop_front();
@@ -1402,7 +1454,7 @@ fn rb_state(p: &Position, r: &Rotation, lv: &LinearVelocity, av: &AngularVelocit
 pub fn record_assembly_state(
     input_log: Res<lunco_core_session::OwnedInputLog>,
     mut hist: ResMut<AssemblyHistory>,
-    // The chassis: owned + articulated root. `propagate_owned_to_wheels` mirrors
+    // The chassis: owned + articulated root. `propagate_owned_to_links` mirrors
     // `OwnedLocally` onto the wheels too, so links MUST be excluded here or each
     // wheel would be mistaken for a chassis.
     q_chassis: Query<
@@ -1796,33 +1848,38 @@ fn apply_states(world: &mut World, states: &[(Entity, RbState)]) -> bool {
     true
 }
 
-/// Client predict-own reconciliation (input-replay model, D2). GENERAL over any
-/// owned, locally-predicted moving body — it keys off [`lunco_core_session::OwnedLocally`]
-/// and its gid, and corrects an arbitrary dynamic body's
-/// Transform/Position/velocity. It assumes nothing about "rover". Only the
-/// input that drives the body, such as a `SetPorts` throttle/steer write, is
-/// domain-specific; the predict-and-reconcile substrate is not.
+/// Client predict-own reconciliation. GENERAL over any owned,
+/// locally-predicted moving body: it keys off
+/// [`lunco_core_session::OwnedLocally`] and its gid, and corrects an arbitrary
+/// dynamic body's pose and velocity. Only the input that drives the body, such
+/// as a `SetPorts` throttle/steer write, is domain-specific.
 ///
-/// On each snapshot that acks a NEW input `seq` for an owned body, compare what we
-/// predicted at that seq (`PredictedStateLog`) to the authoritative state. **If
-/// they agree (the common case) — do nothing**: the body runs purely on its own
-/// physics, crisp and smooth, with no backward tug, because the comparison is at
-/// the same seq so the latency lead cancels. Only a genuine divergence is
-/// reconciled, by applying it to the *present* (the error at the acked seq ≈ the
-/// error now, over the ~3–6 unacked ticks) and seating velocity to authoritative
-/// so the body stops re-diverging. Acked input frames + stale history are pruned.
+/// A snapshot says which input `seq` the host last applied and how many of its
+/// physics steps have integrated that input. This peer knows which of its own
+/// steps first integrated the same `seq`, so the snapshot is compared with the
+/// state this peer predicted the same number of steps later: the same instant
+/// on both timelines, whatever the latency and however long the input has been
+/// held. **If they agree — the common case — nothing happens**: the body runs
+/// on its own physics with no backward tug. A divergence is the prediction
+/// error at that instant; it is applied to the *present* pose and velocity, and
+/// to the recorded history, so the next snapshot measures only what is left.
 ///
 /// Runs in `FixedPostUpdate` after avian writeback. No-op on host/standalone
-/// (no `OwnedLocally`, empty buffers). Replaces the old continuous-correction
-/// rubber-band.
+/// (no `OwnedLocally`, empty buffers).
 pub fn reconcile_owned_prediction(
     buffers: Res<InterpBuffers>,
     registry: Res<lunco_api::registry::ApiEntityRegistry>,
     mut hist: ResMut<PredictedStateLog>,
     mut input_log: ResMut<lunco_core_session::OwnedInputLog>,
-    // Desync detection (review N3): every ack feeds the per-body gauge.
+    // Desync detection (review N3): every compared snapshot feeds the per-body gauge.
     mut divergence: ResMut<crate::session::DivergenceStats>,
-    q_owned: Query<&lunco_core::GlobalEntityId, With<lunco_core_session::OwnedLocally>>,
+    q_owned: Query<
+        &lunco_core::GlobalEntityId,
+        (
+            With<lunco_core_session::OwnedLocally>,
+            Without<lunco_core_session::ArticulatedLink>,
+        ),
+    >,
     mut q: Query<(
         &mut Transform,
         Option<&mut Position>,
@@ -1847,38 +1904,55 @@ pub fn reconcile_owned_prediction(
         // STALE-ACK GUARD (review N1). An ack can only be ours if we have actually
         // MINTED that seq. A snapshot still carrying the PREVIOUS owner's watermark
         // — in flight, or sitting in `InterpBuffers`, when we took possession —
-        // would otherwise be latched below as `last_reconciled`; every ack from our
-        // own stream (which restarts at 1) is then `<=` it, so this system
-        // early-returns FOREVER and the rover we are driving is never reconciled
-        // again. The host now resets the watermark on re-possession
-        // (`sync_applied_seq_owners`); this is the client-side half, and it is what
-        // covers the in-flight window between the two.
-        let next_seq = input_log.0.get(&g).map_or(0, |l| l.next_seq);
-        if ack > next_seq {
+        // must not be compared with our own input stream, which restarts at 1. The
+        // host resets the watermark on re-possession (`sync_applied_seq_owners`);
+        // this is the client-side half, and it covers the in-flight window.
+        let Some(il) = input_log.0.get_mut(&g) else {
+            continue;
+        };
+        if ack > il.next_seq {
             continue;
         }
         let Some(vlog) = hist.0.get_mut(&g) else {
             continue;
         };
-        if ack <= vlog.last_reconciled {
-            continue; // already handled this ack
+        if vlog
+            .last_sample
+            .is_some_and(|handled| sample.gen_t <= handled)
+        {
+            continue; // already handled this snapshot
         }
-
-        let predicted = vlog.ring.iter().find(|s| s.seq == ack).copied();
-        vlog.last_reconciled = ack;
-        // Prune history strictly older than the ack; keep `ack` itself as the
-        // anchor for the next comparison.
-        while vlog.ring.front().is_some_and(|s| s.seq < ack) {
+        vlog.last_sample = Some(sample.gen_t);
+        vlog.last_reconciled = vlog.last_reconciled.max(ack);
+        // Acknowledged frames are done; the acknowledged frame's own step stays
+        // as the anchor of the comparison.
+        while il.frames.front().is_some_and(|f| f.seq <= ack) {
+            il.frames.pop_front();
+        }
+        while il.integrated.front().is_some_and(|(seq, _)| *seq < ack) {
+            il.integrated.pop_front();
+        }
+        let Some(&(_, first_step)) = il.integrated.front().filter(|(seq, _)| *seq == ack) else {
+            continue; // the acknowledged frame's step is not known
+        };
+        if sample.input_steps == 0 {
+            continue; // the host has not stepped with this input yet
+        }
+        let step = first_step + u64::from(sample.input_steps) - 1;
+        // A later frame this peer integrated by then is one the host had not
+        // applied in this snapshot, so the two states are not comparable.
+        if il
+            .integrated
+            .get(1)
+            .is_some_and(|(_, later)| *later <= step)
+        {
+            continue;
+        }
+        while vlog.ring.front().is_some_and(|s| s.step < step) {
             vlog.ring.pop_front();
         }
-        if let Some(il) = input_log.0.get_mut(&g) {
-            while il.frames.front().is_some_and(|f| f.seq <= ack) {
-                il.frames.pop_front();
-            }
-        }
-
-        let Some(hs) = predicted else {
-            continue; // no recorded prediction for that seq — can't compare
+        let Some(hs) = vlog.ring.front().copied().filter(|s| s.step == step) else {
+            continue; // not predicted yet, or older than the history
         };
 
         // Resolve the body so we can read its present pose (the correction is
@@ -1890,9 +1964,6 @@ pub fn reconcile_owned_prediction(
             continue;
         };
 
-        // Compare prediction-at-the-acked-seq vs authority-at-that-seq — the
-        // apples-to-apples test that cancels the latency lead, so a correct
-        // prediction is left alone (no rubber-band). Only divergence corrects.
         let decision = crate::reconcile_decision(
             hs.pos,
             hs.rot,
@@ -1902,32 +1973,27 @@ pub fn reconcile_owned_prediction(
             sample.rot,
             crate::ReconcileParams::default(),
         );
-        // DESYNC GAUGE (review N3). The error at the acked seq IS the prediction
-        // error (the latency lead cancels), so this is the honest per-body
-        // divergence — recorded on every ack, InSync included, so the gauge shows
-        // the healthy baseline too. A sustained metre says so out loud: before this
-        // there was no way to observe a desync in the field at all.
+        // DESYNC GAUGE (review N3). The error at the same instant IS the
+        // prediction error, so this is the honest per-body divergence — recorded
+        // on every compared snapshot, InSync included, so the gauge shows the
+        // healthy baseline too.
         let err_m = (sample.pos - hs.pos).length();
         if divergence.observe(g, crate::session::PredictionKind::Owned, err_m) {
             warn!(
                 "[desync] owned gid={g:x} diverging: {err_m:.2} m at ack seq={ack} for \
-                 {} consecutive acks (max {:.2} m). The prediction is not tracking the host.",
+                 {} consecutive snapshots (max {:.2} m). The prediction is not tracking the host.",
                 divergence.warn_streak,
                 divergence.bodies.get(&g).map_or(err_m, |b| b.max_m),
             );
         }
-        // COMMON CASE: prediction matched authority → leave the body alone.
-        if matches!(decision, crate::Reconciliation::InSync) {
-            continue;
-        }
         match decision {
-            crate::Reconciliation::InSync => unreachable!(),
+            // COMMON CASE: prediction matched authority → leave the body alone.
+            crate::Reconciliation::InSync => {}
             // Park the correction as a residual; `drain_pending_corrections`
             // applies it to physics `Position`/`Rotation` a few cm/degrees per
             // fixed tick, which avian writeback + transform-interpolation render
-            // smoothly. Writing the pose (or `Transform`) here instead popped the
-            // body AND reset `bevy_transform_interpolation`'s easing — the
-            // hold-the-key jitter.
+            // smoothly. Writing the pose (or `Transform`) here instead pops the
+            // body and resets `bevy_transform_interpolation`'s easing.
             crate::Reconciliation::Correct {
                 pos: new_pos,
                 rot: new_rot,
@@ -1946,17 +2012,27 @@ pub fn reconcile_owned_prediction(
                         });
                     }
                 }
+                // The velocity error at that instant, by the same fraction as the
+                // pose error. The snapshot's own velocity is not the present
+                // one: the body has moved on by the latency since.
+                let blend = f64::from(crate::ReconcileParams::default().blend);
+                let dlv = (sample.lv - hs.lv) * blend;
+                let dav = (sample.av - hs.av) * blend;
+                if let Some(mut l) = lin {
+                    l.0 = (l.0.as_dvec3() + dlv).as_vec3();
+                }
+                if let Some(mut a) = ang {
+                    a.0 = (a.0.as_dvec3() + dav).as_vec3();
+                }
+                vlog.shift(dpos, drot, dlv, dav);
             }
-            // Gross desync: teleport semantics — seat pose directly (Transform
-            // included; the interpolation easing-reset on a real teleport is
-            // exactly what we want) and drop any queued residual.
+            // Gross desync: teleport semantics — seat pose and velocity directly
+            // (Transform included; the interpolation easing-reset on a real
+            // teleport is exactly what we want) and drop any queued residual.
             crate::Reconciliation::Snap {
                 pos: new_pos,
                 rot: new_rot,
             } => {
-                // The force-rebaseline. It used to be SILENT; it is now counted and
-                // announced (review N3) — a snapping owned body is the loudest
-                // symptom the netcode has, and it was invisible in the field.
                 divergence.note_rebaseline(g);
                 warn!(
                     "[desync] owned gid={g:x} REBASELINED (snap {:.1} m to authority at ack \
@@ -1971,23 +2047,17 @@ pub fn reconcile_owned_prediction(
                 if let Some(mut r) = rot {
                     r.0 = new_rot;
                 }
+                if let Some(mut l) = lin {
+                    l.0 = sample.lv.as_vec3();
+                }
+                if let Some(mut a) = ang {
+                    a.0 = sample.av.as_vec3();
+                }
                 if let Some(mut pc) = off {
                     *pc = PendingCorrection::default();
                 }
+                vlog.ring.clear();
             }
-        }
-        // Blend velocity HALFWAY to authoritative (not a full seat): the sample's
-        // velocity is ~a snapshot-period stale, so fully seating it while
-        // accelerating yanks the rover's speed backward every correction — felt as
-        // a rhythmic hiccup while simply holding the throttle. Half-blending damps
-        // divergence just as effectively across a few acks without the kick.
-        let auth_lv = sample.lv;
-        let auth_av = sample.av;
-        if let Some(mut l) = lin {
-            l.0 = ((l.0.as_dvec3() + auth_lv) * 0.5).as_vec3();
-        }
-        if let Some(mut a) = ang {
-            a.0 = ((a.0.as_dvec3() + auth_av) * 0.5).as_vec3();
         }
     }
 }
@@ -2511,12 +2581,11 @@ pub fn drain_pending_corrections(
 /// Excludes:
 /// - **static** colliders (the ground) — never move;
 /// - **runtime spawns** (`SkipContentStamp`) — already tagged at spawn time;
-/// - **USD opt-outs** (`NetExcluded`) — `lunco:net:replicate = false` / `authority = "local"`;
-/// - **articulated links** (`ArticulatedLink`, i.e. rover wheels) — NOT replicated; the
-///   client reconstructs each wheel's pose from its chassis (rigid axle ⇒ fixed mount +
-///   derived steer + cosmetic spin), saving ~4 wheel poses/tick/rover. See
-///   `lunco-usd-sim::reconstruct_proxy_wheels` and USD_REPLICATION_POLICY.md. (Full
-///   per-link replication remains available as a future USD opt-in.)
+/// - **USD opt-outs** (`NetExcluded`) — `lunco:net:replicate = false` / `authority = "local"`,
+///   and every vehicle wheel: the client reconstructs a proxy wheel's pose from its
+///   chassis (rigid axle ⇒ fixed mount + derived steer + cosmetic spin), saving ~4
+///   wheel poses/tick/rover. See `lunco-usd-sim::reconstruct_proxy_wheels` and
+///   USD_REPLICATION_POLICY.md.
 pub fn apply_net_replication(
     mut commands: Commands,
     q_candidates: Query<
@@ -2525,7 +2594,6 @@ pub fn apply_net_replication(
             With<lunco_core::GlobalEntityId>,
             Without<lunco_core_session::NetReplicate>,
             Without<lunco_core_session::NetExcluded>,
-            Without<lunco_core_session::ArticulatedLink>,
             Without<lunco_core_session::SkipContentStamp>,
         ),
     >,
@@ -2610,6 +2678,7 @@ impl Plugin for NetcodePredictionPlugin {
         app.init_resource::<VisualLeadState>();
         app.init_resource::<InterpBuffers>();
         app.init_resource::<PredictedStateLog>();
+        app.init_resource::<PredictionStep>();
         app.init_resource::<ProxyPlaybackClock>();
         // Wire-fed session state this plugin consumes. Only this crate touches
         // these resources, so they remain in the networking adapter.
@@ -2644,11 +2713,11 @@ impl Plugin for NetcodePredictionPlugin {
             Update,
             (
                 maintain_owned_locally,
-                // Mirror the chassis's `OwnedLocally` onto owned-rover wheels so
-                // the rover you drive runs local physics on all links (not frozen
-                // kinematic proxies). After `maintain_owned_locally` so it reads
-                // the freshly-set chassis marker; before the kinematic-pin systems.
-                propagate_owned_to_wheels,
+                // Mirror the root's `OwnedLocally` onto the owned vehicle's links
+                // so the rover you drive runs local physics on every body. After
+                // `maintain_owned_locally` so it reads the freshly-set root
+                // marker; before the kinematic-pin systems.
+                propagate_owned_to_links,
                 // Phase B: classify free predicted props BEFORE the interpolate /
                 // kinematic-pin systems read the `PredictedDynamic` marker.
                 maintain_predicted_dynamic,
@@ -3225,6 +3294,14 @@ mod pose_write_tests {
             .entry(gid)
             .or_default()
             .next_seq = 1;
+        // …and its fifth local step was the first to integrate that input.
+        world
+            .resource_mut::<lunco_core_session::OwnedInputLog>()
+            .0
+            .entry(gid)
+            .or_default()
+            .integrated
+            .push_back((1, 5));
         // We predicted `predicted` at input seq 1…
         world
             .resource_mut::<PredictedStateLog>()
@@ -3233,9 +3310,11 @@ mod pose_write_tests {
             .or_default()
             .ring
             .push_back(PredictedState {
-                seq: 1,
+                step: 5,
                 pos: Vec3::ZERO,
                 rot: predicted,
+                lv: DVec3::ZERO,
+                av: DVec3::ZERO,
             });
         // …and the host acks seq 1 with a divergent authoritative orientation.
         world
@@ -3251,6 +3330,7 @@ mod pose_write_tests {
                 lv: DVec3::ZERO,
                 av: DVec3::ZERO,
                 last_input_seq: 1,
+                input_steps: 1,
             });
 
         world.run_system_once(reconcile_owned_prediction).unwrap();
@@ -3339,6 +3419,7 @@ mod pose_write_tests {
                 lv: DVec3::ZERO,
                 av: DVec3::ZERO,
                 last_input_seq: 0,
+                input_steps: 1,
             });
 
         world.run_system_once(interpolate_proxies).unwrap();
@@ -3416,6 +3497,7 @@ mod pose_write_tests {
                     lv: [100.0, 0.0, 0.0], // unused here (we bracket, never extrapolate)
                     av: [0.0; 3],
                     last_input_seq: 0,
+                    input_steps: 1,
                     pos: [gen_t * 100.0, 0.0, 0.0],
                 });
         }
@@ -3493,6 +3575,7 @@ mod pose_write_tests {
                 lv: DVec3::new(2.0, 0.0, 0.0),
                 av: DVec3::ZERO,
                 last_input_seq: 0,
+                input_steps: 1,
             });
 
         world.run_system_once(reconcile_predicted_dynamic).unwrap();
@@ -3559,6 +3642,7 @@ mod pose_write_tests {
                 lv: DVec3::ZERO, // authority says 0 — must NOT overwrite local 5.0
                 av: DVec3::ZERO,
                 last_input_seq: 0,
+                input_steps: 1,
             });
 
         world.run_system_once(reconcile_predicted_dynamic).unwrap();
@@ -3577,6 +3661,129 @@ mod pose_write_tests {
         );
         assert!(stats.bodies[&gid].last_m < 0.1);
         assert_eq!(stats.bodies[&gid].rebaselines, 0);
+    }
+
+    /// A world with one owned body at `present_x` whose predicted history says it
+    /// was at `0.1 * step` metres after each of the local steps 5..=20, and whose
+    /// input seq 1 was first integrated by local step 5.
+    fn held_input_world(gid: u64, present_x: f32) -> (World, Entity) {
+        let mut world = World::new();
+        world.init_resource::<InterpBuffers>();
+        world.init_resource::<PredictedStateLog>();
+        world.init_resource::<lunco_core_session::OwnedInputLog>();
+        world.init_resource::<crate::session::DivergenceStats>();
+        let e = world
+            .spawn((
+                Transform::from_xyz(present_x, 0.0, 0.0),
+                Position::default(),
+                Rotation::default(),
+                LinearVelocity::default(),
+                AngularVelocity::default(),
+                lunco_core::GlobalEntityId::from_raw(gid),
+                lunco_core_session::OwnedLocally,
+                lunco_core_session::NetReplicate,
+            ))
+            .id();
+        registry_with(&mut world, e, gid);
+        let mut log = world.resource_mut::<lunco_core_session::OwnedInputLog>();
+        let entry = log.0.entry(gid).or_default();
+        entry.next_seq = 1;
+        entry.integrated.push_back((1, 5));
+        let mut hist = world.resource_mut::<PredictedStateLog>();
+        let ring = &mut hist.0.entry(gid).or_default().ring;
+        for step in 5..=20u64 {
+            ring.push_back(PredictedState {
+                step,
+                pos: Vec3::new(0.1 * step as f32, 0.0, 0.0),
+                rot: Quat::IDENTITY,
+                lv: DVec3::new(6.0, 0.0, 0.0),
+                av: DVec3::ZERO,
+            });
+        }
+        (world, e)
+    }
+
+    fn held_input_snapshot(world: &mut World, gid: u64, gen_t: f64, input_steps: u32, x: f32) {
+        world
+            .resource_mut::<InterpBuffers>()
+            .0
+            .entry(gid)
+            .or_default()
+            .push_back(InterpSample {
+                gen_t,
+                pos: Vec3::new(x, 0.0, 0.0),
+                rot: Quat::IDENTITY,
+                pos_world: GridPos(DVec3::new(f64::from(x), 0.0, 0.0)),
+                lv: DVec3::new(6.0, 0.0, 0.0),
+                av: DVec3::ZERO,
+                last_input_seq: 1,
+                input_steps,
+            });
+    }
+
+    /// While one input is held no new seq is acknowledged, yet every snapshot is
+    /// compared: it is placed on this peer's own timeline by the number of steps
+    /// the host has integrated the input. A matching state is left alone however
+    /// far the present has moved on; a diverged one is corrected once, because the
+    /// correction also moves the recorded history.
+    #[test]
+    fn reconcile_compares_the_same_instant_while_an_input_is_held() {
+        let gid = 0x00DD_0001u64;
+        let (mut world, e) = held_input_world(gid, 2.0);
+
+        // Ten host steps of seq 1 = local step 14, predicted at 1.4 m.
+        held_input_snapshot(&mut world, gid, 0.10, 10, 1.4);
+        world.run_system_once(reconcile_owned_prediction).unwrap();
+        assert!(
+            world.entity(e).get::<PendingCorrection>().is_none(),
+            "a prediction that matches the host at the same instant is not corrected"
+        );
+
+        // Twelve host steps = local step 16, predicted at 1.6 m, host at 1.8 m.
+        held_input_snapshot(&mut world, gid, 0.15, 12, 1.8);
+        world.run_system_once(reconcile_owned_prediction).unwrap();
+        let parked = world
+            .entity(e)
+            .get::<PendingCorrection>()
+            .copied()
+            .expect("a diverged prediction parks a correction");
+        let blend = crate::ReconcileParams::default().blend;
+        assert!((parked.pos.x - 0.2 * blend).abs() < 1e-5, "got {parked:?}");
+
+        // The same host state seen two steps later measures only what is left.
+        held_input_snapshot(&mut world, gid, 0.20, 14, 2.0);
+        world.run_system_once(reconcile_owned_prediction).unwrap();
+        let parked_again = world.entity(e).get::<PendingCorrection>().copied().unwrap();
+        let left = 0.2 * (1.0 - blend);
+        assert!(
+            (parked_again.pos.x - parked.pos.x - left * blend).abs() < 1e-5,
+            "the second correction covers the remaining error only; got {parked_again:?}"
+        );
+    }
+
+    /// A snapshot that still acknowledges the older input is not compared with a
+    /// local state that already integrated a newer one.
+    #[test]
+    fn reconcile_skips_a_snapshot_the_newer_input_has_not_reached() {
+        let gid = 0x00DD_0002u64;
+        let (mut world, e) = held_input_world(gid, 2.0);
+        {
+            let mut log = world.resource_mut::<lunco_core_session::OwnedInputLog>();
+            let entry = log.0.get_mut(&gid).unwrap();
+            entry.next_seq = 2;
+            entry.integrated.push_back((2, 8));
+        }
+        // Six host steps of seq 1 = local step 10, after this peer applied seq 2.
+        held_input_snapshot(&mut world, gid, 0.10, 6, 5.0);
+        world.run_system_once(reconcile_owned_prediction).unwrap();
+        assert!(world.entity(e).get::<PendingCorrection>().is_none());
+        assert!(
+            world
+                .resource::<crate::session::DivergenceStats>()
+                .bodies
+                .is_empty(),
+            "an incomparable snapshot is not a divergence sample"
+        );
     }
 
     /// **The re-possession bug, client side (review N1).** A snapshot still carrying
@@ -3617,6 +3824,14 @@ mod pose_write_tests {
             .entry(gid)
             .or_default()
             .next_seq = 1;
+        // …and its fifth local step was the first to integrate that input.
+        world
+            .resource_mut::<lunco_core_session::OwnedInputLog>()
+            .0
+            .entry(gid)
+            .or_default()
+            .integrated
+            .push_back((1, 5));
         world
             .resource_mut::<PredictedStateLog>()
             .0
@@ -3624,9 +3839,11 @@ mod pose_write_tests {
             .or_default()
             .ring
             .push_back(PredictedState {
-                seq: 1,
+                step: 5,
                 pos: Vec3::ZERO,
                 rot: Quat::IDENTITY,
+                lv: DVec3::ZERO,
+                av: DVec3::ZERO,
             });
 
         // A stale snapshot arrives still advertising the PREVIOUS owner's seq 5000.
@@ -3643,6 +3860,7 @@ mod pose_write_tests {
                 lv: DVec3::ZERO,
                 av: DVec3::ZERO,
                 last_input_seq: 5000,
+                input_steps: 1,
             });
         world.run_system_once(reconcile_owned_prediction).unwrap();
 
@@ -3669,6 +3887,7 @@ mod pose_write_tests {
                 lv: DVec3::ZERO,
                 av: DVec3::ZERO,
                 last_input_seq: 1,
+                input_steps: 1,
             });
         world.run_system_once(reconcile_owned_prediction).unwrap();
 
@@ -3870,6 +4089,7 @@ mod step1_curve_tests {
             lv,
             av: DVec3::ZERO,
             last_input_seq: 0,
+            input_steps: 1,
         }
     }
 

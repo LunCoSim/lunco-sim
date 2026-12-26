@@ -230,11 +230,17 @@ Client-side prediction is implemented. The mechanism context is
 canonical summary of the shipped shape:
 
 - **Predict-all-vehicles membership** — three disjoint, client-only sets:
-  - *Owned, actively driven* (`OwnedLocally`): locally predicted with acknowledged-input reconciliation. The body records
-    its post-step pose each tick keyed by input `seq`; on a snapshot that acks a `seq` it
-    compares *prediction-at-seq* vs *authority-at-seq* (apples-to-apples, so the latency lead
-    cancels) and corrects **only on genuine divergence**. The pure decision is
-    `lunco_networking_core::reconcile_decision`. Bounded assembly replay is
+  - *Owned, actively driven* (`OwnedLocally`): the vehicle this client drives is simulated
+    locally as a whole — its root and every jointed link (suspension, knuckles, wheels), with
+    the real joints, drive torques and tire contact — so it answers the driver at once instead
+    of after the round trip. It stays in this set while a control level is held and for four
+    seconds after the last one is released. Each snapshot carries the input `seq` the host
+    last applied and the number of host steps that have integrated it; the client compares
+    the snapshot with the state it predicted the same number of steps after it integrated that
+    `seq` (the same instant on both timelines, so the latency lead cancels and a held input
+    is checked on every snapshot). Inside a 3 cm / 1.1° dead-zone nothing is corrected; a
+    larger error is applied to the present pose and velocity and to the recorded history. The
+    pure decision is `lunco_networking_core::reconcile_decision`. Bounded assembly replay is
     explicitly enabled by `LUNCO_ROLLBACK=1`; ordinary reconciliation is the default.
   - *Predicted props + all remote rovers* (`PredictedDynamic`): run local avian `Dynamic`,
     **state**-reconciled per snapshot. Remote rovers predict so they **yield** to a local

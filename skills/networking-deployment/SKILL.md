@@ -71,10 +71,17 @@ replication runtime; the deployment guide owns service and TLS facts.
   lateness of the link's snapshots (`ProxyPlaybackClock`). To judge smoothness,
   record one moving body on both peers with wall-clock stamps and compare how
   the client's delay behind the host changes, not the raw distance.
+- A client simulates the vehicle it drives itself, root and every jointed
+  link, so it answers at once; each snapshot is compared with what the client
+  predicted for the same instant and an error above 3 cm is drained in small
+  steps. The two-process gate fails when the client's copy of the rover it
+  drives trails the host's. To judge it over a real link, record the driven
+  rover on both peers: the client's copy stays within a few centimetres of the
+  host's path and never steps backward.
 - A client takes the host's simulation tick at the handshake and from later
   snapshots; Modelica and FMI participants stay frozen across that move
   (`SimulationTimeline::adopt_tick`).
-- The current wire handshake is version 8 and the session-input archive is
+- The current wire handshake is version 9 and the session-input archive is
   version 9; mismatched versions reject. Writes and releases use one per-vessel sequence.
   Incoming packets only buffer; the fixed co-simulation owner commits the earliest
   action once and acknowledges after success. Prediction and wire capture consume

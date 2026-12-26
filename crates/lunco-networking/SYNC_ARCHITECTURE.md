@@ -58,7 +58,7 @@ late spawns and manifests for the same mount. A despawn cancels only matching
 owner work. Reliable journal and ownership envelopes may wait for their matching
 root under the codec's bounded byte budget; budget exhaustion disconnects visibly.
 The version handshake is admitted before any traffic is consumed on a connection.
-The positional codec and ordered-control contract is version 8; peers must match it exactly. Run status carries the producer's
+The positional codec and ordered-control contract is version 9; peers must match it exactly. Run status carries the producer's
 immutable scope alongside its experiment UUID. Its consumer requires the exact
 admitted run origin, transport, and live mount before changing a row.
 

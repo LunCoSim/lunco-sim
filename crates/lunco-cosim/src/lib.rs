@@ -455,19 +455,13 @@ impl Plugin for CoSimPlugin {
                 // must keep propagating into the bodies it locally predicts, or the
                 // predicted rover's command never reaches its actuators.
                 //
-                // The role gate rides the force accumulator alone: a pure client
-                // renders host snapshots for replicated bodies, and adding
-                // locally-derived forces to them fights the snapshot stream.
+                // Both consumers apply force only to the bodies this peer's
+                // solver integrates (`avian::LocallySimulatedBodies`): on a
+                // client those are the bodies it simulates ahead of the host.
                 avian::apply_joint_torque_actuators
                     .in_set(lunco_cosim_core::schedule::CosimApplySet::ApplyForces)
                     .before(avian::apply_pending_forces)
-                    .run_if(resource_exists::<Time<avian3d::prelude::Physics>>)
-                    .run_if(|role: Option<Res<lunco_core_session::NetworkRole>>| {
-                        !matches!(
-                            role.as_deref(),
-                            Some(lunco_core_session::NetworkRole::Client)
-                        )
-                    }),
+                    .run_if(resource_exists::<Time<avian3d::prelude::Physics>>),
                 avian::apply_pending_forces
                     .in_set(lunco_cosim_core::schedule::CosimApplySet::ApplyForces)
                     // `resource_exists` FIRST, for the same reason the sensors
@@ -479,15 +473,7 @@ impl Plugin for CoSimPlugin {
                     // hold: `apply_pending_forces` drains commands without
                     // applying them while the clock is stopped, so a command
                     // sampled during loading cannot become a later impulse.
-                    .run_if(resource_exists::<Time<avian3d::prelude::Physics>>)
-                    .run_if(|role: Option<Res<lunco_core_session::NetworkRole>>| {
-                        // Absent role (single-player, headless tests) → run.
-                        // Only a present `Client` role gates it off.
-                        !matches!(
-                            role.as_deref(),
-                            Some(lunco_core_session::NetworkRole::Client)
-                        )
-                    }),
+                    .run_if(resource_exists::<Time<avian3d::prelude::Physics>>),
             ),
         );
 

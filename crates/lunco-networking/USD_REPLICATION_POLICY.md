@@ -14,9 +14,10 @@ broader sync model.
 
 - Make a body move in multiplayer? **Nothing to do** — every non-static rigid body
   replicates by default (host-authoritative; clients see a smoothly interpolated proxy).
-- Chassis + jointed wheels (a *Physical* rover)? **Nothing to do** — the articulation
-  is read from the standard USD joint graph; the whole assembly replicates per-link and
-  the client renders the true articulation (no flip, no faked spin).
+- Chassis + jointed links and wheels (a *Physical* rover)? **Nothing to do** — the
+  articulation is read from the standard USD joint graph; the chassis and its links replicate
+  per body, a client places each wheel from its chassis, and the driver's client simulates the
+  whole vehicle locally.
 - A body driven by cosim/Modelica forces a client can't reproduce? **Nothing to do** —
   attaching a sim model marks it opaque automatically.
 - Want to *opt a body out* of the sync layer, or *force* a non-default authority? Author one
@@ -28,13 +29,15 @@ broader sync model.
 |---------------------------------------------------------------|-------------------------------------------------|--------------------------|
 | Static collider / no `PhysicsRigidBodyAPI`                    | not replicated                                  | —                        |
 | Any non-static rigid body                                     | server-authoritative; client interpolates proxy | `NetReplicate`          |
-| Joint `physics:body0` target / `PhysicsArticulationRootAPI`   | articulated **root** (kinematic-proxy assembly) | `+ ArticulatedVehicle`   |
-| Joint `physics:body1` target                                  | articulated **link** (wheel)                    | `+ ArticulatedLink`      |
+| Root of a joint tree with a vehicle wheel / `PhysicsArticulationRootAPI` | articulated **root** (kinematic-proxy assembly) | `+ ArticulatedVehicle`   |
+| Body jointed below such a root, directly or through other links | articulated **link**                          | `+ ArticulatedLink`      |
+| Vehicle wheel (`PhysxVehicleWheelAPI` on a revolute joint's `body1`) | link, placed from its chassis on a client  | `+ NetExcluded`          |
 | Bound to a cosim `SimComponent`                               | **opaque** — never client-predicted             | `+ NotPredictable`       |
 | Runtime spawn (`SkipContentStamp`)                            | server-spawned + replicated                     | `SkipContentStamp + NetReplicate` |
 
-Structure (root/link) is read from the standard USD physics schema — `PhysicsRevoluteJoint`
-prims with `physics:body0` (chassis) and `physics:body1` (wheel) rel targets — in
+Structure (root/link) is read from the standard USD physics schema — the joint prims'
+`physics:body0` (carrier) and `physics:body1` (mounted body) rel targets, followed from each
+declared vehicle wheel up to the body that is mounted on nothing — in
 `lunco-usd-sim`'s `process_usd_sim_prims` (Pass 1 joint scan + Pass-2 stamping). There is
 **no runtime physics-graph heuristic** and no build-order side-effect.
 
@@ -89,11 +92,14 @@ prediction systems in `lunco-networking::prediction`:
 - `NetReplicate` — host serialises this body's WORLD pose+velocity each snapshot
   (`gather_snapshot`); client pins it kinematic and drives it from the snapshot curve.
 - `NetExcluded` — the membership pass `apply_net_replication` skips it (never `NetReplicate`).
-- `ArticulatedVehicle` — articulated root; never single-body predicted. A remote rover is a
-  fully pose-forced assembly (kinematic chassis + kinematic wheels, inter-link joints inert).
-- `ArticulatedLink` — a replicated wheel; disambiguates it from the chassis so
-  `maintain_owned_locally` skips it and `propagate_owned_to_wheels` mirrors the chassis's
-  `OwnedLocally` onto it (so the rover you drive runs local physics on all links).
+  Stamped for the `lunco:net:*` opt-outs and for every vehicle wheel: a client places a proxy
+  wheel from its chassis and the authored mount, so the wheel body is not replicated.
+- `ArticulatedVehicle` — the root of a vehicle's joint tree; never single-body predicted. A
+  remote rover is a fully pose-forced assembly (kinematic root + kinematic links, joints inert).
+- `ArticulatedLink` — every body jointed below the root, directly or through other links
+  (suspension sliders, knuckles, rockers, wheels). `maintain_owned_locally` skips it and
+  `propagate_owned_to_links` mirrors the root's `OwnedLocally` onto it, so the rover you drive
+  runs local physics on every body.
 - `NotPredictable` — opaque body; the predictor never takes it over (it would diverge and
   rubber-band). Stamped at the cosim takeover (`lunco-usd-sim-cosim/src/lib.rs`) or via
   `authority = "opaque"`.

@@ -11,6 +11,8 @@ The gate checks, through each peer's own API:
   and free of runtime faults;
 - a rover driven by the host and a rover driven by the client end at the same
   position on both peers;
+- the client simulates the rover it drives itself, so its copy does not trail
+  the host's by the playback delay;
 - a rover held by one peer cannot be taken by the other;
 - a pause from the host and a resume from the client reach both peers;
 - a client that leaves gives its rover back;
@@ -39,6 +41,9 @@ SCRIPTED_ROVER = "Miner"
 # Final positions agree to this distance once both peers have settled.
 POSE_TOLERANCE_M = 0.05
 DRIVE_DISTANCE_M = 2.0
+# A rover the client only plays back trails the host by the playback delay,
+# about half a metre at this speed. One the client simulates itself does not.
+OWN_ROVER_LAG_M = 0.15
 OTHER_NETCODE_KEY = "5a" * 32
 
 
@@ -116,6 +121,18 @@ def drive_and_compare(
         lambda: math.dist(position(host, rover), start) > DRIVE_DISTANCE_M,
         30,
     )
+    if driver is client:
+        lags = []
+        for _ in range(5):
+            on_client = position(client, rover)
+            lags.append(math.dist(position(host, rover), start) - math.dist(on_client, start))
+        lag = sorted(lags)[len(lags) // 2]
+        print(f"  {label}: the client's copy trails the host's by {lag * 1000:.0f} mm at speed")
+        if lag > OWN_ROVER_LAG_M:
+            raise RuntimeError(
+                f"{label}: the client's copy trails the host's by {lag:.2f} m, "
+                "so the client does not simulate the rover it drives"
+            )
     drive(driver, rover, producer, 0.0, 1.0)
     on_host, on_client = settled_positions(host, client, rover)
     apart = math.dist(on_host, on_client)

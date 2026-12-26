@@ -51,8 +51,8 @@ use lunco_physics::force_ports::is_physics_force_port;
 /// only asked on a client. There, a target is simulated locally when:
 ///
 /// * it carries [`lunco_core_session::OwnedLocally`] — the body this session possesses
-///   and predicts (input-replay reconciled), or a wheel of it
-///   (`propagate_owned_to_wheels` mirrors the marker onto `ArticulatedLink`s), or
+///   and predicts (input-replay reconciled), or a link of it
+///   (`propagate_owned_to_links` mirrors the marker onto `ArticulatedLink`s), or
 /// * it carries [`lunco_core_session::PredictedDynamic`] — a free body promoted to local
 ///   dynamic prediction (state reconciled), or
 /// * it is **not replicated at all** ([`lunco_core_session::NetReplicate`] absent). This
@@ -82,15 +82,22 @@ pub(crate) fn peer_simulates(world: &World, target: Entity) -> bool {
     if !is_client {
         return true; // host / standalone: authoritative over everything
     }
-    world
-        .get::<lunco_core_session::OwnedLocally>(target)
-        .is_some()
-        || world
+    client_simulates(
+        world
+            .get::<lunco_core_session::OwnedLocally>(target)
+            .is_some(),
+        world
             .get::<lunco_core_session::PredictedDynamic>(target)
-            .is_some()
-        || world
+            .is_some(),
+        world
             .get::<lunco_core_session::NetReplicate>(target)
-            .is_none()
+            .is_some(),
+    )
+}
+
+/// The client rule of [`peer_simulates`], from the target's replication markers.
+pub(crate) fn client_simulates(owned: bool, predicted: bool, replicated: bool) -> bool {
+    owned || predicted || !replicated
 }
 
 /// One distinct source in the compiled communication-point snapshot. Names and

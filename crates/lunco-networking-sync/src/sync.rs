@@ -100,6 +100,11 @@ pub struct SnapshotEntry {
     /// reconcile ack for the owning client.
     #[serde(default)]
     pub last_input_seq: u32,
+    /// How many physics steps, including this snapshot's, have integrated
+    /// `last_input_seq` (0 = none). It places the snapshot on the owning
+    /// client's own prediction timeline.
+    #[serde(default)]
+    pub input_steps: u32,
 }
 
 /// The per-body pose fingerprint used for change detection and per-peer send
@@ -180,6 +185,7 @@ fn snapshot_entry_in_frame(
     linear_velocity: DVec3,
     angular_velocity: DVec3,
     last_input_seq: u32,
+    input_steps: u32,
     transform: lunco_spatial::coords::GridFrameTransform,
 ) -> SnapshotEntry {
     SnapshotEntry {
@@ -189,6 +195,7 @@ fn snapshot_entry_in_frame(
         lv: transform.transform_vector(linear_velocity).to_array(),
         av: transform.transform_vector(angular_velocity).to_array(),
         last_input_seq,
+        input_steps,
     }
 }
 
@@ -211,6 +218,7 @@ fn snapshot_sample_in_active_frame(
             .transform_vector(DVec3::from_array(entry.av))
             .to_array(),
         last_input_seq: entry.last_input_seq,
+        input_steps: entry.input_steps,
         pos: position.to_array(),
     }
 }
@@ -240,7 +248,7 @@ pub struct DespawnReplicationMsg {
 /// Current positional codec and ordered-control contract.
 /// Bump for wire shape or semantics changes, including command input ordering.
 /// Only this exact version may enter a session.
-pub const WIRE_VERSION: u32 = 8;
+pub const WIRE_VERSION: u32 = 9;
 
 fn validate_wire_version(version: u32) -> Result<(), String> {
     if version != WIRE_VERSION {
@@ -2335,6 +2343,9 @@ pub fn gather_snapshot(
         last_sent.clear();
         repl.scope = Some(scope);
     }
+    // This system runs after the physics step of every fixed tick, so an input
+    // recorded since the previous tick was first integrated by this step.
+    applied.stamp_integrated(tick.0);
     *acc += time.delta_secs();
     let interval = 1.0 / config.replication_hz.max(1.0);
     if *acc < interval {
@@ -2433,6 +2444,7 @@ pub fn gather_snapshot(
             lin.map_or(DVec3::ZERO, |v| v.0.as_dvec3()),
             ang.map_or(DVec3::ZERO, |v| v.0.as_dvec3()),
             last_input_seq,
+            applied.input_steps(key, tick.0),
             frame_transform,
         );
         // Did this entity change since its last *sent* state? (the existing
@@ -4227,6 +4239,7 @@ mod codec_roundtrip {
                 lv: [0.1, 0.0, -0.2],
                 av: [0.0, 0.5, 0.0],
                 last_input_seq: 99,
+                input_steps: 4,
             }],
         });
         let bytes = serialize_env(&env).expect("serialize");
@@ -4262,6 +4275,7 @@ mod codec_roundtrip {
                 lv: [0.0; 3],
                 av: [0.0; 3],
                 last_input_seq: 0,
+                input_steps: 4,
             }],
         });
         let back = deserialize_env(&serialize_env(&env).unwrap()).unwrap();
@@ -4295,6 +4309,7 @@ mod codec_roundtrip {
             host_lv,
             host_av,
             91,
+            7,
             host_to_semantic,
         );
         let sample = snapshot_sample_in_active_frame(entry, 123, semantic_to_client);
@@ -4319,6 +4334,7 @@ mod codec_roundtrip {
         assert!((DVec3::from_array(sample.lv) - expected_lv).length() < 1.0e-12);
         assert!((DVec3::from_array(sample.av) - expected_av).length() < 1.0e-12);
         assert_eq!(sample.last_input_seq, 91);
+        assert_eq!(sample.input_steps, 7);
         assert_eq!(sample.tick, 123);
     }
 
@@ -4331,6 +4347,7 @@ mod codec_roundtrip {
             lv: [f64::MAX; 3],
             av: [f64::MAX; 3],
             last_input_seq: u32::MAX,
+            input_steps: 4,
         };
         let bytes = serialize_env(&SyncEnvelope::Snapshot(SnapshotMsg {
             scope: crate::scope::WireSceneScope::Application,
@@ -5086,6 +5103,7 @@ mod aoi {
             lv: [0.0; 3],
             av: [0.0; 3],
             last_input_seq: seq,
+            input_steps: 4,
         }
     }
 

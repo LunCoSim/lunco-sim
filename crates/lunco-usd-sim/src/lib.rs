@@ -150,7 +150,12 @@ struct StageJointTopology {
     /// composition fact, not an ECS observation: the body entities can be
     /// promoted before the joint observer's deferred command has landed.
     authored_joints: HashMap<String, (String, String)>,
+    /// The root body of every joint tree that carries a declared vehicle
+    /// wheel: the body that no joint of the tree mounts on another body.
     articulation_roots: HashSet<String>,
+    /// Every body mounted, directly or through other bodies, on an
+    /// articulation root.
+    articulation_links: HashSet<String>,
     wheel_attachment_targets: HashMap<String, String>,
     /// Standard attachment tire bindings, keyed by the referenced wheel path.
     /// The tire may be a separate prim named by the attachment relationship or
@@ -1935,9 +1940,52 @@ fn collect_vehicle_output_ports(
     (port_names, source_paths)
 }
 
+/// Classify the joint trees that carry a declared vehicle wheel.
+///
+/// `joint_parents` maps each joint's `body1` to its `body0`. The root of a tree
+/// is the body that is no joint's `body1`; every other body of the tree is a
+/// link. A wheel may hang under intermediate bodies (a suspension slider, a
+/// steering knuckle, a rocker), so the root is found by following the joints,
+/// not from the wheel joint alone.
+fn classify_vehicle_joint_trees(
+    topology: &mut StageJointTopology,
+    joint_parents: &HashMap<String, String>,
+) {
+    let tree_root = |start: &str| {
+        let mut body = start;
+        // A tree has fewer joints than `joint_parents` has entries, so a longer
+        // walk is a closed loop of joints with no root.
+        for _ in 0..=joint_parents.len() {
+            match joint_parents.get(body) {
+                Some(parent) => body = parent,
+                None => return Some(body.to_owned()),
+            }
+        }
+        None
+    };
+    for wheel in topology.joint_targets.keys() {
+        match tree_root(wheel) {
+            Some(root) if root != *wheel => {
+                topology.articulation_roots.insert(root);
+            }
+            Some(_) => {}
+            None => warn!(
+                "USD vehicle wheel {wheel} is mounted through a closed loop of joints with no \
+                 root body; its vehicle is not classified for network replication"
+            ),
+        }
+    }
+    for body in joint_parents.keys() {
+        if tree_root(body).is_some_and(|root| topology.articulation_roots.contains(&root)) {
+            topology.articulation_links.insert(body.clone());
+        }
+    }
+}
+
 /// Per-stage joint scan (Pass 1), generic over the read source ([`UsdRead`]):
-/// collects `PhysicsRevoluteJoint` `body1` targets (wheel dispatch) and the matching
-/// `body0` targets (articulation roots) only when `body1` is a declared vehicle wheel.
+/// collects `PhysicsRevoluteJoint` `body1` targets (wheel dispatch) when `body1`
+/// is a declared vehicle wheel, and the joint tree each such wheel belongs to
+/// (articulation root and links, see [`classify_vehicle_joint_trees`]).
 /// Generic revolute mechanisms must not change a host's vehicle classification.
 /// Also collects the canonical
 /// `PhysxVehicleWheelAttachmentAPI` wheel→tire/suspension bindings (doc 53 §3.2).
@@ -1961,6 +2009,7 @@ fn collect_joint_scan_read(
         .map(|candidate| candidate.path.as_str().to_owned())
         .collect::<HashSet<_>>();
     let mut attachment_paths = Vec::new();
+    let mut joint_parents = HashMap::new();
     for candidate in candidates {
         let path = &candidate.path;
         let joint_type = candidate.type_name.as_deref();
@@ -2000,6 +2049,9 @@ fn collect_joint_scan_read(
         };
         let body0 = resolve_body(body0_target.as_ref());
         let body1 = resolve_body(body1_target.as_ref());
+        if let (Some(parent), Some(child)) = (&body0_target, &body1_target) {
+            joint_parents.insert(child.clone(), parent.clone());
+        }
         topology.source_paths.extend(
             body0_target
                 .iter()
@@ -2031,13 +2083,11 @@ fn collect_joint_scan_read(
                     topology
                         .joint_targets
                         .insert(body1, path.as_str().to_string());
-                    if let Some(body0) = body0_target {
-                        topology.articulation_roots.insert(body0);
-                    }
                 }
             }
         }
     }
+    classify_vehicle_joint_trees(topology, &joint_parents);
 
     drop(_joint_span);
     let _attachment_span = bevy::log::info_span!("usd_sim_wheel_attachment_scan").entered();
@@ -2312,10 +2362,17 @@ fn process_usd_sim_prim_read(
             .entity(entity)
             .try_insert(lunco_core_session::ArticulatedVehicle);
     }
-    if topology.joint_targets.contains_key(&prim_path.path) {
+    if topology.articulation_links.contains(&prim_path.path) {
         commands
             .entity(entity)
             .try_insert(lunco_core_session::ArticulatedLink);
+    }
+    // A client places a proxy vehicle's wheel from its chassis and the authored
+    // mount (`reconstruct_proxy_wheels`), so the wheel body is not replicated.
+    if topology.joint_targets.contains_key(&prim_path.path) {
+        commands
+            .entity(entity)
+            .try_insert(lunco_core_session::NetExcluded);
     }
     // Initialization is a pre-admission policy, not an implicit terrain
     // placement algorithm. The default is installed by the USD→Avian body owner.
@@ -5875,6 +5932,59 @@ def Xform "Rover" {
     def Xform "Tire" (prepend apiSchemas = ["PhysxVehicleTireAPI"]) {}
 }
 "#;
+
+    const SUSPENDED_WHEEL_STAGE: &str = r#"#usda 1.0
+def Xform "Rover" {
+    def Xform "Suspension" {
+        def Xform "Wheel" (prepend apiSchemas = ["PhysxVehicleWheelAPI"]) {}
+    }
+    def Xform "Mast" {}
+    def PhysicsPrismaticJoint "Slider" {
+        rel physics:body0 = </Rover>
+        rel physics:body1 = </Rover/Suspension>
+    }
+    def PhysicsRevoluteJoint "Hinge" {
+        rel physics:body0 = </Rover/Suspension>
+        rel physics:body1 = </Rover/Suspension/Wheel>
+    }
+    def PhysicsFixedJoint "MastMount" {
+        rel physics:body0 = </Rover>
+        rel physics:body1 = </Rover/Mast>
+    }
+}
+def Xform "Antenna" {
+    def Xform "Dish" {}
+    def PhysicsRevoluteJoint "Yaw" {
+        rel physics:body0 = </Antenna>
+        rel physics:body1 = </Antenna/Dish>
+    }
+}
+"#;
+
+    /// A wheel may hang under a suspension body. The vehicle is the whole joint
+    /// tree: its root is the body mounted on nothing, and every body below it is
+    /// a link. A joint tree without a declared wheel is not a vehicle.
+    #[test]
+    fn vehicle_joint_tree_has_one_root_and_every_mounted_body_as_a_link() {
+        let stage = CanonicalStage::from_recipe(&StageRecipe::from_source(
+            "suspended.usda",
+            SUSPENDED_WHEEL_STAGE,
+        ))
+        .expect("fixture composes");
+        let topology = build_joint_topology(&stage.view());
+        assert_eq!(
+            topology.articulation_roots,
+            HashSet::from(["/Rover".to_string()])
+        );
+        assert_eq!(
+            topology.articulation_links,
+            HashSet::from([
+                "/Rover/Suspension".to_string(),
+                "/Rover/Suspension/Wheel".to_string(),
+                "/Rover/Mast".to_string(),
+            ])
+        );
+    }
 
     #[test]
     fn topology_index_builds_stage_local_wheel_facts_once_per_generation() {
