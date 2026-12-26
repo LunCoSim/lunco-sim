@@ -2910,16 +2910,16 @@ def Xform \"Traverse\"\n{\n}\n"
 
     #[test]
     fn twin_dem_remains_scan_pending_until_its_manifest_scope_is_ready() {
-        let scene = dem_scene("", "");
+        // `./` names a file beside the scene; a bare name is a search path.
+        let scene = dem_scene("", "").replace("@site@", "@./site@");
         let twin_roots = lunco_assets_core::twin_source::TwinRoots::default();
         let twin_authority = twin_roots
             .register_authority("manifest-scan-fixture", std::env::temp_dir())
             .expect("temporary root is available");
         let root = lunco_assets_core::twin_uri(&twin_authority, "scene.usda");
-        let cs = CanonicalStage::from_recipe(&StageRecipe::from_source(root.clone(), &scene))
+        let cs = CanonicalStage::from_recipe(&StageRecipe::from_source(root, &scene))
             .expect("stage builds");
         let view = cs.view();
-        let origin = bevy::asset::AssetPath::parse(&root);
         let datasets = lunco_assets_datasets::DatasetRegistry::default();
         let registry = lunco_terrain_surface::TerrainLayerParserRegistry::default();
         let mut spec = lunco_obstacle_field::spec::ObstacleFieldSpec::default();
@@ -2938,7 +2938,7 @@ def Xform \"Traverse\"\n{\n}\n"
                 entity,
                 &prim_path,
                 &sdf,
-                Some(&origin),
+                None,
                 &twin_roots,
                 &datasets,
                 &registry,

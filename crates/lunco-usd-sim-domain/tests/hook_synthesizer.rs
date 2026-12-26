@@ -236,7 +236,7 @@ fn a_policy_that_returns_the_wrong_shape_is_an_authoring_error() {
 #[test]
 fn a_policy_must_return_the_complete_synthesis_schema() {
     let hooks = lunco_hooks::HookRegistry::default();
-    let policy = policy_with("units: [#{", "partition: [#{");
+    let policy = policy_with("units: [#{\n", "partition: [#{\n");
     lunco_hooks_rhai::register_rhai_hook(&hooks, "synth.incomplete-plan", "emit", &policy, true)
         .expect("policy compiles");
 
