@@ -86,6 +86,67 @@ struct UsdCameraKey {
     path: String,
 }
 
+/// The camera the operator asked for when the application started (`--camera`).
+///
+/// It is selected once, in the first scene whose cameras are known, as the
+/// operator's own choice: the scene's script (`SetActiveCamera`) and its camera
+/// track do not take the viewport back, exactly as after a pick in the Camera
+/// menu. A name that scene does not have is an error the application ends the
+/// run with; it is never replaced by another camera.
+#[derive(Resource, Clone, Debug, PartialEq, Eq)]
+pub struct LaunchCamera {
+    name: String,
+    state: LaunchCameraState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LaunchCameraState {
+    Waiting,
+    Selected,
+    Missing(String),
+}
+
+impl LaunchCamera {
+    /// `name` is a camera's full USD prim path or its leaf, as for
+    /// [`SetUserCamera`].
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            state: LaunchCameraState::Waiting,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Why the asked camera could not be selected, once the scene is known.
+    pub fn error(&self) -> Option<&str> {
+        match &self.state {
+            LaunchCameraState::Missing(message) => Some(message),
+            _ => None,
+        }
+    }
+
+    /// Select the asked camera among the cameras of the loaded scene. `None`
+    /// when this was decided before.
+    fn resolve(&mut self, cameras: &[(Entity, String)]) -> Option<Result<Entity, String>> {
+        if self.state != LaunchCameraState::Waiting {
+            return None;
+        }
+        let result = resolve_camera_names(self.name.trim(), cameras).map_err(|message| {
+            let mut names: Vec<&str> = cameras.iter().map(|(_, name)| name.as_str()).collect();
+            names.sort_unstable();
+            format!("{message}; its cameras are: {}", names.join(", "))
+        });
+        self.state = match &result {
+            Ok(_) => LaunchCameraState::Selected,
+            Err(message) => LaunchCameraState::Missing(message.clone()),
+        };
+        Some(result)
+    }
+}
+
 /// Who owns the current presentation selection.
 ///
 /// This is deliberately separate from the selected entity. A scene can have
@@ -2271,6 +2332,7 @@ pub(crate) struct AuthoredAvatarSelection<'w, 's> {
 pub(crate) struct AuthoredPresentationQueries<'w> {
     time: Res<'w, Time<Real>>,
     hooks: Res<'w, lunco_hooks::HookRegistry>,
+    launch: Option<ResMut<'w, LaunchCamera>>,
 }
 
 pub(crate) fn validate_authored_camera_contract(
@@ -2293,7 +2355,7 @@ pub(crate) fn validate_authored_camera_contract(
         With<crate::camera_track::CameraTrack>,
     >,
     cameras: Query<(Entity, &Name, Option<&UsdPrimPath>, Has<LocalEmbodiment>), With<SceneCamera>>,
-    presentation_queries: AuthoredPresentationQueries,
+    mut presentation_queries: AuthoredPresentationQueries,
     selection: Res<ViewportCameraSelection>,
     avatar_selection: AuthoredAvatarSelection,
     mut commands: Commands,
@@ -2429,12 +2491,32 @@ pub(crate) fn validate_authored_camera_contract(
         })
         .collect();
 
+    // The camera asked for at launch is the operator's choice. It is made
+    // here, where the cameras of the projected scene are known, and before the
+    // default policy, which is for a viewport nobody chose a camera for.
+    let launch_camera = presentation_queries
+        .launch
+        .as_mut()
+        .filter(|launch| launch.state == LaunchCameraState::Waiting)
+        .and_then(|launch| launch.resolve(&camera_names));
+    let launch_selected = matches!(launch_camera, Some(Ok(_)));
+    user_camera_selected |= launch_selected;
+
     let track_severity = if user_camera_selected {
         lunco_core::DiagnosticSeverity::Warning
     } else {
         lunco_core::DiagnosticSeverity::Error
     };
     let mut findings = Vec::new();
+    match launch_camera {
+        Some(Ok(camera)) => commands.trigger(ActivateCamera::user(camera)),
+        Some(Err(message)) => findings.push(camera_contract_finding(
+            lunco_core::DiagnosticSeverity::Error,
+            "window-presentation",
+            format!("[camera-contract] the camera asked for at launch (--camera): {message}"),
+        )),
+        None => {}
+    }
     if camera_candidates.is_empty() {
         findings.push(camera_contract_finding(
             lunco_core::DiagnosticSeverity::Error,
@@ -2444,7 +2526,7 @@ pub(crate) fn validate_authored_camera_contract(
         ));
     }
 
-    if active_tracks.is_empty() && selection.requested.is_none() {
+    if active_tracks.is_empty() && selection.requested.is_none() && !launch_selected {
         if local_avatar_names.len() > 1 {
             findings.push(camera_contract_finding(
                 lunco_core::DiagnosticSeverity::Error,
@@ -2637,6 +2719,37 @@ pub fn reset_camera_selection(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_launch_camera_is_chosen_once_and_a_missing_name_lists_the_cameras() {
+        let mut world = World::new();
+        let track = world.spawn_empty().id();
+        let chase = world.spawn_empty().id();
+        let cameras = vec![
+            (track, "/World/Rig/Track".to_string()),
+            (chase, "/World/Rig/Chase".to_string()),
+        ];
+
+        // By leaf name and by full path.
+        let mut launch = LaunchCamera::new("Chase");
+        assert_eq!(launch.resolve(&cameras), Some(Ok(chase)));
+        assert_eq!(launch.error(), None);
+        // Decided once: a later scan, such as a reloaded scene, does not choose again.
+        assert_eq!(launch.resolve(&cameras), None);
+        let mut launch = LaunchCamera::new(" /World/Rig/Track ");
+        assert_eq!(launch.resolve(&cameras), Some(Ok(track)));
+
+        // A name the scene does not have is an error that names what there is.
+        let mut launch = LaunchCamera::new("Onboard");
+        let error = launch.resolve(&cameras).unwrap().unwrap_err();
+        assert!(error.contains("'Onboard'"), "{error}");
+        assert!(
+            error.contains("/World/Rig/Chase, /World/Rig/Track"),
+            "{error}"
+        );
+        assert_eq!(launch.error(), Some(error.as_str()));
+        assert_eq!(launch.resolve(&cameras), None);
+    }
 
     #[derive(Resource, Default)]
     struct CameraContractGateRuns(u32);

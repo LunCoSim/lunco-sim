@@ -211,6 +211,62 @@ fn parse_recording_args(
     ))
 }
 
+/// `--camera <name>`: the camera this run shows and records, by its full USD
+/// prim path or its leaf name.
+fn parse_launch_camera(args: &[String]) -> Result<Option<String>, String> {
+    let mut camera = None;
+    let mut index = 0;
+    while index < args.len() {
+        let value = if args[index] == "--camera" {
+            index += 1;
+            Some(args.get(index).map(String::as_str).unwrap_or_default())
+        } else {
+            args[index].strip_prefix("--camera=")
+        };
+        if let Some(value) = value {
+            let value = value.trim();
+            if value.is_empty() || value.starts_with("--") {
+                return Err(
+                    "`--camera` needs a camera's prim path or name, such as /World/Rig/Track or Track"
+                        .to_string(),
+                );
+            }
+            if camera.replace(value.to_string()).is_some() {
+                return Err("`--camera` may only be specified once".to_string());
+            }
+        }
+        index += 1;
+    }
+    Ok(camera)
+}
+
+/// A camera asked for at launch that the scene does not have ends the run:
+/// a take from another camera than the asked one is a wrong take.
+fn end_run_without_launch_camera(
+    launch: Option<Res<lunco_usd_bevy_camera::camera_switch::LaunchCamera>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Some(launch) = launch else {
+        return;
+    };
+    if !launch.is_changed() {
+        return;
+    }
+    if let Some(error) = launch.error() {
+        eprintln!("luncosim: --camera {}: {error}", launch.name());
+        error!("[camera] --camera {}: {error}", launch.name());
+        exit.write(AppExit::error());
+    }
+}
+
+fn install_launch_camera(camera: Option<String>, app: &mut App) {
+    if let Some(camera) = camera {
+        info!("[camera] --camera {camera}: selected when the scene's cameras are known");
+        app.insert_resource(lunco_usd_bevy_camera::camera_switch::LaunchCamera::new(camera))
+            .add_systems(Last, end_run_without_launch_camera);
+    }
+}
+
 fn parse_record_times(list: &str) -> Result<Vec<f64>, String> {
     lunco_capture::screenshot::OfflineRecordTimes::parse(list)
         .map(|times| times.0)
@@ -324,6 +380,32 @@ mod render_profile_tests {
     }
 
     #[test]
+    fn the_launch_camera_is_one_name_and_never_another_flag() {
+        let args = |list: &[&str]| {
+            list.iter()
+                .map(|arg| (*arg).to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(parse_launch_camera(&args(&["luncosim"])), Ok(None));
+        assert_eq!(
+            parse_launch_camera(&args(&["luncosim", "--camera", "/World/Rig/Track"])),
+            Ok(Some("/World/Rig/Track".to_string()))
+        );
+        assert_eq!(
+            parse_launch_camera(&args(&["luncosim", "--camera=Track", "--offscreen"])),
+            Ok(Some("Track".to_string()))
+        );
+        for bad in [
+            vec!["luncosim", "--camera"],
+            vec!["luncosim", "--camera="],
+            vec!["luncosim", "--camera", "--offscreen"],
+            vec!["luncosim", "--camera", "A", "--camera=B"],
+        ] {
+            assert!(parse_launch_camera(&args(&bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn pictures_at_listed_times_bound_the_take_by_their_number() {
         let args = |list: &[&str]| {
             list.iter()
@@ -416,6 +498,13 @@ FLAGS:
                          or a Twin folder (its namespaces and every loadable
                          scene), without a window or a GPU. Compiles the
                          shaders that a scene uses. Prints a report and exits 0 (all ok) or 1 (any failed).
+
+CAMERA:
+        --camera NAME    Show and record the scene through this camera: its full
+                         USD prim path or its leaf name. It is the operator's
+                         choice: the scene's script and camera track do not
+                         take the view back. A name the startup scene does not
+                         have ends the run.
 
 RECORDING:
         --record-offline <dir|out.mp4>
@@ -588,6 +677,8 @@ struct GuiOptions {
     recording: Option<lunco_capture::screenshot::OfflineRecordingRequest>,
     record_limit: Option<lunco_capture::screenshot::OfflineRecordLimit>,
     startup_scene: Option<String>,
+    /// `--camera`: the camera the operator chose for this run.
+    launch_camera: Option<String>,
 }
 
 impl GuiOptions {
@@ -603,6 +694,7 @@ impl GuiOptions {
             recording,
             record_limit,
             startup_scene: lunco_luncosim_runtime::startup_scene_arg(args)?,
+            launch_camera: parse_launch_camera(args)?,
         })
     }
 
@@ -703,6 +795,7 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
         recording,
         record_limit,
         startup_scene,
+        launch_camera,
     } = options;
     let mut app = match build_gui_app_with_profile(offscreen, render_profile, startup_scene) {
         Ok(app) => app,
@@ -739,6 +832,7 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
         record_limit,
         &mut app,
     );
+    install_launch_camera(launch_camera, &mut app);
 
     if !offscreen {
         crate::interface_format::install(&mut app);
@@ -828,6 +922,7 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         recording,
         record_limit,
         startup_scene,
+        launch_camera,
     } = options;
     let (end, link) = lunco_luncosim_runtime::presentation_channel();
     let simulation_ready = link.simulation_ready();
@@ -853,6 +948,7 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         record_limit,
         &mut app,
     );
+    install_launch_camera(launch_camera, &mut app);
     crate::frame_schedules::install(&mut app);
     // One Twin mount registry per process: the window's asset reader serves
     // the Twins the simulation mounts.
