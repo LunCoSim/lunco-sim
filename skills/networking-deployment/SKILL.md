@@ -50,6 +50,9 @@ replication runtime; the deployment guide owns service and TLS facts.
   position on both peers, refused takeover, pause and resume, release on leave,
   and that a client with another netcode key is not admitted. Build
   `lunco-luncosim-server` first; `--port` chooses the four ports it uses.
+- Start a headless host with its Twin: `luncosim-server --twin DIR --host PORT
+  --api PORT`. Without `--twin` or `--scene` the server has no scene and
+  clients receive none.
 - A host publishes its open Twin only when `twin.toml` carries a `uuid`;
   without one it logs `a twin.toml UUID is required`, sets
   `NetStatus.last_error`, and clients receive no scene. A client mounts the

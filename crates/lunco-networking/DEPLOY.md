@@ -4,7 +4,7 @@ This kit deploys two things on one Ubuntu box:
 
 | Component | What | Port | Process |
 |---|---|---|---|
-| **Sim host** | `luncosim-server --host 5888 --api 4101` — server-authoritative sim + WebTransport host | **UDP 5888** | `lunco-server.service` |
+| **Sim host** | `luncosim-server --twin assets/scenes/luncosim --host 5888 --api 4101` — server-authoritative sim + WebTransport host | **UDP 5888** | `lunco-server.service` |
 | **Web client** | the wasm bundle browsers load | **TCP 443** | nginx (static files) |
 | Admin API | HTTP command API (loopback only) | TCP 4101 (`127.0.0.1`) | inside the sim host |
 | Scene files | HTTP listener that serves the published Twin's files by content id | TCP 5889 (`LUNCO_ASSET_PORT`) | inside the sim host |
@@ -207,9 +207,16 @@ journalctl -u lunco-server -f
 # Expect:
 #   🔐 WebTransport using cert from /opt/lunco/certs/fullchain.pem
 #   [net] host listening on 0.0.0.0:5888
-#   [net] luncosim running HEADLESS (--no-ui): ...
-#   Loading luncosim scene ... via LoadScene
+#   [net] serving scenario assets over HTTP at /scenario-assets/
+#   [net] Twin added; building scenario manifest for "/opt/lunco/assets/scenes/luncosim"
+#   [net] scenario manifest built: N assets ...
 ```
+
+The unit starts the server with `--twin /opt/lunco/assets/scenes/luncosim`, which
+opens that Twin and its default scene. A server started without `--twin` or
+`--scene` has no scene and clients receive none; `NetworkStatus` on the admin
+API then shows the host with a single entity in `ListEntities`. The Twin's
+`twin.toml` needs a `uuid` to be published.
 
 An incomplete TLS configuration, unreadable/malformed PEM, mismatched key, or
 invalid bind/key rejects host startup before a listener is admitted. The app

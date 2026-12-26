@@ -160,15 +160,13 @@ def main() -> None:
 
     host_session = ProductionSession(
         host_api,
-        extra_args=["--load-default-scene", "--host", str(session_port)],
+        extra_args=["--twin", str(TWIN), "--host", str(session_port)],
         log_path=WORK / "host.log",
         env=peer_env("host", LUNCO_ASSET_PORT=str(asset_port)),
     )
     client_args = ["--no-load-default-scene", "--connect", f"127.0.0.1:{session_port}"]
     with host_session as host:
-        execute(host, "OpenTwin", path=str(TWIN))
-        wait_until("the host to publish the Twin", lambda: rover_id_or_none(host, HOST_ROVER), 120)
-        wait_for_ready(host_api)
+        rover_id(host, HOST_ROVER)
         require_healthy(host, "host")
         if network(host)["role"] != "host":
             raise RuntimeError(f"host reports {network(host)}")
@@ -244,12 +242,6 @@ def main() -> None:
         require_healthy(host, "host")
     print("RESULT: PASS")
 
-
-def rover_id_or_none(session: ProductionSession, name: str):
-    try:
-        return rover_id(session, name)
-    except RuntimeError:
-        return None
 
 
 if __name__ == "__main__":
