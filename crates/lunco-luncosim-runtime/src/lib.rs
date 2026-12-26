@@ -73,6 +73,22 @@ impl Plugin for LunCoSimRuntimePlugin {
     fn build(&self, app: &mut App) {
         install_build_identity(app);
         save_scenario::register(app);
+        // `--set` belongs to the World that opens the startup scene. The
+        // application boundary has checked its form before building anything.
+        let args: Vec<String> = std::env::args().collect();
+        match lunco_usd_bevy_runtime_core::LaunchStartAttributes::from_args(&args) {
+            Ok(launch) if !launch.0.is_empty() => {
+                for attribute in &launch.0 {
+                    info!(
+                        "[luncosim] --set {}.{} = {} for the startup scene",
+                        attribute.path, attribute.name, attribute.value
+                    );
+                }
+                app.insert_resource(launch);
+            }
+            Ok(_) => {}
+            Err(error) => error!("[luncosim] {error}"),
+        }
         app.add_plugins(lunco_luncosim_services::LunCoSimServicesPlugin {
             headless: self.headless,
             startup_scene: self.startup_scene.clone(),

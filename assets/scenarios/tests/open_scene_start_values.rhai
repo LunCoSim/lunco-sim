@@ -103,7 +103,8 @@ fn finish() {
 
 // The body's state together with the values that carry it to the next scene.
 fn start_from(now, level, run) {
-    let s = [["level_start", level], ["run", run]];
+    // The run number goes as a plain attribute value, the rest as parameters.
+    let s = [["level_start", level]];
     let axes = ["x", "y", "z", "w"];
     for i in 0..3 {
         s.push([axes[i], now.position[i]]);
@@ -115,6 +116,7 @@ fn start_from(now, level, run) {
         start_bodies: [#{ path: "/World/Carrier/Ship", position: now.position, rotation: now.rotation,
             velocity: now.velocity, angular_velocity: now.rate }],
         start_parameters: [#{ path: state(), values: s }],
+        start_attributes: [#{ path: state(), name: "parameters:run", value: run.to_int().to_string() }],
     }
 }
 
@@ -127,6 +129,8 @@ fn refused_at_once() {
         [#{ start_bodies: [#{ path: ship }] }, "no start value"],
         [#{ start_bodies: [#{ path: ship, position: [0.0, 0.0, 0.0] }, #{ path: ship, position: [1.0, 0.0, 0.0] }] }, "given twice"],
         [#{ start_parameters: [#{ path: state(), values: [["level_start", 1.0 / 0.0]] }] }, "non-finite"],
+        [#{ start_attributes: [#{ path: state(), name: "parameters:run", value: "1" }, #{ path: state(), name: "parameters:run", value: "2" }] }, "given twice"],
+        [#{ start_attributes: [#{ path: state(), value: "1" }] }, "names no attribute"],
     ]
 }
 
@@ -139,6 +143,9 @@ fn refused_by_scene() {
         [#{ start_parameters: [#{ path: state(), values: [["levle_start", 1.0]] }] }, "no parameter `levle_start`"],
         [#{ start_parameters: [#{ path: state(), values: [["run", 1.5]] }] }, "is `int` and cannot be 1.5"],
         [#{ start_parameters: [#{ path: ship, values: [["run", 1.0]] }] }, "not a program"],
+        [#{ start_attributes: [#{ path: "/World/Nowhere", name: "parameters:run", value: "1" }] }, "no prim `/World/Nowhere`"],
+        [#{ start_attributes: [#{ path: state(), name: "parameters:rnu", value: "1" }] }, "authors no attribute `parameters:rnu`"],
+        [#{ start_attributes: [#{ path: state(), name: "parameters:run", value: "one" }] }, "is `int` and cannot be `one`"],
     ]
 }
 

@@ -506,6 +506,16 @@ CAMERA:
                          take the view back. A name the startup scene does not
                          have ends the run.
 
+START VALUES:
+        --set PRIM.ATTRIBUTE=VALUE
+                         Start the startup scene with another value of an
+                         attribute it authors, for this run only; nothing is
+                         written to the Twin. VALUE is USD text in the
+                         attribute's type: 12.5, true, '(0, 1, 0)', Track.
+                         May be given several times. A prim or attribute the
+                         scene does not author, or a value of another type,
+                         ends the run.
+
 RECORDING:
         --record-offline <dir|out.mp4>
                          Record deterministic frames once the scene is ready:
@@ -695,6 +705,15 @@ impl GuiOptions {
             record_limit,
             startup_scene: lunco_luncosim_runtime::startup_scene_arg(args)?,
             launch_camera: parse_launch_camera(args)?,
+        })
+        .and_then(|options| {
+            // `--set` is applied where the startup scene is opened; a wrong
+            // form ends the run here, before anything is built.
+            let launch = lunco_usd_bevy_runtime_core::LaunchStartAttributes::from_args(args)?;
+            if !launch.0.is_empty() && options.startup_scene.is_none() {
+                return Err("`--set` needs a startup scene (`--scene` or `--twin`)".to_string());
+            }
+            Ok(options)
         })
     }
 

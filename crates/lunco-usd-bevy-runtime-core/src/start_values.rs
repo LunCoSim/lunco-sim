@@ -60,16 +60,111 @@ pub struct SceneStartParameters {
     pub values: Vec<(String, f64)>,
 }
 
+/// One authored attribute that starts with another value.
+///
+/// It is the general form of a start value: any attribute the scene authors,
+/// such as an input of a script or a setting of a camera, by its prim path and
+/// its USD name. Bodies and model parameters have their own forms above because
+/// their values are given in the scene frame and by the model's names.
+#[derive(Reflect, serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+#[reflect(Default)]
+pub struct SceneStartAttribute {
+    /// Prim path in the opened scene.
+    pub path: String,
+    /// USD name of an attribute that prim authors, such as `inputs:view`.
+    pub name: String,
+    /// The value as USD text in the attribute's own type and units: `12.5`,
+    /// `true`, `(0, 1, 0)`. The quotes of a string or token and the `@` of an
+    /// asset path may be left out.
+    pub value: String,
+}
+
+impl SceneStartAttribute {
+    /// Read `PRIM.ATTRIBUTE=VALUE`, the form of the `--set` launch option.
+    pub fn parse(assignment: &str) -> Result<Self, String> {
+        let wanted = "needs PRIM.ATTRIBUTE=VALUE, such as /World/Display.inputs:view=Track";
+        let (target, value) = assignment
+            .split_once('=')
+            .ok_or_else(|| format!("`{assignment}` {wanted}"))?;
+        // A prim path has no dot, so the first one after it begins the name.
+        let (path, name) = target
+            .split_once('.')
+            .ok_or_else(|| format!("`{assignment}` {wanted}"))?;
+        let (path, name) = (path.trim(), name.trim());
+        if !path.starts_with('/') || name.is_empty() {
+            return Err(format!("`{assignment}` {wanted}"));
+        }
+        Ok(Self {
+            path: path.to_owned(),
+            name: name.to_owned(),
+            value: value.trim().to_owned(),
+        })
+    }
+
+    /// The value as the document's attribute operation takes it for `type_name`.
+    fn literal(&self, type_name: &str) -> String {
+        let value = self.value.trim();
+        let unquoted = value
+            .strip_prefix('"')
+            .and_then(|value| value.strip_suffix('"'));
+        match type_name {
+            // The operation takes a string's content itself.
+            "string" => unquoted.unwrap_or(value).to_owned(),
+            "token" if unquoted.is_none() => format!("\"{value}\""),
+            "asset" if !value.starts_with('@') => format!("@{value}@"),
+            _ => value.to_owned(),
+        }
+    }
+}
+
+/// Start values given when the application was launched (`--set`). They belong
+/// to every opening of the startup scene in this run, and to nothing else.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct LaunchStartAttributes(pub Vec<SceneStartAttribute>);
+
+impl LaunchStartAttributes {
+    /// Every `--set PRIM.ATTRIBUTE=VALUE` of a command line.
+    pub fn from_args(args: &[String]) -> Result<Self, String> {
+        let mut attributes = Vec::new();
+        let mut index = 0;
+        while index < args.len() {
+            let assignment = if args[index] == "--set" {
+                index += 1;
+                Some(args.get(index).map(String::as_str).unwrap_or_default())
+            } else {
+                args[index].strip_prefix("--set=")
+            };
+            if let Some(assignment) = assignment {
+                attributes.push(
+                    SceneStartAttribute::parse(assignment)
+                        .map_err(|error| format!("`--set` {error}"))?,
+                );
+            }
+            index += 1;
+        }
+        let request = SceneStartRequest {
+            attributes: attributes.clone(),
+            ..Default::default()
+        };
+        request.check().map_err(|error| format!("`--set`: {error}"))?;
+        Ok(Self(attributes))
+    }
+}
+
 /// The complete start state requested for one scene opening.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SceneStartRequest {
     pub bodies: Vec<SceneStartBody>,
     pub parameters: Vec<SceneStartParameters>,
+    pub attributes: Vec<SceneStartAttribute>,
+    /// Some of the values were given at launch: a run that cannot use them ends.
+    pub from_launch: bool,
 }
 
 impl SceneStartRequest {
     pub(crate) fn is_empty(&self) -> bool {
-        self.bodies.is_empty() && self.parameters.is_empty()
+        self.bodies.is_empty() && self.parameters.is_empty() && self.attributes.is_empty()
     }
 
     /// Refuse what is wrong whatever the scene contains.
@@ -119,6 +214,16 @@ impl SceneStartRequest {
                 if !value.is_finite() {
                     return Err(format!("parameter `{name}` of `{path}` is not finite"));
                 }
+            }
+        }
+        let mut seen = HashSet::new();
+        for attribute in &self.attributes {
+            let (path, name) = (attribute.path.as_str(), attribute.name.as_str());
+            if name.is_empty() {
+                return Err(format!("a start value of `{path}` names no attribute"));
+            }
+            if !seen.insert((path, name)) {
+                return Err(format!("attribute `{name}` of `{path}` is given twice"));
             }
         }
         Ok(())
@@ -194,7 +299,45 @@ fn start_value_ops(
     for program in &request.parameters {
         parameter_ops(reader, program, &mut ops)?;
     }
+    for attribute in &request.attributes {
+        ops.push(attribute_op(reader, attribute)?);
+    }
     Ok(ops)
+}
+
+/// An opinion on an attribute the scene authors, in that attribute's type.
+fn attribute_op(
+    reader: &dyn UsdReadObject,
+    attribute: &SceneStartAttribute,
+) -> Result<UsdOp, String> {
+    let (path, name) = (attribute.path.as_str(), attribute.name.as_str());
+    let prim = existing_prim(reader, path)?;
+    // A start value replaces a value; it does not add an attribute, which a
+    // misspelt name would otherwise do without any effect and without a word.
+    let type_name = reader
+        .attr_type_name(&prim, name)
+        .ok_or_else(|| format!("`{path}` authors no attribute `{name}`"))?;
+    if !reader.connections(&prim, name).is_empty() {
+        return Err(format!(
+            "`{name}` of `{path}` is connected, so its value comes from its source"
+        ));
+    }
+    let value = attribute.literal(&type_name);
+    if type_name != "string" {
+        lunco_usd_authoring::author::parse_attribute_value(&type_name, &value).map_err(|_| {
+            format!(
+                "`{name}` of `{path}` is `{type_name}` and cannot be `{}`",
+                attribute.value
+            )
+        })?;
+    }
+    Ok(UsdOp::SetAttribute {
+        edit_target: LayerId::view(),
+        path: path.to_owned(),
+        name: name.to_owned(),
+        type_name,
+        value,
+    })
 }
 
 fn existing_prim(reader: &dyn UsdReadObject, path: &str) -> Result<SdfPath, String> {
@@ -370,4 +513,73 @@ fn set_attribute(path: &str, name: &str, type_name: &str, value: Value) -> Resul
         value: openusd::usda::TextWriter::value_to_string(&value)
             .map_err(|error| error.to_string())?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|arg| (*arg).to_string()).collect()
+    }
+
+    #[test]
+    fn a_launch_value_names_a_prim_an_attribute_and_a_value() {
+        let launch = LaunchStartAttributes::from_args(&args(&[
+            "luncosim",
+            "--set",
+            "/World/Display.inputs:view=Track",
+            "--set=/World/Rig/Chase.lunco:cameraAim:offset=(55, 12, 45)",
+            "--set",
+            "/World/State.note=a = b.c",
+        ]))
+        .unwrap();
+        let read: Vec<_> = launch
+            .0
+            .iter()
+            .map(|a| (a.path.as_str(), a.name.as_str(), a.value.as_str()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("/World/Display", "inputs:view", "Track"),
+                ("/World/Rig/Chase", "lunco:cameraAim:offset", "(55, 12, 45)"),
+                ("/World/State", "note", "a = b.c"),
+            ]
+        );
+        assert_eq!(
+            LaunchStartAttributes::from_args(&args(&["luncosim", "--scene", "a.usda"])),
+            Ok(LaunchStartAttributes::default())
+        );
+        for bad in [
+            vec!["luncosim", "--set"],
+            vec!["luncosim", "--set", "/World/Display.inputs:view"],
+            vec!["luncosim", "--set", "/World/Display=3"],
+            vec!["luncosim", "--set", "Display.inputs:view=3"],
+            vec!["luncosim", "--set", "/World/Display.=3"],
+            vec!["luncosim", "--set=/A.b=1", "--set=/A.b=2"],
+        ] {
+            let error = LaunchStartAttributes::from_args(&args(&bad)).unwrap_err();
+            assert!(error.contains("--set"), "{bad:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_value_is_written_as_its_type_reads_it() {
+        let value = |text: &str, type_name: &str| {
+            SceneStartAttribute {
+                value: text.to_owned(),
+                ..Default::default()
+            }
+            .literal(type_name)
+        };
+        assert_eq!(value("Track", "token"), "\"Track\"");
+        assert_eq!(value("\"Track\"", "token"), "\"Track\"");
+        assert_eq!(value("\"two words\"", "string"), "two words");
+        assert_eq!(value("two words", "string"), "two words");
+        assert_eq!(value("sim/a.rhai", "asset"), "@sim/a.rhai@");
+        assert_eq!(value("@sim/a.rhai@", "asset"), "@sim/a.rhai@");
+        assert_eq!(value(" 12.5 ", "double"), "12.5");
+        assert_eq!(value("(1, 2, 3)", "double3"), "(1, 2, 3)");
+    }
 }

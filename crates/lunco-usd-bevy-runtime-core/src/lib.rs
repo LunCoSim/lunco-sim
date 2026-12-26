@@ -35,7 +35,9 @@ pub use stage_replay::{
 pub use twin_projection::DocumentProjectionScope;
 
 pub use scene_runtime::OpenTwinScene;
-pub use start_values::{SceneStartBody, SceneStartParameters};
+pub use start_values::{
+    LaunchStartAttributes, SceneStartAttribute, SceneStartBody, SceneStartParameters,
+};
 
 /// Install the USD scene admission and live projection systems.
 ///
@@ -167,7 +169,8 @@ impl Plugin for UsdSceneRuntimePlugin {
         );
         app.add_plugins(lunco_usd_bevy_authored_runtime::UsdAuthoredRuntimePlugin);
         app.register_type::<SceneStartBody>()
-            .register_type::<SceneStartParameters>();
+            .register_type::<SceneStartParameters>()
+            .register_type::<SceneStartAttribute>();
         scene::register_all_commands(app);
         scene_runtime::register_all_commands(app);
     }

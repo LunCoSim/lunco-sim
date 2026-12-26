@@ -10,7 +10,10 @@ use crate::scene::{
     clear_scene_entities, resolve_root_prim, spawn_scene_root_with_stage, spawn_scene_root_world,
     validate_scene_address,
 };
-use crate::start_values::{SceneStartBody, SceneStartParameters, SceneStartRequest};
+use crate::start_values::{
+    LaunchStartAttributes, SceneStartAttribute, SceneStartBody, SceneStartParameters,
+    SceneStartRequest,
+};
 use bevy::asset::AssetPath;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
@@ -188,8 +191,11 @@ pub(crate) fn announce_repaired_twin_scene(
 /// Open one Twin-relative scene, from its authored state or from given start
 /// values.
 ///
-/// Start values replace authored model parameters, body poses and body
-/// velocities, by prim path, before the first simulation step. They are not
+/// Start values replace authored model parameters, body poses, body
+/// velocities and other authored attributes, by prim path, before the first
+/// simulation step. The startup scene also takes the values of the launch
+/// option `--set` at every opening; a value given here for the same attribute
+/// comes first. They are not
 /// edits: the document and its files keep the authored state. `RestartScene`
 /// starts from the same values again; opening the scene without start values
 /// returns to the authored state. A value that does not fit the scene ends the
@@ -209,6 +215,10 @@ pub struct OpenTwinScene {
     #[serde(default)]
     #[reflect(default)]
     pub start_parameters: Vec<SceneStartParameters>,
+    /// Values that authored attributes start with, by prim path and USD name.
+    #[serde(default)]
+    #[reflect(default)]
+    pub start_attributes: Vec<SceneStartAttribute>,
 }
 
 /// Set the explanation displayed while the viewport has no scene.
@@ -285,13 +295,32 @@ fn on_open_twin_scene(
     mut pending_opens: Option<ResMut<lunco_workspace::open::PendingTwinOpens>>,
     backed: Option<Res<lunco_usd_bevy_twin::DocBackedTwinScenes>>,
     coordinator: Res<lunco_core::SceneTransitionCoordinator>,
+    launch: Option<Res<LaunchStartAttributes>>,
 ) -> Result<Ack, String> {
     let request = trigger.event();
-    let start = SceneStartRequest {
+    let mut start = SceneStartRequest {
         bodies: request.start_bodies.clone(),
         parameters: request.start_parameters.clone(),
+        attributes: request.start_attributes.clone(),
+        from_launch: false,
     };
     start.check()?;
+    // The values of `--set` are for the scene the run was started with.
+    let startup_scene = workspace
+        .scene_override(lunco_workspace::TwinId::new(request.twin_id))
+        .is_some_and(|scene| scene == request.relative_path.replace('\\', "/"));
+    if let Some(launch) = launch.as_deref().filter(|_| startup_scene) {
+        for attribute in &launch.0 {
+            let given = start
+                .attributes
+                .iter()
+                .any(|own| own.path == attribute.path && own.name == attribute.name);
+            if !given {
+                start.attributes.push(attribute.clone());
+                start.from_launch = true;
+            }
+        }
+    }
     let twin_id = lunco_workspace::TwinId::new(request.twin_id);
     let twin = workspace
         .twin(twin_id)

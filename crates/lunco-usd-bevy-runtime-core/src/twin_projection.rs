@@ -1117,6 +1117,16 @@ pub(crate) fn drain_pending_twin_docs(
                             &twin_path,
                             &reason,
                         );
+                        if item.start.from_launch {
+                            // The values were given for this run (`--set`). A
+                            // run without them is not the run that was asked for.
+                            let reason = twin_roots
+                                .stable_source_text(&reason)
+                                .unwrap_or_else(|_| "a value does not fit the scene".to_owned());
+                            eprintln!("luncosim: --set: {reason}");
+                            error!("[open-scene] --set: {reason}; the run ends");
+                            commands.write_message(AppExit::error());
+                        }
                         item.stage = TwinDocPreparationStage::Finished;
                         continue;
                     }

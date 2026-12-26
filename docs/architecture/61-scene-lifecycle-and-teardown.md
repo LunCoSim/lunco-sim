@@ -108,6 +108,17 @@ therefore in place before the first simulation step, and they never enter the
 document, its undo history or its saved file. An edit to an attribute that has a
 start value shows only after the scene is opened without that value.
 
+`start_attributes` is the general form: a value for any attribute the scene
+authors, by prim path and USD name, as USD text in the attribute's own type and
+units (`#{ path: "/World/Display", name: "inputs:view", value: "Track" }`). It
+replaces a value and never adds an attribute, so a misspelt name is refused.
+
+The launch option `--set PRIM.ATTRIBUTE=VALUE` (several allowed) gives such
+values for the startup scene. They hold for every opening of that scene in the
+run, and a value in the command for the same attribute comes first. A launch
+value the scene refuses ends the run with exit code 1: a take or a test with
+other values than the asked ones is not the asked run.
+
 Values that are not finite, given twice or empty are refused in the command
 result. An unknown path, a prim of the wrong kind or a value that does not fit
 the authored type needs the composed scene, so it is refused during preparation
