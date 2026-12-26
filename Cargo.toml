@@ -739,7 +739,7 @@ bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "b29550ff050b7355
 bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "994611cd8cf2d286958a14daa1047622fafa436f" }
 bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "4cea221a4792adb3922abffd522b5c779b5b5c0f" }
 # Native forward composition and demand-driven raytracing acceleration structures.
-bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "a919cc58cd0241baf8bf187ef7a73d92da519f56" }
+bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "f0c600d3401bff1c9e1520f9ff7d85d69310477b" }
 # Orders the Flair style recalculation set after Bevy UI propagation; mixed-unit
 # `calc()`, `min()`, `max()` and `clamp()` lengths parse to `Val::Calc`.
 bevy_flair_style = { git = "https://github.com/LunCoSim/bevy_flair", rev = "9e8601ecbbee28b7b965400c2b7067a59aa87f57" }
