@@ -87,14 +87,14 @@ HOST_EXIT=$?
 trap - EXIT
 
 echo "----- client verdict -----"
-rg "RESULT|checks:" "$CLIENT_LOG" || true
+grep -E "RESULT|checks:" "$CLIENT_LOG" || true
 echo "----- host arbitration -----"
-rg "CLAIMED|DENIED|rejected SetPorts" "$HOST_LOG" | head -n 6 || true
+grep -E "CLAIMED|DENIED|rejected SetPorts" "$HOST_LOG" | head -n 6 || true
 echo "----- journal sync (client→host leg: peer_entries should be >0) -----"
-rg "HOST-JOURNAL" "$HOST_LOG" | tail -n 2 || true
-rg "authored journal entry" "$HOST_LOG" "$CLIENT_LOG" || true
+grep -E "HOST-JOURNAL" "$HOST_LOG" | tail -n 2 || true
+grep -E "authored journal entry" "$HOST_LOG" "$CLIENT_LOG" || true
 echo "----- scripted merge policy (rhai, both peers) -----"
-rg "activated scripted merge policy|merged_markers|policy_active" "$HOST_LOG" "$CLIENT_LOG" | tail -n 4 || true
+grep -E "activated scripted merge policy|merged_markers|policy_active" "$HOST_LOG" "$CLIENT_LOG" | tail -n 4 || true
 
 python3 - "$PORT" "$HOST_API" "$CLIENT_API" <<'PY' || exit 2
 import socket,sys
@@ -107,8 +107,8 @@ for port,kind in [(int(sys.argv[1]),socket.SOCK_DGRAM),
 PY
 
 if [[ "$HOST_EXIT" -eq 0 && "$CLIENT_EXIT" -eq 0 ]] \
-  && rg -q "RESULT: PASS" "$CLIENT_LOG" \
-  && rg -q "rejected undeclared/local wire command 'SetPortsBatch'" "$HOST_LOG"; then
+  && grep -qF "RESULT: PASS" "$CLIENT_LOG" \
+  && grep -qF "rejected undeclared/local wire command 'SetPortsBatch'" "$HOST_LOG"; then
   echo "net_smoke: PASS"
   exit 0
 fi
