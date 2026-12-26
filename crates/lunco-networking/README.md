@@ -246,8 +246,11 @@ canonical summary of the shipped shape:
   - *Owned, actively driven* (`OwnedLocally`): the vehicle this client drives is simulated
     locally as a whole — its root and every jointed link (suspension, knuckles, wheels), with
     the real joints, drive torques and tire contact — so it answers the driver at once instead
-    of after the round trip. It stays in this set while a control level is held and for four
-    seconds after the last one is released. Each snapshot carries the input `seq` the host
+    of after the round trip. It stays in this set while a control level is held and the
+    vehicle moves faster than 0.1 m/s or 0.1 rad/s, and for four seconds after the last level
+    is released or the vehicle slows below that. A parked vehicle therefore follows the host
+    again and rests exactly where the host has it. With a control still held it is predicted
+    again once the host moves it faster than 0.3 m/s or 0.3 rad/s. Each snapshot carries the input `seq` the host
     last applied and the number of host steps that have integrated it; the client compares
     the snapshot with the state it predicted the same number of steps after it integrated that
     `seq` (the same instant on both timelines, so the latency lead cancels and a held input

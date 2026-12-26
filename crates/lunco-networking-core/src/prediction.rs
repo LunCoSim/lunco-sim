@@ -940,6 +940,31 @@ pub fn on_set_visual_lead(trigger: On<SetVisualLead>, mut s: ResMut<VisualLeadSe
     );
 }
 
+/// A predicted body slower than this (m/s, rad/s) counts as resting. Followed as
+/// a proxy instead, a body this slow trails the host by less than the speed
+/// times the playback delay: 2 cm.
+const REST_LINEAR_SPEED: f64 = 0.1;
+const REST_ANGULAR_SPEED: f64 = 0.1;
+
+/// A proxy the host moves faster than this (m/s, rad/s) is under way again.
+/// Above the resting speeds, so a body near them does not change mode back and
+/// forth.
+const RESUME_LINEAR_SPEED: f64 = 0.3;
+const RESUME_ANGULAR_SPEED: f64 = 0.3;
+
+/// Whether a held control is driving a body somewhere. A predicted body is
+/// judged by its own motion. A proxy's own motion is the playback's, so it is
+/// judged by the host's.
+fn under_way(predicted: bool, own: (f64, f64), host: Option<(f64, f64)>) -> bool {
+    if predicted {
+        own.0 > REST_LINEAR_SPEED || own.1 > REST_ANGULAR_SPEED
+    } else {
+        host.is_some_and(|(linear, angular)| {
+            linear > RESUME_LINEAR_SPEED || angular > RESUME_ANGULAR_SPEED
+        })
+    }
+}
+
 pub fn maintain_owned_locally(
     role: Res<lunco_core_session::NetworkRole>,
     local: Res<lunco_core_session::LocalSession>,
@@ -966,6 +991,8 @@ pub fn maintain_owned_locally(
             Entity,
             &lunco_core::GlobalEntityId,
             Has<lunco_core_session::OwnedLocally>,
+            Option<&LinearVelocity>,
+            Option<&AngularVelocity>,
         ),
         // Skip articulated wheels: they are never owned in the registry (only the
         // chassis gid is claimed), so this system would strip the `OwnedLocally`
@@ -979,7 +1006,7 @@ pub fn maintain_owned_locally(
     if !matches!(*role, lunco_core_session::NetworkRole::Client) {
         return;
     }
-    for (e, gid, has_marker) in q.iter() {
+    for (e, gid, has_marker, lin, ang) in q.iter() {
         // Owned AND actively driven within the grace window. Grace gives
         // hysteresis so a brief gap between key taps doesn't flip the body
         // Kinematic↔Dynamic; when it does lapse the body cleanly returns to
@@ -987,8 +1014,20 @@ pub fn maintain_owned_locally(
         let owns = reg.owns(local.0, gid.get());
         // A control level this peer still holds drives the body on every tick,
         // whether or not a new input frame was written, so the grace window
-        // starts when the last level is released.
+        // starts when the last level is released or the body comes to rest. A
+        // resting body with a held brake then follows the host again, which
+        // seats it exactly where the host has it.
+        let own = (
+            lin.map_or(0.0, |v| f64::from(v.0.length())),
+            ang.map_or(0.0, |w| f64::from(w.0.length())),
+        );
+        let host = buffers
+            .0
+            .get(&gid.get())
+            .and_then(|buffer| buffer.back())
+            .map(|sample| (sample.lv.length(), sample.av.length()));
         if owns
+            && under_way(has_marker, own, host)
             && holds.holds_control_above(e, lunco_core_session::PREDICTION_INPUT_ACTIVITY_EPS)
             && let Some(log) = input_log.0.get_mut(&gid.get())
             && log.last_active_tick != 0
@@ -3323,6 +3362,20 @@ mod pose_write_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_held_control_counts_only_while_the_body_is_under_way() {
+        // Predicted: its own motion decides.
+        assert!(under_way(true, (1.0, 0.0), None));
+        assert!(under_way(true, (0.0, 0.5), None));
+        assert!(!under_way(true, (0.05, 0.05), Some((2.0, 0.0))));
+        // A proxy: the host's motion decides, and only above the resume speeds,
+        // so the correction that eases a parked proxy onto its pose is not motion.
+        assert!(!under_way(false, (0.4, 0.0), Some((0.0, 0.0))));
+        assert!(!under_way(false, (0.0, 0.0), Some((0.2, 0.0))));
+        assert!(under_way(false, (0.0, 0.0), Some((0.5, 0.0))));
+        assert!(!under_way(false, (1.0, 1.0), None));
     }
 
     #[test]

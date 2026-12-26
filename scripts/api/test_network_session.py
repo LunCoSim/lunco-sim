@@ -12,7 +12,8 @@ The gate checks, through each peer's own API:
 - a rover driven by the host and a rover driven by the client end at the same
   position on both peers;
 - the client simulates the rover it drives itself, so its copy does not trail
-  the host's by the playback delay;
+  the host's by the playback delay, and a parked rover rests where the host
+  has it;
 - a rover held by one peer cannot be taken by the other, and the client is
   told when the host refuses its request;
 - a pause from the host and a resume from the client reach both peers, and the
@@ -48,6 +49,10 @@ DRIVE_DISTANCE_M = 2.0
 # A rover the client only plays back trails the host by the playback delay,
 # about half a metre at this speed. One the client simulates itself does not.
 OWN_ROVER_LAG_M = 0.15
+# A rover its driver has parked rests this close to the host's copy, this long
+# after it stopped (the client predicts it for four seconds after it comes to rest).
+PARKED_POSE_TOLERANCE_M = 0.005
+PARKED_AFTER_S = 6.0
 # A paused client shows a rover within this distance of where the host stopped it.
 PAUSED_POSE_TOLERANCE_M = 0.002
 # The host frees a silent client's rover after `control_silence_secs` (1.5 s) and
@@ -150,6 +155,13 @@ def drive_and_compare(
     print(f"  {label}: travelled {travelled:.2f} m, peers {apart * 1000:.1f} mm apart")
     if apart > POSE_TOLERANCE_M:
         raise RuntimeError(f"{label}: host {on_host} and client {on_client} are {apart:.3f} m apart")
+    if driver is client:
+        # The brake is still held. The parked rover goes back to following the host.
+        time.sleep(PARKED_AFTER_S)
+        parked = math.dist(position(host, rover), position(client, rover))
+        print(f"  {label}: parked, peers {parked * 1000:.1f} mm apart")
+        if parked > PARKED_POSE_TOLERANCE_M:
+            raise RuntimeError(f"{label}: the parked rover stays {parked:.3f} m from where the host has it")
 
 
 def is_frozen(session: ProductionSession, rover: int) -> bool:
@@ -260,18 +272,20 @@ def main() -> None:
             print(f"  the client is told: {refused[-1]['reason'][:80]}")
 
             print("time:")
-            if is_frozen(host, miner) or is_frozen(client, miner):
-                raise RuntimeError("the scripted rover must move while the simulation runs")
+            drive(host, scout, 7001, 0.3, 0.0)
+            wait_until("the host-driven rover to move on both peers",
+                       lambda: not is_frozen(host, scout) and not is_frozen(client, scout), 15, 0)
             execute(host, "SetTimeTransport", playing=False)
-            wait_until("the pause to reach both peers", lambda: is_frozen(host, miner) and is_frozen(client, miner), 15, 0)
-            apart = math.dist(position(host, miner), position(client, miner))
+            wait_until("the pause to reach both peers", lambda: is_frozen(host, scout) and is_frozen(client, scout), 15, 0)
+            apart = math.dist(position(host, scout), position(client, scout))
             print(f"  pause from the host holds both peers, the moving rover {apart * 1000:.1f} mm apart")
             if apart > PAUSED_POSE_TOLERANCE_M:
                 raise RuntimeError(f"the paused client shows the rover {apart:.3f} m from where the host stopped it")
             execute(client, "SetTimeTransport", playing=True)
             wait_until("the resume to reach both peers",
-                       lambda: not is_frozen(host, miner) and not is_frozen(client, miner), 15, 0)
+                       lambda: not is_frozen(host, scout) and not is_frozen(client, scout), 15, 0)
             print("  resume from the client releases both peers")
+            drive(host, scout, 7001, 0.0, 1.0)
 
             print("silence:")
             if not hasattr(signal, "SIGSTOP"):
