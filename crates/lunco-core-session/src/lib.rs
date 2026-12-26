@@ -29,6 +29,7 @@ impl Plugin for LunCoCoreSessionPlugin {
             .init_resource::<ReplicatedScene>()
             .init_resource::<SyncApplyGuard>()
             .init_resource::<NetStatus>()
+            .init_resource::<RefusedCommands>()
             .init_resource::<SessionRegistry>()
             .init_resource::<SessionProfiles>()
             .init_resource::<SessionRbac>()

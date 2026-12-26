@@ -864,6 +864,19 @@ impl ApiQueryProvider for NetworkStatusProvider {
             })
             .collect();
 
+        let refused = world
+            .get_resource::<lunco_core_session::RefusedCommands>()
+            .ok_or_else(|| missing("RefusedCommands"))?;
+        let refused_commands = refused
+            .recent()
+            .map(|(command, reason)| {
+                ApiValue::map([
+                    ("command", ApiValue::str(command)),
+                    ("reason", ApiValue::str(reason)),
+                ])
+            })
+            .collect();
+
         Ok(Some(ApiValue::map([
             (
                 "role",
@@ -882,6 +895,8 @@ impl ApiQueryProvider for NetworkStatusProvider {
             ("scene_admitted", ApiValue::Bool(scene_admitted)),
             ("sessions", ApiValue::Array(sessions)),
             ("control", ApiValue::Array(control)),
+            ("refused_total", api_value_from_u64(refused.total)),
+            ("refused", ApiValue::Array(refused_commands)),
         ])))
     }
 }
@@ -1266,6 +1281,12 @@ mod tests {
             },
         );
         world.insert_resource(rbac);
+        let mut refused = lunco_core_session::RefusedCommands::default();
+        refused.record(&lunco_core_session::CommandRefusedByHost {
+            command: "AcquireControl".into(),
+            reason: "held by another session".into(),
+        });
+        world.insert_resource(refused);
 
         let data = NetworkStatusProvider
             .execute(&world, &ApiValue::Unit)
@@ -1279,6 +1300,14 @@ mod tests {
             Some(&ApiValue::str("listener rejected"))
         );
         assert_eq!(data.get("scene_admitted"), Some(&ApiValue::Bool(false)));
+        assert_eq!(data.get("refused_total"), Some(&api_value_from_u64(1)));
+        let Some(ApiValue::Array(refused)) = data.get("refused") else {
+            panic!("network status returns the refused commands");
+        };
+        assert_eq!(
+            refused[0].get("command"),
+            Some(&ApiValue::str("AcquireControl"))
+        );
         let Some(ApiValue::Array(sessions)) = data.get("sessions") else {
             panic!("network status returns a sessions array");
         };

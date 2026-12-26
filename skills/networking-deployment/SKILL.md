@@ -47,8 +47,10 @@ replication runtime; the deployment guide owns service and TLS facts.
   is the real-scene gate for the headless server: a host and a client process
   share the bundled Twin, and the gate checks scene download and admission,
   fault-free readiness, host-driven and client-driven rovers ending at one
-  position on both peers, refused takeover, pause and resume, release on leave,
-  and that a client with another netcode key is not admitted. Build
+  position on both peers, refused takeover and the client's notice of a
+  refusal, pause and resume with the paused pose, release of a silent client's
+  rover and of an exited client's rover, and that a client with another netcode
+  key is not admitted. Build
   `lunco-luncosim-server` first; `--port` chooses the four ports it uses.
 - Start a headless host with its Twin: `luncosim-server --twin DIR --host PORT
   --api PORT`. Without `--twin` or `--scene` the server has no scene and
@@ -59,8 +61,12 @@ replication runtime; the deployment guide owns service and TLS facts.
   published scene read-only without a workspace Twin, so its embedded scripts
   are owned by the scene alone.
 - Read either peer with the `NetworkStatus` query: role, endpoint, peers,
-  `last_error`, `scene_admitted`, the sessions with their authority, and which
-  session controls which endpoint.
+  `last_error`, `scene_admitted`, the sessions with their authority, which
+  session controls which endpoint, and on a client the commands the host
+  refused (`refused`, `refused_total`).
+- The host frees a client's endpoints at once when the client leaves or exits,
+  and after `NetworkConfig::control_silence_secs` (1.5 s) without a packet from
+  it. The transport drops a silent connection after 5 s.
 - Scene files reach a client over the host's HTTP asset listener
   (`LUNCO_ASSET_PORT`, default 5889), which every `networking` build with
   `transport-http` starts. The in-session chunk path serves only a host that
@@ -81,7 +87,7 @@ replication runtime; the deployment guide owns service and TLS facts.
 - A client takes the host's simulation tick at the handshake and from later
   snapshots; Modelica and FMI participants stay frozen across that move
   (`SimulationTimeline::adopt_tick`).
-- The current wire handshake is version 9 and the session-input archive is
+- The current wire handshake is version 10 and the session-input archive is
   version 9; mismatched versions reject. Writes and releases use one per-vessel sequence.
   Incoming packets only buffer; the fixed co-simulation owner commits the earliest
   action once and acknowledges after success. Prediction and wire capture consume

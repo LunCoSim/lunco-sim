@@ -248,7 +248,7 @@ pub struct DespawnReplicationMsg {
 /// Current positional codec and ordered-control contract.
 /// Bump for wire shape or semantics changes, including command input ordering.
 /// Only this exact version may enter a session.
-pub const WIRE_VERSION: u32 = 9;
+pub const WIRE_VERSION: u32 = 10;
 
 fn validate_wire_version(version: u32) -> Result<(), String> {
     if version != WIRE_VERSION {
@@ -652,6 +652,19 @@ pub enum SyncEnvelope {
     },
     /// Host → clients: the session's live transport.
     TimeTransport(TimeTransportMsg),
+    /// Host → one client: the host did not apply a command that client sent.
+    CommandRefused(CommandRefusedMsg),
+}
+
+/// Host → the client that sent a command: the host did not apply it, and why.
+/// A client applies its own commands optimistically, so this is how it learns
+/// that the authority decided otherwise.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CommandRefusedMsg {
+    pub op_id: OpId,
+    /// Short type name of the refused command.
+    pub command: String,
+    pub reason: String,
 }
 
 /// Host → clients: whether the session's simulation is playing and at what
@@ -695,6 +708,11 @@ fn bind_transport_authority(
 /// stays empty when no adapter runs (single-player no-op).
 #[derive(Resource, Default)]
 pub struct SyncOutbox(pub Vec<(SyncChannel, SyncEnvelope)>);
+
+/// Host: outgoing envelopes for one session each. Drained by `lunco-networking`
+/// beside [`SyncOutbox`]; an entry for a session that has left is dropped.
+#[derive(Resource, Default)]
+pub struct SyncDirectOutbox(pub Vec<(SessionId, SyncChannel, SyncEnvelope)>);
 
 /// Incoming envelopes from the wire, each tagged with the sender's session
 /// (host uses this to attribute authority). Filled by `lunco-networking`.
@@ -757,6 +775,11 @@ pub struct NetworkConfig {
     /// its interest regardless of the enter/exit test. Owned bodies are force-included
     /// separately (for their owner) via the ownership table.
     pub predict_radius: f32,
+    /// Host: seconds without a packet from a client after which the host
+    /// releases the controls that client holds. Shorter than the transport's
+    /// connection timeout, so a vehicle does not drive on with the last input
+    /// of a client that has gone silent.
+    pub control_silence_secs: f32,
 }
 
 impl Default for NetworkConfig {
@@ -772,8 +795,38 @@ impl Default for NetworkConfig {
             aoi_radius: 1000.0,
             aoi_exit_radius: 1500.0,
             predict_radius: 1500.0,
+            control_silence_secs: 1.5,
         }
     }
+}
+
+/// Which run of [`gather_snapshot`] this is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GatherPass {
+    /// After a physics step, at the replication rate.
+    Step,
+    /// Once after the simulation stopped, for the steps since the last gather.
+    Stopped,
+}
+
+/// State [`gather_snapshot`] keeps across its runs.
+#[derive(Resource, Default)]
+pub struct SnapshotGather {
+    /// Simulation time since the last gather.
+    acc: f32,
+    /// Pose and input ack last gathered per gid.
+    last_sent: HashMap<u64, PoseDigest>,
+    /// Gids now emitting a non-finite pose; warned once each, cleared on recovery.
+    nonfinite_warned: HashSet<u64>,
+    /// A physics step has run since the last gather.
+    ungathered: bool,
+}
+
+fn stopped_with_ungathered_steps(
+    state: Res<SnapshotGather>,
+    time: Option<Res<Time<Virtual>>>,
+) -> bool {
+    state.ungathered && !lunco_time::simulation_is_running(time)
 }
 
 /// Host-side persistent replication state, populated by [`gather_snapshot`] and
@@ -1251,6 +1304,7 @@ pub fn apply_sync_command(
     channels: Res<SyncChannelRegistry>,
     role: Res<NetworkRole>,
     mut dedup: ResMut<SyncDedup>,
+    mut direct: ResMut<SyncDirectOutbox>,
 ) {
     let ev = trigger.event();
     // The channel registry is the authoritative wire surface. A forged type
@@ -1263,6 +1317,12 @@ pub fn apply_sync_command(
             "[sync] rejected undeclared/local wire command '{}' from {}",
             ev.type_name, ev.origin
         );
+        direct.0.push(command_refusal(
+            ev.origin,
+            ev.op_id,
+            &ev.type_name,
+            "this command does not travel between peers".to_owned(),
+        ));
         return;
     }
     // Host authorizes against ownership; a client trusts the host. The dedupe
@@ -1285,6 +1345,12 @@ pub fn apply_sync_command(
                                 "[sync] rejected malformed authorization target for '{}': {error}",
                                 ev.type_name
                             );
+                            direct.0.push(command_refusal(
+                                ev.origin,
+                                ev.op_id,
+                                &ev.type_name,
+                                format!("malformed authorization target: {error}"),
+                            ));
                             return;
                         }
                     }
@@ -1336,6 +1402,12 @@ pub fn apply_sync_command(
                 owners,
                 session_registry.snapshot(),
             );
+            direct.0.push(command_refusal(
+                ev.origin,
+                ev.op_id,
+                &ev.type_name,
+                reject.to_string(),
+            ));
             return;
         }
     }
@@ -1343,61 +1415,127 @@ pub fn apply_sync_command(
         return; // duplicate (Reject::Duplicate, silently absorbed)
     }
 
-    let mut params = ev.params.clone();
-    let type_name = ev.type_name.clone();
-    let origin = ev.origin;
+    let SyncCommandEvent {
+        type_name,
+        params,
+        op_id,
+        origin,
+    } = ev.clone();
 
     commands.queue(move |world: &mut World| {
-        let registry = world.resource::<AppTypeRegistry>().clone();
-        let type_reg = registry.read();
-        let Some(registration) = type_reg.get_with_short_type_path(&type_name) else {
-            warn!("[sync] unknown command type '{type_name}'");
+        let Err(reason) = trigger_wire_command(world, &type_name, params, origin) else {
             return;
         };
-        let Some(reflect_event) = registration.data::<ReflectEvent>() else {
-            warn!("[sync] command '{type_name}' has no ReflectEvent");
-            return;
-        };
-        // Wire gids → local Entity bits, driven by the command's schema (needs
-        // `registration`, hence inside the queued closure). Mirrors the capture
-        // side's `globalize_command_ids`.
-        {
-            let entity_registry = world.resource::<ApiEntityRegistry>();
-            if let Err(error) = resolve_peer_command_ids_value(
-                &mut params,
-                registration.type_id(),
-                &type_reg,
-                entity_registry,
-            ) {
-                warn!("[sync] resolve entity identities for '{type_name}' failed: {error}");
-                return;
+        warn!("[sync] command '{type_name}' from {origin} was not applied: {reason}");
+        // A client applies what the host relays and answers nobody.
+        if world.resource::<NetworkRole>().is_host() {
+            world
+                .resource_mut::<SyncDirectOutbox>()
+                .0
+                .push(command_refusal(origin, op_id, &type_name, reason));
+        }
+    });
+}
+
+/// Client: tell this peer's user that the host did not apply their command.
+fn report_refused_command(
+    trigger: On<lunco_core_session::CommandRefusedByHost>,
+    mut refused: ResMut<lunco_core_session::RefusedCommands>,
+    mut commands: Commands,
+) {
+    let refusal = trigger.event();
+    warn!(
+        "[sync] the host refused {}: {}",
+        refusal.command, refusal.reason
+    );
+    refused.record(refusal);
+    commands.trigger(lunco_notifications_core::ShowNotification {
+        text: format!("The host refused {}: {}", refusal.command, refusal.reason),
+        kind: "warn".to_owned(),
+        secs: 0.0,
+    });
+}
+
+/// The host's answer to the session whose command it did not apply.
+fn command_refusal(
+    origin: SessionId,
+    op_id: OpId,
+    command: &str,
+    reason: String,
+) -> (SessionId, SyncChannel, SyncEnvelope) {
+    (
+        origin,
+        SyncChannel::CommandBus,
+        SyncEnvelope::CommandRefused(CommandRefusedMsg {
+            op_id,
+            command: command.to_owned(),
+            reason,
+        }),
+    )
+}
+
+/// Trigger one admitted wire command through the reflect path of a local
+/// command, under the network origin. `Err` says why it was not applied: it
+/// could not be built, or its handler rejected or failed it.
+fn trigger_wire_command(
+    world: &mut World,
+    type_name: &str,
+    mut params: ApiValue,
+    origin: SessionId,
+) -> Result<(), String> {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let type_reg = registry.read();
+    let registration = type_reg
+        .get_with_short_type_path(type_name)
+        .ok_or("unknown command type")?;
+    let reflect_event = registration
+        .data::<ReflectEvent>()
+        .ok_or("the command type has no ReflectEvent")?;
+    // Wire gids → local Entity bits, driven by the command's schema. Mirrors
+    // the capture side's `globalize_command_ids`.
+    resolve_peer_command_ids_value(
+        &mut params,
+        registration.type_id(),
+        &type_reg,
+        world.resource::<ApiEntityRegistry>(),
+    )
+    .map_err(|error| format!("entity identities do not resolve: {error}"))?;
+    let reflected = lunco_api::deserialize_command_params_value(params, registration, &type_reg)
+        .map_err(|error| format!("invalid parameters: {error}"))?;
+    let command_id = world
+        .get_resource_or_init::<lunco_api::executor::ApiIdCounter>()
+        .next_id();
+    // Guard set → the capture observer for this command suppresses the echo,
+    // and possession skips local camera-bind for a remote origin. Nothing
+    // between set and clear returns early.
+    let previous_command = world.resource::<lunco_core::ActiveCommandId>().clone();
+    world
+        .resource_mut::<lunco_core::ActiveCommandId>()
+        .set_with_origin(
+            command_id,
+            Some(lunco_core::CommandOrigin::Network { session_id: origin }),
+        );
+    world.resource_mut::<SyncApplyGuard>().0 = Some(origin);
+    reflect_event.trigger(world, reflected.as_ref(), &type_reg);
+    world.resource_mut::<SyncApplyGuard>().0 = None;
+    *world.resource_mut::<lunco_core::ActiveCommandId>() = previous_command;
+    // The handler's outcome is read here and nowhere else. A pending outcome
+    // stays with the executor that settles it.
+    let mut results = world.resource_mut::<lunco_core::CommandResults>();
+    match results.get(command_id) {
+        Some(lunco_core::CommandOutcome::Rejected(_) | lunco_core::CommandOutcome::Failed(_)) => {
+            match results.take(command_id) {
+                Some(lunco_core::CommandOutcome::Rejected(reject)) => Err(reject.to_string()),
+                Some(lunco_core::CommandOutcome::Failed(message)) => Err(message),
+                _ => Ok(()),
             }
         }
-        let reflected =
-            match lunco_api::deserialize_command_params_value(params, registration, &type_reg) {
-                Ok(reflected) => reflected,
-                Err(error) => {
-                    warn!("[sync] invalid command '{type_name}': {error}");
-                    return;
-                }
-            };
-        // Guard set → the capture observer for this command suppresses the echo,
-        // and possession skips local camera-bind for a remote origin. Set/clear is
-        // balanced without RAII: every early `return` above happens *before* the set,
-        // and the only step between set and clear is `trigger` itself — whose sole
-        // panic source (`FromReflect`) is pre-checked above, and any panic in Bevy's
-        // command queue aborts the process anyway, so a stuck guard can't outlive it.
-        let previous_command = world.resource::<lunco_core::ActiveCommandId>().clone();
-        world
-            .resource_mut::<lunco_core::ActiveCommandId>()
-            .set_origin(Some(lunco_core::CommandOrigin::Network {
-                session_id: origin,
-            }));
-        world.resource_mut::<SyncApplyGuard>().0 = Some(origin);
-        reflect_event.trigger(world, reflected.as_ref(), &type_reg);
-        world.resource_mut::<SyncApplyGuard>().0 = None;
-        *world.resource_mut::<lunco_core::ActiveCommandId>() = previous_command;
-    });
+        Some(lunco_core::CommandOutcome::Succeeded(_)) => {
+            results.take(command_id);
+            Ok(())
+        }
+        Some(lunco_core::CommandOutcome::Pending) | None => Ok(()),
+    }
 }
 
 // ── Inbox drain (commands / snapshots / spawns / handshake) ───────────────────
@@ -1765,6 +1903,16 @@ pub fn drain_sync_inbox(
                 }
             }
             SyncEnvelope::Ack(_) => { /* MVP is optimistic; acks unused */ }
+            SyncEnvelope::CommandRefused(refused) => {
+                // Authority: only the host decides what is applied.
+                if role.is_host() {
+                    continue;
+                }
+                commands.trigger(lunco_core_session::CommandRefusedByHost {
+                    command: refused.command,
+                    reason: refused.reason,
+                });
+            }
             SyncEnvelope::TimeTransport(report) => {
                 // Authority: only the host reports the session transport.
                 if role.is_host() {
@@ -2296,14 +2444,12 @@ pub struct HostReplicationFacts<'w, 's> {
 
 /// Host: at the configured HZ, emit a snapshot of changed networked transforms.
 pub fn gather_snapshot(
+    In(pass): In<GatherPass>,
     owner: HostReplicationFacts,
     config: Res<NetworkConfig>,
     time: Res<Time>,
     tick: Res<SimTick>,
-    mut acc: Local<f32>,
-    mut last_sent: Local<HashMap<u64, PoseDigest>>,
-    // gids currently emitting a non-finite pose; warn once per gid, clear on recovery.
-    mut nonfinite_warned: Local<HashSet<u64>>,
+    mut state: ResMut<SnapshotGather>,
     // `ResMut` for the prune at the bottom: the ack watermarks are keyed by gid and
     // gids are never reused, so without it the map grows by one slot per despawned
     // vessel forever on a long-lived host (review N1, failure C).
@@ -2332,8 +2478,15 @@ pub fn gather_snapshot(
     if !owner.role.is_host() {
         return;
     }
+    let SnapshotGather {
+        acc,
+        last_sent,
+        nonfinite_warned,
+        ungathered,
+    } = &mut *state;
     let Some(scope) = owner.scope.host_scene_scope() else {
         repl.scope = None;
+        *ungathered = false;
         return;
     };
     if repl.scope != Some(scope) {
@@ -2343,15 +2496,19 @@ pub fn gather_snapshot(
         last_sent.clear();
         repl.scope = Some(scope);
     }
-    // This system runs after the physics step of every fixed tick, so an input
-    // recorded since the previous tick was first integrated by this step.
-    applied.stamp_integrated(tick.0);
-    *acc += time.delta_secs();
-    let interval = 1.0 / config.replication_hz.max(1.0);
-    if *acc < interval {
-        return;
+    if pass == GatherPass::Step {
+        // This pass runs after the physics step of every fixed tick, so an
+        // input recorded since the previous tick was first integrated by this
+        // step.
+        applied.stamp_integrated(tick.0);
+        *acc += time.delta_secs();
+        *ungathered = true;
+        if *acc < 1.0 / config.replication_hz.max(1.0) {
+            return;
+        }
     }
     *acc = 0.0;
+    *ungathered = false;
 
     let Some(frame) = lunco_celestial::inherited_reference_frame(
         active_physics_frame.0,
@@ -4009,6 +4166,8 @@ impl Plugin for SyncPlugin {
         app.init_resource::<lunco_core::ActiveCommandId>();
         app.add_observer(capture_port_control);
         app.init_resource::<SyncOutbox>()
+            .init_resource::<SyncDirectOutbox>()
+            .init_resource::<SnapshotGather>()
             .init_resource::<SyncInbox>()
             .init_resource::<SyncDedup>()
             .init_resource::<UnackedControl>()
@@ -4072,6 +4231,7 @@ impl Plugin for SyncPlugin {
             .register_settings_section::<TutorialSettings>()
             .init_resource::<SyncChannelRegistry>()
             .add_observer(apply_sync_command)
+            .add_observer(report_refused_command)
             .add_observer(on_update_profile_rbac)
             .add_observer(crate::scenario_sync::on_twin_closed_client)
             .add_observer(crate::journal_plane::on_replication_owner_retired)
@@ -4204,7 +4364,18 @@ impl Plugin for SyncPlugin {
             // which also records after writeback in `FixedPostUpdate`.
             .add_systems(
                 FixedPostUpdate,
-                gather_snapshot.after(PhysicsSystems::Writeback),
+                (|| GatherPass::Step)
+                    .pipe(gather_snapshot)
+                    .after(PhysicsSystems::Writeback),
+            )
+            // A stopped simulation takes no further step, so the steps since the
+            // last gather would never be sent: peers would hold a pose up to one
+            // replication interval old for as long as the pause lasts.
+            .add_systems(
+                Update,
+                (|| GatherPass::Stopped)
+                    .pipe(gather_snapshot)
+                    .run_if(stopped_with_ungathered_steps),
             );
         register_all_commands(app);
         // Scenario-distribution commands (PromoteScenario) — its own
@@ -4532,6 +4703,27 @@ mod codec_roundtrip {
         let bytes = serialize_env(env).expect("serialize");
         assert!(!bytes.is_empty(), "empty envelope encoding");
         bytes[0]
+    }
+
+    #[test]
+    fn command_refusal_roundtrips_as_the_last_variant() {
+        let refused = CommandRefusedMsg {
+            op_id: OpId::new(),
+            command: "AcquireControl".into(),
+            reason: "held by another session".into(),
+        };
+        let env = SyncEnvelope::CommandRefused(refused.clone());
+        let bytes = serialize_env(&env).expect("serialize");
+        match deserialize_env(&bytes).expect("deserialize") {
+            SyncEnvelope::CommandRefused(decoded) => assert_eq!(decoded, refused),
+            other => panic!("decoded {other:?}"),
+        }
+        // Appended after `TimeTransport`, so no earlier discriminant moved.
+        let transport = SyncEnvelope::TimeTransport(TimeTransportMsg {
+            playing: true,
+            rate: 1.0,
+        });
+        assert_eq!(discriminant_of(&env), discriminant_of(&transport) + 1);
     }
 
     #[test]

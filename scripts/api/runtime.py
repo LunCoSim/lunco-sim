@@ -287,6 +287,7 @@ class ProductionSession:
         self.env = env
         self._log = None
         self.process: subprocess.Popen[bytes] | None = None
+        self.exit_requested = False
 
     def __enter__(self) -> "ProductionSession":
         if port_is_open(self.port):
@@ -304,6 +305,7 @@ class ProductionSession:
         if not self.windowed:
             args.append("--no-ui")
         args.extend(["--api", str(self.port), *self.extra_args])
+        self.exit_requested = False
         self.process = subprocess.Popen(
             args,
             cwd=ROOT,
@@ -345,17 +347,21 @@ class ProductionSession:
             time.sleep(.05)
         raise RuntimeError(f"Screenshot was not published: {path}")
 
+    def request_exit(self) -> None:
+        """Send API `Exit` now; `close` then only waits for the process to end."""
+        response = self.post({"type": "ExecuteCommand", "command": "Exit", "params": {}})
+        if response.get("error"):
+            raise RuntimeError(f"Exit command failed: {response}")
+        self.exit_requested = True
+
     def close(self) -> None:
         if self.process is None:
             return
         error: Exception | None = None
         try:
             if self.process.poll() is None:
-                response = self.post(
-                    {"type": "ExecuteCommand", "command": "Exit", "params": {}}
-                )
-                if response.get("error"):
-                    raise RuntimeError(f"Exit command failed: {response}")
+                if not self.exit_requested:
+                    self.request_exit()
                 self.process.wait(timeout=EXIT_TIMEOUT_S)
             if self.process.poll() is None:
                 raise RuntimeError(f"process did not exit within {EXIT_TIMEOUT_S:g}s")

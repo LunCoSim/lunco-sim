@@ -126,6 +126,46 @@ pub struct NetStatus {
     pub last_error: String,
 }
 
+/// Client: the host did not apply a command this peer sent. The sync runtime
+/// triggers it from the host's answer; it is this peer's only notice, because
+/// a client applies its own commands optimistically.
+#[derive(Event, Clone, Debug)]
+pub struct CommandRefusedByHost {
+    /// Short type name of the refused command.
+    pub command: String,
+    pub reason: String,
+}
+
+/// How many refusals [`RefusedCommands`] keeps.
+const REFUSED_COMMANDS_KEPT: usize = 16;
+
+/// Client: the host's refusals of this peer's commands.
+#[derive(Resource, Debug, Default)]
+pub struct RefusedCommands {
+    /// Refusals received since this process started.
+    pub total: u64,
+    /// The latest refusals as `(command, reason)`, oldest first.
+    recent: VecDeque<(String, String)>,
+}
+
+impl RefusedCommands {
+    pub fn record(&mut self, refusal: &CommandRefusedByHost) {
+        self.total += 1;
+        if self.recent.len() == REFUSED_COMMANDS_KEPT {
+            self.recent.pop_front();
+        }
+        self.recent
+            .push_back((refusal.command.clone(), refusal.reason.clone()));
+    }
+
+    /// The latest refusals as `(command, reason)`, oldest first.
+    pub fn recent(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.recent
+            .iter()
+            .map(|(command, reason)| (command.as_str(), reason.as_str()))
+    }
+}
+
 /// UI → wire bridge: "dial this server". Fired by the workbench's **Network**
 /// menu (which has no lunco-networking dependency); the optional adapter observes
 /// it and re-dispatches the typed `JoinServer` command. No-op when the wire layer
@@ -3189,6 +3229,25 @@ mod tests {
 
     /// The acknowledgement says how many steps have integrated the input, so the
     /// owning client can place a snapshot on its own prediction timeline.
+    #[test]
+    fn refused_commands_count_all_and_keep_the_latest() {
+        let mut refused = RefusedCommands::default();
+        for number in 0..REFUSED_COMMANDS_KEPT + 3 {
+            refused.record(&CommandRefusedByHost {
+                command: format!("Command{number}"),
+                reason: "refused".into(),
+            });
+        }
+        assert_eq!(refused.total, (REFUSED_COMMANDS_KEPT + 3) as u64);
+        let kept: Vec<_> = refused.recent().map(|(command, _)| command).collect();
+        assert_eq!(kept.len(), REFUSED_COMMANDS_KEPT);
+        assert_eq!(kept.first(), Some(&"Command3"));
+        assert_eq!(
+            kept.last().copied(),
+            Some(format!("Command{}", REFUSED_COMMANDS_KEPT + 2).as_str())
+        );
+    }
+
     #[test]
     fn ack_counts_the_steps_that_integrated_the_input() {
         let mut applied = AppliedInputSeq::default();

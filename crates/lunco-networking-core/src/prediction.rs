@@ -270,8 +270,14 @@ fn advance_playback_clock(
         let slew = CLOCK_SLEW * dt;
         clock.free += ((target - clock.free) * CLOCK_EASE).clamp(-slew, slew);
     }
-    // Never render past the freshest sample we hold.
-    clock.t = clock.free.min(newest_gen);
+    // Never render past the freshest sample we hold, and never back in time
+    // except across a snap.
+    let bounded = clock.free.min(newest_gen);
+    clock.t = if snapped {
+        bounded
+    } else {
+        clock.t.max(bounded)
+    };
     Some((clock.t, snapped))
 }
 
@@ -690,6 +696,7 @@ pub fn drive_kinematic_proxies(
         .filter_map(|b| b.back())
         .map(|s| s.gen_t)
         .fold(f64::NEG_INFINITY, f64::max);
+    let previous_t = clock.t;
     let Some((render_t, snapped)) = advance_playback_clock(
         &mut clock,
         newest_gen,
@@ -698,6 +705,9 @@ pub fn drive_kinematic_proxies(
     ) else {
         return; // no samples yet
     };
+    // The feed-forward velocity carries a body along its curve as the render
+    // instant advances. While the instant stands still the curve point does too.
+    let advancing = snapped || render_t > previous_t;
     for (gid, buf) in buffers.0.iter() {
         if buf.is_empty() {
             continue;
@@ -737,13 +747,14 @@ pub fn drive_kinematic_proxies(
             if cl > PROXY_CORRECT_MAX {
                 corr *= PROXY_CORRECT_MAX / cl;
             }
-            let mut v = lv + corr;
+            let mut v = if advancing { lv + corr } else { corr };
             let vl = v.length();
             if vl > PROXY_MAX_SPEED {
                 v *= PROXY_MAX_SPEED / vl; // backstop a diverging authoritative body
             }
             lin.0 = v.as_vec3();
-            ang.0 = (av + ang_vel_to_track(rot.0, here_rot, PROXY_CORRECT_TAU)).as_vec3();
+            let track = ang_vel_to_track(rot.0, here_rot, PROXY_CORRECT_TAU);
+            ang.0 = if advancing { av + track } else { track }.as_vec3();
         }
 
         // Animation hint = authoritative chassis velocity (moved here from
@@ -755,6 +766,68 @@ pub fn drive_kinematic_proxies(
                 commands.entity(e).try_insert(hint);
             }
         }
+    }
+}
+
+/// Client, while the simulation is stopped: no fixed tick drives the proxies,
+/// so seat each kinematic proxy on the newest pose the host sent. The host
+/// gathers a snapshot when it stops, so that pose is where its body came to
+/// rest. The render instant moves to the same sample and stays there after a
+/// resume until the playback clock reaches it, so no proxy steps back.
+fn settle_proxies_while_stopped(
+    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    buffers: Res<InterpBuffers>,
+    mut clock: ResMut<ProxyPlaybackClock>,
+    q_local_sim: Query<
+        (),
+        Or<(
+            With<lunco_core_session::OwnedLocally>,
+            With<lunco_core_session::PredictedDynamic>,
+        )>,
+    >,
+    mut q: Query<
+        (
+            &mut Position,
+            &mut Rotation,
+            &mut LinearVelocity,
+            &mut AngularVelocity,
+        ),
+        With<RigidBody>,
+    >,
+) {
+    if !clock.init {
+        return;
+    }
+    let mut newest = clock.t;
+    for (gid, buf) in buffers.0.iter() {
+        let Some(last) = buf.back() else {
+            continue;
+        };
+        newest = newest.max(last.gen_t);
+        let Some(e) = registry.resolve(&lunco_core::GlobalEntityId::from_raw(*gid)) else {
+            continue;
+        };
+        if q_local_sim.contains(e) {
+            continue;
+        }
+        let Ok((mut pos, mut rot, mut lin, mut ang)) = q.get_mut(e) else {
+            continue;
+        };
+        if pos.0 != last.pos_world.0 {
+            pos.0 = last.pos_world.0;
+        }
+        if rot.0 != last.rot {
+            rot.0 = last.rot;
+        }
+        if lin.0 != Vec3::ZERO {
+            lin.0 = Vec3::ZERO;
+        }
+        if ang.0 != Vec3::ZERO {
+            ang.0 = Vec3::ZERO;
+        }
+    }
+    if newest > clock.t {
+        clock.t = newest;
     }
 }
 
@@ -2753,6 +2826,14 @@ impl Plugin for NetcodePredictionPlugin {
             FixedUpdate,
             drive_kinematic_proxies.run_if(lunco_core_runtime::not_rolling_back),
         );
+        app.add_systems(
+            Update,
+            settle_proxies_while_stopped
+                .after(ingest_snapshots)
+                .before(interpolate_proxies)
+                .run_if(resource_equals(lunco_core_session::NetworkRole::Client))
+                .run_if(not(lunco_time::simulation_is_running)),
+        );
         // HOST: apply one buffered client input per fixed tick BEFORE the drive
         // reads the ports, so the host steps the client's input sequence in lockstep
         // (the divergence fix behind proper prediction+reconciliation).
@@ -3242,6 +3323,44 @@ mod pose_write_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn playback_holds_a_seated_instant_until_the_clock_reaches_it() {
+        let mut clock = ProxyPlaybackClock::default();
+        let dt = 1.0 / 60.0;
+        let mut newest = f64::NEG_INFINITY;
+        let mut now = 0.0;
+        // Two seconds of a steady stream, then the host stops at `newest`.
+        for tick in 1..=120 {
+            now = f64::from(tick) * dt;
+            newest = (now / 0.05).floor() * 0.05;
+            clock.observe_arrival(newest, now);
+            advance_playback_clock(&mut clock, newest, now, dt);
+        }
+        let behind = newest - clock.t;
+        assert!(
+            behind > 0.1,
+            "playback runs {behind} s behind the newest sample"
+        );
+        // The stopped client seats its proxies on the newest sample.
+        clock.t = newest;
+        // The simulation resumes: local time continues where it stopped.
+        let mut held = 0;
+        let mut last = clock.t;
+        for tick in 121..=180 {
+            now = f64::from(tick) * dt;
+            newest = (now / 0.05).floor() * 0.05;
+            clock.observe_arrival(newest, now);
+            let (t, snapped) = advance_playback_clock(&mut clock, newest, now, dt).unwrap();
+            assert!(!snapped);
+            assert!(t >= last, "the render instant went back from {last} to {t}");
+            held += usize::from(t == last);
+            last = t;
+        }
+        // It waits about the playback delay, then follows the stream again.
+        assert!((6..=16).contains(&held), "held for {held} ticks");
+        assert!((now - last - clock.delay()).abs() < 0.03);
     }
 
     use bevy::ecs::system::RunSystemOnce;

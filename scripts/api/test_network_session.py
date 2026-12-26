@@ -13,9 +13,12 @@ The gate checks, through each peer's own API:
   position on both peers;
 - the client simulates the rover it drives itself, so its copy does not trail
   the host's by the playback delay;
-- a rover held by one peer cannot be taken by the other;
-- a pause from the host and a resume from the client reach both peers;
-- a client that leaves gives its rover back;
+- a rover held by one peer cannot be taken by the other, and the client is
+  told when the host refuses its request;
+- a pause from the host and a resume from the client reach both peers, and the
+  paused client shows a moving rover where the host stopped it;
+- a client that falls silent loses its rover before its connection times out;
+- a client that exits gives its rover back at once;
 - a client with another netcode key is not admitted (the negative fixture).
 
 Build first: `cargo build -p lunco-luncosim-server`.
@@ -26,6 +29,7 @@ import argparse
 import math
 import os
 import shutil
+import signal
 import socket
 import time
 
@@ -44,6 +48,12 @@ DRIVE_DISTANCE_M = 2.0
 # A rover the client only plays back trails the host by the playback delay,
 # about half a metre at this speed. One the client simulates itself does not.
 OWN_ROVER_LAG_M = 0.15
+# A paused client shows a rover within this distance of where the host stopped it.
+PAUSED_POSE_TOLERANCE_M = 0.002
+# The host frees a silent client's rover after `control_silence_secs` (1.5 s) and
+# an exited client's rover at once. Its transport gives a connection up after 5 s.
+SILENCE_RELEASE_LIMIT_S = 4.0
+EXIT_RELEASE_LIMIT_S = 2.0
 OTHER_NETCODE_KEY = "5a" * 32
 
 
@@ -236,26 +246,77 @@ def main() -> None:
                 raise RuntimeError("the host took a rover the client holds")
             if {"gid": comet, "session": me} not in network(host)["control"]:
                 raise RuntimeError("the client lost its rover to a refused takeover")
+            # The client's own API accepts the request at once; the host's answer follows.
+            execute(client, "AcquireControl", target=scout, bind_camera=False)
+            refused = wait_until(
+                "the client to learn that the host refused its request",
+                lambda: network(client)["refused"],
+                10,
+            )
+            if refused[-1]["command"] != "AcquireControl" or network(client)["refused_total"] != 1:
+                raise RuntimeError(f"the client reports the wrong refusal: {network(client)}")
+            if {"gid": scout, "session": 0} not in network(host)["control"]:
+                raise RuntimeError("the host lost its rover to a refused request")
+            print(f"  the client is told: {refused[-1]['reason'][:80]}")
 
             print("time:")
             if is_frozen(host, miner) or is_frozen(client, miner):
                 raise RuntimeError("the scripted rover must move while the simulation runs")
             execute(host, "SetTimeTransport", playing=False)
             wait_until("the pause to reach both peers", lambda: is_frozen(host, miner) and is_frozen(client, miner), 15, 0)
-            print("  pause from the host holds both peers")
+            apart = math.dist(position(host, miner), position(client, miner))
+            print(f"  pause from the host holds both peers, the moving rover {apart * 1000:.1f} mm apart")
+            if apart > PAUSED_POSE_TOLERANCE_M:
+                raise RuntimeError(f"the paused client shows the rover {apart:.3f} m from where the host stopped it")
             execute(client, "SetTimeTransport", playing=True)
             wait_until("the resume to reach both peers",
                        lambda: not is_frozen(host, miner) and not is_frozen(client, miner), 15, 0)
             print("  resume from the client releases both peers")
 
+            print("silence:")
+            if not hasattr(signal, "SIGSTOP"):
+                raise RuntimeError("this gate freezes the client process, which needs POSIX signals")
+            drive(client, comet, 7003, 0.3, 0.0)
+            wait_until("the client-driven rover to move on the host", lambda: not is_frozen(host, comet), 15, 0)
+            client.process.send_signal(signal.SIGSTOP)
+            try:
+                frozen = time.monotonic()
+                wait_until(
+                    "the host to release the silent client's rover",
+                    lambda: {"gid": comet, "session": me} not in network(host)["control"],
+                    SILENCE_RELEASE_LIMIT_S,
+                    0.05,
+                )
+                print(f"  rover released {time.monotonic() - frozen:.1f} s after the client fell silent")
+                if network(host)["peers"] != 1:
+                    raise RuntimeError("the rover was released by the connection timeout, not by the silence rule")
+                wait_until("the released rover to stop on the host", lambda: is_frozen(host, comet), 20, 0)
+            finally:
+                client.process.send_signal(signal.SIGCONT)
+            wait_until(
+                "the client to learn that it lost its rover",
+                lambda: network(client)["connected"] and {"gid": comet, "session": me} not in network(client)["control"],
+                15,
+            )
+            print("  the client is back and knows it lost the rover")
+
+            execute(client, "AcquireControl", target=comet, bind_camera=False)
+            wait_until(
+                "the host to record the client's control again",
+                lambda: {"gid": comet, "session": me} in network(host)["control"],
+                10,
+            )
             require_healthy(host, "host")
             require_healthy(client, "client")
-        wait_until(
-            "the host to release the departed client's rover",
-            lambda: network(host)["peers"] == 0 and network(host)["control"] == [{"gid": scout, "session": 0}],
-            45,
-        )
-        print("client left: its rover is released")
+            leaving = time.monotonic()
+            client.request_exit()
+            wait_until(
+                "the host to release the departed client's rover",
+                lambda: network(host)["peers"] == 0 and network(host)["control"] == [{"gid": scout, "session": 0}],
+                EXIT_RELEASE_LIMIT_S,
+                0.05,
+            )
+            print(f"client left: its rover is released {time.monotonic() - leaving:.1f} s after the exit request")
         require_healthy(host, "host")
     print("RESULT: PASS")
 

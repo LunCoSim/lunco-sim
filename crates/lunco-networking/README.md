@@ -217,6 +217,19 @@ transition and broadcasts the resulting ownership snapshot. `AcquireControl`
 adds avatar `ControlLink` and camera composition on top of that generic
 transition.
 
+A client applies its own commands at once and the host decides. When the host
+does not apply a client's command (authorization, a refused claim, a handler
+error), it answers that client with `CommandRefused`. The client logs a
+warning, shows a notification and lists the refusal in `NetworkStatus`
+(`refused`, `refused_total`).
+
+A session's control ends with the session. A client that leaves or exits closes
+its connection first, so the host frees its endpoints at once. A client the host
+has not heard from for `NetworkConfig::control_silence_secs` (1.5 s) loses its
+control while its connection stays open: its vehicle stops and does not drive
+on with the last input until the transport times the connection out (5 s). When
+that client returns it sees the ownership change and has to ask again.
+
 Ownership/authority is mechanism **M3** (totally-ordered-from-authority) in
 [SYNC_ARCHITECTURE.md](./SYNC_ARCHITECTURE.md). Note: *ownership ≠ predictability* — owning
 a cosim-driven entity still makes it interpolated (opaque), not predicted.
@@ -254,6 +267,13 @@ canonical summary of the shipped shape:
   the host clock, and the worst lateness of the recent arrivals is added to the 0.18 s
   baseline delay (0.5 s at most). A late or early snapshot changes the delay through a
   correction of at most 5 % of real time, so jitter never shows as a speed change.
+  The render instant never goes back in time except across a clock snap.
+- **Stopped simulation.** The host gathers one more snapshot when its simulation
+  stops, so peers hold its final poses. A stopped client takes no fixed tick, so
+  `settle_proxies_while_stopped` seats each kinematic proxy on the newest sample
+  and moves the render instant there. After a resume the instant waits until the
+  playback clock reaches it; a proxy rests for the playback delay and does not
+  step back.
 - **Correction is physics-space, never render-space.** A diverging reconciler does not touch
   `Transform`; it parks the delta in `PendingCorrection` and `drain_pending_corrections`
   (FixedUpdate, pre-solve) bleeds it into avian `Position`/`Rotation` at a hard cap

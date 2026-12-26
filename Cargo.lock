@@ -10294,6 +10294,7 @@ dependencies = [
  "lunco-physics",
  "lunco-port-core",
  "lunco-spatial",
+ "lunco-time",
  "workspace-hack",
 ]
 
@@ -10341,6 +10342,7 @@ dependencies = [
  "lunco-interaction-core",
  "lunco-networking-core",
  "lunco-networking-scenario",
+ "lunco-notifications-core",
  "lunco-settings",
  "lunco-spatial",
  "lunco-storage",

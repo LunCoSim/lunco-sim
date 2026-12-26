@@ -483,6 +483,12 @@ pub(crate) fn setup_host(app: &mut App, prepared: PreparedHost) {
     app.add_observer(on_twin_added_host);
     app.add_observer(on_twin_closed_host);
     app.add_systems(PreUpdate, reconcile_host_scenario_owner);
+    app.add_systems(
+        PreUpdate,
+        release_silent_controllers
+            .after(LinkSystems::Receive)
+            .before(ConnectionSystems::Receive),
+    );
     // NOTE: these MUST stay in `Update` (the lightyear message ferry). Moving them
     // to `FixedUpdate` silently breaks the RELIABLE `CmdChannel` (client→host
     // AcquireControl/SpawnEntity never arrive) — lightyear's reliable flush is
@@ -530,6 +536,7 @@ pub(crate) fn setup_host(app: &mut App, prepared: PreparedHost) {
                     .run_if(resource_exists_and_changed::<lunco_time::TimeTransport>),
                 broadcast_scenario_manifest,
                 host_send_outbox,
+                host_send_direct,
                 assemble_and_send_snapshots,
                 // Connect-time journal history, chunked + budgeted (review N5).
                 // Shares `ServerMultiMessageSender` with the sends above → chained.
@@ -1099,6 +1106,81 @@ fn host_send_outbox(
     let server = server.into_inner();
     for (channel, env) in outbox.0.drain(..) {
         server_send(&mut sender, server, &NetworkTarget::All, channel, &env);
+    }
+}
+
+/// Drain the envelopes addressed to one session each. An entry whose session
+/// has no live connection is dropped: its receiver has left.
+fn host_send_direct(
+    mut direct: ResMut<lunco_networking_sync::sync::SyncDirectOutbox>,
+    server: Single<&Endpoint, With<Server>>,
+    clients: Query<&RemoteId, With<ClientOf>>,
+    assigned: Res<AssignedSessions>,
+    mut sender: ServerMultiMessageSender,
+) {
+    if direct.0.is_empty() {
+        return;
+    }
+    let server = server.into_inner();
+    for (session, channel, env) in direct.0.drain(..) {
+        let peer = clients
+            .iter()
+            .find(|remote| assigned.get(peer_to_session(remote.0).0) == Some(session));
+        if let Some(remote) = peer {
+            server_send(
+                &mut sender,
+                server,
+                &NetworkTarget::Single(remote.0),
+                channel,
+                &env,
+            );
+        }
+    }
+}
+
+/// Release the controls of a client the host has not heard from for
+/// [`NetworkConfig::control_silence_secs`], so its vehicle does not drive on
+/// with the last input until the transport gives the connection up. A live
+/// client sends keep-alive packets many times a second whatever it is doing;
+/// the transport's own keep-alive runs on another thread and so does not show
+/// that the client's simulation is alive.
+///
+/// Runs between the link's receive and the connection's, where the packets of
+/// this frame are still in the link buffer.
+fn release_silent_controllers(
+    real: Res<Time<Real>>,
+    config: Res<NetworkConfig>,
+    links: Query<(Entity, &Link, &RemoteId), With<ClientOf>>,
+    assigned: Res<AssignedSessions>,
+    mut heard: Local<std::collections::HashMap<Entity, f64>>,
+    mut registry: ResMut<SessionRegistry>,
+    mut commands: Commands,
+) {
+    let now = real.elapsed_secs_f64();
+    heard.retain(|connection, _| links.contains(*connection));
+    for (connection, link, remote) in &links {
+        let last = heard.entry(connection).or_insert(now);
+        if link.recv.len() > 0 {
+            *last = now;
+            continue;
+        }
+        let silent = now - *last;
+        if silent < f64::from(config.control_silence_secs) {
+            continue;
+        }
+        let Some(session) = assigned.get(peer_to_session(remote.0).0) else {
+            continue;
+        };
+        if registry.gids_of(session).is_empty() {
+            continue;
+        }
+        let change = lunco_core_session::release_control(&mut registry, session);
+        warn!(
+            "[net] session {} has been silent for {silent:.1} s; released its control of {} entities",
+            session.0,
+            change.released.len()
+        );
+        commands.trigger(change);
     }
 }
 
