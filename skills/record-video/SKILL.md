@@ -71,6 +71,23 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
 - **Record only what the edit uses.** A take renders every frame from the
   scene's start, so set `--record-frames` to the last second the cut needs, not
   to the scene's length.
+- **One scene, a take for each camera: `--camera NAME`.** A camera's leaf name
+  or its full prim path (`--camera Chase`, `--camera /World/Rig/Chase`). It is
+  the operator's choice, as a pick in the Camera menu is, so the scene's script
+  (`SetActiveCamera`) and its camera track do not take the view back. A name the
+  scene does not have ends the run with exit code 1 and lists its cameras. Do
+  not copy a Twin or patch its script to get another view.
+- **Another value for one take: `--set PRIM.ATTRIBUTE=VALUE`** (several
+  allowed), for an attribute the startup scene authors:
+  `--set /World/Rig/Chase.focalLength=85`. It holds for this run only and
+  nothing is written to the Twin. An unknown prim or attribute, or a value of
+  another type, ends the run with exit code 1 and names it.
+- **Let the camera do the camera work.** A camera with
+  `lunco:cameraPose = "aimed"` follows and frames its target in the same step
+  as the target's pose, and a camera with `fStop` (and `focusDistance`, or
+  `lunco:cameraAim:focus`) has depth of field in both renderers. Author these in
+  the scene in place of pose maths in a script; see
+  [USD domain](../../docs/architecture/21-domain-usd.md).
 - **Several takes at once.** Independent takes can run side by side, each on its
   own cores (`taskset -c 0-5`, `6-11`, ...) and, with `--api`, its own port.
   Count memory first: one 1920x1080 take of a planet-scale scene held about
