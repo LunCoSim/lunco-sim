@@ -260,8 +260,11 @@ League model). Canonical as-built summary: README → *Client-Side Prediction*.
 Shape:
 
 - **Membership (which bodies predict locally).** Three disjoint sets, all client-only:
-  - *Owned, actively driven* (`OwnedLocally`, computability rule + drive-grace):
-    input-replay predicted, reconciled against the acked input seq.
+  - *Owned, actively driven* (`OwnedLocally`): the whole vehicle this client
+    drives (root and every jointed link) runs local physics, and each snapshot
+    is compared with the state the client predicted for the same instant: the
+    snapshot carries the acknowledged input seq and the number of host steps
+    that have integrated it.
   - *Predicted props & all remote rovers* (`PredictedDynamic`): run local avian
     `Dynamic`, **state**-reconciled per snapshot (no input seq). Remote rovers are
     predicted so they **yield** to a local push (mutual push), not just push.
