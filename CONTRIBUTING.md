@@ -105,6 +105,12 @@ it runs this same search before writing anything.
   same PR. If you add or rename a crate, update `docs/crates-index.md`.
 - If you change a dependency or its features, run `scripts/unify_features.sh`
   and commit the result (see [`AGENTS.md`](AGENTS.md)).
+- The nightly workflow [`tests.yml`](.github/workflows/tests.yml) also runs the
+  jobs `lints`, `feature-list` and `schema-plugin`. Run the same checks locally
+  with `scripts/check_lints.sh` (clippy over the whole workspace, slow),
+  `scripts/unify_features.sh --check` (needs `cargo-hakari`) and
+  `scripts/tests/test_schema_plugin_stock_openusd.py` (needs `usd-core`; see
+  [Verifying](docs/usd-external-tools.md#verifying)).
 - Never report a result you did not observe.
 
 ## License

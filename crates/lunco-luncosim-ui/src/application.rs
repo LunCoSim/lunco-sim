@@ -262,8 +262,10 @@ fn end_run_without_launch_camera(
 fn install_launch_camera(camera: Option<String>, app: &mut App) {
     if let Some(camera) = camera {
         info!("[camera] --camera {camera}: selected when the scene's cameras are known");
-        app.insert_resource(lunco_usd_bevy_camera::camera_switch::LaunchCamera::new(camera))
-            .add_systems(Last, end_run_without_launch_camera);
+        app.insert_resource(lunco_usd_bevy_camera::camera_switch::LaunchCamera::new(
+            camera,
+        ))
+        .add_systems(Last, end_run_without_launch_camera);
     }
 }
 
@@ -460,144 +462,6 @@ mod render_profile_tests {
     }
 }
 
-/// Usage text for `--help`. Every flag here is one the binary ACTUALLY parses,
-/// and they are spread across crates — this crate (`--no-ui`, `--api`, `--scene`,
-/// `--vsync`, `--log-diag`), `ui::mod` (`--no-throttle`),
-/// `lunco_networking::NetworkMode::from_args` (`--host`, `--connect`),
-/// `lunco_networking::server::resolve_cert_paths` (`--cert`, `--key`) and
-/// `lunco_workbench_window::window_placement` (`--window-pos`). Grep all of them before
-/// editing this: an undocumented flag is invisible, and a documented flag that
-/// nothing parses is a lie.
-#[cfg(not(target_family = "wasm"))]
-fn help_text() -> String {
-    let api = lunco_api_contracts::DEFAULT_API_PORT;
-    let net = lunco_core_session::DEFAULT_HOST_PORT;
-    format!(
-        "\
-luncosim — the LunCoSim lunar simulator.
-
-USAGE:
-    luncosim [FLAGS]
-    luncosim rhai [--api PORT] [-e SNIPPET | -f FILE]
-
-FLAGS:
-    -h, --help           Print this help and exit.
-    -V, --version        Print the version and build identity and exit.
-        --no-ui          Run headless (no window). Also via LUNCO_NO_UI=1.
-        --api [PORT]     Serve the HTTP command API (default {api}). NOT implied
-                         by --no-ui: without this flag there is no API port.
-                         POST /api/commands  {{\"type\":\"ExecuteCommand\",\"command\":\"Name\",\"params\":{{…}}}}
-        --scene PATH     Load this USD scene at startup. PATH may be relative to
-                         assets/, relative to the current directory, or absolute.
-                         Without --scene, start with an empty persistent world
-                         shell; the sandbox is an explicit scene/test fixture.
-        --load-default-scene     Enable automatic default-scene loading for this run.
-        --no-load-default-scene  Disable automatic default-scene loading for this run.
-        --window-pos SPEC  Place the OS window, e.g. 1920x1080+0+0.
-        --validate PATH…   Pre-flight-check asset files (.mo/.usda/.sysml/.kerml/.wesl/.rhai)
-                         or a Twin folder (its namespaces and every loadable
-                         scene), without a window or a GPU. Compiles the
-                         shaders that a scene uses. Prints a report and exits 0 (all ok) or 1 (any failed).
-
-CAMERA:
-        --camera NAME    Show and record the scene through this camera: its full
-                         USD prim path or its leaf name. It is the operator's
-                         choice: the scene's script and camera track do not
-                         take the view back. A name the startup scene does not
-                         have ends the run.
-
-START VALUES:
-        --set PRIM.ATTRIBUTE=VALUE
-                         Start the startup scene with another value of an
-                         attribute it authors, for this run only; nothing is
-                         written to the Twin. VALUE is USD text in the
-                         attribute's type: 12.5, true, '(0, 1, 0)', Track.
-                         May be given several times. A prim or attribute the
-                         scene does not author, or a value of another type,
-                         ends the run.
-
-RECORDING:
-        --record-offline <dir|out.mp4>
-                         Record deterministic frames once the scene is ready:
-                         a directory gets a PNG sequence; an .mp4/.mkv/.mov
-                         path streams straight into ffmpeg (falls back to a
-                         PNG sequence, loudly, if ffmpeg is not installed).
-        --record-fps N   Recording output frame rate (default 60).
-        --record-preset MODE
-                         Direct-video H.264 preset (default ultrafast; use
-                         veryfast or medium for archival capture files).
-        --record-frames N
-                         Stop the recording automatically after N frames.
-        --record-at T1,T2,...
-                         Take one picture at each of these simulation times
-                         (seconds since the scene's start, ascending) instead
-                         of one every 1/fps, then stop. Nothing is drawn in
-                         between.
-        --offscreen      GPU-full windowless recording: no window opens, the
-                         scene renders into an offscreen target and the process
-                         exits when the recording drains. Use with
-                         --record-offline [--record-frames] for a one-command
-                         take.
-        --record-size WxH
-                         Offscreen render-target resolution (default 1280x720,
-                         the windowed default).
-
-NETWORKING:
-        --host [PORT]    Host a session over WebTransport (default {net}).
-        --connect ADDR   Join a hosted session (ADDR without a port ⇒ :{net}).
-                         A bare IP skips TLS validation (LAN/dev).
-        --cert PATH      TLS cert for --host: a certbot live dir, or a file
-                         (then --key, else the sibling privkey.pem). Omit both
-                         for a dev self-signed cert.
-        --key PATH       TLS private key, when --cert names a file.
-
-PERFORMANCE:
-        --render-profile MODE
-                         `standard` (default) preserves authored PBR rendering;
-                         `fast` uses unlit, texture-free materials and disables
-                         HDR, bloom and MSAA. Startup-only; restart to change it.
-        --render-quality MODE
-                         Graphics quality for this run: `low`, `balanced`, or `high`.
-                         The saved Graphics setting stays as it is.
-                         `high` is the highest shipped quality: it raises the
-                         shadow, sky cubemap, lunar terrain, LOD and tessellation
-                         budgets. It applies to GPU-backed runs only and does not
-                         replace the shaders authored by the USD scene.
-        --vsync          Pace presentation to the display refresh (FIFO vsync).
-                         Without it the window presents uncapped.
-        --no-throttle    Keep running at full rate while unfocused.
-        --headless-max-speed
-                         With --no-ui, run the fixed simulation lattice as fast
-                         as CPU and causal participants permit. This changes
-                         wall-clock execution only; it does not fake a transport
-                         rate or bypass the co-simulation barrier.
-        --log-diag       Log FPS / frame-time / physics diagnostics.
-        --console        Windows: enable the debug console for this launch.
-
-SUBCOMMAND:
-    rhai                 REPL client against a RUNNING instance's --api port.
-                         Reads stdin, or -e SNIPPET / -f FILE for one-shot.
-    test --scene PATH    Run an authored scene's Rhai regression test headless.
-                         Deterministic; exits 0=PASS, 1=FAIL, 2=no verdict.
-
-Measuring FPS? Use --no-throttle, else an unfocused window is timed by the
-power-save throttle, not the renderer; do not pass --vsync.",
-    )
-}
-
-/// Handle `--help`/`-h` BEFORE the app is built: print usage and exit. It has to
-/// come first — building the app opens a window, spins up the GPU and loads a
-/// scene, which is why `luncosim --help` used to launch the simulator instead of
-/// answering the question.
-#[cfg(not(target_family = "wasm"))]
-fn print_help_if_requested() -> bool {
-    if std::env::args().skip(1).any(|a| a == "--help" || a == "-h") {
-        println!("{}", help_text());
-        return true;
-    }
-    false
-}
-
 /// Composition root for the windowed shell. The first line of every GUI run
 /// identifies the exact build that produced its log.
 ///
@@ -610,13 +474,6 @@ fn print_help_if_requested() -> bool {
 /// filtering and precede `LogPlugin` — a build identity that a log level can suppress is
 /// exactly as useless as none.
 pub fn run_gui() -> AppExit {
-    // Answer `--help` without building an app (see `print_help_if_requested`).
-    // The headless server owns its own no-build help path in
-    // `lunco-luncosim-core`.
-    #[cfg(not(target_family = "wasm"))]
-    if print_help_if_requested() {
-        return AppExit::Success;
-    }
     // `--offscreen`: GPU-FULL windowless recording mode. Real render stack and
     // visuals, no window/winit/egui — the scene renders into an offscreen target
     // image and the offline recorder captures that. It is only meaningful in a
@@ -713,6 +570,9 @@ impl GuiOptions {
             if !launch.0.is_empty() && options.startup_scene.is_none() {
                 return Err("`--set` needs a startup scene (`--scene` or `--twin`)".to_string());
             }
+            // The offscreen host reads the size when it creates its target.
+            #[cfg(feature = "api-transport")]
+            crate::offscreen::parse_record_size(args)?;
             Ok(options)
         })
     }
@@ -728,7 +588,9 @@ impl GuiOptions {
         app: &mut App,
     ) {
         app.insert_resource(lunco_capture::screenshot::OfflineVideoSettings { preset });
-        app.insert_resource(lunco_capture::screenshot::OfflineRecordingKeepAwake(keep_awake));
+        app.insert_resource(lunco_capture::screenshot::OfflineRecordingKeepAwake(
+            keep_awake,
+        ));
         if profile {
             // The render passes time themselves on the card only when asked to.
             app.insert_resource(lunco_capture::screenshot::OfflineRecordingProfile::default());
@@ -760,7 +622,9 @@ fn report_model_steps_of_a_take(
             *at_start = Some(
                 steps
                     .participants()
-                    .map(|(model, cost)| (model, (cost.samples, cost.total_worker_step_duration_ns)))
+                    .map(|(model, cost)| {
+                        (model, (cost.samples, cost.total_worker_step_duration_ns))
+                    })
                     .collect(),
             );
         }
@@ -769,7 +633,10 @@ fn report_model_steps_of_a_take(
                 .participants()
                 .filter_map(|(model, cost)| {
                     let (samples, total) = before.get(&model).copied().unwrap_or_default();
-                    let taken = cost.samples.checked_sub(samples).filter(|taken| *taken > 0)?;
+                    let taken = cost
+                        .samples
+                        .checked_sub(samples)
+                        .filter(|taken| *taken > 0)?;
                     let spent = cost.total_worker_step_duration_ns.saturating_sub(total);
                     Some((
                         names
@@ -1035,6 +902,11 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             // window, which draws them.
             lunco_luncosim_runtime::forward_event_to_presentation::<
                 lunco_usd_core::commands::UsdDocumentReady,
+            >(app);
+            // A restored USD document opens its saved previews in the window
+            // once the simulation names the document that is open for it.
+            lunco_luncosim_runtime::forward_event_to_presentation::<
+                lunco_usd_core::commands::UsdDocumentRestored,
             >(app);
             // The workbench panels read each Modelica participant's facts,
             // clock and variables from its window replica.

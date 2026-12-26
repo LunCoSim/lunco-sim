@@ -426,6 +426,7 @@ reflect — no JSON round-trip.
 list. Highlights:
 - **Nav:** `drive(rover,fwd,steer)`, `brake(rover)`, `nav_to(entity,target,speed,radius)` (returns true on arrival). New missions return task trees. **`goto` is a reserved word — use `nav_to`.**
 - **Sensing:** `distance`, `arrived`, `velocity3`/`velocity`/`speed`, `raycast`, `obstacle_ahead`, `ground_height`, `nearest`, `entities_in_radius`.
+- **Vector, rotation and celestial functions:** every one with its argument order and an example in the [scripting guide](../../docs/scripting-guide.md#vector-rotation-and-celestial-functions).
 - **Selection:** `all_of_type`, `nearest_where`, `count_where`, `min_by`/`max_by`.
 - **Task tree:** `seq`/`par_all`/`par_race`/`repeat`/`forever`, leaves `step`/`once`/`act_for`/`wait`/`wait_until`/`wait_for`/`wait_for_from`, and failure nodes `check`/`sel`/`retry`/`invert`/`force_ok`/`force_fail`/`reactive_seq`/`reactive_sel`. Return the tree from `task(me, ctx)`; the kernel owns event delivery from the compiled event interests and there is one task progression path. `wait_for_from` paths resolve in the host’s exact mount.
 - **Testing** (`prelude/auto_tests.rhai`): `t_range` `t_max` `t_true` `t_progress` `t_rel` `t_present` `t_bounded` `t_moved` `report_verdict` `fail_fast` `expect_fault` `expect_runtime_fault` `expect_scene_load_failure` `seg` `find_or_none` `r2`/`r4`.

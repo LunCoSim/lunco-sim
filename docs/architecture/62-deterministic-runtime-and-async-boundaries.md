@@ -840,9 +840,10 @@ simulated intents while preserving authored program setpoints and physics state.
 Previously admitted inputs retain their tick and sequence and commit before
 the release. The session owner captures the lifecycle record at that commit
 when recording is active. Missing target, generation, tick, or order state
-reports a runtime error and leaves existing holds intact. The release does not
-write replacement endpoint values or modify velocity. Twin policy writes any
-stop setpoint explicitly through `SetPorts`.
+reports a runtime error and leaves existing holds intact. The release itself does
+not write endpoint values or modify velocity. The deterministic
+[`control.input.release`](hook-policies.md#control-release) policy may then
+return setpoints, which commit at the same tick.
 Unclassified direct port events remain outside this stream.
 
 ## 4. Async preparation, priority, and result commit

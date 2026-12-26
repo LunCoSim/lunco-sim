@@ -34,7 +34,9 @@ ownership in general, use
   oxygen store, a sensor, a solar array with a battery, and a crew, in about 70
   lines.
 - [`assets/models/README.md`](../../assets/models/README.md): the Modelica
-  subset LunCoSim parses (no `import`; fully qualified names across packages).
+  subset LunCoSim parses, with fully qualified names across packages. A model
+  that uses a package only through function calls must import those functions;
+  see [how library packages load](../run-modelica/SKILL.md#which-library-packages-load).
 - Your Twin's existing `.mo` files and `twin.toml` `[modelica] paths`. Extend
   what is there before you add a second engine.
 
@@ -275,13 +277,15 @@ Run the checks in this order. Each answers a different question.
   count steps (as `SampledSensor` does with `age`).
 - **A range or rating assert is a level check.** Write
   `assert(noEvent(cond), msg)` when `cond` reads inputs, ratings or other
-  values whose violation is not a physical event (`GearRatio`,
-  `PrecisionBoundary`, `RegulatedLoad`, `MassMemory`, `SolarPanel`). It still
+  values whose violation is not a physical event
+  (`PrecisionBoundary`, `RegulatedLoad`, `MassMemory`, `SolarPanel`). It still
   fails at the first evaluated point that violates it. Without `noEvent` the
   relation becomes a monitored zero crossing: every root sample and every
   input write must solve the equations it reads, which can dominate a live
   step. Keep event relations for behaviour that switches, such as a
-  `when` latch.
+  `when` latch. When the scene must go on, publish the violation as an output
+  with `noEvent(if ... then ... else 0.0)`, as `GearRatio.overload_ratio` does,
+  and let vehicle policy react.
 - **Do not expose state numbers as the interface.** `step` (state − 1) exists
   for cards and scripts only.
 - **A sensor never writes back** into solved state. Compare `reading` with

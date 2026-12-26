@@ -152,7 +152,9 @@ is visible.
 The accepted failure also publishes `scene-load-failed` through `RuntimeFaults`
 and the runtime error event. `GetReadiness` therefore remains `ready: false`,
 with the requested asset in `fault.subject` and the loader cause in
-`fault.detail`. Command and UI processing remain available; simulation stops.
+`fault.detail`. A Twin scene whose source cannot be resolved or prepared names
+the scene by its stable address and appends the underlying cause, with mount
+authorities replaced by their stable source identities. Command and UI processing remain available; simulation stops.
 The failure is kept in Recent Events without a transient toast or automatic
 retry. A valid root `ReplaceSource` adds a separate actionable status entry;
 choosing Continue refreshes the doc-backed source and submits the original scene
@@ -555,8 +557,8 @@ complete that transaction. Closing an inactive Twin only releases its documents
 and admissions. Retirement edges carry the same typed transaction identity, so
 an old close cannot stop a replacement scene's clock.
 
-Restored USD Editor tabs carry document and view identity immediately. The
-preview runtime binds their composed stage and projects their prims on first
+Restored USD Editor tabs carry their view identity immediately, and their
+document once `UsdDocumentRestored` names it. The preview runtime binds their composed stage and projects their prims on first
 tab visibility or explicit preview open. A hidden restored tab holds no
 projection lease, and closing it leaves any other view's lease intact. On
 `TwinClosed`, the viewport owner retires the pending tab with its document.

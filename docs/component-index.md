@@ -61,9 +61,13 @@ All physical equations, conservation laws, and component dynamics live in `asset
 
 ---
 
-### 1.8 Flight and Atmosphere (`LunCo.Flight`, `LunCo.Atmosphere`)
-- **[PlanetFixedFlight.mo](../assets/models/LunCo/Flight/PlanetFixedFlight.mo)**: Point mass in axes that turn with the planet (+Z pole, +X prime meridian): gravity with J2, centrifugal and Coriolis terms, and one applied acceleration for thrust, drag and lift. Outputs height, latitude, longitude, velocity east/north/up and the state in axes that do not turn.
-- **[standardAtmosphere1976.mo](../assets/models/LunCo/Atmosphere/standardAtmosphere1976.mo)**: Temperature, pressure and density of the U.S. Standard Atmosphere 1976 by geometric height; isothermal above 86 km.
+### 1.8 Flight, Atmosphere and Aerodynamics (`LunCo.Flight`, `LunCo.Atmosphere`, `LunCo.Aerodynamics`)
+- **[PlanetFixedFlight.mo](../assets/models/LunCo/Flight/PlanetFixedFlight.mo)**: Point mass in axes that turn with the planet (+Z pole, +X prime meridian): gravity with J2, centrifugal and Coriolis terms, and one applied acceleration for thrust, drag and lift. Outputs height, latitude, longitude, velocity east/north/up and the state in axes that do not turn. The planet is set by parameters, the Earth by default; [LowLunarOrbit.mo](../assets/models/LunCo/Flight/Examples/LowLunarOrbit.mo) is the Moon.
+- **[standardAtmosphere1976.mo](../assets/models/LunCo/Atmosphere/standardAtmosphere1976.mo)**, **[speedOfSound1976.mo](../assets/models/LunCo/Atmosphere/speedOfSound1976.mo)**: Temperature, pressure, density and speed of sound of the U.S. Standard Atmosphere 1976 by geometric height, from -5 km to 120 km. A height outside the range stops the run.
+- **[marsAtmosphere.mo](../assets/models/LunCo/Atmosphere/marsAtmosphere.mo)**, **[marsSpeedOfSound.mo](../assets/models/LunCo/Atmosphere/marsSpeedOfSound.mo)**: Mean air of Mars by height, NASA Glenn's curve fit, from 0 to 60 km. A height outside the range stops the run.
+- **[windPowerLaw.mo](../assets/models/LunCo/Atmosphere/windPowerLaw.mo)**: Growth of wind with height near the ground, the power law of ASCE/SEI 7-16.
+- **[SlenderBodyDrag.mo](../assets/models/LunCo/Aerodynamics/SlenderBodyDrag.mo)**: Drag of a long body at any angle to the flow: a table over Mach number along it, cross-flow drag across it. Takes air density, speed of sound, wind, and the rigid body's `quat_*` and `velocity_*`; gives `force_x/y/z` and `torque_x/y/z` in world axes for the rigid body's ports. The nose is +Y.
+- **[tableValue.mo](../assets/models/LunCo/Aerodynamics/tableValue.mo)**: A table read with straight lines between its rows and the end values outside.
 - **[gravity.mo](../assets/models/LunCo/Orbits/gravity.mo)**, **[elementsFromState.mo](../assets/models/LunCo/Orbits/elementsFromState.mo)**: The gravity of an oblate body, shared by `LunCo.Orbits` and `LunCo.Flight`, and the elements of the closed orbit through one state.
 
 ## 2. USD Reusable Component Assets (`assets/components/`)

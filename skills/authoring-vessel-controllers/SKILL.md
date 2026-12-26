@@ -247,8 +247,10 @@ driver; persistent non-scene ids are not cleared by that sweep.
 transaction: they validate the endpoint and local binding before changing
 `SessionRegistry` or `ControlLink`. A handoff releases prior claims for that
 session (except the selected target). Releasing possession removes the local
-control/camera binding and updates the manual-input authority; it does not write
-endpoint ports or stop an authored autopilot. Wire-applied commands update host
+control/camera binding and updates the manual-input authority; it does not stop
+an authored autopilot. The
+[control-release policy](../../docs/architecture/hook-policies.md#control-release)
+then parks a vessel that has a `brake` input. Wire-applied commands update host
 authority only and never bind a remote session to the local camera. Explicit
 endpoint lifecycle stops remain separate from possession release.
 

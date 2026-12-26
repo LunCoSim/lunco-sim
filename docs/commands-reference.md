@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**452 commands** across **64** crates. All documented.
+**475 commands** across **66** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -51,7 +51,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 **Workbench UI & panels**
 
-- [`lunco-ui`](#lunco-ui) (25 commands)
+- [`lunco-ui`](#lunco-ui) (26 commands)
 - [`lunco-workbench`](#lunco-workbench) (14 commands)
 
 **Scripting & scenarios**
@@ -93,7 +93,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Other (source location unknown)**
 
 - [`lunco-assets-datasets`](#lunco-assets-datasets) (4 commands)
-- [`lunco-camera-core`](#lunco-camera-core) (8 commands)
+- [`lunco-camera-core`](#lunco-camera-core) (12 commands)
 - [`lunco-capture`](#lunco-capture) (14 commands)
 - [`lunco-celestial-spatial`](#lunco-celestial-spatial) (4 commands)
 - [`lunco-control-core`](#lunco-control-core) (2 commands)
@@ -104,8 +104,9 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
 - [`lunco-luncosim-runtime`](#lunco-luncosim-runtime) (3 commands)
 - [`lunco-luncosim-services`](#lunco-luncosim-services) (2 commands)
-- [`lunco-luncosim-ui`](#lunco-luncosim-ui) (19 commands)
-- [`lunco-modelica-api`](#lunco-modelica-api) (11 commands)
+- [`lunco-luncosim-ui`](#lunco-luncosim-ui) (18 commands)
+- [`lunco-modelica-api`](#lunco-modelica-api) (30 commands)
+- [`lunco-modelica-assets`](#lunco-modelica-assets) (1 command)
 - [`lunco-modelica-runtime`](#lunco-modelica-runtime) (1 command)
 - [`lunco-modelica-source-roots`](#lunco-modelica-source-roots) (1 command)
 - [`lunco-modelica-ui-core`](#lunco-modelica-ui-core) (3 commands)
@@ -122,9 +123,9 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-sysml`](#lunco-sysml) (3 commands)
 - [`lunco-sysml-ui`](#lunco-sysml-ui) (4 commands)
 - [`lunco-telemetry`](#lunco-telemetry) (1 command)
-- [`lunco-usd-bevy-camera`](#lunco-usd-bevy-camera) (5 commands)
+- [`lunco-usd-bevy-camera`](#lunco-usd-bevy-camera) (6 commands)
 - [`lunco-usd-bevy-runtime-core`](#lunco-usd-bevy-runtime-core) (6 commands)
-- [`lunco-usd-core`](#lunco-usd-core) (11 commands)
+- [`lunco-usd-core`](#lunco-usd-core) (12 commands)
 - [`lunco-usd-viewport-core`](#lunco-usd-viewport-core) (18 commands)
 - [`lunco-viz`](#lunco-viz) (9 commands)
 - [`lunco-workbench-browser`](#lunco-workbench-browser) (2 commands)
@@ -135,7 +136,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-workbench-perf-ui`](#lunco-workbench-perf-ui) (1 command)
 - [`lunco-workbench-text-editor`](#lunco-workbench-text-editor) (1 command)
 - [`lunco-workbench-window`](#lunco-workbench-window) (4 commands)
-- [`lunco-workspace`](#lunco-workspace) (15 commands)
+- [`lunco-workspace`](#lunco-workspace) (16 commands)
 
 ---
 
@@ -299,7 +300,7 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `view_id` | `u64` |   |
 | `source` | `String` |   |
-| `program` | `Option < lunco_usd_core :: program :: ProgramAttachSpec >` |  Optional Models-palette contract; browser source drops have no inferred ports. |
+| `program` | `Option < ProgramAttachSpec >` |  Optional Models-palette contract; browser source drops have no inferred ports. |
 | `target_path` | `Option < String >` |   |
 | `x` | `f64` |   |
 | `y` | `f64` |   |
@@ -488,7 +489,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `view_id` | `u64` |  Exact live Connections view identity. |
-| `enabled` | `bool` |  Whether declared accesses are painted over the static graph. |
+| `enabled` | `bool` |  Whether declared accesses are shown over the static graph. |
 
 #### `SetConnectionSource`
 
@@ -547,7 +548,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `SetSceneViewObject`
 
- Set or clear a keyed presentation child of a mounted USD owner. The result stays pending until the window has built the prims it names.
+ Set or clear a keyed presentation child of a mounted USD owner. The result
+ stays pending until the window has built the prims it names.
 
 - *defined in:* `crates/lunco-luncosim-edit-ui/src/script_tools/view_objects.rs`
 
@@ -768,7 +770,7 @@ actually call, with the fields the deserializer actually accepts. See the
  **This is the only way to change the environment at runtime.** It lowers to
  [`UsdOp`]s and goes through [`apply_ops_as_change_set_result`], so the edit saves,
  journals, undoes as ONE unit, and replicates — exactly like any other USD
- edit. Writing to the `Skybox`/`GeneratedEnvironmentMapLight` components
+ edit. Writing to the `Skybox`/`EnvironmentMapLight` components
  directly would light the local viewport and be invisible to all four of
  those, which is the failure mode this command exists to prevent.
 
@@ -1114,7 +1116,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `entry` | `u64` | Number of the entry, the part of its row key before the dot. |
+| `entry` | `u64` |  Number of the entry, the part of its row key before the dot. |
 
 #### `InspectActiveDoc`
 
@@ -1713,7 +1715,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `InspectRuntimeUiForm`
 
- Read Twin-scoped form values for runtime integration tests and diagnostics.
+ Read the values of a form of the active Twin or the application, for
+ integration tests and diagnostics.
 
 - *defined in:* `crates/lunco-ui/src/forms.rs`
 
@@ -1998,7 +2001,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `editor` | `String` |  `intent` for the movement or action being edited, `command` for the command shortcut. |
+| `editor` | `String` |  `intent` for the movement or action being edited, `command` for the  command shortcut. |
 
 #### `SetCommandKeyBinding`
 
@@ -2061,8 +2064,6 @@ actually call, with the fields the deserializer actually accepts. See the
 | `name` | `String` |   |
 | `persist` | `Option < bool >` |  `false` = apply for this session only, leave `settings.json` alone.  Default `true`. |
 
-## Scripting & scenarios
-
 #### `UnbindKeybinding`
 
  Remove the keys of a global binding.
@@ -2072,6 +2073,8 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `target` | `String` |  `intent:<name>` or `command:<name>`. |
+
+## Scripting & scenarios
 
 ### `lunco-scripting` <a id="lunco-scripting"></a>
 
@@ -2234,7 +2237,7 @@ actually call, with the fields the deserializer actually accepts. See the
  `path` semantics mirror [`OpenFile`]:
 
  - **Empty** → the observer fires
-   [`lunco_workbench_file_dialog::PickHandle`](../lunco_workbench_file_dialog/struct.PickHandle.html)
+   `lunco_workbench_file_dialog::PickHandle`
    with `PickFollowUp::SaveAs(doc)` and returns. The workbench's
    `on_pick_resolved` re-fires this command with the chosen path
    filled in. Cancellation is silent.
@@ -2288,7 +2291,7 @@ actually call, with the fields the deserializer actually accepts. See the
  state (editor buffer, diagram canvas) to match the reverted source.
 
  Handled per-domain: the registry that owns `doc` runs its
- [`DocumentHost`](lunco_doc::DocumentHost)`::undo()`, fires
+ `DocumentHost``::undo()`, fires
  [`crate::DocumentChanged`], and performs whatever view-state sync the
  domain requires (e.g. for Modelica, update the text buffer). Domains
  that don't own `doc` ignore the trigger.
@@ -2953,6 +2956,37 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `camera` | `Option < Entity >` |  Source camera. Omitted selects the active viewport camera. |
 
+#### `PresentSceneCamera`
+
+ The scene camera the window shows, for a simulation World that has none.
+
+ A split window sends it whenever what it shows changes; the simulation
+ keeps it as `PresentedSceneCamera`, which
+ its scripts' viewport rays and pivot reads use. Positions are metres and
+ angles radians in the active physics frame. A pivot view is
+ `[x, y, z, yaw, pitch, distance]`.
+
+ The same frame's viewport positions of the entities the simulation asked
+ for travel with it and answer
+ `ViewportPositionRequests`. They are
+ logical pixels of the window, as `Camera::world_to_viewport` gives them.
+
+- *defined in:* `crates/lunco-camera-core/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `shown` | `bool` |  Whether a scene camera is shown; the view fields are ignored otherwise. |
+| `eye` | `[f64 ; 3]` |  Eye position. |
+| `rotation` | `[f64 ; 4]` |  Camera orientation, quaternion `[x, y, z, w]`. |
+| `viewport_size` | `[f32 ; 2]` |  Logical viewport size, pixels. |
+| `clip_from_view` | `Vec < f32 >` |  Projection matrix, column major. |
+| `pivot_current` | `Option < [f64 ; 6] >` |  The pivot rig's shown view, when the camera is in the pivot mode. |
+| `pivot_goal` | `Option < [f64 ; 6] >` |  The pivot rig's goal view, when the camera is in the pivot mode. |
+| `pivot_flying` | `bool` |  Whether a timed pivot move runs. |
+| `positions_revision` | `u64` |  The simulation's request set the viewport positions answer. |
+| `position_ids` | `Vec < u64 >` |  API ids of the requested entities this frame drew in front of the  camera. |
+| `positions` | `Vec < f32 >` |  Their viewport positions, `x, y` for each of `position_ids`. |
+
 #### `ReleasePivotCamera`
 
  Leave the pivot mode for free flight, keeping the current view.
@@ -2983,10 +3017,10 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `camera` | `Option < Entity >` |  Local follow camera; omitted selects the current local embodiment. |
 | `distance_m` | `Option < f64 >` |  Positive requested boom distance in metres; scene obstruction may shorten it. |
-| `height_m` | `Option < f64 >` |  Focus height along surface up, or world Y in a flat grid. |
+| `height_m` | `Option < f64 >` |  Focus height along surface or orbital up, or world Y in a flat grid. |
 | `yaw_rad` | `Option < f64 >` |  Orbit yaw offset in radians. |
 | `pitch_rad` | `Option < f64 >` |  View tilt in radians, strictly between -pi/2 and pi/2. |
-| `mode` | `Option < String >` |  stabilized (external frame), heading (surface yaw), or body (all axes). |
+| `mode` | `Option < String >` |  stabilized (external frame), heading (surface yaw), or body (all axes).  The external frame is the ground's where there is ground, and the local  orbital frame for a spacecraft: yaw 0 looks along its motion, the planet  is below. |
 | `damping` | `Option < f64 >` |  Native exponential easing damping, in [0,1). |
 
 #### `SetCameraInput`
@@ -3021,6 +3055,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `camera` | `Entity` |  Camera entity to pose. |
 | `eye` | `Vec3` |  Camera position in the active physics frame, metres. |
 | `target` | `Vec3` |  Camera look-at point in the active physics frame, metres. |
+
 #### `SetPivotCamera`
 
  Put a camera rig in the pivot mode and set the view it looks at.
@@ -3046,6 +3081,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `pitch_deg` | `Option < f64 >` |  Elevation, degrees; negative looks down. |
 | `distance_m` | `Option < f64 >` |  Distance from the camera to the pivot, metres. |
 | `duration_s` | `Option < f64 >` |  Flight time, seconds. Omitted or zero eases at the response rate. |
+
 #### `SetPivotCameraLimits`
 
  Tune the limits and responses of a pivot camera rig.
@@ -3075,8 +3111,6 @@ actually call, with the fields the deserializer actually accepts. See the
 | `zoom_step` | `Option < f64 >` |  Fraction of the distance one wheel line zooms, in (0, 1). |
 | `zoom_to_cursor` | `Option < bool >` |  Whether wheel zoom moves toward the point under the cursor. |
 | `ground_clearance_m` | `Option < f64 >` |  Least height of the camera above the terrain under it, metres. |
-
-
 
 ### `lunco-capture` <a id="lunco-capture"></a>
 
@@ -3727,7 +3761,18 @@ actually call, with the fields the deserializer actually accepts. See the
 - *defined in:* `crates/lunco-luncosim-ui/src/ui/rhai_repl_panel.rs`
 - *fields:* none — call with `RunRhaiConsole` (no params)
 
-#### `SaveScenario`
+#### `SetCameraHudPerspective`
+
+ Choose the one perspective that shows a camera view's window. A view with no
+ choice belongs to the View perspective.
+
+- *defined in:* `crates/lunco-luncosim-ui/src/ui/camera_feed.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `feed` | `u64` |   |
+| `perspective` | `String` |   |
+
 #### `SetDebugConsoleStartup`
 
  Persist whether Windows desktop launches open a debug console.
@@ -3791,6 +3836,19 @@ actually call, with the fields the deserializer actually accepts. See the
 | `width` | `f32` |   |
 | `height` | `f32` |   |
 | `animation_ms` | `u32` |  Pulse-glow duration in ms. `0` = no animation (instant). |
+
+#### `AdmitModelicaSourceRoots`
+
+ Admit the source roots `roots` that document `doc`, at document generation
+ `generation`, needs before its diagram can be projected.
+
+- *defined in:* `crates/lunco-modelica-api/src/source_roots.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc` | `DocumentId` |   |
+| `generation` | `u64` |   |
+| `roots` | `Vec < String >` |   |
 
 #### `ApplyModelicaOps`
 
@@ -3991,7 +4049,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `RenameExperiment`
 
- Rename an experiment run in the [`ExperimentRegistry`](lunco_experiments::ExperimentRegistry). Mirrors
+ Rename an experiment run in the `ExperimentRegistry`. Mirrors
  `DeleteExperiment`'s id-as-string addressing so the same value the UI
  holds (and API callers pass) resolves the run.
 
@@ -4378,13 +4436,7 @@ actually call, with the fields the deserializer actually accepts. See the
  Share Perspective command (Look-At).
 
 - *defined in:* `crates/lunco-networking-sync/src/sync.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `tutor_session` | `u64` |   |
-| `active_doc` | `Option<DocumentId>` |   |
-| `active_perspective` | `Option<String>` |   |
-| `avatar_state` | `Option<FramedAvatarPose>` |   |
+- *fields:* none — call with `SharePerspective` (no params)
 
 ### `lunco-notifications-core` <a id="lunco-notifications-core"></a>
 
@@ -4393,7 +4445,7 @@ actually call, with the fields the deserializer actually accepts. See the
  Show a transient on-screen notification (toast) to the player.
 
  The application runtime owns the command observer and headless queue lifecycle;
- optional UI adapters render active toasts. Fired from
+ [`NotificationSurfacePlugin`] shows the active toasts in a window. Fired from
  rhai via `notify(msg)` / `notify_kind(msg, kind)` (see the prelude) so a
  scenario can announce each phase without touching Rust. Each notification
  is also kept in Recent Events under the `notification` source, at the
@@ -4508,7 +4560,8 @@ actually call, with the fields the deserializer actually accepts. See the
  - any parameter named by the shader's `Material` struct (e.g. `albedo`,
    `wedge_count`, `cell_a`) → set that named value on the entity's `ShaderLook`
    (requires `shader` set first, or a USD shader material). The shader's
-   reflected schema resolves the type; colours are `r,g,b`.
+   reflected schema resolves the type; colours are `r,g,b`. The command is
+   refused while the shader source is still loading.
  - `visible` → `true`/`false` through the same namespace visibility owner as `SetSceneView`.
  - Wheel targets accept `brake_torque`, `slip_stiffness`, `bearing_damping`,
    `friction_mu`, `mass`, `moi` and `wheel_radius`.
@@ -4713,6 +4766,9 @@ actually call, with the fields the deserializer actually accepts. See the
 
  The entire batch is validated before publication. Repeated writes to one
  property on one entity use the last value in the batch.
+
+ It runs in the simulation World, where scripts read the values back; a
+ split host's window applies the same writes to the entities it draws.
 
 - *defined in:* `crates/lunco-scene-command-contracts/src/lib.rs`
 
@@ -5078,7 +5134,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
  Control the telemetry subsystem at runtime.
 
- **One verb, all-`Option` fields** — the [`ControlAnimation`](lunco_time::ControlAnimation)
+ **One verb, all-`Option` fields** — the `ControlAnimation`
  idiom. `None` means "leave unchanged". Five separate `StartTelemetry` /
  `SetTelemetryRate` / `SetRetention` / … commands would be five things to discover,
  document, journal, and keep in sync; this is one.
@@ -5154,6 +5210,28 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-usd-bevy-camera/src/camera_switch.rs`
 - *fields:* none — call with `ObserveAvatar` (no params)
+
+#### `PresentCameraSelection`
+
+ The window's camera selection, for a simulation World that shows no scene
+ camera of its own.
+
+ A split window sends it whenever its [`CameraSelectionStatus`] changes.
+ The simulation keeps it as its own status (and stops deriving one from
+ its cameras), so the `camera-status` exposure its scripts read names the
+ camera the window shows.
+
+- *defined in:* `crates/lunco-usd-bevy-camera/src/camera_switch.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `cameras` | `Vec < String >` |  Window-targeting USD cameras, sorted by display name. |
+| `camera_groups` | `Vec < (String, String) >` |  `(camera, owner path)` for cameras under a vehicle with controls. |
+| `active_name` | `Option < String >` |  Exact path of the active camera. |
+| `owner` | `String` |  `None`, `Director`, `User`, `Policy` or `Generated`. |
+| `avatar_available` | `bool` |   |
+| `director_available` | `bool` |   |
+| `last_error` | `Option < String >` |   |
 
 #### `ResumeCameraDirector`
 
@@ -5248,8 +5326,11 @@ actually call, with the fields the deserializer actually accepts. See the
  Open one Twin-relative scene, from its authored state or from given start
  values.
 
- Start values replace authored model parameters, body poses and body
- velocities, by prim path, before the first simulation step. They are not
+ Start values replace authored model parameters, body poses, body
+ velocities and other authored attributes, by prim path, before the first
+ simulation step. The startup scene also takes the values of the launch
+ option `--set` at every opening; a value given here for the same attribute
+ comes first. They are not
  edits: the document and its files keep the authored state. `RestartScene`
  starts from the same values again; opening the scene without start values
  returns to the authored state. A value that does not fit the scene ends the
@@ -5264,6 +5345,7 @@ actually call, with the fields the deserializer actually accepts. See the
 | `relative_path` | `String` |  Indexed path relative to the Twin root. |
 | `start_bodies` | `Vec < SceneStartBody >` |  Poses and velocities that rigid bodies start with. |
 | `start_parameters` | `Vec < SceneStartParameters >` |  Parameter values that Modelica programs start with. |
+| `start_attributes` | `Vec < SceneStartAttribute >` |  Values that authored attributes start with, by prim path and USD name. |
 
 #### `ResetSceneRuntime`
 
@@ -5418,21 +5500,24 @@ actually call, with the fields the deserializer actually accepts. See the
 #### `RestoreUsdDocument`
 
  Bring back a document of an earlier session from its saved buffer under the
- identity `doc`, admitted under `owner`. `dirty` records unsaved edits.
+ reserved identity `doc`, admitted under `owner`. `dirty` records unsaved
+ edits.
 
- A document that already has the file open under `doc` takes the buffer
- unless it has unsaved edits of its own. The file being open under another
- identity is an error.
+ A file or bundled source that is already open keeps its one document, under
+ whatever identity it has. That document takes the saved buffer only when
+ the buffer holds unsaved edits and the open document has none. A restore
+ whose `owner` is no longer current is refused. [`UsdDocumentRestored`]
+ answers every restore with the open document or the reason there is none.
 
 - *defined in:* `crates/lunco-usd-core/src/commands.rs`
 
 | Field | Type | Description |
 |---|---|---|
-| `doc` | `DocumentId` |   |
-| `source` | `String` |   |
-| `origin` | `RestoredOrigin` |   |
-| `owner` | `RestoredOwner` |   |
-| `dirty` | `bool` |   |
+| `doc` | `DocumentId` |  Identity reserved by the caller. |
+| `source` | `String` |  Saved USDA text. |
+| `origin` | `RestoredOrigin` |  Where the document came from. |
+| `owner` | `RestoredOwner` |  Lifetime the document is admitted under. |
+| `dirty` | `bool` |  Whether the saved text holds unsaved edits. |
 
 #### `ReviewUsdProposal`
 
@@ -6078,7 +6163,7 @@ actually call, with the fields the deserializer actually accepts. See the
  Save documents in the exact admitted active source scope.
 
  Documents with a writable canonical path are written via their
- owning domain's [`SaveDocument`](lunco_doc_bevy::SaveDocument)
+ owning domain's `SaveDocument`
  observer. Untitled documents in a local active Twin are written under that
  root using their workspace title. Other admitted drafts use their domain's
  Save-As action. Retired and different-scope documents are excluded.
@@ -6299,7 +6384,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `Spotlight`
 
- Spotlight a workbench widget by its [`HelpAnchors`](lunco_workbench_core::presentation::HelpAnchors) key,
+ Spotlight a workbench widget by its `HelpAnchors` key,
  dimming everything else. Rhai: `spotlight(anchor, caption)`.
 
 - *defined in:* `crates/lunco-workbench-guided-ui/src/lib.rs`
@@ -6415,6 +6500,14 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `path` | `String` |  Filesystem path of the Twin root (must contain `twin.toml`).  Empty asks for a picker. |
 
+#### `CloseTwin`
+
+ Close the active Twin or folder with its documents and scene. Unsaved changes
+ are discarded: the caller asks first.
+
+- *defined in:* `crates/lunco-workspace/src/open.rs`
+- *fields:* none — call with `CloseTwin` (no params)
+
 #### `CreateTwin`
 
  Create a new Twin folder and asynchronously add it to the workspace.
@@ -6452,15 +6545,6 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `name` | `String` |   |
-
-#### `CloseTwin`
-
- Close the active Twin or folder with its documents and scene. Unsaved changes
- are discarded: the caller asks first.
-
-- *defined in:* `crates/lunco-workspace/src/open.rs`
-
-- *fields:* none — call with `CloseTwin` (no params)
 
 #### `OpenFolder`
 
@@ -6588,7 +6672,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ---
 
-<!-- 375 commands from the runtime schema; scanned 1195 .rs files for docs (0 parse failure(s) skipped).
+<!-- 475 commands from the runtime schema; scanned 1340 .rs files for docs (0 parse failure(s) skipped).
      `#[Command]` in source but NOT in the runtime schema — test fixtures, hidden
-     (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, DeferredProbe, HiddenCommand, InternalEvent, LocalProbe, PluginCommand, ReflectedEvent, RoutedProbe, RunPython, ScriptOpenCommand, ScriptOwnedCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestNestedCommand, TestNumericCommand, TickProbe, WindowOnlyProbe
+     (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, DeferredProbe, HiddenCommand, InternalEvent, LocalProbe, PluginCommand, ReflectedEvent, RoutedProbe, RunPython, ScriptOpenCommand, ScriptOwnedCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestLater, TestNestedCommand, TestNumericCommand, TickProbe, WindowOnlyProbe
 -->

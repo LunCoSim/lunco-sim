@@ -43,6 +43,19 @@ A capture is requested at the first qualified physics-ready result and its
 publication time is recorded separately. Inspect `first-ready.png` as well as
 the final mission image; a physics-ready timestamp alone does not prove that
 all visual assets are already visible.
+The receipt's `machine_state` holds one reading at the `start` and one at the
+`end` of the measured window: the settled frame window, or with
+`--startup-only` the load from scene open to first physics admission. Each
+reading records `gpus`, `cpu_load_average` (1, 5 and 15 minutes) and the Linux
+`pressure` values of `/proc/pressure/{cpu,io,memory}`. A GPU row gives
+`clock_mhz`, `clock_max_mhz`, `utilization_percent`, `temperature_c` and
+`power_w`, read from `nvidia-smi` where it is installed and from the sysfs and
+hwmon files of the amdgpu, i915 and xe drivers for every other DRM card. A
+value the platform does not offer is the text `unavailable`, never a number.
+Match the row to `render_adapters` to find the GPU that drew the frames. A
+`clock_mhz` far below `clock_max_mhz` at the end of a loaded window, a high
+temperature, or CPU pressure and load from other programs disqualifies the
+frame summary as a product measurement: repeat the run on a cool, idle machine.
 Receipts retain the starting frame count and the first-ready engine history so
 loading-frame count and recent stalls can be compared alongside wall-clock
 readiness. The engine history retains only 240 frames; it does not certify the

@@ -53,6 +53,84 @@ const FIELD_MAX_RES: usize = 256;
 /// Maximum points returned by one analytic terrain sample request.
 const HEIGHTS_MAX_POINTS: usize = 4096;
 
+/// The analytic DEM terrains of a World at one moment. Every query that reports
+/// the height of the ground samples it here.
+pub struct TerrainHeightSampler {
+    terrains: Vec<(Entity, Arc<SurfaceOracle>)>,
+    /// Central-difference step for normals, metres; the DEM sample spacing when
+    /// the caller names none.
+    eps: Option<f64>,
+}
+
+/// The ground at one grid-absolute `(x, z)`.
+#[derive(Clone, Copy, Debug)]
+pub struct TerrainHeightSample {
+    /// The terrain that covers the point.
+    pub terrain: Entity,
+    /// Grid-absolute height, metres.
+    pub height: f64,
+    /// Unit surface normal.
+    pub normal: [f64; 3],
+    /// Angle of the normal from vertical, radians.
+    pub slope: f64,
+}
+
+impl TerrainHeightSampler {
+    /// Take the terrains of `world`, with the optional `eps` of `params`.
+    /// `query_name` names the caller in errors.
+    pub fn new(world: &World, params: &ApiValue, query_name: &str) -> Result<Self, ApiQueryError> {
+        Ok(Self {
+            eps: optional_height_eps(params, query_name)?,
+            terrains: height_terrains(world, query_name)?,
+        })
+    }
+
+    /// The ground at grid-absolute `(x, z)`, or `None` when no DEM covers it.
+    pub fn sample(&self, x: f64, z: f64) -> Option<TerrainHeightSample> {
+        let point = GridPos(DVec3::new(x, 0.0, z));
+        self.terrains.iter().find_map(|(terrain, oracle)| {
+            let height = crate::surface_query::height_in_footprint(oracle.as_ref(), point)?;
+            let eps = self
+                .eps
+                .unwrap_or_else(|| oracle.spacing() as f64)
+                .max(1e-6);
+            let normal = normal_at_bounded(
+                oracle.as_ref(),
+                point.0.x,
+                point.0.z,
+                eps,
+                oracle.domain_half_extent() as f64,
+            );
+            Some(TerrainHeightSample {
+                terrain: *terrain,
+                height,
+                normal,
+                slope: normal[1].clamp(-1.0, 1.0).acos(),
+            })
+        })
+    }
+}
+
+impl TerrainHeightSample {
+    /// The terrain's public API id, or `None` when it is not registered.
+    pub fn api_id(&self, world: &World) -> Option<u64> {
+        world
+            .get_resource::<ApiEntityRegistry>()
+            .and_then(|registry| registry.api_id_for(self.terrain))
+            .map(|global_id| global_id.get())
+    }
+
+    fn to_api(self, world: &World) -> ApiValue {
+        api_value!({
+            "found": true,
+            "height": self.height,
+            "normal": api_value!([self.normal[0], self.normal[1], self.normal[2]]),
+            "slope": self.slope,
+            "entity": self.api_id(world),
+        })
+    }
+}
+
 fn height_terrains(
     world: &World,
     query_name: &str,
@@ -67,33 +145,6 @@ fn height_terrains(
         .iter(world)
         .map(|(entity, field)| (entity, field.0.clone()))
         .collect())
-}
-
-fn sample_height(
-    terrains: &[(Entity, Arc<SurfaceOracle>)],
-    x: f64,
-    z: f64,
-    eps_override: Option<f64>,
-) -> Option<(Entity, f64, [f64; 3], f64)> {
-    let point = GridPos(DVec3::new(x, 0.0, z));
-    for (entity, oracle) in terrains {
-        let Some(height) = crate::surface_query::height_in_footprint(oracle.as_ref(), point) else {
-            continue;
-        };
-        let eps = eps_override
-            .unwrap_or_else(|| oracle.spacing() as f64)
-            .max(1e-6);
-        let normal = normal_at_bounded(
-            oracle.as_ref(),
-            point.0.x,
-            point.0.z,
-            eps,
-            oracle.domain_half_extent() as f64,
-        );
-        let slope = normal[1].clamp(-1.0, 1.0).acos();
-        return Some((*entity, height, normal, slope));
-    }
-    None
 }
 
 fn optional_height_eps(params: &ApiValue, query_name: &str) -> Result<Option<f64>, ApiQueryError> {
@@ -161,23 +212,11 @@ impl ApiQueryProvider for TerrainHeightProvider {
                 "TerrainHeight: `x` and `z` must be finite",
             ));
         }
-        let eps_override = optional_height_eps(params, "TerrainHeight")?;
-        let terrains = height_terrains(world, "TerrainHeight")?;
-        let Some((entity, height, normal, slope)) = sample_height(&terrains, x, z, eps_override)
-        else {
-            return Ok(Some(api_value!({ "found": false })));
-        };
-        let entity = world
-            .get_resource::<ApiEntityRegistry>()
-            .and_then(|reg| reg.api_id_for(entity))
-            .map(|global_id| global_id.get());
-        Ok(Some(api_value!({
-            "found": true,
-            "height": height,
-            "normal": api_value!([normal[0], normal[1], normal[2]]),
-            "slope": slope,
-            "entity": entity,
-        })))
+        let ground = TerrainHeightSampler::new(world, params, "TerrainHeight")?;
+        Ok(Some(ground.sample(x, z).map_or_else(
+            || api_value!({ "found": false }),
+            |sample| sample.to_api(world),
+        )))
     }
 }
 
@@ -243,28 +282,16 @@ impl ApiQueryProvider for TerrainHeightsProvider {
             }
             coordinates.push((x, z));
         }
-        let eps_override = optional_height_eps(params, "TerrainHeights")?;
-        let terrains = height_terrains(world, "TerrainHeights")?;
-        let entity_ids = world.get_resource::<ApiEntityRegistry>();
-        let mut results = Vec::with_capacity(coordinates.len());
-        for (x, z) in coordinates {
-            let Some((entity, height, normal, slope)) =
-                sample_height(&terrains, x, z, eps_override)
-            else {
-                results.push(api_value!({ "found": false }));
-                continue;
-            };
-            let entity = entity_ids
-                .and_then(|registry| registry.api_id_for(entity))
-                .map(|global_id| global_id.get());
-            results.push(api_value!({
-                "found": true,
-                "height": height,
-                "normal": api_value!([normal[0], normal[1], normal[2]]),
-                "slope": slope,
-                "entity": entity,
-            }));
-        }
+        let ground = TerrainHeightSampler::new(world, params, "TerrainHeights")?;
+        let results = coordinates
+            .into_iter()
+            .map(|(x, z)| {
+                ground.sample(x, z).map_or_else(
+                    || api_value!({ "found": false }),
+                    |sample| sample.to_api(world),
+                )
+            })
+            .collect();
         Ok(Some(ApiValue::Array(results)))
     }
 }

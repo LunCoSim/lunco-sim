@@ -1,0 +1,16 @@
+#usda 1.0
+(
+    defaultPrim = "SunFromSiteEpoch"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "An Earth site with an authored date and no celestial bodies."
+)
+
+def Xform "SunFromSiteEpoch" (
+    prepend references = @lunco://scenes/tests/sun_from_site_epoch.usda@</SunFromSiteEpoch>
+)
+{
+    int lunco:anchor:body = 399
+    double lunco:anchor:lat = 0.0
+    double lunco:anchor:lon = -78.5
+}

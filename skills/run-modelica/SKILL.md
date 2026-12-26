@@ -383,10 +383,11 @@ boundaries. Supply `CryoTank.saturation_temperature_k` from the operating point;
 connect both `ElectricalSensor.p` and `.n` across the measured branch.
 
 Use `scripts/api/test_mechanical_losses.py --output <directory>` (also
-`--headless`) for 46 passive transmission, bearing and stored-heat checks.
+`--headless`) for 53 passive transmission, bearing and stored-heat checks.
 `GearRatio.eta` is mesh efficiency in either power direction, not a global
-vehicle multiplier. Its output torque is a checked rating; use an explicit
-clutch/slip model for a physical torque limiter. `GearRatio.heat` and
+vehicle multiplier. `GearRatio.max_output_torque` is a rating: above it the model
+keeps solving and publishes `overload_ratio`. Use an explicit clutch/slip model
+for a physical torque limiter. `GearRatio.heat` and
 `BearingFriction.heat` connect through the existing `HeatLoad` to an authored
 thermal bank. Native wheel surfaces publish `bearing_heat`, `brake_heat`,
 `tire_heat` (W) and `contact` (0/1) through the existing directed port surface.
@@ -1467,6 +1468,14 @@ activity cannot block parsing. `modelica_run_metadata.rhai` verifies that a
 replacement draft compiles while earlier runs retain their checked facts.
 
 For Modelica execution acceptance, run `modelica_execution_smoke.rhai` through the production scene runner. It checks inline equation execution, a dynamic trajectory, output units, and terminal rejection of an unresolved class without requiring an optional library. Test an installed library through its indexed source and normal compile/run path; do not make the generic execution gate depend on one library being present.
+
+### Which library packages load
+
+The runtime loads a library package for a model when the model, or a class in
+its file, names the package in an `import`, an `extends` or a component type.
+A function call in an equation or a binding does not count. A model that uses a
+package only through function calls must import those functions, for example
+`import LunCo.Atmosphere.standardAtmosphere1976;`.
 
 An authored `within` clause sets the compiler namespace; it does not itself
 request an external source library. The Modelica AST adapter derives external

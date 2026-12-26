@@ -545,10 +545,10 @@ too_many_arguments = "allow"
 # `std::thread` / blocking `Instant` (those break wasm32 — the bug only
 # shows in the browser, not in `cargo test`), and re-parenting of
 # big_space `GridAnchor` entities must go through
-# `lunco_core::attach::migrate_to_grid`. The full list of banned symbols
+# `lunco_spatial::attach::migrate_to_grid`. The full list of banned symbols
 # (plus the local `#[allow]` escape-hatch policy) lives in `clippy.toml`
 # at the workspace root. See `docs/architecture/40-asset-io.md` and
-# `crates/lunco-core/src/attach.rs` for the rationale.
+# `crates/lunco-spatial/src/attach.rs` for the rationale.
 disallowed_methods = "deny"
 
 # ── Dev profile ──────────────────────────────────────────────────────
@@ -729,7 +729,7 @@ openusd-build = { git = "https://github.com/LunCoSim/openusd", rev = "38fd797ead
 # Native light adds receiver-frame cascade fitting to the receiver-culling renderer.
 bevy_shader = { git = "https://github.com/LunCoSim/bevy", rev = "8671dfe743d284f074587862e03bcd3e0b79ecc6" }
 # Native mesh allocation facts and revisioned CPU instance-buffer storage.
-bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "c7582e05fadde13b9ebd9247a883d4b0edab80d2" }
+bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "5a51e73a6ed07e22ffd698604c71b3218f2c8f63" }
 # Exact picking hit reuse shares the validated native presentation branch.
 bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "b33d65990122c80aa73f835cd0c77d5a22ab4dd0" }
 # Exact retained camera visibility and batched local/directional shadow caster membership.
@@ -739,7 +739,7 @@ bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "b29550ff050b7355
 bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "994611cd8cf2d286958a14daa1047622fafa436f" }
 bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "4cea221a4792adb3922abffd522b5c779b5b5c0f" }
 # Native forward composition and demand-driven raytracing acceleration structures.
-bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "f0c600d3401bff1c9e1520f9ff7d85d69310477b" }
+bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "0bc23ea003cee6ad1b11c05165e270aefcfe1d02" }
 # Orders the Flair style recalculation set after Bevy UI propagation; mixed-unit
 # `calc()`, `min()`, `max()` and `clamp()` lengths parse to `Val::Calc`.
 bevy_flair_style = { git = "https://github.com/LunCoSim/bevy_flair", rev = "9e8601ecbbee28b7b965400c2b7067a59aa87f57" }

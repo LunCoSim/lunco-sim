@@ -106,6 +106,10 @@ A Twin author runs every registered case with one command,
 `[verification]` case, prints a per-case verdict with the engine build, and
 exits non-zero if anything fails; see
 [sysml-requirements](../sysml-requirements/SKILL.md#run-every-verification-case-of-a-twin).
+`--jobs N` runs N cases side by side, `--case TEXT` (repeatable) runs only the
+cases whose name contains TEXT, `--case-timeout SECS` counts a case still
+running after that wall time as `TIMEOUT`, and `--logs DIR` chooses the folder
+of the per-case log files.
 Register each case in `twin.toml` so the suite runs it. Do not gate a case
 behind an environment variable or a manual step.
 
@@ -262,16 +266,22 @@ read (see `signal_demand_mirroring.rhai`), and `transport_rate`,
 and the simulated seconds it presents per wall second (see
 `fast_physics_sync.rhai`).
 `cmd("StallPresentationWorld", #{ seconds })` holds it (0 < seconds <= 10);
-the window World owns it, so `cmd()` returns `pending`; poll
-`command_result(id)` for the presentation World's answer. The window-owned
-query `ReadPresentationAttribute` answers with the composed real value on the
+the window World owns it, so `cmd()` returns `pending`. The outcome of every
+such command arrives as the `command_settled` event, whose value is
+`#{ id, command, ok, status, error }`; a test that steps on every tick may
+poll `command_result(id)` or the prelude `window_command(key, name, params)`
+instead. A refusal is also logged and shown in Recent Events, and it does not
+fail the test: assert on the outcome. `engine_panels.rhai` waits for the event
+of an applied command, a refused one and a refused screenshot path. The
+window-owned query `ReadPresentationAttribute` answers with the composed real value on the
 presentation stage (`data`) and rejects an attribute without one. A query the
 other World serves cannot be read with the blocking `query()`, which rejects
 it: `let id = request_query(name, #{ ... })`, then poll `query_answer(id)`
 until `status` is no longer `pending` (`ok`/`data` on success, the `query()`
 failure value otherwise). `request_query` also answers a query this World
 serves, at once. Production scenarios do not poll: they subscribe to
-`query_answered`, whose value is the request id, and read the answer there.
+`query_answered`, whose value is the request id, and read the answer there, and
+to `command_settled` for the commands they send to the window.
 The simulation outruns it, so bound presentation waits
 with `clock_snapshot().wall_elapsed_s`, not ticks. The `presentation_world`
 gate covers follow, stall, recovery, mirrored runtime edits (replayed op and
@@ -355,7 +365,18 @@ the task kernel observes on its next deterministic pass. Keep test-only
 `on_tick` for a bounded fixed-step watchdog that reports the exact condition
 that timed out. When the wait is for worker threads (terrain, shaders, assets),
 a fixed time measures how busy the computer is: use `t_progress` and fail only
-after real time without any change. Do not add a separate Rust timer callback or phase runner: task
+after real time without any change. A headless run is not paced to real time, so
+simulated seconds can pass before a worker answers. Bound a wait that shows no
+progress, such as `ValidateAsset`, in wall time: compare
+`clock_snapshot().wall_elapsed_s` with its value at the start, as
+`axle_inertia_too_small_lint.rhai` does.
+
+`task(me, ctx)` only builds the tree and has no bound `this`; read and write
+`this` in the step closures or in `on_start`. `find_path` returns a negative id
+for a missing prim, so wait with `find_path(path) >= 0`; do not compare
+with `()`.
+
+Do not add a separate Rust timer callback or phase runner: task
 progression already owns deterministic waits and callback cadence. Any future
 task deadline must specify its clock and cancellation/failure result as part of
 the task contract. The shared `auto_tests.rhai` prelude already owns assertions

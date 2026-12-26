@@ -55,6 +55,11 @@ import super::terrain_surface::{terrain_set_sun_response, terrain_detail_normal_
 //!@default detail_rough_weight 0.0
 //!@ui detail_ao_weight 0.0 1.0 "Detail ambient occlusion weight"
 //!@default detail_ao_weight 0.0
+// The synthesized regolith is one physical surface, so one strength scales its
+// colour, normal, roughness, occlusion and clod shadows together: 1 is the
+// synthesized surface, 0 is ground without detail.
+//!@ui regolith_detail_strength 0.0 1.0 "Synthesized regolith detail strength"
+//!@default regolith_detail_strength 1.0
 // --- lunar photometry (lunco::shaders::lunar_brdf) ---------------------------------------
 // Fitted lunar values (Chrono/UW-Madison, arxiv 2410.04371 Table 1), not taste.
 // Keep the fitted values aligned with the canonical authored terrain fragment;
@@ -86,6 +91,7 @@ struct Material {
     detail_normal_strength: f32,
     detail_rough_weight: f32,
     detail_ao_weight: f32,
+    regolith_detail_strength: f32,
     surge_amp:         f32,  // Hapke Bs0 — opposition surge amplitude
     surge_width:       f32,  // Hapke hs (rad) — opposition surge angular width
     photometry_gain:   f32,  // trim on the Lommel-Seeliger x surge multiplier
@@ -167,10 +173,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let tile_dx = dpdx(detail_p) / tile_m;
     let tile_dy = dpdy(detail_p) / tile_m;
     let regolith = mat.regolith_detail_on > 0.5;
-    let detail_albedo_weight = select(clamp(mat.detail_albedo_weight, 0.0, 1.0), 1.0, regolith);
-    let detail_normal_strength = select(mat.detail_normal_strength, 1.0, regolith);
-    let detail_rough_weight = select(clamp(mat.detail_rough_weight, 0.0, 1.0), 1.0, regolith);
-    let detail_ao_weight = select(clamp(mat.detail_ao_weight, 0.0, 1.0), 1.0, regolith);
+    let regolith_strength = clamp(mat.regolith_detail_strength, 0.0, 1.0);
+    let detail_albedo_weight = select(clamp(mat.detail_albedo_weight, 0.0, 1.0), regolith_strength, regolith);
+    let detail_normal_strength = select(mat.detail_normal_strength, regolith_strength, regolith);
+    let detail_rough_weight = select(clamp(mat.detail_rough_weight, 0.0, 1.0), regolith_strength, regolith);
+    let detail_ao_weight = select(clamp(mat.detail_ao_weight, 0.0, 1.0), regolith_strength, regolith);
     let with_normal = detail_normal_strength > 0.0;
     let with_surface = detail_rough_weight > 0.0 || detail_ao_weight > 0.0;
     let sw = mat.sun_dir_world;
@@ -239,7 +246,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
             occlusion = mix(1.0, surface.y, detail_ao_weight);
         }
         if (with_horizon) {
-            detail_sun_vis = visibility;
+            detail_sun_vis = mix(1.0, visibility, regolith_strength);
         }
         if (with_normal) {
             detail_n = normalize(normal);

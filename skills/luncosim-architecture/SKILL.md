@@ -606,7 +606,11 @@ Commands cross between Worlds through a `lunco_api::CommandRoute`: the host
 lists the window-owned commands its window World serves, the simulation end
 routes those and the window end routes simulation-owned ones; the owner
 admits them in `First` and the outcome returns under the caller's id
-(`pending` until then). A new window World handler must be added to that
+(`pending` until then). An in-process caller is told by the ordered
+`command_settled` event (`id`, `command`, `ok`, `status`, `error`), and the
+route reports a refusal or failure once in the caller's World: a warning and
+the `routed-command-failed` `RuntimeError`, which Recent Events shows. Do not
+add a second log line or status entry for a routed refusal at the caller. A new window World handler must be added to that
 list, or it keeps running in the simulation App. The same list names the
 queries the window World serves; the window end routes any query it has no
 provider for. Routed queries are answered asynchronously: transports on their

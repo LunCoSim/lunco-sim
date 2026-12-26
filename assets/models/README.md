@@ -9,9 +9,11 @@ Top-level `.mo` files are standalone demonstrations or focused runtime models.
 New reusable production models should normally live in
 `LunCo/<Domain>/<Class>.mo` with the matching `package.order` entry.
 
-The runtime parser intentionally supports the project subset of Modelica. Avoid
-`import`; use a local type name inside the same package and a fully qualified
-name such as `LunCo.Electrical.Pin` across packages.
+The runtime parser intentionally supports the project subset of Modelica. Use a
+local type name inside the same package and a fully qualified name such as
+`LunCo.Electrical.Pin` across packages. A model that uses a package only through
+function calls must `import` those functions; see
+[how library packages load](../../skills/run-modelica/SKILL.md#which-library-packages-load).
 
 Do not copy assembly topology into a rover-level model. Reference component
 models from component USD assets, then collect and connect those parts in the
@@ -75,11 +77,33 @@ the ground and the air stand still: launch, entry and landing.
 gravity, takes thrust, drag and lift as one acceleration, and gives height,
 latitude, longitude and the velocity over the ground, east, north and up. It
 also gives the state in axes that do not turn, so a flight can hand over to
-`LunCo.Orbits` with `elementsFromState`. `LunCo/Atmosphere/` has
-`standardAtmosphere1976`: temperature, pressure and density of the U.S.
-Standard Atmosphere 1976 by height; above 86 km it keeps the last temperature
-and is no model of the thermosphere.
-`assets/scenes/tests/flight_frames.usda` is the gate for both.
+`LunCo.Orbits` with `elementsFromState`. The planet is a set of parameters with
+the Earth's values as defaults; `Examples/LowLunarOrbit.mo` has the Moon's and is
+checked against the closed form of a circular orbit
+(`assets/scenes/tests/flight_frames_moon.usda`). Limits: the vehicle is a point
+without attitude; gravity is a sphere and J2, without higher harmonics or other
+bodies, so a low lunar orbit holds for a few turns and does not show its drift over
+weeks; the planet turns steadily about a fixed pole; heights are counted from a
+smooth ellipsoid along the radius, not from the terrain.
+
+`LunCo/Atmosphere/` has functions of height. `standardAtmosphere1976`
+(temperature, pressure, density) and `speedOfSound1976` are the U.S. Standard
+Atmosphere 1976 from -5 km to 120 km: its own layers below 86 km, and rows of its
+table with a straight line of their logarithms between them above, within 2.5 %.
+`marsAtmosphere` and `marsSpeedOfSound` are NASA Glenn's curve fit for Mars, from 0
+to 60 km. `windPowerLaw` is the growth of wind with height near the ground
+(ASCE/SEI 7-16). A height outside an atmosphere function's range stops the run with
+that function's message (`assets/scenes/tests/atmosphere_aero_out_of_range.usda`).
+`assets/scenes/tests/flight_frames.usda` is the gate for flight and for the Earth's
+air.
+
+`LunCo/Aerodynamics/` has `SlenderBodyDrag`: drag along a long body from a table
+over Mach number and cross-flow drag across it, at any angle to the flow. It takes
+the air density and speed of sound, the wind, and the rigid body's `quat_*` and
+`velocity_*`, and gives `force_x/y/z` and `torque_x/y/z` in world axes, which are the
+names and axes of the rigid body's ports. The body's nose is its +Y. Lift, control
+surfaces, damping of a turning body and heating are not modelled.
+`assets/scenes/tests/atmosphere_aero.usda` is the gate.
 
 ## Library version and interface changes
 
@@ -99,6 +123,24 @@ commit.
 The engine publishes this version as the component `modelica.LunCo`, which a
 Twin's `twin.toml` `[requires]` table is checked against on open (see
 `docs/architecture/13-twin-and-workflow.md`).
+
+### 2.3.0 (2026-12-26)
+
+- Added `LunCo.Aerodynamics` with the model `SlenderBodyDrag`, the function
+  `tableValue` and the runnable `Examples.DragCases`.
+- Added the functions `LunCo.Atmosphere.speedOfSound1976`, `marsAtmosphere`,
+  `marsSpeedOfSound` and `windPowerLaw`, and the runnable `Examples.MarsHeights`.
+- `LunCo.Atmosphere.standardAtmosphere1976` keeps its interface. It now covers
+  -5 km to 120 km and stops the run outside that range, where it gave sea-level air
+  below 0 and isothermal air above 86 km. From 86 km to 120 km it follows the
+  standard's table.
+- `LunCo.Atmosphere.Examples.StandardHeights` gained the parameters `sweep_top` and
+  `sweep_time` and the output `sound_speed`; its `height` sweeps from -5 km to
+  `sweep_top` and back.
+- Added the runnable `LunCo.Flight.Examples.LowLunarOrbit`.
+- `LunCo.Mechanics.GearRatio` gained the output `overload_ratio`: 0 within
+  `max_output_torque`, output torque over the rating above it. Torque above the
+  rating no longer stops the run.
 
 ### 2.2.0 (2026-12-24)
 

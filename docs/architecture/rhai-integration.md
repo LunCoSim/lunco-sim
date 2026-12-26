@@ -154,6 +154,15 @@ A scenario is a `.rhai` program with lifecycle hooks. Attach it to any entity:
   A hook that returns a `cmd()` result ends with it: `ok: false` fails the call
   with its `error`, and a pending result keeps the call pending until that
   command has its outcome.
+  A `cmd()` of a command the window World owns is also `pending`: the command
+  route records the owner's outcome under the same id and announces it with
+  the ordered `command_settled` event, whose value is
+  `#{ id, command, ok, status, error }` (`error` only for a refusal or
+  failure). A scenario keeps the id, subscribes to `command_settled` and
+  handles the outcome in `on_event`; `command_result(id)` holds the same
+  result, with `data`, from that event on. The route also reports a refusal or
+  failure once: a warning and the `routed-command-failed` runtime error, which
+  Recent Events shows.
   `RunRhai` uses the same admission/result contract and the dispatcher's deferred
   correlation scope. Admission failures return terminal results before queued
   execution. These calls
@@ -251,6 +260,12 @@ A scenario is a `.rhai` program with lifecycle hooks. Attach it to any entity:
   screen rectangle (empty `rect` clears) until scene teardown. The policy owns
   the box: the production `box_select` editor gate checks Replace, Shift
   extend, Ctrl remove and that a drag is not a click.
+  `viewport_position(id)` is where the window draws the entity, in logical
+  pixels. On a host whose window is another World the call asks the window, so
+  it is `()` until the window has drawn a frame for the request: put
+  `wait_until(|m| viewport_position(id) != ())` before a one-shot read. It is
+  also `()` while the entity is hidden or not in front of the camera; an entity
+  outside the viewport keeps its outside coordinates.
 - **Direct (code/tests):** insert a `ScriptDocument` into `ScriptRegistry` +
   attach `ScriptedModel { language: Rhai, document_id }`.
 
@@ -294,7 +309,7 @@ generation and makes the cache refresh deterministic.
 |------|---------|---------|
 | `usd_types_agree(source, sink)` → `bool` | pure | native Sdf attribute type agreement for a USD connection |
 | `usd_document_generation(doc_id: u64)` → `u64 | ()` | read | read the authoritative USD generation as a cheap structural invalidation clock; detailed topology queries happen only after it changes |
-| `cmd(name, #{params})` → `#{ id: u64, ... }` | write | fire ANY registered `#[Command]` by name (reflect dispatch via `ApiCommandEvent`); behind networking RBAC; host-authoritative |
+| `cmd(name, #{params})` → `#{ id: u64, ... }` | write | fire ANY registered `#[Command]` by name (reflect dispatch via `ApiCommandEvent`); behind networking RBAC; host-authoritative. A command the window World owns returns `pending` and settles with the `command_settled` event |
 | `command_result(id)` → `#{ id: u64, ... }` | read | read the result for an admitted or deferred command; the shared typed value adapter validates the identifier as `u64`, accepting native unsigned IDs and non-negative integer literals |
 | `query(name, #{params})` | read | invoke a read-only structured provider; data is direct, no-data is `()`, errors are `#{ok:false,error}` |
 | `query("CausalTrace", #{target: gid, correlation_id: id})` | read | inspect one semantic edge through its authored binding, selected port owner, USD/Avian admission, current measured channels, producer origin, and optional fixed-tick admission stamp |
@@ -939,21 +954,22 @@ the seam is the message bus, not the scenario logic.
 
 Directive: introduce a first-class sim event that "fires" and that
 scripts react to — but **reuse existing infrastructure, don't reinvent.** It
-already exists in `crates/lunco-core/src/telemetry.rs` (XTCE/YAMCS-aligned — bonus
+already exists in `crates/lunco-telemetry-core/src/telemetry.rs` (XTCE/YAMCS-aligned — bonus
 ground-station/ROS interop):
 
-- `TelemetryEvent { name, severity: Severity, data: TelemetryValue, timestamp, sim_secs, sim_tick }`
-  (`:57`) — "discrete notification of a system state change." `sim_secs` and
-  `sim_tick` are stamped from the shared simulation clock; `timestamp` is the
-  derived TDB epoch label.
-- `TelemetryValue` (F64/I64/U64/Bool/String/Array/Map, serde) (`:41`) — the typed payload value; structured event parameters do not need string parsing.
-- `Severity` (YAMCS 5-tier) (`:25`); `SampledParameter` (`:101`) — continuous data;
-  `Parameter { name, unit, path }` (`:87`) — reflection-path monitor source for the
-  lunco-telemetry sampling engine.
+- `TelemetryEvent { name, source, severity: Severity, data: TelemetryValue, timestamp, sim_secs, sim_tick }`
+  — a discrete notification of a system state change. `source` is the
+  emitter's `GlobalEntityId` (`0` for none). `sim_secs` and `sim_tick` are
+  stamped from the shared simulation clock; `timestamp` is the derived TDB
+  epoch label.
+- `TelemetryValue` (F64/I64/U64/Bool/String/Array/Map, serde) — the typed payload value; structured event parameters do not need string parsing.
+- `Severity` (YAMCS 5-tier); `SampledParameter` — continuous data;
+  `Parameter { name, unit, description, source, target, rate_hz, enabled, … }` —
+  the authored channel declaration that the `lunco-telemetry` sampling engine
+  reads.
 - timestamp = the `MissionClock` TDB epoch (Julian Date) at `sim_tick` — the
-  standard absolute label (`:14`); use `sim_secs` for differences and plots.
-- The docstring even names *"Command Ack"* as an example `TelemetryEvent` — it was
-  designed for exactly this notification role.
+  standard absolute label; use `sim_secs` for differences and plots.
+- The module documentation names *"Command Ack"* as an example `TelemetryEvent`.
 
 This gives the third verb with zero new types:
 
@@ -964,8 +980,8 @@ This gives the third verb with zero new types:
 | `emit()`/`on_event()` (Ch.3) | "this happened" | **`TelemetryEvent` / `SampledParameter`** | topic / action-feedback |
 
 **Subscription/delivery — one existing path:**
-`ApiRequest::SubscribeTelemetry { filter }` (`schema.rs:35`) + `TelemetryResponse`
-(`schema.rs:74`) are the pub/sub surface. The executor registers a filtered
+`ApiRequest::SubscribeTelemetry { filter }` + `TelemetryResponse`
+(`crates/lunco-api-core/src/schema.rs`) are the pub/sub surface. The executor registers a filtered
 subscription, and the same `TelemetryEvent`/`SampledParameter` stream feeds Rhai
 scenarios (`on_event`), external API/MCP subscribers, the ROS2 topic bridge, and
 the UI. No second event model.

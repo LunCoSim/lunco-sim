@@ -75,6 +75,8 @@ fn on_tick(me, ctx) {
     let lander = find_path(LANDER);
     let ray = viewport_ray([1.0, 1.0]);
     if ray == () || lander < 0 || query("GetReadiness").ready != true { return; }
+    // Each read renews the request, which the window answers with the frame it draws.
+    let screen = viewport_position(lander);
     if this.step < 0 {
         if this.following != true {
             let sent = follow(lander);
@@ -110,7 +112,7 @@ fn on_tick(me, ctx) {
         this.checks.push(t_true(boom < BOOM_M - 5.0 && boom > 2.0,
             step.name + ": a separate wall shortens the boom, " + boom + " m"));
     }
-    this.checks.push(t_true(viewport_position(lander) != (), step.name + ": the Lander stays in view"));
+    this.checks.push(t_true(screen != (), step.name + ": the Lander stays in view"));
     if this.eyes.len() > 0 {
         let turned = separation(eye, this.eyes[this.eyes.len() - 1]);
         this.checks.push(t_true(turned > 5.0, step.name + ": SetCameraFollow moves the camera, " + turned + " m"));

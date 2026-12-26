@@ -118,7 +118,7 @@ fn task(me, ctx) {
             this.checks.push(t_true(!result.ok, "a rectangle without a key is rejected"));
             true
         }),
-        // The window reports its camera to the simulation on a later update.
+        // The window answers a position request with a later frame.
         wait_until(|m| projected()),
         once(|m| {
             let a = screen("A"); let b = screen("B"); let c = screen("C");
@@ -160,12 +160,14 @@ fn task(me, ctx) {
         next_input_frame(),
         next_input_frame(),
         settle("a Shift-click on A still extends the selection with A", ["A", "B", "C"]),
+        wait_until(|m| projected()),
         once(|m| {
             let a = screen("A"); let b = screen("B");
             this.view_box = [[a[0] - 80.0, a[1] - 80.0], [b[0] + 20.0, b[1] + 80.0]];
         }),
         drag_box("view_box", ()),
         hold("a plain drag in the View perspective selects nothing", ["A", "B", "C"]),
+        wait_until(|m| projected()),
         once(|m| {
             // A plain box in an editor perspective replaces the selection. Its
             // panels offset the 3D view from the window, so the policy gets

@@ -620,6 +620,121 @@ mod tests {
     }
 
     #[test]
+    fn renamed_imports_resolve_in_the_class_and_from_its_package() {
+        let mut session = Session::default();
+        for (uri, source) in [
+            (
+                "Lib/package.mo",
+                "within; package Lib import Quantity = Lib.Units.SI; end Lib;",
+            ),
+            (
+                "Lib/Units.mo",
+                "within Lib; package Units package SI type Voltage = Real; type Current = Real; end SI; end Units;",
+            ),
+            (
+                "Lib/Parts/package.mo",
+                "within Lib; package Parts end Parts;",
+            ),
+            (
+                "Lib/Parts/Source.mo",
+                "within Lib.Parts; model Source import Volt = Lib.Units.SI.Voltage; import U = Lib.Units; parameter Volt direct; parameter U.SI.Current nested; parameter Quantity.Voltage enclosing; end Source;",
+            ),
+            (
+                "Lib/Parts/Broken.mo",
+                "within Lib.Parts; model Broken import U = Lib.Units; parameter U.Missing V; end Broken;",
+            ),
+        ] {
+            session
+                .add_document(uri, source)
+                .expect("fixture admission");
+        }
+        let members = component_declarations(&mut session, "Lib.Parts.Source")
+            .expect("renamed imports resolve");
+        let names: Vec<_> = members
+            .iter()
+            .map(|member| (member.component.name.as_str(), member.type_name.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("direct", "Lib.Units.SI.Voltage"),
+                ("nested", "Lib.Units.SI.Current"),
+                ("enclosing", "Lib.Units.SI.Voltage"),
+            ]
+        );
+        assert!(members.iter().all(|member| {
+            member.scalar_type == Some(rumoca_core::PredefinedComponentType::Real)
+        }));
+        assert!(component_declarations(&mut session, "Lib.Parts.Broken").is_none());
+    }
+
+    #[test]
+    fn quoted_class_names_resolve_as_component_type_and_base_class() {
+        let mut session = Session::default();
+        session
+            .add_document(
+                "quoted.mo",
+                "package P connector 'Part.Name' Real v; end 'Part.Name'; model 'Base.Class' 'Part.Name' inherited; end 'Base.Class'; model Root extends 'Base.Class'; 'Part.Name' own; end Root; model Unquoted Part.Name wrong; end Unquoted; end P;",
+            )
+            .expect("fixture admission");
+
+        let members = component_declarations(&mut session, "P.Root").expect("quoted names resolve");
+        let names: Vec<_> = members
+            .iter()
+            .map(|member| {
+                (
+                    member.component.name.as_str(),
+                    member.declaring_class.as_str(),
+                    member.type_name.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("inherited", "P.'Base.Class'", "P.'Part.Name'"),
+                ("own", "P.Root", "P.'Part.Name'"),
+            ]
+        );
+
+        let base = component_declarations(&mut session, "P.'Base.Class'")
+            .expect("a quoted class name addresses its class");
+        assert_eq!(base.len(), 1);
+        assert_eq!(base[0].type_name, "P.'Part.Name'");
+
+        // The dotted spelling names a class `Name` in a package `Part`.
+        assert!(component_declarations(&mut session, "P.Unquoted").is_none());
+    }
+
+    #[test]
+    fn quoted_enclosing_package_is_a_lexical_scope() {
+        let mut session = Session::default();
+        for (uri, source) in [
+            (
+                "Quoted/package.mo",
+                "within; package 'My.Lib' end 'My.Lib';",
+            ),
+            (
+                "Quoted/Inner.mo",
+                "within 'My.Lib'; connector Inner Real v; end Inner;",
+            ),
+            (
+                "Quoted/User.mo",
+                "within 'My.Lib'; model User Inner part; end User;",
+            ),
+        ] {
+            session
+                .add_document(uri, source)
+                .expect("fixture admission");
+        }
+        let members = component_declarations(&mut session, "'My.Lib'.User")
+            .expect("a sibling of a quoted package resolves");
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0].declaring_class, "'My.Lib'.User");
+        assert_eq!(members[0].type_name, "'My.Lib'.Inner");
+    }
+
+    #[test]
     fn top_level_class_owns_a_name_reused_inside_a_library() {
         let mut session = Session::default();
         for (uri, source) in [

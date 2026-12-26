@@ -641,9 +641,9 @@ The [`prelude/`](../assets/scripting/prelude) directory (one `.rhai` per topic �
 `math`, `select`, `hud`, …) is the hot-reloadable helper library on top of the
 verbs — read the topic files for the full, authoritative list. Highlights:
 
-- **Vector math:** `vsub`/`vadd`/`vlen`/`norm_squared`/`vdot`/`vcross`/`vnorm`/`vscale`/`clamp`, `distance`, `arrived`. Use `norm_squared(v)` for the squared Euclidean norm of one vector; it accepts native `Vec3` or a three-number array. Use native `Vec3`/`Quat` (`world_pos3`, `world_forward3`, `world_rotation_quat`) in hot loops; arrays are the explicit USD/telemetry interchange form and are lowered with `vec3_array`/`quat_array`.
-- **Rotations:** a `Quat` is `[x, y, z, w]` as an array (USD writes `orient` as `(w, x, y, z)`). `quat(x, y, z, w)`, `quat_from(array)`, `quat_array(q)`, `quat_identity()`, `quat_inverse(q)`, `a * b` (apply `b`, then `a`), `qrot(q, v)`, `quat_from_euler_xyz_deg(v)` / `quat_to_euler_xyz_deg(q)` (USD `rotateXYZ`), `quat_from_axis_angle(axis, radians)`, and `quat_from_directions(axis, onto, second_axis, second_onto)`: the rotation that takes the body direction `axis` exactly onto `onto` and `second_axis` as near to `second_onto` as that allows, for example nose along the velocity and belly toward the ground.
-- **Cameras that follow something need no script:** author `lunco:cameraPose = "aimed"` with `lunco:cameraAim:target` on the camera (doc 21, "Camera"). The scene then keeps the target in the picture, from a fixed place, from a prim it rides, or from a place beside a moving prim, solved in the frame that draws it. Reach for `quat_from_directions` and a pose command only for a move the aim attributes cannot say.
+- **Vector math:** `vsub`/`vadd`/`vlen`/`norm_squared`/`vdot`/`vcross`/`vnorm`/`vscale`/`clamp`, `distance`, `arrived`. Use native `Vec3`/`Quat` (`world_pos3`, `world_forward3`, `world_rotation_quat`) in hot loops; arrays are the explicit USD/telemetry interchange form and are lowered with `vec3_array`/`quat_array`. Every function, with an example: [Vector, rotation and celestial functions](#vector-rotation-and-celestial-functions).
+- **Rotations:** `quat_from_directions` (nose along the velocity, belly toward the ground), `quat_from_axis_angle`, `quat_from_euler_xyz_deg`, `quat_inverse`, `a * b` and `qrot`. A `Quat` is `[x, y, z, w]` as an array; USD writes `orient` as `(w, x, y, z)`. See the [same reference](#rotations).
+- **Cameras that follow something need no script:** author `lunco:cameraPose = "aimed"` with `lunco:cameraAim:target` on the camera (doc 21, "Camera"). The scene then keeps the target in the picture, from a fixed place, from a prim it rides, or from a place beside a moving prim, solved in the frame that draws it. Up can be the scene's, the local vertical of a body, the target's or the anchor's. Reach for `quat_from_directions` and a pose command only for a move the aim attributes cannot say.
 - **Navigation:** `drive(rover, fwd, steer)`, `brake(rover)`, `steer_to`, `nav_to(entity, target, speed, radius)`.
 - **Discrete controls:** `intent_edge(target, intent, edge)` and `intent_pulse(target, intent)` emit one atomic `pressed`, `released`, or `pulse` edge; handle `intent.edge` in `on_event`.
 - **Causal control inspection:** `query("CausalTrace", #{target: id, correlation_id: edge.id})` joins one semantic edge to its binding, selected port owner, USD/Avian admission state, current measurements, producer origin, and optional fixed-tick admission stamp.
@@ -676,7 +676,7 @@ verbs — read the topic files for the full, authoritative list. Highlights:
 - **Published scenario state.** `publish_scenario_state(key, value)` publishes a detached typed snapshot from the currently executing scenario. `scenario_public_state(target_gid, key)` reads it (or `()` when absent). Simulation callers declare the actor in the relevant entity read/write sets. Publishing `()` removes the key. The owner retires all snapshots on scenario replacement, stop, host removal or scene teardown. Use it for a route plan, dialog state or another actor-owned read view; it does not persist or let readers mutate the actor.
 - **Mission progress.** Objectives are live by default. To resume a mission, declare `fn mission_progress() { #{ id: "survey-v1", save: true, restore: true } }`. The independent flags control saving and restoring terminal objective states. Dwell times, event latches and callbacks always begin fresh. Progress belongs to the current user, owning Twin (when present), scene source, authored host prim and mission ID. Change the ID when objective meanings change. To save a custom phase explicitly, use `mission_checkpoint_write(id, "phase", value)`, `mission_checkpoint_read(id, "phase")` and `mission_checkpoint_clear(id, "phase")`. Reads return `()` for an absent key. The `objective:` prefix belongs to the objective driver. Mission progress never changes the USD document.
 - **Selection toolkit:** `all_of_type`, `min_by`/`max_by`, `count_where`, `nearest_where`/`farthest_where`, `has_component`, `kind`.
-- **View / cutscenes:** `set_camera(name)` — cut the scene viewport to a `def Camera` by name (leaf or full USD path); pairs with a timeline for cutscene camera changes. `possess(vessel)`, `notify(msg)`, `photo()` (capture from the active camera).
+- **View / cutscenes:** `set_camera(name)` — cut the scene viewport to a `def Camera` by name (leaf or full USD path); pairs with a timeline for cutscene camera changes. `possess(vessel)`, `notify(msg)`, `photo()` (capture from the active camera). `viewport_position(id)` — `[x, y]` where the window draws the entity, in logical pixels, or `()` while it is hidden, not in front of the camera, or not yet answered: the window answers with a later frame, so wait for the value before using it.
 - **Route programs** ([`route_follow.rhai`](../assets/scenarios/route_follow.rhai)): the scene owns an ordered USD route and a sibling `LunCoProgramAPI` program. The program resolves its `inputs:subject` relationship, reads route-point poses, records only the next unvisited point in USD order, and advances an enabled route on the matching named sensor enter event. Generic `SENSOR_ENTER` / `SENSOR_EXIT` events carry sensor and moving-body identity; `TriggerZone` labels additionally provide named geofence events. Out-of-order arrivals do not mark later points. Route points are not stored on or discovered through a vessel-owned list.
 - **Route presentation**: the reusable [`route_point.usda`](../assets/markers/route_point.usda) asset owns the standard translucent, unlit, shadowless visual/material and trigger geometry. Its unvisited point is green in standard `primvars:displayColor`/`primvars:displayOpacity`; the generic `route_follow` policy uses `SetSceneView` to turn a visited point gray without changing the authored document. A secondary `route.context` gesture opens the authored menu without selecting the waypoint or showing its gizmo; Select and Move are separate menu actions, and Move arms the disposable click-to-place ghost. A scenario consumes `route_point_reached` for mission policy without recreating distance checks or adding a second marker implementation.
 - **Route restart and possession**: `route_follow` keeps visited USD point paths when autopilot is disabled and re-enabled, and selects the first unvisited point. `SensorOccupants` reads Avian's current touching moving bodies by stable sensor id, so only the next unvisited point can be marked from the `on_start` occupancy snapshot; simultaneous contacts cannot establish route order. Later named sensor enters mark only the next point while disabled, and an active route advances on the matching enter event. Releasing manual possession updates session authority and presentation without writing endpoint ports; the enabled route keeps its current target and continues running.
@@ -696,6 +696,127 @@ The compiled-in copy is used when the editable directory is absent and is the
 source of truth on wasm, so a rebuild still refreshes it for installed/web
 builds. Once a native disk source set is selected, a parse error is reported
 and the app does not silently run stale embedded helpers.
+
+### Vector, rotation and celestial functions
+
+These are native functions, available in every script without an import. Numbers
+are floats: write `2.0`, not `2`. The scene's axes are `+X` east, `+Y` up and
+`-Z` north; an entity's forward is its `-Z`.
+
+A `Vec3` or `Quat` stays native through a calculation. The functions marked
+"array too" also take `[x, y, z]` (and `qrot` takes `[x, y, z, w]`); with an
+array argument a vector result is an array, and an argument that is `()` or
+malformed gives `()`. A native call with a value that has no answer, such as
+`vnorm` of a zero `Vec3`, is a script error.
+
+#### Vectors
+
+| Function | Returns | Example |
+|---|---|---|
+| `vec3(x, y, z)` | `Vec3` | `let p = vec3(1.0, 2.0, 3.0);` |
+| `v.x`, `v.y`, `v.z` | float | `p.y` is `2.0`; read-only |
+| `vec3_from(value)` | `Vec3` | `vec3_from([1.0, 2.0, 3.0])`; also takes a `Vec3` |
+| `vec3_array(v)` | `[x, y, z]` | `vec3_array(p)` is `[1.0, 2.0, 3.0]` |
+| `vec3_zero()` | `Vec3` | `let sum = vec3_zero();` |
+| `vec3_is_finite(value)` | bool | `vec3_is_finite([1.0, 2.0])` is `false` |
+| `vec3_is_valid(value)` | bool | `vec3_is_valid(vec3_zero())` is `false`: it has no direction |
+| `vec3_is_native(value)` | bool | `vec3_is_native([1.0, 2.0, 3.0])` is `false` |
+| `a + b`, `a - b`, `v * k`, `k * v` | `Vec3` | `p + vec3(0.0, 1.0, 0.0) * 2.0`; native only |
+| `vadd(a, b)` | vector | `vadd(p, vec3(1.0, 0.0, 0.0))`; array too |
+| `vsub(a, b)` | vector | `vsub(target, eye)` points from `eye` to `target`; array too |
+| `vscale(v, factor)` | vector | `vscale(p, 2.0)`; array too |
+| `vdot(a, b)` | float | `vdot(velocity, forward)` is the speed along `forward`; array too |
+| `vcross(a, b)` | vector | `vcross(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0))` is `+Z`; array too |
+| `vlen(v)` | float | `vlen(vec3(3.0, 4.0, 0.0))` is `5.0`; array too |
+| `norm_squared(v)` | float | `norm_squared(vec3(3.0, 4.0, 0.0))` is `25.0`; array too |
+| `vnorm(v)` | vector | `vnorm(vsub(target, eye))` is a unit direction; array too, where a zero array stays zero |
+| `vcomponent(v, index)` | float | `vcomponent(p, 2)` is `3.0`; the index is an integer; array too |
+| `vcosine(a, b)` | float | `vcosine(up, sun)`, for vectors of any length but zero; array too |
+| `vangle_rad(a, b)` | float | `vangle_rad(up, sun)`, unsigned radians, any length but zero; array too |
+| `angle_deg(a, b)` | float \| `()` | `angle_deg(world_forward3(me), vnorm(to_target))`, unsigned degrees between unit directions; array too |
+| `yaw_delta_deg(before, after)` | float \| `()` | `yaw_delta_deg(this.heading, world_forward3(me))`, signed degrees of one step's turn, positive to the right; array too |
+| `clamp(x, low, high)` | float | `clamp(1.4, -1.0, 1.0)` is `1.0` |
+
+`Vec2` has the same form with two components: `vec2(x, y)`, `.x`, `.y`,
+`vec2_from([x, y])`, `vec2_array(v)`, `vec2_zero()`, `vec2_is_finite(v)`,
+`vec2_is_native(value)`, the operators `a + b`, `a - b`, `v * k`, and
+`v2add(a, b)`, `v2sub(a, b)`, `v2scale(v, factor)`, `v2dot(a, b)`, `v2len(v)`,
+`v2norm(v)`. For example `v2len(vec2(3.0, 4.0))` is `5.0`.
+
+#### Rotations
+
+The component order is always `x, y, z, w`. USD writes `orient` as
+`(w, x, y, z)`: reorder it before `quat_from`. A `Quat` is normalised when it is
+made. An entity's `Quat` takes its own axes to the scene's.
+
+| Function | Returns | Example |
+|---|---|---|
+| `quat(x, y, z, w)` | `Quat` | `quat(0.0, 0.0, 0.0, 1.0)` changes nothing |
+| `q.x`, `q.y`, `q.z`, `q.w` | float | `quat_identity().w` is `1.0`; read-only |
+| `quat_from(value)` | `Quat` | `quat_from([0.0, 0.0, 0.0, 1.0])`; also takes a `Quat` |
+| `quat_array(q)` | `[x, y, z, w]` | `quat_array(quat_identity())` is `[0.0, 0.0, 0.0, 1.0]` |
+| `quat_identity()` | `Quat` | `let q = quat_identity();` |
+| `quat_is_finite(q)` | bool | `quat_is_finite(world_rotation_quat(me))`; takes a `Quat` only |
+| `quat_is_valid(value)` | bool | `quat_is_valid([0.0, 0.0, 0.0, 1.0])` is `false`: true only for a native, finite, non-zero `Quat` |
+| `quat_from_axis_angle(axis, radians)` | `Quat` | `quat_from_axis_angle(vec3(0.0, 1.0, 0.0), PI() / 2.0)` turns `-Z` to `-X` (right-handed) |
+| `quat_from_euler_xyz_deg(v)` | `Quat` | `quat_from_euler_xyz_deg(vec3(0.0, 90.0, 0.0))`, degrees as in USD `rotateXYZ`: X first, then Y, then Z |
+| `quat_to_euler_xyz_deg(q)` | `Vec3` | `quat_to_euler_xyz_deg(world_rotation_quat(me)).y`, degrees |
+| `quat_from_directions(axis, onto, second_axis, second_onto)` | `Quat` | `quat_from_directions(vec3(0.0, 1.0, 0.0), velocity, vec3(0.0, 0.0, 1.0), to_ground)`: the body's `+Y` exactly along `velocity`, its `+Z` as near to `to_ground` as that allows; parallel or zero directions are an error |
+| `quat_inverse(q)` | `Quat` | `qrot(quat_inverse(q), v)` takes a scene direction into the body's axes |
+| `a * b` | `Quat` | `turn * q` applies `q`, then `turn`; native only |
+| `qrot(q, v)` | vector | `qrot(world_rotation_quat(me), vec3(0.0, 1.0, 0.0))` is the body's up in the scene; array too |
+
+#### Transforms and named frames
+
+| Function | Returns | Example |
+|---|---|---|
+| `transform(translation, rotation, scale)` | `Transform` | `let t = transform(vec3(5.0, 0.0, 0.0), quat_identity(), vec3(1.0, 1.0, 1.0));`, with getters `.translation`, `.rotation`, `.scale` |
+| `transform_identity()` | `Transform` | `let t = transform_identity();` |
+| `transform_is_finite(value)` | bool | `transform_is_finite(t)` |
+| `transform_compose(parent, local)` | `Transform` | `transform_compose(rover, mast)` is the mast in the rover's parent frame |
+| `transform_apply_point(transform, point)` | `Vec3` | `transform_apply_point(t, vec3(1.0, 0.0, 0.0))` is `(6, 0, 0)`: scale, rotate, then translate |
+| `coordinate_transform(source, target, transform)` | `CoordinateTransform` | `let m = coordinate_transform("pad", "site", t);`, rigid only, with getters `.source_frame`, `.target_frame` |
+| `framed_position(frame, position)` | `FramedPosition` | `let p = framed_position("pad", vec3(1.0, 0.0, 0.0));`, with getters `.frame`, `.position` |
+| `framed_pose(frame, transform)` | `FramedPose` | `framed_pose("pad", t)`, with getters `.frame`, `.pose` |
+| `transform_position_between_frames(m, p)` | `FramedPosition` | `transform_position_between_frames(m, p).frame` is `"site"`; another source frame is an error |
+| `transform_pose_between_frames(m, pose)` | `FramedPose` | `transform_pose_between_frames(m, framed_pose("pad", t))` |
+| `compose_coordinate_transforms(first, next)` | `CoordinateTransform` | `compose_coordinate_transforms(pad_to_site, site_to_body)` goes from pad to body |
+| `inverse_coordinate_transform(m)` | `CoordinateTransform` | `inverse_coordinate_transform(m)` goes from site to pad |
+
+#### Celestial bodies, sites and geodesy
+
+A point is `#{ lat, lon, height }` or `[lat, lon]` / `[lat, lon, height]`:
+latitude first, degrees, east positive, height in metres and `0` when omitted. A
+site position is `[x, y, z]` metres in the scene (east, up, minus north). A
+body-fixed position is `[x, y, z]` metres from the body's centre, with `+Y`
+the north pole and `+X` at latitude 0, longitude 0.
+
+| Function | Returns | Example |
+|---|---|---|
+| `celestial_bodies()` | array of maps | `celestial_bodies().map(\|body\| body.name)` |
+| `celestial_body(id)` / `celestial_body(name)` | map \| `()` | `celestial_body("Moon").radius_m`, the same body as `celestial_body(301)`; fields `id`, `name`, `radius_m`, `gm`, `soi_radius_m`, `parent_id`, `spins` |
+| `site_frame()` | map \| `()` | `site_frame().lat`; fields `body_id`, `body`, `radius_m`, `lat`, `lon`, `height`; `()` unless the scene has exactly one `SiteAnchor` on a known body |
+| `site_position(point)` | `[x, y, z]` \| `()` | `site_position([-89.5, 220.0, 0.0])` |
+| `site_positions(points)` | array | `site_positions([[-89.5, 220.0], [-89.4, 221.0]])`; an invalid point is an error with its index |
+| `site_geolocation(position)` | map \| `()` | `site_geolocation([100.0, 0.0, 0.0]).lon`, 100 m east of the site's origin |
+| `site_geolocations(positions)` | array | `site_geolocations([[0.0, 0.0, 0.0], [100.0, 0.0, 0.0]])` |
+| `query("GroundAtGeolocation", #{lat, lon})` | map | `query("GroundAtGeolocation", #{lat: 45.25, lon: 20.4}).position`, the point on the DEM ground at that place; fields `found`, `position`, `height`, `normal`, `slope`, `entity` |
+| `geolocation(id)` | map \| `()` | `geolocation(me).lat`, where an entity is on the body |
+| `geodetic_to_body_fixed(point, radius_m)` | `[x, y, z]` | `geodetic_to_body_fixed([90.0, 0.0], 1737400.0)` is the north pole, `y = 1737400` |
+| `body_fixed_to_geodetic(position, radius_m)` | map | `body_fixed_to_geodetic([1738400.0, 0.0, 0.0], 1737400.0).height` is `1000.0` |
+| `great_circle_distance(a, b, radius_m)` | metres | `great_circle_distance([0.0, 0.0], [0.0, 1.0], 1737400.0)` is about `30323`; heights are ignored |
+| `wrap_lon(degrees)` | degrees | `wrap_lon(350.0)` is `-10.0`: a longitude in (-180, 180] |
+
+`site_position` places a point at the height you give it. `GroundAtGeolocation`
+finds the ground: `position` lies on the surface that `TerrainHeight` reports, and
+`height` is its site-frame height, not a height above the body's sphere. It
+answers `#{ found: false }` where no DEM covers the place, and an error value
+(`ok: false`) for an invalid latitude or a scene without a site frame. Declare
+`GroundAtGeolocation` in `query_reads`.
+
+To follow or frame a body or a vehicle with a camera, author an aimed camera
+(doc 21, [Cameras](./architecture/21-domain-usd.md#cameras)) instead of computing
+its pose with these functions.
 
 ## C. Scenario parameters
 
@@ -1668,7 +1789,7 @@ fn task(me, ctx) {
 
 For another asynchronous operation use `await_task(submit, poll, complete)`. The submission callback receives `me` and returns a handle. Poll receives `(me, handle)`; return unit while pending and a value on completion. The continuation receives `(me, value)` once. A thrown submission or polling error reaches the continuation as a map with `ok=false` and `error`. Each entry into the task starts a fresh operation. Leaving a task discards its continuation. An HTTP request already sent to the server can still finish and its abandoned handle expires. All three callbacks share scenario state through `this`.
 
-A Twin's own data files are read the same way: `twin_read("data/probe.csv")` (or `twin_read(path, max_bytes)`, at most 16 MiB) returns a handle, and `twin_read_result(id)` is unit while pending, then `#{ ok, text, error }`; `await_task(|me| twin_read(path), |me, id| twin_read_result(id), Fn("loaded"))` wraps it. The path is relative to the Twin and cannot leave it or read `.lunco/`. Parse the text with `parse_csv(text)` (an array of maps by header; `#{ delimiter, header }` options), `parse_jsonl(text)`, `parse_json` or `parse_toml`, and write rows with `to_csv(rows, columns)` or `to_jsonl(values)`; a malformed row throws an error naming its line. `period_totals(samples, options)` sums timestamped samples or differences counter readings into UTC days, with the coverage of each ([rules](architecture/asset-processing.md#daily-and-other-period-totals)). `lunco://scripting/lib/geojson.rhai` reads GeoJSON: `geojson::features(text)` validates it, `geojson::to_site(geometry)` places it in the site frame, `geojson::area_m2` and `geojson::length_m` measure it. Celestial data and geodesy are Rust functions: `celestial_bodies()`, `celestial_body(id | name)`, `site_frame()`, `site_position(point)` with batch `site_positions(points)` and `site_geolocations(positions)`, `great_circle_distance(a, b, radius_m)`, `geodetic_to_body_fixed`, `body_fixed_to_geodetic` and `wrap_lon`. See [architecture 63](architecture/63-data-formats-for-scripts.md).
+A Twin's own data files are read the same way: `twin_read("data/probe.csv")` (or `twin_read(path, max_bytes)`, at most 16 MiB) returns a handle, and `twin_read_result(id)` is unit while pending, then `#{ ok, text, error }`; `await_task(|me| twin_read(path), |me, id| twin_read_result(id), Fn("loaded"))` wraps it. The path is relative to the Twin and cannot leave it or read `.lunco/`. Parse the text with `parse_csv(text)` (an array of maps by header; `#{ delimiter, header }` options), `parse_jsonl(text)`, `parse_json` or `parse_toml`, and write rows with `to_csv(rows, columns)` or `to_jsonl(values)`; a malformed row throws an error naming its line. `period_totals(samples, options)` sums timestamped samples or differences counter readings into UTC days, with the coverage of each ([rules](architecture/asset-processing.md#daily-and-other-period-totals)). `lunco://scripting/lib/geojson.rhai` reads GeoJSON: `geojson::features(text)` validates it, `geojson::to_site(geometry)` places it in the site frame, `geojson::area_m2` and `geojson::length_m` measure it. Celestial data and geodesy are Rust functions, listed with examples under [Celestial bodies, sites and geodesy](#celestial-bodies-sites-and-geodesy). See [architecture 63](architecture/63-data-formats-for-scripts.md).
 
 The script chooses any `http` or `https` URL, query included. `http_request(url)` sends a GET, `http_request(url, body)` a POST (a unit body sends a GET), and `http_request(method, url, body)` any upper-case method, such as `PUT`, `PATCH` or `DELETE`. A string body is sent as `text/plain`, any other Rhai value as JSON, and unit sends no body. A malformed URL, another scheme or a method that is not an upper-case token throws an error naming it. Redirects are disabled. A Twin never carries an account key: the user's `http_credentials` settings section maps a host to the environment variable that holds its bearer token (`{"http_credentials": {"bearer_env": {"api.example.com": "EXAMPLE_TOKEN"}}}` in `settings.json`); a mapped variable that is not set rejects the request with its name.
 

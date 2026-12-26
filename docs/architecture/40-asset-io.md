@@ -417,9 +417,9 @@ trail.
 
 | Layer | Catches | Where |
 |---|---|---|
-| `ci/wasm-lint/clippy.toml` — **config only; no workflow invokes it** | The wasm-portability bans — `std::fs::*`, `std::thread::spawn`, `std::time::Instant::now` — intended to run with `--target wasm32-unknown-unknown` and `CLIPPY_CONF_DIR=ci/wasm-lint` on the crates that ship to the browser | `ci/wasm-lint/clippy.toml` |
-| `clippy.toml` at the repo root — **config only; no workflow invokes it** | Everything that is genuinely wrong *on native* too: the `big_space` re-parenting atomicity contract (`add_child` / `set_parent_in_place` → `migrate_to_grid`) and deferred writes to entities that may already be gone | `clippy.toml` |
-| `scripts/check_wasm.sh` — **run by hand; no workflow invokes it** | **Anything** that breaks the wasm *link*, including transitive deps that pull `mio`/`tokio-fs`/`std::thread`. Strongest check, but it is not a gate until something calls it. | `scripts/check_wasm.sh` |
+| `clippy.toml` at the repo root — **run every night** by the `lints` job of `.github/workflows/tests.yml` through `scripts/check_lints.sh` (`cargo clippy --workspace --all-targets -- -D warnings`) | Everything that is genuinely wrong *on native* too: the `big_space` re-parenting atomicity contract (`add_child` / `set_parent_in_place` → `migrate_to_grid`) and deferred writes to entities that may already be gone | `clippy.toml` |
+| `ci/wasm-lint/clippy.toml` — **config only; no workflow invokes it** while the web target is deferred | The wasm-portability bans — `std::fs::*`, `std::thread::spawn`, `std::time::Instant::now` — for a clippy run with `--target wasm32-unknown-unknown` and `CLIPPY_CONF_DIR=ci/wasm-lint` on the crates that ship to the browser | `ci/wasm-lint/clippy.toml` |
+| `scripts/check_wasm.sh` — **run by hand; left out of the nightly workflow** while the web target is deferred | **Anything** that breaks the wasm *link*, including transitive deps that pull `mio`/`tokio-fs`/`std::thread`. | `scripts/check_wasm.sh` |
 | This file | Human awareness | here |
 
 > ### Why the portability bans do NOT run on native

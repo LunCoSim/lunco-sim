@@ -1213,9 +1213,13 @@ impl Plugin for ScreenConstantMarkerPlugin {
 }
 
 /// Publishes the semantic sun of a scene without a celestial source from its
-/// authored `DistantLight`: the light's illuminance and its composed direction
-/// in the active physics frame. A presentation World installs it beside
-/// `lunco_environment::EnvironmentLightingPlugin`, which projects that sun.
+/// authored `DistantLight`: the light's illuminance, and its direction in the
+/// active physics frame. A scene that authors both an epoch and a site anchor
+/// takes the direction from the ephemeris
+/// ([`SiteSun`](lunco_usd_sim_celestial::SiteSun)) and it follows celestial time;
+/// any other scene takes the light's composed direction. A presentation World
+/// installs it beside `lunco_environment::EnvironmentLightingPlugin`, which
+/// projects that sun.
 pub struct AuthoredSunPlugin;
 
 impl Plugin for AuthoredSunPlugin {
@@ -4545,6 +4549,12 @@ fn install_authored_sun_projection(app: &mut App) {
             project_authored_sun_state
                 .after(lunco_usd_bevy_scene::UsdAnimationSampleSet)
                 .before(lunco_environment::project_environment_sun_to_light),
+        )
+        .add_systems(
+            FixedUpdate,
+            step_site_sun_direction
+                .in_set(lunco_usd_sim_celestial::SiteSunSet)
+                .before(lunco_environment::EnvironmentSet::Compute),
         );
 }
 
@@ -4569,10 +4579,76 @@ struct AuthoredSunProjection {
     parent: Option<Entity>,
     local_sample: Option<AuthoredSunTransformSample>,
     direction: Option<lunco_environment::FramedDirection>,
+    /// The ephemeris, not the light's transform, gave `direction`.
+    aimed_by_site: bool,
+    /// Why a dated, placed scene has no ephemeris Sun, as last reported.
+    site_fault: Option<String>,
     lux: Option<f32>,
 }
 
 impl SceneResource for AuthoredSunProjection {}
+
+impl AuthoredSunProjection {
+    fn publish_direction(
+        &mut self,
+        directions: &mut ResMut<lunco_environment::EnvironmentDirections>,
+        direction: Option<lunco_environment::FramedDirection>,
+    ) {
+        if self.direction != direction {
+            directions.set_named(lunco_environment::SUN_DIRECTION_SOURCE, direction);
+            self.direction = direction;
+        }
+    }
+}
+
+/// The ray of a Sun light whose direction is given in `frame`. The ray carries
+/// the disc its light authored (UsdLux `inputs:angle`).
+fn sun_ray(
+    direction: DVec3,
+    frame: Entity,
+    emitter: Entity,
+    angular_diameter: Option<&lunco_core::SunAngularDiameter>,
+) -> Option<lunco_environment::FramedDirection> {
+    let direction = lunco_spatial::coords::UnitDirection3::normalized(direction)?;
+    let diameter_deg = lunco_environment::authored_angular_diameter_deg(angular_diameter)?;
+    Some(lunco_environment::FramedDirection {
+        frame,
+        direction,
+        angular_radius: f64::from(diameter_deg).to_radians() * 0.5,
+        emitter,
+    })
+}
+
+/// Aim the Sun of a dated, placed scene for the step being run. The active
+/// physics frame of a scene without celestial bodies has the site's axes.
+fn step_site_sun_direction(
+    site_sun: lunco_usd_sim_celestial::SiteSun,
+    directions: Option<ResMut<lunco_environment::EnvironmentDirections>>,
+    mut projection: ResMut<AuthoredSunProjection>,
+    active_frame: Option<Res<lunco_spatial::ActivePhysicsFrame>>,
+    scene_mount: Option<Res<lunco_core::SceneMountState>>,
+    lights: Query<
+        Option<&lunco_core::SunAngularDiameter>,
+        With<lunco_environment::solar::AuthoredDirectionalLight>,
+    >,
+) {
+    let (Some(mut directions), Some(frame), Some(root), Some(light)) = (
+        directions,
+        active_frame,
+        scene_mount.as_deref().and_then(|s| s.active_root()),
+        projection.source,
+    ) else {
+        return;
+    };
+    let Ok(angular_diameter) = lights.get(light) else {
+        return;
+    };
+    if let lunco_usd_sim_celestial::SiteSunSample::Direction(direction) = site_sun.sample(root) {
+        projection.aimed_by_site = true;
+        let ray = sun_ray(direction, frame.0, light, angular_diameter);
+        projection.publish_direction(&mut directions, ray);
+    }
+}
 
 struct AuthoredSunTransformSample {
     generation: u64,
@@ -4600,6 +4676,7 @@ struct AuthoredSunSource<'w, 's> {
 }
 
 fn project_authored_sun_state(
+    mut commands: Commands,
     sun_state: Option<ResMut<lunco_environment::SunState>>,
     directions: Option<ResMut<lunco_environment::EnvironmentDirections>>,
     mut projection: ResMut<AuthoredSunProjection>,
@@ -4607,6 +4684,7 @@ fn project_authored_sun_state(
     scene_mount: Option<Res<lunco_core::SceneMountState>>,
     mounted_lights: lunco_environment::solar::MountedDirectionalLights,
     source: AuthoredSunSource,
+    site_sun: lunco_usd_sim_celestial::SiteSun,
     poses: lunco_physics::SimulationPoseQuery,
     classifications: Query<
         &lunco_environment::CelestialSourceClassification,
@@ -4627,6 +4705,8 @@ fn project_authored_sun_state(
     >,
     mut diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
 ) {
+    use lunco_usd_sim_celestial::SiteSunSample;
+
     let (Some(mut sun), Some(mut directions), Some(root)) = (
         sun_state,
         directions,
@@ -4655,6 +4735,7 @@ fn project_authored_sun_state(
         };
         if let Some(diagnostics) = diagnostics.as_deref_mut() {
             diagnostics.replace_producer("usd-authored-sun", std::iter::empty());
+            diagnostics.replace_producer("usd-site-sun", std::iter::empty());
         }
     }
     if classification.has_source {
@@ -4672,11 +4753,48 @@ fn project_authored_sun_state(
         sun.publish(Some(light.illuminance_lux));
         projection.lux = Some(light.illuminance_lux);
     }
-    let (Some(frame), Some(stages), Some(canonical)) = (
-        active_frame,
-        source.stages.as_deref(),
-        source.canonical.as_deref(),
-    ) else {
+    let Some(frame) = active_frame else { return };
+    let sample = site_sun.sample(root);
+    if sample == SiteSunSample::Pending && projection.aimed_by_site {
+        return;
+    }
+    let fault = match &sample {
+        SiteSunSample::Unavailable(message) => Some(message.clone()),
+        _ => None,
+    };
+    if projection.site_fault != fault {
+        if let Some(diagnostics) = diagnostics.as_deref_mut() {
+            diagnostics.replace_producer(
+                "usd-site-sun",
+                fault.as_ref().map(|message| lunco_core::RuntimeDiagnostic {
+                    producer: "usd-site-sun".into(),
+                    code: "site-sun-unavailable".into(),
+                    subject: prim.path.clone(),
+                    severity: lunco_core::DiagnosticSeverity::Warning,
+                    message: format!("{message}; the light keeps its authored direction"),
+                }),
+            );
+        }
+        projection.site_fault = fault;
+    }
+    if let SiteSunSample::Direction(direction) = sample {
+        projection.aimed_by_site = true;
+        commands
+            .entity(root)
+            .try_insert(lunco_environment::SiteSunDirection);
+        let ray = sun_ray(direction, frame.0, entity, angular_diameter);
+        projection.publish_direction(&mut directions, ray);
+        return;
+    }
+    if std::mem::take(&mut projection.aimed_by_site) {
+        commands
+            .entity(root)
+            .try_remove::<lunco_environment::SiteSunDirection>();
+        // The light's own transform owns the direction again.
+        projection.local_sample = None;
+    }
+    let (Some(stages), Some(canonical)) = (source.stages.as_deref(), source.canonical.as_deref())
+    else {
         return;
     };
     let stage = prim.stage_handle.id();
@@ -4770,22 +4888,14 @@ fn project_authored_sun_state(
         .and_then(|sample| sample.rotation)
         .and_then(|(local, _)| {
             let parent_rotation = poses.rotation(parent?)?.0;
-            let direction = lunco_spatial::coords::UnitDirection3::normalized(
+            sun_ray(
                 parent_rotation * local * DVec3::Z,
-            )?;
-            // The ray carries the disc its light authored (UsdLux `inputs:angle`).
-            let diameter_deg = lunco_environment::authored_angular_diameter_deg(angular_diameter)?;
-            Some(lunco_environment::FramedDirection {
                 frame,
-                direction,
-                angular_radius: f64::from(diameter_deg).to_radians() * 0.5,
-                emitter: entity,
-            })
+                entity,
+                angular_diameter,
+            )
         });
-    if projection.direction != direction {
-        directions.set_named(lunco_environment::SUN_DIRECTION_SOURCE, direction);
-        projection.direction = direction;
-    }
+    projection.publish_direction(&mut directions, direction);
 }
 
 #[cfg(test)]

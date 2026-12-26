@@ -5,9 +5,10 @@ model MechanicalLossContracts
     input Real speed = 1.0;
     input Real efficiency = 0.8;
     parameter Real reduction = 10.0;
+    parameter Real rating = 20.0;
     LunCo.Mechanics.Torque source(tau_ref=torque);
     LunCo.Mechanics.GearRatio gear(ratio=reduction, eta=efficiency,
-      max_output_torque=20.0);
+      max_output_torque=rating);
     LunCo.Mechanics.AvianShaft shaft(speed=speed);
   equation
     connect(source.flange, gear.flange_a);
@@ -30,6 +31,10 @@ model MechanicalLossContracts
   GearCase ideal(efficiency=1.0);
   GearCase negative_ratio(reduction=-10.0);
   GearCase reversal(speed=2.0*time-3.0);
+  // Output torque 8 N.m against a 7 N.m rating, then a torque that crosses
+  // its 12 N.m rating at 0.5 s.
+  GearCase overloaded(rating=7.0);
+  GearCase rising(torque=1.0+time, rating=12.0);
   GearCase speed_mapped(speed=0.5+0.5*time,
     efficiency=0.7+0.05*speed_mapped.speed);
   BearingCase bearing_forward;
@@ -95,22 +100,12 @@ end GearExcessEfficiency;
 model GearZeroRatio
   extends MechanicalLossContracts.GearCase(gear(ratio=0.0));
 end GearZeroRatio;
-model GearOverload
-  extends MechanicalLossContracts.GearCase(gear(max_output_torque=7.0));
-end GearOverload;
+model GearZeroRating
+  extends MechanicalLossContracts.GearCase(gear(max_output_torque=0.0));
+end GearZeroRating;
 model BearingNegativeDamping
   extends MechanicalLossContracts.BearingCase(bearing(d=-0.45));
 end BearingNegativeDamping;
-
-model GearDynamicOverload
-  LunCo.Mechanics.Torque source;
-  LunCo.Mechanics.GearRatio gear(ratio=10.0, eta=0.8, max_output_torque=12.0);
-  LunCo.Mechanics.AvianShaft shaft(speed=1.0);
-equation
-  source.tau_ref = 1.0+time;
-  connect(source.flange, gear.flange_a);
-  connect(gear.flange_b, shaft.flange);
-end GearDynamicOverload;
 
 model MotorZeroResistance
   extends MechanicalLossContracts(motor(resistance_scale=0.0));

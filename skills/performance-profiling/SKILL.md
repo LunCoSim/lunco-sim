@@ -290,7 +290,9 @@ measurements.
   temporarily remove groups of shader work. Guard exact source bytes, bracket
   each altered variant with the original in one owned frozen session, restore
   on every exit, and verify the original images match. Record GPU clocks/power
-  and exclude reload preparation. Such altered images are attribution only;
+  and exclude reload preparation; `scripts/perf/twin_startup.py` writes the
+  clock, utilisation, temperature and power of every GPU into the receipt's
+  `machine_state` at the start and end of its measured window. Such altered images are attribution only;
   compiler dead-code elimination makes the differences non-additive, and no
   reduced-quality variant qualifies as a product optimization.
   For typed hook conversion, `lunco-hooks-rhai`'s ignored
@@ -361,7 +363,13 @@ measurements.
   the submission boundary separately from owner computation. A long submission
   span alone does not establish its driver, GPU or scheduling cause. Retain
   periodic GPU clocks/utilization, CPU pressure and concurrent process evidence,
-  then run the same exact uninstrumented artifact separately. Failure to reproduce
+  then run the same exact uninstrumented artifact separately. A `twin_startup.py`
+  receipt holds this in `machine_state.start` and `machine_state.end`: per-GPU
+  `clock_mhz`, `clock_max_mhz`, `utilization_percent`, `temperature_c` and
+  `power_w`, the CPU load averages and the Linux `/proc/pressure` values, with
+  `unavailable` where the platform offers no reading. Reject a frame summary
+  whose rendering GPU ended the window far below `clock_max_mhz`, or whose load
+  and pressure show other work on the machine. Failure to reproduce
   an earlier tail in a later run does not prove a fix. Record visible popup/UI
   state alongside camera and graphics settings.
 

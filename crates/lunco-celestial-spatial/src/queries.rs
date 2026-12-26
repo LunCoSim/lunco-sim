@@ -7,13 +7,16 @@
 //! ephemeris, the body registry, and the analytic `segment_hits_sphere` occlusion —
 //! so a link-availability or sun-exposure rule is authored in rhai over
 //! `query("Occultation", …)` / `query("Links", …)` with no comms or solar Rust.
+//!
+//! `GroundAtGeolocation` joins the scene's site frame to the terrain's height
+//! field: the ground at a latitude and longitude.
 
 use bevy::ecs::query::QueryState;
 use bevy::math::DVec3;
 use bevy::prelude::*;
 use lunco_api::queries::{ApiQueryProvider, ApiQueryRegistry, SimulationQueryReadScope};
 use lunco_api::registry::ApiEntityRegistry;
-use lunco_api::{ApiQueryError, ApiQueryResult, api_param_u64};
+use lunco_api::{ApiQueryError, ApiQueryResult, api_param_f64, api_param_u64};
 use lunco_api_core::{ApiErrorCode, ApiValue, api_value};
 use lunco_core::GlobalEntityId;
 use lunco_time::CelestialTime;
@@ -22,8 +25,9 @@ use crate::link::node_label;
 use lunco_celestial::CelestialBodyRegistry;
 use lunco_celestial::coords::ecliptic_to_bevy;
 use lunco_celestial::ephemeris::EphemerisResource;
-use lunco_celestial::geo::segment_hits_sphere;
+use lunco_celestial::geo::{Geodetic, GeodeticAnchor, SiteAnchor, SiteFrame, segment_hits_sphere};
 use lunco_celestial_spatial_core::{LinkNode, LinkState, WifiNode, WifiState};
+use lunco_terrain_surface::query::{TerrainHeightSample, TerrainHeightSampler};
 
 /// Read a `[x,y,z]` array or `{x,y,z}` map into a solar-frame [`DVec3`].
 fn parse_point(v: Option<&ApiValue>) -> Option<DVec3> {
@@ -445,6 +449,125 @@ impl ApiQueryProvider for WifiLinksProvider {
     }
 }
 
+/// The site frame of the World's scene, as
+/// [`SceneSite::frame`](lunco_celestial::geo::SceneSite::frame) reads it in a system.
+fn site_frame(world: &World) -> Option<SiteFrame> {
+    let mut anchors = QueryState::<&GeodeticAnchor, With<SiteAnchor>>::try_new(world)?;
+    let mut anchors = anchors.iter(world);
+    let (Some(anchor), None) = (anchors.next(), anchors.next()) else {
+        return None;
+    };
+    SiteFrame::of_anchor(anchor, world.get_resource::<CelestialBodyRegistry>()?)
+}
+
+/// Agreement, in metres, between the solved point and the ground under it.
+const GROUND_TOLERANCE_M: f64 = 1.0e-4;
+/// Steps allowed to reach [`GROUND_TOLERANCE_M`]. The site vertical and the
+/// local vertical differ by the angle between the point and the site, so on a
+/// map of tens of kilometres each step shrinks the error many times over.
+const GROUND_MAX_STEPS: usize = 32;
+
+/// Where the vertical through `lat`/`lon` meets the ground, as a site position
+/// and the terrain sample there. `Ok(None)` when no terrain covers the place,
+/// `Err` when the ground is too steep for the search to settle.
+///
+/// The vertical at a place leans from the site's own by the curvature between
+/// them, so the `(x, z)` above a latitude and longitude depends on the height.
+fn ground_on_vertical(
+    frame: &SiteFrame,
+    lat: f64,
+    lon: f64,
+    ground: impl Fn(f64, f64) -> Option<TerrainHeightSample>,
+) -> Result<Option<(DVec3, TerrainHeightSample)>, String> {
+    let at = |height: f64| frame.position_of(&Geodetic::new(lat, lon, height));
+    let mut height = frame.anchor.height_m;
+    // How much one metre along the local vertical rises in the site frame. The
+    // half of the body that faces away from the site has no ground in its map.
+    let rise = (at(height + 1.0) - at(height)).y;
+    if rise <= 0.0 {
+        return Ok(None);
+    }
+    for _ in 0..GROUND_MAX_STEPS {
+        let position = at(height);
+        let Some(sample) = ground(position.x, position.z) else {
+            return Ok(None);
+        };
+        let error = sample.height - position.y;
+        if error.abs() <= GROUND_TOLERANCE_M {
+            return Ok(Some((position, sample)));
+        }
+        height += error / rise;
+    }
+    Err(format!(
+        "the ground at {lat}, {lon} did not settle within {GROUND_TOLERANCE_M} m"
+    ))
+}
+
+/// `GroundAtGeolocation` — the ground at a latitude and longitude, from the
+/// authoritative height field that `TerrainHeight` reads.
+///
+/// params: `{ lat: f64, lon: f64, eps?: f64 }` — degrees on the body of the
+/// scene's site anchor, east positive; `eps` as in `TerrainHeight`.
+///
+/// returns: `{ found, position:[x,y,z], height, normal:[x,y,z], slope, entity }`
+/// — `position` is the point on the ground in the site frame (East = +X,
+/// Up = +Y, North = −Z) and the other fields are `TerrainHeight`'s answer at
+/// that point. `{ found: false }` when no DEM terrain covers the place. A scene
+/// without exactly one site anchor on a known body is an error: it has no
+/// latitude and longitude.
+pub struct GroundAtGeolocationProvider;
+
+impl ApiQueryProvider for GroundAtGeolocationProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Simulation
+    }
+
+    fn name(&self) -> &'static str {
+        "GroundAtGeolocation"
+    }
+
+    fn execute(&self, world: &World, params: &ApiValue) -> ApiQueryResult {
+        let (Some(lat), Some(lon)) = (api_param_f64(params, "lat"), api_param_f64(params, "lon"))
+        else {
+            return Err(ApiQueryError::new(
+                ApiErrorCode::DeserializationError,
+                "GroundAtGeolocation: numeric `lat` and `lon` required",
+            ));
+        };
+        if !(-90.0..=90.0).contains(&lat) || !lon.is_finite() {
+            return Err(ApiQueryError::new(
+                ApiErrorCode::DeserializationError,
+                "GroundAtGeolocation: `lat` must lie within ±90° and `lon` must be finite",
+            ));
+        }
+        let Some(frame) = site_frame(world) else {
+            return Err(ApiQueryError::new(
+                ApiErrorCode::CommandRejected,
+                "GroundAtGeolocation: the scene has no site frame (exactly one SiteAnchor on a known body)",
+            ));
+        };
+        let sampler = TerrainHeightSampler::new(world, params, "GroundAtGeolocation")?;
+        let ground =
+            ground_on_vertical(&frame, lat, lon, |x, z| sampler.sample(x, z)).map_err(|error| {
+                ApiQueryError::new(
+                    ApiErrorCode::InternalError,
+                    format!("GroundAtGeolocation: {error}"),
+                )
+            })?;
+        let Some((position, sample)) = ground else {
+            return Ok(Some(api_value!({ "found": false })));
+        };
+        Ok(Some(api_value!({
+            "found": true,
+            "position": api_value!([position.x, position.y, position.z]),
+            "height": sample.height,
+            "normal": api_value!([sample.normal[0], sample.normal[1], sample.normal[2]]),
+            "slope": sample.slope,
+            "entity": sample.api_id(world),
+        })))
+    }
+}
+
 /// Register the generic celestial geometry providers into the [`ApiQueryRegistry`]
 /// (init-if-absent, mirroring `register_terrain_queries`). Called from
 /// [`CelestialPlugin`](crate::CelestialPlugin) — these are generic geometry that
@@ -457,4 +580,46 @@ pub fn register_celestial_queries(app: &mut App) {
     reg.register(SolarPoseProvider);
     reg.register(LinksProvider);
     reg.register(WifiLinksProvider);
+    reg.register(GroundAtGeolocationProvider);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A lunar site at 20° N 30° E whose ground is `height(x, z)` within ±20 km.
+    fn solve(lat: f64, lon: f64, height: impl Fn(f64, f64) -> f64) -> Option<(DVec3, Geodetic)> {
+        let frame = SiteFrame {
+            body_id: 301,
+            body_name: "Moon".into(),
+            radius_m: 1_737_400.0,
+            anchor: Geodetic::new(20.0, 30.0, 0.0),
+        };
+        ground_on_vertical(&frame, lat, lon, |x, z| {
+            (x.abs() <= 20_000.0 && z.abs() <= 20_000.0).then(|| TerrainHeightSample {
+                terrain: Entity::PLACEHOLDER,
+                height: height(x, z),
+                normal: [0.0, 1.0, 0.0],
+                slope: 0.0,
+            })
+        })
+        .expect("gentle ground settles")
+        .map(|(position, _)| (position, frame.geodetic_of(position)))
+    }
+
+    #[test]
+    fn ground_point_lies_on_the_surface_at_the_asked_place() {
+        let relief = |x: f64, z: f64| -1800.0 + 0.2 * x - 0.1 * z;
+        let (position, place) = solve(20.3, 30.4, relief).expect("inside the map");
+        assert!((position.y - relief(position.x, position.z)).abs() <= GROUND_TOLERANCE_M);
+        assert!((place.lat_deg - 20.3).abs() < 1.0e-9, "{place:?}");
+        assert!((place.lon_deg - 30.4).abs() < 1.0e-9, "{place:?}");
+    }
+
+    #[test]
+    fn a_place_outside_the_map_has_no_ground() {
+        assert!(solve(22.0, 30.0, |_, _| 0.0).is_none());
+        // The antipode lies straight under the site, inside the map's (x, z).
+        assert!(solve(-20.0, -150.0, |_, _| 0.0).is_none());
+    }
 }

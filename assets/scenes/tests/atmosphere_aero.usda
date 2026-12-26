@@ -1,0 +1,59 @@
+#usda 1.0
+(
+    defaultPrim = "AtmosphereAero"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "AtmosphereAero" (
+    doc = "The air of Earth and Mars against its sources, and the drag of a slender body against forces worked out by hand."
+)
+{
+    def Scope "Earth" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Atmosphere/Examples/StandardHeights.mo@
+        custom double outputs:worst = 1.0
+        custom double outputs:height = 0.0
+        custom double outputs:density = 0.0
+        custom double outputs:pressure = 0.0
+        custom double outputs:temperature = 0.0
+    }
+    def Scope "Mars" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Atmosphere/Examples/MarsHeights.mo@
+        custom double outputs:worst = 1.0
+        custom double outputs:height = 0.0
+        custom double outputs:density = 0.0
+        custom double outputs:pressure = 0.0
+        custom double outputs:temperature = 0.0
+    }
+    def Scope "Drag" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Aerodynamics/Examples/DragCases.mo@
+        custom double outputs:worst = 1.0
+        custom double outputs:height = 0.0
+        custom double outputs:falling_force = 0.0
+        custom double outputs:falling_mach = 0.0
+    }
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/atmosphere_aero.rhai@
+    }
+}

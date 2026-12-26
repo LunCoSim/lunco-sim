@@ -84,6 +84,7 @@ struct Material {
     detail_normal_strength: f32,
     detail_rough_weight: f32,
     detail_ao_weight: f32,
+    regolith_detail_strength: f32,
     relief_page: vec4<f32>,
     relief_phase: vec2<f32>,
     morph_floor: f32,

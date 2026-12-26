@@ -31,7 +31,10 @@ raw pictures; fps and a sample counter alone do not prove visual acceptance.
 An unsupported scene must report `failure`, end with `active:false` and
 `pending:false`, and produce no images. A CLI take exits with an error even if
 no image was saved. `renderer_pending_reason` instead identifies temporary
-material preparation. Keep
+material preparation. A refusal for an opaque or alpha-tested WESL surface
+names the prim and the way out: hide the prim for the take
+(`visibility = "invisible"`), or give it a standard (`UsdPreviewSurface`)
+material. Keep
 renderer settings fixed throughout a take. The current compatibility boundary
 is documented in [Offline Recording](../../docs/offline-recording.md).
 
@@ -61,7 +64,8 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
   destination requires `ffmpeg`; otherwise the request is rejected. Choose a PNG
   directory explicitly for frame sequences.
 - `--record-size WxH` sets the offscreen resolution (default 1280x720, the
-  windowed default). `--scene PATH` picks the scene, as usual.
+  windowed default); a bad value ends the run with exit code 1. `--scene PATH`
+  picks the scene, as usual.
 - **Record fast by default.** Leave `--record-preset` out: the default
   (`ultrafast`) streams frames into `ffmpeg` with the cheapest H.264 settings.
   A take is working material, and the edit encodes it again, so a slower preset
@@ -71,6 +75,13 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
 - **Record only what the edit uses.** A take renders every frame from the
   scene's start, so set `--record-frames` to the last second the cut needs, not
   to the scene's length.
+- **Pictures at given moments: `--record-at T1,T2,...`** (with
+  `--record-offline`, without `--record-frames`). The run takes one picture at
+  each listed simulation time, in seconds since the scene's mission start and
+  ascending, then stops. Nothing is drawn in between, and picture `n` shows the
+  last completed step at or before time `n`. A time that cannot be met is a
+  failure: the take ends with an error if the first time has already passed
+  when the scene is ready. One `--camera` applies to every picture of the run.
 - **One scene, a take for each camera: `--camera NAME`.** A camera's leaf name
   or its full prim path (`--camera Chase`, `--camera /World/Rig/Chase`). It is
   the operator's choice, as a pick in the Camera menu is, so the scene's script
@@ -82,12 +93,22 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
   `--set /World/Rig/Chase.focalLength=85`. It holds for this run only and
   nothing is written to the Twin. An unknown prim or attribute, or a value of
   another type, ends the run with exit code 1 and names it.
+- **A mistyped option ends the run.** An argument that is no launch option and no
+  value of one ends the launch with exit code 1 and names the closest option
+  (`--record-fpz` → `--record-fps`). Pass an option and its value as separate
+  arguments; a shell variable that holds both must be split. `luncosim --help`
+  lists every option.
 - **Let the camera do the camera work.** A camera with
   `lunco:cameraPose = "aimed"` follows and frames its target in the same step
   as the target's pose, and a camera with `fStop` (and `focusDistance`, or
-  `lunco:cameraAim:focus`) has depth of field in both renderers. Author these in
-  the scene in place of pose maths in a script; see
-  [USD domain](../../docs/architecture/21-domain-usd.md).
+  `lunco:cameraAim:focus`) has depth of field in both renderers. The take's
+  start line in the log says which lens effects are on (`lens effects: ...`),
+  so check it before a long take. Author these in the scene in place of pose
+  maths in a script; see
+  [USD domain](../../docs/architecture/21-domain-usd.md). For a move the aim
+  attributes cannot say, the
+  [script function reference](../../docs/scripting-guide.md#vector-rotation-and-celestial-functions)
+  lists the vector, rotation and celestial functions.
 - **Several takes at once.** Independent takes can run side by side, each on its
   own cores (`taskset -c 0-5`, `6-11`, ...) and, with `--api`, its own port.
   Count memory first: one 1920x1080 take of a planet-scale scene held about
@@ -101,12 +122,13 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
 - **Slow take? Add `--record-profile`** to a short one (`--record-frames 60`).
   It logs app frames a picture (about 1.1 to 1.3 is right; more means frames
   that wait, and the line "by what the recorder did" names for what), the
-  render by stage and by pass, the cameras drawn, and each model's step time.
+  render by stage and by pass (the path tracer's pass is `pathtracer`), the
+  cameras drawn, and each model's step time.
   Measure with the card idle (`nvidia-smi`): another process on it distorts
   every number.
   Do not pace a take from outside or record lead-in pictures. The take keeps the computer awake by itself
   (`--record-allow-sleep` turns that off) and exits with an error if it wrote
-  fewer pictures than asked.
+  fewer pictures than asked, or if the graphics device was lost.
 - **Output goes under `~/.cache/...`**, never `/tmp` (root partition) and never
   the repo.
 

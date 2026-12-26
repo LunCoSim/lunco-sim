@@ -362,6 +362,12 @@ current computer time, and the `epoch-api-missing-time` lint reports the issue
 before runtime. A valid root epoch makes celestial scenes repeatable across
 launches.
 
+An authored epoch together with a root site anchor also aims the Sun of a scene
+that has no celestial bodies: its direction follows `CelestialTime`, so
+`SetCelestialClock` moves it as it moves a celestial sky. Such a scene without
+an authored epoch keeps its authored light direction. See
+[the Sun of a dated site](23-domain-environment.md#the-sun-of-a-dated-site).
+
 The hook owner is `lunco-time`; its typed input is the settled scene event, root
 path, authored epoch status/value, celestial-source presence, and sampled
 computer time or conversion error. Its output is a source, the selected candidate, and an optional

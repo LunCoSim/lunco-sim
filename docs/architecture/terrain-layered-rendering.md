@@ -72,9 +72,23 @@ the content-addressed cache namespace `terrain/regolith`, and publishes the
 application-lifetime `lunco_materials::RegolithDetail` resource. The
 `lunco-render-bevy` regolith binder fills the detail roles of every
 `ShaderMaterial` whose shader declares the engine flag `regolith_detail_on`
-(`terrain_layered.wesl` and `regolith.wesl`) and sets the flag, which applies
-the maps at full weight; an authored scan in any detail role keeps its own
-weights and the flag stays off. The look reconciler treats an engine-filled
+(`terrain_layered.wesl` and `regolith.wesl`) and sets the flag; an authored
+scan in any detail role keeps its own weights and the flag stays off. With the
+flag set, the look input `regolith_detail_strength` (0 to 1, default 1) scales
+the synthesized detail as one surface: its colour, normal, roughness,
+occlusion and clod shadows together. At 1 the ground is the synthesized
+surface; at 0 it is the plain `albedo` and `roughness` of the look. A Twin
+authors it on the `UsdShade` Shader prim that its ground binds, beside the
+other inputs of the look:
+
+```usda
+float inputs:regolith_detail_strength = 0.4
+```
+
+A running scene changes it with `SetObjectProperty` (property
+`regolith_detail_strength`) on the prim that binds the look; that edit is live
+only. The `regolith_detail_strength` editor gate measures an authored 0, the
+default and a live 1 and 0 in a window. The look reconciler treats an engine-filled
 slot as matching a look without detail textures, so live parameter updates do
 not rebuild the material. Both shaders sample through the shared
 `regolith_detail.wesl` module by hex tiling with per-cell rotation, so the 8 m

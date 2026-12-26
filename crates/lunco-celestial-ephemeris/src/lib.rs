@@ -23,6 +23,8 @@ use lunco_celestial::frames::{EclipticAu, IcrfAu};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+/// The place [`sun_azimuth_elevation_deg`] is asked about.
+pub use lunco_celestial::Geodetic;
 use lunco_celestial::ephemeris::{EphemerisProvider, EphemerisResource};
 
 /// Reuses the small analytic body set when frame consumers ask for the same
@@ -525,6 +527,105 @@ impl CelestialEphemerisProvider {
                 None
             }
         }
+    }
+}
+
+/// Where the Sun stands in the sky of a place on a body: azimuth in degrees
+/// clockwise from north (`0..360`) and elevation in degrees above the local
+/// horizon. `body` is the NAIF id of the body the place is on (399 Earth, 301
+/// Moon), `site` its latitude, longitude and height, and `epoch_jd` the moment
+/// as a Julian date in TDB. The direction is geometric, on the spherical body
+/// of the catalog. `None` when the body is not in the catalog or the analytic
+/// theories have no position for it at that epoch.
+pub fn sun_azimuth_elevation_deg(body: i32, site: &Geodetic, epoch_jd: f64) -> Option<(f64, f64)> {
+    let registry = lunco_celestial::CelestialBodyRegistry::default_system();
+    let direction = lunco_celestial::site_direction_to_body(
+        &CelestialEphemerisProvider::new(),
+        registry.get(body)?,
+        site,
+        SUN,
+        epoch_jd,
+    )?;
+    Some(lunco_celestial::site_direction_azimuth_elevation_deg(
+        direction,
+    ))
+}
+
+#[cfg(test)]
+mod sun_at_site_tests {
+    use super::*;
+
+    /// 2024-06-21 14:00:00 UTC as a Julian date in TDB: the UTC Julian date
+    /// 2460483.0833333 plus TT − UTC = 69.184 s (37 leap seconds + 32.184 s).
+    const JD_TDB_2024_06_21_14H_UTC: f64 = 2_460_483.084_134_074;
+
+    /// Angle in degrees between two sky directions given as azimuth/elevation.
+    fn separation_deg(a: (f64, f64), b: (f64, f64)) -> f64 {
+        let unit = |(azimuth, elevation): (f64, f64)| {
+            let (azimuth, elevation) = (azimuth.to_radians(), elevation.to_radians());
+            DVec3::new(
+                elevation.cos() * azimuth.sin(),
+                elevation.sin(),
+                -elevation.cos() * azimuth.cos(),
+            )
+        };
+        unit(a).angle_between(unit(b)).to_degrees()
+    }
+
+    /// JPL Horizons (DE441), observer table of the Sun (target 10), quantity 4
+    /// "apparent azimuth and elevation", airless, for the topocentric site
+    /// `coord@399` at east longitude −78.5°, latitude 0°, altitude 0 km, at
+    /// 2024-Jun-21 14:00 UT: azimuth 60.121969°, elevation 37.019706°.
+    ///
+    /// The catalog turns the Earth by the IAU/WGCCRE linear prime meridian in
+    /// TDB, which does not follow UT1, so the place is off by the drift of
+    /// TT − UT1 since J2000 and by the rounding of that model: under 0.1° of
+    /// rotation in this decade.
+    #[test]
+    fn sun_from_an_earth_site_matches_jpl_horizons() {
+        let published = (60.121_969, 37.019_706);
+        let computed = sun_azimuth_elevation_deg(
+            EARTH,
+            &Geodetic::new(0.0, -78.5, 0.0),
+            JD_TDB_2024_06_21_14H_UTC,
+        )
+        .expect("the analytic theories cover 2024");
+        let error = separation_deg(computed, published);
+        assert!(
+            error < 0.15,
+            "Sun at {computed:?} is {error:.4}° from the published {published:?}"
+        );
+    }
+
+    /// JPL Horizons (DE441), the same table for the lunar site `coord@301` at
+    /// east longitude 3.6584°, latitude 26.0371°, altitude 0 km (MEAN_ME axes),
+    /// at 2024-Jun-21 14:00 UT: azimuth 187.346012°, elevation 65.309435°.
+    #[test]
+    fn sun_from_a_moon_site_matches_jpl_horizons() {
+        let published = (187.346_012, 65.309_435);
+        let computed = sun_azimuth_elevation_deg(
+            MOON,
+            &Geodetic::new(26.0371, 3.6584, 0.0),
+            JD_TDB_2024_06_21_14H_UTC,
+        )
+        .expect("the analytic theories cover 2024");
+        let error = separation_deg(computed, published);
+        assert!(
+            error < 0.05,
+            "Sun at {computed:?} is {error:.4}° from the published {published:?}"
+        );
+    }
+
+    #[test]
+    fn a_body_outside_the_catalog_has_no_sun_position() {
+        assert!(
+            sun_azimuth_elevation_deg(
+                999_999,
+                &Geodetic::new(0.0, 0.0, 0.0),
+                JD_TDB_2024_06_21_14H_UTC
+            )
+            .is_none()
+        );
     }
 }
 

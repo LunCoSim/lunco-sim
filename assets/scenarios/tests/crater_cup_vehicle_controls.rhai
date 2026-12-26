@@ -163,7 +163,8 @@ fn finish(me) {
 
 fn task(me, ctx) {
     seq([wait_until(|m| query("GetReadiness").ready && current_camera_name() == AVATAR
-            && cmd_data("InspectGuidedHud", #{}).cards.len() > 0),
+            && cmd_data("InspectGuidedHud", #{}).cards.len() > 0
+            && viewport_position(find_path(LANDER)) != ()),
         once(Fn("prepare_upward_view")), wait(0.1),
         once(|m| input_pointer_press("secondary", this.look_point[0], this.look_point[1])), wait(0.1),
         once(|m| input_mouse_motion(0.0, -130.0)), wait(0.15),

@@ -13,8 +13,8 @@ use lunco_doc_bevy::{
 use lunco_twin::{DocumentKindId, DocumentKindRegistry};
 use lunco_usd_commands::UsdCommandsPlugin;
 use lunco_usd_core::commands::{
-    ApplyUsdOp, CommitUsdProposal, CreateUsdProposal, ReviewUsdProposal, USD_DOCUMENT_KIND,
-    UsdProposalReviewAction,
+    ApplyUsdOp, CommitUsdProposal, CreateUsdProposal, RestoreUsdDocument, ReviewUsdProposal,
+    USD_DOCUMENT_KIND, UsdDocumentRestored, UsdProposalReviewAction,
 };
 use lunco_usd_core::edit_session::{UsdEditScope, UsdEditSessions, UsdProposalState};
 use lunco_usd_document::document::{LayerId, UsdDocument, UsdOp};
@@ -773,4 +773,156 @@ fn save_as_untitled_usd_writes_source_and_rebinds_origin() {
         Some(target.as_path())
     );
     assert!(!registry.host(doc).unwrap().document().is_dirty());
+}
+
+#[derive(Resource, Default)]
+struct Restored(Vec<UsdDocumentRestored>);
+
+fn restore_app() -> App {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, UsdCommandsPlugin))
+        .init_resource::<lunco_workspace::WorkspaceResource>()
+        .init_resource::<Restored>()
+        .add_observer(
+            |event: On<UsdDocumentRestored>, mut restored: ResMut<Restored>| {
+                restored.0.push(event.event().clone());
+            },
+        );
+    install_command_result_resources(&mut app);
+    app.update();
+    app
+}
+
+/// Restore `source` for `path` and return the reserved and resulting documents.
+fn restore(
+    app: &mut App,
+    path: &std::path::Path,
+    source: &str,
+    dirty: bool,
+) -> (DocumentId, Result<DocumentId, String>) {
+    let doc = DocumentId::fresh();
+    app.world_mut().trigger(RestoreUsdDocument {
+        doc,
+        source: source.to_owned(),
+        origin: lunco_workspace::restored::RestoredOrigin::File {
+            path: path.to_string_lossy().into_owned(),
+            writable: true,
+        },
+        owner: lunco_workspace::restored::RestoredOwner::Application,
+        dirty,
+    });
+    app.update();
+    let outcome = app
+        .world_mut()
+        .resource_mut::<Restored>()
+        .0
+        .pop()
+        .expect("every restore is answered");
+    assert_eq!(outcome.requested, doc);
+    (doc, outcome.result)
+}
+
+#[test]
+fn a_restored_file_shares_the_document_its_scene_already_opened() {
+    let mut app = restore_app();
+    let temp = tempfile::tempdir().expect("temporary USD file");
+    let path = temp.path().join("scene.usda");
+    lunco_storage::write_file_sync(&path, b"#usda 1.0\n").expect("USD source exists");
+    let alias = temp.path().join(".").join("scene.usda");
+
+    let (reserved, opened) = restore(&mut app, &path, "#usda 1.0\n", false);
+    assert_eq!(opened, Ok(reserved));
+    assert!(
+        app.world()
+            .resource::<lunco_workspace::WorkspaceResource>()
+            .document(reserved)
+            .is_some()
+    );
+
+    // A saved buffer without edits adds nothing to the open document.
+    let unedited = "#usda 1.0\ndef Xform \"Unedited\" {}\n";
+    assert_eq!(restore(&mut app, &alias, unedited, false).1, Ok(reserved));
+    // A clean open document takes the saved unsaved edits.
+    let edits = "#usda 1.0\ndef Xform \"SavedEdit\" {}\n";
+    assert_eq!(restore(&mut app, &alias, edits, true).1, Ok(reserved));
+    // Edits already open are newer than a saved buffer.
+    let older = "#usda 1.0\ndef Xform \"Older\" {}\n";
+    assert_eq!(restore(&mut app, &path, older, true).1, Ok(reserved));
+
+    let world = app.world();
+    let registry = world.resource::<DocumentRegistry<UsdDocument>>();
+    assert_eq!(registry.ids().count(), 1);
+    let document = registry.host(reserved).expect("open document").document();
+    assert!(document.is_dirty());
+    assert!(document.source().unwrap().contains("SavedEdit"));
+    assert!(
+        world
+            .resource::<lunco_workspace::WorkspaceResource>()
+            .document(reserved)
+            .is_some_and(|entry| entry.dirty)
+    );
+}
+
+#[test]
+fn unsaved_edits_are_not_restored_over_a_document_of_another_owner() {
+    let mut app = restore_app();
+    let temp = tempfile::tempdir().expect("temporary USD file");
+    let path = temp.path().join("scene.usda");
+    lunco_storage::write_file_sync(&path, b"#usda 1.0\n").expect("USD source exists");
+    let (open, _) = app
+        .world_mut()
+        .resource_mut::<DocumentRegistry<UsdDocument>>()
+        .open_file(path.clone(), "#usda 1.0\n".to_owned());
+    app.world_mut()
+        .resource_mut::<lunco_workspace::WorkspaceResource>()
+        .add_document(lunco_workspace::DocumentEntry {
+            id: open,
+            kind: DocumentKindId::new(USD_DOCUMENT_KIND),
+            origin: lunco_doc::DocumentOrigin::writable_file(path.clone()),
+            runtime_context: lunco_workspace::DocumentRuntimeOwner::LocalTwin(
+                lunco_workspace::TwinId::new(7),
+            ),
+            title: "scene.usda".to_owned(),
+            dirty: false,
+        });
+
+    let edits = "#usda 1.0\ndef Xform \"SavedEdit\" {}\n";
+    let refused = restore(&mut app, &path, edits, true)
+        .1
+        .expect_err("the open document belongs to a Twin");
+    assert!(refused.contains("another owner"), "{refused}");
+
+    let registry = app.world().resource::<DocumentRegistry<UsdDocument>>();
+    assert_eq!(registry.ids().count(), 1);
+    let document = registry.host(open).expect("open document").document();
+    assert!(!document.is_dirty());
+    assert!(!document.source().unwrap().contains("SavedEdit"));
+}
+
+#[test]
+fn a_document_of_a_closed_twin_is_not_restored() {
+    let mut app = restore_app();
+    app.world_mut().trigger(RestoreUsdDocument {
+        doc: DocumentId::fresh(),
+        source: "#usda 1.0\n".to_owned(),
+        origin: lunco_workspace::restored::RestoredOrigin::Untitled {
+            name: "Draft.usda".to_owned(),
+        },
+        owner: lunco_workspace::restored::RestoredOwner::Twin { twin: 1 },
+        dirty: true,
+    });
+    app.update();
+
+    let refused = app.world().resource::<Restored>().0[0]
+        .result
+        .clone()
+        .expect_err("the Twin of the saved session is closed");
+    assert!(refused.contains("its Twin is closed"), "{refused}");
+    assert_eq!(
+        app.world()
+            .resource::<DocumentRegistry<UsdDocument>>()
+            .ids()
+            .count(),
+        0
+    );
 }

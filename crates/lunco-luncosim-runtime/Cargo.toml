@@ -39,6 +39,7 @@ crossbeam-channel = { workspace = true }
 crossbeam-queue = { workspace = true }
 lunco-api = { path = "../lunco-api" }
 lunco-command-contracts = { path = "../lunco-command-contracts" }
+lunco-api-contracts = { path = "../lunco-api-contracts" }
 lunco-api-core = { path = "../lunco-api-core" }
 lunco-core-session = { path = "../lunco-core-session" }
 lunco-doc = { path = "../lunco-doc" }

@@ -13,6 +13,11 @@
 //! independently requires `--api [PORT]`.
 //!
 //!     target/debug/luncosim-server --host 5888 --api 4101
+//!
+//! The command line is checked against the launch options of
+//! `lunco_luncosim_core::launch_options` before anything is built: an argument
+//! that is no option of this launcher ends the run with exit code 1, and
+//! `--help` lists every option.
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -20,6 +25,12 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 fn main() -> lunco_luncosim_core::AppExit {
     if lunco_luncosim_core::print_version_if_requested() {
         return lunco_luncosim_core::AppExit::Success;
+    }
+    if let Some(exit) = lunco_luncosim_core::launch_options::answer_launch(
+        lunco_luncosim_core::launch_options::Command::Server,
+        &lunco_luncosim_runtime::launch_build(),
+    ) {
+        return exit;
     }
     lunco_luncosim_runtime::run_headless()
 }

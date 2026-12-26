@@ -179,7 +179,8 @@ schema-declared outputs: local gravity and the scene Sun. The Sun outputs are
 `sun_direction_x/y/z` (unit direction in the probe mount frame),
 `sun_angular_radius`, `sun_visibility` and `sun_irradiance_w_m2`. The Sun is the
 ephemeris `sun` body when the scene declares celestial bodies, and otherwise the
-ray registered by the scene's authored `DistantLight`. Because these are fixed
+ray registered for the scene's authored `DistantLight` (see
+[the Sun of a dated site](#the-sun-of-a-dated-site)). Because these are fixed
 ports, a reusable vehicle reaches the Sun without naming anything, as it reaches
 gravity.
 
@@ -250,9 +251,37 @@ render light consumes the resolved `sun` ray or target for presentation,
 Modelica reads the probe outputs through ordinary USD connections. A celestial
 scene gets finite body positions from the ephemeris driven by the one
 `CelestialClock` projection of the same celestial child at each physical
-communication boundary; static scenes get their fixed direction
-from one authored `DistantLight`. Neither choice adds another coordinate or
-time-conversion path.
+communication boundary; a scene without bodies gets a ray for its one authored
+`DistantLight`. Neither choice adds another coordinate or time-conversion path.
+
+### The Sun of a dated site
+
+A scene without celestial bodies whose root authors both a site anchor
+(`lunco:anchor:*`) and a valid epoch (`LunCoEpochAPI`, `lunco:time:epochJd`) has
+a date and a place, so its Sun ray comes from the ephemeris. The ray follows
+`CelestialTime`, in the site's axes: East = +X, Up = +Y, North = −Z. It works
+for every body in the catalog that has an ephemeris position, the Earth and the
+Moon included. The light keeps its authored illuminance and `inputs:angle`; only
+its direction changes, and nothing is written to the stage.
+
+`lunco-usd-sim-celestial::SiteSun` decides whether the scene has such a Sun and
+samples it. `AuthoredSunPlugin` publishes the ray once a simulation step, after
+the step's own `CelestialTime` and before `EnvironmentSet::Compute`, and once a
+frame for the drawn light.
+
+The site and the epoch own the direction: `SetEnvironmentLight` refuses
+`sun_yaw` and `sun_pitch` with "The scene's site and epoch own the Sun
+direction". It still accepts the illuminance, color and shadow settings. Move
+this Sun with `SetCelestialClock`.
+
+A scene with no valid epoch or no root anchor keeps the direction that the
+light's transform authors. Lint reports a `LunCoEpochAPI` without a valid epoch
+as `epoch-api-missing-time`. An anchor on a body the catalog does not have, or a
+date outside the ephemeris, publishes the runtime warning
+`site-sun-unavailable` and also keeps the authored direction.
+`assets/scenarios/tests/sun_from_site_epoch.rhai` is the gate. To find the epoch
+for a date, or to check the Sun over a place, use
+[`luncosim sun`](../apps/luncosim/README.md#sun-over-a-place).
 
 The scene-light change gate observes the exact calibrated render illuminance,
 named `sun` ray, scene/frame and light/target membership, plus relevant spatial

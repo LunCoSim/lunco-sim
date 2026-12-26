@@ -1,9 +1,9 @@
 //! Dependency-light Bevy substrate for LunCoSim hosts.
 //!
 //! This package owns only the host-neutral ECS substrate: asset source/type
-//! registration, the headless Bevy plugin group, task-pool policy, and log
-//! deduplication. Domain composition (physics, USD, terrain, Modelica,
-//! celestial, avatar, and scene commands) belongs to
+//! registration, the headless Bevy plugin group, task-pool policy, log
+//! deduplication, and the list of launch options. Domain composition (physics,
+//! USD, terrain, Modelica, celestial, avatar, and scene commands) belongs to
 //! `lunco-luncosim-simulation` and is installed by the host that needs it.
 
 use bevy::asset::{AssetMetaCheck, AssetPlugin};
@@ -14,6 +14,9 @@ pub use bevy::app::AppExit;
 
 /// Collapse repeated WARN/ERROR lines into one line plus a count.
 pub mod console;
+/// The launch options of `luncosim` and `luncosim-server`: one list, the check
+/// of a command line against it, and the `--help` text made from it.
+pub mod launch_options;
 pub mod log_dedup;
 
 /// SemVer2 product version stamped into this build.

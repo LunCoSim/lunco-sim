@@ -811,7 +811,7 @@ Users can open any Document without creating a Twin:
 
 ```sh
 $ lunica balloon.mo
-$ luncosim scene.usda
+$ luncosim --scene scene.usda
 ```
 
 The Document opens in a single-document workspace. Same editing, same
@@ -1497,7 +1497,7 @@ composition roots remain distinct:
 
 | App | Composition | Startup boundary |
 |-----|-------------|------------------|
-| `luncosim` | thin process shell delegating GUI composition to `lunco-luncosim-ui` and headless execution to `lunco-luncosim-runtime` | `--scene` loads a scene; the UI application boundary applies presentation policy |
+| `luncosim` | thin process shell delegating GUI composition to `lunco-luncosim-ui` and headless execution to `lunco-luncosim-runtime` | `--scene` loads a scene; the UI application boundary applies presentation policy. An unknown launch option ends the launch with exit code 1; `--help` lists every option (`lunco_luncosim_core::launch_options`) |
 | `luncosim-server` | headless luncosim runtime; no window, GPU, or egui | `lunco-luncosim-runtime::run_headless()` drives the same simulation schedules through `ScheduleRunnerPlugin` |
 | `lunica` | Modelica workbench plus rumoca compile/simulation plugins | opens Modelica documents and uses the same Twin/document services |
 

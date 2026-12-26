@@ -1,0 +1,72 @@
+#usda 1.0
+(
+    defaultPrim = "Vehicle"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Vehicle" (
+    kind = "assembly"
+    doc = "Lint fixture: a component, group or assembly is a USD model only when every ancestor is a group or an assembly."
+)
+{
+    def Xform "Mounts" (
+        doc = "Fault: a prim with no kind that holds models."
+    )
+    {
+        def Xform "Motor" (
+            kind = "component"
+        )
+        {
+        }
+        def Xform "Gearbox" (
+            kind = "component"
+        )
+        {
+        }
+        def Xform "Rack" (
+            kind = "group"
+        )
+        {
+            def Xform "Sensor" (
+                doc = "Its parent is a group; the hierarchy breaks above, at Mounts."
+                kind = "component"
+            )
+            {
+            }
+        }
+    }
+    def Xform "Wheel" (
+        doc = "Fault: a component that holds a component."
+        kind = "component"
+    )
+    {
+        def Xform "Hub" (
+            kind = "component"
+        )
+        {
+        }
+        def Xform "Rim" (
+            doc = "Control: a subcomponent is not a model and may sit in a component."
+            kind = "subcomponent"
+        )
+        {
+        }
+    }
+    def Xform "Fleet" (
+        doc = "Control: a group under an assembly, holding an assembly that holds a component."
+        kind = "group"
+    )
+    {
+        def Xform "Rover" (
+            kind = "assembly"
+        )
+        {
+            def Xform "Part" (
+                kind = "component"
+            )
+            {
+            }
+        }
+    }
+}

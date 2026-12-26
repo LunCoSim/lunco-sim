@@ -50,6 +50,14 @@ def Xform "Rucheyok" (
     double outputs:solar_power.connect = </Rucheyok/SolarPanel.outputs:power_out>
     custom double outputs:solar_incidence
     double outputs:solar_incidence.connect = </Rucheyok/SolarPanel.outputs:cos_incidence>
+    custom double outputs:gear_overload_FL
+    double outputs:gear_overload_FL.connect = </Rucheyok/Gearbox_FL.outputs:overload_ratio>
+    custom double outputs:gear_overload_FR
+    double outputs:gear_overload_FR.connect = </Rucheyok/Gearbox_FR.outputs:overload_ratio>
+    custom double outputs:gear_overload_RL
+    double outputs:gear_overload_RL.connect = </Rucheyok/Gearbox_RL.outputs:overload_ratio>
+    custom double outputs:gear_overload_RR
+    double outputs:gear_overload_RR.connect = </Rucheyok/Gearbox_RR.outputs:overload_ratio>
     def Camera "FrontCamera" (
         prepend references = @lunco://components/cameras/rover_front_camera.usda@</FrontCamera>
     )
@@ -402,5 +410,46 @@ def Xform "Rucheyok" (
     {
         custom double3 xformOp:translate = (0.0, 0.45, -1.475)
         uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def "DrivetrainProtection" (
+        prepend references = @lunco://components/mobility/drivetrain_protection.usda@</DrivetrainProtection>
+    )
+    {
+        def LunCoEvent "Overload_FL"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </Rucheyok.outputs:gear_overload_FL>
+        }
+        def LunCoEvent "Overload_FR"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </Rucheyok.outputs:gear_overload_FR>
+        }
+        def LunCoEvent "Overload_RL"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </Rucheyok.outputs:gear_overload_RL>
+        }
+        def LunCoEvent "Overload_RR"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </Rucheyok.outputs:gear_overload_RR>
+        }
     }
 }

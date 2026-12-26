@@ -182,26 +182,28 @@ pub fn world_rotation_quat(gid: u64) -> Option<DQuat> {
     world_pose(gid).map(|(_, rotation)| rotation)
 }
 
-/// `viewport_position(id)` — project a live render entity into the visible
-/// scene viewport's logical pixel coordinates, or `None` when the entity,
-/// its render visibility, viewport, camera, or projection is unavailable.
+/// `viewport_position(id)` — where the visible scene viewport draws a live
+/// entity, in the window's logical pixel coordinates, or `None` when the
+/// entity, its visibility, viewport, camera, or projection is unavailable.
 ///
 /// This is a presentation query, not a simulation-frame conversion. A World
 /// that shows the scene uses the entity's propagated `GlobalTransform`, its
 /// render visibility and the active `SceneCamera`. A World that shows none
-/// projects the entity's physics-frame position through the camera its window
-/// presents. So a script that drives typed pointer events can address the
-/// same visual object the operator sees after camera motion or floating-origin
+/// asks its window: the call requests the entity and returns the position the
+/// window reported for the last frame it drew, so the first call for an entity
+/// answers `None` and a caller waits for the answer. The window projects the
+/// entity and the camera at the poses of one frame, whatever the entity's
+/// speed. So a script that drives typed pointer events can address the same
+/// visual object the operator sees after camera motion or floating-origin
 /// rebasing. The caller owns the interaction policy; this function only
 /// exposes Bevy's canonical world-to-viewport projection.
 pub fn viewport_position(gid: u64) -> Option<Vec2> {
     with_world(|world| {
         let entity = resolve_entity(world, gid)?;
-        if world.contains_resource::<lunco_camera_core::PresentedSceneCamera>() {
-            return world
-                .run_system_cached_with(read_presented_position, entity)
-                .ok()
-                .flatten();
+        if let Some(mut requests) =
+            world.get_resource_mut::<lunco_camera_core::ViewportPositionRequests>()
+        {
+            return requests.renew(lunco_core::GlobalEntityId::from_raw(gid));
         }
         world
             .run_system_cached_with(read_viewport_position, entity)
@@ -232,15 +234,6 @@ fn read_viewport_position(
     camera
         .world_to_viewport(camera_transform, transform.translation())
         .ok()
-}
-
-fn read_presented_position(
-    In(entity): In<Entity>,
-    presented: Res<lunco_camera_core::PresentedSceneCamera>,
-    poses: lunco_physics::SimulationPoseQuery,
-) -> Option<Vec2> {
-    let (position, _) = poses.pose(entity)?;
-    presented.view?.project(position.0)
 }
 
 /// A ray through a point of the visible scene viewport, in the active

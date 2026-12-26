@@ -965,6 +965,9 @@ pub(crate) struct GlobeTiles {
     /// Whether the prepared collar was visible and shader-ready for the last
     /// solved tile cover. A globe cutout is never installed ahead of its collar.
     last_solve_cutout_enabled: bool,
+    /// Whether the body's prim was shown at that solve. Hiding or showing it
+    /// re-opens the gate while the camera stands still.
+    last_solve_body_shown: bool,
     /// Cached desired leaf set from the last selection pass. Selection depends
     /// on the camera, LOD parameters, handoff, and resident cover; it does not
     /// depend on material readiness or the retirement countdown. Keeping the
@@ -1759,8 +1762,10 @@ pub(crate) fn update_globe_lod(
             lod.max_lod,
             lod.lod_distance_factor,
         );
+        let body_shown = authored_body_is_shown(lod, &inherited_visibility);
         if let Some(prev_cam) = tiles.last_solve_cam {
-            if tiles.last_solve_handoff.as_ref() == handoff
+            if tiles.last_solve_body_shown == body_shown
+                && tiles.last_solve_handoff.as_ref() == handoff
                 && tiles.last_solve_camera == Some(camera_entity)
                 && all_resident_ready
                 && tiles.retiring.is_empty()
@@ -2013,7 +2018,6 @@ pub(crate) fn update_globe_lod(
         // Visibility is one exact quadtree partition. This is the critical LOD
         // invariant: no coplanar parent/child overlap (z-fighting/brightness
         // squares), and no newly-created but materially-unready replacement.
-        let body_shown = authored_body_is_shown(lod, &inherited_visibility);
         for (coord, entity) in &tiles.resident {
             let target = tile_visibility(body_shown, draw.contains(coord));
             if visibility
@@ -2089,6 +2093,7 @@ pub(crate) fn update_globe_lod(
         tiles.last_solve_handoff = handoff.cloned();
         tiles.last_solve_resolution = Some(lod.res);
         tiles.last_solve_cutout_enabled = cutout_enabled;
+        tiles.last_solve_body_shown = body_shown;
     }
 }
 
@@ -2613,11 +2618,18 @@ mod tests {
         let inherited = state.get(&world).expect("a query is always valid");
         assert!(authored_body_is_shown(&lod(Some(shown)), &inherited));
         assert!(!authored_body_is_shown(&lod(Some(hidden)), &inherited));
-        assert!(authored_body_is_shown(&lod(None), &inherited), "a body of the host has no prim to hide");
+        assert!(
+            authored_body_is_shown(&lod(None), &inherited),
+            "a body of the host has no prim to hide"
+        );
 
         assert_eq!(tile_visibility(true, true), Visibility::Inherited);
         assert_eq!(tile_visibility(true, false), Visibility::Hidden);
-        assert_eq!(tile_visibility(false, true), Visibility::Hidden, "no tile of a hidden body is drawn");
+        assert_eq!(
+            tile_visibility(false, true),
+            Visibility::Hidden,
+            "no tile of a hidden body is drawn"
+        );
     }
 
     #[test]

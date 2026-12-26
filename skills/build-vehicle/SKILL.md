@@ -145,10 +145,13 @@ The wheel projector binds the authored Modelica shaft torque and measured speed
 to that joint; it does not construct a second hinge. A raycast wheel has no
 native wheel hinge and applies its tire/contact result through its body mount.
 Keep exactly one suspension and tangential-contact owner for each realization.
-For a locked jointed wheel using the shared tire, parking hold uses the active
-joint-island mass and all loaded external contacts; its force replaces the
-slip-curve force and remains bounded by the authored grip and brake torque.
-Its velocity correction uses the contacted wheel body's measured mass.
+A locked wheel holds its contact patch in place within the authored grip and
+brake torque; see [`ParkingHold`](../../crates/lunco-mobility/README.md#drivetrain-ownership).
+The vehicle root's `inputs:brake` is on above 0.5. The native brake actuator
+reads it, so it needs no Modelica member. Author `inputs:brake = 1.0` on a
+vehicle that must start with its brake on. When a session gives up control, the
+[release policy](../../docs/architecture/hook-policies.md#control-release) parks
+any vehicle that has a `brake` input.
 Motors, reductions, efficiency laws and thermal networks are authored higher
 level components, not wheel-core defaults.
 
@@ -171,6 +174,7 @@ def Xform "MyRover" (
     uniform bool lunco:spawnable = true
     float physics:mass = 1000.0
     float3 physics:diagonalInertia = (1028, 1354, 341)   # author it — see skid_rover
+    quatf physics:principalAxes = (1, 0, 0, 0)            # the axes those moments are along
 
     def "Controls" ( prepend references = @lunco://vessels/control_profiles.usda@</RoverControls> ) {}
 
@@ -236,6 +240,15 @@ Speed is therefore determined by the authored motor, gearbox, complete wheel
 assembly inertia, and tire load, not by a second Rust motor curve or a copied
 no-load-speed clamp.
 
+`GearRatio` publishes `overload_ratio`: 0 within `max_output_torque`, torque over
+rating above it. To protect a vehicle, expose it on the vehicle root as
+`outputs:gear_overload_<wheel>`, reference
+`lunco://components/mobility/drivetrain_protection.usda` and add one `LunCoEvent`
+named `drivetrain_overload` per gearbox to that scope. The policy
+`drivetrain_overload.rhai` then pauses the overloaded vehicle with
+`PauseSimulationObject` and reports it, and the rest of the scene continues.
+`skid_rover.usda` is the example; `drivetrain_overload` is the gate.
+
 The motor speed input is connected to the engine's solved wheel speed, and its
 torque output is connected through the generic authored boundary. Both
 realizations consume that same solved network; no Rust motor or second shaft
@@ -252,6 +265,18 @@ You never author them
 per vehicle — composing `wheel.usda` + a tire + (for raycast) a suspension is
 the complete set. If your wheel refuses to spawn, you dropped one of those
 three arcs.
+
+**Smallest axle inertia.** The motor and the physics engine exchange values once
+per step, so a light axle overshoots. With `inputs:` values of the motor and
+gearbox and step `dt` in seconds:
+
+    c = ratio² · stall_torque / (no_load_speed · resistance_scale · eta)
+
+`physxVehicleWheel:moi` must exceed `c·dt` on a raycast wheel and `c·dt / 0.618`
+on a physical one. It does not ring from `4·c·dt` and `6.75·c·dt`. The shipped
+0.9 N m, 2400 rad/s, 200:1, 85 % drivetrain at 60 steps per second gives
+`c·dt` = 0.294 kg m²: more than 0.294 or 0.476 to be stable. `luncosim --validate`
+reports a smaller value as `axle-inertia-too-small`, with the minimum.
 
 **Tuning:** all wheel params carry schema-level slider hints, so every wheel gets
 Inspector sliders with zero per-asset authoring (`SchemaMetadata::property` →

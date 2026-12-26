@@ -50,6 +50,20 @@ damping or drive-force path to "calm" a rover: use the high-speed
 
 Passive suspension and tire reactions use Avian's non-waking force contract, so
 settled contact support does not keep an idle vehicle's dynamic island awake.
+`ParkingHold` is the static-friction memory of one locked wheel. Its force
+balances the contact's share of gravity, removes the contact slip and returns a
+quarter of the anchor offset per fixed step (`PARKING_HOLD_SPRING_PER_STEP`,
+critical damping at the fixed step). The correction uses the effective mass at
+the contact, `1/(1/m + (r×n)·I⁻¹(r×n))`, of the body the brake stops: the chassis
+of a raycast wheel, or a jointed wheel together with its joint's other body, as
+if welded. A dynamic support adds its own compliance. The wheels of one body
+share its mass by measured load; preload is not mass. The force replaces the
+slip-curve force and is capped by one friction cone and the brake torque. The
+anchor lives in the support's frame while the patch holds; a slip, a lost
+contact, a change of support or a brake release drops it. With the brake off the
+tire law alone acts. `parking_tall_vehicle` holds tall vehicles on a five-degree
+slope for one minute.
+
 An authored drive or brake command uses Avian's regular force accumulator and
 therefore wakes the island on demand. For jointed wheels the co-simulation axle
 owner decides this: an effort that opposes a recently published axle speed, such

@@ -399,7 +399,12 @@ fn on_open_twin_scene(
     );
     let source_path =
         lunco_assets_core::asset_path::load_asset_path(&internal_scene_uri, None, None, None)
-            .map_err(|_| "Twin scene source is unavailable".to_owned())?;
+            .map_err(|error| {
+                format!(
+                    "Twin scene source is unavailable: {}",
+                    crate::scene::stable_source_detail(&error.to_string(), Some(roots))
+                )
+            })?;
     let handle = asset_server.load::<UsdSourceBytes>(source_path);
     let source_ready = usd_sources.get(handle.id()).is_some();
     let source_failed = asset_server
@@ -554,7 +559,10 @@ pub(crate) fn execute_admitted_load_scene(
         Ok(path) => path,
         Err(error) => {
             let error = if lunco_assets_core::parse_twin_uri(&path).is_some() {
-                format!("Twin scene source `{display_path}` is unavailable")
+                format!(
+                    "Twin scene source `{display_path}` is unavailable: {}",
+                    crate::scene::stable_source_detail(&error.to_string(), roots.as_deref())
+                )
             } else {
                 format!("invalid USD scene address `{display_path}`: {error}")
             };
@@ -589,7 +597,10 @@ pub(crate) fn execute_admitted_load_scene(
         Ok(doc) => doc,
         Err(error) => {
             let error = if lunco_assets_core::parse_twin_uri(&path).is_some() {
-                format!("Twin scene source `{display_path}` could not be prepared")
+                format!(
+                    "Twin scene source `{display_path}` could not be prepared: {}",
+                    crate::scene::stable_source_detail(&error, roots.as_deref())
+                )
             } else {
                 error
             };
@@ -1712,6 +1723,51 @@ register_commands!(
 #[cfg(test)]
 mod restart_overlay_tests {
     use super::*;
+
+    #[test]
+    fn a_twin_scene_that_cannot_be_prepared_names_the_cause() {
+        #[derive(Resource, Default)]
+        struct Failures(Vec<String>);
+        let mut app = App::new();
+        app.add_plugins(bevy::asset::AssetPlugin::default())
+            .init_resource::<DocumentRegistry<UsdDocument>>()
+            .init_resource::<lunco_usd_bevy_twin::DocBackedTwinScenes>()
+            .init_resource::<lunco_core::SceneTransitionCoordinator>()
+            .init_resource::<EmptyViewportReason>()
+            .init_resource::<Failures>()
+            .add_observer(execute_admitted_load_scene)
+            .add_observer(
+                |failed: On<lunco_core::SceneTransitionFailed>, mut failures: ResMut<Failures>| {
+                    failures.0.push(failed.event().error.clone());
+                },
+            );
+        let (doc, _) = app
+            .world_mut()
+            .resource_mut::<DocumentRegistry<UsdDocument>>()
+            .open_file("/twins/broken/scene.usda", "not a USD layer".to_owned());
+        app.world_mut()
+            .resource_mut::<lunco_usd_bevy_twin::DocBackedTwinScenes>()
+            .track(
+                doc,
+                lunco_workspace::TwinId::new(1),
+                "broken".to_owned(),
+                "scene.usda".to_owned(),
+            );
+
+        app.world_mut()
+            .trigger(lunco_core::SceneTransitionAdmitted {
+                request: lunco_core::SceneTransitionRequest::load("twin://broken/scene.usda", ""),
+            });
+        app.world_mut().flush();
+
+        let failures = &app.world().resource::<Failures>().0;
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(
+            failures[0].contains("could not be prepared: USD source for")
+                && failures[0].contains("is invalid"),
+            "{failures:?}"
+        );
+    }
 
     #[test]
     fn twin_close_retires_only_the_active_scene_owner() {

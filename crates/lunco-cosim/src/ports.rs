@@ -741,7 +741,9 @@ const AVIAN_BACKEND: PortBackend = PortBackend {
         // initial condition: a participant initialized from it starts from
         // rest and then fails certification against the real velocity.
         if direction == PortDirection::Out
-            && world.get::<lunco_core::PhysicsStatePending>(entity).is_some()
+            && world
+                .get::<lunco_core::PhysicsStatePending>(entity)
+                .is_some()
         {
             return Ok(PortInitialSource::Pending);
         }

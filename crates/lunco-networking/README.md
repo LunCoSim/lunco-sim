@@ -82,7 +82,7 @@ Domain code speaks only the semantic API (replicated components, typed commands,
 protocol and (planned) external bridges:
 
 ```
-┌─── Domain Code (lunco-mobility, lunco-celestial, lunco-obc) ──────┐
+┌─── Domain Code (lunco-mobility, lunco-celestial, lunco-hardware) ─┐
 │  Port(f64), SimConnection, DVec3, Typed Commands                  │
 └──────────────────────┬────────────────────────────────────────────┘
                        │  lunco-networking-core (prediction/session state)
@@ -391,8 +391,8 @@ the intended mechanism.
 (deterministic system order, single `cargo run` binary, headless `MinimalPlugins`,
 WASM/browser support, `f64`/`big_space`, `App::new()`-testable) and communicates with ROS2
 nodes / DDS publishers over a transparent bridge. This mirrors NASA VIPER's **cFS (flight) +
-ROS2 (autonomy)** hybrid: `lunco-obc` + typed commands ≈ cFS Software Bus,
-`lunco-mobility`/`lunco-robotics` ≈ ROS2 nodes, networking layer ≈ the bridge. Bridge design
+ROS2 (autonomy)** hybrid: `lunco-port-core` ports + typed commands ≈ cFS Software Bus,
+domain crates such as `lunco-mobility` ≈ ROS2 nodes, networking layer ≈ the bridge. Bridge design
 is in **[ROS2_BRIDGE.md](./ROS2_BRIDGE.md)**; the backend choice (lightyear over
 renet2/replicon) and its rationale are in **[DECISIONS.md D1](./DECISIONS.md)**.
 

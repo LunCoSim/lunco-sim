@@ -15,6 +15,9 @@
 // Negative cases: an unusable obstacle setting is refused, a part without joints
 // or inputs offers no control request, an unknown row is not revealed, and a finding that does not exist is
 // rejected. Screenshots are saved under target/scene-tests/.
+// A window command also announces its outcome with the `command_settled`
+// event: a focused panel as applied, and as negative cases an unknown row and a
+// screenshot path outside the output root, each with the window's reason.
 const TEST_KIND = "editor";
 
 const JOINTS = "sandbox_joint_state";
@@ -86,7 +89,7 @@ end Loop;`;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["GetReadiness", "GetDocumentSource"], required_inputs: [] }
+       query_reads: ["GetReadiness", "GetDocumentSource", "ReadExposures"], required_inputs: [] }
 }
 
 fn act(name, params) {
@@ -106,6 +109,51 @@ fn refused(name, params, reason) {
         this.checks.push(t_true(result.ok != true && result.to_string().contains(reason), name + " " + params + " is refused: " + result));
         true
     })
+}
+
+fn on_start(me, ctx) {
+    this.settled = ();
+    subscribe("command_settled");
+}
+
+// The window answers once per step of the simulation, and a step at the
+// runner's 64x runs many ticks. At real time the answers come at frame rate.
+fn on_tick(me, ctx) {
+    if clock_snapshot().transport_rate != 1.0 { cmd("SetTimeTransport", #{ playing: true, rate: 1.0 }); }
+}
+
+// Keep the outcome event of the command `settles` waits for.
+fn on_event(me, evt, ctx) {
+    if evt.name == "command_settled" && "awaited" in this && evt.value.id == this.awaited { this.settled = evt.value; }
+}
+
+// Send a window command once and wait for the event that announces its
+// outcome. An empty `reason` expects success; another one a refusal that
+// carries it, in the event and in `command_result`.
+fn settles(name, params, reason) {
+    seq([
+        once(|m| {
+            this.settled = ();
+            this.answers = 0;
+            let issued = cmd(name, params);
+            this.awaited = issued.id;
+            this.checks.push(t_true(issued.status == "pending", name + " answers on a later update: " + issued));
+        }),
+        wait_until(|m| {
+            if this.settled != () { return true; }
+            if this.window_query("pause", "ReadExposures", #{ surface: "engine-health" }) != () { this.answers += 1; }
+            this.answers >= TIMEOUT_ANSWERS
+        }),
+        once(|m| {
+            let event = this.settled;
+            let result = command_result(this.awaited);
+            let expected = if event == () { false }
+                else if reason == "" { event.ok == true && event.status == "applied" && result.ok == true }
+                else { event.ok == false && event.error.contains(reason) && result.ok != true && result.error.contains(reason) };
+            let ok = expected && event.command == name && event.status == result.status;
+            this.checks.push(t_true(ok, name + " " + params + " announces its outcome: " + event + ", read back as " + result));
+        }),
+    ])
 }
 
 // Wait until the panel shows every text and none of the others.
@@ -417,7 +465,7 @@ fn answers(count) {
     seq([
         once(|m| { this.answers = 0; }),
         wait_until(|m| {
-            if this.window_command("pause", "InspectRuntimeUiForm", #{ form_id: ENVIRONMENT }) != () { this.answers += 1; }
+            if this.window_query("pause", "ReadExposures", #{ surface: "engine-health" }) != () { this.answers += 1; }
             this.answers >= count
         }),
     ])
@@ -457,7 +505,7 @@ fn scroll_rows(surface, lines) {
         wait_until(|m| {
             let view = this.window_command("rows", "InspectRuntimeUiNodes", #{ surface: surface });
             if view == () || view.ok != true { return false; }
-            for node in view.data.nodes { if node.id == "property-panel" || node.id == "documentation" { this.panel = node.rect; } }
+            for node in view.data.nodes { if ["property-panel", "documentation", "welcome"].contains(node.id) { this.panel = node.rect; } }
             true
         }),
         wait_until(|m| {
@@ -518,6 +566,65 @@ fn finding(row) {
     cells.len() == 5 && cells[3].contains(":") && row.headings == ["time", "level", "model", "line", "message"]
 }
 
+// Open the library examples of Welcome and close them again. A machine may have
+// an indexed Modelica library or none: the heading counts the examples, and
+// without a library the open section says so.
+fn library_examples() {
+    let missing = "No Modelica library is indexed yet. The LunCoSim demos remain available.";
+    seq([
+        examples_heading("+ ", |texts, count| true, "Welcome counts the examples of the installed libraries"),
+        act("PressWelcomeRow", #{ row: "section/examples" }),
+        answers(20),
+        // A long section fills the view; its heading is above it.
+        scroll_rows(WELCOME, 400.0),
+        examples_heading("− ", |texts, count| texts.contains(missing) == (count == 0),
+            "the open section says that no library is indexed exactly when there is no example"),
+        act("PressWelcomeRow", #{ row: "section/examples" }),
+        examples_heading("+ ", |texts, count| !texts.contains(missing), "the section closes again"),
+    ])
+}
+
+// The component library counts its components: none exactly when no library is
+// indexed, which leaves it without packages.
+fn counts_components() {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let view = this.window_command("nodes", "InspectRuntimeUiNodes", #{ surface: COMPONENTS });
+            if view == () { return false; }
+            this.answers += 1;
+            let seen = if view.ok == true { view.data.nodes.filter(|node| node.visible).map(|node| node.text) } else { [] };
+            let count = seen.find(|text| text.ends_with(" components") && text.split(" ").len() == 2);
+            let packages = seen.some(|text| text.starts_with("+ ") && text.ends_with(")"));
+            let ok = count != () && packages == (parse_int(count.split(" ")[0]) > 0) && (this.examples == 0) == !packages;
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(ok, "the component library counts the components of its packages: " + if ok { count } else { seen }));
+            true
+        }),
+    ])
+}
+
+// Wait until Welcome shows the heading of the library examples behind `sign`
+// and `accept` holds for the visible texts and the count in the heading.
+fn examples_heading(sign, accept, what) {
+    let start = sign + "Installed library examples (";
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let view = this.window_command("nodes", "InspectRuntimeUiNodes", #{ surface: WELCOME });
+            if view == () { return false; }
+            this.answers += 1;
+            let seen = if view.ok == true { view.data.nodes.filter(|node| node.visible).map(|node| node.text) } else { [] };
+            let heading = seen.find(|text| text.starts_with(start) && text.ends_with(" available)"));
+            if heading != () { this.examples = parse_int(heading.sub_string(start.len()).split(" ")[0]); }
+            let ok = heading != () && accept.call(seen, this.examples);
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(ok, what + ": " + if ok { heading } else { seen }));
+            true
+        }),
+    ])
+}
+
 fn task(me, ctx) {
     seq([
         once(|m| { this.checks = []; }),
@@ -547,7 +654,9 @@ fn task(me, ctx) {
         reveals("/joint/setpoint", "Setpoint"),
         reveals("/position/xyz", "Position X"),
         refused("RevealRuntimeUiRow", #{ surface: INSPECTOR, source: "rows", key: "no/such/row" }, "no row"),
-        act("FocusPanel", #{ id: DECK }),
+        settles("RevealRuntimeUiRow", #{ surface: INSPECTOR, source: "rows", key: "no/such/row" }, "no row"),
+        settles("CaptureScreenshot", #{ save_to_file: true, path: "../engine_panels_outside.png" }, "must stay under"),
+        settles("FocusPanel", #{ id: DECK }, ""),
 
         select(PART),
         shows(DECK, ["No live writable control endpoint"], ["Release control"], "a part without inputs has no control endpoint"),
@@ -582,9 +691,8 @@ fn task(me, ctx) {
         refused("ShowActiveModel", #{}, "no Modelica model is active"),
         shot("workspace"),
         press(WORKSPACE, "Learning paths and examples"),
-        shows(WELCOME, ["New Model", "Learning paths", "+ Installed library examples (0 available)"], ["Balloon"], "the pressed link opens Welcome with its demos closed"),
-        act("PressWelcomeRow", #{ row: "section/examples" }),
-        shows(WELCOME, ["No Modelica library is indexed yet. The LunCoSim demos remain available."], [], "without a library the examples say so"),
+        shows(WELCOME, ["New Model", "Learning paths"], ["Balloon"], "the pressed link opens Welcome with its demos closed"),
+        library_examples(),
         act("PressWelcomeRow", #{ row: "section/demos" }),
         shows(WELCOME, ["Balloon", "BouncyBall Projectile under gravity with floor collisions"], [], "the demos section opens"),
         shot("welcome"),
@@ -598,7 +706,8 @@ fn task(me, ctx) {
         shot("demo"),
         // The demos are read-only.
         act("FocusPanel", #{ id: COMPONENTS }),
-        shows(COMPONENTS, ["0 components", "The active Modelica source is read-only. Duplicate it to add components."], ["Clear"], "the component library says why it cannot add to a demo"),
+        shows(COMPONENTS, ["The active Modelica source is read-only. Duplicate it to add components."], ["Clear"], "the component library says why it cannot add to a demo"),
+        counts_components(),
         refused("AddLibraryComponent", #{ class: "No.Such.Part" }, "read-only"),
         refused("DragLibraryComponent", #{ class: "No.Such.Part" }, "read-only"),
         shot("components"),

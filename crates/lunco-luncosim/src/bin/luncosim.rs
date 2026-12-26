@@ -43,6 +43,22 @@ fn main() -> lunco_luncosim_core::AppExit {
         std::process::exit(code);
     }
 
+    // `luncosim sun …` answers from the ephemeris and exits; no app is built.
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::args().nth(1).as_deref() == Some("sun") {
+        let args: Vec<String> = std::env::args().skip(2).collect();
+        match sun_report(&args) {
+            Ok(report) => {
+                println!("{report}");
+                std::process::exit(0);
+            }
+            Err(error) => {
+                eprintln!("luncosim sun: {error}\n{SUN_USAGE}");
+                std::process::exit(2);
+            }
+        }
+    }
+
     // `luncosim --validate <path>…` is a one-shot pre-flight. It must run before
     // the app is built, so validation never opens a window or initializes GPU.
     #[cfg(not(target_family = "wasm"))]
@@ -80,5 +96,70 @@ fn main() -> lunco_luncosim_core::AppExit {
             ));
         }
     }
+
+    // Every argument of a launch is a launch option or the value of one. The
+    // check runs before anything is built, so a refused launch and `--help`
+    // never open a window, start the GPU or load a scene.
+    #[cfg(not(target_family = "wasm"))]
+    {
+        use lunco_luncosim_core::launch_options;
+        let build = launch_options::Build {
+            ui: cfg!(feature = "ui"),
+            offscreen: cfg!(all(feature = "ui", feature = "api-transport")),
+            ..lunco_luncosim_runtime::launch_build()
+        };
+        if let Some(exit) = launch_options::answer_launch(launch_options::Command::Luncosim, &build)
+        {
+            return exit;
+        }
+    }
     lunco_luncosim::run()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const SUN_USAGE: &str =
+    "usage: luncosim sun --lat DEG --lon DEG --utc YYYY-MM-DDTHH:MM:SSZ [--body moon|earth]";
+
+/// Where the Sun stands over a place at a UTC moment, and the epoch to author.
+#[cfg(not(target_arch = "wasm32"))]
+fn sun_report(args: &[String]) -> Result<String, String> {
+    let (mut lat, mut lon, mut utc, mut body) = (None, None, None, 301);
+    let mut args = args.iter();
+    while let Some(name) = args.next() {
+        let value = args.next().ok_or_else(|| format!("{name} needs a value"))?;
+        let degrees = |limit: f64| {
+            value
+                .parse::<f64>()
+                .ok()
+                .filter(|degrees| degrees.abs() <= limit)
+                .ok_or_else(|| format!("{name} needs degrees within ±{limit}, got '{value}'"))
+        };
+        match name.as_str() {
+            "--lat" => lat = Some(degrees(90.0)?),
+            "--lon" => lon = Some(degrees(360.0)?),
+            "--utc" => utc = Some(value),
+            "--body" => {
+                body = match value.as_str() {
+                    "moon" => 301,
+                    "earth" => 399,
+                    _ => return Err(format!("--body is moon or earth, got '{value}'")),
+                }
+            }
+            _ => return Err(format!("unknown option '{name}'")),
+        }
+    }
+    let (Some(lat), Some(lon), Some(utc)) = (lat, lon, utc) else {
+        return Err("--lat, --lon and --utc are required".to_owned());
+    };
+    let epoch_jd = lunco_time::utc_string_to_tdb_jd(utc)
+        .map_err(|error| format!("--utc '{utc}' is not a UTC date and time: {error}"))?;
+    let site = lunco_celestial_ephemeris::Geodetic::new(lat, lon, 0.0);
+    let (azimuth, elevation) =
+        lunco_celestial_ephemeris::sun_azimuth_elevation_deg(body, &site, epoch_jd)
+            .ok_or("the ephemeris has no Sun position for that date")?;
+    Ok(format!(
+        "azimuth {azimuth:.3} deg (clockwise from north)\n\
+         elevation {elevation:.3} deg\n\
+         lunco:time:epochJd = {epoch_jd:.9}"
+    ))
 }

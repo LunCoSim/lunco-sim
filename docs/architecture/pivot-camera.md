@@ -36,7 +36,8 @@ the initialiser checks for a chosen mode again when its default is applied.
 - `pivot_camera()` gives `#{pivot, yaw_deg, pitch_deg, distance, goal, flying}`, or `()` outside the mode.
   The first four fields are the view on screen, raised above the terrain where needed.
 - `viewport_ray([x, y])` gives `#{origin, direction}` in the active frame for a viewport point, the
-  space of `viewport_position` and of drag contexts.
+  space of `viewport_position` and of drag contexts. The ray uses the camera of the last frame the
+  window reported; `viewport_position(id)` is computed by the window itself, in the frame it draws.
 - A plain primary drag in the simulation perspective is published as `scene.drag` (start, move,
   end, cancel). A Twin uses it for its own tools, for example a Move tool for mice without a middle
   button, or drawing zones on the floor. `scene.activate` carries `click_count` for double clicks.

@@ -402,6 +402,9 @@ use their dedicated contract rules),
 `physical-wheel-collision-contract` (error),
 `vehicle-part-collision-contract` (error),
 `dynamic-body-no-collider` (warn), `mass-outside-any-body` (warn),
+`inertia-principal-axes-unpaired` (warn), `shape-under-shape` (warn),
+`kind-outside-model-hierarchy` (warn), `lunco-property-undeclared` (warn),
+`axle-inertia-too-small` (warn, or info when the axle only rings),
 `joint-drive-invalid-parameters` (error), `joint-drive-negative-stiffness`
 (error), `joint-drive-negative-damping` (error), `joint-armature-invalid`
 (error), `invalid-gear-drive` (error),

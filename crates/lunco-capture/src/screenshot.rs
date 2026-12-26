@@ -48,10 +48,12 @@ use std::io::Cursor;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::TextureFormatPixelInfo;
 use bevy::prelude::*;
-use bevy::render::gpu_readback::{Readback, ReadbackComplete};
+use bevy::render::gpu_readback::{Readback, ReadbackComplete, ReadbackFailed};
 use bevy::render::render_resource::{Extent3d, TextureDimension};
 use bevy::render::renderer::RenderDevice;
-use bevy::render::view::screenshot::{Captured, Capturing, Screenshot, ScreenshotCaptured};
+use bevy::render::view::screenshot::{
+    Captured, Capturing, Screenshot, ScreenshotCaptured, ScreenshotFailed,
+};
 use lunco_api::executor::ApiResponseEvent;
 use lunco_api_core::ApiResponse;
 use lunco_command_contracts::{Ack, OpId, Reject};
@@ -239,6 +241,8 @@ impl Plugin for ScreenshotPlugin {
             .register_deferred_command::<CaptureFromCamera>()
             .register_deferred_command::<CaptureCameraFeed>()
             .add_observer(forward_texture_readback)
+            .add_observer(fail_texture_readback)
+            .add_observer(fail_window_screenshot)
             .add_observer(deliver_screenshot)
             .add_observer(cancel_pending_capture);
 
@@ -276,6 +280,7 @@ impl Plugin for ScreenshotPlugin {
                 (
                     abort_recording_on_terminal_failure,
                     dispatch_pending_texture_readbacks,
+                    fail_captures_of_a_stopped_renderer,
                     drive_offline_clock,
                     admit_capture_views,
                     report_recording_progress,
@@ -434,7 +439,11 @@ fn render_stage_ended<const STAGE: usize>(
     let now = web_time::Instant::now();
     let mut mark = profile.0.stage_mark.lock().unwrap();
     if let Some(before) = mark.replace(now) {
-        OfflineRecordingProfile::add(&profile.0.stage_ns[STAGE], holds.drawing, now.duration_since(before));
+        OfflineRecordingProfile::add(
+            &profile.0.stage_ns[STAGE],
+            holds.drawing,
+            now.duration_since(before),
+        );
     }
 }
 
@@ -517,13 +526,20 @@ fn did_wait_for_the_clock(
 
 impl OfflineRecordingProfile {
     fn add(counter: &[std::sync::atomic::AtomicU64; 2], drawing: bool, spent: std::time::Duration) {
-        counter[drawing as usize]
-            .fetch_add(spent.as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+        counter[drawing as usize].fetch_add(
+            spent.as_nanos() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
 
     fn reset(&self) {
         use std::sync::atomic::Ordering::Relaxed;
-        for counter in [&self.0.frames, &self.0.app_ns, &self.0.render_ns, &self.0.card_ns] {
+        for counter in [
+            &self.0.frames,
+            &self.0.app_ns,
+            &self.0.render_ns,
+            &self.0.card_ns,
+        ] {
             counter[0].store(0, Relaxed);
             counter[1].store(0, Relaxed);
         }
@@ -564,7 +580,10 @@ fn profile_frame_start(profile: Option<Res<OfflineRecordingProfile>>) {
     let Some(profile) = profile else { return };
     let now = web_time::Instant::now();
     if let Some(ended) = profile.0.frame_ended.lock().unwrap().take() {
-        let drew_before = profile.0.drew_before.load(std::sync::atomic::Ordering::Relaxed);
+        let drew_before = profile
+            .0
+            .drew_before
+            .load(std::sync::atomic::Ordering::Relaxed);
         OfflineRecordingProfile::add(&profile.0.render_ns, drew_before, now.duration_since(ended));
     }
     *profile.0.frame_started.lock().unwrap() = Some(now);
@@ -634,7 +653,10 @@ fn profile_lines(
             "profile: the lead-in to the first picture took {seconds:.1} s and {frames} app frames; the lines below are of the pictures"
         ));
     }
-    for (drawing, what) in [(true, "that draw a picture"), (false, "that wait for the step or the read-back")] {
+    for (drawing, what) in [
+        (true, "that draw a picture"),
+        (false, "that wait for the step or the read-back"),
+    ] {
         if let Some((frames, app, render, card)) = profile.per_frame(drawing, pictures) {
             lines.push(format!(
                 "profile: {frames:.1} app frames a picture {what}: {app:.1} ms each in the app's schedules, then the app waits {render:.1} ms for the frame's render, of which the card takes {card:.1} ms"
@@ -647,7 +669,8 @@ fn profile_lines(
             .iter()
             .zip(&profile.0.stage_ns)
             .map(|(what, ns)| {
-                let ms = ns[1].load(std::sync::atomic::Ordering::Relaxed) as f64 / 1.0e6 / drawn as f64;
+                let ms =
+                    ns[1].load(std::sync::atomic::Ordering::Relaxed) as f64 / 1.0e6 / drawn as f64;
                 format!("{ms:.1} {what}")
             })
             .collect();
@@ -661,17 +684,26 @@ fn profile_lines(
             .iter()
             .zip(&profile.0.did)
             .map(|(what, count)| {
-                (what, count.load(std::sync::atomic::Ordering::Relaxed) as f64 / pictures as f64)
+                (
+                    what,
+                    count.load(std::sync::atomic::Ordering::Relaxed) as f64 / pictures as f64,
+                )
             })
             .filter(|(_, frames)| *frames >= 0.05)
             .map(|(what, frames)| format!("{frames:.1} {what}"))
             .collect();
-        lines.push(format!("profile: app frames a picture, by what the recorder did: {}", frames.join(", ")));
+        lines.push(format!(
+            "profile: app frames a picture, by what the recorder did: {}",
+            frames.join(", ")
+        ));
     }
     let Some(passes) = passes else { return lines };
     for (suffix, what) in [
         ("/elapsed_gpu", "card time by render pass, ms a drawn frame"),
-        ("/elapsed_cpu", "processor time by render pass, ms a drawn frame"),
+        (
+            "/elapsed_cpu",
+            "processor time by render pass, ms a drawn frame",
+        ),
     ] {
         let mut costs: Vec<(String, f64)> = passes
             .iter()
@@ -846,7 +878,10 @@ fn report_recording_progress(
     let of = limit.map_or_else(String::new, |limit| format!(" of {}", limit.0));
     let at = match (&clock, &mission, &timeline) {
         (Some(clock), Some(mission), Some(timeline)) => {
-            format!(", simulation time {:.3} s", mission.sim_secs(clock.tick, timeline))
+            format!(
+                ", simulation time {:.3} s",
+                mission.sim_secs(clock.tick, timeline)
+            )
         }
         _ => String::new(),
     };
@@ -1196,6 +1231,10 @@ fn on_capture_screenshot(
         let path = match safe_screenshot_path(&requested) {
             Ok(path) => path,
             Err(error) => {
+                warn!(
+                    "[screenshot] refused the output path {}: {error}",
+                    requested.display()
+                );
                 commands.trigger(ApiResponseEvent {
                     correlation_id: pending_request.correlation_id,
                     response: ApiResponse::error(
@@ -1268,36 +1307,13 @@ fn forward_texture_readback(
         return;
     }
     let mut reject = |message: String| {
-        if numbered {
-            fail_recording(&mut commands, message);
-        } else if let Ok(mut request) = requests.get_mut(event.entity) {
-            if let Some(evidence) = &request.evidence {
-                report_feed_evidence(
-                    &mut commands,
-                    evidence,
-                    request.save_path.as_deref().unwrap_or(""),
-                    Some(message.clone()),
-                );
-            }
-            if let Some(measure) = request.measure.take() {
-                publish_measure(&mut commands, &measure, Err(message.clone()));
-            }
-            if let Some(correlation_id) = request
-                .completion_correlation_id
-                .take()
-                .or(request.correlation_id.take())
-            {
-                commands.trigger(ApiResponseEvent {
-                    correlation_id,
-                    response: ApiResponse::error(
-                        lunco_api_core::ApiErrorCode::InternalError,
-                        message.clone(),
-                    ),
-                });
-            }
-            warn!("[screenshot] {message}");
-        }
-        commands.entity(event.entity).try_despawn();
+        reject_capture(
+            &mut commands,
+            &mut requests,
+            event.entity,
+            numbered,
+            message,
+        );
     };
     let Some(source) = images.get(handle) else {
         reject("texture readback source disappeared before completion".into());
@@ -1356,6 +1372,161 @@ fn forward_texture_readback(
         entity: event.entity,
         image,
     });
+}
+
+/// A capture of this plugin will not deliver its picture. Fail the take that
+/// numbered it, or answer the request that asked for it, and retire it.
+fn reject_capture(
+    commands: &mut Commands,
+    requests: &mut Query<&mut PendingCapture>,
+    request: Entity,
+    numbered: bool,
+    message: String,
+) {
+    if numbered {
+        fail_recording(commands, message);
+    } else if let Ok(mut pending) = requests.get_mut(request) {
+        if let Some(evidence) = &pending.evidence {
+            report_feed_evidence(
+                commands,
+                evidence,
+                pending.save_path.as_deref().unwrap_or(""),
+                Some(message.clone()),
+            );
+        }
+        if let Some(measure) = pending.measure.take() {
+            publish_measure(commands, &measure, Err(message.clone()));
+        }
+        if let Some(correlation_id) = pending
+            .completion_correlation_id
+            .take()
+            .or(pending.correlation_id.take())
+        {
+            commands.trigger(ApiResponseEvent {
+                correlation_id,
+                response: ApiResponse::error(
+                    lunco_api_core::ApiErrorCode::InternalError,
+                    message.clone(),
+                ),
+            });
+        }
+        warn!("[screenshot] {message}");
+    }
+    commands.entity(request).try_remove::<PendingCapture>();
+    retire_request(commands, request);
+}
+
+/// A renderer that gave up draws and maps nothing more, so a capture that
+/// still waits, or one asked for since, is failed here. The finding of the
+/// recovery owner lasts as long as the renderer stays stopped. A take ends on
+/// the presentation fault of the same owner
+/// ([`abort_recording_on_terminal_failure`]).
+fn fail_captures_of_a_stopped_renderer(
+    diagnostics: Option<Res<lunco_core::RuntimeDiagnostics>>,
+    waiting: Query<Entity, (With<PendingCapture>, Without<Captured>)>,
+    mut requests: Query<&mut PendingCapture>,
+    mut commands: Commands,
+) {
+    if waiting.is_empty() {
+        return;
+    }
+    let Some(stopped) = diagnostics.as_ref().and_then(|diagnostics| {
+        diagnostics.findings.iter().find(|finding| {
+            finding.producer == lunco_render::RENDER_RECOVERY_DIAGNOSTIC_PRODUCER
+                && finding.code == "presentation-stopped"
+        })
+    }) else {
+        return;
+    };
+    for request in &waiting {
+        reject_capture(
+            &mut commands,
+            &mut requests,
+            request,
+            false,
+            format!(
+                "no image can be captured, because presentation stopped: {}",
+                stopped.message
+            ),
+        );
+    }
+}
+
+/// The index a running take numbered `request` with.
+fn numbered_frame(recording: &OfflineRecordingState, request: Entity) -> Option<u64> {
+    if !recording.active {
+        return None;
+    }
+    let waiting = recording
+        .pending_frames
+        .iter()
+        .position(|pending| *pending == request)?;
+    Some(recording.frame_index + waiting as u64)
+}
+
+/// The graphics card could not map the buffer a capture is read back through,
+/// as after a lost device, so its picture will never arrive. Fail the capture
+/// that waits for it. The failure event is shared by unrelated GPU consumers:
+/// only the exact API capture receipt or a numbered frame of the running take
+/// belongs to this plugin.
+fn fail_unmapped_capture(
+    request: Entity,
+    error: &dyn std::fmt::Display,
+    recording: &OfflineRecordingState,
+    requests: &mut Query<&mut PendingCapture>,
+    commands: &mut Commands,
+) {
+    let frame = numbered_frame(recording, request);
+    if frame.is_none() && requests.get(request).is_err() {
+        return;
+    }
+    let what = frame.map_or_else(
+        || "the captured image".to_owned(),
+        |frame| format!("numbered frame {frame}"),
+    );
+    reject_capture(
+        commands,
+        requests,
+        request,
+        frame.is_some(),
+        format!(
+            "{what} could not be read back from the graphics card ({error}). This happens when the graphics device is lost or out of memory"
+        ),
+    );
+}
+
+/// A texture readback whose buffer could not be mapped.
+fn fail_texture_readback(
+    trigger: On<ReadbackFailed>,
+    recording: Res<OfflineRecordingState>,
+    mut requests: Query<&mut PendingCapture>,
+    mut commands: Commands,
+) {
+    let event = trigger.event();
+    fail_unmapped_capture(
+        event.entity,
+        &event.error,
+        &recording,
+        &mut requests,
+        &mut commands,
+    );
+}
+
+/// A window screenshot whose buffer could not be mapped.
+fn fail_window_screenshot(
+    trigger: On<ScreenshotFailed>,
+    recording: Res<OfflineRecordingState>,
+    mut requests: Query<&mut PendingCapture>,
+    mut commands: Commands,
+) {
+    let event = trigger.event();
+    fail_unmapped_capture(
+        event.entity,
+        &event.error,
+        &recording,
+        &mut requests,
+        &mut commands,
+    );
 }
 
 register_commands!(
@@ -1958,8 +2129,7 @@ pub struct OfflineRecordingState {
     sought_picture: Option<u64>,
     /// Encode straight to a video file via a spawned `ffmpeg` instead of a PNG
     /// sequence (destination named a video file — see [`output_is_video`]).
-    /// Demoted back to a PNG sequence at activation if `ffmpeg` is not
-    /// installed — a missing encoder must degrade, not crash.
+    /// A take is refused at activation if `ffmpeg` is not installed.
     pub video: bool,
 }
 
@@ -2333,6 +2503,23 @@ fn on_start_offline_recording(
     Ok(Ack::new(OpId::new()))
 }
 
+/// The lens effects a take's camera draws with, for the take's start line.
+/// `lens` is the lens of the camera that draws the take, if it has one.
+fn lens_effects(lens: Option<&lunco_render::CameraLens>) -> String {
+    let mut on = Vec::new();
+    if let Some(lens) = lens.filter(|lens| lens.has_depth_of_field()) {
+        on.push(format!(
+            "depth of field (f/{}, focus at {:.2} m)",
+            lens.f_stop, lens.focus_distance
+        ));
+    }
+    if on.is_empty() {
+        "none".to_owned()
+    } else {
+        on.join(", ")
+    }
+}
+
 /// Flip the armed recorder live. Split out of [`on_start_offline_recording`] so the
 /// ready path cannot drift apart.
 fn activate_recording(
@@ -2340,6 +2527,7 @@ fn activate_recording(
     state: &mut OfflineRecordingState,
     pacing_demand: &mut lunco_core_runtime::FramePacingDemand,
     windows: &mut Query<&mut Window, With<bevy::window::PrimaryWindow>>,
+    lens_effects: &str,
     commands: &mut Commands,
 ) {
     let dir = pending.output_dir.clone();
@@ -2386,10 +2574,11 @@ fn activate_recording(
 
     // THE diagnostic line for "why does frame 0 look wrong?". It names the wait
     // duration and the last thing the gate was blocked on, so the next occurrence
-    // is read off the log instead of guessed at.
+    // is read off the log instead of guessed at. It also names the lens effects
+    // of the camera that draws the take.
     info!(
         "[offline-record] started recording to {} at {} FPS on the held recording clock \
-         (waited {:.2}s for scene visuals; last blocker: {})",
+         (waited {:.2}s for scene visuals; last blocker: {}); lens effects: {lens_effects}",
         state.output_dir.display(),
         state.fps,
         pending.requested_at.elapsed().as_secs_f32(),
@@ -2414,7 +2603,7 @@ fn teardown_recording(
 ) {
     state.active = false;
     for entity in state.pending_frames.drain(..) {
-        retire_numbered_request(commands, entity);
+        retire_request(commands, entity);
     }
     state.early_frames.clear();
     commands.queue(|world: &mut World| {
@@ -2442,7 +2631,7 @@ fn teardown_recording(
 /// pipeline. Once `Capturing` is present, Bevy retains the entity through its GPU
 /// completion and `Captured` cleanup. The retired recorder lease already rejects
 /// that late image, so destroying the submitted entity would violate its owner.
-fn retire_numbered_request(commands: &mut Commands, request: Entity) {
+fn retire_request(commands: &mut Commands, request: Entity) {
     commands.queue(move |world: &mut World| {
         if world.get::<Screenshot>(request).is_some() && world.get::<Capturing>(request).is_some() {
             return;
@@ -2768,9 +2957,11 @@ fn start_recording_when_scene_ready(
         Query<&Screenshot, Without<Capturing>>,
         Query<Entity, With<bevy::window::PrimaryWindow>>,
     ),
-    (meshes, pending_looks): (
+    (meshes, pending_looks, view_demands, lenses): (
         Query<&bevy::mesh::Mesh3d>,
         Query<(), With<lunco_render::PendingPbrLook>>,
+        Query<&lunco_render::camera::SceneViewDemand>,
+        Query<&lunco_render::CameraLens>,
     ),
     asset_server: Res<AssetServer>,
     cameras: Query<(Entity, &Camera, &bevy::camera::RenderTarget)>,
@@ -2838,11 +3029,29 @@ fn start_recording_when_scene_ready(
         render_readiness.as_deref(),
     );
 
+    // The take's camera is the viewport's selected one; a windowless host
+    // names it in its render receipt. A camera that draws for another one
+    // draws with its source's lens.
+    let lens = viewport
+        .as_deref()
+        .and_then(|viewport| viewport.active_camera)
+        .or_else(|| {
+            render_readiness
+                .as_deref()
+                .and_then(|receipt| receipt.camera)
+        })
+        .map(|camera| {
+            view_demands
+                .get(camera)
+                .map_or(camera, |demand| demand.source)
+        })
+        .and_then(|camera| lenses.get(camera).ok());
     activate_recording(
         &pending,
         &mut state,
         &mut pacing_demand,
         &mut windows,
+        &lens_effects(lens),
         &mut commands,
     );
     sampling.capture_settings = renderer
@@ -2934,7 +3143,11 @@ fn admit_capture_views(
 /// extraction, without marking the camera as changed.
 fn extract_admitted_views(
     main: &mut World,
-    cameras: &mut QueryState<(Entity, &mut bevy::camera::Camera, &bevy::camera::RenderTarget)>,
+    cameras: &mut QueryState<(
+        Entity,
+        &mut bevy::camera::Camera,
+        &bevy::camera::RenderTarget,
+    )>,
     extract: impl FnOnce(&mut World),
 ) {
     let draws_nothing = main
@@ -3085,8 +3298,11 @@ fn drive_offline_clock(
         did(&profile, DID_AWAIT_READBACK);
         return;
     }
-    let all_requested =
-        |state: &OfflineRecordingState| limit.as_ref().is_some_and(|limit| state.requested >= limit.0);
+    let all_requested = |state: &OfflineRecordingState| {
+        limit
+            .as_ref()
+            .is_some_and(|limit| state.requested >= limit.0)
+    };
     if all_requested(&state) {
         // The take stops when its last picture is delivered.
         did(&profile, DID_AWAIT_READBACK);
@@ -3244,7 +3460,9 @@ fn deliver_offline_frame(
     let mut image = Some(event.image.clone());
     while let Some(picture) = image.take() {
         state.pending_frames.pop_front();
-        if let Err(message) = write_numbered_frame(&state, &mut video_sink, &video_settings, picture) {
+        if let Err(message) =
+            write_numbered_frame(&state, &mut video_sink, &video_settings, picture)
+        {
             fail_recording(&mut commands, message);
             return;
         }
@@ -3272,7 +3490,10 @@ fn write_numbered_frame(
     image: Image,
 ) -> Result<(), String> {
     let Ok(dyn_img) = image.try_into_dynamic() else {
-        return Err(format!("failed to convert numbered image {}", state.frame_index));
+        return Err(format!(
+            "failed to convert numbered image {}",
+            state.frame_index
+        ));
     };
     // Backpressure is intentional: no logical frame advances before its sink accepts it.
     let result = if state.video {
@@ -3292,7 +3513,10 @@ fn write_numbered_frame(
         save_png(&path, &dyn_img)
     };
     result.map_err(|message| {
-        format!("failed to deliver numbered frame {}: {message}", state.frame_index)
+        format!(
+            "failed to deliver numbered frame {}: {message}",
+            state.frame_index
+        )
     })
 }
 
@@ -3546,7 +3770,10 @@ mod recording_readiness_tests {
     }
 
     fn pictures_in_flight(world: &World) -> usize {
-        world.resource::<OfflineRecordingState>().pending_frames.len()
+        world
+            .resource::<OfflineRecordingState>()
+            .pending_frames
+            .len()
     }
 
     /// Counts the seconds granted to the recording clock.
@@ -3602,7 +3829,11 @@ mod recording_readiness_tests {
         count_grants(&mut world);
         world.run_system_once(drive_offline_clock).unwrap();
         world.flush();
-        assert_eq!(pictures_in_flight(&world), 1, "the first picture is of the scene as found");
+        assert_eq!(
+            pictures_in_flight(&world),
+            1,
+            "the first picture is of the scene as found"
+        );
         assert_eq!(world.resource::<Grants>().0, vec![1.0 / 30.0]);
 
         // The clock has not applied the grant yet: no picture, no second grant.
@@ -3619,7 +3850,9 @@ mod recording_readiness_tests {
         assert_eq!(pictures_in_flight(&world), 2);
         assert_eq!(world.resource::<Grants>().0.len(), 2);
         assert_eq!(
-            world.resource::<OfflineRecordingState>().last_capture_sim_tick,
+            world
+                .resource::<OfflineRecordingState>()
+                .last_capture_sim_tick,
             Some(12)
         );
     }
@@ -3678,7 +3911,11 @@ mod recording_readiness_tests {
         assert!(world.resource::<Grants>().0.is_empty());
         world.run_system_once(drive_offline_clock).unwrap();
         world.flush();
-        assert_eq!(pictures_in_flight(&world), 1, "nothing is asked for past the limit");
+        assert_eq!(
+            pictures_in_flight(&world),
+            1,
+            "nothing is asked for past the limit"
+        );
     }
 
     #[test]
@@ -3692,7 +3929,10 @@ mod recording_readiness_tests {
         assert!(world.resource::<Grants>().0.is_empty());
         world.run_system_once(drive_offline_clock).unwrap();
         world.flush();
-        assert!(world.resource::<Grants>().0.is_empty(), "the picture is in flight");
+        assert!(
+            world.resource::<Grants>().0.is_empty(),
+            "the picture is in flight"
+        );
 
         // Delivered: one grant, and no picture in the frame that grants.
         let mut state = world.resource_mut::<OfflineRecordingState>();
@@ -3709,10 +3949,8 @@ mod recording_readiness_tests {
         let mut world = World::new();
         let first = world.spawn_empty().id();
         let second = world.spawn_empty().id();
-        let directory = std::env::temp_dir().join(format!(
-            "lunco-capture-order-{}",
-            std::process::id()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("lunco-capture-order-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         world.insert_resource(OfflineRecordingState {
             active: true,
@@ -3743,7 +3981,10 @@ mod recording_readiness_tests {
         });
         world.flush();
         let state = world.resource::<OfflineRecordingState>();
-        assert_eq!(state.frame_index, 0, "the later picture waits for the earlier one");
+        assert_eq!(
+            state.frame_index, 0,
+            "the later picture waits for the earlier one"
+        );
         assert_eq!(state.pending_frames.len(), 2);
 
         world.trigger(ScreenshotCaptured {
@@ -3883,6 +4124,245 @@ mod recording_readiness_tests {
     }
 
     #[test]
+    fn a_failed_mapping_fails_the_take_that_numbered_the_frame() {
+        use bevy::render::render_resource::BufferAsyncError;
+        for window in [false, true] {
+            let mut world = World::new();
+            let earlier = world.spawn_empty().id();
+            let request = if window {
+                world.spawn(Screenshot::primary_window()).id()
+            } else {
+                world.spawn(Readback::texture(Handle::default())).id()
+            };
+            let unrelated = world.spawn(Readback::texture(Handle::default())).id();
+            world.insert_resource(OfflineRecordingState {
+                active: true,
+                frame_index: 4,
+                pending_frames: [earlier, request].into(),
+                ..Default::default()
+            });
+            world.add_observer(fail_texture_readback);
+            world.add_observer(fail_window_screenshot);
+
+            // Another consumer's readback is not the recorder's to fail.
+            world.trigger(ReadbackFailed {
+                entity: unrelated,
+                error: BufferAsyncError,
+            });
+            world.flush();
+            assert!(world.get_entity(unrelated).is_ok());
+            assert!(!world.contains_resource::<OfflineRecordingFailure>());
+
+            if window {
+                world.trigger(ScreenshotFailed {
+                    entity: request,
+                    error: BufferAsyncError,
+                });
+            } else {
+                world.trigger(ReadbackFailed {
+                    entity: request,
+                    error: BufferAsyncError,
+                });
+            }
+            world.flush();
+            assert!(world.get_entity(request).is_err());
+            let failure = &world.resource::<OfflineRecordingFailure>().0;
+            assert!(
+                failure.contains("numbered frame 5 could not be read back"),
+                "{failure}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_mapping_fails_its_capture_and_a_mapped_one_still_delivers() {
+        use bevy::render::render_resource::BufferAsyncError;
+        #[derive(Resource, Default)]
+        struct Reported(Vec<String>);
+        #[derive(Resource, Default)]
+        struct Delivered(Vec<Entity>);
+        let mut world = World::new();
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<OfflineRecordingState>();
+        world.init_resource::<Reported>();
+        world.init_resource::<Delivered>();
+        world.add_observer(
+            |event: On<lunco_telemetry_core::TelemetryEvent>, mut reported: ResMut<Reported>| {
+                use lunco_telemetry_core::TelemetryValue;
+                let TelemetryValue::Map(data) = &event.data else {
+                    return;
+                };
+                let Some(TelemetryValue::String(request)) = data.get("request") else {
+                    return;
+                };
+                reported.0.push(format!("{request}: {}", event.name));
+            },
+        );
+        world.add_observer(
+            |event: On<ScreenshotCaptured>, mut delivered: ResMut<Delivered>| {
+                delivered.0.push(event.entity);
+            },
+        );
+        world.add_observer(forward_texture_readback);
+        world.add_observer(fail_texture_readback);
+        world.add_observer(fail_window_screenshot);
+        world.add_observer(deliver_screenshot);
+        let target = world.resource_mut::<Assets<Image>>().add(Image::new_fill(
+            Extent3d {
+                width: 2,
+                height: 2,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            &[255, 255, 255, 255],
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        ));
+        let measure = |request: &str| PendingCapture {
+            correlation_id: None,
+            completion_correlation_id: None,
+            save_path: None,
+            region: None,
+            evidence: None,
+            measure: Some(MeasureRequest {
+                request: request.into(),
+                threshold: 0.5,
+            }),
+        };
+        let lost = world
+            .spawn((Readback::texture(target.clone()), measure("lost")))
+            .id();
+        let lost_window = world
+            .spawn((Screenshot::primary_window(), measure("lost window")))
+            .id();
+        let shown = world
+            .spawn((Readback::texture(target), measure("shown")))
+            .id();
+
+        world.trigger(ReadbackFailed {
+            entity: lost,
+            error: BufferAsyncError,
+        });
+        world.flush();
+        world.trigger(ScreenshotFailed {
+            entity: lost_window,
+            error: BufferAsyncError,
+        });
+        world.flush();
+        // Two rows of two RGBA pixels, each row padded to the copy alignment.
+        let row = RenderDevice::align_copy_bytes_per_row(2 * 4);
+        world.trigger(ReadbackComplete {
+            entity: shown,
+            data: vec![255; 2 * row],
+        });
+        world.flush();
+
+        assert_eq!(
+            world.resource::<Reported>().0,
+            [
+                "lost: viewport.image.failed",
+                "lost window: viewport.image.failed",
+                "shown: viewport.image.measured",
+            ]
+        );
+        assert_eq!(
+            world.resource::<Delivered>().0,
+            [shown],
+            "a failed mapping delivers no image"
+        );
+        assert!(world.get_entity(lost).is_err());
+        assert!(world.get_entity(lost_window).is_err());
+    }
+
+    #[test]
+    fn a_stopped_renderer_fails_the_captures_that_wait_for_it() {
+        use bevy::ecs::system::RunSystemOnce;
+        #[derive(Resource, Default)]
+        struct Reported(Vec<String>);
+        let mut world = World::new();
+        world.init_resource::<Reported>();
+        world.init_resource::<lunco_core::RuntimeDiagnostics>();
+        world.add_observer(
+            |event: On<lunco_telemetry_core::TelemetryEvent>, mut reported: ResMut<Reported>| {
+                reported.0.push(event.name.clone());
+            },
+        );
+        world.add_observer(cancel_pending_capture);
+        let capture = || PendingCapture {
+            correlation_id: None,
+            completion_correlation_id: None,
+            save_path: None,
+            region: None,
+            evidence: None,
+            measure: Some(MeasureRequest {
+                request: "shown".into(),
+                threshold: 0.5,
+            }),
+        };
+        let texture = world
+            .spawn((Readback::texture(Handle::default()), capture()))
+            .id();
+        let submitted = world
+            .spawn((Screenshot::primary_window(), Capturing, capture()))
+            .id();
+
+        world
+            .run_system_once(fail_captures_of_a_stopped_renderer)
+            .unwrap();
+        assert!(world.resource::<Reported>().0.is_empty());
+        assert!(world.get::<PendingCapture>(texture).is_some());
+
+        world
+            .resource_mut::<lunco_core::RuntimeDiagnostics>()
+            .findings
+            .push(lunco_core::RuntimeDiagnostic {
+                code: "presentation-stopped".into(),
+                severity: lunco_core::DiagnosticSeverity::Error,
+                producer: lunco_render::RENDER_RECOVERY_DIAGNOSTIC_PRODUCER.into(),
+                subject: "renderer".into(),
+                message: "the GPU device was lost".into(),
+            });
+        // The second run finds nothing left to fail.
+        for _ in 0..2 {
+            world
+                .run_system_once(fail_captures_of_a_stopped_renderer)
+                .unwrap();
+            assert_eq!(
+                world.resource::<Reported>().0,
+                ["viewport.image.failed", "viewport.image.failed"]
+            );
+        }
+        assert!(world.get_entity(texture).is_err());
+        // Bevy still owns a submitted window screenshot; only the request ends.
+        assert!(world.get_entity(submitted).is_ok());
+        assert!(world.get::<PendingCapture>(submitted).is_none());
+    }
+
+    #[test]
+    fn the_start_line_names_the_lens_effects_of_the_take() {
+        assert_eq!(lens_effects(None), "none");
+        let open = lunco_render::CameraLens {
+            f_stop: 2.8,
+            focal_length: 0.035,
+            sensor_height: 0.024,
+            focus_distance: 72.0,
+        };
+        assert_eq!(
+            lens_effects(Some(&open)),
+            "depth of field (f/2.8, focus at 72.00 m)"
+        );
+        let unfocused = lunco_render::CameraLens {
+            focus_distance: 0.0,
+            ..open
+        };
+        assert_eq!(
+            lens_effects(Some(&unfocused)),
+            "none",
+            "a lens without a solved focus is a pinhole"
+        );
+    }
+
+    #[test]
     fn unrelated_gpu_readback_does_not_belong_to_capture() {
         let mut world = World::new();
         world.init_resource::<Assets<Image>>();
@@ -3907,9 +4387,9 @@ mod recording_readiness_tests {
         let texture = world.spawn(Readback::texture(Handle::default())).id();
         world
             .run_system_once(move |mut commands: Commands| {
-                retire_numbered_request(&mut commands, submitted);
-                retire_numbered_request(&mut commands, unsubmitted);
-                retire_numbered_request(&mut commands, texture);
+                retire_request(&mut commands, submitted);
+                retire_request(&mut commands, unsubmitted);
+                retire_request(&mut commands, texture);
             })
             .unwrap();
         assert!(world.get_entity(unsubmitted).is_err());
@@ -3962,17 +4442,24 @@ mod recording_readiness_tests {
         for _ in 0..4 {
             world.run_system_once(report_recording_progress).unwrap();
         }
-        world.resource_mut::<OfflineRecordingProgress>().picture_done();
+        world
+            .resource_mut::<OfflineRecordingProgress>()
+            .picture_done();
         for _ in 0..2 {
             world.run_system_once(report_recording_progress).unwrap();
         }
-        world.resource_mut::<OfflineRecordingProgress>().picture_done();
+        world
+            .resource_mut::<OfflineRecordingProgress>()
+            .picture_done();
         let progress = world.resource::<OfflineRecordingProgress>();
         assert_eq!(progress.frames_last_picture, 2);
         assert_eq!(progress.frames_total, 6);
         let summary = progress.summary(2).expect("two pictures were written");
         assert!(summary.contains("2 pictures") && summary.contains("3.0 app frames a picture"));
-        assert!(progress.summary(0).is_none(), "a take without pictures has no mean");
+        assert!(
+            progress.summary(0).is_none(),
+            "a take without pictures has no mean"
+        );
 
         // The next take starts its counts again.
         world.resource_mut::<OfflineRecordingState>().active = false;
@@ -4027,13 +4514,19 @@ mod recording_readiness_tests {
             last_blocker: None,
         });
         let (armed, mut main) = holds(main);
-        assert!(armed, "an armed take waits for the card while the scene loads");
+        assert!(
+            armed,
+            "an armed take waits for the card while the scene loads"
+        );
         main.remove_resource::<PendingShotStart>();
         main.resource_mut::<OfflineRecordingState>().active = true;
         let (active, mut main) = holds(main);
         assert!(active);
         main.resource_mut::<OfflineRecordingState>().active = false;
-        assert!(!holds(main).0, "a finished take lets frames run freely again");
+        assert!(
+            !holds(main).0,
+            "a finished take lets frames run freely again"
+        );
     }
 
     #[test]
@@ -4051,10 +4544,7 @@ mod recording_readiness_tests {
             .spawn((Camera::default(), RenderTarget::Image(image.into())))
             .id();
         let other = world
-            .spawn((
-                Camera::default(),
-                RenderTarget::Image(other_image.into()),
-            ))
+            .spawn((Camera::default(), RenderTarget::Image(other_image.into())))
             .id();
         let mut cameras = world.query();
         // What the renderer is handed, and what the main World has afterwards.
@@ -4063,25 +4553,51 @@ mod recording_readiness_tests {
             let mut extracted = false;
             extract_admitted_views(world, &mut cameras, |world| {
                 extracted = world.get::<Camera>(capture).unwrap().is_active;
-                assert!(world.get::<Camera>(other).unwrap().is_active, "other images keep drawing");
+                assert!(
+                    world.get::<Camera>(other).unwrap().is_active,
+                    "other images keep drawing"
+                );
             });
             let camera = world.entity(capture).get_ref::<Camera>().unwrap();
-            assert!(!camera.is_changed() || camera.is_added(), "the camera is not marked as changed");
+            assert!(
+                !camera.is_changed() || camera.is_added(),
+                "the camera is not marked as changed"
+            );
             (extracted, camera.is_active)
         };
 
-        assert_eq!(frame(&mut world), (true, true), "no take: every frame is drawn");
+        assert_eq!(
+            frame(&mut world),
+            (true, true),
+            "no take: every frame is drawn"
+        );
         world.clear_trackers();
 
         world.resource_mut::<OfflineRecordingState>().active = true;
-        assert_eq!(frame(&mut world), (false, true), "the simulation steps: nothing is drawn");
+        assert_eq!(
+            frame(&mut world),
+            (false, true),
+            "the simulation steps: nothing is drawn"
+        );
 
         world.resource_mut::<OfflineRecordingState>().requested = 1;
-        assert_eq!(frame(&mut world), (true, true), "the frame that asks for a picture draws it");
-        assert_eq!(frame(&mut world), (false, true), "the readback returns: nothing is drawn");
+        assert_eq!(
+            frame(&mut world),
+            (true, true),
+            "the frame that asks for a picture draws it"
+        );
+        assert_eq!(
+            frame(&mut world),
+            (false, true),
+            "the readback returns: nothing is drawn"
+        );
 
         world.resource_mut::<OfflineRecordingState>().requested = 2;
-        assert_eq!(frame(&mut world), (true, true), "the next picture is drawn in its own frame");
+        assert_eq!(
+            frame(&mut world),
+            (true, true),
+            "the next picture is drawn in its own frame"
+        );
         assert_eq!(frame(&mut world), (false, true));
 
         world.resource_mut::<OfflineRecordingState>().active = false;

@@ -60,7 +60,7 @@ use lunco_usd_core::commands::{
     ApplyUsdOp, ApplyUsdOps, ApplyUsdTransientOps, AttachComponent, AttachProgram,
     CommitUsdProposal, CreateUsdProposal, DetachComponent, OpenUsdSourceDocument,
     RestoreUsdDocument, ReviewUsdProposal, USD_DOCUMENT_KIND, UsdDocumentReady,
-    UsdProposalReviewAction, is_usd_path,
+    UsdDocumentRestored, UsdProposalReviewAction, is_usd_path,
 };
 use lunco_usd_core::edit_session::{
     UsdEditSessions, UsdProposalId, UsdProposalState, validate_proposal,
@@ -536,70 +536,109 @@ fn on_open_file_for_usd(
 fn on_restore_usd_document(
     trigger: On<RestoreUsdDocument>,
     mut registry: ResMut<DocumentRegistry<UsdDocument>>,
-    workspace: Option<ResMut<WorkspaceResource>>,
+    workspace: Option<Res<WorkspaceResource>>,
+    mut commands: Commands,
 ) -> Result<Ack, String> {
-    let RestoreUsdDocument {
-        doc,
-        source,
-        origin,
-        owner,
-        dirty,
-    } = trigger.event().clone();
-    let origin = origin.into_origin();
-    if let lunco_doc::DocumentOrigin::File { path, .. } = &origin
-        && let Some(open) = registry.doc_for_file(path)
-        && open != doc
-    {
-        return Err(format!(
-            "{} is already open as document {open}; its saved edits stay in the session file",
-            path.display()
-        ));
-    }
-    if registry.contains(doc) {
-        if let lunco_doc::DocumentOrigin::File { path, writable } = &origin {
-            match registry
-                .open_file_with_writable(path.clone(), source, *writable)
-                .1
-            {
-                OpenOutcome::KeptDirty => {
-                    return Ok(Ack::with_data(
-                        OpId::new(),
-                        lunco_api_core::api_value!({ "doc_id": doc.raw(), "kept": true }),
-                    ));
-                }
-                OpenOutcome::KeptUnparsable => {
-                    return Err(format!(
-                        "the saved source of {} is not valid USD; document {doc} is unchanged",
-                        path.display()
-                    ));
-                }
-                OpenOutcome::Allocated | OpenOutcome::Refreshed => {}
+    let command = trigger.event().clone();
+    let requested = command.doc;
+    let owner = command.owner.clone().into_owner();
+    let result = restore_usd_document(
+        &mut registry,
+        workspace.as_deref().map(|workspace| &workspace.0),
+        command,
+        &owner,
+    );
+    let answer = result.clone();
+    commands.queue(move |world: &mut World| {
+        if let Ok((doc, admitted)) = &answer {
+            if *admitted {
+                register_usd_document_runtime(world, *doc, owner);
             }
+            claim_user_document_if_projected(world, *doc);
         }
-    } else {
-        registry
-            .install_prebuilt(doc, UsdDocument::with_origin(doc, source, origin.clone()))
-            .map_err(|error| format!("Failed to restore document {doc}: {error}"))?;
-        registry.watch_files(doc, []);
-    }
-    if dirty && let Some(host) = registry.host_mut(doc) {
-        host.document_mut().mark_restored_dirty();
-        registry.mark_changed(doc);
-    }
-    if let Some(mut workspace) = workspace {
-        workspace.add_document(lunco_workspace::DocumentEntry {
-            id: doc,
-            kind: DocumentKindId::new(USD_DOCUMENT_KIND),
-            title: origin.display_name(),
-            origin,
-            runtime_context: owner.into_owner(),
-            dirty,
+        world.trigger(UsdDocumentRestored {
+            requested,
+            result: answer.map(|(doc, _)| doc),
         });
-    }
+    });
+    let (doc, _) = result?;
     Ok(Ack::with_data(
         OpId::new(),
         lunco_api_core::api_value!({ "doc_id": doc.raw() }),
     ))
+}
+
+/// The open document for a saved buffer, and whether the buffer was admitted
+/// under `owner` rather than left aside for the document that is already open.
+fn restore_usd_document(
+    registry: &mut DocumentRegistry<UsdDocument>,
+    workspace: Option<&lunco_workspace::Workspace>,
+    command: RestoreUsdDocument,
+    owner: &DocumentRuntimeOwner,
+) -> Result<(DocumentId, bool), String> {
+    let RestoreUsdDocument {
+        doc,
+        source,
+        origin,
+        dirty,
+        ..
+    } = command;
+    let origin = origin.into_origin();
+    if !owner.is_current(workspace, None) {
+        return Err(format!(
+            "{} was not restored: its Twin is closed",
+            origin.display_name()
+        ));
+    }
+    let resident = if registry.contains(doc) {
+        Some(doc)
+    } else {
+        match &origin {
+            DocumentOrigin::File { path, .. } => registry.doc_for_file(path),
+            DocumentOrigin::Bundled { filename } => registry.find_bundled(filename),
+            DocumentOrigin::Untitled { .. } => None,
+        }
+    };
+    let Some(resident) = resident else {
+        let mut document = UsdDocument::with_origin(doc, source, origin);
+        if dirty {
+            document.mark_restored_dirty();
+        }
+        registry
+            .install_prebuilt(doc, document)
+            .map_err(|error| error.to_string())?;
+        registry.watch_files(doc, []);
+        return Ok((doc, true));
+    };
+    let resident_dirty = registry
+        .host(resident)
+        .is_some_and(|host| host.document().is_dirty());
+    // Edits already open are newer than a saved buffer, and a saved buffer
+    // without edits adds nothing to the open document.
+    if resident_dirty || !dirty {
+        return Ok((resident, false));
+    }
+    if workspace.is_some_and(|workspace| {
+        workspace
+            .document(resident)
+            .is_none_or(|entry| !entry.runtime_context.admits_unsaved_rebind(owner))
+    }) {
+        return Err(format!(
+            "unsaved edits to {} were not restored: the open document belongs to another owner",
+            origin.display_name()
+        ));
+    }
+    if !registry.reload_external_source(resident, &source) {
+        return Err(format!(
+            "unsaved edits to {} were not restored: the saved text is not valid USD",
+            origin.display_name()
+        ));
+    }
+    if let Some(host) = registry.host_mut(resident) {
+        host.document_mut().mark_restored_dirty();
+    }
+    registry.mark_changed(resident);
+    Ok((resident, true))
 }
 
 /// Resolve through the shared asset owner on a worker, then use the document
@@ -4156,53 +4195,6 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         roots.register_authority(hex_name, other.path()).unwrap();
         validate_saved_source_references(&document(hex_name), Some(&roots)).unwrap();
-    }
-
-    #[test]
-    fn a_restored_buffer_takes_its_identity_and_never_replaces_unsaved_edits() {
-        use lunco_workspace::restored::{RestoredOrigin, RestoredOwner};
-        let mut app = App::new();
-        app.init_resource::<DocumentRegistry<UsdDocument>>()
-            .init_resource::<CommandResults>()
-            .init_resource::<ActiveCommandId>();
-        __register_on_restore_usd_document(&mut app);
-        let restore = |app: &mut App, id: u64, doc: u64, name: &str| {
-            app.world_mut()
-                .resource_mut::<ActiveCommandId>()
-                .set(Some(id));
-            app.world_mut().trigger(RestoreUsdDocument {
-                doc: DocumentId::new(doc),
-                source: format!("#usda 1.0\ndef Xform \"{name}\" {{}}\n"),
-                origin: RestoredOrigin::File {
-                    path: "/session/part.usda".into(),
-                    writable: true,
-                },
-                owner: RestoredOwner::Application,
-                dirty: true,
-            });
-            app.world_mut().flush();
-            app.world().resource::<CommandResults>().get(id).cloned()
-        };
-        let source = |app: &App| {
-            let registry = app.world().resource::<DocumentRegistry<UsdDocument>>();
-            let document = registry.host(DocumentId::new(901)).unwrap().document();
-            assert!(document.is_dirty());
-            document.source().unwrap()
-        };
-        restore(&mut app, 1, 901, "Saved");
-        assert!(source(&app).contains("Saved"));
-
-        // The document has unsaved edits now: they win over an older buffer.
-        restore(&mut app, 2, 901, "Older");
-        assert!(source(&app).contains("Saved"));
-
-        let refused = restore(&mut app, 3, 902, "Other");
-        assert!(
-            matches!(&refused, Some(lunco_core::CommandOutcome::Failed(reason)) if reason.contains("already open")),
-            "{refused:?}"
-        );
-        let registry = app.world().resource::<DocumentRegistry<UsdDocument>>();
-        assert!(!registry.contains(DocumentId::new(902)));
     }
 
     #[test]

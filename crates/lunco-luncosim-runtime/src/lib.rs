@@ -600,7 +600,24 @@ fn bind_dataset_plan_policy(
     );
 }
 
-/// Run the production headless server.
+/// What this build of the runtime gives a launch: the compiled features that
+/// decide which launch options are available, and the default ports that the
+/// help names. A launcher that links the window application sets `ui` and
+/// `offscreen` itself.
+pub fn launch_build() -> lunco_luncosim_core::launch_options::Build {
+    lunco_luncosim_core::launch_options::Build {
+        ui: false,
+        offscreen: false,
+        http_api: cfg!(all(feature = "transport-http", not(target_arch = "wasm32"))),
+        networking: cfg!(feature = "networking"),
+        datasets: cfg!(feature = "datasets"),
+        default_api_port: lunco_api_contracts::DEFAULT_API_PORT,
+        default_host_port: lunco_core_session::DEFAULT_HOST_PORT,
+    }
+}
+
+/// Run the production headless server. The launcher has checked the command
+/// line and answered `--help` and `--version` before it calls this.
 pub fn run_headless() -> lunco_luncosim_core::AppExit {
     let args: Vec<String> = std::env::args().collect();
     let mode = if args.iter().any(|arg| arg == "--headless-max-speed") {
@@ -609,12 +626,6 @@ pub fn run_headless() -> lunco_luncosim_core::AppExit {
         "headless"
     };
     lunco_luncosim_core::log_build_identity(mode);
-    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!(
-            "luncosim-server — headless LunCoSim runtime\n\nUsage: luncosim-server [--version] [--api PORT] [--scene PATH] [--load-default-scene | --no-load-default-scene] [--headless-max-speed] [--host [PORT] | --connect ADDRESS] [--datasets]\n\nNetworking is idle unless --host or --connect is supplied.\n--datasets installs dataset provisioning, so the API's RequestDataset,\nProcessDataset and CancelDataset download and prepare engine and Twin data."
-        );
-        return lunco_luncosim_core::AppExit::Success;
-    }
     let execution_mode = if args.iter().any(|arg| arg == "--headless-max-speed") {
         lunco_core_runtime::SimulationExecutionMode::MaxSpeed
     } else {

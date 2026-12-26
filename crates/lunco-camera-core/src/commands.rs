@@ -207,6 +207,11 @@ pub struct SetPivotCameraLimits {
 /// its scripts' viewport rays and pivot reads use. Positions are metres and
 /// angles radians in the active physics frame. A pivot view is
 /// `[x, y, z, yaw, pitch, distance]`.
+///
+/// The same frame's viewport positions of the entities the simulation asked
+/// for travel with it and answer
+/// [`ViewportPositionRequests`](crate::ViewportPositionRequests). They are
+/// logical pixels of the window, as `Camera::world_to_viewport` gives them.
 #[Command(default, simulation)]
 pub struct PresentSceneCamera {
     /// Whether a scene camera is shown; the view fields are ignored otherwise.
@@ -225,6 +230,13 @@ pub struct PresentSceneCamera {
     pub pivot_goal: Option<[f64; 6]>,
     /// Whether a timed pivot move runs.
     pub pivot_flying: bool,
+    /// The simulation's request set the viewport positions answer.
+    pub positions_revision: u64,
+    /// API ids of the requested entities this frame drew in front of the
+    /// camera.
+    pub position_ids: Vec<u64>,
+    /// Their viewport positions, `x, y` for each of `position_ids`.
+    pub positions: Vec<f32>,
 }
 
 /// Leave the pivot mode for free flight, keeping the current view.

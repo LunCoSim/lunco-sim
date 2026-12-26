@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    defaultPrim = "AxleInertiaTooSmallLint"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "AxleInertiaTooSmallLint" (
+    doc = "Runner of the lint gate for an axle inertia too small for its motor coupling."
+)
+{
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/axle_inertia_too_small_lint.rhai@
+    }
+}

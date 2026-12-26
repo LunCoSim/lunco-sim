@@ -52,6 +52,10 @@ native API transport. Use `--api PORT` for the documented loopback endpoint or
 `--api-url URL` for an explicitly configured HTTP API base URL. Build with the
 `rhai-tls` feature when that URL uses HTTPS.
 
+After the subcommands and `--validate` are dispatched, the launcher checks the remaining
+command line against `lunco_luncosim_core::launch_options`. An unknown option ends the
+launch with exit code 1; `luncosim --help` lists every option.
+
 | Name | Purpose |
 |---|---|
 | `luncosim` | The windowed GUI app |
@@ -82,7 +86,7 @@ does not duplicate component geometry or requirements.
 
 - **Level 1 (Foundation)**: `lunco-core`, `lunco-assets-core`
 - **Level 2 (Domain Logic)**: `lunco-celestial`, `lunco-mobility`, `lunco-usd-commands`
-- **Level 3 (Software)**: `lunco-obc`, `lunco-controller`
+- **Level 3 (Software)**: `lunco-hardware`, `lunco-controller`
 - **Level 4 (Workflow)**: `lunco-ui`, `lunco-workbench`
 - **Level 5 (Application)**: `lunco-luncosim-core`, `lunco-luncosim-simulation`, `lunco-luncosim` (this crate),
   `luncosim`, `lunco-luncosim-server`

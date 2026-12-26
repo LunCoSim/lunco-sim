@@ -248,7 +248,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: LunCoSim/velopack
-          ref: a968b15b422a3de0722e08992e83dda5d3d71a91
+          ref: a1ad037adea882fb147fa1fc0e16d231723fb347
           path: .ci-velopack
           fetch-depth: 0
 

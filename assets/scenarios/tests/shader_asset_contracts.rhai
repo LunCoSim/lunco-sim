@@ -73,11 +73,16 @@ fn empty_usd_lint_facts(shader_interface) {
     facts.collision_enabled_without_api = [];
     facts.telemetry_declarations = [];
     facts.mass_parts = [];
+    facts.mass_inertia = [];
+    facts.nested_gprims = [];
+    facts.model_kinds = [];
+    facts.unregistered_properties = [];
     facts.site_gravity_anchors = [];
     facts.celestial_bodies = [];
     facts.shader_interfaces = [shader_interface];
     let stage = #{};
     stage.meters_per_unit_authored = true;
+    stage.meters_per_unit = 1.0;
     stage.fixed_hz = 60.0;
     stage.physics_substeps = 1;
     stage.substep_dt = 1.0 / 60.0;
@@ -209,6 +214,7 @@ fn on_tick(me, ctx) {
         #{ name: "site_authored_surface_on", type: "F32" },
         #{ name: "authored_normal_on", type: "F32" },
         #{ name: "terrain_geometry_on", type: "F32" },
+        #{ name: "regolith_detail_strength", type: "F32" },
     ], this.preflight.reports) { failures.push(failure); }
     for failure in schema_checks("lunco://shaders/terrain_geomorph.wesl", [
         #{ name: "regolith_detail_on", type: "F32" },
@@ -217,11 +223,13 @@ fn on_tick(me, ctx) {
         #{ name: "derived_surface_on", type: "F32" },
         #{ name: "authored_surface_on", type: "F32" },
         #{ name: "terrain_geometry_on", type: "F32" },
+        #{ name: "regolith_detail_strength", type: "F32" },
     ], this.preflight.reports) { failures.push(failure); }
     for failure in schema_checks("lunco://shaders/regolith.wesl", [
         #{ name: "regolith_detail_on", type: "F32" },
         #{ name: "detail_tile_size_m", type: "F32" },
         #{ name: "detail_albedo_mean", type: "F32" },
+        #{ name: "regolith_detail_strength", type: "F32" },
         #{ name: "roughness", type: "F32" },
     ], this.preflight.reports) { failures.push(failure); }
     for failure in schema_checks("lunco://shaders/terrain_debug.wesl", [

@@ -10,14 +10,22 @@
 //!     uniform token lunco:cameraPose = "aimed"
 //!     rel lunco:cameraAim:target = </Scene/Ship>       # what it looks at
 //!     float2 lunco:cameraAim:framing = (0, 0.3)        # where the target sits in the picture
-//!     uniform token lunco:cameraAim:up = "scene"       # "scene" | "target" | "anchor"
+//!     uniform token lunco:cameraAim:up = "scene"       # "scene" | "vertical" | "target" | "anchor"
 //!
 //!     # Optional: keep a place relative to a prim instead of the authored place.
 //!     rel lunco:cameraAim:anchor = </Scene/Ship>
 //!     double3 lunco:cameraAim:offset = (60, 10, 0)     # stage units, from the anchor's origin
-//!     uniform token lunco:cameraAim:offsetAxes = "scene"   # "scene" | "anchor"
+//!     uniform token lunco:cameraAim:offsetAxes = "scene"   # "scene" | "vertical" | "anchor"
+//!
+//!     # Needed by "vertical": the body whose centre is down.
+//!     rel lunco:cameraAim:body = </Scene/Earth>
 //! }
 //! ```
+//!
+//! **Which prims.** The target, the anchor and the body are prims with a place
+//! in the scene. A celestial body declaration (`LunCoCelestialBodyAPI`) stands
+//! for the body its owner placed from the ephemeris: the camera looks at, or
+//! keeps its place from, the body itself.
 //!
 //! **Where the eye is.** Without an anchor the camera keeps its authored place
 //! in its authored parent: under a static prim it stands still, under a moving
@@ -25,13 +33,18 @@
 //! anchor the eye is the anchor's origin plus the offset. `offsetAxes = "scene"`
 //! measures that offset along the axes of the scene's frame, so the camera
 //! keeps its place beside a tumbling vehicle without turning with it;
-//! `"anchor"` measures it along the anchor's own axes.
+//! `"anchor"` measures it along the anchor's own axes. `"vertical"` measures it
+//! along the local vertical frame at the anchor: `+X` east, `+Y` away from the
+//! body's centre, `-Z` north, so a camera keeps its height and its bearing
+//! from a vehicle on its way round a planet.
 //!
 //! **Where it looks.** At the target's origin, turned so that the origin lands
 //! at `framing` in the picture: fractions of half the picture's width and
 //! height from its centre, `+x` right and `+y` up, so `(0, 0)` is the centre and
 //! `(0, 0.3)` puts the target above it. The horizon stays level with respect to
-//! the chosen up: the scene frame's `+Y`, the target's own `+Y`, or the anchor's.
+//! the chosen up: the scene frame's `+Y`, the local vertical at the eye (away
+//! from the centre of `lunco:cameraAim:body`), the target's own `+Y`, or the
+//! anchor's.
 //!
 //! **One writer, one step.** `aimed` is a pose authority like `mounted` and a
 //! camera path: [`aim_cameras`] is the only writer of the camera's `Transform`
@@ -66,6 +79,8 @@ pub const AIM_OFFSET: &str = "lunco:cameraAim:offset";
 pub const AIM_OFFSET_AXES: &str = "lunco:cameraAim:offsetAxes";
 /// Whether the lens focuses on the target.
 pub const AIM_FOCUS: &str = "lunco:cameraAim:focus";
+/// The body whose centre is down for the local vertical.
+pub const AIM_BODY: &str = "lunco:cameraAim:body";
 
 /// Which way is up in an aimed camera's picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Reflect)]
@@ -74,6 +89,9 @@ pub enum AimUp {
     /// that stands on the ground.
     #[default]
     Scene,
+    /// Away from the centre of the aim's body, at the eye: the local vertical
+    /// wherever the camera is around that body.
+    Vertical,
     /// The target's own `+Y`.
     Target,
     /// The `+Y` of the anchor, or of the authored parent when there is none.
@@ -86,6 +104,9 @@ pub enum AimAxes {
     /// The frame the anchor lives in: the camera does not turn with the anchor.
     #[default]
     Scene,
+    /// The local vertical frame of the aim's body at the anchor: `+X` east,
+    /// `+Y` away from the body's centre, `-Z` north.
+    Vertical,
     /// The anchor's own axes: the camera is rigid with the anchor.
     Anchor,
 }
@@ -109,6 +130,8 @@ pub struct CameraAim {
     /// The lens focuses on the target: its distance along the optical axis
     /// replaces the authored `focusDistance` every frame.
     pub focus: bool,
+    /// Prim path of the body whose centre is down, when one is authored.
+    pub body: Option<String>,
 }
 
 /// An aimed camera realised as a grid-direct follower.
@@ -146,16 +169,42 @@ pub fn read_camera_aim(
         ));
     }
 
-    let up = match token(reader, path, AIM_UP, "scene", &["scene", "target", "anchor"])?.as_str() {
+    let up = match token(
+        reader,
+        path,
+        AIM_UP,
+        "scene",
+        &["scene", "vertical", "target", "anchor"],
+    )?
+    .as_str()
+    {
+        "vertical" => AimUp::Vertical,
         "target" => AimUp::Target,
         "anchor" => AimUp::Anchor,
         _ => AimUp::Scene,
     };
-    let offset_axes =
-        match token(reader, path, AIM_OFFSET_AXES, "scene", &["scene", "anchor"])?.as_str() {
-            "anchor" => AimAxes::Anchor,
-            _ => AimAxes::Scene,
-        };
+    let offset_axes = match token(
+        reader,
+        path,
+        AIM_OFFSET_AXES,
+        "scene",
+        &["scene", "vertical", "anchor"],
+    )?
+    .as_str()
+    {
+        "vertical" => AimAxes::Vertical,
+        "anchor" => AimAxes::Anchor,
+        _ => AimAxes::Scene,
+    };
+
+    let body = reader
+        .rel_target(path, AIM_BODY)
+        .filter(|body| !body.is_empty());
+    if body.is_none() && (up == AimUp::Vertical || offset_axes == AimAxes::Vertical) {
+        return Err(format!(
+            "the local vertical needs a {AIM_BODY} relationship: the body whose centre is down"
+        ));
+    }
 
     let anchor = reader
         .rel_target(path, AIM_ANCHOR)
@@ -195,6 +244,7 @@ pub fn read_camera_aim(
         offset,
         offset_axes,
         focus,
+        body,
     })
 }
 
@@ -377,10 +427,41 @@ fn live_prim(
     Some(found)
 }
 
+/// The entity whose pose stands for a prim path: the prim's live entity, or
+/// the physical entity a declaration prim is linked to (a celestial body
+/// declaration and the body placed from the ephemeris).
+fn posed_prim(
+    path: &str,
+    cache: &mut HashMap<String, Entity>,
+    q_prims: &Query<(Entity, &UsdPrimPath, Has<CellCoord>), With<Transform>>,
+    q_presence: &Query<&lunco_environment::PhysicalPresence>,
+) -> Option<Entity> {
+    let entity = live_prim(path, cache, q_prims)?;
+    Some(q_presence.get(entity).map_or(entity, |link| link.0))
+}
+
+/// East, north and up of the local vertical frame at `position` of `grid`:
+/// the tangent frame of `body` there, in the grid's axes.
+fn vertical_axes(
+    body: Option<Entity>,
+    grid: Entity,
+    position: DVec3,
+    q_parents: &Query<&ChildOf>,
+    q_grids: &Query<&Grid>,
+    q_spatial: &Query<(Option<&CellCoord>, &Transform), Without<AimedCameraRig>>,
+) -> Option<(DVec3, DVec3, DVec3)> {
+    let (east, north, up) = lunco_celestial_spatial_core::surface_axes_for_grid_position(
+        grid, position, body?, q_parents, q_grids, q_spatial,
+    )?;
+    Some((east.as_dvec3(), north.as_dvec3(), up.as_dvec3()))
+}
+
 /// Place and turn every aimed camera for this frame.
 ///
 /// The eye follows its anchor even while the target is missing; the rotation is
 /// then held, so a target that streams in late does not leave the camera behind.
+/// A local vertical whose body is missing holds what depends on it: the pose
+/// when the offset is measured along it, the rotation when only up is.
 pub fn aim_cameras(
     mut q_cameras: Query<
         (
@@ -397,6 +478,7 @@ pub fn aim_cameras(
         With<SceneCamera>,
     >,
     q_prims: Query<(Entity, &UsdPrimPath, Has<CellCoord>), With<Transform>>,
+    q_presence: Query<&lunco_environment::PhysicalPresence>,
     q_spatial: Query<(Option<&CellCoord>, &Transform), Without<AimedCameraRig>>,
     q_parents: Query<&ChildOf>,
     q_grids: Query<&Grid>,
@@ -412,7 +494,7 @@ pub fn aim_cameras(
 
         // The prim the eye is taken from, its offset and that offset's axes.
         let anchor = match (&aim.anchor, rig.rides) {
-            (Some(path), _) => match live_prim(path, &mut cache, &q_prims) {
+            (Some(path), _) => match posed_prim(path, &mut cache, &q_prims, &q_presence) {
                 Some(entity) => Some((entity, aim.offset, aim.offset_axes)),
                 None => {
                     warn_once!(
@@ -423,6 +505,24 @@ pub fn aim_cameras(
             },
             (None, Some((parent, place))) => Some((parent, place, AimAxes::Anchor)),
             (None, None) => None,
+        };
+
+        // The body whose centre is down, for an aim that uses the local vertical.
+        let body = if aim.up == AimUp::Vertical || matches!(anchor, Some((_, _, AimAxes::Vertical)))
+        {
+            let body = aim
+                .body
+                .as_deref()
+                .and_then(|path| posed_prim(path, &mut cache, &q_prims, &q_presence));
+            if body.is_none() {
+                warn_once!(
+                    "[camera] aimed camera {camera:?}: body {:?} has no live spatial entity; the local vertical is unknown",
+                    aim.body
+                );
+            }
+            body
+        } else {
+            None
         };
 
         let grid_entity = match anchor {
@@ -452,6 +552,19 @@ pub fn aim_cameras(
                 let offset = match axes {
                     AimAxes::Anchor => rotation * offset,
                     AimAxes::Scene => offset,
+                    AimAxes::Vertical => {
+                        let Some((east, north, up)) = vertical_axes(
+                            body,
+                            grid_entity,
+                            position,
+                            &q_parents,
+                            &q_grids,
+                            &q_spatial,
+                        ) else {
+                            continue;
+                        };
+                        east * offset.x + up * offset.y - north * offset.z
+                    }
                 };
                 (position + offset, Some(rotation))
             }
@@ -461,30 +574,38 @@ pub fn aim_cameras(
             continue;
         }
 
-        let target = live_prim(&aim.target, &mut cache, &q_prims).and_then(|entity| {
-            lunco_spatial::coords::pose_in_grid(
-                entity,
-                grid_entity,
-                &q_parents,
-                &q_grids,
-                &q_spatial,
-            )
-        });
+        let target =
+            posed_prim(&aim.target, &mut cache, &q_prims, &q_presence).and_then(|entity| {
+                lunco_spatial::coords::pose_in_grid(
+                    entity,
+                    grid_entity,
+                    &q_parents,
+                    &q_grids,
+                    &q_spatial,
+                )
+            });
         let rotation = match target {
             Some((target_position, target_rotation)) => {
+                // An unknown vertical holds the rotation, as a missing target does.
                 let up = match aim.up {
-                    AimUp::Scene => DVec3::Y,
-                    AimUp::Target => target_rotation * DVec3::Y,
-                    AimUp::Anchor => anchor_rotation.map_or(DVec3::Y, |r| r * DVec3::Y),
+                    AimUp::Scene => Some(DVec3::Y),
+                    AimUp::Vertical => {
+                        vertical_axes(body, grid_entity, eye, &q_parents, &q_grids, &q_spatial)
+                            .map(|(_, _, up)| up)
+                    }
+                    AimUp::Target => Some(target_rotation * DVec3::Y),
+                    AimUp::Anchor => Some(anchor_rotation.map_or(DVec3::Y, |r| r * DVec3::Y)),
                 };
-                aim_rotation(
-                    eye,
-                    target_position,
-                    up,
-                    aim.framing,
-                    half_extent(projection),
-                    transform.rotation.as_dquat() * DVec3::Y,
-                )
+                up.and_then(|up| {
+                    aim_rotation(
+                        eye,
+                        target_position,
+                        up,
+                        aim.framing,
+                        half_extent(projection),
+                        transform.rotation.as_dquat() * DVec3::Y,
+                    )
+                })
             }
             None => {
                 warn_once!(
@@ -595,7 +716,9 @@ mod tests {
         .expect("aimed");
         assert!((rotation * DVec3::NEG_Z).abs_diff_eq(DVec3::Y, 1e-9));
         assert!((rotation * DVec3::Y).abs_diff_eq(previous_up, 1e-9));
-        assert!(aim_rotation(DVec3::ONE, DVec3::ONE, DVec3::Y, Vec2::ZERO, half, DVec3::Y).is_none());
+        assert!(
+            aim_rotation(DVec3::ONE, DVec3::ONE, DVec3::Y, Vec2::ZERO, half, DVec3::Y).is_none()
+        );
     }
 
     fn authored(body: &str) -> Result<CameraAim, String> {
@@ -626,6 +749,15 @@ mod tests {
         assert_eq!(aim.anchor.as_deref(), Some("/Scene/Tower"));
         assert_eq!(aim.offset, DVec3::new(60.0, 10.0, 0.0));
         assert_eq!(aim.offset_axes, AimAxes::Anchor);
+        assert_eq!(aim.body, None);
+
+        let aim = authored(
+            "    rel lunco:cameraAim:target = </Scene/Ship>\n    uniform token lunco:cameraAim:up = \"vertical\"\n    rel lunco:cameraAim:anchor = </Scene/Ship>\n    double3 lunco:cameraAim:offset = (0, 40, 90)\n    uniform token lunco:cameraAim:offsetAxes = \"vertical\"\n    rel lunco:cameraAim:body = </Scene/Earth>",
+        )
+        .expect("aim");
+        assert_eq!(aim.up, AimUp::Vertical);
+        assert_eq!(aim.offset_axes, AimAxes::Vertical);
+        assert_eq!(aim.body.as_deref(), Some("/Scene/Earth"));
     }
 
     #[test]
@@ -656,18 +788,21 @@ mod tests {
                 "    rel lunco:cameraAim:target = </A>\n    rel lunco:cameraAim:anchor = </A>\n    double3 lunco:cameraAim:offset = (0, 0, 0)",
                 AIM_OFFSET,
             ),
+            (
+                "    rel lunco:cameraAim:target = </A>\n    uniform token lunco:cameraAim:up = \"vertical\"",
+                AIM_BODY,
+            ),
+            (
+                "    rel lunco:cameraAim:target = </A>\n    rel lunco:cameraAim:anchor = </A>\n    double3 lunco:cameraAim:offset = (1, 2, 3)\n    uniform token lunco:cameraAim:offsetAxes = \"vertical\"",
+                AIM_BODY,
+            ),
         ] {
             let error = authored(body).expect_err("a broken aim is refused");
             assert!(error.contains(names), "`{error}` names {names}");
         }
     }
 
-    fn aimed_camera(
-        app: &mut App,
-        parent: Entity,
-        place: Vec3,
-        aim: CameraAim,
-    ) -> Entity {
+    fn aimed_camera(app: &mut App, parent: Entity, place: Vec3, aim: CameraAim) -> Entity {
         app.world_mut()
             .spawn((
                 SceneCamera::default(),
@@ -707,6 +842,7 @@ mod tests {
             offset: DVec3::ZERO,
             offset_axes: AimAxes::Scene,
             focus: false,
+            body: None,
         }
     }
 
@@ -724,15 +860,22 @@ mod tests {
     #[test]
     fn a_standing_camera_turns_with_its_target_in_the_same_update() {
         let (mut app, grid) = app();
-        let ship = prim(&mut app, grid, "/Scene/Ship", Transform::from_xyz(0.0, 0.0, -100.0));
+        let ship = prim(
+            &mut app,
+            grid,
+            "/Scene/Ship",
+            Transform::from_xyz(0.0, 0.0, -100.0),
+        );
         let camera = aimed_camera(&mut app, grid, Vec3::ZERO, aim_at("/Scene/Ship"));
         // Resolved by commands in the first update, aimed from the second on.
         app.update();
         app.update();
         assert!(forward(&app, camera).abs_diff_eq(Vec3::NEG_Z, 1e-6));
 
-        app.world_mut().get_mut::<Transform>(ship).unwrap().translation =
-            Vec3::new(100.0, 0.0, 0.0);
+        app.world_mut()
+            .get_mut::<Transform>(ship)
+            .unwrap()
+            .translation = Vec3::new(100.0, 0.0, 0.0);
         app.update();
         assert!(
             forward(&app, camera).abs_diff_eq(Vec3::X, 1e-6),
@@ -748,7 +891,12 @@ mod tests {
     #[test]
     fn a_scene_axes_anchor_keeps_the_place_without_turning_with_the_anchor() {
         let (mut app, grid) = app();
-        let ship = prim(&mut app, grid, "/Scene/Ship", Transform::from_xyz(10.0, 500.0, 0.0));
+        let ship = prim(
+            &mut app,
+            grid,
+            "/Scene/Ship",
+            Transform::from_xyz(10.0, 500.0, 0.0),
+        );
         let mut aim = aim_at("/Scene/Ship");
         aim.anchor = Some("/Scene/Ship".to_owned());
         aim.offset = DVec3::new(60.0, 0.0, 0.0);
@@ -764,9 +912,11 @@ mod tests {
         }
         app.update();
         let transform = *app.world().get::<Transform>(camera).unwrap();
-        assert!(transform
-            .translation
-            .abs_diff_eq(Vec3::new(70.0, 900.0, 0.0), 1e-3));
+        assert!(
+            transform
+                .translation
+                .abs_diff_eq(Vec3::new(70.0, 900.0, 0.0), 1e-3)
+        );
         assert!(forward(&app, camera).abs_diff_eq(Vec3::NEG_X, 1e-6));
         assert!((transform.rotation * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-6));
     }
@@ -774,7 +924,12 @@ mod tests {
     #[test]
     fn the_lens_focuses_on_the_target_when_the_aim_says_so() {
         let (mut app, grid) = app();
-        let ship = prim(&mut app, grid, "/Scene/Ship", Transform::from_xyz(0.0, 0.0, -100.0));
+        let ship = prim(
+            &mut app,
+            grid,
+            "/Scene/Ship",
+            Transform::from_xyz(0.0, 0.0, -100.0),
+        );
         let mut aim = aim_at("/Scene/Ship");
         aim.focus = true;
         let lens = lunco_render::CameraLens {
@@ -798,8 +953,10 @@ mod tests {
         assert!((focus(&app, focused) - 100.0).abs() < 1e-3);
         assert_eq!(focus(&app, fixed), 0.0, "an authored focus is left alone");
 
-        app.world_mut().get_mut::<Transform>(ship).unwrap().translation =
-            Vec3::new(30.0, 0.0, -40.0);
+        app.world_mut()
+            .get_mut::<Transform>(ship)
+            .unwrap()
+            .translation = Vec3::new(30.0, 0.0, -40.0);
         app.update();
         assert!((focus(&app, focused) - 50.0).abs() < 1e-3);
     }
@@ -807,9 +964,24 @@ mod tests {
     #[test]
     fn a_camera_under_a_moving_prim_rides_it_and_looks_elsewhere() {
         let (mut app, grid) = app();
-        let ship = prim(&mut app, grid, "/Scene/Ship", Transform::from_xyz(0.0, 100.0, 0.0));
-        prim(&mut app, grid, "/Scene/Tower", Transform::from_xyz(0.0, 100.0, -50.0));
-        let camera = aimed_camera(&mut app, ship, Vec3::new(0.0, 5.0, 0.0), aim_at("/Scene/Tower"));
+        let ship = prim(
+            &mut app,
+            grid,
+            "/Scene/Ship",
+            Transform::from_xyz(0.0, 100.0, 0.0),
+        );
+        prim(
+            &mut app,
+            grid,
+            "/Scene/Tower",
+            Transform::from_xyz(0.0, 100.0, -50.0),
+        );
+        let camera = aimed_camera(
+            &mut app,
+            ship,
+            Vec3::new(0.0, 5.0, 0.0),
+            aim_at("/Scene/Tower"),
+        );
         app.update();
         app.update();
         assert_eq!(app.world().get::<ChildOf>(camera).unwrap().parent(), grid);
@@ -820,9 +992,11 @@ mod tests {
             Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2);
         app.update();
         let transform = *app.world().get::<Transform>(camera).unwrap();
-        assert!(transform
-            .translation
-            .abs_diff_eq(Vec3::new(5.0, 100.0, 0.0), 1e-3));
+        assert!(
+            transform
+                .translation
+                .abs_diff_eq(Vec3::new(5.0, 100.0, 0.0), 1e-3)
+        );
         let to_tower = (Vec3::new(0.0, 100.0, -50.0) - transform.translation).normalize();
         assert!(forward(&app, camera).abs_diff_eq(to_tower, 1e-6));
     }
@@ -830,7 +1004,12 @@ mod tests {
     #[test]
     fn a_still_scene_writes_nothing_and_a_missing_target_holds_the_rotation() {
         let (mut app, grid) = app();
-        prim(&mut app, grid, "/Scene/Ship", Transform::from_xyz(0.0, 0.0, -100.0));
+        prim(
+            &mut app,
+            grid,
+            "/Scene/Ship",
+            Transform::from_xyz(0.0, 0.0, -100.0),
+        );
         let camera = aimed_camera(&mut app, grid, Vec3::ZERO, aim_at("/Scene/Ship"));
         let lost = aimed_camera(&mut app, grid, Vec3::ZERO, aim_at("/Scene/Nothing"));
         app.update();
@@ -845,6 +1024,163 @@ mod tests {
             .last_changed()
             .is_newer_than(tick, world.read_change_tick());
         assert!(!changed, "an equal solve is no change");
-        assert_eq!(world.get::<Transform>(lost).unwrap().rotation, Quat::IDENTITY);
+        assert_eq!(
+            world.get::<Transform>(lost).unwrap().rotation,
+            Quat::IDENTITY
+        );
+    }
+
+    #[test]
+    fn the_local_vertical_is_away_from_the_body_and_carries_the_offset() {
+        let (mut app, grid) = app();
+        // The body's centre is 500 m along -X: up at the scene's origin is +X.
+        prim(
+            &mut app,
+            grid,
+            "/Scene/Planet",
+            Transform::from_xyz(-500.0, 0.0, 0.0),
+        );
+        let ship = prim(
+            &mut app,
+            grid,
+            "/Scene/Ship",
+            Transform::from_xyz(0.0, 0.0, -100.0),
+        );
+        let mut aim = aim_at("/Scene/Ship");
+        aim.up = AimUp::Vertical;
+        aim.body = Some("/Scene/Planet".to_owned());
+        let standing = aimed_camera(&mut app, grid, Vec3::ZERO, aim.clone());
+        aim.anchor = Some("/Scene/Ship".to_owned());
+        aim.offset = DVec3::new(0.0, 50.0, 20.0);
+        aim.offset_axes = AimAxes::Vertical;
+        let above = aimed_camera(&mut app, grid, Vec3::ZERO, aim);
+        app.update();
+        app.update();
+
+        let standing_rotation = app.world().get::<Transform>(standing).unwrap().rotation;
+        assert!(forward(&app, standing).abs_diff_eq(Vec3::NEG_Z, 1e-6));
+        assert!(
+            (standing_rotation * Vec3::Y).abs_diff_eq(Vec3::X, 1e-5),
+            "up in the picture is away from the body"
+        );
+
+        // The ship is on the body's equator, so north is the body's +Y: the
+        // eye is 50 m further from the body's centre and 20 m south.
+        for ship_place in [DVec3::new(0.0, 0.0, -100.0), DVec3::new(0.0, 0.0, 400.0)] {
+            app.world_mut()
+                .get_mut::<Transform>(ship)
+                .unwrap()
+                .translation = ship_place.as_vec3();
+            app.update();
+            let up = (ship_place - DVec3::new(-500.0, 0.0, 0.0)).normalize();
+            let eye = ship_place + up * 50.0 - DVec3::Y * 20.0;
+            let transform = *app.world().get::<Transform>(above).unwrap();
+            assert!(
+                transform.translation.as_dvec3().abs_diff_eq(eye, 1e-2),
+                "eye at {:?}, expected {eye:?}",
+                transform.translation
+            );
+            assert!(
+                forward(&app, above)
+                    .as_dvec3()
+                    .abs_diff_eq((ship_place - eye).normalize(), 1e-5)
+            );
+        }
+    }
+
+    #[test]
+    fn a_missing_body_holds_what_the_local_vertical_decides() {
+        let (mut app, grid) = app();
+        prim(
+            &mut app,
+            grid,
+            "/Scene/Ship",
+            Transform::from_xyz(0.0, 0.0, -100.0),
+        );
+        let mut aim = aim_at("/Scene/Ship");
+        aim.up = AimUp::Vertical;
+        aim.body = Some("/Scene/Nothing".to_owned());
+        let turned = Quat::from_rotation_y(1.0);
+        let standing = aimed_camera(&mut app, grid, Vec3::ZERO, aim.clone());
+        app.world_mut()
+            .get_mut::<Transform>(standing)
+            .unwrap()
+            .rotation = turned;
+        aim.anchor = Some("/Scene/Ship".to_owned());
+        aim.offset = DVec3::new(0.0, 50.0, 20.0);
+        aim.offset_axes = AimAxes::Vertical;
+        let anchored = aimed_camera(&mut app, grid, Vec3::new(7.0, 8.0, 9.0), aim);
+        app.update();
+        app.update();
+        let world = app.world();
+        assert_eq!(world.get::<Transform>(standing).unwrap().rotation, turned);
+        assert_eq!(
+            world.get::<Transform>(anchored).unwrap().translation,
+            Vec3::new(7.0, 8.0, 9.0)
+        );
+    }
+
+    #[test]
+    fn a_declared_body_is_aimed_at_where_its_physical_entity_is() {
+        let mut app = App::new();
+        app.add_systems(Update, (resolve_aimed_cameras, aim_cameras).chain());
+        let root = app.world_mut().spawn(Grid::new(2_000.0, 100.0)).id();
+        // The scene's grid and the body's grid are branches of the root, each
+        // with its own place and attitude.
+        let site_place = Vec3::new(100.0, -50.0, 30.0);
+        let site_rotation = Quat::from_rotation_y(1.1) * Quat::from_rotation_x(0.4);
+        let site = app
+            .world_mut()
+            .spawn((
+                Grid::new(2_000.0, 100.0),
+                CellCoord::default(),
+                Transform::from_translation(site_place).with_rotation(site_rotation),
+                ChildOf(root),
+            ))
+            .id();
+        let body_grid_place = Vec3::new(-400.0, 300.0, 0.0);
+        let body_grid_rotation = Quat::from_rotation_x(0.7);
+        let body_grid = app
+            .world_mut()
+            .spawn((
+                Grid::new(2_000.0, 100.0),
+                CellCoord::default(),
+                Transform::from_translation(body_grid_place).with_rotation(body_grid_rotation),
+                ChildOf(root),
+            ))
+            .id();
+        let body_place = Vec3::new(0.0, 0.0, -600.0);
+        let body = app
+            .world_mut()
+            .spawn((
+                CellCoord::default(),
+                Transform::from_translation(body_place),
+                ChildOf(body_grid),
+            ))
+            .id();
+        // The declaration prim has a place of its own in the scene, which is
+        // not where the body is.
+        let declaration = prim(
+            &mut app,
+            site,
+            "/Scene/Moon",
+            Transform::from_xyz(0.0, 0.0, -10.0),
+        );
+        app.world_mut()
+            .entity_mut(declaration)
+            .insert(lunco_environment::PhysicalPresence(body));
+        let camera = aimed_camera(&mut app, site, Vec3::ZERO, aim_at("/Scene/Moon"));
+        app.update();
+        app.update();
+
+        let body_in_root =
+            body_grid_place.as_dvec3() + body_grid_rotation.as_dquat() * body_place.as_dvec3();
+        let to_body = (site_rotation.as_dquat().inverse() * (body_in_root - site_place.as_dvec3()))
+            .normalize();
+        assert!(
+            forward(&app, camera).as_dvec3().abs_diff_eq(to_body, 1e-5),
+            "the camera faces {:?}, the body is along {to_body:?}",
+            forward(&app, camera)
+        );
     }
 }

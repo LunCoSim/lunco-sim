@@ -1,0 +1,78 @@
+#usda 1.0
+(
+    defaultPrim = "FirstPicture"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A shader-drawn square that is authored invisible, facing the camera and the light. It fills the middle of the view when it is shown."
+)
+
+def Xform "FirstPicture" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 14.5
+    }
+    def "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+        double3 xformOp:rotateXYZ = (0.0, 20.0, 0.0)
+    }
+    def Scope "Looks"
+    {
+        def Material "Strut"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </FirstPicture/Looks/Strut/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                custom asset info:wesl:sourceAsset = @lunco://shaders/strut_glow.wesl@
+                custom color3f inputs:base_color = (0.8, 0.8, 0.8)
+                custom float inputs:metallic = 0.0
+                custom float inputs:roughness = 1.0
+                custom token outputs:surface = "surface"
+            }
+        }
+    }
+    def Cube "Shaded" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        token visibility = "invisible"
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        double3 xformOp:scale = (0.4, 0.4, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </FirstPicture/Looks/Strut>
+    }
+    def Camera "Camera" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.0, 1.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Camera",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/first_picture_complete.rhai@
+    }
+}

@@ -30,6 +30,7 @@ def Xform "Gearbox" (
     custom double outputs:power_a_w = 0.0
     custom double outputs:power_b_w = 0.0
     custom double outputs:heat = 0.0
+    custom double outputs:overload_ratio = 0.0
     def Cylinder "Housing" (
         prepend apiSchemas = ["PhysicsCollisionAPI"]
         doc = "Reduction housing on the output axis. Its collider carries the part mass authored on Gearbox."

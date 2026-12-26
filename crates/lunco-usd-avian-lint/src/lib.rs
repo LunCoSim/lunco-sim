@@ -41,11 +41,21 @@
 //!   telemetry_declarations: [ #{ path, targets[], target_exists,
 //!                                direct_surface, source_valid } ],
 //!   prims: [ #{ path, type, parent, schemas[], attributes[],
-//!                connected_attributes[], connections[], epoch_jd } ],
+//!                connected_attributes[], connections[], reals, epoch_jd } ],
 //!   site_gravity_anchors: [ #{ path, body_id, body_valid } ],
 //!   celestial_bodies: [ #{ path, body_id, body_id_valid } ],
+//!   mass_inertia: [ #{ path, diagonal_inertia_authored, principal_axes_authored } ],
+//!   nested_gprims: [ #{ path, type, ancestor, ancestor_type } ],
+//!   model_kinds: [ #{ path, kind, model_kind, in_model_hierarchy,
+//!                     parent, parent_kind, parent_group_kind } ],
+//!   unregistered_properties: [ #{ path, name } ],
 //! }
 //! ```
+//!
+//! `prims` lists only prims that apply a schema or carry a connection. The last
+//! four tables answer questions about EVERY prim — shape nesting, model
+//! hierarchy, the project property namespace — so each is its own compact list
+//! holding only the prims the question concerns.
 //!
 //! `host_body` is the nearest ANCESTOR body (empty when there is none) and
 //! `jointed` says whether any joint holds this body — together they are the
@@ -687,6 +697,158 @@ fn site_gravity_facts(reader: &StageView<'_>, paths: &[SdfPath]) -> (Vec<H>, Vec
     (anchors, bodies)
 }
 
+/// The property namespace of the project schema family. A name under it is a
+/// contract some LunCoSim reader consumes, so the registry is expected to
+/// declare it.
+const PROJECT_PROPERTY_NAMESPACE: &str = "lunco:";
+
+/// Real-valued scalar value types, the ones [`UsdRead::real`] converts.
+fn is_real_scalar_type(type_name: &str) -> bool {
+    matches!(type_name, "double" | "float" | "int" | "int64")
+}
+
+/// Every property name under [`PROJECT_PROPERTY_NAMESPACE`] that a schema of
+/// the stage's own registry declares, attributes and relationships alike.
+fn registered_project_properties(reader: &StageView<'_>) -> HashSet<String> {
+    let registry = reader.stage().schema_registry();
+    let mut declared = HashSet::new();
+    for info in registry.schema_infos() {
+        let identifier = info.identifier();
+        let Some(definition) = registry
+            .concrete_prim_definition(identifier)
+            .or_else(|| registry.api_prim_definition(identifier))
+        else {
+            continue;
+        };
+        for name in definition.property_names() {
+            if name.as_str().starts_with(PROJECT_PROPERTY_NAMESPACE) {
+                declared.insert(name.as_str().to_string());
+            }
+        }
+    }
+    declared
+}
+
+/// The inertia opinions of every `PhysicsMassAPI` prim that authors one.
+///
+/// UsdPhysics states `physics:diagonalInertia` along `physics:principalAxes`,
+/// so the two are a pair. Each side is "authored" when a layer holds a value
+/// opinion for it, the same test the mass reader applies.
+fn mass_inertia_facts(reader: &StageView<'_>, paths: &[SdfPath]) -> Vec<H> {
+    paths
+        .iter()
+        .filter(|path| reader.has_api_schema(path, "PhysicsMassAPI"))
+        .filter_map(|path| {
+            let diagonal_inertia =
+                reader.has_authored_attribute(path, ptok::PHYSICS_DIAGONAL_INERTIA);
+            let principal_axes = reader.has_authored_attribute(path, ptok::PHYSICS_PRINCIPAL_AXES);
+            (diagonal_inertia || principal_axes).then(|| {
+                H::map([
+                    ("path", H::str(path.to_string())),
+                    ("diagonal_inertia_authored", H::Bool(diagonal_inertia)),
+                    ("principal_axes_authored", H::Bool(principal_axes)),
+                ])
+            })
+        })
+        .collect()
+}
+
+/// Every `Boundable` prim that sits below a `Gprim`, with its nearest such
+/// ancestor.
+///
+/// Type derivation is the stage registry's, so a `PointInstancer` under a
+/// `Mesh` is listed as a `Mesh` under a `Mesh` is. USD cannot compute the outer
+/// shape's extent or control the two prims' visibility separately.
+fn nested_gprim_facts(reader: &StageView<'_>, paths: &[SdfPath]) -> Result<Vec<H>, String> {
+    let is_a = |path: &SdfPath, schema: &str| -> Result<bool, String> {
+        reader
+            .stage()
+            .prim(path)
+            .map_err(|error| format!("{path}: {error}"))?
+            .is_a(schema)
+            .map_err(|error| format!("{path}: schema type is unreadable: {error}"))
+    };
+    let mut gprims = HashSet::new();
+    for path in paths {
+        if is_a(path, "Gprim")? {
+            gprims.insert(path.to_string());
+        }
+    }
+    let mut nested = Vec::new();
+    for path in paths {
+        let Some(ancestor) = path
+            .parent()
+            .and_then(|parent| nearest_path_in_set(&gprims, &parent))
+        else {
+            continue;
+        };
+        if !is_a(path, "Boundable")? {
+            continue;
+        }
+        let ancestor_type = SdfPath::new(&ancestor)
+            .ok()
+            .and_then(|ancestor| reader.prim_type_name(&ancestor))
+            .unwrap_or_default();
+        nested.push(H::map([
+            ("path", H::str(path.to_string())),
+            (
+                "type",
+                H::str(reader.prim_type_name(path).unwrap_or_default()),
+            ),
+            ("ancestor", H::str(ancestor)),
+            ("ancestor_type", H::str(ancestor_type)),
+        ]));
+    }
+    Ok(nested)
+}
+
+/// Every prim that authors `kind`, with its place in the model hierarchy.
+///
+/// `model_kind` and `parent_group_kind` are the stage kind registry's reading
+/// of the two kinds; `in_model_hierarchy` is the stage's own `IsModel`: a model
+/// kind whose every ancestor is a group kind. The pseudo-root is a group, so a
+/// root prim reports `parent = "/"` and `parent_group_kind = true`.
+fn model_kind_facts(reader: &StageView<'_>, paths: &[SdfPath]) -> Result<Vec<H>, String> {
+    let kinds = reader.stage().schema_registry().kinds();
+    let mut facts = Vec::new();
+    for path in paths {
+        let Some(kind) = reader.kind(path).filter(|kind| !kind.is_empty()) else {
+            continue;
+        };
+        let in_model_hierarchy = reader
+            .stage()
+            .prim(path)
+            .map_err(|error| format!("{path}: {error}"))?
+            .is_model()
+            .map_err(|error| format!("{path}: model hierarchy is unreadable: {error}"))?;
+        let parent = path.parent().filter(|parent| !parent.is_abs_root());
+        let parent_kind = parent
+            .as_ref()
+            .and_then(|parent| reader.kind(parent))
+            .unwrap_or_default();
+        facts.push(H::map([
+            ("path", H::str(path.to_string())),
+            ("model_kind", H::Bool(kinds.is_model(&kind))),
+            ("kind", H::str(kind)),
+            ("in_model_hierarchy", H::Bool(in_model_hierarchy)),
+            (
+                "parent",
+                H::str(
+                    parent
+                        .as_ref()
+                        .map_or_else(|| "/".to_string(), ToString::to_string),
+                ),
+            ),
+            (
+                "parent_group_kind",
+                H::Bool(parent.is_none() || kinds.is_group(&parent_kind)),
+            ),
+            ("parent_kind", H::str(parent_kind)),
+        ]));
+    }
+    Ok(facts)
+}
+
 /// Everything policy needs to judge a stage's physics authoring.
 ///
 /// Pure — no ECS, no side effects — so it can be built from a live scene, from
@@ -952,6 +1114,11 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
     let (site_gravity_anchors, celestial_bodies) = site_gravity_facts(reader, &paths);
 
     let mass_parts = mass_part_facts(reader, &paths, &sorted, &bodies);
+    let mass_inertia = mass_inertia_facts(reader, &paths);
+    let nested_gprims = nested_gprim_facts(reader, &paths)?;
+    let model_kinds = model_kind_facts(reader, &paths)?;
+    let registered_properties = registered_project_properties(reader);
+    let mut unregistered_properties: Vec<H> = Vec::new();
 
     let mut body_facts: Vec<H> = Vec::new();
     let mut unsupported_program_prims: Vec<H> = Vec::new();
@@ -1232,6 +1399,17 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
         }
         let schemas = applied_schemas(reader, p);
         let attributes = reader.attr_names(p);
+        // Asked of every prim, schema or none: a name in the project namespace
+        // that no registered schema declares.
+        for name in &attributes {
+            if name.starts_with(PROJECT_PROPERTY_NAMESPACE) && !registered_properties.contains(name)
+            {
+                unregistered_properties.push(H::map([
+                    ("path", H::str(p.to_string())),
+                    ("name", H::str(name.clone())),
+                ]));
+            }
+        }
         let has_connections = attributes
             .iter()
             .any(|name| !reader.connections(p, name).is_empty());
@@ -1375,6 +1553,19 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
                 ]))
             })
             .collect::<Vec<_>>();
+        // Authored real scalars by attribute name, so a rule can compare
+        // parameters across wired prims. The value type is checked first: an
+        // array attribute is never resolved for this.
+        let reals = attributes
+            .iter()
+            .filter(|name| {
+                reader
+                    .attr_type_name(p, name)
+                    .is_some_and(|type_name| is_real_scalar_type(&type_name))
+                    && reader.has_authored_attribute(p, name)
+            })
+            .filter_map(|name| Some((name.clone(), H::Float(reader.real(p, name)?))))
+            .collect::<Vec<_>>();
         let epoch_jd = reader
             .value::<f64>(p, "lunco:time:epochJd")
             .map(H::Float)
@@ -1416,6 +1607,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
                 H::Array(connected_attributes.map(H::str).collect()),
             ),
             ("connections", H::Array(connections)),
+            ("reals", H::Map(reals)),
             ("epoch_jd", epoch_jd),
             ("sight_targets", H::Array(sight_targets)),
         ]));
@@ -1462,6 +1654,11 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
                             }),
                     ),
                 ),
+                (
+                    "meters_per_unit",
+                    lunco_usd_bevy_stage::stage_convention(reader)
+                        .map_or(H::Unit, |convention| H::Float(convention.length(1.0))),
+                ),
                 ("fixed_hz", H::Float(fixed_hz)),
                 (
                     "step_rate_error",
@@ -1486,6 +1683,10 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
         ),
         ("bodies", H::Array(body_facts)),
         ("mass_parts", H::Array(mass_parts)),
+        ("mass_inertia", H::Array(mass_inertia)),
+        ("nested_gprims", H::Array(nested_gprims)),
+        ("model_kinds", H::Array(model_kinds)),
+        ("unregistered_properties", H::Array(unregistered_properties)),
         ("joints", H::Array(joints)),
         ("drives", H::Array(drive_facts(reader, &joint_paths))),
         ("armatures", H::Array(armature_facts(reader, &joint_paths))),
@@ -2144,5 +2345,206 @@ def Xform "Lander" (prepend apiSchemas = ["PhysicsRigidBodyAPI"])
             .expect("actuator collection fact");
         assert_eq!(field(scope, "synthesizer"), &H::str("actuator-wrench"));
         assert_eq!(field(scope, "synthesizer_error"), &H::str(""));
+    }
+
+    fn listed<'a>(facts: &'a [H], path: &str) -> Option<&'a H> {
+        facts
+            .iter()
+            .find(|item| field(item, "path") == &H::str(path))
+    }
+
+    /// The moments are stated along the principal axes, so a rule needs each
+    /// side's authored state. A mass with no inertia opinion, and an inertia
+    /// on a prim that applies no `PhysicsMassAPI`, are not in the table.
+    #[test]
+    fn mass_inertia_facts_state_which_side_of_the_pair_is_authored() {
+        let f = facts(
+            r#"#usda 1.0
+def Xform "Rig"
+{
+    def Xform "Unpaired" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"])
+    {
+        float physics:mass = 2.0
+        float3 physics:diagonalInertia = (0.1, 0.2, 0.3)
+    }
+    def Xform "Paired" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"])
+    {
+        float physics:mass = 2.0
+        float3 physics:diagonalInertia = (0.1, 0.2, 0.3)
+        quatf physics:principalAxes = (1, 0, 0, 0)
+    }
+    def Xform "MassOnly" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"])
+    {
+        float physics:mass = 2.0
+    }
+    def Xform "NoMassApi"
+    {
+        float3 physics:diagonalInertia = (0.1, 0.2, 0.3)
+    }
+}
+"#,
+        );
+        let inertia = entries(&f, "mass_inertia");
+        let unpaired = listed(&inertia, "/Rig/Unpaired").expect("unpaired inertia fact");
+        assert_eq!(field(unpaired, "diagonal_inertia_authored"), &H::Bool(true));
+        assert_eq!(field(unpaired, "principal_axes_authored"), &H::Bool(false));
+        let paired = listed(&inertia, "/Rig/Paired").expect("paired inertia fact");
+        assert_eq!(field(paired, "diagonal_inertia_authored"), &H::Bool(true));
+        assert_eq!(field(paired, "principal_axes_authored"), &H::Bool(true));
+        assert!(listed(&inertia, "/Rig/MassOnly").is_none());
+        assert!(listed(&inertia, "/Rig/NoMassApi").is_none());
+    }
+
+    /// A shape below a shape is listed with its NEAREST shape ancestor, through
+    /// any number of plain prims between them. Shapes side by side are not.
+    #[test]
+    fn nested_gprim_facts_name_the_nearest_gprim_ancestor() {
+        let f = facts(
+            r#"#usda 1.0
+def Xform "Rig"
+{
+    def Cylinder "Tire"
+    {
+        def Cylinder "Hub" {}
+        def Xform "Spokes"
+        {
+            def Cube "Spoke" {}
+        }
+    }
+    def Xform "Frame"
+    {
+        def Cube "Left" {}
+        def Cube "Right" {}
+    }
+}
+"#,
+        );
+        let nested = entries(&f, "nested_gprims");
+        assert_eq!(nested.len(), 2, "{nested:?}");
+        let hub = listed(&nested, "/Rig/Tire/Hub").expect("hub fact");
+        assert_eq!(field(hub, "type"), &H::str("Cylinder"));
+        assert_eq!(field(hub, "ancestor"), &H::str("/Rig/Tire"));
+        assert_eq!(field(hub, "ancestor_type"), &H::str("Cylinder"));
+        let spoke = listed(&nested, "/Rig/Tire/Spokes/Spoke").expect("spoke fact");
+        assert_eq!(field(spoke, "ancestor"), &H::str("/Rig/Tire"));
+    }
+
+    /// A model kind is in the model hierarchy only when every ancestor is a
+    /// group kind. The fact carries the stage's own answer and the parent's
+    /// kind, so a rule can name the prim that breaks the chain.
+    #[test]
+    fn model_kind_facts_report_the_model_hierarchy_of_every_authored_kind() {
+        let f = facts(
+            r#"#usda 1.0
+def Xform "World" (kind = "assembly")
+{
+    def Xform "Rig"
+    {
+        def Xform "Part" (kind = "component") {}
+    }
+    def Xform "Direct" (kind = "component")
+    {
+        def Xform "Detail" (kind = "subcomponent") {}
+    }
+}
+"#,
+        );
+        let kinds = entries(&f, "model_kinds");
+        assert_eq!(kinds.len(), 4, "{kinds:?}");
+        assert!(listed(&kinds, "/World/Rig").is_none());
+
+        let world = listed(&kinds, "/World").expect("root fact");
+        assert_eq!(field(world, "kind"), &H::str("assembly"));
+        assert_eq!(field(world, "model_kind"), &H::Bool(true));
+        assert_eq!(field(world, "in_model_hierarchy"), &H::Bool(true));
+        assert_eq!(field(world, "parent"), &H::str("/"));
+        assert_eq!(field(world, "parent_group_kind"), &H::Bool(true));
+
+        let part = listed(&kinds, "/World/Rig/Part").expect("stranded component fact");
+        assert_eq!(field(part, "model_kind"), &H::Bool(true));
+        assert_eq!(field(part, "in_model_hierarchy"), &H::Bool(false));
+        assert_eq!(field(part, "parent"), &H::str("/World/Rig"));
+        assert_eq!(field(part, "parent_kind"), &H::str(""));
+        assert_eq!(field(part, "parent_group_kind"), &H::Bool(false));
+
+        let direct = listed(&kinds, "/World/Direct").expect("component fact");
+        assert_eq!(field(direct, "in_model_hierarchy"), &H::Bool(true));
+        assert_eq!(field(direct, "parent_kind"), &H::str("assembly"));
+        assert_eq!(field(direct, "parent_group_kind"), &H::Bool(true));
+
+        let detail = listed(&kinds, "/World/Direct/Detail").expect("subcomponent fact");
+        assert_eq!(field(detail, "model_kind"), &H::Bool(false));
+        assert_eq!(field(detail, "parent_kind"), &H::str("component"));
+        assert_eq!(field(detail, "parent_group_kind"), &H::Bool(false));
+    }
+
+    /// The project namespace is checked on every prim, schema or none, against
+    /// the attributes and relationships the stage registry declares.
+    #[test]
+    fn unregistered_property_facts_list_only_undeclared_project_names() {
+        let f = facts(
+            r#"#usda 1.0
+def Scope "Plain"
+{
+    custom string lunco:notDeclaredAnywhere = "x"
+    uniform bool lunco:spawnable = true
+    rel lunco:telemetry:target = </Plain>
+    double inputs:gain = 1.0
+}
+"#,
+        );
+        let unregistered = entries(&f, "unregistered_properties");
+        assert_eq!(unregistered.len(), 1, "{unregistered:?}");
+        assert_eq!(field(&unregistered[0], "path"), &H::str("/Plain"));
+        assert_eq!(
+            field(&unregistered[0], "name"),
+            &H::str("lunco:notDeclaredAnywhere")
+        );
+    }
+
+    /// Authored wheel values are in the stage's length unit, so a rule that
+    /// compares them with SI program parameters needs the composed unit.
+    #[test]
+    fn stage_facts_state_the_composed_length_unit() {
+        let f = facts(
+            r#"#usda 1.0
+(
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+def Xform "Rig" {}
+"#,
+        );
+        assert_eq!(
+            field(field(&f, "stage"), "meters_per_unit"),
+            &H::Float(0.01)
+        );
+    }
+
+    /// Authored real scalars reach policy by attribute name, in either
+    /// precision. A schema fallback and a non-scalar value do not.
+    #[test]
+    fn generic_prim_facts_carry_authored_real_scalars() {
+        let f = facts(
+            r#"#usda 1.0
+def Cylinder "Wheel" (prepend apiSchemas = ["PhysxVehicleWheelAPI"])
+{
+    float physxVehicleWheel:moi = 2.0
+    double inputs:ratio = 200.0
+    int inputs:count = 3
+    double3 xformOp:translate = (1, 2, 3)
+    token inputs:mode = "drive"
+}
+"#,
+        );
+        let prims = entries(&f, "prims");
+        let reals = field(prim(&prims, "/Wheel"), "reals");
+        assert_eq!(field(reals, "physxVehicleWheel:moi"), &H::Float(2.0));
+        assert_eq!(field(reals, "inputs:ratio"), &H::Float(200.0));
+        assert_eq!(field(reals, "inputs:count"), &H::Float(3.0));
+        let H::Map(reals) = reals else {
+            panic!("reals is not a map: {reals:?}")
+        };
+        assert_eq!(reals.len(), 3, "{reals:?}");
     }
 }

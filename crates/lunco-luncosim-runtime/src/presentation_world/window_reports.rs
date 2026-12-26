@@ -11,6 +11,10 @@
 //! first presentation fault of the scene, the Twin setting keys it declares, and the events scripts wait on: scene
 //! pointer contexts and viewport image measurements.
 //! [`mirror_requested_data`] carries back what the simulation could read.
+//!
+//! One request goes the other way: [`mirror_viewport_position_requests`] sends
+//! the entities whose drawn viewport positions scripts ask for, and the
+//! window's camera owner answers with the frame it presents.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,10 +26,12 @@ use lunco_api::queries::{
 use lunco_api::registry::ApiEntityRegistry;
 use lunco_api::{ApiQueryError, ApiQueryResult};
 use lunco_api_core::{ApiErrorCode, ApiQuerySchema, ApiValue};
-use lunco_camera_core::CAMERA_RIG_DIAGNOSTIC_PRODUCERS;
+use lunco_camera_core::{
+    CAMERA_RIG_DIAGNOSTIC_PRODUCERS, RequestedViewportPositions, ViewportPositionRequests,
+};
 use lunco_core::{
-    GlobalEntityId, PresentationFaults, RuntimeDiagnostic, RuntimeDiagnostics, RuntimeFault,
-    SceneTransitionCoordinator,
+    AppSceneExt, GlobalEntityId, PresentationFaults, RuntimeDiagnostic, RuntimeDiagnostics,
+    RuntimeFault, SceneTransitionCoordinator,
 };
 use lunco_core_runtime::{SimulationProgress, SimulationProgressKey, SimulationProgressOwner};
 use lunco_exposure_core::{
@@ -69,6 +75,11 @@ pub(super) fn install_window_reports(app: &mut App, sender: Sender<FeedApply>) {
                 report_chart_requests.run_if(resource_exists_and_changed::<ChartFeeds>),
                 report_window_findings.run_if(resource_exists_and_changed::<RuntimeDiagnostics>),
             ),
+        )
+        .add_systems(
+            PostUpdate,
+            resolve_requested_viewport_positions
+                .run_if(resource_exists::<RequestedViewportPositions>),
         )
         .init_resource::<SceneFrameWait>()
         .init_resource::<InterfaceDrawn>()
@@ -454,6 +465,49 @@ pub(super) fn mirror_requested_data(
     }
 }
 
+/// Send the window the entities whose drawn viewport positions scripts ask
+/// for, whenever the set changes, and retire the requests no script renews.
+fn mirror_viewport_position_requests(
+    mut requests: ResMut<ViewportPositionRequests>,
+    mut sent_revision: Local<u64>,
+    mut feed: ResMut<PresentationFeed>,
+) {
+    if !requests.is_empty() {
+        requests.retire_idle();
+    }
+    let revision = requests.revision();
+    if *sent_revision == revision {
+        return;
+    }
+    *sent_revision = revision;
+    let ids: Vec<GlobalEntityId> = requests.ids().collect();
+    feed.send(FeedMessage::Apply(FeedApply(Box::new(
+        move |world: &mut World| {
+            world.insert_resource(RequestedViewportPositions {
+                revision,
+                ids,
+                entities: Vec::new(),
+            });
+        },
+    ))));
+}
+
+/// Name this World's entity for each requested identity it holds. The camera
+/// owner projects them after this frame's transform propagation.
+fn resolve_requested_viewport_positions(
+    mut requested: ResMut<RequestedViewportPositions>,
+    registry: Res<ApiEntityRegistry>,
+) {
+    let requested = &mut *requested;
+    requested.entities.clear();
+    requested.entities.extend(
+        requested
+            .ids
+            .iter()
+            .filter_map(|id| registry.resolve(id).map(|entity| (*id, entity))),
+    );
+}
+
 fn report_selection(
     selected: Res<SelectedEntities>,
     registry: Res<ApiEntityRegistry>,
@@ -492,7 +546,12 @@ fn admit_window_reports(world: &mut World) {
 pub fn receive_window_reports(app: &mut App) {
     app.init_resource::<SceneViewRecords>()
         .init_resource::<ApiQueryRegistry>()
+        .init_scene_resource::<ViewportPositionRequests>()
         .add_systems(First, admit_window_reports)
+        .add_systems(
+            Last,
+            mirror_viewport_position_requests.before(super::publish_presentation_feed),
+        )
         .add_observer(hold_until_presented)
         .add_observer(release_failed_scene)
         .follow_settings_section::<InputBindingsSettings>();

@@ -4,6 +4,10 @@
 //! Twin-local `.lunco/workspace.json`. Dirty buffers restore from that snapshot;
 //! clean file-backed buffers refresh from disk during background preparation,
 //! and a clean document whose file is gone leaves the session.
+//!
+//! The World that owns the documents recreates them: [`RestoreUsdDocument`]
+//! carries the saved buffer under an identity reserved here, and the saved
+//! previews open when [`UsdDocumentRestored`] names the open document.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -12,18 +16,19 @@ use std::pin::Pin;
 use bevy::prelude::*;
 use lunco_doc::{DocumentId, DocumentOrigin};
 use lunco_doc_bevy::DocumentRegistry;
-use lunco_usd_core::commands::RestoreUsdDocument;
+use lunco_usd_core::commands::{RestoreUsdDocument, UsdDocumentRestored};
 use lunco_usd_document::document::{LayerId, UsdDocument};
 use lunco_usd_viewport_core::{
     CloseUsdPreview, OpenUsdPreview, OpenUsdPreviewView, USD_PREVIEW_VIEW_PANEL_KIND, UsdPreviewId,
-    UsdPreviewViewSettings, UsdViewportState,
+    UsdPreviewViewId, UsdPreviewViewSettings, UsdViewportState,
 };
+use lunco_workbench_core::commands::CloseTab;
 use lunco_workbench_state::{
     DocumentSessionCodec, DocumentSnapshot, PreparedDocumentSnapshot, finalize_revision,
     revision_term,
 };
-use lunco_workspace::DocumentRuntimeOwner;
 use lunco_workspace::restored::{RestoredOrigin, RestoredOwner};
+use lunco_workspace::{DocumentRuntimeOwner, TwinClosed, WorkspaceResource};
 
 const KIND: &str = "usd";
 const USD_VIEW_STATE_VERSION: u64 = 1;
@@ -41,92 +46,158 @@ struct SavedUsdPreviewView {
     settings: UsdPreviewViewSettings,
 }
 
-/// Restore the document here, so its views open at once. In a window World
-/// this is the stand-in for the simulation's document of the same identity,
-/// which the simulation restores and then mirrors back.
-fn restore_usd_document(
+/// Saved previews of one document, under view identities already reserved.
+struct SavedPreviews {
+    edit_target: LayerId,
+    /// The primary view first. Empty when the last view was closed.
+    views: Vec<UsdPreviewViewId>,
+}
+
+/// A saved document sent for restoration and not answered yet.
+struct PendingRestore {
+    /// The owner of the state file that holds the document.
+    owner: DocumentRuntimeOwner,
+    /// The previews to open once the document is open.
+    previews: Vec<SavedPreviews>,
+}
+
+/// Saved documents sent for restoration.
+#[derive(Resource, Default)]
+struct UsdSessionRestores {
+    pending: HashMap<DocumentId, PendingRestore>,
+    /// The owners of the documents that could not be opened.
+    rejected: Vec<DocumentRuntimeOwner>,
+}
+
+/// Register the observers that finish a restore.
+pub(super) fn register(app: &mut App) {
+    app.init_resource::<UsdSessionRestores>()
+        .add_observer(on_usd_document_restored)
+        .add_observer(retire_restores_on_twin_closed);
+}
+
+fn retire_restores_on_twin_closed(
+    trigger: On<TwinClosed>,
+    mut restores: ResMut<UsdSessionRestores>,
+) {
+    let closed = DocumentRuntimeOwner::LocalTwin(trigger.event().twin);
+    restores
+        .pending
+        .retain(|_, pending| pending.owner != closed);
+    restores.rejected.retain(|owner| *owner != closed);
+}
+
+fn on_usd_document_restored(trigger: On<UsdDocumentRestored>, mut commands: Commands) {
+    let UsdDocumentRestored { requested, result } = trigger.event().clone();
+    commands.queue(move |world: &mut World| {
+        let mut restores = world.resource_mut::<UsdSessionRestores>();
+        let Some(PendingRestore { owner, previews }) = restores.pending.remove(&requested) else {
+            return;
+        };
+        if result.is_err() {
+            restores.rejected.push(owner);
+        }
+        match result {
+            Ok(doc) => {
+                for preview in previews {
+                    open_saved_previews(world, doc, preview);
+                }
+            }
+            Err(message) => {
+                for view in previews.into_iter().flat_map(|preview| preview.views) {
+                    if let Some(mut viewport) = world.get_resource_mut::<UsdViewportState>() {
+                        viewport.take_restore_settings(view);
+                    }
+                    world.trigger(CloseTab {
+                        kind: USD_PREVIEW_VIEW_PANEL_KIND.to_owned(),
+                        instance: view.0,
+                    });
+                }
+                report_restore_failure(world, message);
+            }
+        }
+    });
+}
+
+fn report_restore_failure(world: &mut World, message: String) {
+    warn!("[UsdSession] {message}");
+    world.trigger(lunco_core::RuntimeError {
+        name: "usd-session-restore-failed".into(),
+        message,
+    });
+}
+
+/// Send `snapshot` to the World that owns the documents, for the reserved or
+/// open identity `doc`.
+fn send_restore(
     world: &mut World,
+    doc: DocumentId,
     snapshot: &DocumentSnapshot,
     owner: &DocumentRuntimeOwner,
 ) -> Option<u64> {
-    if let DocumentOrigin::File { path, .. } = &snapshot.origin {
-        let registry = world.get_resource::<DocumentRegistry<UsdDocument>>()?;
-        if let Some(doc) = registry.doc_for_file(path)
-            && world
-                .get_resource::<lunco_workspace::WorkspaceResource>()
-                .is_some_and(|workspace| {
-                    workspace
-                        .document(doc)
-                        .is_none_or(|entry| !entry.runtime_context.admits_unsaved_rebind(owner))
-                })
-        {
-            warn!(
-                "[WorkspaceState] USD document {doc} belongs to another runtime owner; not restoring over it"
-            );
-            return None;
-        }
-    }
-    let mut registry = world.get_resource_mut::<DocumentRegistry<UsdDocument>>()?;
-    let (id, outcome): (DocumentId, Option<lunco_doc::OpenOutcome>) = match &snapshot.origin {
-        DocumentOrigin::File { path, writable } => {
-            let (id, outcome) =
-                registry.open_file_with_writable(path.clone(), snapshot.source.clone(), *writable);
-            (id, Some(outcome))
-        }
-        DocumentOrigin::Bundled { filename } => {
-            let id = registry.find_bundled(filename).unwrap_or_else(|| {
-                registry.restore(snapshot.source.clone(), snapshot.origin.clone())
-            });
-            (id, None)
-        }
-        DocumentOrigin::Untitled { .. } => (
-            registry.restore(snapshot.source.clone(), snapshot.origin.clone()),
-            None,
-        ),
-    };
-    if matches!(outcome, Some(lunco_doc::OpenOutcome::KeptUnparsable)) {
-        warn!(
-            "[WorkspaceState] could not restore saved USD source for {}; keeping the open document",
-            snapshot.title
+    let (Some(origin), Some(restored_owner)) = (
+        RestoredOrigin::of(&snapshot.origin),
+        RestoredOwner::of(owner),
+    ) else {
+        report_restore_failure(
+            world,
+            format!(
+                "Session document `{}` has a non-UTF-8 path or a replicated owner and is not restored",
+                snapshot.title
+            ),
         );
         return None;
-    }
-    if snapshot.dirty {
-        if let Some(host) = registry.host_mut(id) {
-            host.document_mut().mark_restored_dirty();
+    };
+    world
+        .get_resource_or_init::<UsdSessionRestores>()
+        .pending
+        .entry(doc)
+        .or_insert_with(|| PendingRestore {
+            owner: owner.clone(),
+            previews: Vec::new(),
+        });
+    world.commands().trigger(RestoreUsdDocument {
+        doc,
+        source: snapshot.source.clone(),
+        origin,
+        owner: restored_owner,
+        dirty: snapshot.dirty,
+    });
+    Some(doc.raw())
+}
+
+/// Open the saved previews of the open document `doc`.
+fn open_saved_previews(world: &mut World, doc: DocumentId, saved: SavedPreviews) {
+    let Some(mut viewport) = world.get_resource_mut::<UsdViewportState>() else {
+        return;
+    };
+    let Some(primary) = saved.views.first().copied() else {
+        viewport.suppress_auto_preview_for(doc);
+        viewport.mark_preview_closed(doc);
+        if let Some(preview) = viewport.preview_for_document(doc) {
+            world.trigger(CloseUsdPreview { preview });
         }
+        return;
+    };
+    let preview = viewport
+        .preview_for_document(doc)
+        .unwrap_or_else(|| UsdPreviewId::for_document(doc));
+    // A preview that opened meanwhile keeps its primary view, and every saved
+    // view joins it.
+    let joins = viewport
+        .session(preview)
+        .is_some_and(|session| session.primary_view() != primary);
+    if !joins {
+        viewport.queue_restore_primary_view(preview, primary);
     }
-    let origin = registry.host(id)?.document().origin().clone();
-    let dirty = registry.host(id)?.document().is_dirty();
-    drop(registry);
-    if world.contains_resource::<lunco_core::LocalCommandRoute>() {
-        let (Some(origin), Some(owner)) = (RestoredOrigin::of(&origin), RestoredOwner::of(owner))
-        else {
-            warn!(
-                "[WorkspaceState] {} has a non-UTF-8 path or a replicated owner; not restoring it",
-                snapshot.title
-            );
-            return None;
-        };
-        world.trigger(RestoreUsdDocument {
-            doc: id,
-            source: snapshot.source.clone(),
-            origin,
-            owner,
-            dirty,
-        });
+    world.trigger(OpenUsdPreview {
+        preview,
+        doc_id: doc,
+        edit_target: saved.edit_target,
+    });
+    for view in saved.views.into_iter().skip(usize::from(!joins)) {
+        world.trigger(OpenUsdPreviewView { preview, view });
     }
-    if let Some(mut workspace) = world.get_resource_mut::<lunco_workspace::WorkspaceResource>() {
-        workspace.add_document(lunco_workspace::DocumentEntry {
-            id,
-            kind: lunco_workspace::DocumentKindId::new(KIND),
-            title: origin.display_name(),
-            origin,
-            runtime_context: owner.clone(),
-            dirty,
-        });
-    }
-    Some(id.raw())
 }
 
 impl DocumentSessionCodec for UsdSessionCodec {
@@ -339,7 +410,10 @@ impl DocumentSessionCodec for UsdSessionCodec {
         snapshot: &DocumentSnapshot,
         owner: &DocumentRuntimeOwner,
     ) -> Option<u64> {
-        restore_usd_document(world, snapshot, owner)
+        let doc = world
+            .get_resource::<DocumentRegistry<UsdDocument>>()?
+            .reserve_id();
+        send_restore(world, doc, snapshot, owner)
     }
 
     fn restore_existing(
@@ -349,21 +423,38 @@ impl DocumentSessionCodec for UsdSessionCodec {
         live_id: u64,
         owner: &DocumentRuntimeOwner,
     ) -> Option<u64> {
-        if !matches!(snapshot.origin, DocumentOrigin::File { .. }) {
-            return Some(live_id);
-        }
         // A live unsaved buffer is newer than the saved one. A clean buffer
         // takes the saved unsaved work, whether the scene loader or this
         // restore reached the file first.
+        let doc = DocumentId::new(live_id);
         let live_dirty = world
             .get_resource::<DocumentRegistry<UsdDocument>>()
-            .and_then(|registry| registry.host(DocumentId::new(live_id)))
+            .and_then(|registry| registry.host(doc))
             .is_some_and(|host| host.document().is_dirty());
-        if live_dirty || !snapshot.dirty {
+        if live_dirty || !snapshot.dirty || !matches!(snapshot.origin, DocumentOrigin::File { .. })
+        {
             return Some(live_id);
         }
-        let restored = restore_usd_document(world, snapshot, owner)?;
-        (restored == live_id).then_some(restored)
+        send_restore(world, doc, snapshot, owner)
+    }
+
+    fn holds_unrestored(&self, world: &World) -> bool {
+        let active = world
+            .get_resource::<WorkspaceResource>()
+            .and_then(|workspace| workspace.active_twin)
+            .map_or(
+                DocumentRuntimeOwner::Application,
+                DocumentRuntimeOwner::LocalTwin,
+            );
+        world
+            .get_resource::<UsdSessionRestores>()
+            .is_some_and(|restores| {
+                restores.rejected.contains(&active)
+                    || restores
+                        .pending
+                        .values()
+                        .any(|pending| pending.owner == active)
+            })
     }
 
     fn apply_view_state(&self, world: &mut World, live_id: u64, snapshot: &DocumentSnapshot) {
@@ -371,6 +462,17 @@ impl DocumentSessionCodec for UsdSessionCodec {
             return;
         }
         let doc = DocumentId::new(live_id);
+        let restoring = world
+            .get_resource::<UsdSessionRestores>()
+            .is_some_and(|restores| restores.pending.contains_key(&doc));
+        if !restoring
+            && !world
+                .get_resource::<DocumentRegistry<UsdDocument>>()
+                .is_some_and(|registry| registry.contains(doc))
+        {
+            // The owner refused it.
+            return;
+        }
         let edit_target = snapshot
             .view_state
             .get("edit_target")
@@ -426,64 +528,53 @@ impl DocumentSessionCodec for UsdSessionCodec {
         }
         saved_views.sort_unstable_by_key(|view| (view.id != snapshot.tab_instance, view.id));
         saved_views.dedup_by_key(|view| view.id);
-        if saved_views.is_empty() && !restore_default_view {
-            let preview = {
-                let mut viewport = world.resource_mut::<UsdViewportState>();
-                viewport.suppress_auto_preview_for(doc);
-                viewport.mark_preview_closed(doc);
-                viewport.preview_for_document(doc)
-            };
-            if let Some(preview) = preview {
-                world.trigger(CloseUsdPreview { preview });
-            }
-            return;
-        }
-        let (preview, remaps) = {
+        let mut views = Vec::new();
+        if !saved_views.is_empty() || restore_default_view {
             let mut viewport = world.resource_mut::<UsdViewportState>();
-            let preview = viewport
+            let open_primary = viewport
                 .preview_for_document(doc)
-                .unwrap_or_else(|| UsdPreviewId::for_document(doc));
-            let primary_view = if let Some(session) = viewport.session(preview) {
-                session.primary_view()
-            } else if let Some(view) = viewport.reserve_view_id() {
-                view
-            } else {
-                warn!("[WorkspaceState] USD preview view identity space is exhausted");
-                return;
-            };
+                .and_then(|preview| viewport.session(preview))
+                .map(|session| session.primary_view());
             let mut remaps = Vec::new();
-            if let Some(saved_primary) = saved_views.first() {
-                viewport.queue_restore_settings(primary_view, saved_primary.settings.clone());
-                remaps.push((saved_primary.id, primary_view));
-            } else {
-                viewport.queue_restore_settings(primary_view, UsdPreviewViewSettings::default());
-            }
-            for old_view in saved_views.into_iter().skip(1) {
-                let Some(view) = viewport.reserve_view_id() else {
+            let mut saved_views = saved_views.into_iter();
+            // An unrecorded view opens with its defaults.
+            let primary = saved_views.next();
+            for (index, saved) in std::iter::once(primary)
+                .chain(saved_views.map(Some))
+                .enumerate()
+            {
+                let open = open_primary.filter(|_| index == 0);
+                let Some(view) = open.or_else(|| viewport.reserve_view_id()) else {
                     warn!("[WorkspaceState] USD preview view identity space is exhausted");
                     return;
                 };
-                viewport.queue_restore_settings(view, old_view.settings);
-                remaps.push((old_view.id, view));
+                let settings = match saved {
+                    Some(saved) => {
+                        remaps.push((saved.id, view.0));
+                        saved.settings
+                    }
+                    None => UsdPreviewViewSettings::default(),
+                };
+                viewport.queue_restore_settings(view, settings);
+                views.push(view);
             }
-            viewport.queue_restore_primary_view(preview, primary_view);
-            (preview, remaps)
-        };
-        if !remaps.is_empty() {
-            world.init_resource::<UsdSessionRestoreRemaps>();
-            world.resource_mut::<UsdSessionRestoreRemaps>().0.insert(
-                live_id,
-                remaps.iter().map(|(old, new)| (*old, new.0)).collect(),
-            );
+            if !remaps.is_empty() {
+                world
+                    .get_resource_or_init::<UsdSessionRestoreRemaps>()
+                    .0
+                    .insert(live_id, remaps);
+            }
         }
-        world.trigger(OpenUsdPreview {
-            preview,
-            doc_id: doc,
-            edit_target,
-        });
-        for (_, view) in remaps.into_iter().skip(1) {
-            world.trigger(OpenUsdPreviewView { preview, view });
+        let saved = SavedPreviews { edit_target, views };
+        if let Some(pending) = world
+            .get_resource_or_init::<UsdSessionRestores>()
+            .pending
+            .get_mut(&doc)
+        {
+            pending.previews.push(saved);
+            return;
         }
+        open_saved_previews(world, doc, saved);
     }
 
     fn owns_tab_instance(&self, snapshot: &DocumentSnapshot, instance: u64) -> bool {
@@ -539,27 +630,130 @@ mod tests {
         }
     }
 
-    #[test]
-    fn restores_local_usd_buffer_and_dirty_state() {
+    /// The window's codec beside the commands that own the documents.
+    fn session_app() -> App {
         let mut app = App::new();
-        app.init_resource::<DocumentRegistry<UsdDocument>>();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(lunco_usd_commands::UsdCommandsPlugin)
+            .init_resource::<lunco_core::CommandResults>()
+            .init_resource::<lunco_core::ActiveCommandId>()
+            .init_resource::<UsdViewportState>();
+        register(&mut app);
+        app
+    }
 
-        let snapshot = snapshot(true);
+    fn restore(app: &mut App, snapshot: &DocumentSnapshot) -> DocumentId {
         let id = UsdSessionCodec
             .restore(
                 app.world_mut(),
-                &snapshot,
+                snapshot,
                 &DocumentRuntimeOwner::Application,
             )
-            .expect("a local USD snapshot is restored");
-        let host = app
-            .world()
-            .resource::<DocumentRegistry<UsdDocument>>()
-            .host(DocumentId::new(id))
-            .expect("restored USD document is registered");
+            .expect("the snapshot is sent for restoration");
+        DocumentId::new(id)
+    }
 
-        assert_eq!(host.document().source().unwrap(), snapshot.source);
-        assert!(host.document().is_dirty());
+    #[derive(Resource, Default)]
+    struct Sent(Vec<RestoreUsdDocument>);
+
+    /// A window whose documents another World owns: its registry is a
+    /// replica, and the restores it sends are answered later.
+    fn window_app() -> App {
+        let mut app = App::new();
+        app.init_resource::<DocumentRegistry<UsdDocument>>()
+            .init_resource::<UsdViewportState>()
+            .init_resource::<Sent>()
+            .add_observer(|event: On<RestoreUsdDocument>, mut sent: ResMut<Sent>| {
+                sent.0.push(event.event().clone());
+            });
+        register(&mut app);
+        app
+    }
+
+    #[test]
+    fn a_window_opens_saved_previews_once_the_owner_names_the_document() {
+        let mut app = window_app();
+        let mut snapshot = snapshot(true);
+        snapshot.view_state = serde_json::json!({
+            "version": USD_VIEW_STATE_VERSION,
+            "views": [{"id": 17, "settings": UsdPreviewViewSettings::default()}],
+        });
+        let reserved = restore(&mut app, &snapshot);
+        UsdSessionCodec.apply_view_state(app.world_mut(), reserved.raw(), &snapshot);
+        app.world_mut().flush();
+
+        let sent = app.world().resource::<Sent>().0[0].clone();
+        assert_eq!(sent.doc, reserved);
+        assert_eq!(sent.source, snapshot.source);
+        assert!(sent.dirty);
+        // The window opened nothing itself and keeps the state file.
+        let registry = app.world().resource::<DocumentRegistry<UsdDocument>>();
+        assert_eq!(registry.ids().count(), 0);
+        assert!(UsdSessionCodec.holds_unrestored(app.world()));
+
+        // The scene had already opened the file under another identity.
+        let open = DocumentId::fresh();
+        app.world_mut().trigger(UsdDocumentRestored {
+            requested: reserved,
+            result: Ok(open),
+        });
+        app.world_mut().flush();
+        assert!(!UsdSessionCodec.holds_unrestored(app.world()));
+        let mut viewport = app.world_mut().resource_mut::<UsdViewportState>();
+        assert_eq!(
+            viewport.take_restore_primary_view(UsdPreviewId::for_document(open)),
+            Some(UsdPreviewViewId(1))
+        );
+    }
+
+    #[test]
+    fn a_refused_restore_keeps_the_saved_state_file() {
+        let mut app = window_app();
+        let snapshot = snapshot(true);
+        let reserved = restore(&mut app, &snapshot);
+        UsdSessionCodec.apply_view_state(app.world_mut(), reserved.raw(), &snapshot);
+        app.world_mut().trigger(UsdDocumentRestored {
+            requested: reserved,
+            result: Err("its Twin is closed".into()),
+        });
+        app.world_mut().flush();
+
+        assert!(UsdSessionCodec.holds_unrestored(app.world()));
+        assert!(
+            app.world()
+                .resource::<UsdViewportState>()
+                .pending_restore_views()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn closing_a_twin_retires_only_the_restores_of_that_twin() {
+        let mut app = window_app();
+        let twin = lunco_workspace::TwinId::new(1);
+        let other = lunco_workspace::TwinId::new(2);
+        let mut workspace = WorkspaceResource::default();
+        workspace.0.active_twin = Some(twin);
+        app.insert_resource(workspace);
+        UsdSessionCodec
+            .restore(
+                app.world_mut(),
+                &snapshot(true),
+                &DocumentRuntimeOwner::LocalTwin(twin),
+            )
+            .expect("the snapshot is sent for restoration");
+        let close = |app: &mut App, twin: lunco_workspace::TwinId| {
+            app.world_mut().trigger(TwinClosed {
+                twin,
+                root: std::path::PathBuf::from("/tmp/session-test"),
+                was_active: false,
+            });
+        };
+
+        close(&mut app, other);
+        assert!(UsdSessionCodec.holds_unrestored(app.world()));
+        close(&mut app, twin);
+        assert!(!UsdSessionCodec.holds_unrestored(app.world()));
     }
 
     #[test]
@@ -593,102 +787,8 @@ mod tests {
     }
 
     #[test]
-    fn restores_one_document_for_path_spellings_of_the_same_file() {
-        let mut app = App::new();
-        app.init_resource::<DocumentRegistry<UsdDocument>>();
-        let temp = tempfile::tempdir().expect("temporary USD file");
-        let path = temp.path().join("scene.usda");
-        lunco_storage::write_file_sync(&path, b"#usda 1.0\n").expect("USD source exists");
-
-        let first = snapshot(true);
-        let id = UsdSessionCodec
-            .restore(
-                app.world_mut(),
-                &DocumentSnapshot {
-                    origin: DocumentOrigin::writable_file(path.clone()),
-                    ..first.clone()
-                },
-                &DocumentRuntimeOwner::Application,
-            )
-            .expect("the saved USD document is restored");
-        let second_path = temp.path().join(".").join("scene.usda");
-        let mut second = first;
-        second.origin = DocumentOrigin::writable_file(second_path);
-        second.source = "#usda 1.0\ndef Xform \"Newer copy\" {}\n".into();
-
-        let same_id = UsdSessionCodec
-            .restore(app.world_mut(), &second, &DocumentRuntimeOwner::Application)
-            .expect("same-file restore reuses the document");
-        let registry = app.world().resource::<DocumentRegistry<UsdDocument>>();
-        let host = registry
-            .host(DocumentId::new(id))
-            .expect("canonical document remains open");
-
-        assert_eq!(same_id, id);
-        assert_eq!(registry.ids().count(), 1);
-        assert_eq!(host.document().source().unwrap(), "#usda 1.0\n");
-        assert!(host.document().is_dirty());
-    }
-
-    #[test]
-    fn restores_dirty_saved_buffer_into_an_already_open_clean_file() {
-        let mut app = App::new();
-        app.init_resource::<DocumentRegistry<UsdDocument>>();
-        let temp = tempfile::tempdir().expect("temporary USD file");
-        let path = temp.path().join("scene.usda");
-        lunco_storage::write_file_sync(&path, b"#usda 1.0\n").expect("USD source exists");
-        let (live, _) = app
-            .world_mut()
-            .resource_mut::<DocumentRegistry<UsdDocument>>()
-            .open_file(path.clone(), "#usda 1.0\n".into());
-        let mut snapshot = snapshot(true);
-        snapshot.origin = DocumentOrigin::writable_file(path);
-        snapshot.source = "#usda 1.0\ndef Xform \"SavedEdit\" {}\n".into();
-
-        assert_eq!(
-            UsdSessionCodec.restore_existing(
-                app.world_mut(),
-                &snapshot,
-                live.raw(),
-                &DocumentRuntimeOwner::Application,
-            ),
-            Some(live.raw())
-        );
-        let registry = app.world().resource::<DocumentRegistry<UsdDocument>>();
-        let document = registry
-            .host(live)
-            .expect("the original identity remains")
-            .document();
-
-        assert_eq!(registry.ids().count(), 1);
-        assert!(document.is_dirty());
-        assert!(document.source().unwrap().contains("SavedEdit"));
-    }
-
-    #[test]
-    fn a_twin_session_restore_admits_the_document_under_that_twin() {
-        let mut app = App::new();
-        app.init_resource::<DocumentRegistry<UsdDocument>>();
-        app.init_resource::<lunco_workspace::WorkspaceResource>();
-        let owner = DocumentRuntimeOwner::LocalTwin(lunco_workspace::TwinId::new(1));
-
-        let id = UsdSessionCodec
-            .restore(app.world_mut(), &snapshot(true), &owner)
-            .expect("the Twin snapshot is restored");
-
-        let workspace = app.world().resource::<lunco_workspace::WorkspaceResource>();
-        let entry = workspace
-            .document(DocumentId::new(id))
-            .expect("the restored document is admitted");
-        assert_eq!(entry.runtime_context, owner);
-        assert!(entry.dirty);
-    }
-
-    #[test]
     fn restores_preview_tab_with_a_new_live_view_identity() {
-        let mut app = App::new();
-        app.init_resource::<DocumentRegistry<UsdDocument>>();
-        app.init_resource::<UsdViewportState>();
+        let mut app = session_app();
         let mut snapshot = snapshot(true);
         let mut second_settings = UsdPreviewViewSettings::default();
         second_settings.yaw = 1.25;
@@ -700,15 +800,10 @@ mod tests {
                 {"id": 18, "settings": second_settings},
             ],
         });
-        let id = UsdSessionCodec
-            .restore(
-                app.world_mut(),
-                &snapshot,
-                &DocumentRuntimeOwner::Application,
-            )
-            .expect("a local USD snapshot is restored");
+        let id = restore(&mut app, &snapshot).raw();
 
         UsdSessionCodec.apply_view_state(app.world_mut(), id, &snapshot);
+        app.world_mut().flush();
         assert_eq!(
             UsdSessionCodec.instance_remaps(app.world_mut(), &snapshot, id),
             vec![(17, 1), (18, 2)]
@@ -741,21 +836,14 @@ mod tests {
 
     #[test]
     fn restores_legacy_usd_session_with_a_single_default_preview() {
-        let mut app = App::new();
-        app.init_resource::<DocumentRegistry<UsdDocument>>();
-        app.init_resource::<UsdViewportState>();
+        let mut app = session_app();
         let mut snapshot = snapshot(true);
         snapshot.tab_instance = 0;
         snapshot.view_state = serde_json::Value::Null;
-        let id = UsdSessionCodec
-            .restore(
-                app.world_mut(),
-                &snapshot,
-                &DocumentRuntimeOwner::Application,
-            )
-            .expect("legacy USD document restores");
+        let id = restore(&mut app, &snapshot).raw();
 
         UsdSessionCodec.apply_view_state(app.world_mut(), id, &snapshot);
+        app.world_mut().flush();
 
         assert!(
             UsdSessionCodec
@@ -835,24 +923,17 @@ mod tests {
 
     #[test]
     fn restored_closed_preview_suppresses_automatic_reopen() {
-        let mut app = App::new();
-        app.init_resource::<DocumentRegistry<UsdDocument>>();
-        app.init_resource::<UsdViewportState>();
+        let mut app = session_app();
         let mut snapshot = snapshot(true);
         snapshot.tab_instance = 0;
         snapshot.view_state = serde_json::json!({
             "version": USD_VIEW_STATE_VERSION,
             "views": [],
         });
-        let id = UsdSessionCodec
-            .restore(
-                app.world_mut(),
-                &snapshot,
-                &DocumentRuntimeOwner::Application,
-            )
-            .expect("saved USD document is restored");
+        let id = restore(&mut app, &snapshot).raw();
 
         UsdSessionCodec.apply_view_state(app.world_mut(), id, &snapshot);
+        app.world_mut().flush();
 
         let mut viewport = app.world_mut().resource_mut::<UsdViewportState>();
         assert!(viewport.preview_was_explicitly_closed(DocumentId::new(id)));

@@ -48,7 +48,7 @@ fn gizmo_drag(name) {
         }),
         next_input_frame(),
         next_input_frame(),
-        // The window reports its camera to the simulation on a later update.
+        // The window answers a position request with a later frame.
         wait_until(|m| viewport_position(cube(name)) != ()),
         once(|m| {
             this.at = viewport_position(cube(name));

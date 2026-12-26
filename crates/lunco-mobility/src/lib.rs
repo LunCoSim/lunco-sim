@@ -28,12 +28,13 @@ use avian3d::dynamics::solver::{
 };
 use avian3d::prelude::*;
 use bevy::ecs::schedule::common_conditions::any_with_component;
-use bevy::math::{DQuat, DVec3};
+use bevy::math::{DMat3, DQuat, DVec3};
 use bevy::prelude::*;
 use lunco_core::AppSceneExt;
 use lunco_core::MobilityRoot;
 use lunco_physics::drive::{CoordinateDrive, integrate_coordinate_drive};
 use lunco_port_core::Port;
+use lunco_port_core::endpoints::BRAKE_COMMAND;
 use lunco_port_core::{InputPorts, OutputPorts};
 use lunco_spatial::coords::{GridPos, GridRot};
 use std::borrow::Borrow;
@@ -154,6 +155,7 @@ impl Plugin for LunCoMobilityPlugin {
             .register_type::<WheelRaycast>()
             .register_type::<WheelHeatPorts>()
             .register_type::<WheelForceSample>()
+            .register_type::<ParkingHold>()
             .register_type::<JointedWheelTire>()
             .register_type::<TireLateralStiffnessGraph>()
             .register_type::<DifferentialCoupling>()
@@ -1551,60 +1553,256 @@ fn limit_tire_shear(longitudinal_force: f64, lateral_force: f64, cone: f64) -> (
     }
 }
 
-/// Resolve the static-friction force for a locked wheel, including the
-/// measured tangential contact velocity.
-///
-/// The caller apportions actual chassis mass by measured contact normal load.
-/// Suction or aerodynamic preload must not be mistaken for additional mass,
-/// and contacts may be vertical. `correction_mass` is the mass whose velocity
-/// the contact force directly corrects. The fixed-step request is capped by
-/// the authored friction cone; an under-gripped surface still slides.
-fn parking_brake_force_with_velocity(
-    gravity: DVec3,
-    contact_normal: DVec3,
-    normal_force: f64,
-    supported_mass: f64,
-    correction_mass: f64,
-    friction_mu: f64,
-    tangential_velocity: DVec3,
-    dt: f64,
-) -> DVec3 {
-    if dt <= 0.0 || !dt.is_finite() || !tangential_velocity.is_finite() {
-        return DVec3::ZERO;
+/// Inertia one rigid body presents to an impulse at a contact point.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ContactInertia {
+    inverse_mass: f64,
+    /// Inverse angular inertia about the centre of mass, in world axes, 1/(kg m²).
+    inverse_inertia: DMat3,
+    /// World position of the centre of mass, m.
+    center: DVec3,
+}
+
+impl ContactInertia {
+    /// Read a dynamic body's native mass properties at its current pose.
+    pub(crate) fn read(
+        mass: &ComputedMass,
+        inertia: &ComputedAngularInertia,
+        center_of_mass: &ComputedCenterOfMass,
+        position: DVec3,
+        rotation: DQuat,
+    ) -> Result<Self, &'static str> {
+        let mass = f64::from(mass.value());
+        if !(mass.is_finite() && mass > 0.0) {
+            return Err("native mass must be finite and positive");
+        }
+        let rotation = rotation.normalize();
+        let axes = DMat3::from_quat(rotation);
+        let inverse_inertia = axes
+            * lunco_physics::body_mass::computed_inertia_tensor_d(inertia)?.inverse()
+            * axes.transpose();
+        if !inverse_inertia.is_finite() {
+            return Err("native inertia must be finite and positive definite");
+        }
+        Ok(Self {
+            inverse_mass: mass.recip(),
+            inverse_inertia,
+            center: position + rotation * center_of_mass.0.as_dvec3(),
+        })
     }
-    let normal = contact_normal.normalize_or_zero();
+
+    /// The one rigid body that this and `other` form when locked together.
+    pub(crate) fn welded(self, other: Self) -> Self {
+        let mass = self.inverse_mass.recip() + other.inverse_mass.recip();
+        let center = (self.center * self.inverse_mass.recip()
+            + other.center * other.inverse_mass.recip())
+            / mass;
+        let about_center = |body: Self| {
+            let arm = body.center - center;
+            body.inverse_inertia.inverse()
+                + (DMat3::from_diagonal(DVec3::splat(arm.length_squared()))
+                    - DMat3::from_cols(arm * arm.x, arm * arm.y, arm * arm.z))
+                    * body.inverse_mass.recip()
+        };
+        Self {
+            inverse_mass: mass.recip(),
+            inverse_inertia: (about_center(self) + about_center(other)).inverse(),
+            center,
+        }
+    }
+
+    /// Speed gained at `point` along the unit `direction` per unit impulse
+    /// applied there in that direction: `1/m + (r×n)·I⁻¹(r×n)`, in 1/kg. Its
+    /// reciprocal is the effective mass of the body at that contact.
+    pub(crate) fn compliance(&self, point: DVec3, direction: DVec3) -> f64 {
+        let arm = (point - self.center).cross(direction);
+        self.inverse_mass + arm.dot(self.inverse_inertia * arm)
+    }
+}
+
+/// Fraction of a hold-anchor offset the parking law removes per fixed step.
+///
+/// The velocity term of the parking law is a damper `c = m/dt`, with `m` the
+/// effective mass at the contact: it removes the measured slip in one step.
+/// The spring that this damper damps critically satisfies `c = 2·√(k·m)`, so
+/// `k = m/(4·dt²)`. With the slip removed each step, the offset then follows
+/// `x' = (1 − k·dt²/m)·x = (1 − ¼)·x`: it decays without overshoot.
+const PARKING_HOLD_SPRING_PER_STEP: f64 = 0.25;
+
+/// Where a locked wheel's contact patch is held on its support.
+#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
+pub struct ParkingAnchor {
+    /// Rigid body carrying the anchor; `None` is fixed world geometry.
+    pub support: Option<Entity>,
+    /// Anchor in the support body frame, or in world axes for fixed geometry, m.
+    pub support_point: DVec3,
+    /// Patch point in the frame of a collider-backed wheel body, m. A raycast
+    /// wheel has no body of its own and measures its patch with the suspension
+    /// ray on every step.
+    pub wheel_point: Option<DVec3>,
+}
+
+/// Static-friction memory of one locked wheel.
+///
+/// The anchor exists while the brake holds the patch inside its friction cone
+/// and brake capacity. It is dropped when the patch slips, loses contact,
+/// changes support or the brake releases.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Reflect)]
+#[reflect(Component, Default)]
+pub struct ParkingHold {
+    pub anchor: Option<ParkingAnchor>,
+}
+
+/// One locked contact as the parking law reads it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ParkingContact {
+    pub gravity: DVec3,
+    pub normal: DVec3,
+    pub normal_force: f64,
+    /// Mass whose weight this contact carries, kg: the supported body's mass
+    /// apportioned by measured normal load. Suction or aerodynamic preload is
+    /// not mass.
+    pub supported_mass: f64,
+    /// This contact's fraction of the measured support load of that body.
+    pub load_share: f64,
+    pub friction_mu: f64,
+    /// Force the brake torque can react at this patch, N.
+    pub brake_force: f64,
+    /// Patch velocity relative to its support, m/s.
+    pub slip_velocity: DVec3,
+    /// Patch displacement from its hold anchor, m.
+    pub anchor_offset: Option<DVec3>,
+}
+
+/// The parking law's force and whether static friction holds the patch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ParkingForce {
+    pub force: DVec3,
+    /// The request fits the friction cone and the brake capacity.
+    pub holding: bool,
+}
+
+/// Resolve the friction force of a locked wheel at one contact.
+///
+/// The force balances the contact's share of tangential gravity and removes
+/// the measured slip, plus [`PARKING_HOLD_SPRING_PER_STEP`] of the anchor
+/// offset, within one step. `compliance` returns the inverse effective mass of
+/// the braked body, and of a dynamic support, at this contact along a unit
+/// direction (see [`ContactInertia::compliance`]). Each contact corrects its
+/// `load_share` of that effective mass. For shares that sum to at most one
+/// over a body's contacts the corrections never add kinetic energy: the
+/// impulses `J_i = −s_i·v_i/K_ii` change it by
+/// `Σ J_i·v_i + ½·JᵀKJ ≤ −½·Σ s_i·|v_i|²/K_ii`, because
+/// `JᵀKJ ≤ Σ J_iᵀK_iiJ_i/s_i` for the positive semi-definite contact matrix `K`.
+/// A single contact removes its own slip exactly.
+///
+/// The request is capped by the authored friction cone and by the brake
+/// capacity; an under-gripped surface still slides.
+pub(crate) fn parking_brake_force(
+    contact: &ParkingContact,
+    compliance: impl Fn(DVec3) -> f64,
+    dt: f64,
+) -> ParkingForce {
+    const RELEASED: ParkingForce = ParkingForce {
+        force: DVec3::ZERO,
+        holding: false,
+    };
+    let ParkingContact {
+        gravity,
+        normal,
+        normal_force,
+        supported_mass,
+        load_share,
+        friction_mu,
+        brake_force,
+        slip_velocity,
+        anchor_offset,
+    } = *contact;
+    if dt <= 0.0
+        || !dt.is_finite()
+        || !gravity.is_finite()
+        || !slip_velocity.is_finite()
+        || anchor_offset.is_some_and(|offset| !offset.is_finite())
+    {
+        return RELEASED;
+    }
+    let normal = normal.normalize_or_zero();
     if normal == DVec3::ZERO {
-        return DVec3::ZERO;
+        return RELEASED;
     }
     if normal_force <= 0.0
         || friction_mu <= 0.0
         || supported_mass <= 0.0
         || !supported_mass.is_finite()
-        || correction_mass <= 0.0
-        || !correction_mass.is_finite()
+        || load_share <= 0.0
+        || !load_share.is_finite()
     {
-        return DVec3::ZERO;
+        return RELEASED;
     }
 
-    let tangent_gravity = gravity - normal * gravity.dot(normal);
-    let tangent_velocity = tangential_velocity - normal * tangential_velocity.dot(normal);
-    let mut requested =
-        -tangent_gravity * supported_mass - tangent_velocity * (correction_mass / dt);
-    // A sliding contact cannot propel its own slip. Static friction may hold
-    // against gravity at zero velocity, where it performs no work.
-    let slip_squared = tangent_velocity.length_squared();
-    if slip_squared > 0.0 {
-        let propelling_work = requested.dot(tangent_velocity);
-        if propelling_work > 0.0 {
-            requested -= tangent_velocity * (propelling_work / slip_squared);
+    let tangent = |vector: DVec3| vector - normal * vector.dot(normal);
+    let tangent_velocity = tangent(slip_velocity);
+    // Patch velocity to remove this step: the slip, plus the anchor offset
+    // expressed as the velocity that returns its spring share in one step.
+    let correction = tangent_velocity
+        + anchor_offset.map_or(DVec3::ZERO, |offset| {
+            tangent(offset) * (PARKING_HOLD_SPRING_PER_STEP / dt)
+        });
+    let mut requested = -tangent(gravity) * supported_mass;
+    if let Some(direction) = correction.try_normalize() {
+        let compliance = compliance(direction);
+        if !(compliance.is_finite() && compliance > 0.0) {
+            return RELEASED;
+        }
+        requested -= correction * (load_share / (compliance * dt));
+    }
+    // A sliding contact cannot propel its own slip. A held patch is elastic:
+    // its anchor returns the work stored in it.
+    if anchor_offset.is_none() {
+        let slip_squared = tangent_velocity.length_squared();
+        if slip_squared > 0.0 {
+            let propelling_work = requested.dot(tangent_velocity);
+            if propelling_work > 0.0 {
+                requested -= tangent_velocity * (propelling_work / slip_squared);
+            }
         }
     }
-    let available = friction_mu * normal_force;
+    let available = (friction_mu * normal_force).min(brake_force.max(0.0));
     let magnitude = requested.length();
-    if magnitude == 0.0 {
-        DVec3::ZERO
+    if !magnitude.is_finite() {
+        return RELEASED;
+    }
+    if magnitude <= available {
+        ParkingForce {
+            force: requested,
+            holding: true,
+        }
     } else {
-        requested * (available / magnitude).min(1.0)
+        ParkingForce {
+            force: requested * (available / magnitude),
+            holding: false,
+        }
+    }
+}
+
+/// Hold physics and report a braked body whose mass properties cannot size a
+/// contact correction.
+pub(crate) fn report_contact_inertia_error(
+    body: Entity,
+    detail: &'static str,
+    holds: Option<&mut lunco_physics::PhysicsHolds>,
+    faults: Option<&mut lunco_core::RuntimeFaults>,
+) {
+    if let Some(holds) = holds {
+        holds.set(lunco_physics::PhysicsHolds::SAFETY_FAILURE, true);
+    }
+    if let Some(faults) = faults {
+        faults.raise(
+            "physics-wheel-inertia-invalid",
+            Some(body),
+            "parking contact inertia",
+            detail,
+        );
     }
 }
 
@@ -2086,8 +2284,11 @@ pub(crate) fn solve_axle_step_with_roundoff(
 
 #[cfg(test)]
 mod tire_patch_tests {
-    use super::{TireLateralStiffnessGraph, solve_axle_step, tire_patch_force};
-    use bevy::math::DVec3;
+    use super::{
+        ContactInertia, PARKING_HOLD_SPRING_PER_STEP, ParkingContact, TireLateralStiffnessGraph,
+        parking_brake_force, solve_axle_step, tire_patch_force,
+    };
+    use bevy::math::{DMat3, DVec3};
 
     #[test]
     fn unloaded_axle_accepts_correctly_rounded_subnormal_speed() {
@@ -2633,24 +2834,78 @@ mod tire_patch_tests {
         assert_eq!(graph.stiffness_at_load(800.0), 1_000.0);
     }
 
+    /// A parking contact of a point mass: its compliance is `1/mass` in
+    /// every direction.
+    fn parking_contact(
+        gravity: DVec3,
+        normal: DVec3,
+        normal_force: f64,
+        mass: f64,
+    ) -> ParkingContact {
+        ParkingContact {
+            gravity,
+            normal,
+            normal_force,
+            supported_mass: mass,
+            load_share: 1.0,
+            friction_mu: 1.5,
+            brake_force: f64::INFINITY,
+            slip_velocity: DVec3::ZERO,
+            anchor_offset: None,
+        }
+    }
+
+    fn tall_body() -> ContactInertia {
+        ContactInertia {
+            inverse_mass: 1.0 / 1_000.0,
+            inverse_inertia: DMat3::from_diagonal(DVec3::new(
+                1.0 / 500.0,
+                1.0 / 800.0,
+                1.0 / 600.0,
+            )),
+            center: DVec3::new(0.0, 1.0, 0.0),
+        }
+    }
+
+    /// Contact-point velocity after `forces` act on a free rigid body for `dt`.
+    fn stepped_contact_velocities(
+        body: ContactInertia,
+        velocity: DVec3,
+        spin: DVec3,
+        points: &[DVec3],
+        forces: &[DVec3],
+        dt: f64,
+    ) -> (DVec3, DVec3, Vec<DVec3>) {
+        let force = forces.iter().copied().sum::<DVec3>();
+        let torque = points
+            .iter()
+            .zip(forces)
+            .map(|(point, force)| (*point - body.center).cross(*force))
+            .sum::<DVec3>();
+        let velocity = velocity + force * body.inverse_mass * dt;
+        let spin = spin + body.inverse_inertia * torque * dt;
+        let contact = points
+            .iter()
+            .map(|point| velocity + spin.cross(*point - body.center))
+            .collect();
+        (velocity, spin, contact)
+    }
+
     #[test]
     fn parking_brake_cancels_gravity_on_a_holdable_slope() {
         let gravity = DVec3::new(0.0, -1.62, -0.8);
         let normal_force = 400.0;
-        let force = super::parking_brake_force_with_velocity(
-            gravity,
-            DVec3::Y,
-            normal_force,
-            normal_force / 1.62,
-            normal_force / 1.62,
-            1.5,
-            DVec3::ZERO,
+        let supported_mass = normal_force / 1.62;
+        let parking = parking_brake_force(
+            &parking_contact(gravity, DVec3::Y, normal_force, supported_mass),
+            |_| 1.0 / supported_mass,
             1.0 / 60.0,
         );
+        let force = parking.force;
+        assert!(parking.holding);
         assert!(force.z > 0.0);
         assert!((force.y).abs() < 1.0e-12);
         assert!(force.length() <= 1.5 * normal_force + 1.0e-9);
-        let supported_mass = normal_force / 1.62;
         assert!(
             (force.z + supported_mass * gravity.z).abs() < 1.0e-9,
             "parking force must exactly balance this contact's tangential gravity share"
@@ -2660,16 +2915,14 @@ mod tire_patch_tests {
     #[test]
     fn parking_brake_holds_a_preloaded_vertical_contact() {
         for scale in [1.0, 1e-24] {
-            let force = super::parking_brake_force_with_velocity(
+            let mut contact = parking_contact(
                 DVec3::new(0.0, -9.80665, 0.0),
                 DVec3::Z,
                 10000.0 * scale,
                 487.5 * scale,
-                487.5 * scale,
-                1.4,
-                DVec3::ZERO,
-                1.0 / 60.0,
             );
+            contact.friction_mu = 1.4;
+            let force = parking_brake_force(&contact, |_| 1.0 / (487.5 * scale), 1.0 / 60.0).force;
             assert!(
                 (force.y - 9.80665 * 487.5 * scale).abs() < 1e-9 * scale,
                 "a vertical contact must resist tangential gravity at its physical force scale"
@@ -2679,64 +2932,156 @@ mod tire_patch_tests {
 
     #[test]
     fn parking_preload_does_not_inflate_inertial_mass() {
-        let force = super::parking_brake_force_with_velocity(
-            DVec3::new(0.0, -9.0, -1.0),
-            DVec3::Y,
-            10000.0,
-            100.0,
-            100.0,
-            1.4,
-            DVec3::ZERO,
-            1.0 / 60.0,
-        );
+        let mut contact = parking_contact(DVec3::new(0.0, -9.0, -1.0), DVec3::Y, 10000.0, 100.0);
+        contact.friction_mu = 1.4;
+        let force = parking_brake_force(&contact, |_| 1.0 / 100.0, 1.0 / 60.0).force;
         assert!((force.z - 100.0).abs() < 1.0e-9);
-        let limited = super::parking_brake_force_with_velocity(
-            DVec3::new(0.0, -9.80665, 0.0),
-            DVec3::Z,
-            1000.0,
-            487.5,
-            487.5,
-            0.2,
-            DVec3::ZERO,
-            1.0 / 60.0,
-        );
+        let mut contact = parking_contact(DVec3::new(0.0, -9.80665, 0.0), DVec3::Z, 1000.0, 487.5);
+        contact.friction_mu = 0.2;
+        let limited = parking_brake_force(&contact, |_| 1.0 / 487.5, 1.0 / 60.0);
         assert!(
-            (limited.y - 200.0).abs() < 1.0e-9,
-            "insufficient adhesion must remain friction limited"
+            (limited.force.y - 200.0).abs() < 1.0e-9 && !limited.holding,
+            "insufficient adhesion must remain friction limited and release the hold"
         );
     }
 
     #[test]
     fn parking_brake_opposes_residual_contact_velocity() {
-        let gravity = DVec3::new(0.0, -1.62, 0.0);
-        let force = super::parking_brake_force_with_velocity(
-            gravity,
-            DVec3::Y,
-            400.0,
-            400.0 / 1.62,
-            400.0 / 1.62,
-            1.5,
-            DVec3::new(2.0, 0.0, -1.0),
-            0.1,
-        );
+        let mass = 400.0 / 1.62;
+        let mut contact = parking_contact(DVec3::new(0.0, -1.62, 0.0), DVec3::Y, 400.0, mass);
+        contact.slip_velocity = DVec3::new(2.0, 0.0, -1.0);
+        let force = parking_brake_force(&contact, |_| 1.0 / mass, 0.1).force;
         assert!(force.x < 0.0 && force.z > 0.0);
         assert!(force.length() <= 1.5 * 400.0 + 1.0e-9);
     }
 
     #[test]
-    fn parking_contact_uses_wheel_mass_for_velocity_and_load_share_for_gravity() {
-        let force = super::parking_brake_force_with_velocity(
-            DVec3::new(0.0, -1.0, -0.2),
-            DVec3::Y,
-            1_000.0,
-            100.0,
-            25.0,
-            1.0,
-            DVec3::new(0.1, 0.0, 0.0),
-            0.1,
-        );
-        assert!((force.x + 25.0).abs() < 1e-12);
-        assert!((force.z - 20.0).abs() < 1e-12);
+    fn contact_compliance_is_the_rigid_body_effective_mass() {
+        let body = tall_body();
+        // Contact 1 m below the centre of mass: m·h²/I = 2 about the pitch axis.
+        let compliance = body.compliance(DVec3::ZERO, DVec3::Z);
+        assert!((compliance - (1.0 / 1_000.0 + 1.0 / 500.0)).abs() < 1.0e-15);
+        // A push through the centre of mass turns nothing.
+        assert!((body.compliance(DVec3::ZERO, DVec3::Y) - 1.0 / 1_000.0).abs() < 1.0e-15);
+    }
+
+    #[test]
+    fn welded_bodies_have_the_inertia_of_their_union() {
+        // Two halves of a 2 m rod of 2 kg, each a point mass at its own centre
+        // plus its own inertia, about the shared centre.
+        let half = |x: f64| ContactInertia {
+            inverse_mass: 1.0,
+            inverse_inertia: DMat3::from_diagonal(DVec3::new(10.0, 12.0, 12.0)),
+            center: DVec3::new(x, 0.0, 0.0),
+        };
+        let rod = half(-0.5).welded(half(0.5));
+        assert!(rod.center.length() < 1.0e-15);
+        assert!((rod.inverse_mass - 0.5).abs() < 1.0e-15);
+        // 2·(1/12 + 0.5²) = 2/3 kg m² across the rod, 0.2 kg m² along it.
+        assert!((rod.inverse_inertia.z_axis.z - 1.5).abs() < 1.0e-12);
+        assert!((rod.inverse_inertia.x_axis.x - 5.0).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn a_single_contact_removes_the_slip_of_a_tall_body_in_one_step() {
+        let body = tall_body();
+        let dt = 1.0 / 60.0;
+        let point = DVec3::ZERO;
+        let velocity = DVec3::new(0.02, 0.0, 0.05);
+        let mut contact = parking_contact(DVec3::ZERO, DVec3::Y, 2_000.0, 1_000.0);
+        contact.slip_velocity = velocity;
+        let parking =
+            parking_brake_force(&contact, |direction| body.compliance(point, direction), dt);
+        assert!(parking.holding);
+        let (_, _, after) =
+            stepped_contact_velocities(body, velocity, DVec3::ZERO, &[point], &[parking.force], dt);
+        let residual = after[0] - DVec3::Y * after[0].dot(DVec3::Y);
+        // The slip direction is not a principal direction of the contact
+        // matrix, so the exact cancellation holds along the slip.
+        assert!(residual.dot(velocity.normalize()).abs() < 1.0e-12);
+        assert!(residual.length() < velocity.length());
+    }
+
+    #[test]
+    fn shared_contacts_of_a_tall_body_never_add_kinetic_energy() {
+        let body = tall_body();
+        let dt = 1.0 / 60.0;
+        let points = [
+            DVec3::new(-1.0, 0.0, -1.2),
+            DVec3::new(1.0, 0.0, -1.2),
+            DVec3::new(-1.0, 0.0, 1.2),
+            DVec3::new(1.0, 0.0, 1.2),
+        ];
+        let energy = |velocity: DVec3, spin: DVec3| {
+            let inertia = body.inverse_inertia.inverse();
+            0.5 * velocity.length_squared() / body.inverse_mass + 0.5 * spin.dot(inertia * spin)
+        };
+        for (mut velocity, mut spin) in [
+            (DVec3::new(0.0, 0.0, 0.05), DVec3::ZERO),
+            (DVec3::new(0.03, 0.0, -0.02), DVec3::new(0.01, 0.04, -0.02)),
+            (DVec3::ZERO, DVec3::new(0.05, 0.0, 0.0)),
+        ] {
+            for _ in 0..200 {
+                let before = energy(velocity, spin);
+                let forces: Vec<DVec3> = points
+                    .iter()
+                    .map(|point| {
+                        let mut contact = parking_contact(DVec3::ZERO, DVec3::Y, 500.0, 250.0);
+                        contact.load_share = 0.25;
+                        contact.slip_velocity = velocity + spin.cross(*point - body.center);
+                        let parking = parking_brake_force(
+                            &contact,
+                            |direction| body.compliance(*point, direction),
+                            dt,
+                        );
+                        assert!(parking.holding);
+                        parking.force
+                    })
+                    .collect();
+                (velocity, spin, _) =
+                    stepped_contact_velocities(body, velocity, spin, &points, &forces, dt);
+                assert!(energy(velocity, spin) <= before * (1.0 + 1.0e-12));
+            }
+            let slip = points
+                .iter()
+                .map(|point| {
+                    let v = velocity + spin.cross(*point - body.center);
+                    (v - DVec3::Y * v.y).length()
+                })
+                .fold(0.0, f64::max);
+            assert!(slip < 1.0e-6, "contact slip must decay, was {slip:e} m/s");
+        }
+    }
+
+    #[test]
+    fn hold_anchor_returns_a_quarter_of_its_offset_per_step_and_releases_on_slip() {
+        let dt = 1.0 / 60.0;
+        let mass = 250.0;
+        let offset = DVec3::new(0.0, 0.3, 1.0e-4);
+        let mut contact = parking_contact(DVec3::new(0.0, -1.62, 0.0), DVec3::Y, 405.0, mass);
+        contact.anchor_offset = Some(offset);
+        let parking = parking_brake_force(&contact, |_| 1.0 / mass, dt);
+        assert!(parking.holding);
+        // The normal part of the offset is the suspension's, not the brake's.
+        assert!(parking.force.x == 0.0 && parking.force.y.abs() < 1.0e-9);
+        let returned = -parking.force.z / mass * dt * dt;
+        assert!((returned - PARKING_HOLD_SPRING_PER_STEP * offset.z).abs() < 1.0e-15);
+
+        // An anchored patch may return its stored work along the motion.
+        contact.slip_velocity = DVec3::new(0.0, 0.0, -1.0e-4);
+        let returning = parking_brake_force(&contact, |_| 1.0 / mass, dt);
+        assert!(returning.holding && returning.force.dot(contact.slip_velocity) > 0.0);
+
+        contact.slip_velocity = DVec3::ZERO;
+        contact.anchor_offset = Some(DVec3::new(0.0, 0.0, 0.05));
+        let slipping = parking_brake_force(&contact, |_| 1.0 / mass, dt);
+        assert!(!slipping.holding);
+        assert!((slipping.force.length() - 1.5 * 405.0).abs() < 1.0e-9);
+
+        contact.anchor_offset = Some(offset);
+        contact.brake_force = 0.5;
+        let capped = parking_brake_force(&contact, |_| 1.0 / mass, dt);
+        assert!(!capped.holding && (capped.force.length() - 0.5).abs() < 1.0e-12);
     }
 
     #[test]
@@ -2845,18 +3190,12 @@ mod tire_patch_tests {
     }
 
     #[test]
-    fn a_parking_contact_never_propels_an_existing_slip() {
+    fn an_unanchored_parking_contact_never_propels_an_existing_slip() {
         let velocity = DVec3::new(0.0, 0.0, 0.001);
-        let force = super::parking_brake_force_with_velocity(
-            DVec3::new(0.0, -1.62, -0.8),
-            DVec3::Y,
-            400.0,
-            400.0 / 1.62,
-            400.0 / 1.62,
-            1.5,
-            velocity,
-            1.0 / 60.0,
-        );
+        let mass = 400.0 / 1.62;
+        let mut contact = parking_contact(DVec3::new(0.0, -1.62, -0.8), DVec3::Y, 400.0, mass);
+        contact.slip_velocity = velocity;
+        let force = parking_brake_force(&contact, |_| 1.0 / mass, 1.0 / 60.0).force;
         assert!(force.dot(velocity) <= 1.0e-12);
     }
 
@@ -2899,7 +3238,7 @@ struct WheelRaycastParallelState {
 }
 
 #[derive(Component, Debug, Clone, Reflect)]
-#[require(WheelRaycastParallelState)]
+#[require(WheelRaycastParallelState, ParkingHold)]
 #[reflect(Component, Default)]
 pub struct WheelRaycast {
     /// Port mapping for suspension telemetry.
@@ -3496,8 +3835,12 @@ fn cast_wheel_ray_hits_parallel(
 /// the maximum friction force is `mu * normal_force`. This prevents the rover
 /// from sliding like it's on ice and limits drive force to what the tire can
 /// actually grip.
+///
+/// A braked wheel at zero spin is a locked patch: [`parking_brake_force`]
+/// replaces the rolling tire force and [`ParkingHold`] keeps its anchor on the
+/// support for as long as the patch holds.
 fn apply_wheel_drive(
-    q_wheels: Query<
+    mut q_wheels: Query<
         (
             Entity,
             Option<&lunco_physics::PhysicsOrderKey>,
@@ -3506,6 +3849,7 @@ fn apply_wheel_drive(
             &RayHits,
             &WheelBodyMount,
             Option<&WheelHeatPorts>,
+            &mut ParkingHold,
         ),
         Without<lunco_core::SimulationObjectPaused>,
     >,
@@ -3519,6 +3863,8 @@ fn apply_wheel_drive(
         &RigidBody,
         Has<RigidBodyDisabled>,
         &ComputedMass,
+        &ComputedAngularInertia,
+        &ComputedCenterOfMass,
         Option<&InputPorts>,
         Option<&lunco_physics::kinematics::LocalGravity>,
     )>,
@@ -3557,7 +3903,7 @@ fn apply_wheel_drive(
         // Stable summation in the same physics order used to apply contact forces.
         total_normal_load.clear();
         for entity in &order {
-            if let Ok((_, _, wheel, _, hits, mount, _)) = q_wheels.get(*entity) {
+            if let Ok((_, _, wheel, _, hits, mount, _, _)) = q_wheels.get(*entity) {
                 if hits
                     .iter_sorted()
                     .any(|hit| hit.normal.is_finite() && hit.normal.length_squared() > 1.0e-12)
@@ -3568,164 +3914,218 @@ fn apply_wheel_drive(
             }
         }
         for entity in order {
-            let Ok((_, _, wheel, susp, hits, mount, heat_ports)) = q_wheels.get(entity) else {
+            let Ok((_, _, wheel, susp, hits, mount, heat_ports, mut hold)) =
+                q_wheels.get_mut(entity)
+            else {
                 continue;
             };
-            let parent_entity = mount.body;
-            if let (Ok(forces), Ok((body, disabled, mass, inputs, gravity))) =
-                (states.get(parent_entity), q_traits.get(parent_entity))
-            {
-                if disabled {
-                    continue;
-                }
-                if fixed_dynamic_bodies.0.contains(&parent_entity) {
-                    continue;
+            // The anchor survives this step only if the locked patch holds.
+            let mut anchor = None;
+            'patch: {
+                let parent_entity = mount.body;
+                let (
+                    Ok(forces),
+                    Ok((body, disabled, mass, inertia, center_of_mass, inputs, gravity)),
+                ) = (states.get(parent_entity), q_traits.get(parent_entity))
+                else {
+                    break 'patch;
+                };
+                if disabled || fixed_dynamic_bodies.0.contains(&parent_entity) {
+                    break 'patch;
                 }
                 // Prescribed-motion carriers do not receive dynamic tire forces.
                 if *body != RigidBody::Dynamic {
-                    continue;
+                    break 'patch;
                 }
-                let drive_torque = q_ports
+                let Some(drive_torque) = q_ports
                     .p0()
                     .get(wheel.drive_port)
                     .map(|port| port.value)
-                    .ok();
-                if let Some(drive_torque) = drive_torque {
-                    let (hub_pos_world, hub_rot_world) = wheel_hub_pose(
-                        forces.position(),
-                        GridRot(forces.rotation().as_dquat()),
-                        mount.local.translation,
-                        mount.local.rotation * wheel.heading_rotation,
-                    );
-                    // Traction only exists when the ray is hitting the ground.
-                    let Some(hit) = hits.iter_sorted().find(|hit| {
-                        hit.normal.is_finite() && hit.normal.length_squared() > 1.0e-12
-                    }) else {
-                        continue;
-                    };
-                    {
-                        let normal_force = wheel.last_normal_force;
-                        if !contact_has_positive_load(normal_force) {
-                            continue;
-                        }
+                    .ok()
+                else {
+                    break 'patch;
+                };
+                let (hub_pos_world, hub_rot_world) = wheel_hub_pose(
+                    forces.position(),
+                    GridRot(forces.rotation().as_dquat()),
+                    mount.local.translation,
+                    mount.local.rotation * wheel.heading_rotation,
+                );
+                // Traction only exists when the ray is hitting the ground.
+                let Some(hit) = hits
+                    .iter_sorted()
+                    .find(|hit| hit.normal.is_finite() && hit.normal.length_squared() > 1.0e-12)
+                else {
+                    break 'patch;
+                };
+                let normal_force = wheel.last_normal_force;
+                if !contact_has_positive_load(normal_force) {
+                    break 'patch;
+                }
 
-                        // The tyre force belongs at the ray's contact point, not at
-                        // the hub. Applying it at the hub erased the wheel-radius
-                        // moment and was only equivalent on a flat, upright contact.
-                        // On a DEM slope that missing moment changes load transfer and
-                        // feeds the next suspension sample, producing the observed
-                        // forward/back contact limit cycle. The ray starts at the
-                        // authored strut top, so reconstruct its hit point in the
-                        // same grid-absolute frame as the chassis and ray query.
-                        let contact_point = raycast_contact_point(
-                            hub_pos_world.0,
-                            hub_rot_world.0,
-                            susp.rest_length,
-                            wheel.wheel_radius,
-                            f64::from(hit.distance),
-                        );
-                        let support = raycast_travel::support_body(hit.entity, &owners);
-                        if support == parent_entity {
-                            continue;
+                // The tyre force belongs at the ray's contact point, not at
+                // the hub: the wheel-radius moment sets the load transfer
+                // that the next suspension sample reads. The ray starts at
+                // the authored strut top, so reconstruct its hit point in the
+                // same grid-absolute frame as the chassis and ray query.
+                let contact_point = raycast_contact_point(
+                    hub_pos_world.0,
+                    hub_rot_world.0,
+                    susp.rest_length,
+                    wheel.wheel_radius,
+                    f64::from(hit.distance),
+                );
+                let support = raycast_travel::support_body(hit.entity, &owners);
+                if support == parent_entity {
+                    break 'patch;
+                }
+                let Ok(support_state) = states.get(support) else {
+                    break 'patch;
+                };
+                let relative_velocity = forces.velocity_at_point(GridPos(contact_point)).as_dvec3()
+                    - support_state
+                        .velocity_at_point(GridPos(contact_point))
+                        .as_dvec3();
+                let braking = inputs.is_some_and(|input| input.brake_active);
+                // A tire patch is a persistent contact reaction. Reapplying
+                // that reaction must not wake an otherwise settled chassis;
+                // Avian will consume it whenever the body is already in an
+                // active island. A drive or brake command is different: it
+                // is an authored wake-up event and must use the regular
+                // accumulator so a parked rover responds immediately.
+                let commanded = drive_torque != 0.0 || braking;
+                // A locked wheel provides static friction: it balances this
+                // contact's share of tangential gravity, removes the measured
+                // slip and holds the patch at its anchor. The authored tire
+                // friction and brake torque remain the hard limits; a slope
+                // steeper than the tire can hold still slides. A locked patch
+                // has one Coulomb cone, so this force replaces the rolling
+                // tire force that `update_wheel_spin` solved for this tick.
+                let locked_gravity = gravity.filter(|_| braking && wheel.spin_velocity == 0.0);
+                let locked = locked_gravity.is_some();
+                let force = if let Some(gravity) = locked_gravity {
+                    let carrier_inertia = match ContactInertia::read(
+                        mass,
+                        inertia,
+                        center_of_mass,
+                        forces.position().0,
+                        forces.rotation().as_dquat(),
+                    ) {
+                        Ok(inertia) => inertia,
+                        Err(detail) => {
+                            report_contact_inertia_error(
+                                parent_entity,
+                                detail,
+                                holds.as_deref_mut(),
+                                faults.as_deref_mut(),
+                            );
+                            return;
                         }
-                        let Ok(support_state) = states.get(support) else {
-                            continue;
-                        };
-                        let relative_velocity =
-                            forces.velocity_at_point(GridPos(contact_point)).as_dvec3()
-                                - support_state
-                                    .velocity_at_point(GridPos(contact_point))
-                                    .as_dvec3();
-                        // The tire force was already solved this tick, from the real
-                        // contact slip `ω·r − v` and the wheel's own lateral slip —
-                        // see `update_wheel_spin`. Applying it is all that is left.
-                        // A wheel brake must provide static friction as well as
-                        // spin-down torque.  The old path only damped axle spin,
-                        // so a rover with zero wheel speed still slid down a
-                        // slope: the tire solver produced a few newtons while
-                        // gravity supplied the remaining acceleration.  Project
-                        // gravity onto this contact plane and distribute the
-                        // required support by the measured normal load.  The
-                        // authored tire friction coefficient remains the hard
-                        // limit; a slope steeper than the tire can hold still
-                        // slides naturally.
-                        let parking_force = if inputs.is_some_and(|i| i.brake_active) {
-                            gravity
-                                .map(|g| {
-                                    let supported_mass = f64::from(mass.value()) * normal_force
-                                        / total_normal_load[&parent_entity];
-                                    parking_brake_force_with_velocity(
-                                        g.acceleration(),
-                                        hit.normal.as_dvec3(),
-                                        normal_force,
-                                        supported_mass,
-                                        supported_mass,
-                                        wheel.friction_mu,
-                                        relative_velocity,
-                                        dt,
-                                    )
-                                })
-                                .unwrap_or(DVec3::ZERO)
-                        } else {
-                            DVec3::ZERO
-                        };
-                        // A tire patch is a persistent contact reaction. Reapplying
-                        // that reaction must not wake an otherwise settled chassis;
-                        // Avian will consume it whenever the body is already in an
-                        // active island. A drive or brake command is different: it
-                        // is an authored wake-up event and must use the regular
-                        // accumulator so a parked rover responds immediately.
-                        let commanded =
-                            drive_torque != 0.0 || inputs.is_some_and(|input| input.brake_active);
-                        // A locked patch has one Coulomb cone. Adding the dynamic
-                        // tire force again would count its grip twice.
-                        let locked = inputs.is_some_and(|i| i.brake_active)
-                            && wheel.spin_velocity == 0.0
-                            && gravity.is_some();
-                        let force = if locked {
-                            let brake_force = (wheel.brake_torque_max - drive_torque.abs())
-                                .max(0.0)
-                                / wheel.wheel_radius;
-                            parking_force.clamp_length_max(brake_force)
-                        } else {
-                            wheel.tire_force
-                        };
-                        if locked {
-                            if let Some(endpoint) = heat_ports.and_then(|ports| ports.tire) {
-                                if let Ok(mut port) = q_ports.p1().get_mut(endpoint) {
-                                    // This is the delivered locked-patch force and
-                                    // its conjugate slip, not the rolling predictor.
-                                    port.value = -force.dot(relative_velocity);
+                    };
+                    let support_position = support_state.position().0;
+                    let support_rotation = support_state.rotation().as_dquat().normalize();
+                    // A dynamic support receives the reaction and yields to it.
+                    let support_inertia = match q_traits.get(support) {
+                        Ok((mode, disabled, mass, inertia, center_of_mass, ..))
+                            if *mode == RigidBody::Dynamic && !disabled =>
+                        {
+                            match ContactInertia::read(
+                                mass,
+                                inertia,
+                                center_of_mass,
+                                support_position,
+                                support_rotation,
+                            ) {
+                                Ok(inertia) => Some(inertia),
+                                Err(detail) => {
+                                    report_contact_inertia_error(
+                                        support,
+                                        detail,
+                                        holds.as_deref_mut(),
+                                        faults.as_deref_mut(),
+                                    );
+                                    return;
                                 }
                             }
                         }
-                        let rolling_torque = if locked {
-                            DVec3::ZERO
-                        } else {
-                            wheel.tire_rolling_torque
-                        };
-                        pending.push(lunco_physics::BodyForce {
-                            local_force: DVec3::ZERO,
-                            body: parent_entity,
-                            force,
-                            point: Some(lunco_spatial::coords::GridPos(contact_point)),
-                            torque: rolling_torque,
-                            wake: commanded,
-                        });
-                        if q_traits.get(support).is_ok_and(|(mode, disabled, ..)| {
-                            *mode == RigidBody::Dynamic && !disabled
-                        }) {
-                            pending.push(lunco_physics::BodyForce {
-                                local_force: DVec3::ZERO,
-                                body: support,
-                                force: -force,
-                                point: Some(lunco_spatial::coords::GridPos(contact_point)),
-                                torque: -rolling_torque,
-                                wake: commanded,
-                            });
+                        _ => None,
+                    };
+                    let held = hold.anchor.filter(|held| held.support == Some(support));
+                    let load_share = normal_force / total_normal_load[&parent_entity];
+                    let parking = parking_brake_force(
+                        &ParkingContact {
+                            gravity: gravity.acceleration(),
+                            normal: hit.normal.as_dvec3(),
+                            normal_force,
+                            supported_mass: f64::from(mass.value()) * load_share,
+                            load_share,
+                            friction_mu: wheel.friction_mu,
+                            brake_force: (wheel.brake_torque_max - drive_torque.abs()).max(0.0)
+                                / wheel.wheel_radius,
+                            slip_velocity: relative_velocity,
+                            anchor_offset: held.map(|held| {
+                                contact_point
+                                    - (support_position + support_rotation * held.support_point)
+                            }),
+                        },
+                        |direction| {
+                            carrier_inertia.compliance(contact_point, direction)
+                                + support_inertia.map_or(0.0, |inertia| {
+                                    inertia.compliance(contact_point, direction)
+                                })
+                        },
+                        dt,
+                    );
+                    if parking.holding {
+                        anchor = Some(held.unwrap_or(ParkingAnchor {
+                            support: Some(support),
+                            support_point: support_rotation.inverse()
+                                * (contact_point - support_position),
+                            wheel_point: None,
+                        }));
+                    }
+                    parking.force
+                } else {
+                    wheel.tire_force
+                };
+                if locked {
+                    if let Some(endpoint) = heat_ports.and_then(|ports| ports.tire) {
+                        if let Ok(mut port) = q_ports.p1().get_mut(endpoint) {
+                            // This is the delivered locked-patch force and
+                            // its conjugate slip, not the rolling predictor.
+                            port.value = -force.dot(relative_velocity);
                         }
                     }
                 }
+                let rolling_torque = if locked {
+                    DVec3::ZERO
+                } else {
+                    wheel.tire_rolling_torque
+                };
+                pending.push(lunco_physics::BodyForce {
+                    local_force: DVec3::ZERO,
+                    body: parent_entity,
+                    force,
+                    point: Some(lunco_spatial::coords::GridPos(contact_point)),
+                    torque: rolling_torque,
+                    wake: commanded,
+                });
+                if q_traits
+                    .get(support)
+                    .is_ok_and(|(mode, disabled, ..)| *mode == RigidBody::Dynamic && !disabled)
+                {
+                    pending.push(lunco_physics::BodyForce {
+                        local_force: DVec3::ZERO,
+                        body: support,
+                        force: -force,
+                        point: Some(lunco_spatial::coords::GridPos(contact_point)),
+                        torque: -rolling_torque,
+                        wake: commanded,
+                    });
+                }
+            }
+            if hold.anchor != anchor {
+                hold.anchor = anchor;
             }
         }
         if let Err(error) =
@@ -4299,7 +4699,7 @@ fn apply_vehicle_brake(
     mut q_ports: Query<&mut Port>,
 ) {
     for (mut inputs, actuators) in &mut q {
-        let brake_active = inputs.cmd("brake") > 0.5;
+        let brake_active = inputs.cmd(BRAKE_COMMAND) > 0.5;
         inputs.brake_active = brake_active;
         if let Some(actuators) = actuators {
             if let Some(port_b) = actuators.get("brake") {

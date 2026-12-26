@@ -312,6 +312,16 @@ finding of `RuntimeDiagnostics`. Acceptance still needs the rendered fixture.
    the bound material carries `regolith_detail_on = 1` before tuning detail, and
    compare near and far views for a visible 8 m repeat. For straight cuts
    through small craters, run the `regolith_detail_edges` graphics fixture.
+   The strength of the synthesized detail is the look input
+   `regolith_detail_strength` (0 to 1, default 1): one factor for its colour,
+   normal, roughness, occlusion and clod shadows. When close ground under a Sun
+   a few degrees up is black with bright speckle, lower it in the Twin with
+   `float inputs:regolith_detail_strength` on the Shader prim that the ground
+   binds, or try a value on the running scene with `SetObjectProperty`
+   (property `regolith_detail_strength`); 0 removes the detail. It has no
+   effect on an authored detail scan, which keeps its `detail_*` weights. Run
+   the `regolith_detail_strength` editor gate after changing how the shaders
+   apply it.
    Lunar powder uses diffuse scattering without a separate smooth dielectric
    lobe; a bright grazing sheen can hide a correctly loaded colour map. Verify
    with a temporary raw-albedo diagnostic, then restore production lighting and

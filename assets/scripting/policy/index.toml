@@ -269,3 +269,9 @@ hook = "ui.theme.select"
 source = "ui_theme.rhai"
 entry = "select_theme"
 skip_when_hook_unavailable = true
+
+[[policies]]
+hook = "control.input.release"
+source = "control_release.rhai"
+entry = "release_setpoints"
+deterministic = true

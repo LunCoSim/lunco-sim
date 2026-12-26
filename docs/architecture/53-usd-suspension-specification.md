@@ -97,6 +97,7 @@ the same predicate without an absolute force cutoff. Shared jointed tire forces
 retain the native support body and apply equal and opposite tangential forces
 at the same world contact point when that support is dynamic. Static and
 kinematic supports exchange momentum with their prescribed external constraint.
+The parking force and its anchor follow [`ParkingHold`](../../crates/lunco-mobility/README.md#drivetrain-ownership).
 Raycast spring, tire and parking forces use the same support-body resolution
 as the native travel stop: a child collider resolves through `ColliderOf`, and
 a standalone collider uses its native body. Damping and tire slip are measured

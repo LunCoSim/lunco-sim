@@ -112,11 +112,14 @@ fn log_telemetry_events(
     // key the player taps is republished so scenarios can `wait_for` them, which
     // makes them continuous. `link.*` AOS/LOS chatter and the raw `scene.pointer`
     // observation (followed by its semantic `scene.activate`) are likewise
-    // routine. They stay on the bus and appear with `blackbox=debug`.
+    // routine, and so is `command_settled`, raised for every routed command; a
+    // refused one also raises `routed-command-failed`. They stay on the bus and
+    // appear with `blackbox=debug`.
     let mechanical = evt.name.starts_with("cmd:")
         || evt.name.starts_with("key:")
         || evt.name.starts_with("link.")
-        || evt.name == "scene.pointer";
+        || evt.name == "scene.pointer"
+        || evt.name == "command_settled";
     let level = if mechanical {
         log::Level::Debug
     } else {

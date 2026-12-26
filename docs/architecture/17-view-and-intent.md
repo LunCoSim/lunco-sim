@@ -287,9 +287,11 @@ hierarchy. A nested camera with `cameraPose =
 rotation: `aim_cameras` (`camera_aim`) places the eye at the authored place in
 its parent, or at `lunco:cameraAim:anchor` plus an offset, and turns the camera
 so that `lunco:cameraAim:target` lands at `lunco:cameraAim:framing` in the
-picture with a level horizon. It runs after `follow_mounted_cameras` in
-`SceneCameraPoseSet`, before transform propagation, and writes nothing when the
-solve is unchanged. Attribute reference: doc 21, "Camera".
+picture with a level horizon about the chosen up: the scene's, the local
+vertical of a body, the target's or the anchor's. The local vertical is the
+shared surface frame of `lunco-celestial-spatial-core`. It runs after
+`follow_mounted_cameras` in `SceneCameraPoseSet`, before transform propagation,
+and writes nothing when the solve is unchanged. Attribute reference: doc 21, "Camera".
 
 ### 6.5 Camera rigs and input ownership
 
@@ -443,8 +445,9 @@ headless/authored producers; each accepted transition emits
 `ControlAuthorityChanged`. Authority updates change who may provide manual
 input. The co-simulation owner releases controller-owned port holds and the
 controller clears held semantic intents at the next fixed tick; authored
-program setpoints and physics state remain intact. Twin control policy owns any
-stop setpoint and writes it explicitly through `SetPorts`.
+program setpoints and physics state remain intact. The
+[control-release policy](hook-policies.md#control-release) then chooses any stop
+setpoint; the shipped policy parks a vessel that has a brake.
 
 `AcquireControl` is the avatar-level composition of those primitives: its command
 validates the target's writable input surface, asks the session authority to
@@ -480,8 +483,9 @@ transaction rather than maintaining a parallel ownership path.
 A possession handoff releases prior claims for the session except the selected
 target, then commits the new link. Releasing possession removes the local
 control and camera bindings and updates the authority presentation. The ordered
-release clears controller holds and held semantic intents; it does not write a
-brake/zero setpoint, clear authored autopilot inputs, or change velocity.
+release clears controller holds and held semantic intents; it does not clear
+authored autopilot inputs or change velocity. The
+[control-release policy](hook-policies.md#control-release) runs after it.
 Wire-applied commands update authority without binding a remote avatar to the
 local camera.
 
@@ -657,7 +661,5 @@ chord resolution. Empty single-key bindings can remove an old shortcut while
 preserving a held actuator key (for example `P` versus `Ctrl+P`). Help labels use
 the same keymap. Chord members should be pressed modifier-first.
 
-Wheel parking support uses the native computed body mass, shared by measured
-contact loads. Surface normal load determines the Coulomb bound, not inferred
-mass; fan preload and wall orientation therefore do not invent inertial mass.
-A locked patch uses one friction cone rather than adding two friction forces.
+The static hold of a braked wheel belongs to `lunco-mobility`; see
+[`ParkingHold`](../../crates/lunco-mobility/README.md#drivetrain-ownership).

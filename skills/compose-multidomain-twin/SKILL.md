@@ -469,9 +469,9 @@ setpoint holds without writing replacement values. `ControlAuthorityChanged`
 queues the internal `ReleaseControlInputs` lifecycle event, which clears
 controller-owned holds and held semantic intents at its ordered fixed-tick
 commit while preserving authored program setpoints and physics state. A
-disconnected controller uses the same lifecycle event. Twin policy owns any
-safe setpoint and must write its named input values explicitly through
-`SetPorts`. A
+disconnected controller uses the same lifecycle event. After it, the
+[`control.input.release`](../../docs/architecture/hook-policies.md#control-release)
+policy chooses the safe setpoints. A
 bare editor-only model without a live port keeps its `ModelicaModel.inputs`
 owner. On a generated Modelica root that also carries
 `InputPorts`, `InputPorts` is the authored public command boundary and therefore

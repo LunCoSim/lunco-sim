@@ -15,7 +15,9 @@ use lunco_port_core::Port;
 
 use crate::wheel_kinematics::body_point_velocity;
 use crate::{
-    TireLateralStiffnessGraph, jointed_contact_plane_basis, solve_axle_step_with_roundoff,
+    ContactInertia, ParkingAnchor, ParkingContact, ParkingHold, TireLateralStiffnessGraph,
+    jointed_contact_plane_basis, parking_brake_force, report_contact_inertia_error,
+    solve_axle_step_with_roundoff,
 };
 
 /// Authored tire parameters and topology for one Avian-backed wheel body.
@@ -25,7 +27,7 @@ use crate::{
 /// same values are fed to [`WheelRaycast`] through `WheelParams` and to this
 /// contact realization.
 #[derive(Component, Debug, Clone, Reflect)]
-#[require(crate::WheelForceSample)]
+#[require(crate::WheelForceSample, ParkingHold)]
 #[reflect(Component)]
 pub struct JointedWheelTire {
     /// Authored revolute joint entity connecting the wheel to its chassis.
@@ -92,6 +94,11 @@ struct TireContact {
     v_long: f64,
     v_lat: f64,
     relative_velocity: DVec3,
+    /// Pose of the support body; the identity for fixed world geometry.
+    support_position: DVec3,
+    support_rotation: DQuat,
+    /// Inertia of a dynamic support, read only while the wheel is held.
+    support_inertia: Option<ContactInertia>,
     soil: Option<lunco_physics::support::WheelSoil>,
 }
 
@@ -152,6 +159,36 @@ fn body_state(
     })
 }
 
+/// Read what `body` presents to a contact impulse at its current pose.
+fn contact_inertia(
+    q_state: &Query<(
+        &Position,
+        &Rotation,
+        &LinearVelocity,
+        &AngularVelocity,
+        &ComputedCenterOfMass,
+    )>,
+    q_inertia: &Query<(
+        &ComputedMass,
+        &ComputedAngularInertia,
+        &ComputedCenterOfMass,
+    )>,
+    body: Entity,
+) -> Result<ContactInertia, &'static str> {
+    let (Some(state), Ok((mass, inertia, center_of_mass))) =
+        (body_state(q_state, body), q_inertia.get(body))
+    else {
+        return Err("a braked contact requires the native pose and mass properties of its body");
+    };
+    ContactInertia::read(
+        mass,
+        inertia,
+        center_of_mass,
+        state.position,
+        state.rotation,
+    )
+}
+
 /// Apply the shared tire law to touching Avian wheel contacts.
 ///
 /// The normal load and delivered contact geometry come from native Avian contacts.
@@ -186,12 +223,18 @@ pub fn apply_jointed_tire_forces(
             Option<&crate::WheelHeatPorts>,
             Option<&ComputedMass>,
             &mut crate::WheelForceSample,
+            &mut ParkingHold,
         ),
         Without<lunco_core::SimulationObjectPaused>,
     >,
     q_joints: Query<(&JointTorqueActuator, &RevoluteJoint)>,
-    (q_body_modes, soils): (
+    (q_body_modes, q_inertia, soils): (
         Query<(Entity, &RigidBody, Has<RigidBodyDisabled>)>,
+        Query<(
+            &ComputedMass,
+            &ComputedAngularInertia,
+            &ComputedCenterOfMass,
+        )>,
         crate::soil_tire::SoilSurfaces,
     ),
     mut q_ports: ParamSet<(Query<&Port>, Query<&mut Port>)>,
@@ -215,9 +258,7 @@ pub fn apply_jointed_tire_forces(
         return;
     }
     let wheel_order = match lunco_physics::ordered_physics_entities(
-        q_tires
-            .iter()
-            .map(|(entity, key, _, _, _, _)| (entity, key)),
+        q_tires.iter().map(|(entity, key, ..)| (entity, key)),
         "jointed wheel tire force",
     ) {
         Ok(order) => order,
@@ -239,7 +280,7 @@ pub fn apply_jointed_tire_forces(
     let (force_scratch, brake_states) = &mut *scratch;
     brake_states.clear();
     for wheel in &wheel_order {
-        let Ok((_, _, tire, _, _, _)) = q_tires.get(*wheel) else {
+        let Ok((_, _, tire, ..)) = q_tires.get(*wheel) else {
             continue;
         };
         let Ok((motor, _)) = q_joints.get(tire.drive_joint) else {
@@ -277,7 +318,7 @@ pub fn apply_jointed_tire_forces(
     // contacts cannot support their own joint island.
     let mut tire_islands = std::collections::HashSet::new();
     let mut loads: std::collections::HashMap<Entity, Vec<f64>> = std::collections::HashMap::new();
-    for (wheel, _, tire, _, _, _) in &q_tires {
+    for (wheel, _, tire, ..) in &q_tires {
         if !q_body_modes
             .get(wheel)
             .is_ok_and(|(_, body, disabled)| *body == RigidBody::Dynamic && !disabled)
@@ -356,7 +397,7 @@ pub fn apply_jointed_tire_forces(
             {
                 continue;
             }
-            let Ok((_, _, tire, heat_ports, wheel_mass, _)) = q_tires.get(wheel) else {
+            let Ok((_, _, tire, heat_ports, wheel_mass, _, hold)) = q_tires.get(wheel) else {
                 continue;
             };
             if wheel_mass
@@ -366,7 +407,6 @@ pub fn apply_jointed_tire_forces(
                 entries.push(WheelEntry::InvalidMass(wheel));
                 break;
             }
-            let wheel_mass = wheel_mass.map_or(0.0, |mass| f64::from(mass.value()));
             let Ok((motor, joint)) = q_joints.get(tire.drive_joint) else {
                 entries.push(WheelEntry::Skipped(wheel));
                 continue;
@@ -408,6 +448,55 @@ pub fn apply_jointed_tire_forces(
             };
             let braking = brake_states[&tire.drive_joint];
             let island = islands.get(wheel);
+            // A static hold needs the island's measured support and gravity.
+            let support_facts = if braking && motor.brake_torque > drive_torque.abs() {
+                island.and_then(|island| {
+                    let gravity = q_gravity.get(wheel).ok()?.acceleration();
+                    let mass = island.mass_kg?;
+                    let total_load = *total_loads.get(&island.island)?;
+                    (total_load > 0.0).then_some((gravity, mass, total_load))
+                })
+            } else {
+                None
+            };
+            let hold_support = if let Some((gravity, island_mass, total_load)) = support_facts {
+                // The locked brake welds the wheel to its joint's other body.
+                let carrier = joint.body1;
+                let carrier_moves = q_body_modes
+                    .get(carrier)
+                    .is_ok_and(|(_, mode, disabled)| *mode == RigidBody::Dynamic && !disabled);
+                let braked = contact_inertia(&q_state, &q_inertia, wheel)
+                    .map_err(|detail| (wheel, detail))
+                    .and_then(|inertia| {
+                        if !carrier_moves {
+                            return Ok(inertia);
+                        }
+                        contact_inertia(&q_state, &q_inertia, carrier)
+                            .map(|carrier| inertia.welded(carrier))
+                            .map_err(|detail| (carrier, detail))
+                    });
+                match braked {
+                    Ok(inertia) => Some(HoldSupport {
+                        gravity,
+                        island_mass,
+                        total_load,
+                        inertia,
+                        carrier: if carrier_moves { carrier } else { wheel },
+                        carrier_load: 0.0,
+                    }),
+                    Err((body, detail)) => {
+                        report_contact_inertia_error(
+                            body,
+                            detail,
+                            holds.as_deref_mut(),
+                            faults.as_deref_mut(),
+                        );
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
             let other_velocity_at = |other: Option<Entity>, point: DVec3| {
                 other
                     .and_then(|entity| body_state(&q_state, entity))
@@ -448,6 +537,28 @@ pub fn apply_jointed_tire_forces(
                             .is_some_and(|other| other.island == island.island)
                     })
                 });
+                let (support_position, support_rotation) = other
+                    .and_then(|body| body_state(&q_state, body))
+                    .map_or((DVec3::ZERO, DQuat::IDENTITY), |state| {
+                        (state.position, state.rotation.normalize())
+                    });
+                let support_inertia = match other {
+                    Some(body) if support_dynamic && hold_support.is_some() => {
+                        match contact_inertia(&q_state, &q_inertia, body) {
+                            Ok(inertia) => Some(inertia),
+                            Err(detail) => {
+                                report_contact_inertia_error(
+                                    body,
+                                    detail,
+                                    holds.as_deref_mut(),
+                                    faults.as_deref_mut(),
+                                );
+                                return;
+                            }
+                        }
+                    }
+                    _ => None,
+                };
                 for manifold in &pair.manifolds {
                     // The contact normal points from collider1 to collider2. Flip
                     // it when the wheel is collider/body1 so the tire sees the
@@ -496,6 +607,9 @@ pub fn apply_jointed_tire_forces(
                             v_long,
                             v_lat,
                             relative_velocity,
+                            support_position,
+                            support_rotation,
+                            support_inertia,
                             soil: soils
                                 .get(if wheel_is_body1 {
                                     pair.collider2
@@ -535,28 +649,12 @@ pub fn apply_jointed_tire_forces(
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
             let total_normal_force = contacts.iter().map(|c| c.normal_force).sum::<f64>();
-            // A static hold needs the island's measured support and gravity.
-            let hold_support = if braking && motor.brake_torque > drive_torque.abs() {
-                island.and_then(|island| {
-                    let gravity = q_gravity.get(wheel).ok()?.acceleration();
-                    let mass = island.mass_kg?;
-                    let total_load = *total_loads.get(&island.island)?;
-                    (total_load > 0.0).then_some(HoldSupport {
-                        gravity,
-                        island_mass: mass,
-                        total_load,
-                    })
-                })
-            } else {
-                None
-            };
             entries.push(WheelEntry::Loaded(WheelJob {
                 wheel,
                 tire: tire.clone(),
                 brake_torque: motor.brake_torque,
                 coordinate_sign: motor.coordinate_sign(),
                 heat_ports: heat_ports.copied(),
-                wheel_mass,
                 braking,
                 drive_torque,
                 omega,
@@ -565,7 +663,33 @@ pub fn apply_jointed_tire_forces(
                 total_normal_force,
                 contacts,
                 hold_support,
+                wheel_position: wheel_state.position,
+                wheel_rotation: wheel_state.rotation.normalize(),
+                anchor: hold.anchor,
             }));
+        }
+    }
+
+    // Held wheels on one carrier share its correction by measured load.
+    let mut carrier_loads: std::collections::HashMap<Entity, f64> =
+        std::collections::HashMap::new();
+    for entry in &entries {
+        if let WheelEntry::Loaded(job) = entry
+            && let Some(hold) = &job.hold_support
+        {
+            *carrier_loads.entry(hold.carrier).or_default() += job
+                .contacts
+                .iter()
+                .filter(|contact| !contact.internal_support)
+                .map(|contact| contact.normal_force)
+                .sum::<f64>();
+        }
+    }
+    for entry in &mut entries {
+        if let WheelEntry::Loaded(job) = entry
+            && let Some(hold) = &mut job.hold_support
+        {
+            hold.carrier_load = carrier_loads[&hold.carrier];
         }
     }
 
@@ -606,13 +730,14 @@ pub fn apply_jointed_tire_forces(
     for (entry, solve) in entries.into_iter().zip(solves) {
         let job = match entry {
             WheelEntry::Skipped(wheel) => {
-                if let Ok((_, _, _, _, _, mut sample)) = q_tires.get_mut(wheel) {
+                if let Ok((_, _, _, _, _, mut sample, mut hold)) = q_tires.get_mut(wheel) {
                     *sample = Default::default();
+                    *hold = ParkingHold::default();
                 }
                 continue;
             }
             WheelEntry::InvalidMass(wheel) => {
-                if let Ok((_, _, _, _, wheel_mass, mut sample)) = q_tires.get_mut(wheel) {
+                if let Ok((_, _, _, _, wheel_mass, mut sample, _)) = q_tires.get_mut(wheel) {
                     *sample = Default::default();
                     admitted_wheel_mass(
                         wheel_mass,
@@ -644,8 +769,9 @@ pub fn apply_jointed_tire_forces(
         let solved = match solve {
             // An unloaded wheel publishes no tire work.
             None => {
-                if let Ok((_, _, _, _, _, mut sample)) = q_tires.get_mut(wheel) {
+                if let Ok((_, _, _, _, _, mut sample, mut hold)) = q_tires.get_mut(wheel) {
                     *sample = Default::default();
+                    *hold = ParkingHold::default();
                 }
                 if let Some(endpoint) = heat_ports.and_then(|ports| ports.tire) {
                     if let Ok(mut port) = q_ports.p1().get_mut(endpoint) {
@@ -656,7 +782,7 @@ pub fn apply_jointed_tire_forces(
             }
             Some(Ok(solved)) => solved,
             Some(Err(detail)) => {
-                if let Ok((_, _, _, _, _, mut sample)) = q_tires.get_mut(wheel) {
+                if let Ok((_, _, _, _, _, mut sample, _)) = q_tires.get_mut(wheel) {
                     *sample = Default::default();
                 }
                 if let Some(holds) = holds.as_deref_mut() {
@@ -673,8 +799,11 @@ pub fn apply_jointed_tire_forces(
                 return;
             }
         };
-        if let Ok((_, _, _, _, _, mut sample)) = q_tires.get_mut(wheel) {
+        if let Ok((_, _, _, _, _, mut sample, mut hold)) = q_tires.get_mut(wheel) {
             *sample = solved.sample;
+            if hold.anchor != solved.anchor {
+                hold.anchor = solved.anchor;
+            }
         }
         pending.extend(solved.forces);
         if let Some(endpoint) = heat_ports.and_then(|heat| heat.tire)
@@ -719,7 +848,16 @@ enum WheelEntry {
 struct HoldSupport {
     gravity: DVec3,
     island_mass: f64,
+    /// Measured support load of the whole joint island, N.
     total_load: f64,
+    /// Wheel and carrier as the one rigid body the locked brake makes of them.
+    /// Every other joint of the island only stiffens the contact, so this
+    /// inertia never overstates the mass the patch can correct.
+    inertia: ContactInertia,
+    /// Body shared with the other wheels braked against it.
+    carrier: Entity,
+    /// Load on every held wheel of that carrier, N.
+    carrier_load: f64,
 }
 
 /// Everything one wheel's axle solve reads, captured from the World.
@@ -729,7 +867,6 @@ struct WheelJob {
     brake_torque: f64,
     coordinate_sign: f64,
     heat_ports: Option<crate::WheelHeatPorts>,
-    wheel_mass: f64,
     braking: bool,
     drive_torque: f64,
     omega: f64,
@@ -738,11 +875,58 @@ struct WheelJob {
     total_normal_force: f64,
     contacts: Vec<TireContact>,
     hold_support: Option<HoldSupport>,
+    wheel_position: DVec3,
+    wheel_rotation: DQuat,
+    /// Hold anchor left by the preceding step.
+    anchor: Option<ParkingAnchor>,
 }
 
 impl WheelJob {
     fn is_loaded(&self) -> bool {
         self.total_normal_force > 0.0 && !self.contacts.is_empty()
+    }
+
+    /// Displacement of the held patch point from its anchor on `contact`'s
+    /// support, m.
+    fn anchor_offset(&self, contact: &TireContact) -> Option<DVec3> {
+        let anchor = self
+            .anchor
+            .filter(|anchor| anchor.support == contact.support)?;
+        let patch = self.wheel_position + self.wheel_rotation * anchor.wheel_point?;
+        Some(patch - (contact.support_position + contact.support_rotation * anchor.support_point))
+    }
+
+    /// Anchor for the next step of a patch that held through this one: the
+    /// present anchor while its support still carries the wheel, otherwise the
+    /// load centre of the contacts on the most loaded support.
+    fn held_anchor(&self) -> Option<ParkingAnchor> {
+        let external = || self.contacts.iter().filter(|c| !c.internal_support);
+        if let Some(anchor) = self.anchor
+            && external().any(|contact| contact.support == anchor.support)
+        {
+            return Some(anchor);
+        }
+        let first = external().reduce(|a, b| {
+            if b.normal_force > a.normal_force {
+                b
+            } else {
+                a
+            }
+        })?;
+        let (moment, load) = external()
+            .filter(|contact| contact.support == first.support)
+            .fold((DVec3::ZERO, 0.0), |(moment, load), contact| {
+                (
+                    moment + contact.point * contact.normal_force,
+                    load + contact.normal_force,
+                )
+            });
+        let point = moment / load;
+        Some(ParkingAnchor {
+            support: first.support,
+            support_point: first.support_rotation.inverse() * (point - first.support_position),
+            wheel_point: Some(self.wheel_rotation.inverse() * (point - self.wheel_position)),
+        })
     }
 }
 
@@ -751,6 +935,8 @@ struct WheelSolve {
     sample: crate::WheelForceSample,
     tire_heat: f64,
     forces: Vec<lunco_physics::BodyForce>,
+    /// Hold anchor for the next step; `None` when the patch is not held.
+    anchor: Option<ParkingAnchor>,
 }
 
 /// Solve one loaded wheel's implicit axle step and distribute its contact
@@ -762,7 +948,6 @@ fn solve_wheel(job: &WheelJob, full_dt: f64) -> Result<WheelSolve, String> {
         ref tire,
         brake_torque,
         coordinate_sign,
-        wheel_mass,
         braking,
         drive_torque,
         omega,
@@ -902,30 +1087,47 @@ fn solve_wheel(job: &WheelJob, full_dt: f64) -> Result<WheelSolve, String> {
     };
     let mut forces = Vec::with_capacity(contacts.len() * 2);
     let mut tire_heat = 0.0;
+    // The patch holds if the axle ends the step locked and every external
+    // contact stayed inside its friction and brake limits. The measured axle
+    // speed of a locked wheel is solver residue, which the first interval of
+    // the step stops.
+    let mut holding = hold_support.is_some()
+        && step
+            .intervals
+            .iter()
+            .rfind(|interval| interval.duration > 0.0)
+            .is_some_and(|interval| interval.start_speed == 0.0 && interval.speed == 0.0);
     for (i, contact) in contacts.iter().enumerate() {
         let static_hold = if let Some(hold) = hold_support
             && !contact.internal_support
         {
-            let supported_mass = hold.island_mass * contact.normal_force / hold.total_load;
-            // The normal-load share carries island gravity. The correction
-            // impulse lands on this wheel, so use its measured mass instead of
-            // the full articulation mass.
-            Some(
-                crate::parking_brake_force_with_velocity(
-                    hold.gravity,
-                    contact.normal,
-                    contact.normal_force,
-                    supported_mass,
-                    wheel_mass,
-                    tire.friction_mu,
-                    contact.relative_velocity,
-                    full_dt,
-                )
-                .clamp_length_max(
-                    (brake_torque - drive_torque.abs()) / tire.radius * contact.normal_force
+            let parking = parking_brake_force(
+                &ParkingContact {
+                    gravity: hold.gravity,
+                    normal: contact.normal,
+                    normal_force: contact.normal_force,
+                    supported_mass: hold.island_mass * contact.normal_force / hold.total_load,
+                    load_share: contact.normal_force / hold.carrier_load,
+                    friction_mu: tire.friction_mu,
+                    brake_force: (brake_torque - drive_torque.abs()) / tire.radius
+                        * contact.normal_force
                         / total_normal_force,
-                ),
-            )
+                    slip_velocity: contact.relative_velocity,
+                    anchor_offset: job.anchor_offset(contact),
+                },
+                |direction| {
+                    // Every carrier of the island may push the same support,
+                    // so its share is this contact's part of the island load.
+                    hold.inertia.compliance(contact.point, direction)
+                        + contact.support_inertia.map_or(0.0, |support| {
+                            support.compliance(contact.point, direction) * hold.total_load
+                                / hold.carrier_load
+                        })
+                },
+                full_dt,
+            );
+            holding &= parking.holding;
+            Some(parking.force)
         } else {
             None
         };
@@ -995,6 +1197,7 @@ fn solve_wheel(job: &WheelJob, full_dt: f64) -> Result<WheelSolve, String> {
         sample,
         tire_heat,
         forces,
+        anchor: if holding { job.held_anchor() } else { None },
     })
 }
 

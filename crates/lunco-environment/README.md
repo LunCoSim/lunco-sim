@@ -174,8 +174,9 @@ complete double triplets, matching providers, and target cardinality.
 Physical lighting state of the lunar sky — the lighting analog of gravity. The
 `SetEnvironmentLight` command live-tunes the sun, the earthshine fill light
 (spawned once at startup, native render only — WebGL2 allows a single
-`DirectionalLight`), and bloom. `EnvironmentPlugin` also registers
-`Earthshine` on the render path.
+`DirectionalLight`), and bloom. It refuses a Sun direction that celestial bodies
+or [the scene's site and epoch](../../docs/architecture/23-domain-environment.md#the-sun-of-a-dated-site)
+own. `EnvironmentPlugin` also registers `Earthshine` on the render path.
 
 ### `HorizonShadowPlugin` + `HorizonMap` (`render` feature)
 

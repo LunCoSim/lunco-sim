@@ -368,7 +368,7 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
     (
         "great_circle_distance",
         "float metres",
-        "`great_circle_distance(a, b, radius_m)`: surface distance between two points on a sphere (haversine).",
+        "`great_circle_distance(a, b, radius_m)`: surface distance between two points along the great circle of a sphere; heights are ignored.",
     ),
     (
         "wrap_lon",
@@ -378,7 +378,7 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
     (
         "cmd",
         "#{ id: u64, ok, status, data, error }",
-        "WRITE. Fire a command by name through ApiCommandEvent — every #[Command] is reachable with no per-command binding. `status` is applied, rejected, failed, or pending; `data` carries command-specific result data (a spawned gid, stdout, etc.). Use command_result(id) when a deferred owner has not finished yet.",
+        "WRITE. Fire a command by name through ApiCommandEvent — every #[Command] is reachable with no per-command binding. `status` is applied, rejected, failed, or pending; `data` carries command-specific result data (a spawned gid, stdout, etc.). A command the window World owns returns pending: its outcome arrives as the `command_settled` event, whose value is #{ id, command, ok, status, error }, and a refusal is also logged and shown in Recent Events. Use command_result(id) when any other deferred owner has not finished yet.",
     ),
     (
         "command_available",
@@ -388,7 +388,7 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
     (
         "command_result",
         "#{ id, ok, status, data, error }",
-        "READ. Get the shared terminal result of a prior cmd() call. Deferred commands remain status=pending until their owner records applied, rejected, or failed; do not treat acceptance as applied.",
+        "READ. Get the shared terminal result of a prior cmd() call. Deferred commands remain status=pending until their owner records applied, rejected, or failed; do not treat acceptance as applied. A command routed to the other World holds its result here when its `command_settled` event is delivered.",
     ),
     (
         "get",
@@ -486,6 +486,21 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
         "Pure checked normalization; native Vec3 stays native.",
     ),
     (
+        "vcomponent",
+        "f64 | ()",
+        "`vcomponent(v, index)`: component 0, 1 or 2 of a native Vec3 or array.",
+    ),
+    (
+        "vcosine",
+        "f64 | ()",
+        "`vcosine(a, b)`: cosine of the angle between two vectors of any non-zero length.",
+    ),
+    (
+        "vangle_rad",
+        "f64 | ()",
+        "`vangle_rad(a, b)`: unsigned angle in radians between two vectors of any non-zero length.",
+    ),
+    (
         "vec3",
         "Vec3",
         "Construct a finite native glam DVec3. Invalid values are a script error.",
@@ -495,15 +510,71 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
         "Vec3",
         "Admit either a finite Vec3 or a three-element array into the native math path; malformed input is an error.",
     ),
+    ("vec3_zero", "Vec3", "The native zero vector."),
+    (
+        "vec3_is_finite",
+        "bool",
+        "Whether a value is a Vec3 or [x, y, z] of finite numbers.",
+    ),
+    (
+        "vec3_is_valid",
+        "bool",
+        "Whether a Vec3 or [x, y, z] is finite and has a direction (non-zero length).",
+    ),
+    (
+        "vec3_is_native",
+        "bool",
+        "Whether a value is a native Vec3 and not an array.",
+    ),
     (
         "vec3_array",
         "[x,y,z]",
         "Explicitly lower a native Vec3 at a report/command boundary.",
     ),
     (
+        "vec2",
+        "Vec2",
+        "`vec2(x, y)`: construct a finite native two-component vector.",
+    ),
+    (
+        "vec2_from",
+        "Vec2",
+        "Admit a finite Vec2 or [x, y]; malformed input is an error.",
+    ),
+    ("vec2_zero", "Vec2", "The native zero two-component vector."),
+    (
+        "vec2_array",
+        "[x,y]",
+        "Lower a native Vec2 at a report/command boundary.",
+    ),
+    (
+        "vec2_is_finite",
+        "bool",
+        "Whether a native Vec2 holds only finite numbers.",
+    ),
+    (
+        "vec2_is_native",
+        "bool",
+        "Whether a value is a native Vec2 and not an array.",
+    ),
+    ("v2add", "Vec2", "Native Vec2 addition."),
+    ("v2sub", "Vec2", "Native Vec2 subtraction."),
+    (
+        "v2scale",
+        "Vec2",
+        "`v2scale(v, factor)`: native Vec2 scaling.",
+    ),
+    ("v2dot", "f64", "Native Vec2 dot product."),
+    ("v2len", "f64", "Native Vec2 length."),
+    (
+        "v2norm",
+        "Vec2",
+        "Native Vec2 normalization; a zero-length vector is an error.",
+    ),
+    (
         "quat",
         "Quat",
-        "Construct and normalize a finite native glam DQuat. Zero-length input is an error.",
+        "`quat(x, y, z, w)`: construct and normalize a finite native glam DQuat. Zero-length input is an error.",
     ),
     (
         "quat_from",
@@ -514,6 +585,21 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
         "quat_array",
         "[x,y,z,w]",
         "Explicitly lower a native Quat at a report/command boundary.",
+    ),
+    (
+        "quat_identity",
+        "Quat",
+        "The rotation that changes nothing.",
+    ),
+    (
+        "quat_is_finite",
+        "bool",
+        "Whether a native Quat holds only finite numbers.",
+    ),
+    (
+        "quat_is_valid",
+        "bool",
+        "Whether a value is a native Quat that is finite and has a non-zero length; false for an array.",
     ),
     (
         "quat_from_euler_xyz_deg",
@@ -529,12 +615,37 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
     (
         "quat_from_axis_angle",
         "Quat",
-        "Rotation by an angle in radians about an axis (Vec3, any length but zero).",
+        "`quat_from_axis_angle(axis, radians)`: right-handed rotation about an axis (Vec3, any length but zero).",
     ),
     (
         "quat_from_directions",
         "Quat",
         "quat_from_directions(axis, onto, second_axis, second_onto): the rotation that takes the body direction `axis` exactly onto `onto` and `second_axis` as near to `second_onto` as that allows. Parallel or zero directions are an error.",
+    ),
+    (
+        "transform",
+        "Transform",
+        "`transform(translation, rotation, scale)`: finite native transform from a Vec3, a Quat and a Vec3.",
+    ),
+    (
+        "transform_identity",
+        "Transform",
+        "The transform that changes nothing.",
+    ),
+    (
+        "transform_is_finite",
+        "bool",
+        "Whether a value is a native Transform with finite parts and a valid rotation.",
+    ),
+    (
+        "transform_compose",
+        "Transform",
+        "`transform_compose(parent, local)`: the local transform expressed in the parent's frame.",
+    ),
+    (
+        "transform_apply_point",
+        "Vec3",
+        "`transform_apply_point(transform, point)`: scale, rotate, then translate a Vec3.",
     ),
     (
         "coordinate_transform",
@@ -575,7 +686,7 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
     (
         "qrot",
         "Vec3 | [x,y,z] | ()",
-        "Rotate a vector by a native Quat or xyzw array; mixed/array calls retain the array form.",
+        "`qrot(q, v)`: rotate a vector by a native Quat or xyzw array; mixed/array calls retain the array form.",
     ),
     (
         "angle_deg",
@@ -596,6 +707,11 @@ const VERB_DOCS: &[(&str, &str, &str)] = &[
         "world_pos3",
         "Vec3 | ()",
         "Native glam position for hot-loop geometry/control code; use vec3_array only when emitting a wire/report value.",
+    ),
+    (
+        "world_pose",
+        "#{ pos: Vec3, rot: Quat } | ()",
+        "Native position and orientation of an entity from one pose sample.",
     ),
     (
         "nav_command",

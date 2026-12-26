@@ -1,8 +1,15 @@
 # Runs every test that needs no graphics chip or window, once a night on main.
 #
-#   source checks  the structural rules in scripts/check_*.sh
+#   source checks  the structural rules in scripts/check_*.sh that read the source
+#   lints          clippy over every workspace package, with the ban list of clippy.toml
+#   feature list   whether crates/workspace-hack is up to date
+#   schema plugin  the shipped USD schema plugin, loaded by stock OpenUSD
 #   unit tests     every workspace package, divided over several machines
 #   scene tests    every headless scene, on the newest public nightly build
+#
+# The browser build (scripts/check_wasm.sh) is left out: the web target is
+# deferred (TODO-only since 2026-12-08), so the check would only report known
+# breakage.
 #
 # The scenes run at the commit that build was made from, so the program and the
 # scenes always belong together. Graphics, render-contract and editor scenes need
@@ -46,6 +53,59 @@ jobs:
       - name: Install the toolchain of rust-toolchain.toml
         run: rustup toolchain install
       - run: ./scripts/check_${{ matrix.check }}.sh
+
+  lints:
+    name: Lints
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      # Without debug information the build fits on the runner's disk.
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '4'
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v4
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup toolchain install
+      # rust-toolchain.toml lists no clippy.
+      - name: Install clippy
+        run: rustup component add clippy
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: lints
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update -qq
+          sudo apt-get -o Acquire::Retries=5 install -y -qq $LINUX_PACKAGES
+      - run: ./scripts/check_lints.sh
+
+  feature-list:
+    name: Shared feature list
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: feature-list
+      - name: Install cargo-hakari
+        run: cargo install cargo-hakari --locked
+      - run: ./scripts/unify_features.sh --check
+
+  schema-plugin:
+    name: Schema plugin in stock OpenUSD
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install stock OpenUSD
+        run: |
+          python3 -m venv "$RUNNER_TEMP/openusd"
+          "$RUNNER_TEMP/openusd/bin/pip" install --quiet usd-core
+      - run: '"$RUNNER_TEMP/openusd/bin/python" scripts/tests/test_schema_plugin_stock_openusd.py'
 
   unit:
     name: Unit tests ${{ matrix.part }}/8

@@ -1,0 +1,139 @@
+#usda 1.0
+(
+    defaultPrim = "ParkingTallVehicle"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "ParkingTallVehicle" (
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    kind = "assembly"
+    doc = "Tall raycast rovers on two five-degree slopes: one facing the slope, one across it, and one without its brake."
+    prepend apiSchemas = ["LunCoCatalogAPI"]
+)
+{
+    uniform bool lunco:spawnable = false
+    def Cube "GroundAlong" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "LunCoTerrainAPI", "MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (-40.0, -0.5, 0.0)
+        double3 xformOp:rotateXYZ = (5.0, 0.0, 0.0)
+        double3 xformOp:scale = (60.0, 1.0, 200.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        color3f[] primvars:displayColor = [(0.4000000059604645, 0.4000000059604645, 0.44999998807907104)]
+        bool physics:collisionEnabled = true
+        rel material:binding:physics = </ParkingTallVehicle/PhysicsMaterials/Friction_1_0>
+    }
+    def Cube "GroundAcross" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (40.0, -0.5, 0.0)
+        double3 xformOp:rotateXYZ = (0.0, 0.0, 5.0)
+        double3 xformOp:scale = (60.0, 1.0, 200.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        color3f[] primvars:displayColor = [(0.4000000059604645, 0.4000000059604645, 0.44999998807907104)]
+        bool physics:collisionEnabled = true
+        rel material:binding:physics = </ParkingTallVehicle/PhysicsMaterials/Friction_1_0>
+    }
+    over "Sun"
+    {
+        double3 xformOp:rotateXYZ = (-35.0, 40.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def Camera "Avatar" (
+        prepend apiSchemas = ["LunCoCameraAPI", "LunCoAvatarAPI"]
+    )
+    {
+        uniform bool lunco:avatar = true
+        double3 lunco:cameraLookAt = (0.0, 1.0, 100.0)
+        double3 xformOp:translate = (0.0, 30.0, 175.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def "Controls" (
+            prepend references = @lunco://vessels/control_profiles.usda@</AvatarControls>
+        )
+        {
+        }
+    }
+    def Camera "OverviewCam" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 lunco:cameraLookAt = (0.0, 1.0, 90.0)
+        double3 xformOp:translate = (0.0, 45.0, 190.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float focalLength = 24.0
+        float2 clippingRange = (0.10000000149011612, 100000.0)
+    }
+    def Xform "RoverAlong" (
+        prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+        variants = { string "drivetrain" = "raycast" }
+    )
+    {
+        double inputs:brake = 1.0
+        double3 xformOp:translate = (-45.0, 1.1, 0.0)
+        double3 xformOp:rotateXYZ = (5.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        def Cube "Ballast" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMassAPI"]
+        )
+        {
+            double size = 0.6
+            float physics:mass = 600.0
+            double3 xformOp:translate = (0.0, 1.6, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    def Xform "RoverUnbraked" (
+        prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+        variants = { string "drivetrain" = "raycast" }
+    )
+    {
+        double inputs:brake = 0.0
+        double3 xformOp:translate = (-35.0, 1.1, 0.0)
+        double3 xformOp:rotateXYZ = (5.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        def Cube "Ballast" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMassAPI"]
+        )
+        {
+            double size = 0.6
+            float physics:mass = 600.0
+            double3 xformOp:translate = (0.0, 1.6, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    def Xform "RoverAcross" (
+        prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+        variants = { string "drivetrain" = "raycast" }
+    )
+    {
+        double inputs:brake = 1.0
+        double3 xformOp:translate = (40.0, 1.1, 0.0)
+        double3 xformOp:rotateXYZ = (0.0, 0.0, 5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        def Cube "Ballast" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMassAPI"]
+        )
+        {
+            double size = 0.6
+            float physics:mass = 600.0
+            double3 xformOp:translate = (0.0, 1.6, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    def Scope "Scenario"
+    {
+        custom string lunco:scenario = "parking-tall-vehicle"
+        def Scope "ParkingTest" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/parking_tall_vehicle.rhai@
+        }
+    }
+}

@@ -18,11 +18,15 @@
 //! A routed command crosses with its typed params and origin and is validated
 //! and executed by the owner; its outcome crosses back under the caller's
 //! command id, so `cmd()` callers and transports read it from their own
-//! `CommandResults` as they do for a local command. Only the route reads the
-//! owner's own record of a routed command, and nobody holds the id of a command
-//! a window system triggered, so neither stays in `CommandResults`: the window
-//! presents its camera on every frame, which would evict the outcomes scripts
-//! wait for while the simulation clock is held. A routed query crosses with
+//! `CommandResults` as they do for a local command. An in-process caller that
+//! holds the id is told by the ordered [`COMMAND_SETTLED_EVENT`], and a
+//! refusal or failure is reported once in the caller's World, as a warning
+//! and a [`lunco_core::RuntimeError`] named [`ROUTED_COMMAND_FAILED`]. Only
+//! the route reads the owner's own record of a routed command, and nobody
+//! holds the id of a command a window system triggered, so neither stays in
+//! `CommandResults`: the window presents its camera on every frame, which
+//! would evict the outcomes scripts wait for while the simulation clock is
+//! held. A routed query crosses with
 //! its typed params; the owner runs its provider at admission and the
 //! provider's result crosses back. A transport caller receives it on its
 //! request correlation; an in-process caller reads it from [`QueryAnswers`]
@@ -41,7 +45,7 @@
 //! between [`CommandRouteSet::Receive`] and [`CommandRouteSet::Admit`], so no
 //! message is admitted before the state it was sent against.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, OnceLock};
 
 use bevy::prelude::*;
@@ -50,7 +54,9 @@ use lunco_api_core::{ApiErrorCode, ApiResponse, ApiValue};
 use lunco_core::{CommandOrigin, CommandOutcome, CommandResults, DeferredCommands, WorldOwner};
 
 use crate::discovery::find_api_command;
-use crate::executor::{ApiCommandEvent, ApiIdCounter, ApiResponseEvent, emit_command_response};
+use crate::executor::{
+    ApiCommandEvent, ApiIdCounter, ApiResponseEvent, command_result_value, emit_command_response,
+};
 use crate::queries::{ApiQueryError, ApiQueryRegistry, ApiQueryResult, execute_query_value};
 
 enum RouteMessage {
@@ -120,6 +126,14 @@ struct WindowServed {
     query_schemas: Vec<lunco_api_core::ApiQuerySchema>,
 }
 
+/// A command this World routed and whose outcome it awaits.
+struct SentCommand {
+    name: String,
+    /// The transport request waiting for the outcome; `None` for an
+    /// in-process caller.
+    correlation_id: Option<u64>,
+}
+
 /// One World's end of a command route.
 #[derive(Resource)]
 pub struct CommandRoute {
@@ -136,12 +150,8 @@ pub struct CommandRoute {
     disconnected: bool,
     /// Messages were sent since the last [`RouteMessage::Published`].
     unpublished: bool,
-    /// Commands this World routed, by caller id, with the transport request
-    /// waiting for each.
-    sent: HashMap<u64, Option<u64>>,
-    /// The name of each command a script of this World routed, by caller id,
-    /// so a failure the other World reports names it.
-    sent_names: HashMap<u64, String>,
+    /// Commands this World routed, by caller id.
+    sent: HashMap<u64, SentCommand>,
     /// Commands a local trigger forwarded, by forwarded id, with the command
     /// that was active when it was triggered and awaits the same outcome.
     /// Nothing else holds a forwarded id, so its outcome is not recorded.
@@ -172,7 +182,6 @@ pub fn command_route() -> (CommandRoute, CommandRoute) {
         disconnected: false,
         unpublished: false,
         sent: HashMap::new(),
-        sent_names: HashMap::new(),
         delegating: HashMap::new(),
         running: HashMap::new(),
         answering: HashMap::new(),
@@ -519,21 +528,82 @@ fn answer_query(world: &mut World, caller: QueryCaller, result: ApiQueryResult) 
 /// answered; its value is the request id from [`request_query`].
 pub const QUERY_ANSWERED_EVENT: &str = "query_answered";
 
-/// Log a failure the other World reported for a command a script of this
-/// World routed: the script got `pending`, and reads the outcome only if it
-/// waits for it.
-fn report_routed_failure(world: &mut World, id: u64, outcome: &CommandOutcome) {
-    let name = world.resource_mut::<CommandRoute>().sent_names.remove(&id);
-    let failure = match outcome {
-        CommandOutcome::Failed(message) => Some(message.clone()),
-        CommandOutcome::Rejected(reject) => Some(format!("{reject:?}")),
-        _ => None,
+/// The ordered telemetry event raised when a command an in-process caller of
+/// this World routed reaches its terminal outcome. Its value is a map: `id`
+/// (the caller's command id), `command`, `ok`, `status` and, for a refusal or
+/// failure, `error`, as `command_result` reports them. The outcome is in
+/// `CommandResults` when the event is raised.
+pub const COMMAND_SETTLED_EVENT: &str = "command_settled";
+
+/// The name of the [`lunco_core::RuntimeError`] that reports a command an
+/// in-process caller of this World routed and the other World refused or
+/// failed.
+pub const ROUTED_COMMAND_FAILED: &str = "routed-command-failed";
+
+/// Record the terminal outcome of a command an in-process caller of this World
+/// routed, and raise [`COMMAND_SETTLED_EVENT`] for a caller that holds its id.
+/// Returns the failure to report, if the other World refused or failed it.
+fn settle_in_process_command(
+    world: &mut World,
+    id: u64,
+    name: String,
+    outcome: CommandOutcome,
+) -> Option<String> {
+    let result = command_result_value(id, Some(&outcome));
+    let text = |key: &str| {
+        result
+            .get(key)
+            .and_then(ApiValue::as_str)
+            .map(str::to_owned)
     };
-    if let Some(message) = failure {
-        let name = name.unwrap_or_else(|| "a routed command".to_owned());
-        let message = format!("{name} failed in the other World: {message}");
-        warn!("[lunco-api] {message}");
+    let status = text("status");
+    let error = text("error");
+    // Nobody holds the id of a command a local trigger forwarded.
+    let held = !world
+        .resource::<CommandRoute>()
+        .delegating
+        .contains_key(&id);
+    record_outcome(world, id, outcome);
+    let failure = error
+        .as_ref()
+        .map(|error| format!("{name} failed: {error}"));
+    if held {
+        use lunco_telemetry_core::TelemetryValue;
+        let mut data = BTreeMap::from([
+            ("id".to_owned(), TelemetryValue::U64(id)),
+            ("command".to_owned(), TelemetryValue::String(name)),
+            ("ok".to_owned(), TelemetryValue::Bool(error.is_none())),
+        ]);
+        if let Some(status) = status {
+            data.insert("status".to_owned(), TelemetryValue::String(status));
+        }
+        if let Some(error) = error {
+            data.insert("error".to_owned(), TelemetryValue::String(error));
+        }
+        world.trigger(lunco_telemetry_core::OrderedTelemetryEvent(
+            lunco_telemetry_core::TelemetryEvent {
+                name: COMMAND_SETTLED_EVENT.to_owned(),
+                source: 0,
+                severity: lunco_telemetry_core::Severity::Info,
+                data: TelemetryValue::Map(data),
+                timestamp: 0.0,
+                sim_secs: 0.0,
+                sim_tick: 0,
+            },
+        ));
     }
+    failure
+}
+
+/// Report a command an in-process caller of this World routed and the other
+/// World refused or failed: the caller got `pending`, so the refusal reaches
+/// the log and the user here.
+fn report_routed_failure(world: &mut World, message: String) {
+    warn!("[lunco-api] routed command {message}");
+    world.trigger(lunco_core::RuntimeError {
+        name: ROUTED_COMMAND_FAILED.to_owned(),
+        message,
+    });
 }
 
 /// The World that owns a registered command.
@@ -622,10 +692,13 @@ pub(crate) fn route_command(world: &mut World, event: ApiCommandEvent) {
         origin: event.origin,
     });
     if sent {
-        route.sent.insert(id, correlation_id);
-        if correlation_id.is_none() {
-            route.sent_names.insert(id, event.command.clone());
-        }
+        route.sent.insert(
+            id,
+            SentCommand {
+                name: event.command.clone(),
+                correlation_id,
+            },
+        );
         let forwarded = route.delegating.contains_key(&id);
         if !forwarded {
             world
@@ -705,27 +778,35 @@ fn admit_routed_messages(world: &mut World) {
                 origin,
             } => run_routed_command(world, command, params, id, origin),
             RouteMessage::Outcome { id, outcome } => {
-                let Some(correlation_id) = world.resource_mut::<CommandRoute>().sent.remove(&id)
-                else {
+                let Some(sent) = world.resource_mut::<CommandRoute>().sent.remove(&id) else {
                     continue;
                 };
-                if correlation_id.is_none()
-                    && let Some(outcome) = &outcome
-                    && !matches!(outcome, CommandOutcome::Pending)
-                {
-                    report_routed_failure(world, id, outcome);
+                match sent.correlation_id {
+                    Some(_) => {
+                        if let Some(outcome) = outcome {
+                            record_outcome(world, id, outcome);
+                        }
+                    }
+                    None => match outcome {
+                        Some(CommandOutcome::Pending) => {
+                            record_outcome(world, id, CommandOutcome::Pending);
+                        }
+                        outcome => {
+                            // A command that records no result has run by the
+                            // time its owner answers; a script waiting on it
+                            // needs a terminal state.
+                            let outcome = outcome.unwrap_or_else(|| {
+                                CommandOutcome::Succeeded(lunco_command_contracts::Ack::default())
+                            });
+                            if let Some(failure) =
+                                settle_in_process_command(world, id, sent.name, outcome)
+                            {
+                                report_routed_failure(world, failure);
+                            }
+                        }
+                    },
                 }
-                // A command that records no result has run by the time its
-                // owner answers; a script waiting on it needs a terminal state.
-                let outcome = outcome.or_else(|| {
-                    correlation_id
-                        .is_none()
-                        .then(|| CommandOutcome::Succeeded(lunco_command_contracts::Ack::default()))
-                });
-                if let Some(outcome) = outcome {
-                    record_outcome(world, id, outcome);
-                }
-                emit_command_response(world, correlation_id, id);
+                emit_command_response(world, sent.correlation_id, id);
             }
             RouteMessage::Query { name, params, id } => {
                 let result = execute_query_value(world, &name, &params);
@@ -734,8 +815,7 @@ fn admit_routed_messages(world: &mut World) {
                     .send(RouteMessage::Answer { id, result });
             }
             RouteMessage::Response { id, response } => {
-                let Some(correlation_id) = world.resource_mut::<CommandRoute>().sent.remove(&id)
-                else {
+                let Some(sent) = world.resource_mut::<CommandRoute>().sent.remove(&id) else {
                     continue;
                 };
                 let outcome = match &response {
@@ -749,15 +829,21 @@ fn admit_routed_messages(world: &mut World) {
                     }
                     _ => CommandOutcome::Succeeded(lunco_command_contracts::Ack::default()),
                 };
-                if correlation_id.is_none() {
-                    report_routed_failure(world, id, &outcome);
-                }
-                record_outcome(world, id, outcome);
-                if let Some(correlation_id) = correlation_id {
-                    world.commands().trigger(ApiResponseEvent {
-                        response,
-                        correlation_id,
-                    });
+                match sent.correlation_id {
+                    Some(correlation_id) => {
+                        record_outcome(world, id, outcome);
+                        world.commands().trigger(ApiResponseEvent {
+                            response,
+                            correlation_id,
+                        });
+                    }
+                    None => {
+                        if let Some(failure) =
+                            settle_in_process_command(world, id, sent.name, outcome)
+                        {
+                            report_routed_failure(world, failure);
+                        }
+                    }
                 }
             }
             RouteMessage::Answer { id, result } => {
@@ -886,16 +972,22 @@ fn close_route(world: &mut World) {
     route.closed = true;
     route.running.clear();
     route.answering.clear();
-    let waiting: Vec<(u64, Option<u64>)> = route.sent.drain().collect();
+    // Callers are settled in the order of their ids, whatever the map holds.
+    let mut waiting: Vec<(u64, SentCommand)> = route.sent.drain().collect();
+    waiting.sort_unstable_by_key(|(id, _)| *id);
     let asked: Vec<QueryCaller> = route.asked.drain().map(|(_, caller)| caller).collect();
     warn!("[lunco-api] the other World closed its command route");
-    for (id, correlation_id) in waiting {
-        record_outcome(
-            world,
-            id,
-            CommandOutcome::Failed("the World that owns this command closed its route".into()),
-        );
-        emit_command_response(world, correlation_id, id);
+    for (id, sent) in waiting {
+        let outcome =
+            CommandOutcome::Failed("the World that owns this command closed its route".into());
+        match sent.correlation_id {
+            Some(_) => record_outcome(world, id, outcome),
+            // The closed route is reported once, above.
+            None => {
+                settle_in_process_command(world, id, sent.name, outcome);
+            }
+        }
+        emit_command_response(world, sent.correlation_id, id);
     }
     for caller in asked {
         answer_query(
@@ -1083,6 +1175,93 @@ mod tests {
             outcome(&simulation, 9),
             Some(CommandOutcome::Succeeded(_))
         ));
+    }
+
+    #[test]
+    fn a_routed_command_announces_its_outcome_and_reports_a_refusal() {
+        use lunco_telemetry_core::{OrderedTelemetryEvent, TelemetryValue};
+        #[derive(Resource, Default)]
+        struct Settled(Vec<BTreeMap<String, TelemetryValue>>);
+        #[derive(Resource, Default)]
+        struct Reported(Vec<(String, String)>);
+        let (simulation, window) = command_route();
+        let mut simulation = host(simulation);
+        let mut window = host(window);
+        publish_window_served(window.world()).unwrap();
+        for app in [&mut simulation, &mut window] {
+            app.init_resource::<Settled>()
+                .init_resource::<Reported>()
+                .add_observer(
+                    |trigger: On<OrderedTelemetryEvent>, mut settled: ResMut<Settled>| {
+                        let event = &trigger.event().0;
+                        if event.name == COMMAND_SETTLED_EVENT
+                            && let TelemetryValue::Map(data) = &event.data
+                        {
+                            settled.0.push(data.clone());
+                        }
+                    },
+                )
+                .add_observer(
+                    |trigger: On<lunco_core::RuntimeError>, mut reported: ResMut<Reported>| {
+                        let error = trigger.event();
+                        reported.0.push((error.name.clone(), error.message.clone()));
+                    },
+                );
+        }
+
+        send(
+            &mut simulation,
+            "RoutedProbe",
+            api_value!({ "reject": false }),
+            7,
+        );
+        send(
+            &mut simulation,
+            "RoutedProbe",
+            api_value!({ "reject": true }),
+            8,
+        );
+        // A command a window system triggers has no caller that holds its id.
+        window.world_mut().trigger(TickProbe {});
+        window.world_mut().flush();
+        simulation.update();
+        window.update();
+        simulation.update();
+        window.update();
+
+        let text = |value: &str| TelemetryValue::String(value.to_owned());
+        assert_eq!(
+            simulation.world().resource::<Settled>().0,
+            [
+                BTreeMap::from([
+                    ("command".to_owned(), text("RoutedProbe")),
+                    ("id".to_owned(), TelemetryValue::U64(7)),
+                    ("ok".to_owned(), TelemetryValue::Bool(true)),
+                    ("status".to_owned(), text("applied")),
+                ]),
+                BTreeMap::from([
+                    ("command".to_owned(), text("RoutedProbe")),
+                    ("error".to_owned(), text("invalid op: probe rejected")),
+                    ("id".to_owned(), TelemetryValue::U64(8)),
+                    ("ok".to_owned(), TelemetryValue::Bool(false)),
+                    ("status".to_owned(), text("rejected")),
+                ]),
+            ]
+        );
+        assert_eq!(
+            simulation.world().resource::<Reported>().0,
+            [(
+                ROUTED_COMMAND_FAILED.to_owned(),
+                "RoutedProbe failed: invalid op: probe rejected".to_owned()
+            )]
+        );
+        // The outcome a polling caller reads is the one the event announced.
+        assert!(matches!(
+            outcome(&simulation, 8),
+            Some(CommandOutcome::Rejected(_))
+        ));
+        assert!(window.world().resource::<Settled>().0.is_empty());
+        assert!(window.world().resource::<Reported>().0.is_empty());
     }
 
     #[test]

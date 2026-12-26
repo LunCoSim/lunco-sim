@@ -44,7 +44,7 @@ manifest state recompile only the affected layer.
 
 ## Extensible baking contract
 
-`Assets.toml` keeps the shared fields needed for cache identity and atomic
+A dataset manifest keeps the shared fields needed for cache identity and atomic
 commit (`kind`, `output`, `output_root`) and flattens additional processor
 parameters into `process.parameters`. A registered native processor receives
 the complete `ProcessConfig`; Rust owns decoding, math, cancellation, staging,
@@ -62,31 +62,36 @@ dataset orchestration. It does not perform I/O or duplicate registry state.
 ## CLI Usage
 
 ```bash
-# Download all external assets declared in workspace Assets.toml files
+# Download every dataset declared in assets/manifests/*.toml
 cargo run -p lunco-assets -- download
 
-# Download for a specific crate only
-cargo run -p lunco-assets -- download -p lunco-celestial
+# Download one group (a manifest's file name)
+cargo run -p lunco-assets -- download -g celestial
 
-# Process downloaded textures (resize, convert)
+# Process downloaded sources (resize, convert)
 cargo run -p lunco-assets -- process
 
-# List asset status across all crates
+# List dataset status across all groups
 cargo run -p lunco-assets -- list
+
+# Use a Twin folder's own Assets.toml instead of the engine manifests
+cargo run -p lunco-assets -- download -t <twin-dir>
 ```
 
-## Assets.toml Format
+## Manifest format
 
-Each crate declares its own `Assets.toml`, mirroring `Cargo.toml`:
+The engine's datasets are declared in `assets/manifests/<group>.toml`, one file
+per group. A Twin declares its own datasets in `Assets.toml` in its folder, in
+the same format:
 
 ```toml
-# crates/lunco-celestial/Assets.toml
+# assets/manifests/celestial.toml
 
 [earth]
 name = "Earth Blue Marble (NASA Next Generation)"
-url = "https://eoimages.gsfc.nasa.gov/images/..."
+url = "https://assets.science.nasa.gov/content/dam/..."
 dest = "textures/earth_source.jpg"
-# sha256 = ""  # fill after first download for integrity
+sha256 = "..."  # integrity of the download
 
 [earth.process]
 kind = "texture"
@@ -105,7 +110,7 @@ output = "textures/moon.png"
 ```
 
 ```toml
-# crates/lunco-modelica-ui/Assets.toml
+# assets/manifests/modelica.toml
 
 [library]
 name = "Modelica Standard Library"
@@ -145,7 +150,7 @@ configured cap. The in-app Data & libraries panel is the settings editor.
 
 ```
 1. declare → 2. request → 3. download → 4. process → 5. use
-   (Assets.toml) (Rhai/UI/CLI) (download) (processing) (core / Bevy at runtime)
+   (manifest)    (Rhai/UI/CLI) (download) (processing) (core / Bevy at runtime)
    global cache/           global cache/
    earth_source.jpg        textures/earth.png
    moon_source.tif         textures/moon.png

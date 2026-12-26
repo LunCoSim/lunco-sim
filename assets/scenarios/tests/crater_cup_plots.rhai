@@ -71,21 +71,24 @@ fn task(me, ctx) {
         once(|m| {
             this.checks.push(t_true(shows_plots("Oxygen receiver", 3),
                 "one receiver click renders three live gas traces"));
-            this.aim_at(SOLAR);
         }),
+        wait_until(|m| viewport_position(find_path(SOLAR)) != ()),
+        once(|m| this.aim_at(SOLAR)),
         wait(0.25), once(Fn("click")), wait(0.6),
         once(|m| {
             this.checks.push(t_true(shows_plots("Photovoltaic field", 2),
                 "clicking the array switches to its live power and temperature"));
-            this.aim_at(SAMPLE);
         }),
+        wait_until(|m| viewport_position(find_path(SAMPLE)) != ()),
+        once(|m| this.aim_at(SAMPLE)),
         wait(0.25), once(Fn("click")), wait(0.6),
         once(|m| {
             let hint = cmd_data("InspectGuidedHud", #{}).cards[0].hint;
             this.checks.push(t_true(hint.contains("Push the sample") && !plots_rendered(),
                 "an information-only object replaces the readout and hides the plots"));
-            this.aim_at(SCOUT);
         }),
+        wait_until(|m| viewport_position(find_path(SCOUT)) != ()),
+        once(|m| this.aim_at(SCOUT)),
         wait(0.25), once(Fn("click")), wait(0.9),
         once(|m| {
             this.checks.push(t_true(current_camera_name().ends_with("/MastCam")

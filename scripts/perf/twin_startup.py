@@ -9,6 +9,8 @@ import json
 import math
 import os
 from pathlib import Path
+import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -57,6 +59,116 @@ def check_load_budget(receipt, limit):
 
 def workloads():
     return subprocess.check_output(["ps", "-eo", "pid,pcpu,args", "--sort=-pcpu"], text=True).splitlines()[:12]
+
+
+UNAVAILABLE = "unavailable"
+# Receipt key -> nvidia-smi query field. The name comes last because it is the
+# only field that may hold a comma.
+NVIDIA_QUERY = {
+    "index": "index", "clock_mhz": "clocks.current.graphics", "clock_max_mhz": "clocks.max.graphics",
+    "utilization_percent": "utilization.gpu", "temperature_c": "temperature.gpu", "power_w": "power.draw",
+    "name": "name",
+}
+
+
+def number(text, scale=1.0):
+    try:
+        value = float(text) * scale
+    except ValueError:
+        return UNAVAILABLE
+    return value if math.isfinite(value) else UNAVAILABLE
+
+
+def first_reading(paths, scale=1.0):
+    """The first readable number among the given sysfs files, or UNAVAILABLE."""
+    for path in paths:
+        try:
+            value = number(path.read_text().split()[0], scale)
+        except (OSError, IndexError):
+            continue
+        if value != UNAVAILABLE:
+            return value
+    return UNAVAILABLE
+
+
+def nvidia_gpus():
+    """One row per GPU that nvidia-smi reports, or None where it gives no answer."""
+    executable = shutil.which("nvidia-smi")
+    if executable is None:
+        return None
+    try:
+        rows = subprocess.run(
+            [executable, f"--query-gpu={','.join(NVIDIA_QUERY.values())}", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=10, check=True).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    gpus = []
+    for row in filter(None, rows):
+        values = [value.strip() for value in row.split(",", len(NVIDIA_QUERY) - 1)]
+        if len(values) != len(NVIDIA_QUERY):
+            return None
+        gpu = dict(zip(NVIDIA_QUERY, values))
+        gpus.append({"source": "nvidia-smi", "index": gpu.pop("index"), "name": gpu.pop("name"),
+                     **{key: number(value) for key, value in gpu.items()}})
+    return gpus
+
+
+def sysfs_gpu(card, driver):
+    """What the kernel driver of one DRM card publishes: amdgpu, i915 and xe files."""
+    device = card / "device"
+    hwmon = sorted(device.glob("hwmon/hwmon*"))
+    try:
+        levels = [float(level) for level in re.findall(r":\s*(\d+)\s*Mhz", (device / "pp_dpm_sclk").read_text(), re.I)]
+    except OSError:
+        levels = []
+    frequency = device / "tile0/gt0/freq0"
+    # amdgpu publishes the clock in Hz through hwmon; i915 and xe publish MHz.
+    clock = first_reading([sensor / "freq1_input" for sensor in hwmon], 1e-6)
+    if clock == UNAVAILABLE:
+        clock = first_reading([card / "gt_act_freq_mhz", frequency / "act_freq"])
+    return {
+        "source": "sysfs", "card": card.name, "driver": driver,
+        "clock_mhz": clock,
+        "clock_max_mhz": max(levels) if levels else first_reading([card / "gt_max_freq_mhz", frequency / "max_freq"]),
+        "utilization_percent": first_reading([device / "gpu_busy_percent"]),
+        "temperature_c": first_reading([sensor / "temp1_input" for sensor in hwmon], 1e-3),
+        "power_w": first_reading([sensor / name for sensor in hwmon for name in ("power1_average", "power1_input")], 1e-6),
+    }
+
+
+def gpu_state():
+    nvidia = nvidia_gpus()
+    gpus = list(nvidia or [])
+    for card in sorted(Path("/sys/class/drm").glob("card[0-9]*")):
+        if not card.name.removeprefix("card").isdigit():
+            continue
+        driver = (card / "device/driver").resolve().name
+        # nvidia-smi already answered for the cards of the NVIDIA driver, which
+        # publishes no clock or temperature in sysfs.
+        if driver == "nvidia" and nvidia:
+            continue
+        gpus.append(sysfs_gpu(card, driver))
+    return gpus or UNAVAILABLE
+
+
+def pressure(resource):
+    """Linux pressure-stall information of one resource, or UNAVAILABLE."""
+    try:
+        lines = Path(f"/proc/pressure/{resource}").read_text().splitlines()
+    except OSError:
+        return UNAVAILABLE
+    return {scope: {key: number(value) for key, value in (field.split("=") for field in fields)}
+            for scope, *fields in (line.split() for line in lines)}
+
+
+def machine_state():
+    """GPU clock, load and temperature, and system load, at one instant."""
+    try:
+        load = list(os.getloadavg())
+    except (AttributeError, OSError):
+        load = UNAVAILABLE
+    return {"gpus": gpu_state(), "cpu_load_average": load,
+            "pressure": {resource: pressure(resource) for resource in ("cpu", "io", "memory")}}
 
 
 def verify_camera_size(camera, size):
@@ -354,6 +466,8 @@ def main():
             assert command(session, "RunRhai", {"code": probe})["stdout"].strip() == "pending", \
                 "bootstrap incorrectly qualified as the target Twin"
             receipt["readiness_probe"] = "atomic-world-v1"
+            if args.startup_only:
+                receipt["machine_state"] = {"start": {"seconds": 0.0, **machine_state()}}
             receipt["load_start_frame"] = command(session, "EnginePerformance")["frame_sample_count"]
             opened = time.monotonic()
             receipt["open_response"] = command(session, open_command, {"path": str(open_path)})
@@ -397,6 +511,7 @@ def main():
                         session.capture_screenshot(output / "first-ready.png")
                         receipt["first_ready_capture_s"] = time.monotonic() - opened
                     if args.startup_only:
+                        receipt["machine_state"]["end"] = {"seconds": time.monotonic() - opened, **machine_state()}
                         if window_size is not None:
                             verify_camera_size(command(session, "SceneCameraAudit"), window_size)
                         break
@@ -458,6 +573,7 @@ def main():
                         assert receipt["source_before"] == receipt["source_admitted"], "source changed before measurement"
                         if args.symbols:
                             receipt["symbol_snapshots"]["qualified"] = capture_symbol_state(pid, output, "qualified")
+                        receipt["machine_state"] = {"start": {"seconds": time.monotonic() - opened, **machine_state()}}
                         measurement = time.monotonic()
                         measured_body = body
                         initial_frame = command(session, "EnginePerformance")["frame_sample_count"]
@@ -486,6 +602,7 @@ def main():
                             if args.compositor_timing:
                                 receipt["output_repaints"] = output_repaints(
                                     repaint_log, repaint_start, repaint_end)
+                            receipt["machine_state"]["end"] = {"seconds": time.monotonic() - opened, **machine_state()}
                             break
                 time.sleep(0.25 if measurement is None else 0.5)
             else:
