@@ -51,8 +51,9 @@ Copying the binary does not start it. Run it however you want on the box — by
 hand, tmux/nohup, or whatever process manager you already use:
 ```bash
 cd ~/luncosim-server
-./luncosim --host 5888 --api 4101 --cert /etc/letsencrypt/live/sandbox.lunco.space
+./luncosim-server --twin assets/scenes/luncosim --host 5888 --api 4101 --cert /etc/letsencrypt/live/sandbox.lunco.space
 ```
+- `--twin DIR` — the Twin the host opens and publishes to clients (its default scene). Without `--twin` or `--scene` the server starts with no scene.
 - `--host 5888` — WebTransport host (UDP). `5888` is the default; omit the number to use it.
 - `--api 4101` — HTTP admin API on `127.0.0.1`. `4101` is the default; omit the number to use it.
 

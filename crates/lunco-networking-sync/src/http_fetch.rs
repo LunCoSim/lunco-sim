@@ -1,8 +1,10 @@
 //! Client-side HTTP **bytes plane** — fetch scenario assets by CID.
 //!
 //! The manifest (which CIDs a scenario needs, and where its bytes live) arrives on
-//! the authenticated QUIC session; the blobs themselves are pulled over plain HTTP
-//! from `<asset_base_url><cid>`.
+//! the authenticated QUIC session; the blobs themselves are pulled over HTTP from
+//! `<asset_base_url><cid>`. A base that is a path (`/scenario-assets/`) names that
+//! path on the HTTPS origin of the host: the web client resolves it against its
+//! page, a native client against the host name it connected to ([`asset_url`]).
 //!
 //! ## Why not stream the bytes through the game session?
 //!
@@ -87,6 +89,7 @@ pub fn fetch_missing_assets_http(
     role: Res<NetworkRole>,
     remote: Res<RemoteScenarioManifest>,
     connection: Res<lunco_core_session::ClientConnection>,
+    status: Res<lunco_core_session::NetStatus>,
     probe: Res<crate::scenario_sync::CacheProbeState>,
     mut downloads: ResMut<AssetDownloads>,
     mut fetch: ResMut<AssetHttpFetch>,
@@ -161,9 +164,47 @@ pub fn fetch_missing_assets_http(
         };
         downloads.mark_requested(asset.cid.clone());
         fetch.inflight += 1;
-        let url = format!("{base}{cid}");
-        spawn_fetch(fetch.tx.clone(), asset.cid.clone(), url, settings.clone());
+        match asset_url(base, &cid.to_string(), &status.endpoint) {
+            Ok(url) => spawn_fetch(fetch.tx.clone(), asset.cid.clone(), url, settings.clone()),
+            Err(reason) => {
+                warn!("[net] scenario asset address: {reason}");
+                let _ = fetch.tx.try_send(FetchOutcome {
+                    cid: asset.cid.clone(),
+                    bytes: None,
+                });
+            }
+        }
     }
+}
+
+/// The address of the blob `cid` under the host-advertised `base`.
+///
+/// An absolute `base` is used as it is. A `base` that is a path names that path
+/// on the HTTPS origin of the host. The web client leaves it relative, so the
+/// browser resolves it against the page; a native client resolves it against
+/// `endpoint`, the `host:port` it connected to.
+fn asset_url(base: &str, cid: &str, endpoint: &str) -> Result<String, String> {
+    if !base.starts_with('/') {
+        return url::Url::parse(base)
+            .and_then(|base| base.join(cid))
+            .map(String::from)
+            .map_err(|error| format!("asset base URL `{base}` is not a URL or a path: {error}"));
+    }
+    if cfg!(target_arch = "wasm32") {
+        return Ok(format!("{base}{cid}"));
+    }
+    let origin = url::Url::parse(&format!("https://{endpoint}"))
+        .ok()
+        .filter(|origin| origin.host().is_some())
+        .ok_or_else(|| {
+            format!("asset base URL `{base}` is a path and the host address `{endpoint}` gives no origin for it")
+        })?;
+    let host = origin.host_str().unwrap_or_default();
+    url::Url::parse(&format!("https://{host}"))
+        .and_then(|origin| origin.join(base))
+        .and_then(|base| base.join(cid))
+        .map(String::from)
+        .map_err(|error| format!("asset base URL `{base}` on host `{host}`: {error}"))
 }
 
 /// Fetch `url`, verify the bytes hash back to `cid`, and report the outcome.
@@ -237,6 +278,28 @@ async fn fetch_bytes_web(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asset_url_keeps_an_absolute_base_and_resolves_a_path_on_the_connected_host() {
+        assert_eq!(
+            asset_url(
+                "http://10.0.0.5:5889/scenario-assets/",
+                "bafy",
+                "10.0.0.5:5888"
+            ),
+            Ok("http://10.0.0.5:5889/scenario-assets/bafy".into())
+        );
+        assert_eq!(
+            asset_url("/scenario-assets/", "bafy", "sim.example.org:5888"),
+            Ok("https://sim.example.org/scenario-assets/bafy".into())
+        );
+        assert_eq!(
+            asset_url("/scenario-assets/", "bafy", "[2001:db8::1]:5888"),
+            Ok("https://[2001:db8::1]/scenario-assets/bafy".into())
+        );
+        assert!(asset_url("/scenario-assets/", "bafy", "").is_err());
+        assert!(asset_url("scenario-assets/", "bafy", "sim.example.org:5888").is_err());
+    }
 
     /// The trust boundary of the whole hybrid transport: the HTTP endpoint is
     /// untrusted, so [`verified`] accepts fetched bytes ONLY when they re-hash to

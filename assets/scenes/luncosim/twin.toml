@@ -1,5 +1,6 @@
 name = "luncosim"
 version = "0.1.0"
+uuid = "7b4dba35-eb6d-401a-a24e-994f66b551f6"
 description = "Follow icy regolith from mine to launchpad at Polar Works, inspect the equipment, explore with Scout or race Comet."
 
 [usd]

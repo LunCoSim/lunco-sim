@@ -51,9 +51,12 @@ runs continuously across scenes. Consumers convert ticks and seconds only throug
 this resource. `SetSimulationRate { hz }` (bounds
 `MIN_SIMULATION_HZ..=MAX_SIMULATION_HZ`, 1–10000 Hz) changes the step for
 intervals that start at the current boundary and moves `Time<Fixed>` onto it; an
-interval already in progress keeps its step. A request outside the bounds, or any
-change while an owner holds the rate (a networking build: lightyear fixes its tick
-duration), is a terminal command rejection.
+interval already in progress keeps its step. A request outside the bounds, or a
+request for another rate while an owner holds the rate (a networking build:
+lightyear fixes its tick duration), is a terminal command rejection. A request for
+the rate the owner holds is already satisfied, so a scene without its own step
+rate loads in a networking build; a scene that authors another rate faults there
+with `simulation-rate-invalid`.
 
 **Scene step rate.** A scene authors its rate with the standard PhysxSceneAPI
 field `physxScene:timeStepsPerSecond` on its `PhysicsScene` prims. Omitted, it

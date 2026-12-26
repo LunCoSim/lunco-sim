@@ -4,9 +4,10 @@ This kit deploys two things on one Ubuntu box:
 
 | Component | What | Port | Process |
 |---|---|---|---|
-| **Sim host** | `luncosim-server --host 5888 --api 4101` — server-authoritative sim + WebTransport host | **UDP 5888** | `lunco-server.service` |
+| **Sim host** | `luncosim-server --twin assets/scenes/luncosim --host 5888 --api 4101` — server-authoritative sim + WebTransport host | **UDP 5888** | `lunco-server.service` |
 | **Web client** | the wasm bundle browsers load | **TCP 443** | nginx (static files) |
 | Admin API | HTTP command API (loopback only) | TCP 4101 (`127.0.0.1`) | inside the sim host |
+| Scene files | HTTP listener that serves the published Twin's files by content id | TCP 5889 (`LUNCO_ASSET_PORT`) | inside the sim host |
 
 Both are served against **one** Let's Encrypt cert for `sandbox.lunco.space`.
 Browsers validate the WebTransport host via the normal CA chain — **no cert
@@ -206,9 +207,16 @@ journalctl -u lunco-server -f
 # Expect:
 #   🔐 WebTransport using cert from /opt/lunco/certs/fullchain.pem
 #   [net] host listening on 0.0.0.0:5888
-#   [net] luncosim running HEADLESS (--no-ui): ...
-#   Loading luncosim scene ... via LoadScene
+#   [net] serving scenario assets over HTTP at /scenario-assets/
+#   [net] Twin added; building scenario manifest for "/opt/lunco/assets/scenes/luncosim"
+#   [net] scenario manifest built: N assets ...
 ```
+
+The unit starts the server with `--twin /opt/lunco/assets/scenes/luncosim`, which
+opens that Twin and its default scene. A server started without `--twin` or
+`--scene` has no scene and clients receive none; `NetworkStatus` on the admin
+API then shows the host with a single entity in `ListEntities`. The Twin's
+`twin.toml` needs a `uuid` to be published.
 
 An incomplete TLS configuration, unreadable/malformed PEM, mismatched key, or
 invalid bind/key rejects host startup before a listener is admitted. The app
@@ -225,7 +233,23 @@ development key and automatically binds `127.0.0.1`.
 
 ---
 
-## 8. Verify from a browser
+## 8. Verify from a native client
+
+```bash
+LUNCO_NETCODE_KEY_FILE=/path/to/netcode.key \
+  luncosim-server --connect sandbox.lunco.space:5888 --api 4102
+```
+
+The client needs the host's netcode key. `NetworkStatus` on its API reports
+`connected` and `scene_admitted`; `/api/ready` reports `ready` without a fault.
+The client downloads the scene files from the address the host advertises:
+with `LUNCO_ASSET_BASE_URL=/scenario-assets/` that is
+`https://sandbox.lunco.space/scenario-assets/` (the nginx proxy of step 6), so
+the client must connect by the host name the certificate names. A host without
+the proxy leaves `LUNCO_ASSET_BASE_URL` and `LUNCO_ASSET_BIND` unset, advertises
+`http://<its address>:5889/scenario-assets/`, and needs TCP 5889 open.
+
+## 9. Verify from a browser
 
 Open `https://sandbox.lunco.space/`, then choose **File → Network → Connect**
 (the address pre-fills the page origin → `sandbox.lunco.space:5888`). The
@@ -281,6 +305,7 @@ rsync -av --delete dist/luncosim/ $DEST:/opt/lunco/web/luncosim/   # no restart 
 | Browser connects to the page but File → Network → Connect hangs / `WebTransport` error | UDP 5888 not open (`ufw allow 5888/udp`), or a NAT/cloud security-group UDP rule missing. |
 | `host listening` but baseline is `0-entity` | scene loaded but no dynamic bodies tagged — check the scene actually spawns rovers/props. |
 | Cert renewed but browser still sees the old expiry | deploy hook didn't run/restart — check `/etc/letsencrypt/renewal-hooks/deploy/lunco-server.sh` is executable and `journalctl -u lunco-server` shows a restart at renew time. |
+| Native client connects but never admits the scene; its log says `giving up on scenario asset` | The advertised scene-file address is not reachable from the client: the nginx `/scenario-assets/` proxy is missing, the client connected by IP while the host advertises a path, or TCP 5889 is closed on a host without the proxy. |
 | `wasm` 404 / wrong MIME | nginx `types { application/wasm wasm; }` missing or bundle not under `/opt/lunco/web/luncosim`. |
 
 See also: `src/server.rs` (cert handling),

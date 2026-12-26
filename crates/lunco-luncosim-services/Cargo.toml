@@ -62,7 +62,12 @@ api-transport = [
     "dep:lunco-workspace-api",
     "lunco-modelica-core/api",
 ]
-transport-http = ["api-transport", "lunco-api-transport/transport-http"]
+# The native HTTP API, and with `networking` the host's scenario-asset listener.
+transport-http = [
+    "api-transport",
+    "lunco-api-transport/transport-http",
+    "lunco-networking?/transport-http",
+]
 networking = [
     "dep:lunco-core-session",
     "dep:lunco-doc-bevy",

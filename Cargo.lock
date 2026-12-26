@@ -10354,6 +10354,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.0",
  "tempfile",
+ "url",
  "uuid",
  "wasm-bindgen-futures",
  "web-time",

@@ -81,7 +81,11 @@ api-transport = [
     "lunco-luncosim-simulation/api-transport",
     "lunco-luncosim-services/api-transport",
 ]
-transport-http = ["api-transport", "lunco-api-transport/transport-http"]
+transport-http = [
+    "api-transport",
+    "lunco-api-transport/transport-http",
+    "lunco-luncosim-services/transport-http",
+]
 networking = [
     "dep:lunco-networking-sync",
     "lunco-luncosim-simulation/networking",

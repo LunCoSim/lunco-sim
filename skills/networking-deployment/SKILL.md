@@ -43,6 +43,37 @@ replication runtime; the deployment guide owns service and TLS facts.
   delayed/invalid packet refusal, and replay preservation of authoritative state.
   The harness commits an empty scene through the shared Clear lifecycle before
   creating runtime fixtures, so session inputs have a real scene generation.
+- [`scripts/api/test_network_session.py`](../../scripts/api/test_network_session.py)
+  is the real-scene gate for the headless server: a host and a client process
+  share the bundled Twin, and the gate checks scene download and admission,
+  fault-free readiness, host-driven and client-driven rovers ending at one
+  position on both peers, refused takeover, pause and resume, release on leave,
+  and that a client with another netcode key is not admitted. Build
+  `lunco-luncosim-server` first; `--port` chooses the four ports it uses.
+- Start a headless host with its Twin: `luncosim-server --twin DIR --host PORT
+  --api PORT`. Without `--twin` or `--scene` the server has no scene and
+  clients receive none.
+- A host publishes its open Twin only when `twin.toml` carries a `uuid`;
+  without one it logs `a twin.toml UUID is required`, sets
+  `NetStatus.last_error`, and clients receive no scene. A client mounts the
+  published scene read-only without a workspace Twin, so its embedded scripts
+  are owned by the scene alone.
+- Read either peer with the `NetworkStatus` query: role, endpoint, peers,
+  `last_error`, `scene_admitted`, the sessions with their authority, and which
+  session controls which endpoint.
+- Scene files reach a client over the host's HTTP asset listener
+  (`LUNCO_ASSET_PORT`, default 5889), which every `networking` build with
+  `transport-http` starts. The in-session chunk path serves only a host that
+  advertises no asset URL, at about 256 KiB/s. An advertised path such as
+  `/scenario-assets/` is the HTTPS origin of the host: the browser resolves it
+  against its page, a native client against the host name it connected to.
+- A client renders remote bodies behind the host by 0.18 s plus the measured
+  lateness of the link's snapshots (`ProxyPlaybackClock`). To judge smoothness,
+  record one moving body on both peers with wall-clock stamps and compare how
+  the client's delay behind the host changes, not the raw distance.
+- A client takes the host's simulation tick at the handshake and from later
+  snapshots; Modelica and FMI participants stay frozen across that move
+  (`SimulationTimeline::adopt_tick`).
 - The current wire handshake is version 8 and the session-input archive is
   version 9; mismatched versions reject. Writes and releases use one per-vessel sequence.
   Incoming packets only buffer; the fixed co-simulation owner commits the earliest

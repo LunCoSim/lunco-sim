@@ -1,0 +1,23 @@
+#usda 1.0
+(
+    defaultPrim = "NetworkMenuProfile"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "NetworkMenuProfile" (
+    doc = "Editor test scene for the File > Network menu."
+)
+{
+    def Scope "Scenario"
+    {
+        def Scope "Checks" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/network_menu_profile.rhai@
+            uniform bool lunco:program:realtimeSafe = false
+        }
+    }
+}

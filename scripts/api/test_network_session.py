@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Two-process network session gate for the headless server.
+
+A host and a client run as two `luncosim-server` processes and share the
+bundled Twin over the production wire. Python drives them because an authored
+Rhai test runs inside one process and cannot observe two.
+
+The gate checks, through each peer's own API:
+
+- the client downloads and admits the host's scene, and both peers stay ready
+  and free of runtime faults;
+- a rover driven by the host and a rover driven by the client end at the same
+  position on both peers;
+- a rover held by one peer cannot be taken by the other;
+- a pause from the host and a resume from the client reach both peers;
+- a client that leaves gives its rover back;
+- a client with another netcode key is not admitted (the negative fixture).
+
+Build first: `cargo build -p lunco-luncosim-server`.
+"""
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import shutil
+import socket
+import time
+
+os.environ.setdefault("LUNCOSIM_BIN", "target/debug/luncosim-server")
+
+from runtime import ROOT, ProductionSession, get_json, wait_for_ready  # noqa: E402
+
+TWIN = ROOT / "assets" / "scenes" / "luncosim"
+WORK = ROOT / "target" / "network-session-test"
+HOST_ROVER = "Scout"
+CLIENT_ROVER = "Comet"
+SCRIPTED_ROVER = "Miner"
+# Final positions agree to this distance once both peers have settled.
+POSE_TOLERANCE_M = 0.05
+DRIVE_DISTANCE_M = 2.0
+OTHER_NETCODE_KEY = "5a" * 32
+
+
+def execute(session: ProductionSession, command: str, **params):
+    result = session.post({"type": "ExecuteCommand", "command": command, "params": params})
+    if result.get("error"):
+        raise RuntimeError(f"{command} on port {session.port}: {result}")
+    return result.get("data", {})
+
+
+def network(session: ProductionSession) -> dict:
+    return execute(session, "NetworkStatus")
+
+
+def wait_until(what: str, check, timeout_s: float, interval_s: float = 0.2):
+    deadline = time.monotonic() + timeout_s
+    last = None
+    while time.monotonic() < deadline:
+        last = check()
+        if last:
+            return last
+        time.sleep(interval_s)
+    raise RuntimeError(f"timed out after {timeout_s:g}s waiting for {what}; last: {last}")
+
+
+def require_healthy(session: ProductionSession, peer: str) -> None:
+    ready = get_json(session.port, "/api/ready")["data"]
+    if ready.get("ready") is not True or ready.get("faulted") is not False:
+        raise RuntimeError(f"{peer} is not ready and fault-free: {ready}")
+
+
+def rover_id(session: ProductionSession, name: str) -> int:
+    entities = session.post({"type": "ListEntities"})["data"]["entities"]
+    matches = [e["api_id"] for e in entities if e.get("name") == name and e.get("type") == "assembly"]
+    if len(matches) != 1:
+        raise RuntimeError(f"expected one assembly named {name} on port {session.port}, found {matches}")
+    return matches[0]
+
+
+def position(session: ProductionSession, entity: int) -> list[float]:
+    return execute(session, "QueryEntity", id=entity)["position"]
+
+
+def drive(driver: ProductionSession, rover: int, producer: int, throttle: float, brake: float) -> None:
+    execute(
+        driver,
+        "SetPorts",
+        target=rover,
+        writes=[["throttle", throttle], ["brake", brake]],
+        producer_id=producer,
+    )
+
+
+def settled_positions(host: ProductionSession, client: ProductionSession, rover: int):
+    """Both peers' positions of `rover` once it rests on both."""
+
+    def resting():
+        before = position(host, rover), position(client, rover)
+        time.sleep(0.5)
+        after = position(host, rover), position(client, rover)
+        moved = max(math.dist(a, b) for a, b in zip(before, after))
+        return after if moved < 0.002 else None
+
+    return wait_until("the rover to rest on both peers", resting, 30, interval_s=0)
+
+
+def drive_and_compare(
+    driver: ProductionSession, host: ProductionSession, client: ProductionSession,
+    rover: int, producer: int, label: str,
+) -> None:
+    start = position(host, rover)
+    drive(driver, rover, producer, 0.5, 0.0)
+    wait_until(
+        f"{label} to travel {DRIVE_DISTANCE_M:g} m on the host",
+        lambda: math.dist(position(host, rover), start) > DRIVE_DISTANCE_M,
+        30,
+    )
+    drive(driver, rover, producer, 0.0, 1.0)
+    on_host, on_client = settled_positions(host, client, rover)
+    apart = math.dist(on_host, on_client)
+    travelled = math.dist(on_host, start)
+    print(f"  {label}: travelled {travelled:.2f} m, peers {apart * 1000:.1f} mm apart")
+    if apart > POSE_TOLERANCE_M:
+        raise RuntimeError(f"{label}: host {on_host} and client {on_client} are {apart:.3f} m apart")
+
+
+def is_frozen(session: ProductionSession, rover: int) -> bool:
+    before = position(session, rover)
+    time.sleep(1.0)
+    return math.dist(before, position(session, rover)) < 0.001
+
+
+def peer_env(name: str, **extra: str) -> dict[str, str]:
+    """This run's environment for one peer, with a configuration of its own."""
+    config = WORK / f"{name}-config"
+    shutil.rmtree(config, ignore_errors=True)
+    config.mkdir(parents=True)
+    return {**os.environ, "LUNCOSIM_CONFIG": str(config), "LUNCO_PEER_ID": f"session-test-{name}", **extra}
+
+
+def require_free(port: int, kind: socket.SocketKind) -> None:
+    with socket.socket(socket.AF_INET, kind) as probe:
+        probe.bind(("127.0.0.1", port))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--port", type=int, default=4621,
+                        help="host API port; the next three ports serve the client API, the session and the scene files")
+    args = parser.parse_args()
+    host_api, client_api, session_port, asset_port = (args.port + offset for offset in range(4))
+    require_free(session_port, socket.SOCK_DGRAM)
+    require_free(asset_port, socket.SOCK_STREAM)
+
+    # A cold scene cache for the client, so every run downloads the Twin.
+    client_cache = WORK / "client-cache"
+    shutil.rmtree(client_cache, ignore_errors=True)
+    client_cache.mkdir(parents=True)
+
+    host_session = ProductionSession(
+        host_api,
+        extra_args=["--twin", str(TWIN), "--host", str(session_port)],
+        log_path=WORK / "host.log",
+        env=peer_env("host", LUNCO_ASSET_PORT=str(asset_port)),
+    )
+    client_args = ["--no-load-default-scene", "--connect", f"127.0.0.1:{session_port}"]
+    with host_session as host:
+        rover_id(host, HOST_ROVER)
+        require_healthy(host, "host")
+        if network(host)["role"] != "host":
+            raise RuntimeError(f"host reports {network(host)}")
+        print("host: Twin open and ready")
+
+        print("negative: a client with another netcode key")
+        with ProductionSession(
+            client_api, extra_args=client_args, log_path=WORK / "client-wrong-key.log",
+            env=peer_env("client", LUNCOSIM_CACHE=str(client_cache), LUNCO_NETCODE_KEY=OTHER_NETCODE_KEY),
+        ) as stranger:
+            time.sleep(8)
+            if network(stranger)["connected"] or network(host)["peers"] != 0:
+                raise RuntimeError(f"a client with another key was admitted: {network(stranger)}")
+        print("  not admitted")
+
+        with ProductionSession(
+            client_api, extra_args=client_args, log_path=WORK / "client.log",
+            env=peer_env("client", LUNCOSIM_CACHE=str(client_cache)),
+        ) as client:
+            joined = time.monotonic()
+            wait_until("the client to admit the host's scene", lambda: network(client)["scene_admitted"], 120)
+            wait_for_ready(client_api)
+            print(f"client: scene admitted and ready {time.monotonic() - joined:.1f} s after start")
+            status = network(client)
+            me = status["local_session"]
+            if len(network(host)["sessions"]) != 2 or len(status["sessions"]) != 2:
+                raise RuntimeError(f"both peers must list two sessions: {network(host)} / {status}")
+
+            scout, comet, miner = (rover_id(host, name) for name in (HOST_ROVER, CLIENT_ROVER, SCRIPTED_ROVER))
+            if [rover_id(client, name) for name in (HOST_ROVER, CLIENT_ROVER, SCRIPTED_ROVER)] != [scout, comet, miner]:
+                raise RuntimeError("the peers disagree on rover identities")
+
+            print("drive:")
+            execute(host, "AcquireControl", target=scout, bind_camera=False)
+            drive_and_compare(host, host, client, scout, 7001, "host-driven rover")
+
+            execute(client, "AcquireControl", target=comet, bind_camera=False)
+            wait_until(
+                "the host to record the client's control",
+                lambda: {"gid": comet, "session": me} in network(host)["control"],
+                10,
+            )
+            drive_and_compare(client, host, client, comet, 7002, "client-driven rover")
+
+            try:
+                execute(host, "AcquireControl", target=comet, bind_camera=False)
+            except RuntimeError as refusal:
+                print(f"takeover of a held rover refused: {str(refusal)[:90]}")
+            else:
+                raise RuntimeError("the host took a rover the client holds")
+            if {"gid": comet, "session": me} not in network(host)["control"]:
+                raise RuntimeError("the client lost its rover to a refused takeover")
+
+            print("time:")
+            if is_frozen(host, miner) or is_frozen(client, miner):
+                raise RuntimeError("the scripted rover must move while the simulation runs")
+            execute(host, "SetTimeTransport", playing=False)
+            wait_until("the pause to reach both peers", lambda: is_frozen(host, miner) and is_frozen(client, miner), 15, 0)
+            print("  pause from the host holds both peers")
+            execute(client, "SetTimeTransport", playing=True)
+            wait_until("the resume to reach both peers",
+                       lambda: not is_frozen(host, miner) and not is_frozen(client, miner), 15, 0)
+            print("  resume from the client releases both peers")
+
+            require_healthy(host, "host")
+            require_healthy(client, "client")
+        wait_until(
+            "the host to release the departed client's rover",
+            lambda: network(host)["peers"] == 0 and network(host)["control"] == [{"gid": scout, "session": 0}],
+            45,
+        )
+        print("client left: its rover is released")
+        require_healthy(host, "host")
+    print("RESULT: PASS")
+
+
+
+if __name__ == "__main__":
+    main()

@@ -672,6 +672,7 @@ fn resolve_embedded_scenario_twin_owner(
     source_asset: Option<&str>,
     workspace: Option<&lunco_workspace::WorkspaceResource>,
     twin_roots: Option<&lunco_assets_core::twin_source::TwinRoots>,
+    replicated_scene: Option<&lunco_workspace::ReplicatedSceneOwner>,
 ) -> Result<Option<lunco_scripting::TwinOwnedScript>, String> {
     let Some((stage_authority, _)) = stage_source.and_then(lunco_assets_core::parse_twin_uri)
     else {
@@ -684,6 +685,12 @@ fn resolve_embedded_scenario_twin_owner(
         return Err(
             "Embedded scenario asset and its USD scene have different Twin mounts".to_owned(),
         );
+    }
+
+    // A network client mounts the host's scene without a workspace Twin. Its
+    // scripts belong to that scene alone and are wound down with it.
+    if replicated_scene.is_some_and(|scene| scene.authority == stage_authority) {
+        return Ok(None);
     }
 
     let workspace =
@@ -1140,6 +1147,7 @@ pub fn attach_embedded_scenarios(
     asset_server: Option<Res<AssetServer>>,
     workspace: Option<Res<lunco_workspace::WorkspaceResource>>,
     twin_roots: Option<Res<lunco_assets_core::twin_source::TwinRoots>>,
+    replicated_scene: Option<Res<lunco_core_session::ReplicatedScene>>,
     mut admissions: ResMut<ScenarioPreparationAdmissions>,
     mut progress: ResMut<lunco_core_runtime::SimulationProgress>,
     mut faults: Option<ResMut<lunco_core::RuntimeFaults>>,
@@ -1184,6 +1192,9 @@ pub fn attach_embedded_scenarios(
             source_asset,
             workspace.as_deref(),
             twin_roots.as_deref(),
+            replicated_scene
+                .as_deref()
+                .and_then(|scene| scene.0.as_ref()),
         ) {
             Ok(owner) => owner,
             Err(error) => {
@@ -2145,6 +2156,48 @@ register_commands!(
 mod tests {
     //! Runtime behavior for typed timeline values is covered by the authored
     //! Rhai scene-test gate; this module checks generic reflection and admission seams.
+
+    #[test]
+    fn embedded_scenario_of_the_admitted_host_scene_is_owned_by_the_scene() {
+        let scene = lunco_workspace::ReplicatedSceneOwner {
+            connection: bevy::prelude::Entity::PLACEHOLDER,
+            host_twin: lunco_workspace::TwinId::new(7),
+            authority: "host-mount".into(),
+            root: "/cache/scenario".into(),
+            owns_mount: true,
+        };
+        let owner = super::resolve_embedded_scenario_twin_owner(
+            Some("twin://host-mount/scene.usda"),
+            Some("lunco://scenarios/mission.rhai"),
+            None,
+            None,
+            Some(&scene),
+        )
+        .expect("the admitted host scene admits its scripts");
+        assert!(owner.is_none(), "a replicated scene has no workspace Twin");
+
+        // Another mount is not the admitted scene and still needs its Twin.
+        let error = super::resolve_embedded_scenario_twin_owner(
+            Some("twin://other-mount/scene.usda"),
+            None,
+            None,
+            None,
+            Some(&scene),
+        )
+        .expect_err("an unknown mount has no owner");
+        assert!(error.contains("workspace"), "{error}");
+        // A script from another mount than its scene is rejected first.
+        assert!(
+            super::resolve_embedded_scenario_twin_owner(
+                Some("twin://host-mount/scene.usda"),
+                Some("twin://other-mount/mission.rhai"),
+                None,
+                None,
+                Some(&scene),
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn bound_invocation_supplies_twin_owner_and_rejects_mismatched_endpoint() {

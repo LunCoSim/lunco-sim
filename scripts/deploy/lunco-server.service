@@ -25,7 +25,9 @@ Group=lunco
 # The native binary loads assets from `<WorkingDirectory>/assets`, so the
 # working directory MUST contain the `assets/` tree shipped next to the binary.
 WorkingDirectory=/opt/lunco
-ExecStart=/opt/lunco/luncosim-server --no-ui --host 5888 --api 4101
+# `--twin` opens the Twin the host publishes. Without `--twin` or `--scene` the
+# server starts with no scene and clients receive none.
+ExecStart=/opt/lunco/luncosim-server --no-ui --twin /opt/lunco/assets/scenes/luncosim --host 5888 --api 4101
 
 # --- Configuration -----------------------------------------------------------
 # TLS cert paths + tunables live in this env file (see lunco-server.env).
