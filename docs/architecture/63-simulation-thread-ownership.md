@@ -336,7 +336,10 @@ the stage that moves it.
      deadline seconds, contact force, the headless host cadence and the scene
      runner's fixed-clock check (`RateTimeline::fixed_elapsed`) read the
      timeline. `TickClock` records each admitted interval's rate, so Modelica
-     and FMI derive interval seconds from their own clocks. An omitted Modelica
+     and FMI derive interval seconds from their own clocks. A network client
+     takes its host's tick through `SimulationTimeline::adopt_tick`; a
+     participant clock stays frozen across that move and reports any other
+     missed or repeated boundary as a fault. An omitted Modelica
      communication period means every tick; an authored one must be a whole
      number of ticks at the rate in force. FMUs check each interval against a
      declared fixed internal step.

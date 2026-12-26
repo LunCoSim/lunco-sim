@@ -221,6 +221,7 @@ impl RateTimeline {
 pub struct SimulationTimeline {
     timeline: RateTimeline,
     locks: Vec<(String, String)>,
+    tick_adoptions: u64,
 }
 
 impl SimulationTimeline {
@@ -247,7 +248,15 @@ impl SimulationTimeline {
     /// Change the rate for intervals starting at boundary `at`.
     pub fn change_rate(&mut self, at: SimTick, hz: f64) -> Result<(), String> {
         if let Some((owner, reason)) = self.locks.first() {
-            return Err(format!("simulation rate is fixed by {owner}: {reason}"));
+            // A lock holds the current rate, so a request for that rate is
+            // already satisfied; only another rate is a change.
+            let held = self.timeline.hz();
+            if validate_simulation_hz(hz)?.to_bits() == held.to_bits() {
+                return Ok(());
+            }
+            return Err(format!(
+                "simulation rate is fixed at {held} Hz by {owner} ({reason}); {hz} Hz was requested"
+            ));
         }
         self.timeline.change_rate(at.0, hz)
     }
@@ -265,6 +274,23 @@ impl SimulationTimeline {
     /// Release `owner`'s lock.
     pub fn unlock(&mut self, owner: &str) {
         self.locks.retain(|(held, _)| held != owner);
+    }
+
+    /// Move `tick` to `adopted`, the tick of the clock this World follows.
+    ///
+    /// A network client takes its host's tick this way. The interval between
+    /// the two values is not simulated here, so every [`crate::TickClock`]
+    /// stays frozen across the move and continues from the adopted tick.
+    pub fn adopt_tick(&mut self, tick: &mut SimTick, adopted: SimTick) {
+        if *tick != adopted {
+            *tick = adopted;
+            self.tick_adoptions = self.tick_adoptions.wrapping_add(1);
+        }
+    }
+
+    /// Number of ticks adopted through [`Self::adopt_tick`].
+    pub fn tick_adoptions(&self) -> u64 {
+        self.tick_adoptions
     }
 }
 
@@ -325,6 +351,14 @@ mod tests {
         timeline.lock("networking", "peers share the host tick");
         let error = timeline.change_rate(SimTick(10), 30.0).unwrap_err();
         assert!(error.contains("networking"), "{error}");
+        assert!(error.contains("30 Hz was requested"), "{error}");
+        // The rate the lock holds is no change: every scene without its own
+        // step rate asks for it at load.
+        timeline
+            .change_rate(SimTick(10), DEFAULT_SIMULATION_HZ)
+            .unwrap();
+        assert_eq!(timeline.hz(), DEFAULT_SIMULATION_HZ);
+        assert!(timeline.change_rate(SimTick(10), f64::NAN).is_err());
         timeline.unlock("networking");
         timeline.change_rate(SimTick(10), 30.0).unwrap();
         assert_eq!(timeline.hz(), 30.0);

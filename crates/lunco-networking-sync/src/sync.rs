@@ -295,6 +295,8 @@ pub struct InboundClientCtx<'w, 's> {
     // host-side arms are no-ops.
     scenario: crate::scenario_sync::ClientScenarioLifecycle<'w>,
     connection: Res<'w, lunco_core_session::ClientConnection>,
+    // Client: records each host tick taken as the local simulation tick.
+    timeline: ResMut<'w, lunco_core_runtime::SimulationTimeline>,
     // Client: control actions awaiting the acknowledgement snapshots carry.
     unacked_control: ResMut<'w, UnackedControl>,
     // Client: the host's reported transport, followed by the time owner.
@@ -1600,9 +1602,8 @@ pub fn drain_sync_inbox(
                 if crate::scope::internal_scope(s.scope) != current || current.is_none() {
                     continue;
                 }
-                let host_tick = s.tick;
-                if tick.0 < host_tick {
-                    tick.0 = host_tick;
+                if tick.0 < s.tick {
+                    ctx.timeline.adopt_tick(&mut tick, SimTick(s.tick));
                 }
                 let Some(source_grid) = ctx.frame_index.resolve(s.frame) else {
                     error_once!(
@@ -1720,7 +1721,7 @@ pub fn drain_sync_inbox(
                     }
                     ctx.scenario.handshake.0 = ctx.connection.0;
                     local.0 = SessionId(h.session);
-                    tick.0 = h.tick;
+                    ctx.timeline.adopt_tick(&mut tick, SimTick(h.tick));
                     if let Some(journal) = ctx.journal.as_ref() {
                         let author = lunco_twin_journal::AuthorId::new(h.journal_author.clone());
                         if let Err(e) = journal.rebind_local_author(author) {

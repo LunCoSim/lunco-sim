@@ -7,6 +7,7 @@ This kit deploys two things on one Ubuntu box:
 | **Sim host** | `luncosim-server --host 5888 --api 4101` — server-authoritative sim + WebTransport host | **UDP 5888** | `lunco-server.service` |
 | **Web client** | the wasm bundle browsers load | **TCP 443** | nginx (static files) |
 | Admin API | HTTP command API (loopback only) | TCP 4101 (`127.0.0.1`) | inside the sim host |
+| Scene files | HTTP listener that serves the published Twin's files by content id | TCP 5889 (`LUNCO_ASSET_PORT`) | inside the sim host |
 
 Both are served against **one** Let's Encrypt cert for `sandbox.lunco.space`.
 Browsers validate the WebTransport host via the normal CA chain — **no cert

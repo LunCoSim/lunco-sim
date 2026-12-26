@@ -777,6 +777,115 @@ impl ApiQueryProvider for ReadSessionInputStreamProvider {
     }
 }
 
+/// `NetworkStatus` reports this process's side of a network session: its role,
+/// endpoint, connection state and last connection error, the sessions it knows
+/// and which session controls which endpoint. A process without a window reads
+/// listener admission and a peer's arrival here.
+pub struct NetworkStatusProvider;
+
+impl ApiQueryProvider for NetworkStatusProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Simulation
+    }
+
+    fn name(&self) -> &'static str {
+        "NetworkStatus"
+    }
+
+    fn execute(&self, world: &World, _params: &ApiValue) -> ApiQueryResult {
+        use lunco_core_session::{AuthorityRole, NetworkRole};
+        fn missing(resource: &str) -> ApiQueryError {
+            ApiQueryError::new(
+                ApiErrorCode::InternalError,
+                format!("NetworkStatus: {resource} resource is not present"),
+            )
+        }
+        let role = world
+            .get_resource::<NetworkRole>()
+            .ok_or_else(|| missing("NetworkRole"))?;
+        let status = world
+            .get_resource::<lunco_core_session::NetStatus>()
+            .ok_or_else(|| missing("NetStatus"))?;
+        let local = world
+            .get_resource::<lunco_core_session::LocalSession>()
+            .ok_or_else(|| missing("LocalSession"))?;
+        let registry = world
+            .get_resource::<lunco_core_session::SessionRegistry>()
+            .ok_or_else(|| missing("SessionRegistry"))?;
+        let profiles = world
+            .get_resource::<lunco_core_session::SessionProfiles>()
+            .ok_or_else(|| missing("SessionProfiles"))?;
+        let rbac = world
+            .get_resource::<lunco_core_session::SessionRbac>()
+            .ok_or_else(|| missing("SessionRbac"))?;
+        let scene_admitted = world
+            .get_resource::<lunco_core_session::ReplicatedScene>()
+            .is_some_and(|scene| scene.0.is_some());
+
+        let mut session_ids: Vec<u64> = profiles
+            .profiles
+            .keys()
+            .chain(rbac.sessions.keys())
+            .copied()
+            .collect();
+        session_ids.sort_unstable();
+        session_ids.dedup();
+        let sessions = session_ids
+            .into_iter()
+            .map(|session| {
+                let authority = rbac.sessions.get(&session).map(|user| match user.role {
+                    AuthorityRole::Owner => "owner",
+                    AuthorityRole::Operator => "operator",
+                    AuthorityRole::Observer => "observer",
+                    AuthorityRole::AiAgent => "ai_agent",
+                });
+                ApiValue::map([
+                    ("session", api_value_from_u64(session)),
+                    (
+                        "name",
+                        profiles
+                            .profiles
+                            .get(&session)
+                            .map_or(ApiValue::Unit, ApiValue::str),
+                    ),
+                    ("authority", authority.map_or(ApiValue::Unit, ApiValue::str)),
+                ])
+            })
+            .collect();
+        let mut owners = registry.snapshot();
+        owners.sort_unstable();
+        let control = owners
+            .into_iter()
+            .map(|(gid, session)| {
+                ApiValue::map([
+                    ("gid", api_value_from_u64(gid)),
+                    ("session", api_value_from_u64(session)),
+                ])
+            })
+            .collect();
+
+        Ok(Some(ApiValue::map([
+            (
+                "role",
+                ApiValue::str(match role {
+                    NetworkRole::Standalone => "standalone",
+                    NetworkRole::Host => "host",
+                    NetworkRole::Client => "client",
+                }),
+            ),
+            ("endpoint", ApiValue::str(&status.endpoint)),
+            ("connected", ApiValue::Bool(status.connected)),
+            ("peers", api_value_from_u64(u64::from(status.peers))),
+            ("last_error", ApiValue::str(&status.last_error)),
+            ("invite_hint", ApiValue::str(&status.invite_hint)),
+            ("local_session", api_value_from_u64(local.0.0)),
+            ("scene_admitted", ApiValue::Bool(scene_admitted)),
+            ("sessions", ApiValue::Array(sessions)),
+            ("control", ApiValue::Array(control)),
+        ])))
+    }
+}
+
 /// `ReadSessionInputArchiveExport` exposes the latest durable capture-export
 /// status to API clients and authored Rhai acceptance tests.
 pub struct ReadSessionInputArchiveExportProvider;
@@ -966,6 +1075,7 @@ pub fn register_builtin_queries(registry: &mut ApiQueryRegistry) {
     registry.register(ReadinessProvider);
     registry.register(ReadSessionInputStreamProvider);
     registry.register(ReadSessionInputArchiveExportProvider);
+    registry.register(NetworkStatusProvider);
     registry.register(ReadExposuresProvider);
     registry.register(EnginePerformanceProvider);
     registry.register(ScheduleInventoryProvider);
@@ -1115,6 +1225,76 @@ mod tests {
         assert!(registry.get("ReadExposures").is_some());
         assert!(registry.get("ReadSessionInputStream").is_some());
         assert!(registry.get("ReadSessionInputArchiveExport").is_some());
+        assert!(registry.get("NetworkStatus").is_some());
+    }
+
+    #[test]
+    fn network_status_reports_role_sessions_and_control() {
+        use lunco_command_contracts::SessionId;
+        let mut world = World::new();
+        assert!(
+            NetworkStatusProvider
+                .execute(&world, &ApiValue::Unit)
+                .is_err(),
+            "a world without the session substrate is an error, not an empty status"
+        );
+        world.insert_resource(lunco_core_session::NetworkRole::Host);
+        world.insert_resource(lunco_core_session::NetStatus {
+            role: lunco_core_session::NetworkRole::Host,
+            endpoint: ":5888".into(),
+            peers: 1,
+            connected: true,
+            last_error: "listener rejected".into(),
+            ..Default::default()
+        });
+        world.insert_resource(lunco_core_session::LocalSession::default());
+        let mut registry = lunco_core_session::SessionRegistry::default();
+        registry.replace_all([(42, SessionId(7))]);
+        world.insert_resource(registry);
+        let mut profiles = lunco_core_session::SessionProfiles::default();
+        profiles.profiles.insert(7, "Guest".into());
+        world.insert_resource(profiles);
+        let mut rbac = lunco_core_session::SessionRbac::default();
+        rbac.sessions.insert(
+            7,
+            lunco_core_session::UserSession {
+                session_id: SessionId(7),
+                username: "Guest".into(),
+                role: lunco_core_session::AuthorityRole::Observer,
+                authenticated: true,
+                token: None,
+            },
+        );
+        world.insert_resource(rbac);
+
+        let data = NetworkStatusProvider
+            .execute(&world, &ApiValue::Unit)
+            .expect("network status query succeeds")
+            .expect("network status query returns data");
+        assert_eq!(data.get("role"), Some(&ApiValue::str("host")));
+        assert_eq!(data.get("peers"), Some(&api_value_from_u64(1)));
+        assert_eq!(data.get("connected"), Some(&ApiValue::Bool(true)));
+        assert_eq!(
+            data.get("last_error"),
+            Some(&ApiValue::str("listener rejected"))
+        );
+        assert_eq!(data.get("scene_admitted"), Some(&ApiValue::Bool(false)));
+        let Some(ApiValue::Array(sessions)) = data.get("sessions") else {
+            panic!("network status returns a sessions array");
+        };
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].get("session"), Some(&api_value_from_u64(7)));
+        assert_eq!(sessions[0].get("name"), Some(&ApiValue::str("Guest")));
+        assert_eq!(
+            sessions[0].get("authority"),
+            Some(&ApiValue::str("observer"))
+        );
+        let Some(ApiValue::Array(control)) = data.get("control") else {
+            panic!("network status returns a control array");
+        };
+        assert_eq!(control.len(), 1);
+        assert_eq!(control[0].get("gid"), Some(&api_value_from_u64(42)));
+        assert_eq!(control[0].get("session"), Some(&api_value_from_u64(7)));
     }
 
     #[test]

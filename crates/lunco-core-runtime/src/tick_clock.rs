@@ -27,12 +27,16 @@ pub fn simulation_timestep_seconds(
 /// reanchor the child without accruing demand. A fresh child starts with the
 /// interval ending at its first admitted tick; it never owes earlier history.
 /// Each admitted interval takes the master's duration for that interval, so
-/// the child's seconds follow live rate changes.
+/// the child's seconds follow live rate changes. When the master adopted
+/// another clock's tick ([`SimulationTimeline::adopt_tick`]), the child is
+/// frozen across that move and admits the one interval that ends at the
+/// observed tick.
 #[derive(Debug, Default, Clone, PartialEq, Reflect)]
 pub struct TickClock {
     elapsed_ticks: u64,
     last_master_tick: Option<SimTick>,
     rates: RateTimeline,
+    tick_adoptions: u64,
 }
 
 impl TickClock {
@@ -59,9 +63,11 @@ impl TickClock {
         active: bool,
         timeline: &SimulationTimeline,
     ) -> Result<(), &'static str> {
-        let distance = self
-            .last_master_tick
-            .map_or(1, |last| master.wrapping_diff(last));
+        let tick_adoptions = timeline.tick_adoptions();
+        let distance = match self.last_master_tick {
+            Some(last) if self.tick_adoptions == tick_adoptions => master.wrapping_diff(last),
+            _ => 1,
+        };
         if distance < 0 {
             return Err("participant master tick moved backwards");
         }
@@ -82,6 +88,7 @@ impl TickClock {
             self.elapsed_ticks = elapsed_ticks;
         }
         self.last_master_tick = Some(master);
+        self.tick_adoptions = tick_adoptions;
         Ok(())
     }
 }
@@ -124,10 +131,42 @@ mod tests {
             elapsed_ticks: u64::MAX,
             last_master_tick: Some(SimTick(10)),
             rates: RateTimeline::default(),
+            tick_adoptions: 0,
         };
         let before = clock.clone();
         assert!(clock.observe(SimTick(11), true, &timeline).is_err());
         assert_eq!(clock, before);
+    }
+
+    #[test]
+    fn child_is_frozen_across_an_adopted_tick_and_strict_between_adoptions() {
+        let mut timeline = SimulationTimeline::default();
+        let mut master = SimTick(0);
+        let mut clock = TickClock::default();
+        for _ in 0..10 {
+            master.0 += 1;
+            clock.observe(master, true, &timeline).unwrap();
+        }
+        // Forward: the 490 skipped intervals add no child time.
+        timeline.adopt_tick(&mut master, SimTick(500));
+        master.0 += 1;
+        clock.observe(master, true, &timeline).unwrap();
+        assert_eq!(clock.elapsed_ticks(), 11);
+        // Backward: the child continues from the adopted tick.
+        timeline.adopt_tick(&mut master, SimTick(40));
+        master.0 += 1;
+        clock.observe(master, true, &timeline).unwrap();
+        assert_eq!(clock.elapsed_ticks(), 12);
+        // Adopting the tick already held is no move.
+        let adoptions = timeline.tick_adoptions();
+        timeline.adopt_tick(&mut master, SimTick(41));
+        assert_eq!(timeline.tick_adoptions(), adoptions);
+        // A jump that was not adopted is still a missed boundary.
+        let before = clock.clone();
+        assert!(clock.observe(SimTick(43), true, &timeline).is_err());
+        assert_eq!(clock, before);
+        clock.observe(SimTick(42), true, &timeline).unwrap();
+        assert_eq!(clock.elapsed_ticks(), 13);
     }
 
     #[test]
