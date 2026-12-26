@@ -167,6 +167,7 @@ Queries return structured data from the simulation. They use the same `POST /api
 | `CausalTrace` | `{"target": u64, "correlation_id": u64?}` | Explain one semantic edge through its authored binding, selected port owner, USD connection/admission state, current measured channels, classified producer origin, and optional fixed-tick admission stamp. |
 | `ReadSessionInputStream` | `{}` | Read the bounded in-memory capture of physical frames, admitted held/edge semantic inputs and external device readings, including producer, admission, and typed payload records. |
 | `ReadSessionInputArchiveExport` | `{}` | Read the latest durable session-input archive export state, capture/export identities, filename, record and byte counts, and terminal failure. |
+| `NetworkStatus` | `{}` | Read this peer's network session: `role`, `endpoint`, `connected`, `peers`, `last_error`, `invite_hint`, `local_session`, `scene_admitted` (a client has mounted the host's scene), `sessions` (session, name, authority) and `control` (which session controls which endpoint). Available in every build; a build without networking reports `standalone`. |
 
 `ListOpenDocuments`, `ListRecentFiles`, and `ListTwin` are owned by
 `lunco-workspace`, so they are available in windowed, headless, and offscreen
