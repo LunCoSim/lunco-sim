@@ -130,6 +130,42 @@ impl BloomLook {
     }
 }
 
+/// The lens of a camera that has an opening: what `UsdGeomCamera` authors as
+/// `fStop`, `focusDistance`, `focalLength` and `verticalAperture`, in metres.
+///
+/// A camera without this component is a pinhole: every distance is sharp. With
+/// it, only the plane at [`focus_distance`](Self::focus_distance) is; a point
+/// at distance `d` spreads over a disk of angular diameter
+/// `2 · aperture_radius · |1/d − 1/focus_distance|`. The path tracer sends its
+/// camera rays through the opening, the raster renderer blurs by depth; both
+/// read this one component.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
+#[reflect(Component)]
+pub struct CameraLens {
+    /// The f-number: focal length over the diameter of the opening.
+    pub f_stop: f32,
+    /// Focal length in metres.
+    pub focal_length: f32,
+    /// Height of the film back in metres.
+    pub sensor_height: f32,
+    /// Distance of the focus plane along the optical axis, in metres. Zero
+    /// while a focus that follows a target has not been solved yet: the camera
+    /// is a pinhole until it is.
+    pub focus_distance: f32,
+}
+
+impl CameraLens {
+    /// Radius of the lens opening in metres.
+    pub fn aperture_radius(&self) -> f32 {
+        self.focal_length / (2.0 * self.f_stop)
+    }
+
+    /// Whether the lens blurs anything: it has an opening and a focus.
+    pub fn has_depth_of_field(&self) -> bool {
+        self.focus_distance > 0.0 && self.aperture_radius() > 0.0 && self.aperture_radius().is_finite()
+    }
+}
+
 /// **The scene camera marker.** Filter on `With<SceneCamera>`, not `With<Camera3d>`.
 ///
 /// Spawn it next to a `Camera` (and `Transform`/`Projection`, all render-free).

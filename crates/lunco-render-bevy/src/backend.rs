@@ -275,7 +275,8 @@ fn bind_backend(
             With<OrderIndependentTransparencySettings>,
         ),
     >,
-    mut cameras: Query<
+    (mut cameras, lenses): (
+        Query<
         (
             Entity,
             &Camera,
@@ -285,9 +286,12 @@ fn bind_backend(
             Has<bevy::camera::Hdr>,
             Option<&RasterCameraState>,
             Option<&RenderLayers>,
+            Option<&lunco_render::camera::SceneViewDemand>,
         ),
         (With<Camera3d>, Without<lunco_render::EditorPreviewCamera>),
-    >,
+        >,
+        Query<&lunco_render::CameraLens>,
+    ),
     sampling: Res<OfflineImageSampling>,
     mut last_request: Local<Option<u64>>,
     mut commands: Commands,
@@ -332,7 +336,7 @@ fn bind_backend(
     let layers = cameras
         .iter()
         .find(|(_, camera, ..)| writes_scene_image(camera))
-        .map(|(_, _, _, _, _, _, _, layers)| layers.cloned().unwrap_or_default());
+        .map(|(_, _, _, _, _, _, _, layers, _)| layers.cloned().unwrap_or_default());
     let visible = |visibility: Option<&InheritedVisibility>, mesh_layers: Option<&RenderLayers>| {
         visibility.is_none_or(|v| v.get())
             && layers.as_ref().is_some_and(|camera_layers| {
@@ -466,7 +470,7 @@ fn bind_backend(
     if sampling.requested {
         *last_request = Some(sampling.revision());
     }
-    for (entity, camera, pathtracer, msaa, usages, hdr, raster, _) in &mut cameras {
+    for (entity, camera, pathtracer, msaa, usages, hdr, raster, _, demand) in &mut cameras {
         if trace && camera.is_active && next.error.is_none() {
             // `CameraOutputMode::Skip` still runs Bevy's prepasses, and the
             // cameras of one render target share its texture key: they must
@@ -493,10 +497,29 @@ fn bind_backend(
                 commands.entity(entity).insert(target_usages);
             }
             if writes_scene_image(camera) {
+                // The lens of the camera whose picture this is: the opening
+                // its rays leave from and the plane they meet in. A pinhole
+                // when it has none, or when its focus is not solved yet.
+                let (aperture_radius, focus_distance) = lenses
+                    .get(demand.map_or(entity, |demand| demand.source))
+                    .ok()
+                    .filter(|lens| lens.has_depth_of_field())
+                    .map_or((0.0, 0.0), |lens| (lens.aperture_radius(), lens.focus_distance));
                 if let Some(mut pathtracer) = pathtracer {
-                    pathtracer.reset = reset;
+                    // Samples taken through another lens are another picture.
+                    let lens_changed = pathtracer.aperture_radius != aperture_radius
+                        || pathtracer.focus_distance != focus_distance;
+                    pathtracer.reset = reset || lens_changed;
+                    if lens_changed {
+                        pathtracer.aperture_radius = aperture_radius;
+                        pathtracer.focus_distance = focus_distance;
+                    }
                 } else {
-                    commands.entity(entity).insert(Pathtracer { reset: true });
+                    commands.entity(entity).insert(Pathtracer {
+                        reset: true,
+                        aperture_radius,
+                        focus_distance,
+                    });
                 }
             } else if pathtracer.is_some() {
                 commands.entity(entity).remove::<Pathtracer>();

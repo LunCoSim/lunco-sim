@@ -157,6 +157,54 @@ fn read_camera_exposure_real(
     Ok(value)
 }
 
+/// Read the standard `UsdGeomCamera` lens.
+///
+/// `fStop = 0`, the schema's fallback, turns depth of field off: `Ok(None)`.
+/// With an opening the lens needs a focus: an authored `focusDistance`, or
+/// `focus_follows_target` for an aimed camera whose focus is solved with its
+/// aim. Film-back values are tenths of a stage unit and `focusDistance` is in
+/// stage units, as the schema says; the result is in metres.
+pub fn read_camera_lens(
+    reader: &dyn lunco_usd_bevy_stage::read::UsdReadObject,
+    path: &SdfPath,
+    focus_follows_target: bool,
+) -> Result<Option<lunco_render::CameraLens>, String> {
+    let real = |name: &str| match reader.real_f32(path, name) {
+        Some(value) if value.is_finite() && value >= 0.0 => Ok(value),
+        Some(value) => Err(format!("{name} = {value}; expected a finite value of 0 or more")),
+        None if reader.has_authored_attribute(path, name) => {
+            Err(format!("authored {name} has an unsupported value type"))
+        }
+        None => Ok(0.0),
+    };
+    let f_stop = real(tokens::F_STOP)?;
+    if f_stop == 0.0 {
+        return Ok(None);
+    }
+    let focus_distance = real(tokens::FOCUS_DISTANCE)?;
+    if focus_distance == 0.0 && !focus_follows_target {
+        return Err(format!(
+            "{} = {f_stop} opens the lens, which then needs a {} above 0",
+            tokens::F_STOP,
+            tokens::FOCUS_DISTANCE
+        ));
+    }
+    let meters_per_unit = StageMetrics::from_reader(reader)
+        .map_err(|error| format!("stage metrics: {error:?}"))?
+        .meters_per_unit as f32;
+    let film_back = |name: &str, fallback: f32| {
+        read_positive_camera_real(reader, path, name, fallback)
+            .map(|tenths| tenths / 10.0 * meters_per_unit)
+            .ok_or_else(|| format!("invalid {name}"))
+    };
+    Ok(Some(lunco_render::CameraLens {
+        f_stop,
+        focal_length: film_back(tokens::FOCAL_LENGTH, DEFAULT_FOCAL_LENGTH_MM)?,
+        sensor_height: film_back(tokens::VERTICAL_APERTURE, DEFAULT_VERTICAL_APERTURE_MM)?,
+        focus_distance: focus_distance * meters_per_unit,
+    }))
+}
+
 /// If `prim_type` is `Camera`, attach the camera intent to `entity` and return
 /// [`CameraProjectionOutcome::Projected`]. The render binding later adds an **inactive** Bevy `Camera3d` with a
 /// complete render graph. Called from `instantiate_usd_prim`; the prim's
@@ -407,8 +455,25 @@ pub fn instantiate_camera_prim(
         None
     };
 
+    let focus_follows_target = aim.as_ref().is_some_and(|aim| aim.focus);
+    let lens = match read_camera_lens(reader, sdf_path, focus_follows_target) {
+        Ok(lens) => lens,
+        Err(reason) => {
+            reject_camera(commands, entity, sdf_path, reason);
+            return CameraProjectionOutcome::Rejected;
+        }
+    };
+
     let mut camera = commands.entity(entity);
     camera.try_insert((projection, pose));
+    match lens {
+        Some(lens) => {
+            camera.try_insert(lens);
+        }
+        None => {
+            camera.try_remove::<lunco_render::CameraLens>();
+        }
+    }
     match aim {
         Some(aim) => {
             camera.try_insert(aim);
@@ -1044,6 +1109,77 @@ mod tests {
             .expect("build camera");
         let path = SdfPath::new("/Camera").unwrap();
         assert!(read_camera_look_at(&stage.view(), &path).is_err());
+    }
+
+    fn lens_of(
+        stage_metadata: &str,
+        body: &str,
+        focus_follows_target: bool,
+    ) -> Result<Option<lunco_render::CameraLens>, String> {
+        let source =
+            format!("#usda 1.0\n({stage_metadata})\ndef Camera \"Camera\"\n{{\n{body}\n}}\n");
+        let recipe = lunco_usd_compose::recipe::StageRecipe::from_source("camera.usda", &source);
+        let stage = lunco_usd_bevy_stage::canonical::CanonicalStage::from_recipe(&recipe)
+            .expect("build camera");
+        read_camera_lens(
+            &stage.view(),
+            &SdfPath::new("/Camera").unwrap(),
+            focus_follows_target,
+        )
+    }
+
+    #[test]
+    fn the_usd_lens_is_read_in_metres_and_an_fstop_of_zero_is_a_pinhole() {
+        // The schema's fallback fStop is 0: depth of field is off.
+        assert_eq!(lens_of("metersPerUnit = 1", "", false), Ok(None));
+        assert_eq!(
+            lens_of("metersPerUnit = 1", "    float fStop = 0\n    float focusDistance = 5", false),
+            Ok(None)
+        );
+
+        // Film-back values are tenths of a stage unit, focusDistance stage units.
+        let lens = lens_of(
+            "metersPerUnit = 1",
+            "    float fStop = 11\n    float focusDistance = 300\n    float focalLength = 22",
+            false,
+        )
+        .unwrap()
+        .expect("a lens with an opening");
+        assert!((lens.focal_length - 2.2).abs() < 1e-6);
+        assert!((lens.sensor_height - 1.52908).abs() < 1e-6);
+        assert!((lens.aperture_radius() - 0.1).abs() < 1e-6);
+        assert_eq!(lens.focus_distance, 300.0);
+        assert!(lens.has_depth_of_field());
+
+        // In a centimetre stage the same numbers are millimetres and centimetres.
+        let lens = lens_of(
+            "metersPerUnit = 0.01",
+            "    float fStop = 2\n    float focusDistance = 300\n    float focalLength = 50",
+            false,
+        )
+        .unwrap()
+        .expect("a lens with an opening");
+        assert!((lens.focal_length - 0.05).abs() < 1e-7);
+        assert!((lens.aperture_radius() - 0.0125).abs() < 1e-7);
+        assert!((lens.focus_distance - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_open_lens_needs_a_focus_and_a_valid_fstop() {
+        let error = lens_of("metersPerUnit = 1", "    float fStop = 4", false).unwrap_err();
+        assert!(error.contains("focusDistance"), "{error}");
+        // An aimed camera that focuses on its target is solved later.
+        let lens = lens_of("metersPerUnit = 1", "    float fStop = 4", true)
+            .unwrap()
+            .expect("a lens with an opening");
+        assert_eq!(lens.focus_distance, 0.0);
+        assert!(!lens.has_depth_of_field(), "a pinhole until the focus is solved");
+
+        let error = lens_of("metersPerUnit = 1", "    float fStop = -2", false).unwrap_err();
+        assert!(error.contains("fStop"), "{error}");
+        let error =
+            lens_of("metersPerUnit = 1", "    string fStop = \"wide\"", false).unwrap_err();
+        assert!(error.contains("fStop"), "{error}");
     }
 
     #[test]

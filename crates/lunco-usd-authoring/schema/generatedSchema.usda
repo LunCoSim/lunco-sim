@@ -261,6 +261,7 @@ class "LunCoCameraAPI"
     uniform token lunco:cameraAim:offsetAxes = "scene" (
         allowedTokens = ["scene", "anchor"]
     )
+    uniform bool lunco:cameraAim:focus = false
 }
 
 class "LunCoSuspensionAPI"

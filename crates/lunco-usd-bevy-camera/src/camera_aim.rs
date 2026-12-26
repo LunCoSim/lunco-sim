@@ -64,6 +64,8 @@ pub const AIM_ANCHOR: &str = "lunco:cameraAim:anchor";
 pub const AIM_OFFSET: &str = "lunco:cameraAim:offset";
 /// The axes the offset is measured along.
 pub const AIM_OFFSET_AXES: &str = "lunco:cameraAim:offsetAxes";
+/// Whether the lens focuses on the target.
+pub const AIM_FOCUS: &str = "lunco:cameraAim:focus";
 
 /// Which way is up in an aimed camera's picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Reflect)]
@@ -104,6 +106,9 @@ pub struct CameraAim {
     /// Offset from the anchor's origin in canonical metres.
     pub offset: DVec3,
     pub offset_axes: AimAxes,
+    /// The lens focuses on the target: its distance along the optical axis
+    /// replaces the authored `focusDistance` every frame.
+    pub focus: bool,
 }
 
 /// An aimed camera realised as a grid-direct follower.
@@ -176,6 +181,12 @@ pub fn read_camera_aim(
         (None, None) => DVec3::ZERO,
     };
 
+    let focus = match reader.attr_value(path, AIM_FOCUS) {
+        Some(Value::Bool(value)) => value,
+        None if !reader.has_authored_attribute(path, AIM_FOCUS) => false,
+        _ => return Err(format!("authored {AIM_FOCUS} is not a bool")),
+    };
+
     Ok(CameraAim {
         target,
         framing,
@@ -183,6 +194,7 @@ pub fn read_camera_aim(
         anchor,
         offset,
         offset_axes,
+        focus,
     })
 }
 
@@ -380,6 +392,7 @@ pub fn aim_cameras(
             &mut Transform,
             &ChildOf,
             Option<&Projection>,
+            Option<&mut lunco_render::CameraLens>,
         ),
         With<SceneCamera>,
     >,
@@ -390,7 +403,9 @@ pub fn aim_cameras(
     mut cache: Local<HashMap<String, Entity>>,
     mut commands: Commands,
 ) {
-    for (camera, aim, rig, pose, mut cell, mut transform, child_of, projection) in &mut q_cameras {
+    for (camera, aim, rig, pose, mut cell, mut transform, child_of, projection, lens) in
+        &mut q_cameras
+    {
         if *pose != CameraPoseMode::Aimed {
             continue;
         }
@@ -480,6 +495,18 @@ pub fn aim_cameras(
             }
         }
         .map_or(transform.rotation, |rotation| rotation.as_quat());
+
+        // The focus plane passes through the target: its distance is measured
+        // along the optical axis, which the framing may have turned away from it.
+        if let (true, Some(mut lens), Some((target_position, _))) = (aim.focus, lens, target) {
+            let along_axis = (target_position - eye).dot(rotation.as_dquat() * DVec3::NEG_Z);
+            if along_axis.is_finite() && along_axis > 0.0 {
+                let focus_distance = along_axis as f32;
+                if lens.focus_distance != focus_distance {
+                    lens.focus_distance = focus_distance;
+                }
+            }
+        }
 
         let (new_cell, translation) = grid.translation_to_grid(eye);
         let new_transform = Transform::from_translation(translation).with_rotation(rotation);
@@ -679,6 +706,7 @@ mod tests {
             anchor: None,
             offset: DVec3::ZERO,
             offset_axes: AimAxes::Scene,
+            focus: false,
         }
     }
 
@@ -741,6 +769,39 @@ mod tests {
             .abs_diff_eq(Vec3::new(70.0, 900.0, 0.0), 1e-3));
         assert!(forward(&app, camera).abs_diff_eq(Vec3::NEG_X, 1e-6));
         assert!((transform.rotation * Vec3::Y).abs_diff_eq(Vec3::Y, 1e-6));
+    }
+
+    #[test]
+    fn the_lens_focuses_on_the_target_when_the_aim_says_so() {
+        let (mut app, grid) = app();
+        let ship = prim(&mut app, grid, "/Scene/Ship", Transform::from_xyz(0.0, 0.0, -100.0));
+        let mut aim = aim_at("/Scene/Ship");
+        aim.focus = true;
+        let lens = lunco_render::CameraLens {
+            f_stop: 4.0,
+            focal_length: 2.0,
+            sensor_height: 1.5,
+            focus_distance: 0.0,
+        };
+        let focused = aimed_camera(&mut app, grid, Vec3::ZERO, aim);
+        let fixed = aimed_camera(&mut app, grid, Vec3::ZERO, aim_at("/Scene/Ship"));
+        app.world_mut().entity_mut(focused).insert(lens);
+        app.world_mut().entity_mut(fixed).insert(lens);
+        app.update();
+        app.update();
+        let focus = |app: &App, camera| {
+            app.world()
+                .get::<lunco_render::CameraLens>(camera)
+                .unwrap()
+                .focus_distance
+        };
+        assert!((focus(&app, focused) - 100.0).abs() < 1e-3);
+        assert_eq!(focus(&app, fixed), 0.0, "an authored focus is left alone");
+
+        app.world_mut().get_mut::<Transform>(ship).unwrap().translation =
+            Vec3::new(30.0, 0.0, -40.0);
+        app.update();
+        assert!((focus(&app, focused) - 50.0).abs() < 1e-3);
     }
 
     #[test]

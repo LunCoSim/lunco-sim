@@ -681,6 +681,9 @@ class "LunCoCameraAPI" (
         allowedTokens = ["scene", "anchor"]
         doc = "The axes lunco:cameraAim:offset is measured along: scene keeps the camera's place without turning with the anchor, anchor makes it rigid with the anchor."
     )
+    uniform bool lunco:cameraAim:focus = false (
+        doc = "The lens of an aimed camera focuses on its target: the target's distance replaces the camera's focusDistance every frame. Has an effect only with an fStop above 0."
+    )
 }
 
 class "LunCoSuspensionAPI" (

@@ -36,7 +36,7 @@ pub use backend::{
     TwinRendererOverride,
 };
 pub use camera::{
-    BloomLook, CameraRetiring, EditorPreviewCamera, GraphicsCameraDefaults, MsaaLevel, SceneCamera,
+    BloomLook, CameraLens, CameraRetiring, EditorPreviewCamera, GraphicsCameraDefaults, MsaaLevel, SceneCamera,
     ToneMap, WorldLabel, scene_camera_look_with_profile, usd_default_perspective_projection,
 };
 pub use quality::{

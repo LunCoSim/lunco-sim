@@ -11,6 +11,7 @@ use bevy::core_pipeline::prepass::{DepthPrepass, MotionVectorPrepass, NormalPrep
 use bevy::light::cascade::DirectionalShadowReference;
 use bevy::light::{ClusteredDecal, LightProbe, PointLight, SpotLight, cluster::ClusterConfig};
 use bevy::post_process::bloom::Bloom;
+use bevy::post_process::dof::{DepthOfField, DepthOfFieldMode};
 use bevy::prelude::*;
 use bevy::render::view::Tonemapping;
 use lunco_render::camera::{
@@ -56,6 +57,7 @@ pub(crate) fn build(app: &mut App) {
                         .or_else(resource_changed::<lunco_render::SceneBloomOverride>),
                 ),
                 rebind_changed_scene_camera,
+                sync_depth_of_field,
             )
                 .chain(),
         )
@@ -502,6 +504,65 @@ fn bind_camera_cluster_config(
     commands
         .entity(e)
         .try_insert((clusterable_objects.config(), AutoClusterConfig));
+}
+
+/// Largest blur disk the raster depth of field draws, in pixels. The effect
+/// gathers over the disk, so its cost grows with it; a wider blur than this is
+/// the path tracer's to draw.
+const MAX_BLUR_DISK_PX: f32 = 64.0;
+
+/// Give every raster camera the depth of field of its [`CameraLens`].
+///
+/// The lens sits on the scene camera; a camera that draws for another one
+/// (`SceneViewDemand`) takes its source's. The path tracer sends its rays
+/// through the lens itself, so a traced camera carries no post effect: the two
+/// would blur one picture twice.
+///
+/// [`CameraLens`]: lunco_render::CameraLens
+fn sync_depth_of_field(
+    cameras: Query<
+        (
+            Entity,
+            Option<&lunco_render::camera::SceneViewDemand>,
+            Option<&DepthOfField>,
+        ),
+        With<Camera3d>,
+    >,
+    lenses: Query<&lunco_render::CameraLens>,
+    renderer: Option<Res<lunco_render::RendererStatus>>,
+    mut commands: Commands,
+) {
+    let traced = renderer
+        .is_some_and(|renderer| renderer.requested == lunco_render::RenderingBackend::PathTracer);
+    for (entity, demand, current) in &cameras {
+        let wanted = lenses
+            .get(demand.map_or(entity, |demand| demand.source))
+            .ok()
+            .filter(|lens| !traced && lens.has_depth_of_field());
+        match (wanted, current) {
+            (Some(lens), current) => {
+                let same = current.is_some_and(|dof| {
+                    dof.focal_distance == lens.focus_distance
+                        && dof.sensor_height == lens.sensor_height
+                        && dof.aperture_f_stops == lens.f_stop
+                });
+                if !same {
+                    commands.entity(entity).try_insert(DepthOfField {
+                        mode: DepthOfFieldMode::Bokeh,
+                        focal_distance: lens.focus_distance,
+                        sensor_height: lens.sensor_height,
+                        aperture_f_stops: lens.f_stop,
+                        max_circle_of_confusion_diameter: MAX_BLUR_DISK_PX,
+                        max_depth: f32::INFINITY,
+                    });
+                }
+            }
+            (None, Some(_)) => {
+                commands.entity(entity).try_remove::<DepthOfField>();
+            }
+            (None, None) => {}
+        }
+    }
 }
 
 fn msaa_of(m: MsaaLevel) -> Msaa {
@@ -1469,5 +1530,76 @@ mod tests {
         a.update();
 
         assert!(a.world().get_entity(entity).is_err());
+    }
+}
+
+#[cfg(test)]
+mod lens_tests {
+    use super::*;
+
+    fn lens(focus_distance: f32) -> lunco_render::CameraLens {
+        lunco_render::CameraLens {
+            f_stop: 2.8,
+            focal_length: 3.5,
+            sensor_height: 1.5,
+            focus_distance,
+        }
+    }
+
+    #[test]
+    fn a_raster_camera_takes_the_depth_of_field_of_its_lens_and_a_traced_one_does_not() {
+        let mut app = App::new();
+        app.add_systems(Update, sync_depth_of_field);
+        let own = app
+            .world_mut()
+            .spawn((Camera3d::default(), lens(70.0)))
+            .id();
+        let pinhole = app.world_mut().spawn(Camera3d::default()).id();
+        // A lens whose focus is not solved yet blurs nothing.
+        let unsolved = app.world_mut().spawn((Camera3d::default(), lens(0.0))).id();
+        // A camera that draws for another one takes that one's lens.
+        let drawing = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                lunco_render::camera::SceneViewDemand {
+                    source: own,
+                    output: lunco_render::camera::SceneViewOutput::Capture { id: 1 },
+                },
+            ))
+            .id();
+        app.update();
+
+        for camera in [own, drawing] {
+            let dof = app
+                .world()
+                .get::<DepthOfField>(camera)
+                .expect("an open lens blurs by depth");
+            assert_eq!(dof.focal_distance, 70.0);
+            assert_eq!(dof.aperture_f_stops, 2.8);
+            assert_eq!(dof.sensor_height, 1.5);
+        }
+        assert!(app.world().get::<DepthOfField>(pinhole).is_none());
+        assert!(app.world().get::<DepthOfField>(unsolved).is_none());
+
+        // The focus moves with the lens.
+        app.world_mut()
+            .get_mut::<lunco_render::CameraLens>(own)
+            .unwrap()
+            .focus_distance = 40.0;
+        app.update();
+        assert_eq!(
+            app.world().get::<DepthOfField>(drawing).unwrap().focal_distance,
+            40.0
+        );
+
+        // The path tracer sends its rays through the lens: no post effect on top.
+        app.insert_resource(lunco_render::RendererStatus {
+            requested: lunco_render::RenderingBackend::PathTracer,
+            ..default()
+        });
+        app.update();
+        assert!(app.world().get::<DepthOfField>(own).is_none());
+        assert!(app.world().get::<DepthOfField>(drawing).is_none());
     }
 }

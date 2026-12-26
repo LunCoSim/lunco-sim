@@ -1487,6 +1487,7 @@ complete inactive Bevy `Camera3d` pipeline (see [`17-view-and-intent.md §6`](17
 | `float focalLength`, `float verticalAperture` | vertical FOV = `2·atan(verticalAperture / (2·focalLength))` |
 | `float2 clippingRange` | near / far planes |
 | `token projection` | `perspective` (default) or `orthographic` |
+| `float fStop`, `float focusDistance` | depth of field: an `fStop` above 0 opens the lens (0, the schema's fallback, is a pinhole) and `focusDistance` (stage units) is the plane that stays sharp |
 | `double3 lunco:cameraLookAt` (`LunCoCameraAPI`) | aim the camera at this point (parent-local); overrides authored rotation |
 | `LunCoCameraAPI` / `lunco:cameraRole` | explicit `viewport` or `sensor` runtime role for a participating camera |
 | `LunCoCameraAPI` / `lunco:cameraPose` | explicit `authored`, `mounted` or `aimed` sole pose authority |
@@ -1494,6 +1495,7 @@ complete inactive Bevy `Camera3d` pipeline (see [`17-view-and-intent.md §6`](17
 | `float2 lunco:cameraAim:framing` | `aimed`: where the target sits in the picture, in fractions of half its width and height from the centre, `+x` right, `+y` up; default `(0, 0)` |
 | `token lunco:cameraAim:up` | `aimed`: up in the picture is `+Y` of the `scene` frame (default), of the `target`, or of the `anchor` |
 | `rel lunco:cameraAim:anchor`, `double3 lunco:cameraAim:offset` | `aimed`: the eye is the anchor's origin plus the offset (stage units), in place of the authored place |
+| `bool lunco:cameraAim:focus` | `aimed`: the lens focuses on the target; its distance replaces `focusDistance` every frame |
 | `token lunco:cameraAim:offsetAxes` | `aimed`: the offset is along the `scene` frame's axes (default: the camera does not turn with the anchor) or the `anchor`'s own |
 
 - **Placement:** `lunco:cameraPose = "authored"` keeps the camera in its USD
@@ -1523,6 +1525,22 @@ complete inactive Bevy `Camera3d` pipeline (see [`17-view-and-intent.md §6`](17
   holds the rotation; a broken aim (no target, an anchor without an offset, a
   framing outside the picture) rejects the camera with the attribute's name. A
   runtime pose command on an aimed camera is refused, as for a mounted one.
+
+- **Depth of field:** a camera with `fStop` above 0 has a lens with an
+  opening. Its diameter is the focal length over `fStop`; a point at distance
+  `d` spreads over an angle of `diameter · |1/d − 1/focusDistance|`. The path
+  tracer sends its camera rays through the opening; the raster renderer blurs
+  by depth (Bevy's depth of field, disks up to 64 px). Both read
+  `lunco_render::CameraLens`, so one authored lens gives the same blur in both.
+  **Units are USD's:** `focalLength` and the apertures are tenths of a stage
+  unit, `focusDistance` is in stage units. In a metre stage `focalLength = 35`
+  is therefore a 3.5 m focal length, and `fStop = 2.8` an opening of 1.25 m:
+  about 16 px of blur on a far background in a 1280 px picture when the lens
+  focuses at 70 m. In a centimetre stage the same numbers are millimetres, and
+  the blur at these distances is a thousandth of that. Author `fStop` for the
+  blur you want; it has no effect on brightness, which `exposure:fStop` owns.
+  An open lens without `focusDistance` rejects the camera, unless it is an
+  aimed camera with `lunco:cameraAim:focus = true`.
 
 - **Embodiment behavior:** `LunCoAvatarAPI` only marks the local avatar role. The
   initial interactive rig is generic Rust substrate; the avatar-specific

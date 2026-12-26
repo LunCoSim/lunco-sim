@@ -53,6 +53,7 @@ What the path tracer draws of a scene:
 | `DistantLight`, `DomeLight` with a latlong picture | traced. A WESL surface reads the same directional lights as under the rasterizer |
 | Point, spot and rectangle lights, order-independent transparency | refused |
 | Distance | rays reach 10^9 m, so the Moon is geometry like anything else |
+| The camera's lens (`fStop`, `focusDistance`) | traced: camera rays leave from the lens opening and meet in the focus plane, so depth of field costs nothing extra and needs no depth picture. The blur of see-through WESL surfaces drawn over the traced picture is not included |
 | A fine picture far away | sampled at full size (no mip levels yet), so it is grain until enough samples are gathered: raise `render.samples_per_pixel` |
 
 After each logical image's fixed-step and participant barriers, the recorder
