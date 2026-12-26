@@ -1,0 +1,33 @@
+#usda 1.0
+(
+    defaultPrim = "Properties"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Properties" (
+    doc = "Lint fixture: a lunco: property is declared by the registered schema, or belongs to a namespace keyed by an authored name."
+)
+{
+    def Scope "Typo" (
+        doc = "Fault: a misspelling of lunco:spawnable, which no schema declares and nothing reads."
+    )
+    {
+        custom bool lunco:spawnabel = true
+    }
+    def Scope "Declared" (
+        doc = "Control: a property its applied schema declares."
+        prepend apiSchemas = ["LunCoCatalogAPI"]
+    )
+    {
+        uniform bool lunco:spawnable = false
+    }
+    def Scope "Keyed" (
+        doc = "Control: a script parameter and a port factor, whose last name is the author's."
+    )
+    {
+        custom float lunco:param:gain = 1.5
+        custom double lunco:factor:throttle = 2.0
+        custom double lunco:offset:throttle = 0.0
+    }
+}

@@ -804,8 +804,17 @@ state load/save; do not restore loose Editor or Modelica tabs from an
 app-global no-folder session.
 Workspace snapshots load, prepare file-backed documents, serialize, and save on
 Bevy's task pool through `lunco-storage`. Domain codecs restore documents
-through their existing registries and lifecycle events. Document-backed view
-tabs can remap many saved views onto one canonical document. Each instance-panel
+through the simulation command that owns them (`RestoreUsdDocument`,
+`RestoreModelicaDocument`) under an identity they reserve. The window's
+document registry is a replica, so the USD codec opens no document in it: it
+opens a document's saved previews when `UsdDocumentRestored` names the open
+document, which is the scene's own document when the scene already opened that
+file. A codec that reports `holds_unrestored` keeps the session from being
+written over the state file that holds the unsaved text; the USD codec reports
+it until every saved document is answered, and after a refusal until the Twin
+closes. Verify consecutive sessions with
+`python3 scripts/api/test_session_scene_reopen.py --port <owned-free-port>`.
+Document-backed view tabs can remap many saved views onto one canonical document. Each instance-panel
 owner declares `requires_instance_remap`: Source, Modelica and USD views use
 session-allocated IDs, so unmatched restored tabs are discarded. Stable-instance
 panels retain their own IDs.

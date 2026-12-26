@@ -23,6 +23,9 @@ fn on_start(me, ctx) {
 
 fn on_event(me, evt, ctx) {
     if this.done || evt.name != "cmd:PresentSceneCamera" { return; }
+    // The camera's 600 s of samples must outlast the frames counted here. The
+    // runner's 64x would play them in 10 s of wall time.
+    if clock_snapshot().transport_rate != 1.0 { cmd("SetTimeTransport", #{ playing: true, rate: 1.0 }); }
     this.presented += 1;
     if this.presented < PRESENTED_COMMANDS { return; }
     this.done = true;

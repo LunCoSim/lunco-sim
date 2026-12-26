@@ -16,7 +16,10 @@ pub use commands::{
     SetPivotCamera, SetPivotCameraLimits,
 };
 pub use pivot::{CameraPanInput, PivotCamera, PivotCameraLimits, PivotFlight, PivotView};
-pub use presented::{PivotRigState, PresentedSceneCamera, SceneCameraView};
+pub use presented::{
+    PivotRigState, PresentedSceneCamera, RequestedViewportPositions, SceneCameraView,
+    ViewportPositionRequests,
+};
 
 /// Project authored camera identities into concise, deterministic UI labels.
 ///

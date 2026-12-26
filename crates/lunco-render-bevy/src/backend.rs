@@ -277,18 +277,18 @@ fn bind_backend(
     >,
     (mut cameras, lenses): (
         Query<
-        (
-            Entity,
-            &Camera,
-            Option<&mut Pathtracer>,
-            Option<&Msaa>,
-            Option<&CameraMainTextureUsages>,
-            Has<bevy::camera::Hdr>,
-            Option<&RasterCameraState>,
-            Option<&RenderLayers>,
-            Option<&lunco_render::camera::SceneViewDemand>,
-        ),
-        (With<Camera3d>, Without<lunco_render::EditorPreviewCamera>),
+            (
+                Entity,
+                &Camera,
+                Option<&mut Pathtracer>,
+                Option<&Msaa>,
+                Option<&CameraMainTextureUsages>,
+                Has<bevy::camera::Hdr>,
+                Option<&RasterCameraState>,
+                Option<&RenderLayers>,
+                Option<&lunco_render::camera::SceneViewDemand>,
+            ),
+            (With<Camera3d>, Without<lunco_render::EditorPreviewCamera>),
         >,
         Query<&lunco_render::CameraLens>,
     ),
@@ -374,7 +374,7 @@ fn bind_backend(
                     };
                     if !forward_transparent(surface.alpha_mode) {
                         next.error = Some(format!(
-                            "{} has an opaque or alpha-tested custom shader surface, which the reference path tracer cannot render",
+                            "{} has an opaque or alpha-tested custom shader surface, which the reference path tracer cannot render: hide the prim for the take, or give it a standard (UsdPreviewSurface) material",
                             subject()
                         ));
                         break;
@@ -504,7 +504,9 @@ fn bind_backend(
                     .get(demand.map_or(entity, |demand| demand.source))
                     .ok()
                     .filter(|lens| lens.has_depth_of_field())
-                    .map_or((0.0, 0.0), |lens| (lens.aperture_radius(), lens.focus_distance));
+                    .map_or((0.0, 0.0), |lens| {
+                        (lens.aperture_radius(), lens.focus_distance)
+                    });
                 if let Some(mut pathtracer) = pathtracer {
                     // Samples taken through another lens are another picture.
                     let lens_changed = pathtracer.aperture_radius != aperture_radius
@@ -645,9 +647,12 @@ mod ray_mesh_tests {
     use bevy::asset::RenderAssetUsages;
 
     fn flat(positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>) -> Mesh {
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
     }
 
     fn normals(mesh: &Mesh) -> Vec<Vec3> {
@@ -671,12 +676,19 @@ mod ray_mesh_tests {
                 [0.0, 1.0, 0.0],
                 [1.0, 1.0, 0.0],
             ],
-            vec![[0.0, -1.0, 0.0]; 3].into_iter().chain([[0.0; 3]; 3]).collect(),
+            vec![[0.0, -1.0, 0.0]; 3]
+                .into_iter()
+                .chain([[0.0; 3]; 3])
+                .collect(),
         );
         let ray = ray_mesh(&mesh).expect("a zero-area triangle is not an error");
         let normals = normals(&ray);
         assert!(normals.iter().all(|n| (n.length() - 1.0).abs() < 1e-5));
-        assert_eq!(&normals[..3], &[Vec3::NEG_Y; 3], "authored normals stay as they are");
+        assert_eq!(
+            &normals[..3],
+            &[Vec3::NEG_Y; 3],
+            "authored normals stay as they are"
+        );
         let Some(VertexAttributeValues::Float32x4(tangents)) =
             ray.attribute(Mesh::ATTRIBUTE_TANGENT)
         else {

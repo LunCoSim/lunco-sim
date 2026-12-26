@@ -24,6 +24,7 @@ The authoritative home for LunCoSim architecture, design, and reference docs.
 | Build a rover or lander | [`architecture/55-building-vessels-rovers-and-landers.md`](architecture/55-building-vessels-rovers-and-landers.md) |
 | Build an application or Twin HTML/CSS surface | [`architecture/runtime-authored-ui.md`](architecture/runtime-authored-ui.md) · [`../skills/runtime-ui/SKILL.md`](../skills/runtime-ui/SKILL.md) |
 | Record a video / frame-exact capture | [`offline-recording.md`](offline-recording.md) |
+| Open a LunCoSim scene in usdview, Blender or Omniverse | [`usd-external-tools.md`](usd-external-tools.md) |
 | Understand how it all fits together | [`architecture/README.md`](architecture/README.md) |
 | Know the rules before writing code | [`principles.md`](principles.md) · [`../AGENTS.md`](../AGENTS.md) |
 | Do a task with an agent | [`../skills/README.md`](../skills/README.md) |

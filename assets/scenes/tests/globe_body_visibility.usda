@@ -1,0 +1,63 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A fixed camera 20 km over the Earth, looking down at the globe past a control cube."
+)
+
+def Xform "World" (
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoEpochAPI"]
+)
+{
+    int lunco:anchor:body = 399
+    double lunco:anchor:lat = 0.0
+    double lunco:anchor:lon = 0.0
+    double lunco:anchor:height = 20000.0
+    double lunco:time:epochJd = 2461396.0
+    def "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def "SolarSystem" (
+        prepend references = @lunco://celestial/solar_system.usda@</SolarSystem>
+    )
+    {
+    }
+    def Xform "ControlGroup"
+    {
+        def Cube "Control"
+        {
+            double size = 1.0
+            double3 xformOp:translate = (0.0, -7.0, -7.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    def Camera "Camera" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, -20.0, -20.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.1, 10000000.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Camera",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/globe_body_visibility.rhai@
+    }
+}

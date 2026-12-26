@@ -94,6 +94,12 @@ pub struct PortSurfaceReady;
 #[reflect(Component)]
 pub struct PortSurfacePending;
 
+/// Name of the vessel-wide brake command on an [`InputPorts`] surface.
+///
+/// The vehicle brake actuator realizes this command natively, so a generated
+/// Modelica network that declares it on its root needs no member to read it.
+pub const BRAKE_COMMAND: &str = "brake";
+
 /// An entity's declared **`inputs:*` port surface**, with current values.
 ///
 /// The input vocabulary is data — the keys present here declare exactly which
@@ -121,8 +127,12 @@ pub struct InputPorts {
     /// Current value per accepted input-port name. Only seeded keys are
     /// writable; see the type docs.
     pub values: ScalarPortMap,
-    /// Derived brake state, cached from `values["brake"] > 0.5` by the actuator
-    /// so per-tick physics systems read a bool without a map lookup.
+    /// Authored rest value per input-port name: the level the scene gives the
+    /// port before anything commands it. Control-release policy reads it;
+    /// command writes change only `values`.
+    pub rest: ScalarPortMap,
+    /// Derived brake state, cached from `values[BRAKE_COMMAND] > 0.5` by the
+    /// actuator so per-tick physics systems read a bool without a map lookup.
     pub brake_active: bool,
 }
 
@@ -130,18 +140,17 @@ impl InputPorts {
     /// Build with a seeded command vocabulary: the input-port names this
     /// vehicle accepts, each initialised to `0.0`.
     pub fn new(command_ports: &[&str]) -> Self {
-        Self {
-            values: command_ports.iter().map(|n| (n.to_string(), 0.0)).collect(),
-            brake_active: false,
-        }
+        Self::with_defaults(command_ports.iter().map(|name| (name.to_string(), 0.0)))
     }
 
     /// Build a command surface from authored scalar defaults. The keys still
     /// define the accepted vocabulary; this preserves USD's initial value on
     /// each declared port instead of replacing an explicit value with zero.
     pub fn with_defaults(defaults: impl IntoIterator<Item = (String, f64)>) -> Self {
+        let values: ScalarPortMap = defaults.into_iter().collect();
         Self {
-            values: defaults.into_iter().collect(),
+            rest: values.clone(),
+            values,
             brake_active: false,
         }
     }

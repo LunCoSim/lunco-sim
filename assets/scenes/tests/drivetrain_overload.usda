@@ -1,0 +1,99 @@
+#usda 1.0
+(
+    defaultPrim = "DrivetrainOverload"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "DrivetrainOverload" (
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    kind = "assembly"
+    doc = "Two skid rovers on flat ground. The front-left gearbox of one rover is rated far below its motor torque; the other rover keeps the shipped ratings."
+    prepend apiSchemas = ["LunCoCatalogAPI"]
+)
+{
+    uniform bool lunco:spawnable = false
+    def Plane "Ground" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "LunCoTerrainAPI", "MaterialBindingAPI"]
+    )
+    {
+        token lunco:terrain:surfaceRole = "flat-site"
+        double width = 1.0
+        double length = 1.0
+        token axis = "Y"
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        double3 xformOp:scale = (500.0, 1.0, 500.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        color3f[] primvars:displayColor = [(0.4000000059604645, 0.4000000059604645, 0.44999998807907104)]
+        bool physics:collisionEnabled = true
+        rel material:binding:physics = </DrivetrainOverload/PhysicsMaterials/Friction_1_0>
+    }
+    over "Sun"
+    {
+        double3 xformOp:rotateXYZ = (-35.0, 40.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def Camera "Avatar" (
+        prepend apiSchemas = ["LunCoCameraAPI", "LunCoAvatarAPI"]
+    )
+    {
+        uniform bool lunco:avatar = true
+        double3 lunco:cameraLookAt = (0.0, 1.0, 100.0)
+        double3 xformOp:translate = (0.0, 30.0, 175.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def "Controls" (
+            prepend references = @lunco://vessels/control_profiles.usda@</AvatarControls>
+        )
+        {
+        }
+    }
+    def Camera "OverviewCam" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 lunco:cameraLookAt = (0.0, 1.0, 90.0)
+        double3 xformOp:translate = (0.0, 45.0, 190.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float focalLength = 24.0
+        float2 clippingRange = (0.10000000149011612, 100000.0)
+    }
+    def Xform "RoverWeakGear" (
+        prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+        variants = { string "drivetrain" = "raycast" }
+    )
+    {
+        double3 xformOp:translate = (-25.0, 1.1, 50.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        over "Chassis"
+        {
+            color3f[] primvars:displayColor = [(0.8500000238418579, 0.3499999940395355, 0.15000000596046448)]
+        }
+        over "Gearbox_FL"
+        {
+            double inputs:max_output_torque = 20.0
+        }
+    }
+    def Xform "RoverRated" (
+        prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+        variants = { string "drivetrain" = "raycast" }
+    )
+    {
+        double3 xformOp:translate = (25.0, 1.1, 50.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        over "Chassis"
+        {
+            color3f[] primvars:displayColor = [(0.15000000596046448, 0.44999998807907104, 0.8500000238418579)]
+        }
+    }
+    def Scope "Scenario"
+    {
+        custom string lunco:scenario = "drivetrain-overload"
+        def Scope "OverloadTest" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/drivetrain_overload.rhai@
+        }
+    }
+}

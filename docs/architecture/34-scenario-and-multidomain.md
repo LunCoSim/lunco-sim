@@ -142,8 +142,7 @@ Connector domains are not inferred from USD property names. The resolved
 Modelica connector declarations own their types, flow variables and stream
 variables; generated `connect()` equations and the compiler's structural/type
 checks reject incompatible or unbalanced units. This avoids duplicating
-Modelica semantics in a filename list or a type-specific USD capability. See
-`docs/architecture/reviews/2026-07-30-rover-domain-layering.md`.
+Modelica semantics in a filename list or a type-specific USD capability.
 
 The one exception is a model that genuinely couples two domains in one DAE
 (`ThermostatHeater`, with both `Pin elec_port` and `HeatPort thermal_port`): it

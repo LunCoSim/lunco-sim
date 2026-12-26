@@ -31,7 +31,7 @@ Missing and duplicate declarations must remain errors (`None`).
 2. Convert source → target semantic frame with the existing f64 frame helpers.
 3. Resolve the target `Grid` from `ReferenceFrameIndex`.
 4. Split once with `Grid::translation_to_grid`.
-5. Attach/migrate atomically with `lunco_core::attach::migrate_to_grid`.
+5. Attach/migrate atomically with `lunco_spatial::attach::migrate_to_grid`.
 
 `CellCoord`, `Transform`, and `GlobalTransform` are private projection state.
 They never cross a user/API/network/model boundary and never become the
@@ -296,7 +296,10 @@ frame rotations preserve that unit vector. The USD wire selects the source id,
 while the consumer model uses a generic target-direction input. `SunState`
 contains solar irradiance only. A static `DistantLight` contributes a framed
 ray through the same resolver only after composed-root celestial-source
-classification confirms that no finite celestial target owns `sun`. Celestial
+classification confirms that no finite celestial target owns `sun`. When the
+root authors a site anchor and an epoch, that ray is the ephemeris direction
+for the site (`SiteSun`) in site axes, East = +X, Up = +Y, North = −Z, which are
+the axes of `ActivePhysicsFrame` in a scene without bodies. Celestial
 roots use their finite body target exclusively, and a prior static ray is
 withdrawn before probe resolution. Do not add per-body conversion systems,
 another coordinate cache, or a local solar clock.

@@ -360,6 +360,22 @@ fn on_tick(me, ctx) {
     f.push(t_true(!mentions(findings, "/LintSelftest/HealthyMotor"),
         "a finding names /LintSelftest/HealthyMotor, a correctly collected member"));
 
+    // ── OPENUSD VALIDITY ────────────────────────────────────────────────────
+    // One fault per rule, each a warning on the prim to repair. The per-rule
+    // `*_lint` scenes hold the detailed cases and the clean controls.
+    for expected in [
+        ["inertia-principal-axes-unpaired", "/LintSelftest/MountHost/Mount/Head"],
+        ["shape-under-shape", "/LintSelftest/NotABody"],
+        ["kind-outside-model-hierarchy", "/LintSelftest/Leg"],
+        ["lunco-property-undeclared", "/LintSelftest/Anchor"],
+    ] {
+        let found = false;
+        for finding in by_code(findings, expected[0]) {
+            if finding.subject == expected[1] && finding.severity == "warning" { found = true; }
+        }
+        f.push(t_true(found, expected[0] + " did not warn about " + expected[1]));
+    }
+
     // This scene owns the lint contract only. The dynamic escape boundary has
     // its own production fixture (`escape_containment`), so a successful lint
     // assertion is the complete verdict here.

@@ -483,8 +483,9 @@ lint; generic synthesized-joint admission enforces the same invariant.
 ### Mechanical dissipation and thermal boundaries
 
 `GearRatio` owns bidirectional mesh efficiency. Terminal powers are positive
-into the component; `power_a_w + power_b_w = heat`. Its output torque is a
-checked rating; a physical limiter requires a clutch/slip model. Its `eta` input accepts a Modelica law of shaft speed or temperature; no
+into the component; `power_a_w + power_b_w = heat`. Torque above
+the `max_output_torque` rating is published as `overload_ratio`; a physical
+limiter requires a clutch/slip model. Its `eta` input accepts a Modelica law of shaft speed or temperature; no
 backlash or static-friction state is implied. `DCMotor.resistance_scale` accepts
 a positive temperature/material law relative to its nameplate winding
 resistance. Omitted laws use the declared constant efficiency and unit resistance
@@ -552,7 +553,7 @@ conductor law; scale 0 opens it. Radiators and wheel-to-hub conductors close the
 thermal topology. Capacities, conductances and the spatially averaged ground
 reservoir are explicit study assumptions, not calibrated FLIP material data.
 
-Verification: `scripts/api/test_mechanical_losses.py` has 46 authored checks,
+Verification: `scripts/api/test_mechanical_losses.py` has 53 authored checks,
 including a closed wheel/ground stored-heat balance and airborne isolation;
 FLIP's route/brake/thermal gate has 25. `tire_patch_tests` covers the native
 force cone, interval work and passivity; `drivetrain_parity` covers both wheel

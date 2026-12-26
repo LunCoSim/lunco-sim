@@ -49,11 +49,11 @@ What the path tracer draws of a scene:
 | `doubleSided` | traced on both sides. A camera ray passes through the back of a one-sided surface, as the rasterizer culls it; any other ray that meets a back is shaded with the normal turned round |
 | `primvars:st` | USD's: `t = 0` is the bottom row of the picture |
 | A see-through WESL surface (`lunco:surface:additive`, opacity) | drawn over the traced picture, stopped by the traced opaque surfaces. Rays do not see it: no reflection, no shadow, no light from it |
-| An opaque or alpha-tested WESL surface, also LunCoSim's own globe | refused with the prim's path. Hide the prim (`visibility = "invisible"`) and give the tracer a standard material in its place |
+| An opaque or alpha-tested WESL surface, also LunCoSim's own globe | refused with the prim's path and the way out: hide the prim for the take (`visibility = "invisible"`), or give it a standard (`UsdPreviewSurface`) material |
 | `DistantLight`, `DomeLight` with a latlong picture | traced. A WESL surface reads the same directional lights as under the rasterizer |
 | Point, spot and rectangle lights, order-independent transparency | refused |
-| Distance | rays reach 10^9 m, so the Moon is geometry like anything else |
-| The camera's lens (`fStop`, `focusDistance`) | traced: camera rays leave from the lens opening and meet in the focus plane, so depth of field costs nothing extra and needs no depth picture. The blur of see-through WESL surfaces drawn over the traced picture is not included |
+| Distance | rays reach 10^9 m, so the Moon is geometry like anything else. LunCoSim installs only the path tracer (`RaytracingScenePlugin` and `PathtracingPlugin`); the Bevy fork's realtime ray-traced passes are not installed and keep their own ray start offset and distances |
+| The camera's lens (`fStop`, `focusDistance`) | traced: camera rays leave from the lens opening and meet in the focus plane, so depth of field costs nothing extra and needs no depth picture. The blur of see-through WESL surfaces drawn over the traced picture is not included. The take's start line in the log names the lens effects of its camera in either renderer: `lens effects: depth of field (f/2.8, focus at 72.00 m)`, or `lens effects: none` |
 | A fine picture far away | sampled at full size (no mip levels yet), so it is grain until enough samples are gathered: raise `render.samples_per_pixel` |
 
 After each logical image's fixed-step and participant barriers, the recorder
@@ -127,10 +127,14 @@ luncosim --api 4101 --offscreen --render-quality high \
 | `--record-at T1,T2,...` | Take one picture at each of these simulation times instead of one every `1/fps`, then stop. Seconds since the scene's mission start, the `world_sim_s` a script reads; ascending. Nothing is drawn in between, so ten pictures of a ten-minute flight cost ten pictures. Picture `n` shows the last completed step at or before time `n`. The take fails if the first time has already passed when the scene is ready, or if a model compresses time inside itself: the engine sees scene seconds only. |
 | `--record-allow-sleep` | Let the computer go to sleep during the take. Without it a take holds the system's sleep inhibitor (`systemd-inhibit` on Linux, `caffeinate` on macOS), because a computer that sleeps loses the graphics device and with it the take. |
 | `--offscreen` | Windowless GPU mode. The scene renders into an offscreen target image; the process exits when the recording drains. Also usable with `--api` for a windowless interactive instance (API `CaptureScreenshot` reads the offscreen target). |
-| `--record-size WxH` | Offscreen target resolution (default 1280x720 — the windowed default, so offscreen takes match windowed ones). |
+| `--record-size WxH` | Offscreen target resolution (default 1280x720 — the windowed default, so offscreen takes match windowed ones). A value that is not two positive whole numbers ends the run with exit code 1 and a message; no other size is used in its place. |
 | `--camera NAME` | The camera of the take: a camera's full USD prim path or its leaf name (`--camera Chase`, `--camera /World/Rig/Chase`). It is the operator's choice, as a pick in the Camera menu is: the scene's script (`SetActiveCamera`) and its camera track do not take the view back, so one scene gives a take for each of its cameras without a changed copy. It applies to the startup scene. A name that scene does not have ends the run with exit code 1 and the list of its cameras; no other camera is used in its place. Also works in a window. A script that itself issues the operator's command `SetUserCamera` still changes the view. |
 | `--set PRIM.ATTRIBUTE=VALUE` | Start the scene with another value of an attribute it authors, for this run only (`--set /World/Rig/Chase.focalLength=85`, `--set /World/Display.inputs:view=Track`); several allowed. The value is USD text in the attribute's type; the quotes of a string or token may be left out. Nothing is written to the Twin: the value is an opinion in the session layer of the stage (doc 61, start values). A prim or attribute the scene does not author, or a value of another type, ends the run with exit code 1 and a message that names it. |
 | `--render-quality <low\|balanced\|high>` | Explicit renderer quality for this process; the saved Graphics setting stays as it is. `high` is the highest shipped preset and raises shadow, sky-cubemap, lunar-terrain, LOD, and tessellation budgets. It does not replace shader sources authored by the USD scene. |
+
+An unknown or misspelt option ends the launch with exit code 1 and names the closest
+one, so a take is never recorded with a default in place of a mistyped option. An option
+and its value are separate arguments. `luncosim --help` lists every option.
 
 `CaptureScreenshot` rejects with `CommandRejected` while an offline take is
 pending or active. The recorder owns its capture target for that interval;
@@ -264,6 +268,12 @@ what is in flight.
   names the lost frame; frames already handed to workers still land. Never a silent
   mid-sequence hole. All writes go through `lunco_storage` (atomic temp+rename), so a
   killed run leaves ignorable `.tmp` files, never a corrupt frame.
+- **A lost graphics device ends the take.** When the device is lost, or a picture cannot be
+  read back from the card, the take stops, what is already written is finalized, and the log
+  names the reason. An `--offscreen` run then exits with exit code 1. A screenshot or a
+  measurement that waits for its picture fails with the same kind of message, and the API
+  keeps answering. After a lost device, rendering does not come back in that process: start
+  it again.
 
 The consequence for anything sequencing shots: **several `FixedUpdate` ticks can elapse
 per captured frame**, and the count varies with machine speed. See §5.
@@ -351,8 +361,8 @@ it:
   traced image and never enter the accumulation, so only the frame whose image
   the recorder reads composites them (`OfflineImageSampling::presents`).
 
-What remains is the path tracer's own pass (it has no timing span yet), the
-shadow maps (1.4 ms) and the acceleration structures (1.2 ms).
+What remains is the path tracer's own pass (`pathtracer` in the list of render
+passes), the shadow maps (1.4 ms) and the acceleration structures (1.2 ms).
 
 Rendering is pipelined: the app waits for a frame's render at the end of the
 next frame, and the profile counts that wait for the frame that drew. Measure
@@ -631,8 +641,8 @@ Relevant CLI flags (the full surface is in the [applications index](apps/README.
 | Flag | Effect |
 |---|---|
 | `--scene <path>` | Load a USD stage at startup — a relative or absolute filesystem path. The application services `load_startup_scene` resolves the containing directory as a Twin root, then mounts the canonical `twin://` address. |
-| `--vertical` | `540x960` viewport, for vertical/mobile output. |
-| `--no-ui` | Drop the egui overlay panels, leaving only the 3D viewport. |
+| `--vertical` | Open the window at 540x960, for vertical output. An `--offscreen` take uses `--record-size` instead. |
+| `--no-ui` | Run headless: no window and no GPU, so nothing can be recorded. For a take without a window use `--offscreen`. |
 | `--api <port>` | REST control listener. Not needed for a scene-driven capture. |
 
 ---

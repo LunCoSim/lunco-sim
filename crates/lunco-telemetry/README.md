@@ -63,6 +63,6 @@ app.add_observer(|trigger: On<SampledParameter>| {
 
 ## See Also
 
-- `lunco-attributes` — The counterpart for injecting data INTO the simulation.
-- `lunco-core` — Defines the `TelemetryValue` transport types.
+- `lunco-port-core` — The counterpart for writing values into the simulation: `Port` values and atomic input admission.
+- `lunco-telemetry-core` — Defines the `Parameter`, `SampledParameter`, `TelemetryEvent` and `TelemetryValue` types.
 - `lunco-api` — Consumes telemetry events for HTTP/WebSocket broadcast.

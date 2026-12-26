@@ -42,8 +42,8 @@ fn task(me,ctx) {
              let hint=cmd_data("InspectGuidedHud",#{}).cards[0].hint;
              this.checks.push(t_true(hint.contains("Oxygen receiver") && hint.contains("kg") &&
                  hint.contains("kPa") && hint.contains("K"),"picking the receiver shows live gas telemetry: "+hint));
-             this.aim_at(SCOUT+"/RoofPanel");
-         }),wait(0.25),once(Fn("press")),wait(0.15),once(Fn("release")),
+         }),wait_until(|m| viewport_position(find_path(SCOUT+"/RoofPanel"))!=()),
+         once(|m| {this.aim_at(SCOUT+"/RoofPanel");}),wait(0.25),once(Fn("press")),wait(0.15),once(Fn("release")),
          wait_until(|m| current_camera_name().ends_with("/MastCam")),
          once(|m| {
              let driven = is_controlled(find_path(SCOUT));

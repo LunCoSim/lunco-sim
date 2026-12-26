@@ -1,6 +1,6 @@
 #usda 1.0
 (
-    "\n    luncoSchema — the LunCoSim USD schema library.\n\n    This is the usdGenSchema *source*. It is the single authoritative definition\n    of every prim type and API schema LunCoSim adds to USD, and it is what makes\n    them legitimate rather than squatted: an unregistered typeName composes fine\n    but carries no schema, which means no declared variability, no fallbacks, no\n    validation, and no meaning to any other DCC.\n\n    CODELESS (`skipCodeGeneration = true`), exactly like Omniverse's PhysxSchema:\n    there is no generated C++/Python, only the registered definitions.\n    `scripts/gen_schema.py` turns this file into `generatedSchema.usda` and\n    derives the `Types` block in `plugInfo.json`; those are what the runtime\n    registers and parses. The generated files are NEVER edited by hand.\n\n    REGENERATE:\n        python3 scripts/gen_schema.py\n\n    TODO — GENERATE VOCABULARIES FROM THE ENGINE. Token vocabularies here are\n    still hand-copied from Rust (the `UserIntent` alias table in\n    `lunco_control_core::parse_user_intent` is the clearest case);\n    The generator keeps the two DERIVED FILES in sync, not the vocabularies.\n\n    NAMING. Every property lives under the `lunco:` namespace, sub-namespaced by\n    concern (`lunco:env:`, `lunco:terrain:`, `lunco:policy:`). Bare names are\n    forbidden — they collide with core schemas (a terrain layer's `size` collided\n    with `UsdGeomCube`'s real `double size`, which is precisely the bug this\n    library exists to prevent).\n\n    WHAT IS *NOT* HERE, BY DESIGN. A program's own parameters (a gain, a rest\n    altitude, a capacity) are not schema properties: they vary per program, so no\n    fixed schema can declare them. They are authored as that program's `inputs:`\n    ports — `float inputs:kv = 1.2` — the same namespace its wired ports use. A\n    parameter is simply an input with a constant instead of a connection. Only the\n    stable contracts the engine's projectors read by name belong in here.\n\n    A PROGRAM IS AN APPLIED CAPABILITY. Apply `LunCoProgramAPI` directly to the\n    physical prim when the program is intrinsic. For a separable behaviour, apply it\n    to an ordinary `Scope` child, so the program composes and can be removed without\n    changing the owner. The API carries the standard UsdShade-style implementation\n    properties and typed ports. Role is inferred from the source and public interface,\n    never declared separately.\n\n    EXTERNAL FILES ARE `asset`, ALWAYS. A path held in a `string` is inert: USD's\n    resolver cannot see it, and nothing that walks a layer for the files a scene\n    depends on — the reference closure, packaging, `usdzip` — will carry it. Four\n    component bindings in this project pointed at models that did not exist, one of\n    them a case-mismatch, and every one of them failed in silence.\n    "
+    "\n    luncoSchema — the LunCoSim USD schema library.\n\n    This is the usdGenSchema *source*. It is the single authoritative definition\n    of every prim type and API schema LunCoSim adds to USD, and it is what makes\n    them legitimate rather than squatted: an unregistered typeName composes fine\n    but carries no schema, which means no declared variability, no fallbacks, no\n    validation, and no meaning to any other DCC.\n\n    CODELESS (`skipCodeGeneration = true`), exactly like Omniverse's PhysxSchema:\n    there is no generated C++/Python, only the registered definitions.\n    The `gen_schema` example of `lunco-usd-authoring` turns this file into\n    `generatedSchema.usda` and derives the `Types` block in `plugInfo.json`;\n    those are what the runtime registers and parses. The generated files are NEVER edited by hand.\n\n    REGENERATE:\n        cargo run -p lunco-usd-authoring --example gen_schema\n\n    TODO — GENERATE VOCABULARIES FROM THE ENGINE. Token vocabularies here are\n    still hand-copied from Rust (the `UserIntent` alias table in\n    `lunco_control_core::parse_user_intent` is the clearest case);\n    The generator keeps the two DERIVED FILES in sync, not the vocabularies.\n\n    NAMING. Every property lives under the `lunco:` namespace, sub-namespaced by\n    concern (`lunco:env:`, `lunco:terrain:`, `lunco:policy:`). Bare names are\n    forbidden — they collide with core schemas (a terrain layer's `size` collided\n    with `UsdGeomCube`'s real `double size`, which is precisely the bug this\n    library exists to prevent).\n\n    WHAT IS *NOT* HERE, BY DESIGN. A program's own parameters (a gain, a rest\n    altitude, a capacity) are not schema properties: they vary per program, so no\n    fixed schema can declare them. They are authored as that program's `inputs:`\n    ports — `float inputs:kv = 1.2` — the same namespace its wired ports use. A\n    parameter is simply an input with a constant instead of a connection. Only the\n    stable contracts the engine's projectors read by name belong in here.\n\n    A PROGRAM IS AN APPLIED CAPABILITY. Apply `LunCoProgramAPI` directly to the\n    physical prim when the program is intrinsic. For a separable behaviour, apply it\n    to an ordinary `Scope` child, so the program composes and can be removed without\n    changing the owner. The API carries the standard UsdShade-style implementation\n    properties and typed ports. Role is inferred from the source and public interface,\n    never declared separately.\n\n    EXTERNAL FILES ARE `asset`, ALWAYS. A path held in a `string` is inert: USD's\n    resolver cannot see it, and nothing that walks a layer for the files a scene\n    depends on — the reference closure, packaging, `usdzip` — will carry it. Four\n    component bindings in this project pointed at models that did not exist, one of\n    them a case-mismatch, and every one of them failed in silence.\n    "
     subLayers = [@usd/schema.usda@, @usdGeom/schema.usda@]
 )
 
@@ -662,14 +662,14 @@ class "LunCoCameraAPI" (
         doc = "The sole pose authority. authored keeps USD hierarchy/animation; mounted is a rigid grid-direct follower of this camera's authored parent; aimed keeps lunco:cameraAim:target in the picture from the authored place or from lunco:cameraAim:anchor."
     )
     rel lunco:cameraAim:target (
-        doc = "The prim an aimed camera looks at. Required when lunco:cameraPose is aimed."
+        doc = "The prim an aimed camera looks at. Required when lunco:cameraPose is aimed. A celestial body declaration (LunCoCelestialBodyAPI) stands for the body itself."
     )
     float2 lunco:cameraAim:framing = (0, 0) (
         doc = "Where the target's origin sits in the picture of an aimed camera: fractions of half the picture's width and height from its centre, +x right and +y up. Each part lies between -1 and 1."
     )
     uniform token lunco:cameraAim:up = "scene" (
-        allowedTokens = ["scene", "target", "anchor"]
-        doc = "Which way is up in the picture of an aimed camera: +Y of the frame the camera lives in, of the target, or of the anchor (the authored parent when no anchor is authored)."
+        allowedTokens = ["scene", "vertical", "target", "anchor"]
+        doc = "Which way is up in the picture of an aimed camera: +Y of the frame the camera lives in (scene), the local vertical at the camera, away from the centre of lunco:cameraAim:body (vertical), +Y of the target, or +Y of the anchor (the authored parent when no anchor is authored)."
     )
     rel lunco:cameraAim:anchor (
         doc = "Optional prim an aimed camera keeps its place from. Without it the camera keeps its authored place in its authored parent. Needs lunco:cameraAim:offset."
@@ -678,11 +678,28 @@ class "LunCoCameraAPI" (
         doc = "Place of an aimed camera from the origin of lunco:cameraAim:anchor, in stage units."
     )
     uniform token lunco:cameraAim:offsetAxes = "scene" (
-        allowedTokens = ["scene", "anchor"]
-        doc = "The axes lunco:cameraAim:offset is measured along: scene keeps the camera's place without turning with the anchor, anchor makes it rigid with the anchor."
+        allowedTokens = ["scene", "vertical", "anchor"]
+        doc = "The axes lunco:cameraAim:offset is measured along: scene keeps the camera's place without turning with the anchor, vertical measures it in the local vertical frame of lunco:cameraAim:body at the anchor (+X east, +Y away from the body's centre, -Z north), anchor makes it rigid with the anchor."
+    )
+    rel lunco:cameraAim:body (
+        doc = "The body whose centre is down for an aimed camera: a celestial body declaration (LunCoCelestialBodyAPI) or any prim with a place in the scene. East and north follow that prim's own +Y axis as the pole. Required when lunco:cameraAim:up or lunco:cameraAim:offsetAxes is vertical."
     )
     uniform bool lunco:cameraAim:focus = false (
         doc = "The lens of an aimed camera focuses on its target: the target's distance replaces the camera's focusDistance every frame. Has an effect only with an fStop above 0."
+    )
+}
+
+class "LunCoSteeringAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "The steering law a vehicle's drive program follows, applied to the vehicle root. Navigation reads it to choose its path-following law; a vehicle without it is refused by navigation."
+)
+{
+    uniform token lunco:steeringGeometry (
+        allowedTokens = ["differential", "ackermann"]
+        doc = "How the vehicle turns: differential by a speed difference between its sides, ackermann by steered wheels. No fallback: an omitted value leaves navigation unavailable."
     )
 }
 
@@ -773,6 +790,19 @@ class "LunCoSuspensionVisualAPI" (
     uniform token lunco:suspensionVisual:role (
         doc = "Which moving part this prim is. `\"piston\"` ⇒ the prim\n        travels with the hub along the suspension axis;\n        `\"spring\"` ⇒ the prim\n        spans the hub and the strut top, scaled along the suspension axis;\n        `casing` is carrier-mounted static geometry and receives no animation.\n        A `kind` token is NOT used for this — `kind` is USD's regulated model\n        taxonomy (component/assembly/subcomponent), and \"piston\"/\"spring\" are not\n        valid kinds. Read by `wheel_parts` (lunco-usd-sim).\n        No fallback and no `\"\"`: applying the API IS the claim to be a moving part,\n        so there is no such thing as a roleless one."
         allowedTokens = ["casing", "piston", "spring"]
+    )
+}
+
+class "LunCoLintFixtureAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+    token apiSchemaType = "singleApply"
+}
+    doc = "Marks a joint or a domain network as a lint fixture: the linter reads it, the simulation does not."
+)
+{
+    bool lunco:lintOnly = false (
+        doc = "True keeps the prim out of the running simulation: a joint makes no constraint and a component network makes no solver. The linter still reports its faults."
     )
 }
 

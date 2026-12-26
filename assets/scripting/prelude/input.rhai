@@ -37,7 +37,9 @@ fn window_query(key, name, params) {
 // A window-owned command also answers on a later update. Returns () while it
 // is pending, then `command_result`: `ok`, `status`, `error` and `data`. The
 // call after an answer issues the command again. `key` names one outstanding
-// command.
+// command. This polls, which suits a test that steps on every tick; a
+// production scenario keeps the `id` of `cmd()` and handles the
+// `command_settled` event in `on_event` instead.
 fn window_command(key, name, params) {
     if !("window_commands" in this) { this.window_commands = #{}; }
     if !(key in this.window_commands) {
@@ -163,8 +165,9 @@ fn input_scroll(x, y) {
 }
 
 // Whether `cmd` refused a command. A window-owned command answers `pending`
-// until the window runs it, so `ok` alone does not tell a refusal apart. The
-// window logs a refusal; `window_command` waits for it.
+// until the window runs it, so `ok` alone does not tell a refusal apart. Its
+// refusal is logged, shown in Recent Events and announced by the
+// `command_settled` event; `window_command` waits for it.
 fn cmd_refused(result) {
     result == () || (result.ok != true && result.status != "pending")
 }

@@ -1,0 +1,38 @@
+#usda 1.0
+(
+    defaultPrim = "SunFromSiteEpoch"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A lunar site with an authored date and no celestial bodies: its Sun direction comes from the ephemeris, not from the light's transform."
+)
+
+def Xform "SunFromSiteEpoch" (
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoEpochAPI"]
+)
+{
+    int lunco:anchor:body = 301
+    double lunco:anchor:lat = 26.0371
+    double lunco:anchor:lon = 3.6584
+    double lunco:anchor:height = 0.0
+    double lunco:time:epochJd = 2460483.0841340744
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def "SunSensor" (
+        prepend references = @lunco://components/gnc/sun_sensor.usda@</SunSensor>
+    )
+    {
+    }
+    def Scope "Scenario"
+    {
+        def Scope "Test" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/sun_from_site_epoch.rhai@
+        }
+    }
+}

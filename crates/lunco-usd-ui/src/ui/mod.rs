@@ -96,11 +96,10 @@ impl Plugin for UsdUiPlugin {
         app.add_observer(on_save_as_document_ui);
 
         // Document hot-exit: persist & restore open USD buffers via the
-        // per-Twin workspace-state, mirroring Modelica. Restore replays
-        // `DocumentRegistry::<UsdDocument>::allocate`, which fires `DocumentOpened`
-        // → the stage registration above. See `session_codec`.
+        // per-Twin workspace-state, mirroring Modelica. See `session_codec`.
         use lunco_workbench_state::AppDocumentSessionExt;
         app.register_document_session_codec(session_codec::UsdSessionCodec);
+        session_codec::register(app);
 
         // Click-to-open: `.usda` / `.usd` / `.usdc` rows in the Twin browser
         // become USD documents. This system only *translates* the

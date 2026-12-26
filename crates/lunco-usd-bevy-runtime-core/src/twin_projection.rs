@@ -750,14 +750,11 @@ fn report_twin_doc_load_failed(
     let detail = twin_roots
         .stable_source_text(&detail.into())
         .unwrap_or_else(|_| "Twin scene preparation failed".to_owned());
-    warn!("[usd-e1b] Twin scene source `{source_uri}` could not be loaded: {detail}");
+    let message = format!("Twin scene source `{source_uri}` could not be loaded: {detail}");
+    warn!("[usd-e1b] {message}");
     empty_reason.0 =
         Some("Twin scene could not be loaded. See application logs for details.".into());
-    lunco_core::trigger_runtime_error(
-        commands,
-        TWIN_SCENE_LOAD_FAILED,
-        "Twin scene could not be loaded. See application logs for details.",
-    );
+    lunco_core::trigger_runtime_error(commands, TWIN_SCENE_LOAD_FAILED, message);
 }
 
 /// Report an opening that ended because its start values do not fit the scene.

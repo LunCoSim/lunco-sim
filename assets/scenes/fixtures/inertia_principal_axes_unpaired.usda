@@ -1,0 +1,82 @@
+#usda 1.0
+(
+    defaultPrim = "InertiaAxes"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "InertiaAxes" (
+    doc = "Lint fixture: physics:diagonalInertia is stated along physics:principalAxes, so UsdPhysics needs both or neither."
+)
+{
+    def Xform "InertiaOnly" (
+        doc = "Fault: moments with no axes to state them along."
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        bool physics:kinematicEnabled = true
+        float physics:mass = 2.0
+        float3 physics:diagonalInertia = (0.1, 0.2, 0.3)
+        def Cube "Hull" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            double size = 0.5
+            bool physics:collisionEnabled = true
+        }
+    }
+    def Xform "AxesOnly" (
+        doc = "Fault: axes with no moments to orient."
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        bool physics:kinematicEnabled = true
+        float physics:mass = 2.0
+        quatf physics:principalAxes = (1, 0, 0, 0)
+        double3 xformOp:translate = (2.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Cube "Hull" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            double size = 0.5
+            bool physics:collisionEnabled = true
+        }
+    }
+    def Xform "Paired" (
+        doc = "Control: moments and the axes they are stated along."
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        bool physics:kinematicEnabled = true
+        float physics:mass = 2.0
+        float3 physics:diagonalInertia = (0.1, 0.2, 0.3)
+        quatf physics:principalAxes = (1, 0, 0, 0)
+        double3 xformOp:translate = (4.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Cube "Hull" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            double size = 0.5
+            bool physics:collisionEnabled = true
+        }
+    }
+    def Xform "MassOnly" (
+        doc = "Control: a mass whose inertia comes from its collider."
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        bool physics:kinematicEnabled = true
+        float physics:mass = 2.0
+        double3 xformOp:translate = (6.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Cube "Hull" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            double size = 0.5
+            bool physics:collisionEnabled = true
+        }
+    }
+}

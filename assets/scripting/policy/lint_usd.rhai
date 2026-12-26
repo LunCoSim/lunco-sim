@@ -41,13 +41,35 @@
 //       two `missing_*` lists the targets that resolve to nothing.
 //
 //   facts.prims[]   #{ path, type, parent, schemas[], attributes[],
-//                      connected_attributes[], connections[] }
+//                      connected_attributes[], connections[], reals }
 //       connections[] = #{ name, target_type, sources[] }
 //       sources[] = #{ path, path_valid, prim_exists, property_exists,
 //                      runtime_provider, runtime_provider_name, type }
 //       every prim applying any schema or carrying a connection — the generic
 //       projection, so connection diagnostics do not depend on a custom API
-//       schema being applied to the sink.
+//       schema being applied to the sink. `reals` maps each authored real
+//       scalar attribute to its value (`prim.reals["inputs:ratio"]`, `()` when
+//       not authored), so a rule can compare parameters across wired prims.
+//
+//   facts.mass_inertia[]  #{ path, diagonal_inertia_authored,
+//                            principal_axes_authored }
+//       every `PhysicsMassAPI` prim that authors `physics:diagonalInertia` or
+//       `physics:principalAxes`, with which side of the pair it authors.
+//
+//   facts.nested_gprims[]  #{ path, type, ancestor, ancestor_type }
+//       every Boundable prim below a Gprim, with its nearest Gprim ancestor.
+//       Covers prims with no schema, which `facts.prims` does not list.
+//
+//   facts.model_kinds[]  #{ path, kind, model_kind, in_model_hierarchy,
+//                           parent, parent_kind, parent_group_kind }
+//       every prim that authors `kind`. `model_kind` says the kind is a model
+//       kind (component, group, assembly); `in_model_hierarchy` is USD's own
+//       IsModel: every ancestor is a group kind. A root prim has parent "/",
+//       which counts as a group.
+//
+//   facts.unregistered_properties[]  #{ path, name }
+//       every authored `lunco:` property, on any prim, that no schema of the
+//       stage's registry declares.
 //
 //   facts.runtime_connections[] #{ subject, source, source_prim,
 //                                  source_property, direction, port_name,
@@ -102,8 +124,11 @@
 //       scopes applying CollectionAPI:components, including codeless-schema
 //       runtimes whose applied-schema enumeration is incomplete.
 //
-//   facts.stage  #{ meters_per_unit_authored, fixed_hz, step_rate_error,
-//                   physics_substeps, physics_substeps_error, substep_dt }
+//   facts.stage  #{ meters_per_unit_authored, meters_per_unit, fixed_hz,
+//                   step_rate_error, physics_substeps, physics_substeps_error,
+//                   substep_dt }
+//       `meters_per_unit` is the composed length unit, () when the stage's
+//       metrics are invalid.
 //       the fixed-step contract the time owner selects from every
 //       PhysicsScene's physxScene:timeStepsPerSecond, and the solver substeps
 //       from lunco:physics:substeps (defaults when none is authored). Each
@@ -497,6 +522,11 @@ fn lint_usd(facts) {
     }
     for f in dynamic_body_no_collider(facts) { out.push(f); }
     for f in mass_outside_any_body(facts) { out.push(f); }
+    for f in inertia_principal_axes_unpaired(facts) { out.push(f); }
+    for f in shape_under_shape(facts) { out.push(f); }
+    for f in kind_outside_model_hierarchy(facts) { out.push(f); }
+    for f in lunco_property_undeclared(facts) { out.push(f); }
+    for f in axle_inertia_too_small(facts) { out.push(f); }
     for f in invalid_joint_drive_coefficients(facts) { out.push(f); }
     for f in invalid_joint_armature(facts) { out.push(f); }
     for f in invalid_gear_drive(facts) { out.push(f); }
@@ -1552,8 +1582,8 @@ fn mass_without_collider(facts) {
         m += " but has no enabled collider beneath it. UsdPhysics counts only enabled";
         m += " colliders toward a body's mass, so this mass is absent from the body.";
         m += " Apply PhysicsCollisionAPI to the part's geometry, or make it an explicit";
-        m += " point mass with LunCoMassContributionAPI, physics:diagonalInertia and";
-        m += " physics:centerOfMass.";
+        m += " point mass with LunCoMassContributionAPI, physics:diagonalInertia,";
+        m += " physics:principalAxes and physics:centerOfMass.";
         out.push(finding("mass-without-collider", "error", part.path, m));
     }
     out
@@ -1650,6 +1680,332 @@ fn mass_outside_any_body(facts) {
         m += " the authored mass reaches no solver.";
         m += " Mount it under the body it belongs to, or give it a body and a joint.";
         out.push(finding("mass-outside-any-body", "warn", p.path, m));
+    }
+    out
+}
+
+/// `physics:diagonalInertia` and `physics:principalAxes` are one statement.
+///
+/// The moments are stated ALONG the principal axes, so UsdPhysics treats the
+/// two as a pair and OpenUSD's physics validator reports one without the other
+/// as an error. LunCoSim reads a lone inertia along the prim's own axes; another
+/// runtime may drop the tensor and compute one from the colliders. A WARN: the
+/// scene behaves here, and stops being portable.
+fn inertia_principal_axes_unpaired(facts) {
+    let out = [];
+    for part in facts.mass_inertia {
+        if part.diagonal_inertia_authored == part.principal_axes_authored { continue; }
+        let m = "";
+        if part.diagonal_inertia_authored {
+            m += "authors physics:diagonalInertia without physics:principalAxes.";
+            m += " The moments are stated along the principal axes, so UsdPhysics";
+            m += " needs both; LunCoSim takes the prim's own axes, and OpenUSD's";
+            m += " validator rejects the pair. Author";
+            m += " quatf physics:principalAxes = (1, 0, 0, 0) when the moments are";
+            m += " along the prim's axes, or the real principal frame.";
+        } else {
+            m += "authors physics:principalAxes without physics:diagonalInertia.";
+            m += " The axes orient moments that are not stated, so they have no";
+            m += " effect. Author physics:diagonalInertia, or remove the axes.";
+        }
+        out.push(finding("inertia-principal-axes-unpaired", "warn", part.path, m));
+    }
+    out
+}
+
+/// A shape that holds other shapes.
+///
+/// A Gprim is a leaf in USD: its extent and visibility describe itself, so a
+/// shape nested in it cannot be hidden, bounded or instanced on its own, and
+/// OpenUSD's geometry validator reports each inner prim as an error. LunCoSim
+/// draws and collides both; the stage is not valid for another tool. A WARN.
+///
+/// Reported ONCE per outer shape, on that shape: one Xform above it repairs
+/// every shape inside.
+fn shape_under_shape(facts) {
+    let outer = #{};
+    for shape in facts.nested_gprims {
+        if !outer.contains(shape.ancestor) {
+            let entry = #{};
+            entry.type = shape.ancestor_type;
+            entry.shapes = [];
+            outer[shape.ancestor] = entry;
+        }
+        outer[shape.ancestor].shapes.push(shape.path);
+    }
+    let out = [];
+    for path in outer.keys() {
+        let entry = outer[path];
+        let m = "is a " + entry.type + " with " + entry.shapes.len();
+        m += " shape(s) below it, first <" + entry.shapes[0] + ">. A USD shape is a";
+        m += " leaf: its extent and visibility cannot account for a shape inside it,";
+        m += " and OpenUSD's validator rejects the nesting. Put this shape and the";
+        m += " inner ones side by side under one Xform.";
+        out.push(finding("shape-under-shape", "warn", path, m));
+    }
+    out
+}
+
+/// A model kind that is not in the model hierarchy.
+///
+/// USD's model hierarchy is contiguous from the root: a prim of kind
+/// component, group or assembly is a model only when every ancestor is a group
+/// or an assembly. A plain prim between them, or a component around them, ends
+/// the hierarchy; USD then answers that the inner prims are not models, so
+/// model traversal, asset resolution by model and instancing by kind skip them.
+///
+/// Reported ONCE per prim that breaks the chain, on that prim, because that is
+/// where the repair is. An inner prim whose parent is a group kind is not
+/// reported: its hierarchy breaks higher up, and that prim says so.
+fn kind_outside_model_hierarchy(facts) {
+    let breaks = #{};
+    for prim in facts.model_kinds {
+        if !prim.model_kind || prim.in_model_hierarchy || prim.parent_group_kind { continue; }
+        if !breaks.contains(prim.parent) {
+            let entry = #{};
+            entry.kind = prim.parent_kind;
+            entry.models = [];
+            breaks[prim.parent] = entry;
+        }
+        breaks[prim.parent].models.push(prim.path);
+    }
+    let out = [];
+    for parent in breaks.keys() {
+        let entry = breaks[parent];
+        let m = "";
+        if entry.kind == "" {
+            m += "authors no kind";
+        } else {
+            m += "has kind = \"" + entry.kind + "\", which is not a group kind,";
+        }
+        m += " but holds " + entry.models.len() + " model prim(s), first <";
+        m += entry.models[0] + ">. A component, group or assembly is a USD model";
+        m += " only when every ancestor is a group or an assembly, so those prims";
+        m += " are not models. Author kind = \"group\" or \"assembly\" on this prim,";
+        m += " or make the inner prims kind = \"subcomponent\".";
+        out.push(finding("kind-outside-model-hierarchy", "warn", parent, m));
+    }
+    out
+}
+
+/// An authored `lunco:` property that no registered schema declares.
+///
+/// The `lunco:` namespace is the project schema's: a name in it is either a
+/// contract some reader consumes, which the schema must declare, or a typo that
+/// nothing reads. Neither is visible at runtime. A WARN.
+///
+/// Three namespaces are keyed by a name the author chooses — a script
+/// parameter, a port — so no schema can list their members.
+fn lunco_property_undeclared(facts) {
+    let keyed = ["lunco:param:", "lunco:factor:", "lunco:offset:"];
+    let out = [];
+    for property in facts.unregistered_properties {
+        let open = false;
+        for prefix in keyed {
+            if property.name.starts_with(prefix) { open = true; }
+        }
+        if open { continue; }
+        let m = "authors " + property.name + ", which no registered schema declares.";
+        m += " Check the spelling against the LunCo schema. A value only a script";
+        m += " reads belongs in lunco:param:<key> or a program inputs: port; a name";
+        m += " the engine reads must be declared in";
+        m += " crates/lunco-usd-authoring/schema/schema.usda.";
+        out.push(finding("lunco-property-undeclared", "warn", property.path, m));
+    }
+    out
+}
+
+/// The prim a connection source names: the path before the property.
+fn source_prim(source) {
+    let dot = source.index_of(".");
+    if dot < 0 { return source; }
+    source.sub_string(0, dot)
+}
+
+/// A wheel's complete axle inertia as the wheel reader derives it: the authored
+/// `physxVehicleWheel:moi`, or a solid disk from mass and radius when that is
+/// zero. In kg and the stage's own length unit; `()` when not authored.
+fn wheel_axle_inertia(reals) {
+    let moi = reals["physxVehicleWheel:moi"];
+    if moi == () || moi > 0.0 { return moi; }
+    let mass = reals["physxVehicleWheel:mass"];
+    let radius = reals["physxVehicleWheel:radius"];
+    if mass == () || radius == () { return (); }
+    0.5 * mass * radius * radius
+}
+
+/// The drivetrain wiring of a stage, in one pass over the generic prims.
+///
+/// `reals` holds each program's authored real values. `links` holds, for each
+/// program, the programs its `connectors:` wires reach, in both directions: the
+/// rotational network. `torque` holds the program whose output drives each
+/// `inputs:tau_ref`. `wheels` holds each wheel with the shaft program that
+/// drives its `inputs:drive` and whether it is a rigid body of its own.
+fn drivetrain_wiring(prims) {
+    let reals = #{};
+    let links = #{};
+    let torque = #{};
+    let wheels = [];
+    for prim in prims {
+        let is_wheel = prim.schemas.contains("PhysxVehicleWheelAPI");
+        if !is_wheel && !prim.schemas.contains("LunCoProgramAPI") { continue; }
+        if !is_wheel { reals[prim.path] = prim.reals; }
+        for connection in prim.connections {
+            if connection.sources.len() != 1 { continue; }
+            let other = source_prim(connection.sources[0].path);
+            if is_wheel {
+                if connection.name != "inputs:drive" { continue; }
+                let wheel = #{};
+                wheel.path = prim.path;
+                wheel.shaft = other;
+                wheel.reals = prim.reals;
+                wheel.jointed = prim.schemas.contains("PhysicsRigidBodyAPI");
+                wheels.push(wheel);
+            } else if connection.name == "inputs:tau_ref" {
+                torque[prim.path] = other;
+            } else if connection.name.starts_with("connectors:") {
+                if !links.contains(prim.path) { links[prim.path] = []; }
+                if !links.contains(other) { links[other] = []; }
+                links[prim.path].push(other);
+                links[other].push(prim.path);
+            }
+        }
+    }
+    let wiring = #{};
+    wiring.reals = reals;
+    wiring.links = links;
+    wiring.torque = torque;
+    wiring.wheels = wheels;
+    wiring
+}
+
+/// The motor and reduction behind one shaft: every program on the shaft's
+/// rotational network, the product of the gear ratios and efficiencies on it,
+/// the one motor that drives a torque source on it, and that motor's
+/// `motor_slope`: the torque it loses per rad/s, from its nameplate.
+///
+/// `()` when the stage does not state the whole chain (a gear without an
+/// authored ratio and positive efficiency, no motor or several, or a motor
+/// without its authored stall torque and no-load speed) and when the network
+/// authors `lunco:program:communicationPeriod`.
+fn drivetrain_behind(wiring, shaft) {
+    let network = [shaft];
+    let visited = 0;
+    while visited < network.len() {
+        let here = network[visited];
+        visited += 1;
+        if !wiring.links.contains(here) { continue; }
+        for other in wiring.links[here] {
+            if !network.contains(other) { network.push(other); }
+        }
+    }
+    let train = #{};
+    train.ratio = 1.0;
+    train.efficiency = 1.0;
+    train.motor = "";
+    for path in network {
+        let values = wiring.reals[path];
+        if values != () && values.contains("lunco:program:communicationPeriod") { return (); }
+        if values != () && values.contains("inputs:ratio") {
+            if !values.contains("inputs:eta") || values["inputs:eta"] <= 0.0 { return (); }
+            train.ratio *= values["inputs:ratio"];
+            train.efficiency *= values["inputs:eta"];
+        }
+        if !wiring.torque.contains(path) { continue; }
+        if train.motor != "" { return (); }
+        train.motor = wiring.torque[path];
+    }
+    if train.motor == "" { return (); }
+    let motor = wiring.reals[train.motor];
+    if motor == () { return (); }
+    if !motor.contains("inputs:stall_torque") || !motor.contains("inputs:no_load_speed") {
+        return ();
+    }
+    let stall_torque = motor["inputs:stall_torque"];
+    let no_load_speed = motor["inputs:no_load_speed"];
+    let resistance = motor["inputs:resistance_scale"];
+    if resistance == () { resistance = 1.0; }
+    if stall_torque <= 0.0 || no_load_speed <= 0.0 || resistance <= 0.0 { return (); }
+    train.motor_slope = stall_torque / (no_load_speed * resistance);
+    train
+}
+
+/// Four decimals: enough for an inertia in kg m^2 and a step in seconds.
+fn rounded(value) {
+    (value * 10000.0).round() / 10000.0
+}
+
+/// A lower bound to four decimals, never rounded below the bound itself.
+fn rounded_up(value) {
+    (value * 10000.0).ceiling() / 10000.0
+}
+
+/// An axle too light for the motor that drives it.
+///
+/// A DC motor's torque falls with its speed, so through the reduction it acts on
+/// the axle as a damper of
+///
+///     c = ratio^2 * stall_torque / (no_load_speed * resistance_scale * efficiency)
+///
+/// in N m s/rad. The efficiency divides because the axle back-drives the gear on
+/// half of every swing. The motor model and the physics engine exchange values
+/// once per simulation step, so this damper answers an old speed. With axle
+/// inertia J, step dt and a = c*dt/J the free axle's speed follows
+///
+///     raycast wheel:  w[n+2] = w[n+1] - a*w[n]      stable below a = 1
+///     jointed wheel:  w[n+3] = w[n+2] - a*w[n]      stable below a = 0.618
+///
+/// and rings with a falling amplitude above 1/4 and 4/27. A jointed wheel, its
+/// own rigid body on a revolute joint, publishes its speed before the step is
+/// integrated, which is one more step of delay.
+///
+/// Tyre contact adds damping that the engine solves inside the step, so a loaded
+/// wheel tolerates more; a wheel that leaves the ground or grips little does
+/// not. The axle inertia is the wheel's complete `physxVehicleWheel:moi`, which
+/// includes the rotor and gear train reflected through the reduction. Values
+/// come from the authored drivetrain parts (`DCMotor`, `GearRatio`, `Torque`,
+/// `AvianShaft`). Not judged: a chain the stage does not state in full, and a
+/// network with an authored `lunco:program:communicationPeriod`, which holds the
+/// torque for longer than a step.
+fn axle_inertia_too_small(facts) {
+    let out = [];
+    let meters = facts.stage.meters_per_unit;
+    if meters == () || facts.stage.fixed_hz <= 0.0 { return out; }
+    let dt = 1.0 / facts.stage.fixed_hz;
+    // Motor and gear values are SI program parameters; the wheel's inertia is
+    // in kg and the stage's length unit squared.
+    let si = meters * meters;
+    let unit = if meters == 1.0 { " kg m^2" } else { " kg (stage unit)^2" };
+    let wiring = drivetrain_wiring(facts.prims);
+    for wheel in wiring.wheels {
+        let inertia = wheel_axle_inertia(wheel.reals);
+        if inertia == () || inertia <= 0.0 { continue; }
+        let train = drivetrain_behind(wiring, wheel.shaft);
+        if train == () { continue; }
+        let stable = if wheel.jointed { 0.618 } else { 1.0 };
+        let steady = if wheel.jointed { 4.0 / 27.0 } else { 0.25 };
+        let damper = train.ratio * train.ratio * train.motor_slope / train.efficiency;
+        let gain = damper * dt / (inertia * si);
+        if gain <= steady { continue; }
+        let m = "has an axle inertia of " + rounded(inertia) + unit + ", too small for";
+        m += " the motor <" + train.motor + "> that drives it. Through a reduction of ";
+        m += rounded(train.ratio) + " at efficiency " + rounded(train.efficiency);
+        m += " the motor acts on the axle as a damper of " + rounded(damper);
+        m += " N m s/rad, and it answers a speed that is ";
+        m += if wheel.jointed { "three" } else { "two" };
+        m += " steps of " + rounded(dt) + " s old. ";
+        if gain >= stable {
+            m += "Off the ground the wheel speed swings wider and wider.";
+        } else {
+            m += "Off the ground the wheel speed overshoots its target and rings.";
+        }
+        m += " Author physxVehicleWheel:moi above ";
+        m += rounded_up(damper * dt / stable / si) + unit + " to be stable, and at least ";
+        m += rounded_up(damper * dt / steady / si) + unit + " not to ring; it is the";
+        m += " complete axle inertia, rotor and gears included. A lower gear ratio or a";
+        m += " higher physxScene:timeStepsPerSecond has the same effect.";
+        let severity = if gain >= stable { "warn" } else { "info" };
+        out.push(finding("axle-inertia-too-small", severity, wheel.path, m));
     }
     out
 }

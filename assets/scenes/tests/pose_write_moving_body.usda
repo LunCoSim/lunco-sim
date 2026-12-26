@@ -1,0 +1,27 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "World" (
+    prepend references = @lunco://scenes/tests/planetary_flight_surface.usda@</World>
+)
+{
+    over "GlobeDrop"
+    {
+        vector3f physics:velocity = (20.0, 0.0, 0.0)
+        vector3f physics:angularVelocity = (0.0, 60.0, 0.0)
+
+        def Xform "Mount"
+        {
+            double3 xformOp:translate = (0.0, 0.0, 2.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    over "Scenario"
+    {
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/pose_write_moving_body.rhai@
+    }
+}

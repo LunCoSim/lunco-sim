@@ -1,0 +1,62 @@
+#usda 1.0
+(
+    defaultPrim = "LightAxles"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "LightAxles" (
+    doc = "Lint fixture: the shipped skid rover with axles lighter than its motor coupling allows at the default 60 steps per second. The rear axles keep their shipped inertia."
+)
+{
+    def Xform "Raycast" (
+        doc = "Raycast wheels: stable while the coupling gain is below 1."
+        prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+        variants = { string "drivetrain" = "raycast" }
+    )
+    {
+        over "Suspension_FL"
+        {
+            over "Wheel_FL" (
+                doc = "Fault: gain 1.47, the wheel speed diverges."
+            )
+            {
+                float physxVehicleWheel:moi = 0.2
+            }
+        }
+        over "Suspension_FR"
+        {
+            over "Wheel_FR" (
+                doc = "Gain 0.74, the wheel speed is stable and rings."
+            )
+            {
+                float physxVehicleWheel:moi = 0.4
+            }
+        }
+    }
+    def Xform "Jointed" (
+        doc = "Jointed wheels: stable while the coupling gain is below 0.618."
+        prepend references = @lunco://vessels/rovers/skid_rover.usda@</SkidRover>
+        variants = { string "drivetrain" = "physical" }
+    )
+    {
+        over "Suspension_FL"
+        {
+            over "Wheel_FL" (
+                doc = "Fault: the inertia that is stable on a raycast wheel diverges here."
+            )
+            {
+                float physxVehicleWheel:moi = 0.4
+            }
+        }
+        over "Suspension_FR"
+        {
+            over "Wheel_FR" (
+                doc = "Gain 0.29, the wheel speed is stable and rings."
+            )
+            {
+                float physxVehicleWheel:moi = 1.0
+            }
+        }
+    }
+}

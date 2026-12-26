@@ -254,14 +254,22 @@ class "LunCoCameraAPI"
     rel lunco:cameraAim:target
     float2 lunco:cameraAim:framing = (0.0, 0.0)
     uniform token lunco:cameraAim:up = "scene" (
-        allowedTokens = ["scene", "target", "anchor"]
+        allowedTokens = ["scene", "vertical", "target", "anchor"]
     )
     rel lunco:cameraAim:anchor
     double3 lunco:cameraAim:offset
     uniform token lunco:cameraAim:offsetAxes = "scene" (
-        allowedTokens = ["scene", "anchor"]
+        allowedTokens = ["scene", "vertical", "anchor"]
     )
+    rel lunco:cameraAim:body
     uniform bool lunco:cameraAim:focus = false
+}
+
+class "LunCoSteeringAPI"
+{
+    uniform token lunco:steeringGeometry (
+        allowedTokens = ["differential", "ackermann"]
+    )
 }
 
 class "LunCoSuspensionAPI"
@@ -291,6 +299,11 @@ class "LunCoSuspensionVisualAPI"
     uniform token lunco:suspensionVisual:role (
         allowedTokens = ["casing", "piston", "spring"]
     )
+}
+
+class "LunCoLintFixtureAPI"
+{
+    bool lunco:lintOnly = false
 }
 
 class "LunCoMassContributionAPI"

@@ -5,7 +5,9 @@ Dependency-light Bevy substrate shared by the windowed `luncosim` shell,
 
 It owns only the host-neutral headless plugin group, asset source/type
 registration, task-pool policy, stamped build constants and startup logging,
-and log deduplication. Hosts expose the shared `lunco-core::BuildIdentity`
+log deduplication, and the launch options: `launch_options` is the one list of
+the options of `luncosim` and `luncosim-server`, the check of a command line
+against it, and the `--help` text printed from it. Hosts expose the shared `lunco-core::BuildIdentity`
 resource to runtime and UI consumers. Physics,
 USD, terrain, Modelica/cosimulation, celestial, avatar, and scene-command
 composition live in `lunco-luncosim-simulation`.

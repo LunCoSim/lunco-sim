@@ -121,14 +121,13 @@ for crate in "${!EXCEPTIONS[@]}"; do
 done
 
 echo "── UI crates must not change documents in place ──"
-# Session restore opens a stand-in and sends the same buffer to the simulation;
-# the browser download runs where the window owns the documents.
+# The browser download runs where the window owns the documents.
 changes="$(awk '
     FNR == 1 { tests = 0 }
     /^mod tests/ { tests = 1 }
     !tests && /\.host_mut\(/ { print FILENAME ":" FNR }
 ' $(find crates/lunco-*-ui/src crates/lunco-workbench*/src -name '*.rs') | sort -u \
-    | grep -vE '^crates/lunco-usd-ui/src/ui/(session_codec|mod)\.rs:' || true)"
+    | grep -vE '^crates/lunco-usd-ui/src/ui/mod\.rs:' || true)"
 if [ -n "$changes" ]; then
     sed 's/^/  FAIL  /' <<<"$changes"
     fail=1

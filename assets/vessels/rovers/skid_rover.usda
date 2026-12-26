@@ -21,6 +21,14 @@ def Xform "SkidRover" (
     double outputs:brake = 0.0
     float physxRigidBody:linearDamping = 0.0
     float physxRigidBody:angularDamping = 0.05000000074505806
+    custom double outputs:gear_overload_FL
+    double outputs:gear_overload_FL.connect = </SkidRover/Gearbox_FL.outputs:overload_ratio>
+    custom double outputs:gear_overload_FR
+    double outputs:gear_overload_FR.connect = </SkidRover/Gearbox_FR.outputs:overload_ratio>
+    custom double outputs:gear_overload_RL
+    double outputs:gear_overload_RL.connect = </SkidRover/Gearbox_RL.outputs:overload_ratio>
+    custom double outputs:gear_overload_RR
+    double outputs:gear_overload_RR.connect = </SkidRover/Gearbox_RR.outputs:overload_ratio>
     variantSet "drivetrain" = {
         "raycast" {
         }
@@ -724,6 +732,47 @@ def Xform "SkidRover" (
         {
             double inputs:drive
             double inputs:drive.connect = </SkidRover/Shaft_RR.outputs:torque>
+        }
+    }
+    def "DrivetrainProtection" (
+        prepend references = @lunco://components/mobility/drivetrain_protection.usda@</DrivetrainProtection>
+    )
+    {
+        def LunCoEvent "Overload_FL"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </SkidRover.outputs:gear_overload_FL>
+        }
+        def LunCoEvent "Overload_FR"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </SkidRover.outputs:gear_overload_FR>
+        }
+        def LunCoEvent "Overload_RL"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </SkidRover.outputs:gear_overload_RL>
+        }
+        def LunCoEvent "Overload_RR"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </SkidRover.outputs:gear_overload_RR>
         }
     }
 }

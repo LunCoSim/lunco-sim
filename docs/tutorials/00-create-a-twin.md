@@ -49,7 +49,9 @@ To start from a working application instead of an empty folder, choose
 **File → New → Twin from starter `tank`…** (API: `CreateTwin { path, starter:
 "tank" }`). It copies the starter: a Modelica tank fed by a recorded inflow,
 a dashboard with readouts, a chart and a valve control, and two verification
-cases (one negative) that `luncosim test-twin --twin <folder>` runs. Its
+cases (one negative) that `luncosim test-twin --twin <folder>` runs
+(`--jobs N` runs cases side by side, `--case TEXT` selects cases by name,
+`--case-timeout SECS` limits each case, `--logs DIR` keeps their logs). Its
 `README.md` explains how to replace the model and the inflow source.
 
 Before sharing, [choose a handoff format](#6-share-your-work). A scene that

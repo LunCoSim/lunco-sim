@@ -1387,6 +1387,67 @@ def Xform "Inactive" (active = false) {{
     }
 
     #[test]
+    fn inactive_prims_resolve_no_material_binding() {
+        let build = |source: &str| {
+            crate::compose::build_stage_with_resolver(&StageRecipe::from_source(
+                "scene.usda",
+                source,
+            ))
+            .unwrap()
+            .0
+        };
+        let stage = build(
+            r#"#usda 1.0
+def Xform "Model" (
+    active = false
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    rel material:binding = </Model/Looks/Paint>
+    rel material:binding:physics = </Model/Physics/Contact>
+    def Scope "Looks" { def Material "Paint" {} }
+    def Scope "Physics" { def Material "Contact" {} }
+}
+"#,
+        );
+        let model = SdfPath::new("/Model").unwrap();
+        let plan = UsdStageProjectionPlan::from_stage(&stage).unwrap();
+        assert!(plan.has_prim(&model));
+        assert!(!plan.is_active(&model).unwrap());
+        for purpose in [MaterialPurpose::Render, MaterialPurpose::Physics] {
+            assert_eq!(
+                StageView::new(&stage).bound_material(&model, purpose),
+                Ok(None)
+            );
+            assert_eq!(plan.bound_material(&model, purpose), Ok(None));
+        }
+
+        // An active prim bound into the uncomposed subtree is still rejected.
+        let stage = build(
+            r#"#usda 1.0
+def Cube "Shape" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+    rel material:binding:physics = </Model/Physics/Contact>
+}
+def Xform "Model" (active = false) {
+    def Scope "Physics" { def Material "Contact" {} }
+}
+"#,
+        );
+        let live_error = StageView::new(&stage)
+            .bound_material(&SdfPath::new("/Shape").unwrap(), MaterialPurpose::Physics)
+            .unwrap_err();
+        let snapshot_error = UsdStageProjectionPlan::from_stage(&stage)
+            .unwrap_err()
+            .to_string();
+        for error in [live_error, snapshot_error] {
+            assert!(
+                error.contains("bound target /Model/Physics/Contact is not a Material"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
     fn native_surface_terminals_survive_prepared_admission() {
         let source = r#"#usda 1.0
 def Cube "Shape" (prepend apiSchemas = ["MaterialBindingAPI"]) {

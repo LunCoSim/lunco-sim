@@ -1,0 +1,17 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The ground at a latitude and longitude, on the georeferenced Earth field of terrain_imagery_runtime.usda."
+)
+
+def Xform "World" (
+    prepend references = @terrain_imagery_runtime.usda@</World>
+)
+{
+    over "ImageryGate"
+    {
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/ground_at_geolocation.rhai@
+    }
+}

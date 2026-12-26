@@ -46,6 +46,11 @@ pub struct CelestialSourceClassification {
     pub has_source: bool,
 }
 
+/// On a scene root whose Sun direction comes from the ephemeris for the scene's
+/// authored site and epoch.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct SiteSunDirection;
+
 /// Engine identity of a catalogued celestial body entity, used by the
 /// lighting systems to resolve the Sun and Earth.
 #[derive(Component, Clone, Debug, Eq, PartialEq)]

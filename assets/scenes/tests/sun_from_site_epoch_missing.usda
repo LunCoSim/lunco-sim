@@ -1,0 +1,40 @@
+#usda 1.0
+(
+    defaultPrim = "SunFromSiteEpoch"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Negative case: a lunar site that declares LunCoEpochAPI without an epoch. Lint reports it and the light keeps its authored direction."
+)
+
+def Xform "SunFromSiteEpoch" (
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoEpochAPI"]
+)
+{
+    int lunco:anchor:body = 301
+    double lunco:anchor:lat = 26.0371
+    double lunco:anchor:lon = 3.6584
+    double lunco:anchor:height = 0.0
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def "SunSensor" (
+        prepend references = @lunco://components/gnc/sun_sensor.usda@</SunSensor>
+    )
+    {
+    }
+    def Scope "NoEpoch"
+    {
+    }
+    def Scope "Scenario"
+    {
+        def Scope "Test" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/sun_from_site_epoch.rhai@
+        }
+    }
+}

@@ -2169,6 +2169,112 @@ fn validate_port_input_writes(
     Ok(prepared)
 }
 
+/// Policy hook that chooses the setpoints of a vessel whose control was released.
+pub const CONTROL_RELEASE_HOOK: &str = "control.input.release";
+
+lunco_hooks::declare_hook! {
+    id: CONTROL_RELEASE_HOOK,
+    owner: "lunco-cosim",
+    description: "Choose the command-input setpoints of a vessel when a session releases it.",
+    signature: [ctx: Map],
+    output: Map,
+    deterministic: true,
+    required: false,
+    installable: true,
+}
+
+/// Ask the release policy for setpoints and write them as program setpoints.
+fn apply_control_release_policy(
+    world: &mut World,
+    registry: &lunco_port_core::ports::PortRegistry,
+    target: Entity,
+    target_gid: GlobalEntityId,
+) -> Result<(), String> {
+    use lunco_core::{
+        RuntimeClock, RuntimeCycle, RuntimeExecutionContext, RuntimePhase, RuntimeRoute,
+    };
+    use lunco_hooks::HookValue;
+
+    // A client receives the host's setpoints through replication.
+    if world.get_resource::<lunco_core_session::NetworkRole>()
+        == Some(&lunco_core_session::NetworkRole::Client)
+    {
+        return Ok(());
+    }
+    let (Some(inputs), Some(hooks)) = (
+        world.get::<lunco_port_core::InputPorts>(target),
+        world.get_resource::<lunco_hooks::HookRegistry>(),
+    ) else {
+        return Ok(());
+    };
+    let values = |ports: &lunco_port_core::ports::ScalarPortMap| {
+        HookValue::map(
+            ports
+                .iter()
+                .map(|(name, value)| (name.to_string(), HookValue::Float(*value))),
+        )
+    };
+    let ctx = HookValue::map([
+        ("target", HookValue::UInt(target_gid.get())),
+        (
+            "claimed",
+            HookValue::Bool(
+                world
+                    .get_resource::<lunco_core_session::SessionRegistry>()
+                    .is_some_and(|sessions| sessions.owner_of(target_gid.get()).is_some()),
+            ),
+        ),
+        ("inputs", values(&inputs.values)),
+        ("rest", values(&inputs.rest)),
+    ]);
+    let tick = world
+        .get_resource::<lunco_core_runtime::SimTick>()
+        .ok_or("control release policy requires SimTick")?
+        .0;
+    let delta_seconds = world
+        .get_resource::<Time<Fixed>>()
+        .ok_or("control release policy requires the fixed clock")?
+        .timestep()
+        .as_secs_f64();
+    let context = RuntimeExecutionContext {
+        target_twin_id: None,
+        route: Some(RuntimeRoute::core(RuntimeCycle::Simulation)),
+        phase: RuntimePhase::Behavior,
+        clock: RuntimeClock::Simulation,
+        time_seconds: Some(tick as f64 * delta_seconds),
+        delta_seconds: Some(delta_seconds),
+        sequence: Some(tick),
+        producer: None,
+    };
+    let Some(result) = hooks.invoke_with_context(CONTROL_RELEASE_HOOK, &[ctx], context) else {
+        return Ok(());
+    };
+    let HookValue::Map(entries) = result.map_err(|error| error.to_string())? else {
+        return Err("control release policy must return a map".to_owned());
+    };
+    let mut writes = Vec::with_capacity(entries.len());
+    for (name, value) in entries {
+        let value = value
+            .as_f64()
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| {
+                format!("control release policy returned no finite value for `{name}`")
+            })?;
+        if inputs.rest.get(name.as_str()).is_none() {
+            return Err(format!(
+                "control release policy names an undeclared input `{name}`"
+            ));
+        }
+        writes.push((name, value));
+    }
+    if writes.is_empty() {
+        return Ok(());
+    }
+    let prepared = validate_port_input_writes(world, registry, target, &writes)?;
+    apply_validated_port_input_writes(world, registry, prepared, true)
+        .map_err(|(message, _)| message)
+}
+
 fn on_commit_session_input_ports(
     trigger: On<lunco_core_session::SessionInputCommit>,
     registry: Res<lunco_port_core::ports::PortRegistry>,
@@ -2234,7 +2340,8 @@ fn on_commit_session_input_ports(
                 world
                     .resource_mut::<PortHolds>()
                     .clear_control_entity(target);
-                Ok(())
+                apply_control_release_policy(world, &registry, target, target_gid)
+                    .map_err(|message| (0, CONTROL_RELEASE_HOOK, message))
             }
             _ => return,
         };

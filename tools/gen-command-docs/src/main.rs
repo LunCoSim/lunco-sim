@@ -97,7 +97,8 @@ fn repo_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Join a command/field's `#[doc = "..."]` attrs into one trimmed block.
+/// Join a command/field's `#[doc = "..."]` attrs into one trimmed block whose
+/// links resolve from the generated page.
 fn doc_of(attrs: &[Attribute]) -> String {
     let mut lines: Vec<String> = Vec::new();
     for a in attrs {
@@ -117,7 +118,145 @@ fn doc_of(attrs: &[Attribute]) -> String {
     while lines.last().map(|l| l.trim().is_empty()).unwrap_or(false) {
         lines.pop();
     }
-    lines.join("\n")
+    strip_rustdoc_link_targets(&lines.join("\n"))
+}
+
+/// Replace each inline link of a scraped `///` block by its link text, unless
+/// the link names an absolute `http(s)` URL.
+///
+/// A doc comment's other link targets are rustdoc item paths (`crate::Foo`) or
+/// rustdoc pages (`../krate/struct.Foo.html`), which do not resolve from
+/// `docs/`. Code spans, fenced code blocks and images are copied unchanged.
+fn strip_rustdoc_link_targets(doc: &str) -> String {
+    let mut out = String::with_capacity(doc.len());
+    let mut in_fence = false;
+    let mut i = 0;
+    while i < doc.len() {
+        if i == 0 || doc.as_bytes()[i - 1] == b'\n' {
+            let line_end = doc[i..].find('\n').map_or(doc.len(), |n| i + n + 1);
+            let line = &doc[i..line_end];
+            let marker = line.trim_start();
+            let is_fence = marker.starts_with("```") || marker.starts_with("~~~");
+            if is_fence {
+                in_fence = !in_fence;
+            }
+            if is_fence || in_fence {
+                out.push_str(line);
+                i = line_end;
+                continue;
+            }
+        }
+        let rest = &doc[i..];
+        let Some(c) = rest.chars().next() else {
+            break;
+        };
+        match c {
+            '\\' => {
+                let len: usize = rest.chars().take(2).map(char::len_utf8).sum();
+                out.push_str(&rest[..len]);
+                i += len;
+            }
+            '`' => {
+                let len = code_span_len(rest);
+                out.push_str(&rest[..len]);
+                i += len;
+            }
+            '[' if !out.ends_with('!') => match inline_link(rest) {
+                Some((text, target, len)) => {
+                    if target.starts_with("http://") || target.starts_with("https://") {
+                        out.push_str(&rest[..len]);
+                    } else {
+                        out.push_str(text);
+                    }
+                    i += len;
+                }
+                None => {
+                    out.push('[');
+                    i += 1;
+                }
+            },
+            _ => {
+                out.push(c);
+                i += c.len_utf8();
+            }
+        }
+    }
+    out
+}
+
+/// Byte length of the code span that opens `s`, or of its opening backtick run
+/// alone when no run of the same length closes it within the paragraph.
+fn code_span_len(s: &str) -> usize {
+    let bytes = s.as_bytes();
+    let open = bytes.iter().take_while(|b| **b == b'`').count();
+    let mut i = open;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'`' => {
+                let run = bytes[i..].iter().take_while(|b| **b == b'`').count();
+                if run == open {
+                    return i + run;
+                }
+                i += run;
+            }
+            b'\n' if bytes.get(i + 1) == Some(&b'\n') => return open,
+            _ => i += 1,
+        }
+    }
+    open
+}
+
+/// The inline link `[text](target)` that opens `s`: its text, its target and
+/// its byte length.
+fn inline_link(s: &str) -> Option<(&str, &str, usize)> {
+    let close = closing_bracket(s)?;
+    let after = &s[close + 1..];
+    if !after.starts_with('(') {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (n, c) in after.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((&s[1..close], after[1..n].trim(), close + n + 2));
+                }
+            }
+            '\n' => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Byte index of the `]` that closes the `[` opening `s`, within the paragraph.
+/// Brackets inside a code span do not count.
+fn closing_bracket(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'`' => i += code_span_len(&s[i..]),
+            b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+                i += 1;
+            }
+            b'\n' if bytes.get(i + 1) == Some(&b'\n') => return None,
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 /// True if the item is a command struct whose prose we should scrape.
@@ -565,5 +704,37 @@ fn main() {
                 .collect::<Vec<_>>()
                 .join("\n  ")
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_rustdoc_link_targets;
+
+    #[test]
+    fn a_rustdoc_target_leaves_the_link_text() {
+        assert_eq!(
+            strip_rustdoc_link_targets(
+                " the [`ControlAnimation`](lunco_time::ControlAnimation) command and\n \
+                 [`PickHandle`](../lunco_workbench_file_dialog/struct.PickHandle.html)"
+            ),
+            " the `ControlAnimation` command and\n `PickHandle`"
+        );
+        assert_eq!(
+            strip_rustdoc_link_targets(" [held for\n readiness](HeldForReadiness), then"),
+            " held for\n readiness, then"
+        );
+    }
+
+    #[test]
+    fn other_text_is_unchanged() {
+        for doc in [
+            " See [the standard](https://openusd.org/release/api/index.html).",
+            " A shortcut [`SaveDocument`] and an index `list[i](x)` stay.",
+            " ```rhai\n let f = table[0](1);\n ```",
+            " ![diagram](diagram.png) and `[f64; 3]` (three values)",
+        ] {
+            assert_eq!(strip_rustdoc_link_targets(doc), doc);
+        }
     }
 }

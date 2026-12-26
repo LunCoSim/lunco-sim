@@ -1,0 +1,66 @@
+#usda 1.0
+(
+    defaultPrim = "Shapes"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Shapes" (
+    doc = "Lint fixture: a USD shape is a leaf, so a shape below a shape is invalid."
+)
+{
+    def Xform "Nested"
+    {
+        def Cylinder "Tire" (
+            doc = "The outer shape."
+        )
+        {
+            uniform token axis = "X"
+            double radius = 0.4
+            double height = 0.3
+            def Cylinder "Hub" (
+                doc = "Fault: a shape directly below a shape."
+            )
+            {
+                uniform token axis = "X"
+                double radius = 0.1
+                double height = 0.32
+            }
+            def Xform "Trim"
+            {
+                def Cube "Bolt" (
+                    doc = "Fault: a shape below a shape, with a plain prim between them."
+                )
+                {
+                    double size = 0.02
+                }
+            }
+        }
+    }
+    def Xform "Grouped" (
+        doc = "Control: the same shapes side by side under one Xform."
+    )
+    {
+        double3 xformOp:translate = (2.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Cylinder "Tire"
+        {
+            uniform token axis = "X"
+            double radius = 0.4
+            double height = 0.3
+        }
+        def Cylinder "Hub"
+        {
+            uniform token axis = "X"
+            double radius = 0.1
+            double height = 0.32
+        }
+        def Xform "Trim"
+        {
+            def Cube "Bolt"
+            {
+                double size = 0.02
+            }
+        }
+    }
+}

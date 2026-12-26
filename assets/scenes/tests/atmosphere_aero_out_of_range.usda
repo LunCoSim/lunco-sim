@@ -1,0 +1,35 @@
+#usda 1.0
+(
+    defaultPrim = "AtmosphereOutOfRange"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "AtmosphereOutOfRange" (
+    doc = "A sweep that leaves the range of the standard atmosphere at 120 km, which stops the run."
+)
+{
+    def Scope "Earth" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Atmosphere/Examples/StandardHeights.mo@
+        custom double outputs:worst = 1.0
+        custom double outputs:height = 0.0
+        custom double parameters:sweep_top = 150000.0
+        custom double parameters:sweep_time = 30.0
+    }
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/atmosphere_aero_out_of_range.rhai@
+    }
+}

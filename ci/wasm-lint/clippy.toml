@@ -2,9 +2,10 @@
 # LunCoSim — clippy config for the WASM-TARGET lint run only
 # ─────────────────────────────────────────────────────────────────────
 #
-# Selected via `CLIPPY_CONF_DIR=ci/wasm-lint` in the `wasm-lint` job of
-# `.github/workflows/lint.yml`. It is NOT used by the normal native run,
-# which reads the workspace-root `clippy.toml`.
+# Selected via `CLIPPY_CONF_DIR=ci/wasm-lint` for a clippy run with
+# `--target wasm32-unknown-unknown`. No workflow makes that run while the web
+# target is deferred. It is NOT used by the normal native run
+# (`scripts/check_lints.sh`), which reads the workspace-root `clippy.toml`.
 #
 # Why a second config: the `std::time::Instant::now` ban is *unenforceable on
 # native*. `web_time` provides its native impl via `pub use std::time::*`, so on
@@ -37,9 +38,9 @@ disallowed-methods = [
     { path = "std::time::Instant::now",  reason = "Use web_time::Instant — std::time::Instant::now() PANICS on wasm32-unknown-unknown" },
 
     # ── Atomic re-parenting of big_space `GridAnchor` entities ─────────
-    { path = "bevy_ecs::system::EntityCommands::add_child", reason = "Re-parenting a GridAnchor must use lunco_core::attach::migrate_to_grid for atomic (ChildOf, CellCoord, Transform) writes." },
+    { path = "bevy_ecs::system::EntityCommands::add_child", reason = "Re-parenting a GridAnchor must use lunco_spatial::attach::migrate_to_grid for atomic (ChildOf, CellCoord, Transform) writes." },
     { path = "bevy_ecs::world::EntityWorldMut::add_child", reason = "See EntityCommands::add_child — same atomicity contract." },
-    { path = "bevy_transform::commands::BuildChildrenTransformExt::set_parent_in_place", reason = "Use lunco_core::attach::migrate_to_grid." },
+    { path = "bevy_transform::commands::BuildChildrenTransformExt::set_parent_in_place", reason = "Use lunco_spatial::attach::migrate_to_grid." },
 
 ]
 

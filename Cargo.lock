@@ -2376,7 +2376,7 @@ dependencies = [
 [[package]]
 name = "bevy_render"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=c7582e05fadde13b9ebd9247a883d4b0edab80d2#c7582e05fadde13b9ebd9247a883d4b0edab80d2"
+source = "git+https://github.com/LunCoSim/bevy?rev=5a51e73a6ed07e22ffd698604c71b3218f2c8f63#5a51e73a6ed07e22ffd698604c71b3218f2c8f63"
 dependencies = [
  "async-channel",
  "bevy_app",
@@ -2536,7 +2536,7 @@ dependencies = [
 [[package]]
 name = "bevy_solari"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=f0c600d3401bff1c9e1520f9ff7d85d69310477b#f0c600d3401bff1c9e1520f9ff7d85d69310477b"
+source = "git+https://github.com/LunCoSim/bevy?rev=0bc23ea003cee6ad1b11c05165e270aefcfe1d02#0bc23ea003cee6ad1b11c05165e270aefcfe1d02"
 dependencies = [
  "bevy_anti_alias",
  "bevy_app",
@@ -9035,6 +9035,7 @@ dependencies = [
  "lunco-assets-core",
  "lunco-assets-path",
  "lunco-celestial",
+ "lunco-celestial-ephemeris",
  "lunco-celestial-spatial-core",
  "lunco-command-contracts",
  "lunco-control-core",
@@ -9061,6 +9062,7 @@ dependencies = [
  "lunco-scripting-rhai-world",
  "lunco-spatial",
  "lunco-telemetry-core",
+ "lunco-time",
  "lunco-twin-journal",
  "lunco-updater",
  "lunco-usd-bevy-runtime",
@@ -9079,6 +9081,7 @@ dependencies = [
  "lunco-assets-core",
  "lunco-assets-runtime",
  "lunco-settings",
+ "strsim",
  "workspace-hack",
 ]
 
@@ -9370,6 +9373,7 @@ dependencies = [
  "crossbeam-channel",
  "crossbeam-queue",
  "lunco-api",
+ "lunco-api-contracts",
  "lunco-api-core",
  "lunco-api-transport",
  "lunco-assets",
@@ -11725,11 +11729,13 @@ dependencies = [
  "bevy",
  "big_space",
  "lunco-camera-core",
+ "lunco-celestial-spatial-core",
  "lunco-command-contracts",
  "lunco-control-core",
  "lunco-core",
  "lunco-core-runtime",
  "lunco-embodiment-core",
+ "lunco-environment",
  "lunco-hooks",
  "lunco-port-core",
  "lunco-render",

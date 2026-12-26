@@ -4,8 +4,9 @@
 //! uploaded. Every [`ShaderMaterial`] whose reflected schema declares
 //! `regolith_detail_on` and whose look binds no authored detail scan receives
 //! the three detail rasters, the tile size and the albedo mean, with
-//! `regolith_detail_on = 1`. A material with an authored detail scan keeps it
-//! and gets `regolith_detail_on = 0`, so its own detail weights apply.
+//! `regolith_detail_on = 1`. The shader then scales that detail by the look's
+//! authored `regolith_detail_strength`. A material with an authored detail scan
+//! keeps it and gets `regolith_detail_on = 0`, so its own detail weights apply.
 //!
 //! The binder reacts to material asset events (creation, schema reflection, a
 //! look rebuild) and sweeps every material once when the resource is replaced

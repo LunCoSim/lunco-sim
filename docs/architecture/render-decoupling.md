@@ -28,8 +28,9 @@ validation remain render-owned.
 
 [`scripts/check_render_decoupling.sh`](../../scripts/check_render_decoupling.sh) enforces all of the
 above. **Run it after any dependency change; do not delete it** — see
-[Why this needs a machine, not vigilance](#why-this-needs-a-machine-not-vigilance). No workflow
-invokes it, so it is a gate only when something calls it.
+[Why this needs a machine, not vigilance](#why-this-needs-a-machine-not-vigilance). The nightly
+tests workflow (`.github/workflows/tests.yml`, `checks` job) runs it once a night on `main`; no
+workflow runs it on a push or a pull request.
 
 **Goal:** a headless build (`--no-ui`, the wasm worker, every integration test) that does not link
 wgpu, naga, or `bevy_render` — achieved **without a single `#[cfg(feature = "render")]` inside domain
@@ -99,6 +100,18 @@ same authored selection and origin contract without a workbench; its capture
 image stands in for the window, and the selected authored camera, which holds
 a lease on that image, draws it. The render-free
 headless host does not require a presentation camera.
+
+The World that draws the scene also decides where an entity is on screen. A
+simulation script's `viewport_position(id)` adds the entity to
+`ViewportPositionRequests` (`lunco-camera-core`); the feed carries the request
+set to the window as `RequestedViewportPositions`. After transform propagation
+the window projects those entities with `Camera::world_to_viewport`, camera and
+entity at the poses of the same frame, and sends the result in
+`PresentSceneCamera` with the revision of the request set it answers. The
+simulation ignores an answer to another revision. It never combines its own
+pose of an entity with the camera of an earlier frame. A request is dropped
+with the scene, or after 300 simulation updates without a read
+(`retire_after_updates`).
 
 ## Live camera observations
 

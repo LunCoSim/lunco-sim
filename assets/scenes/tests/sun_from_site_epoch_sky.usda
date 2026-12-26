@@ -1,0 +1,18 @@
+#usda 1.0
+(
+    defaultPrim = "SunFromSiteEpoch"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The site and date of sun_from_site_epoch.usda with the solar system: the celestial Sun body stands in the same direction."
+)
+
+def Xform "SunFromSiteEpoch" (
+    prepend references = @lunco://scenes/tests/sun_from_site_epoch.usda@</SunFromSiteEpoch>
+)
+{
+    def "SolarSystem" (
+        prepend references = @lunco://celestial/solar_system.usda@</SolarSystem>
+    )
+    {
+    }
+}

@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    defaultPrim = "InertiaPrincipalAxesUnpairedLint"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "InertiaPrincipalAxesUnpairedLint" (
+    doc = "Runner of the lint gate for physics:diagonalInertia and physics:principalAxes authored one without the other."
+)
+{
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/inertia_principal_axes_unpaired_lint.rhai@
+    }
+}

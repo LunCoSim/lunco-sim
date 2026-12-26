@@ -220,16 +220,23 @@ target/debug/luncosim [FLAGS]
 
 ### Flags
 
-`luncosim --help` prints this same list — it is generated from the flags the binary
-actually parses, so prefer it if this table and the binary ever disagree.
+`luncosim --help` lists every launch option; it is printed from the list the launcher
+checks a command line against (`lunco_luncosim_core::launch_options`). An argument that
+is no option in that list and no value of one ends the launch with exit code 1, and the
+message names the closest option, if there is one. An option and its value are separate
+arguments: `--camera Sweep`, not `"--camera Sweep"` (`--camera=Sweep` works too).
 
 | Flag | Description |
 |---|---|
 | `-h`, `--help` | Print usage and exit, without launching the simulator. |
+| `-V`, `--version` | Print the version and build identity and exit. |
 | `--no-ui` | Run headless — no window, no GPU. Also via `LUNCO_NO_UI=1`. |
 | `--headless-max-speed` | With `--no-ui` (or the headless server launcher), run the fixed simulation lattice as fast as the CPU and causal participants permit. This removes wall-clock pacing; it does not bypass the co-simulation barrier. |
 | `--api [PORT]` | Enable the HTTP API server. Default port is 4101. **Not implied by `--no-ui`**: without this flag there is no API port at all. |
 | `--scene <PATH>` | Load a specific USD scene from a relative or absolute filesystem path. Startup resolves its owning root and mounts it through the canonical `twin://` address, and opens the simulator in the **View** perspective even if that Twin was last left in Design/Lunica. Without it, luncosim starts with an empty persistent world shell. |
+| `--twin <DIR>` | Open this Twin folder: with `--scene FILE` the scene `FILE` inside it, alone the Twin's `[usd] default_scene`. |
+| `--camera <NAME>` | Show and record the scene through this camera: its full USD prim path or its leaf name. A name the startup scene does not have ends the run. |
+| `--set <PRIM.ATTRIBUTE=VALUE>` | Start the startup scene with another value of an attribute it authors, for this run only. May be given several times. |
 | `--no-load-default-scene` | Disable automatic default-scene loading for Twins opened in this run. An explicit `--scene` still opens. |
 | `--load-default-scene` | Enable automatic default-scene loading for Twins opened in this run. Overrides saved preferences. |
 | `--render-profile <standard\|fast>` | Select the startup compatibility profile. `fast` uses unlit, texture-free materials and disables HDR, bloom, and MSAA. |
@@ -237,13 +244,20 @@ actually parses, so prefer it if this table and the binary ever disagree.
 | `--record-offline <dir\|out.mp4>` | Arm a GPU-backed PNG sequence or direct video recording; offscreen captures begin after the authored scene is presentable. |
 | `--record-fps <N>` | Set the recorded output rate; requires `--record-offline`. Defaults to 60. |
 | `--record-frames <N>` | Stop a one-shot recording after `N` frames; requires `--record-offline`. |
-| `--record-size <WxH>` | Set the offscreen render target size. Defaults to 1280x720. |
+| `--record-size <WxH>` | Set the offscreen render target size. Defaults to 1280x720. A bad value ends the run with exit code 1. |
+| `--record-preset <ultrafast\|veryfast\|medium>` | H.264 preset of a direct video take. Defaults to `ultrafast`. |
+| `--record-at <T1,T2,...>` | Take one picture at each of these simulation times (seconds since the scene's start, ascending), then stop; requires `--record-offline` and excludes `--record-frames`. |
+| `--record-allow-sleep` | Let the computer go to sleep during a take. Without it a take keeps the computer awake. |
+| `--record-profile` | Log, when the take ends, where it spent its time. |
+| `--windowed-ui` | Keep the title bar, dock and workbench panels in a recording taken from the window. |
+| `--vertical` | Open the window at 540x960, for vertical output. |
+| `--datasets` | With `--no-ui` or `luncosim-server`: install dataset provisioning. A run with the GPU always has it. |
 | `--offscreen` | Use the GPU-backed windowless capture path; combine with `--record-offline` for a one-shot take. |
 | `--vsync` | Pace presentation to the display refresh (FIFO). Without it the window presents uncapped (Mailbox, falling back to Immediate and then FIFO). |
 | `--no-throttle` | Disable background throttling. The window will update at full rate even when unfocused. |
 | `--log-diag` | Enable Bevy's `LogDiagnosticsPlugin` to print FPS, FrameTime, and physics stats to the console. |
 | `--console` | Windows desktop builds: enable the debug console for this launch without changing the saved preference. |
-| `--window-pos <SPEC>` | Force the OS window to a specific screen region (e.g., `1920x1080+0+0`). |
+| `--window-pos <SPEC>` | Place the OS window on a part of the screen: `left`, `right`, `top-left`, `top-right`, `bottom-left` or `bottom-right`. X11 only. |
 | `--host [PORT]` | Start a networked listen-server. Default port is 5888. |
 | `--connect <ADDR>` | Connect to a networked server via WebTransport. An `ADDR` with no port implies `:5888`; a bare IP skips TLS validation (LAN/dev). |
 | `--cert <PATH>` | TLS certificate for `--host`: a certbot live dir, or a cert file (then pair with `--key`). Omit both for a dev self-signed cert. See [OPS](OPS.md). |
@@ -252,6 +266,21 @@ actually parses, so prefer it if this table and the binary ever disagree.
 Measuring FPS? Always pass `--no-throttle` and do not pass `--vsync` — otherwise
 you are timing the unfocused power-save throttle or the display refresh, not
 the renderer.
+
+### Sun over a place
+
+`luncosim sun` answers from the ephemeris and exits; it opens no window and
+loads no scene:
+
+```bash
+luncosim sun --lat DEG --lon DEG --utc YYYY-MM-DDTHH:MM:SSZ [--body moon|earth]
+```
+
+It prints the Sun's azimuth (degrees clockwise from north), its elevation, and
+the `lunco:time:epochJd` to author for that moment. `--body` defaults to `moon`.
+A missing or bad argument ends it with exit code 2. A scene that authors that
+epoch and a site anchor there is lit from that direction; see
+[the Sun of a dated site](../../architecture/23-domain-environment.md#the-sun-of-a-dated-site).
 
 ### Windows debug console
 

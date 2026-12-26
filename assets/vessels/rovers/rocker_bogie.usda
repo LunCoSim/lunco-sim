@@ -23,6 +23,18 @@ def Xform "RockerBogie" (
     double outputs:heading_fl = 0.0
     double outputs:heading_fr = 0.0
     double outputs:brake = 0.0
+    custom double outputs:gear_overload_FL
+    double outputs:gear_overload_FL.connect = </RockerBogie/RockerL/Gearbox_FL.outputs:overload_ratio>
+    custom double outputs:gear_overload_FR
+    double outputs:gear_overload_FR.connect = </RockerBogie/RockerR/Gearbox_FR.outputs:overload_ratio>
+    custom double outputs:gear_overload_ML
+    double outputs:gear_overload_ML.connect = </RockerBogie/BogieL/Gearbox_ML.outputs:overload_ratio>
+    custom double outputs:gear_overload_RL
+    double outputs:gear_overload_RL.connect = </RockerBogie/BogieL/Gearbox_RL.outputs:overload_ratio>
+    custom double outputs:gear_overload_MR
+    double outputs:gear_overload_MR.connect = </RockerBogie/BogieR/Gearbox_MR.outputs:overload_ratio>
+    custom double outputs:gear_overload_RR
+    double outputs:gear_overload_RR.connect = </RockerBogie/BogieR/Gearbox_RR.outputs:overload_ratio>
     variantSet "power" = {
         "infinite" {
             uniform token collection:components:expansionRule = "explicitOnly"
@@ -1614,5 +1626,64 @@ def Xform "RockerBogie" (
     )
     {
         custom double3 xformOp:translate = (0.0, 1.18, -0.6)
+    }
+    def "DrivetrainProtection" (
+        prepend references = @lunco://components/mobility/drivetrain_protection.usda@</DrivetrainProtection>
+    )
+    {
+        def LunCoEvent "Overload_FL"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </RockerBogie.outputs:gear_overload_FL>
+        }
+        def LunCoEvent "Overload_FR"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </RockerBogie.outputs:gear_overload_FR>
+        }
+        def LunCoEvent "Overload_ML"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </RockerBogie.outputs:gear_overload_ML>
+        }
+        def LunCoEvent "Overload_RL"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </RockerBogie.outputs:gear_overload_RL>
+        }
+        def LunCoEvent "Overload_MR"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </RockerBogie.outputs:gear_overload_MR>
+        }
+        def LunCoEvent "Overload_RR"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </RockerBogie.outputs:gear_overload_RR>
+        }
     }
 }

@@ -62,7 +62,7 @@ pub use directions::{
     CelestialSourceClassification, DirectionResolutionError, DirectionSourceId, DirectionTargetId,
     DirectionTargetRadius, EARTH_DIRECTION_SOURCE, EnvironmentDirections, FramedDirection,
     PhysicalPresence, ResolvedSight, ResolvedSun, SUN_DIRECTION_SOURCE, SightLine,
-    resolve_direction_for_frame, resolve_probe_suns, resolve_sight_lines,
+    SiteSunDirection, resolve_direction_for_frame, resolve_probe_suns, resolve_sight_lines,
 };
 pub use occlusion::{CelestialOccluder, fraction_clear_of_body};
 
@@ -714,7 +714,7 @@ pub fn update_environment_light(
     scene_mount: Option<Res<lunco_core::SceneMountState>>,
     poses: SimulationPoseQuery<Without<DirectionalLight>>,
     q_direction_targets: Query<(Entity, &DirectionTargetId)>,
-    q_classifications: Query<&CelestialSourceClassification>,
+    q_classifications: Query<(&CelestialSourceClassification, Has<SiteSunDirection>)>,
     mounted_lights: solar::MountedDirectionalLights,
     mut suns: Query<
         (
@@ -805,12 +805,14 @@ pub fn update_environment_light(
             .as_deref()
             .and_then(|mount| mount.active_root())
             .ok_or("No active scene")?;
-        if q_classifications
+        let (source, aimed_by_site) = q_classifications
             .get(root)
-            .map_err(|_| "Scene Sun source has not been classified")?
-            .has_source
-        {
+            .map_err(|_| "Scene Sun source has not been classified")?;
+        if source.has_source {
             return Err("Celestial bodies own Sun direction and illuminance in this scene".into());
+        }
+        if direction_requested && aimed_by_site {
+            return Err("The scene's site and epoch own the Sun direction".into());
         }
     }
     let direction = if direction_requested {

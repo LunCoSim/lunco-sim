@@ -736,6 +736,14 @@ fn point_selection_preserved_possession(me) {
     }
 }
 
+// The window answers a position request with a later frame.
+fn route_markers_are_projected(me) {
+    this.waiting_for = "the viewport positions of P0 and P1";
+    let first = viewport_position(this.marker);
+    let second = viewport_position(find_path_in_document(this.doc, ROUTE + "/P1/Dome"));
+    first != () && second != ()
+}
+
 fn move_pointer_to_p1(me) {
     let second_marker = viewport_position(
         find_path_in_document(this.doc, ROUTE + "/P1/Dome"),
@@ -1346,6 +1354,7 @@ fn route_interaction_tree() {
         wait_until(Fn("p0_is_selected")),
         once(Fn("point_selection_preserved_possession")),
         check(Fn("test_state_is_valid")),
+        wait_until(Fn("route_markers_are_projected")),
         once(Fn("move_pointer_to_p1")),
         next_input_frame(),
         check(Fn("selection_did_not_arm_move")),

@@ -53,7 +53,7 @@ bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "994611cd8cf2d28695
 bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "b33d65990122c80aa73f835cd0c77d5a22ab4dd0", default-features = false, features = ["mesh_picking"] }
 bevy_platform = { version = "0.20", features = ["bytemuck", "futures-lite", "serialize"] }
 bevy_reflect = { version = "0.20", features = ["glam", "smol_str", "uuid", "wgpu-types"] }
-bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "c7582e05fadde13b9ebd9247a883d4b0edab80d2", default-features = false, features = ["morph", "multi_threaded", "serialize"] }
+bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "5a51e73a6ed07e22ffd698604c71b3218f2c8f63", default-features = false, features = ["morph", "multi_threaded", "serialize"] }
 bevy_shape = { version = "0.20", features = ["approx", "bevy_reflect", "serialize"] }
 bevy_tasks = { version = "0.20", features = ["multi_threaded"] }
 bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "d4f5a14a2f98097f93b68a6db0ab96bfdb022163", default-features = false, features = ["default_font", "system_clipboard"] }
@@ -194,7 +194,7 @@ bevy_picking = { git = "https://github.com/LunCoSim/bevy", rev = "b33d65990122c8
 bevy_platform = { version = "0.20", features = ["bytemuck", "futures-lite", "serialize"] }
 bevy_reflect = { version = "0.20", features = ["glam", "smol_str", "uuid", "wgpu-types"] }
 bevy_reflect_derive = { version = "0.20", features = ["auto_register_inventory"] }
-bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "c7582e05fadde13b9ebd9247a883d4b0edab80d2", default-features = false, features = ["morph", "multi_threaded", "serialize"] }
+bevy_render = { git = "https://github.com/LunCoSim/bevy", rev = "5a51e73a6ed07e22ffd698604c71b3218f2c8f63", default-features = false, features = ["morph", "multi_threaded", "serialize"] }
 bevy_shape = { version = "0.20", features = ["approx", "bevy_reflect", "serialize"] }
 bevy_tasks = { version = "0.20", features = ["multi_threaded"] }
 bevy_text = { git = "https://github.com/LunCoSim/bevy", rev = "d4f5a14a2f98097f93b68a6db0ab96bfdb022163", default-features = false, features = ["default_font", "system_clipboard"] }

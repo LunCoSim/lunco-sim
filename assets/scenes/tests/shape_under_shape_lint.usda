@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    defaultPrim = "ShapeUnderShapeLint"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "ShapeUnderShapeLint" (
+    doc = "Runner of the lint gate for a shape authored below another shape."
+)
+{
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/shape_under_shape_lint.rhai@
+    }
+}

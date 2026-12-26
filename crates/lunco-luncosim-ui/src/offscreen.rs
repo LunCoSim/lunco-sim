@@ -78,6 +78,16 @@ impl Plugin for LunCoSimOffscreenPlugin {
         app.add_plugins(lunco_status_core::status_bus::StatusBusPlugin);
         app.add_plugins(lunco_capture::screenshot::ScreenshotPlugin);
 
+        // GPU health and presentation recovery, which the window gets from
+        // `WorkbenchPlugin`. A lost device or a persistent GPU failure becomes
+        // a presentation fault here too, and that fault ends a take with its
+        // reason and an error exit instead of leaving it to a panic.
+        lunco_render_recovery::install_wgpu_error_handler(app);
+        app.add_systems(
+            lunco_core::SceneTeardown,
+            lunco_render_recovery::reset_render_recovery,
+        );
+
         // No winit event loop, so tick the app ourselves, without a wait. A
         // take is not paced by this loop: `drive_offline_clock` grants the
         // simulation one step per picture, the capture image is drawn only in
@@ -212,8 +222,20 @@ fn copy_offscreen_render_readiness_to_main_world(
 /// Create the offscreen render-target image and expose it to the recorder as
 /// [`lunco_capture::screenshot::OfflineCaptureTarget`].
 #[cfg(feature = "api-transport")]
-fn setup_offscreen_target(mut images: ResMut<Assets<bevy::image::Image>>, mut commands: Commands) {
-    let (width, height) = parse_record_size();
+fn setup_offscreen_target(
+    mut images: ResMut<Assets<bevy::image::Image>>,
+    mut exit: bevy::ecs::message::MessageWriter<bevy::app::AppExit>,
+    mut commands: Commands,
+) {
+    let args: Vec<String> = std::env::args().collect();
+    let (width, height) = match parse_record_size(&args) {
+        Ok(size) => size,
+        Err(error) => {
+            error!("[offscreen] {error}");
+            exit.write(bevy::app::AppExit::error());
+            return;
+        }
+    };
     let mut image = bevy::image::Image::new_target_texture(
         width,
         height,
@@ -264,7 +286,9 @@ fn retarget_cameras_to_offscreen(
         let owned = previous.is_some_and(|owner| owner.matches_target(rt));
         if !matches!(*rt, bevy::camera::RenderTarget::Window(_)) && !owned {
             if previous.is_some() {
-                commands.entity(entity).try_remove::<OffscreenPresentationLease>();
+                commands
+                    .entity(entity)
+                    .try_remove::<OffscreenPresentationLease>();
             }
             continue;
         }
@@ -291,23 +315,67 @@ fn retarget_cameras_to_offscreen(
     }
 }
 
-/// Parse `--record-size WxH`; default 1280x720 — the resolution the windowed
-/// luncosim authors for its window (see `default_plugins`), so offscreen
-/// recordings match windowed ones by default.
+/// Parse `--record-size WxH`: the size of the offscreen target in pixels.
+/// Without the option it is 1280x720, the resolution the windowed luncosim
+/// authors for its window (see `default_plugins`), so offscreen recordings
+/// match windowed ones. A value that is not two positive whole numbers is an
+/// error; no other size stands in for it.
 #[cfg(feature = "api-transport")]
-fn parse_record_size() -> (u32, u32) {
-    let args: Vec<String> = std::env::args().collect();
-    for i in 0..args.len() {
-        if args[i] == "--record-size" {
-            if let Some(spec) = args.get(i + 1) {
-                if let Some((w, h)) = spec.split_once('x') {
-                    if let (Ok(w), Ok(h)) = (w.trim().parse(), h.trim().parse()) {
-                        return (w, h);
-                    }
-                }
-                warn!("--record-size expects WxH (e.g. 1920x1080), got {spec:?} — using 1280x720");
-            }
+pub(crate) fn parse_record_size(args: &[String]) -> Result<(u32, u32), String> {
+    let mut size = (1280, 720);
+    let mut index = 0;
+    while index < args.len() {
+        if args[index] != "--record-size" {
+            index += 1;
+            continue;
+        }
+        index += 1;
+        let value = args.get(index).map(String::as_str).unwrap_or_default();
+        size = value
+            .split_once('x')
+            .and_then(|(width, height)| {
+                Some((
+                    width.trim().parse::<u32>().ok()?,
+                    height.trim().parse::<u32>().ok()?,
+                ))
+            })
+            .filter(|(width, height)| *width > 0 && *height > 0)
+            .ok_or_else(|| {
+                format!(
+                    "`--record-size` needs a size in pixels as WxH, such as 1920x1080, got `{value}`"
+                )
+            })?;
+        index += 1;
+    }
+    Ok(size)
+}
+
+#[cfg(all(test, feature = "api-transport"))]
+mod tests {
+    use super::parse_record_size;
+
+    fn args(args: &[&str]) -> Vec<String> {
+        args.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    #[test]
+    fn record_size_is_parsed_or_refused() {
+        assert_eq!(parse_record_size(&args(&["luncosim"])), Ok((1280, 720)));
+        assert_eq!(
+            parse_record_size(&args(&["luncosim", "--record-size", "1920x1080"])),
+            Ok((1920, 1080))
+        );
+        for bad in [
+            vec!["luncosim", "--record-size"],
+            vec!["luncosim", "--record-size", "1920"],
+            vec!["luncosim", "--record-size", "1920x"],
+            vec!["luncosim", "--record-size", "0x720"],
+            vec!["luncosim", "--record-size", "wide"],
+            vec!["luncosim", "--record-size", "1920*1080"],
+            vec!["luncosim", "--record-size", "--offscreen"],
+        ] {
+            let error = parse_record_size(&args(&bad)).expect_err("a bad size is refused");
+            assert!(error.contains("--record-size"), "{bad:?}: {error}");
         }
     }
-    (1280, 720)
 }

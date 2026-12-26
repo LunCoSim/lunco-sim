@@ -474,6 +474,27 @@ manifest-declared `required = true` failure blocks that seam. Deterministic
 hooks can be installed from an authored manifest only when the manifest opts
 into `deterministic = true`; an inline binding cannot claim convergence.
 
+### Control release
+
+`control.input.release(ctx: Map) -> Map` chooses the setpoints of a vessel when a
+session gives up control of it.
+
+| Fact | Contract |
+|---|---|
+| Owner | `lunco-cosim` |
+| Input | `target` (global id), `claimed` (a session owns the target now), `inputs` (present value of each command input) and `rest` (its authored rest value) |
+| Output | a map of declared input names to finite setpoints; an empty map writes nothing |
+| Consumer | `lunco-cosim` validates the map as a `SetPorts` write and commits it as program setpoints at the release's tick |
+| Installation | the application manifest installs `assets/scripting/policy/control_release.rhai`; a mounted Twin may replace it |
+| Lifecycle | once per committed control release (a released claim, a possession handoff or a lost connection), after the session's holds are cleared, in the core simulation route and `Behavior` phase. It does not run on a network client, which receives the host's setpoints, or for the `ReleasePort` and `ReleaseControl` commands, which only clear holds |
+| Failure | optional and deterministic. Without a policy the release only clears holds. A fault, an undeclared input or a value that is not finite raises a runtime error, writes nothing, and the release stands |
+| Test | `assets/scenarios/tests/parking_tall_vehicle.rhai` |
+
+The shipped policy parks every vessel that has a `brake` command input: it sets
+`brake` to 1.0, and `throttle` and `steer` to their rest values. It writes nothing
+when another session has claimed the vessel, when the vessel's
+`autopilot_enable` input is above 0.5, or when it has no `brake` input.
+
 ## Runtime execution context
 
 Scheduled owners pass a typed `RuntimeExecutionContext` with each hook call.

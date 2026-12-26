@@ -85,6 +85,20 @@ pub struct SiteFrame {
 }
 
 impl SiteFrame {
+    /// The site frame of `anchor`, unless its body is not in the registry.
+    pub fn of_anchor(
+        anchor: &GeodeticAnchor,
+        bodies: &crate::registry::CelestialBodyRegistry,
+    ) -> Option<Self> {
+        let body = bodies.get(anchor.body)?;
+        Some(Self {
+            body_id: body.ephemeris_id,
+            body_name: body.name.clone(),
+            radius_m: body.radius_m,
+            anchor: anchor.geodetic,
+        })
+    }
+
     fn tangent(&self) -> LocalTangentFrame {
         LocalTangentFrame::body_fixed(&self.anchor, self.radius_m)
     }
@@ -113,14 +127,7 @@ impl SceneSite<'_, '_> {
     /// The site frame, unless the scene does not have exactly one `SiteAnchor`
     /// on a body in the registry.
     pub fn frame(&self) -> Option<SiteFrame> {
-        let anchor = self.anchors.single().ok()?;
-        let body = self.bodies.get(anchor.body)?;
-        Some(SiteFrame {
-            body_id: body.ephemeris_id,
-            body_name: body.name.clone(),
-            radius_m: body.radius_m,
-            anchor: anchor.geodetic,
-        })
+        SiteFrame::of_anchor(self.anchors.single().ok()?, &self.bodies)
     }
 }
 
@@ -404,6 +411,47 @@ pub fn solar_tangent_frame(
         .transformed(body_rotation(desc, epoch_jd), body_center_solar)
 }
 
+/// Unit direction from a geodetic point on `site_body` to the centre of the body
+/// `target` (NAIF id) at `epoch_jd` (TDB), in the point's local axes:
+/// East = +X, Up = +Y, North = −Z. It is the geometric direction, without
+/// light time or aberration. `None` when the provider has no position for
+/// either body at that epoch, or the target centre is the point itself.
+pub fn site_direction_to_body(
+    provider: &dyn crate::ephemeris::EphemerisProvider,
+    site_body: &BodyDescriptor,
+    site: &Geodetic,
+    target: i32,
+    epoch_jd: f64,
+) -> Option<DVec3> {
+    let solar_position = |body: i32| {
+        provider
+            .global_position(body, epoch_jd)
+            .map(|position| crate::coords::ecliptic_to_bevy(position).raw())
+    };
+    let frame = solar_tangent_frame(
+        site_body,
+        site,
+        solar_position(site_body.ephemeris_id)?,
+        epoch_jd,
+    );
+    let to_target = (solar_position(target)? - frame.origin).try_normalize()?;
+    (frame.frame_to_scene_rotation() * to_target).try_normalize()
+}
+
+/// Azimuth and elevation, in degrees, of a unit direction given in site axes
+/// (East = +X, Up = +Y, North = −Z). Azimuth runs clockwise from north through
+/// east, in `0..360`; elevation is the angle above the local horizon.
+pub fn site_direction_azimuth_elevation_deg(direction: DVec3) -> (f64, f64) {
+    (
+        direction
+            .x
+            .atan2(-direction.z)
+            .to_degrees()
+            .rem_euclid(360.0),
+        direction.y.clamp(-1.0, 1.0).asin().to_degrees(),
+    )
+}
+
 /// Segment–sphere occlusion: does the open interior of `p1→p2` dip inside the
 /// sphere at `center` with radius `radius_m`? Endpoints on (or above) the
 /// surface never occlude themselves: the closest-approach parameter clamps to
@@ -496,6 +544,33 @@ pub fn segment_hits_obb(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn site_axes_map_to_compass_azimuth_and_elevation() {
+        let close = |actual: (f64, f64), expected: (f64, f64)| {
+            assert!(
+                (actual.0 - expected.0).abs() < 1e-9 && (actual.1 - expected.1).abs() < 1e-9,
+                "{actual:?} != {expected:?}"
+            );
+        };
+        close(
+            site_direction_azimuth_elevation_deg(DVec3::NEG_Z),
+            (0.0, 0.0),
+        );
+        close(site_direction_azimuth_elevation_deg(DVec3::X), (90.0, 0.0));
+        close(site_direction_azimuth_elevation_deg(DVec3::Z), (180.0, 0.0));
+        close(
+            site_direction_azimuth_elevation_deg(DVec3::NEG_X),
+            (270.0, 0.0),
+        );
+        let (_, elevation) = site_direction_azimuth_elevation_deg(DVec3::Y);
+        assert!((elevation - 90.0).abs() < 1e-9, "{elevation}");
+        let north_east_up = DVec3::new(1.0, 2.0_f64.sqrt(), -1.0).normalize();
+        close(
+            site_direction_azimuth_elevation_deg(north_east_up),
+            (45.0, 45.0),
+        );
+    }
 
     #[test]
     fn great_circle_distance_matches_reference_values() {

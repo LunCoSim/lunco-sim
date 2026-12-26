@@ -23,18 +23,35 @@ pub struct OpenUsdSourceDocument {
 }
 
 /// Bring back a document of an earlier session from its saved buffer under the
-/// identity `doc`, admitted under `owner`. `dirty` records unsaved edits.
+/// reserved identity `doc`, admitted under `owner`. `dirty` records unsaved
+/// edits.
 ///
-/// A document that already has the file open under `doc` takes the buffer
-/// unless it has unsaved edits of its own. The file being open under another
-/// identity is an error.
+/// A file or bundled source that is already open keeps its one document, under
+/// whatever identity it has. That document takes the saved buffer only when
+/// the buffer holds unsaved edits and the open document has none. A restore
+/// whose `owner` is no longer current is refused. [`UsdDocumentRestored`]
+/// answers every restore with the open document or the reason there is none.
 #[Command(simulation)]
 pub struct RestoreUsdDocument {
+    /// Identity reserved by the caller.
     pub doc: DocumentId,
+    /// Saved USDA text.
     pub source: String,
+    /// Where the document came from.
     pub origin: RestoredOrigin,
+    /// Lifetime the document is admitted under.
     pub owner: RestoredOwner,
+    /// Whether the saved text holds unsaved edits.
     pub dirty: bool,
+}
+
+/// The outcome of a [`RestoreUsdDocument`].
+#[derive(bevy::prelude::Event, Clone, Debug)]
+pub struct UsdDocumentRestored {
+    /// Identity the command reserved.
+    pub requested: DocumentId,
+    /// The open document, or why there is none.
+    pub result: Result<DocumentId, String>,
 }
 
 /// Write a complete USD text layer to a file, in one step.

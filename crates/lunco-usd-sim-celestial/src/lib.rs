@@ -30,9 +30,14 @@
 //! it grounds every scene-local endpoint (rover masts) on the body. A scene
 //! containing the Moon and one lunar DEM derives this same site frame from
 //! DEM coordinates when no root anchor is authored; omitted coordinates are zero.
+//!
+//! A scene that authors an anchor and an epoch but declares no celestial body
+//! still has a date and a place: [`SiteSun`] gives its Sun direction.
 
 mod annotation;
 
+use bevy::ecs::system::SystemParam;
+use bevy::math::DVec3;
 use bevy::prelude::*;
 use lunco_hooks::HookValue as H;
 
@@ -71,9 +76,103 @@ impl Plugin for SceneTimeSelectionPlugin {
     }
 }
 
+/// Systems of a simulation step that read [`SiteSun`]. They run after the step
+/// has published its own [`CelestialTime`](lunco_time::CelestialTime), so each
+/// step aims the Sun at its own moment.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SiteSunSet;
+
+/// The Sun of a scene that knows its date and its place but declares no
+/// celestial body: the site anchor names the body, latitude and longitude, and
+/// the shared celestial time names the moment.
+#[derive(SystemParam)]
+pub struct SiteSun<'w, 's> {
+    scene_time: Option<Res<'w, lunco_time::SceneTimeState>>,
+    time: Option<Res<'w, lunco_time::CelestialTime>>,
+    ephemeris: Option<Res<'w, lunco_celestial::EphemerisResource>>,
+    bodies: Option<Res<'w, lunco_celestial::CelestialBodyRegistry>>,
+    sites: Query<
+        'w,
+        's,
+        (
+            &'static GeodeticAnchor,
+            &'static lunco_environment::CelestialSourceClassification,
+        ),
+        With<SiteAnchor>,
+    >,
+}
+
+/// What [`SiteSun`] knows about one scene root.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SiteSunSample {
+    /// The scene authors no epoch or no site anchor, or its declared bodies own
+    /// the Sun.
+    NotDeclared,
+    /// The scene is choosing its epoch, and the simulation waits for it.
+    Pending,
+    /// Unit direction toward the Sun in site axes: East = +X, Up = +Y,
+    /// North = −Z.
+    Direction(DVec3),
+    /// The scene declares a date and a place the ephemeris cannot answer for.
+    Unavailable(String),
+}
+
+impl SiteSun<'_, '_> {
+    /// The Sun of the scene mounted at `root` at the current celestial time.
+    pub fn sample(&self, root: Entity) -> SiteSunSample {
+        let Ok((anchor, source)) = self.sites.get(root) else {
+            return SiteSunSample::NotDeclared;
+        };
+        let Some(scene_time) = self.scene_time.as_deref().filter(|_| !source.has_source) else {
+            return SiteSunSample::NotDeclared;
+        };
+        if scene_time.holds_simulation() {
+            return SiteSunSample::Pending;
+        }
+        if !scene_time
+            .selection
+            .is_some_and(|selection| selection.source == "authored")
+        {
+            return SiteSunSample::NotDeclared;
+        }
+        let (Some(time), Some(ephemeris), Some(bodies)) = (
+            self.time.as_deref(),
+            self.ephemeris.as_deref(),
+            self.bodies.as_deref(),
+        ) else {
+            return SiteSunSample::Unavailable(
+                "no ephemeris is installed to aim the Sun for the scene's epoch and anchor".into(),
+            );
+        };
+        let Some(body) = bodies.get(anchor.body) else {
+            return SiteSunSample::Unavailable(format!(
+                "the site anchor names body {}, which the celestial catalog does not have",
+                anchor.body
+            ));
+        };
+        lunco_celestial::site_direction_to_body(
+            ephemeris.provider.as_ref(),
+            body,
+            &anchor.geodetic,
+            lunco_celestial::ephemeris_id::SUN,
+            time.epoch_jd,
+        )
+        .map_or_else(
+            || {
+                SiteSunSample::Unavailable(format!(
+                    "the ephemeris has no Sun direction from {} at the scene's epoch",
+                    body.name
+                ))
+            },
+            SiteSunSample::Direction,
+        )
+    }
+}
+
 impl Plugin for CelestialProjectionPlugin {
     fn build(&self, app: &mut App) {
         app.configure_sets(Update, CelestialProjectionSet::Projection)
+            .configure_sets(FixedUpdate, SiteSunSet.after(lunco_time::StepTimeSet))
             .init_resource::<lunco_time::SceneTimeState>()
             .init_resource::<PendingCelestialProjection>()
             .add_observer(queue_celestial_projection_on_prim_insert)

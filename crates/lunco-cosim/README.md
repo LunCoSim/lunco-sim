@@ -109,8 +109,11 @@ writes and fast-path input locators, so a lower owner cannot receive a write
 after the selected owner refuses it. Session capture retains the lifecycle
 hold-release record at its commit when active. A missing stable target, scene
 generation, tick, or shared order stamp reports a runtime error and keeps the
-existing holds. The release never writes replacement endpoint values or
-changes velocity.
+existing holds. The release itself writes no endpoint value and changes no
+velocity. After it, the optional
+[`control.input.release`](../../docs/architecture/hook-policies.md#control-release)
+policy may return setpoints; they pass the same validation as `SetPorts` and
+commit at the same tick.
 
 `SetPortsBatch` writes inputs on 2 to 256 stable targets as one session-input
 transaction. The host requires ownership of every target. All target identities,

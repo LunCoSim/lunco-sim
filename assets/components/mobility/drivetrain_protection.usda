@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    defaultPrim = "DrivetrainProtection"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Scope "DrivetrainProtection" (
+    doc = "Pauses the vehicle above it when a gearbox exceeds its torque rating. The vehicle root exposes each gearbox as outputs:gear_overload_<wheel> and adds one LunCoEvent named drivetrain_overload per output to this scope."
+)
+{
+    def Scope "OverloadPolicy" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scripting/policy/drivetrain_overload.rhai@
+    }
+}

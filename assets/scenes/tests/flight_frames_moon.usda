@@ -1,0 +1,38 @@
+#usda 1.0
+(
+    defaultPrim = "FlightFramesMoon"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "FlightFramesMoon" (
+    doc = "A circular orbit of the Moon flown in turning and in fixed axes, against its closed form."
+)
+{
+    def Scope "Orbit" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Flight/Examples/LowLunarOrbit.mo@
+        uniform double lunco:program:solverTolerance = 1e-10
+        custom double outputs:separation = 0.0
+        custom double outputs:circle_error = 0.0
+        custom double outputs:period_s = 0.0
+        custom double outputs:round_trip = 0.0
+        custom double outputs:height_km = 0.0
+        custom double outputs:longitude = 0.0
+    }
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/flight_frames_moon.rhai@
+    }
+}

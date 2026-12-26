@@ -1,0 +1,174 @@
+#usda 1.0
+(
+    defaultPrim = "CameraAimed"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "CameraAimed" (
+    doc = "Aimed cameras around a target that drifts without gravity. Each camera states one way to keep the target in the picture: standing, framed, beside the target, rigid with a turned mount, level with the target's own up, level with the local vertical of a body, and at an offset in that body's local vertical frame. One camera names a target path without a prim."
+    prepend apiSchemas = "LunCoEpochAPI"
+)
+{
+    double lunco:time:epochJd = 2451545.0
+    def PhysicsScene "Physics"
+    {
+        float physics:gravityMagnitude = 0.0
+    }
+    def DistantLight "Sun"
+    {
+    }
+    def Sphere "Target" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        double radius = 0.5
+        float physics:mass = 1.0
+        vector3f physics:velocity = (3.0, 0.75, 0.0)
+        double3 xformOp:translate = (-9.0, 2.0, -40.0)
+        double3 xformOp:rotateXYZ = (0.0, 0.0, 60.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+    def Sphere "Planet"
+    {
+        double radius = 10.0
+        double3 xformOp:translate = (-1000.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cube "Mount"
+    {
+        double size = 1.0
+        double3 xformOp:translate = (10.0, 0.0, 20.0)
+        double3 xformOp:rotateXYZ = (0.0, 0.0, -45.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+    def Camera "Tracker" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        uniform token lunco:cameraRole = "viewport"
+        uniform token lunco:cameraPose = "aimed"
+        rel lunco:cameraAim:target = </CameraAimed/Target>
+        float focalLength = 24.0
+        float verticalAperture = 24.0
+        float2 clippingRange = (0.1, 100000.0)
+        double3 xformOp:translate = (0.0, 5.0, 20.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Camera "Framed" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        uniform token lunco:cameraRole = "viewport"
+        uniform token lunco:cameraPose = "aimed"
+        rel lunco:cameraAim:target = </CameraAimed/Target>
+        float2 lunco:cameraAim:framing = (0.0, 0.4)
+        float focalLength = 24.0
+        float verticalAperture = 24.0
+        float2 clippingRange = (0.1, 100000.0)
+        double3 xformOp:translate = (0.0, 5.0, 20.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Camera "Chase" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        uniform token lunco:cameraRole = "viewport"
+        uniform token lunco:cameraPose = "aimed"
+        rel lunco:cameraAim:target = </CameraAimed/Target>
+        rel lunco:cameraAim:anchor = </CameraAimed/Target>
+        double3 lunco:cameraAim:offset = (0.0, 3.0, 12.0)
+        float focalLength = 24.0
+        float verticalAperture = 24.0
+        float2 clippingRange = (0.1, 100000.0)
+    }
+    def Camera "Rigid" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        uniform token lunco:cameraRole = "viewport"
+        uniform token lunco:cameraPose = "aimed"
+        rel lunco:cameraAim:target = </CameraAimed/Target>
+        uniform token lunco:cameraAim:up = "anchor"
+        rel lunco:cameraAim:anchor = </CameraAimed/Mount>
+        double3 lunco:cameraAim:offset = (0.0, 4.0, 0.0)
+        uniform token lunco:cameraAim:offsetAxes = "anchor"
+        float focalLength = 24.0
+        float verticalAperture = 24.0
+        float2 clippingRange = (0.1, 100000.0)
+    }
+    def Camera "TargetUp" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        uniform token lunco:cameraRole = "viewport"
+        uniform token lunco:cameraPose = "aimed"
+        rel lunco:cameraAim:target = </CameraAimed/Target>
+        uniform token lunco:cameraAim:up = "target"
+        float focalLength = 24.0
+        float verticalAperture = 24.0
+        float2 clippingRange = (0.1, 100000.0)
+        double3 xformOp:translate = (0.0, 5.0, 20.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Camera "Vertical" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        uniform token lunco:cameraRole = "viewport"
+        uniform token lunco:cameraPose = "aimed"
+        rel lunco:cameraAim:target = </CameraAimed/Target>
+        uniform token lunco:cameraAim:up = "vertical"
+        rel lunco:cameraAim:body = </CameraAimed/Planet>
+        float focalLength = 24.0
+        float verticalAperture = 24.0
+        float2 clippingRange = (0.1, 100000.0)
+        double3 xformOp:translate = (0.0, 5.0, 20.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Camera "VerticalChase" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        uniform token lunco:cameraRole = "viewport"
+        uniform token lunco:cameraPose = "aimed"
+        rel lunco:cameraAim:target = </CameraAimed/Target>
+        uniform token lunco:cameraAim:up = "vertical"
+        rel lunco:cameraAim:anchor = </CameraAimed/Target>
+        double3 lunco:cameraAim:offset = (4.0, 6.0, 10.0)
+        uniform token lunco:cameraAim:offsetAxes = "vertical"
+        rel lunco:cameraAim:body = </CameraAimed/Planet>
+        float focalLength = 24.0
+        float verticalAperture = 24.0
+        float2 clippingRange = (0.1, 100000.0)
+    }
+    def Camera "Lost" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        uniform token lunco:cameraRole = "viewport"
+        uniform token lunco:cameraPose = "aimed"
+        rel lunco:cameraAim:target = </CameraAimed/Nowhere>
+        float focalLength = 24.0
+        float verticalAperture = 24.0
+        float2 clippingRange = (0.1, 100000.0)
+        double3 xformOp:translate = (30.0, 5.0, 20.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Tracker",
+        }
+    }
+    def Scope "Test" (
+        prepend apiSchemas = "LunCoProgramAPI"
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/camera_aimed.rhai@
+    }
+}

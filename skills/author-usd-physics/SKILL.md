@@ -913,6 +913,10 @@ every step until a body leaves the world.
   inertia belongs on the moving body's authored inertia contract; a domain
   component that produces torque must not create a second hidden body or
   duplicate shaft state.
+- `physics:diagonalInertia` is stated along `physics:principalAxes`: author both
+  or neither. Moments along the prim's own axes take
+  `quatf physics:principalAxes = (1, 0, 0, 0)`. `luncosim --validate` reports one
+  without the other as `inertia-principal-axes-unpaired`.
 
 ### Collision filtering
 
@@ -944,12 +948,19 @@ collision geometry:
 |---|---|---|
 | `default` (nothing authored) | yes | yes |
 | `render` | yes | only when the body has no `proxy` |
-| `proxy` | no | **yes — this is the collision shape** |
-| `guide` | no | never |
+| `proxy` | **yes**, unless `proxyVisibility = "invisible"` | **yes — this is the collision shape** |
+| `guide` | no, unless `guideVisibility = "visible"` | never |
 
 Use `proxy` for an authored collision shape alongside `render` geometry. A
 `guide` prim is never a body or collider. `purpose` does not replace the frame
 contract in §2b; proxy geometry still inherits its authored frame.
+
+A proxy shape is drawn like render geometry. To hide it, apply `VisibilityAPI`
+and author `uniform token proxyVisibility = "invisible"` on the proxy prim or
+an ancestor, as `assets/components/mobility/rover_wheel.usda` does. The nearest
+authored `proxyVisibility`, `renderVisibility`, or `guideVisibility` opinion on
+the prim or an ancestor decides; the attribute is read only where
+`VisibilityAPI` is applied. `visibility = "invisible"` hides every purpose.
 
 ### Validate and run the scene
 

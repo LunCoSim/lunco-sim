@@ -94,18 +94,24 @@ facts.vehicle_parts[] #{ path, type, vehicle, body, purpose, collision_api,
                          rigid_body_api, collision_attribute_authored,
                          render_excluded_by_proxy, visual_only, shape_valid,
                          contract }
-facts.stage     #{ meters_per_unit_authored, fixed_hz, step_rate_error,
-                   physics_substeps, physics_substeps_error, substep_dt }
+facts.stage     #{ meters_per_unit_authored, meters_per_unit, fixed_hz,
+                   step_rate_error, physics_substeps, physics_substeps_error,
+                   substep_dt }
 facts.drives[]  #{ path, joint_type, body0, body1, valid, realization,
                    stiffness, damping, max_force }
 facts.armatures[] #{ path, joint_type, armature, valid, error }
 facts.gear_drives[] #{ path, valid, realization, ratio, rest_offset,
                        target_velocity, stiffness, damping, max_force }
 facts.prims[]   #{ path, type, parent, schemas[], attributes[],
-                    connected_attributes[], connections[], direction_target_id,
-                    celestial_direction_id }  ← the GENERIC projection
+                    connected_attributes[], connections[], reals,
+                    direction_target_id, celestial_direction_id }  ← the GENERIC projection
 facts.site_gravity_anchors[] #{ path, body_id, body_valid }
 facts.celestial_bodies[] #{ path, body_id, body_id_valid }
+facts.mass_inertia[] #{ path, diagonal_inertia_authored, principal_axes_authored }
+facts.nested_gprims[] #{ path, type, ancestor, ancestor_type }
+facts.model_kinds[] #{ path, kind, model_kind, in_model_hierarchy, parent,
+                       parent_kind, parent_group_kind }
+facts.unregistered_properties[] #{ path, name }
 facts.prims[].connections[] #{ name, target_type, sources[] }
 facts.prims[].connections[].sources[] #{ path, path_valid, prim_exists,
                                          property_exists, runtime_provider,
@@ -142,6 +148,13 @@ implicitly, without guessed asset-specific gain caps.
 `prims` is the escape hatch that makes the rhai half real: a rule about a schema
 nobody anticipated (`mass-outside-any-body` is the worked example) needs **no
 Rust change**.
+
+`prims` lists only prims that apply a schema or carry a connection.
+`mass_inertia`, `nested_gprims`, `model_kinds` and `unregistered_properties`
+answer questions about every prim, so each is a compact list of the prims its
+question concerns. Shape types, kinds and declared property names come from the
+composed stage's own schema registry. `prims[].reals` maps each authored real
+scalar to its value, so a rule can compare parameters across wired prims.
 
 `control_bindings` is a composed-stage projection from the same
 `lunco_control_core::parse_user_intent` authority used by the loader. Rust supplies only
@@ -503,6 +516,11 @@ merely **wrong** — `error` severities join `errors`, everything else joins
 | `connector-requires-network-root` | error | a `connectors:*.connect` **wire** authored outside every `CollectionAPI:components` scope — no compiler network owns it, so no `connect()` equation is generated and the pin solves as unconnected. A bare declaration is exempt (below) |
 | `dynamic-body-no-collider` | warn | a simulated, non-kinematic body with no collider in its subtree — it cannot touch the world |
 | `mass-outside-any-body` | warn | `PhysicsMassAPI` on a prim that is not a body and sits inside none — the mass reaches no solver |
+| `inertia-principal-axes-unpaired` | warn | a `PhysicsMassAPI` prim authors only one of `physics:diagonalInertia` and `physics:principalAxes`. The moments are stated along the axes, so UsdPhysics needs both. Test: `scenes/tests/inertia_principal_axes_unpaired_lint.usda` |
+| `shape-under-shape` | warn | a Gprim holds other shapes at any depth. Reported once per outer shape, on that shape. Test: `scenes/tests/shape_under_shape_lint.usda` |
+| `kind-outside-model-hierarchy` | warn | a prim that is not a group or an assembly holds component, group or assembly prims, so USD does not treat them as models (`UsdPrim::IsModel`). Reported once, on the prim that breaks the chain. Test: `scenes/tests/kind_outside_model_hierarchy_lint.usda` |
+| `lunco-property-undeclared` | warn | an authored `lunco:` property that no registered schema declares. `lunco:param:`, `lunco:factor:` and `lunco:offset:` are exempt: their last name is the author's. Test: `scenes/tests/lunco_property_undeclared_lint.usda` |
+| `axle-inertia-too-small` | warn when unstable, info when it only rings | a driven wheel's `physxVehicleWheel:moi` is too small for the motor behind it; the message states the minimum. The [formula](../../skills/build-vehicle/SKILL.md#wheel-physics-one-parameter-set-two-realizations) is in the vehicle skill. Not judged: a drivetrain the stage does not state in full, or a network with an authored `lunco:program:communicationPeriod`. Test: `scenes/tests/axle_inertia_too_small_lint.usda` |
 | `joint-drive-invalid-parameters` | error | drive targets or gains are non-finite, or the force limit is negative or NaN |
 | `joint-drive-negative-stiffness` | error | a drive has negative stiffness and injects energy |
 | `joint-drive-negative-damping` | error | a drive has negative damping and injects energy |

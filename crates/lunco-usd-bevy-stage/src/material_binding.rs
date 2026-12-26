@@ -34,7 +34,9 @@ pub fn parent_prim_path(target: &str) -> Option<SdfPath> {
     Some(SdfPath::new(target).ok()?.prim_path())
 }
 
-/// Resolve a standard native material binding, preserving native errors.
+/// Resolve a standard native material binding, preserving native errors. An
+/// inactive prim is on the stage but nothing below it is composed, so it
+/// resolves no binding.
 pub(crate) fn resolve_bound_material(
     reader: &StageView<'_>,
     prim: &SdfPath,
@@ -47,6 +49,9 @@ pub(crate) fn resolve_bound_material(
         .map_err(|error| error.to_string())?;
     if !native.is_valid().map_err(|error| error.to_string())? {
         return Err(format!("{prim}: prim is absent from the live stage"));
+    }
+    if !native.is_active().map_err(|error| error.to_string())? {
+        return Ok(None);
     }
     let bound = openusd_schemas::shade::MaterialBindingAPI::from_prim_unchecked(native)
         .resolve_binding(purpose.token(), cache)

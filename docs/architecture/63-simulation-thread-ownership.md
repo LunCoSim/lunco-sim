@@ -473,17 +473,25 @@ the stage that moves it.
      `execution_context()` is set only on the thread that runs the script. The
      outcome returns under the caller's id, so `cmd()` callers and
      transports see `pending` and then the owner's terminal result in their
-     own `CommandResults`. The store keeps a bounded number of outcomes, so
+     own `CommandResults`. For an in-process caller the route then raises the
+     ordered `command_settled` event (`COMMAND_SETTLED_EVENT`), whose value is
+     the map `id`, `command`, `ok`, `status` and, for a refusal or failure,
+     `error`, so a script subscribes instead of polling `command_result`. It
+     reports that refusal or failure once in the caller's World: one warning
+     and the `routed-command-failed` `RuntimeError`, which Recent Events
+     shows. A command a window system forwarded has no caller that holds its
+     id and raises no event. The store keeps a bounded number of outcomes, so
      the route takes the owner's record of a routed command when it sends the
      outcome back, and the window records none for a command its own systems
      trigger: a caller held off its clock still finds its outcome after any
      number of presentation commands. A command forwarded while another command is
      active keeps that identity, and its terminal outcome also settles that
      command if it is still `pending`, so a window handler can delegate to a
-     simulation owner and wait for it. A closed route fails waiting commands and rejects
-     new ones. The presentation World installs the window end and serves
-     `StallPresentationWorld`; `install_presentation_feed` installs the
-     simulation end.
+     simulation owner and wait for it. A closed route fails waiting commands, in
+     the order of their ids and each in-process one with its `command_settled`
+     event, and rejects new ones; it logs the closure once. The presentation
+     World installs the window end and serves `StallPresentationWorld`;
+     `install_presentation_feed` installs the simulation end.
    - Query routing. The same route carries queries, and the host's list of
      what the window World serves names queries as well as commands. The
      simulation end routes the listed queries; the window end routes every
@@ -839,10 +847,23 @@ the stage that moves it.
       load; a tree id or `mem://` name it receives is sent on as the window's
       `OpenModelicaSource`. Session restore reserves the identity, opens the
       tab and sends the saved buffer as `RestoreModelicaDocument`, admitted
-      under the owner of the state file that held it (`RestoredOwner`). A USD
-      document is restored the same way with `RestoreUsdDocument`; the window
-      opens a stand-in of the same identity so its previews open at once, and
-      the simulation's copy replaces it.
+      under the owner of the state file that held it (`RestoredOwner`).
+
+      USD session restore sends `RestoreUsdDocument` under an identity the
+      window reserves, and the window opens no document itself. The engine
+      keeps one document per file: a file or bundled source that is already
+      open keeps its document, which takes the saved buffer only when the
+      buffer holds unsaved edits and the open document has none. A restore
+      whose owner is no longer current, such as a Twin that closed meanwhile,
+      is refused. The engine answers every restore with `UsdDocumentRestored`,
+      which the GUI host forwards to the window; on it the window opens the
+      saved previews on the document the answer names, or closes their tabs
+      and reports the refusal. A preview's lease, its Twin's close and the
+      scene load therefore all name one identity per file. While a saved
+      document is unanswered or refused, the window's codec reports
+      `holds_unrestored` and the session is not persisted over the state file
+      that holds its edits; `TwinClosed` drops the restores of the Twin that
+      closed.
 
       The window runs its own clock from the mirrored `SimTick`,
       `TimeTransport`, `MissionClock`, `SimulationTimeline` and

@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    defaultPrim = "LuncoPropertyUndeclaredLint"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "LuncoPropertyUndeclaredLint" (
+    doc = "Runner of the lint gate for lunco: properties that no registered schema declares."
+)
+{
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/lunco_property_undeclared_lint.rhai@
+    }
+}

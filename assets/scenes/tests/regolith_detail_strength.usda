@@ -1,0 +1,98 @@
+#usda 1.0
+(
+    defaultPrim = "RegolithDetailStrength"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Two 1.6 m regolith panels side by side, facing the camera, with the Sun 10 degrees above their plane: detail strength 0 on the left, the shader default on the right."
+)
+
+def Xform "RegolithDetailStrength" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 13.5
+    }
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+        bool inputs:shadow:enable = false
+        double3 xformOp:rotateXYZ = (0.0, 80.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def Scope "Looks"
+    {
+        def Material "Off"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </RegolithDetailStrength/Looks/Off/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/regolith.wesl@
+                float inputs:regolith_detail_strength = 0.0
+                token outputs:surface
+            }
+        }
+        def Material "Default"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </RegolithDetailStrength/Looks/Default/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/regolith.wesl@
+                token outputs:surface
+            }
+        }
+    }
+    def Cube "Off" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (-1.2, 0.0, 0.0)
+        double3 xformOp:scale = (1.6, 1.6, 0.1)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </RegolithDetailStrength/Looks/Off>
+    }
+    def Cube "Default" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (1.2, 0.0, 0.0)
+        double3 xformOp:scale = (1.6, 1.6, 0.1)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </RegolithDetailStrength/Looks/Default>
+    }
+    def Camera "Camera" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.0, 15.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.1, 1000.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Camera",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/regolith_detail_strength.rhai@
+    }
+}

@@ -1664,10 +1664,13 @@ fn build_world_engine_base(
     });
 
     // viewport_position(id) -> [x, y] in the visible scene viewport, or ()
-    // while hidden or on a projection miss. This is the generic presentation counterpart to
-    // world_pos: authored tools can address a rendered target with the same
-    // coordinates accepted by the typed pointer-event bridge without knowing
-    // about cameras, floating-origin grids, or Bevy internals.
+    // while hidden or on a projection miss. In a host whose window is another
+    // World the call asks the window, so it is () until the window has drawn
+    // a frame for the request; poll it, or wait for it, before using it. This
+    // is the generic presentation counterpart to world_pos: authored tools can
+    // address a rendered target with the same coordinates accepted by the
+    // typed pointer-event bridge without knowing about cameras,
+    // floating-origin grids, or Bevy internals.
     engine.register_fn("viewport_position", |id: i64| -> Dynamic {
         spatial_bridge::viewport_position(id as u64)
             .map(|position| {

@@ -56,6 +56,18 @@ def Xform "SixWheelIndependent" (
     double outputs:bus_current.connect = </SixWheelIndependent/PowerSource.outputs:terminal_current_a>
     double outputs:bus_power
     double outputs:bus_power.connect = </SixWheelIndependent/PowerSource.outputs:terminal_power_w>
+    custom double outputs:gear_overload_L0
+    double outputs:gear_overload_L0.connect = </SixWheelIndependent/Gearbox_L0.outputs:overload_ratio>
+    custom double outputs:gear_overload_L1
+    double outputs:gear_overload_L1.connect = </SixWheelIndependent/Gearbox_L1.outputs:overload_ratio>
+    custom double outputs:gear_overload_L2
+    double outputs:gear_overload_L2.connect = </SixWheelIndependent/Gearbox_L2.outputs:overload_ratio>
+    custom double outputs:gear_overload_R0
+    double outputs:gear_overload_R0.connect = </SixWheelIndependent/Gearbox_R0.outputs:overload_ratio>
+    custom double outputs:gear_overload_R1
+    double outputs:gear_overload_R1.connect = </SixWheelIndependent/Gearbox_R1.outputs:overload_ratio>
+    custom double outputs:gear_overload_R2
+    double outputs:gear_overload_R2.connect = </SixWheelIndependent/Gearbox_R2.outputs:overload_ratio>
     def Camera "FrontCamera" (
         prepend references = @lunco://components/cameras/rover_front_camera.usda@</FrontCamera>
     )
@@ -371,5 +383,64 @@ def Xform "SixWheelIndependent" (
     {
         double inputs:drive
         double inputs:drive.connect = </SixWheelIndependent/Shaft_R2.outputs:torque>
+    }
+    def "DrivetrainProtection" (
+        prepend references = @lunco://components/mobility/drivetrain_protection.usda@</DrivetrainProtection>
+    )
+    {
+        def LunCoEvent "Overload_L0"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </SixWheelIndependent.outputs:gear_overload_L0>
+        }
+        def LunCoEvent "Overload_L1"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </SixWheelIndependent.outputs:gear_overload_L1>
+        }
+        def LunCoEvent "Overload_L2"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </SixWheelIndependent.outputs:gear_overload_L2>
+        }
+        def LunCoEvent "Overload_R0"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </SixWheelIndependent.outputs:gear_overload_R0>
+        }
+        def LunCoEvent "Overload_R1"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </SixWheelIndependent.outputs:gear_overload_R1>
+        }
+        def LunCoEvent "Overload_R2"
+        {
+            uniform token lunco:event:name = "drivetrain_overload"
+            uniform token lunco:event:severity = "warning"
+            uniform bool lunco:event:latched = true
+            uniform double lunco:event:qualificationTime = 0.0
+            double inputs:trigger
+            double inputs:trigger.connect = </SixWheelIndependent.outputs:gear_overload_R2>
+        }
     }
 }

@@ -202,6 +202,12 @@ def Xform "LintSelftest" (
         double size = 0.5
         double3 xformOp:translate = (5.0, 0.25, 0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        # A shape below a shape: `shape-under-shape` names NotABody.
+        def Cube "Inset"
+        {
+            double size = 0.1
+        }
     }
 
     def PhysxPhysicsGearJoint "BadGear" (
@@ -221,6 +227,8 @@ def Xform "LintSelftest" (
         double3 xformOp:translate = (6.0, 0.25, 0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         bool physics:kinematicEnabled = true
+        # A misspelt name no schema declares: `lunco-property-undeclared`.
+        custom bool lunco:spawnabel = true
     }
 
     def PhysicsFixedJoint "BadJoint"
@@ -352,8 +360,11 @@ def Xform "LintSelftest" (
             bool physics:kinematicEnabled = true
         }
 
+        # A component whose parent has no kind: `kind-outside-model-hierarchy`
+        # names Leg.
         def Cylinder "Foot" (
             prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI"]
+            kind = "component"
         )
         {
             uniform token axis = "Y"

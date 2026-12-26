@@ -134,10 +134,14 @@ import super::terrain_surface::{decode_dem_normal, dem_normal_to_world, terrain_
 //!@ui detail_ao_weight 0.0 1.0 "Detail ambient occlusion weight"
 //!@default detail_ao_weight 0.0
 // Engine-synthesized regolith detail (lunco-terrain-surface `regolith_detail`)
-// occupies the detail roles when USD binds no scan. Its rasters are physical
-// surface data, so they apply at full weight.
+// occupies the detail roles when USD binds no scan. Its rasters are one
+// physical surface, so `regolith_detail_strength` scales its colour, normal,
+// roughness, occlusion and clod shadows together: 1 is the synthesized
+// surface, 0 is ground without detail. An authored scan keeps its own weights.
 //!@engine  regolith_detail_on
 //!@default regolith_detail_on 0
+//!@ui regolith_detail_strength 0.0 1.0 "Synthesized regolith detail strength"
+//!@default regolith_detail_strength 1.0
 
 struct Material {
     albedo:            vec3<f32>,
@@ -184,6 +188,7 @@ struct Material {
     detail_normal_strength: f32,
     detail_rough_weight: f32,
     detail_ao_weight: f32,
+    regolith_detail_strength: f32,
     relief_page: vec4<f32>, // centre XZ, half extent, texel spacing in metres
     relief_phase: vec2<f32>, // exact wrapped chunk origin, supplied by atlas owner
     morph_floor: f32, // terrain publication handoff on the parent lattice
@@ -425,10 +430,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     // surface: mip filtering removes each band continuously as it drops below a
     // pixel, so near and far ground share one appearance without band fades.
     let regolith = mat.regolith_detail_on > 0.5;
-    let detail_albedo_weight = select(clamp(mat.detail_albedo_weight, 0.0, 1.0), 1.0, regolith) * finite_detail_weight;
-    let detail_normal_strength = select(mat.detail_normal_strength, 1.0, regolith) * finite_detail_weight;
-    let detail_rough_weight = select(clamp(mat.detail_rough_weight, 0.0, 1.0), 1.0, regolith) * finite_detail_weight;
-    let detail_ao_weight = select(clamp(mat.detail_ao_weight, 0.0, 1.0), 1.0, regolith) * finite_detail_weight;
+    let regolith_strength = clamp(mat.regolith_detail_strength, 0.0, 1.0);
+    let detail_albedo_weight = select(clamp(mat.detail_albedo_weight, 0.0, 1.0), regolith_strength, regolith) * finite_detail_weight;
+    let detail_normal_strength = select(mat.detail_normal_strength, regolith_strength, regolith) * finite_detail_weight;
+    let detail_rough_weight = select(clamp(mat.detail_rough_weight, 0.0, 1.0), regolith_strength, regolith) * finite_detail_weight;
+    let detail_ao_weight = select(clamp(mat.detail_ao_weight, 0.0, 1.0), regolith_strength, regolith) * finite_detail_weight;
     let with_normal = detail_normal_strength > 0.0;
     let with_surface = detail_rough_weight > 0.0 || detail_ao_weight > 0.0;
     let sw = mat.sun_dir_world;
@@ -447,7 +453,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
             @if((VERTEX_UVS_A)) map_ao *= mix(1.0, detail.surface.g, detail_ao_weight);
             // The horizon test thresholds filtered slopes. Fade its contrast
             // once a pixel spans several clods to avoid speckling distant ground.
-            let horizon_weight = finite_detail_weight * (1.0 - smoothstep(0.1, 0.5, pw / detail_span));
+            let horizon_weight = regolith_strength * finite_detail_weight
+                * (1.0 - smoothstep(0.1, 0.5, pw / detail_span));
             if (regolith && horizon_weight > 0.0 && dot(sw, sw) > 0.25) {
                 detail_sun_vis = mix(1.0,
                     regolith_detail_sun_visibility(detail, n, axis_x, normalize(sw)), horizon_weight);

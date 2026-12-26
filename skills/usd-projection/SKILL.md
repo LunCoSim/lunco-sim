@@ -214,6 +214,11 @@ native composed values, including registered schema opinions. The shared
 value; callers do not supply a duplicate schema default. Camera-path schema
 opinions require the authored `LunCoCameraPathAPI` application.
 
+A relationship to a celestial body names its declaration prim
+(`LunCoCelestialBodyAPI`), whose own transform is not the body's place. Resolve
+the body through `lunco_environment::PhysicalPresence` before reading a pose, as
+sight lines and aimed cameras (`lunco:cameraAim:*`, `camera_aim.rs`) do.
+
 Read composition-arc identity through fallible `UsdRead::has_composition_arc`.
 The worker snapshots the native fact; live authoring uses
 `CanonicalStages::reader_for_composed_query` to consume the admitted prepared
@@ -379,6 +384,10 @@ requests cannot consume outgoing completions. Native USD composition owns
 reference namespaces, relationship and connection targets, material bindings,
 and root opinions. Prepared asset plans snapshot those composed facts without
 remapping or overriding them; runtime entity reads use the live scene stage.
+`resolve_bound_material` (`lunco-usd-bevy-stage/src/material_binding.rs`) is
+the one reader of a material binding for both: it returns no binding for an
+inactive prim and keeps the native error for an active prim whose target is
+not a composed `Material`.
 Relationship names come from native typed relationship enumeration, including
 empty and schema-declared properties. Enumeration errors must propagate through
 snapshot admission and queries. Prepared plans preserve those names in
@@ -834,11 +843,13 @@ the right behaviour is for it to visibly do nothing.
 
 ## Worked example
 
-`crates/lunco-usd-bevy/src/dome.rs` (HDRI environment) is the whole checklist in
-one file: standard schema (`UsdLuxDomeLight`), `lunco:` only for the two knobs
-UsdLux genuinely lacks, a shared reader used by both the load path and the live-
-edit path, an `info_only` refresh so runtime edits appear, a `SetDomeLight`
-command that lowers to ops, and pure-function tests.
+`crates/lunco-usd-bevy-light/src/dome.rs` (HDRI environment) covers the
+checklist: standard schema (`UsdLuxDomeLight`), `lunco:` only for the one fact
+UsdLux lacks (`lunco:dome:skybox`), a shared reader (`read_dome_environment`)
+used by both the load path and the live-edit path, a refresh
+(`refresh_dome_entity`) so attribute-only edits appear, and pure-function
+tests. Its authoring command, `SetDomeLight` in `lunco-usd-commands`, lowers to
+ops.
 
 ## Gotchas
 

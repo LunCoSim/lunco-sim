@@ -32,8 +32,8 @@ document source and starts a new scene transition.
 
 Frame is fixed: **Y-up, right-handed, −Z-forward, SI metres** (`docs/architecture/41-axes-and-units.md`).
 Author in that frame. `upAxis = "Z"` / `metersPerUnit != 1` are converted once at
-the shared USD boundary (`crates/lunco-usd-document/src/units.rs`; the runtime
-reader adapter is in `lunco-usd-bevy`) — never branch on them.
+the shared USD boundary (`crates/lunco-usd-data/src/units.rs`; the runtime
+reader adapter is `crates/lunco-usd-bevy-stage/src/units.rs`) — never branch on them.
 
 Background: [`21-domain-usd.md`](../../docs/architecture/21-domain-usd.md),
 [`50-usd-driven-visuals.md`](../../docs/architecture/50-usd-driven-visuals.md).
@@ -311,6 +311,9 @@ Apply these operations with the geometry in the same document batch.
   per-vertex; one matching `faceVertexIndices.len()` is faceVarying; **any other
   length is silently ignored**. So `uniform`/`constant` normals or UVs vanish.
 - UVs: **`primvars:st` only**, UV_0 only. Bare `st` and `primvars:st0` are not read.
+- UV orientation is USD's: `st = (0, 0)` is the lower-left corner of a picture
+  and `t` runs upward, so `t = 1` is the picture's top row. Both renderers read
+  a `UsdUVTexture` this way. Do not flip `t` for LunCoSim.
 - Normals: authored `normals` used, else flat-computed. No smoothing.
 
 ### NurbsPatch
@@ -488,6 +491,8 @@ carry `PhysicsCollisionAPI` only and get **no** independent body.
   `physics:staticFriction` / `physics:restitution` on a material bound through
   `material:binding:physics`.
 - `physics:density` is not read anywhere. Author `physics:mass`.
+- Author `physics:diagonalInertia` together with `physics:principalAxes`
+  (`(1, 0, 0, 0)` for the prim's own axes), or neither.
 - `PhysicsScene` gravity attributes are vendored but not consumed.
 - Non-cuboid colliders lose exactness under non-uniform scale (tessellated to a
   convex hull); cuboids stay exact.
@@ -701,8 +706,11 @@ A new property is **inert** until it reaches the registered layer:
 2. Run `cargo run -p lunco-usd-authoring --example gen_schema -j 4 --` — regenerates
    `crates/lunco-usd-authoring/schema/generatedSchema.usda`, the file actually compiled in
    (never hand-edit it)
-3. A new CLASS additionally needs a `crates/lunco-usd-authoring/schema/plugInfo.json`
-   Types entry (`every_schema_class_is_registered_in_pluginfo` pins this)
+3. A new CLASS needs nothing more: the same command writes its `plugInfo.json`
+   Types entry, keyed `LunCoSchema<identifier>` with the identifier as its
+   `UsdSchemaBase` alias, into `crates/lunco-usd-authoring/schema/` and
+   `assets/schemas/lunco/`. `scripts/tests/test_schema_plugin_stock_openusd.py`
+   checks that stock OpenUSD registers every entry.
 
 Registry tests pin source↔generated class parity and (for the wheel domain)
 schema UI hints, so a forgotten regenerate fails loudly.
@@ -747,7 +755,14 @@ facts; keep them in separate layers and verify the composed result.
 - ❌ Editing `schema.usda` without running `cargo run -p lunco-usd-authoring --example gen_schema -j 4 --` — the
   runtime reads only the generated layer.
 - ❌ Hand-editing `generatedSchema.usda` — the next regenerate erases it.
-- ❌ Assuming `kind` does something.
+- ❌ A `component` inside a `component`, or models under a prim with no `kind`.
+  USD counts a component, group or assembly as a model only when every ancestor
+  is a group or an assembly. Use `subcomponent` for a part inside a component.
+  `kind` starts no behaviour. Lint: `kind-outside-model-hierarchy`.
+- ❌ A shape as the parent of another shape. Put both under one `Xform`. Lint:
+  `shape-under-shape`.
+- ❌ A `lunco:` property the schema does not declare. Lint:
+  `lunco-property-undeclared`.
 - ❌ Inferring geometry from a screenshot when a number would settle it. Trim
   loops, control nets and joints are arithmetic — check the arithmetic. A view
   chosen on a symmetry axis of the hypotheses you are deciding between cannot

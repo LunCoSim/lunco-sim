@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    defaultPrim = "KindOutsideModelHierarchyLint"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "KindOutsideModelHierarchyLint" (
+    doc = "Runner of the lint gate for model kinds outside the USD model hierarchy."
+)
+{
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/kind_outside_model_hierarchy_lint.rhai@
+    }
+}

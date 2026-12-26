@@ -92,6 +92,7 @@ Raycast spin, drive and parking share the finite-positive normal-load boundary
 with jointed tire contacts; valid sub-newton loads retain their proportional
 traction. `simulation_core_fourth_signals_tires` observes dynamic-deck momentum
 and sub-newton raycast traction through the public physics queries.
+A locked wheel is held by [`ParkingHold`](../../crates/lunco-mobility/README.md#drivetrain-ownership).
 
 Authored mechanism policy can inspect `joint_drive(id)` and change the native
 dimensional law with `set_joint_drive(id, stiffness, damping, max_effort)`.
@@ -203,6 +204,10 @@ Modelica owns motor, gearbox, efficiency, electrical-loss and thermal equations.
 `DCMotor.resistance_scale` accepts a positive temperature/material law. The
 mechanical-loss production gate checks variable laws, energy balance and rejected
 operating points without a new Rust motor or thermal model.
+`GearRatio.overload_ratio` reports output torque above the rating as a model
+output, and the model keeps solving; only invalid parameters or an invalid
+efficiency stop it. Vehicle policy decides the reaction, normally
+`PauseSimulationObject`.
 Avian owns rigid-body motion, contact and joint geometry. The mechanical
 projection consumes a solved effort and publishes the conjugate measured rate;
 it applies equal and opposite body torques in the joint's coordinate convention.
@@ -581,6 +586,10 @@ Despawn retires holds for that exact entity lease. A deleted endpoint cannot
 leave a level for a future entity or fault the surviving exchange; missing
 identity on a still-live held endpoint remains an invalid-state failure.
 Authored control policy uses named `SetPorts` writes for explicit setpoints.
+When a session gives up control, the
+[`control.input.release`](hook-policies.md#control-release) hook may return
+setpoints for the released vessel's command inputs; the exchange validates them
+and writes them as program setpoints.
 `lunco-cosim-core::LayeredInputWriter` is the typed callback contract for live
 input adapters. `CoSimPlugin` installs its implementation at the existing
 transaction owner; Modelica core uses it for both immediate and admitted

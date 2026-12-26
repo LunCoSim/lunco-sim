@@ -303,6 +303,12 @@ pub trait DocumentSessionCodec: Send + Sync + 'static {
     ) -> Option<u64> {
         Some(live_id)
     }
+    /// Whether a saved document this codec sent for restoration is not open
+    /// yet, or could not be opened. The state file is the only copy of its
+    /// unsaved edits, so nothing is persisted over it meanwhile.
+    fn holds_unrestored(&self, _world: &World) -> bool {
+        false
+    }
     /// Apply the snapshot's opaque [`view_state`](DocumentSnapshot::view_state)
     /// (canvas zoom/pan, …) to the **live** document identified by
     /// `live_id` (`DocumentId.raw()`). Called for *every* restored doc —
@@ -1626,6 +1632,17 @@ fn persist_workspace_state(world: &mut World) {
         if applied.restore_failed {
             return;
         }
+    }
+    if world
+        .get_resource::<DocumentSessionRegistry>()
+        .is_some_and(|registry| {
+            registry
+                .codecs
+                .iter()
+                .any(|codec| codec.holds_unrestored(world))
+        })
+    {
+        return;
     }
     let Some(rev) = gate_value(world) else {
         return;

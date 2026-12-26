@@ -4,10 +4,18 @@
 //   cmd(name, #{params})          write: fire any #[Command] by name; returns
 //                                        #{ id, ok, status, data?, error? } —
 //                                        `status` is applied/rejected/failed/
-//                                        pending; poll command_result(id) when
-//                                        the command is pending. `data` is the
-//                                        handler's result data (spawned gid, …),
-//                                        so you can create-then-manipulate
+//                                        pending. `data` is the handler's
+//                                        result data (spawned gid, …), so you
+//                                        can create-then-manipulate. A command
+//                                        the window owns is `pending`: its
+//                                        outcome arrives as the event
+//                                        `command_settled` with the value
+//                                        #{ id, command, ok, status, error? },
+//                                        and command_result(id) then holds it
+//                                        with `data`. A refusal is also logged
+//                                        and shown in Recent Events. Any other
+//                                        pending command is read with
+//                                        command_result(id)
 //   query(name, #{params})        read:  call any ApiQueryProvider (Raycast,
 //                                        Nearest, GroundHeight, …) — the read
 //                                        twin of cmd(); physics stays in its

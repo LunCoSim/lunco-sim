@@ -1603,7 +1603,7 @@ dependency chain. In particular, `lunco-workbench-state` and
 ```
   Apps
    ├── Panel crates (domain-specific UI)
-   │    lunco-modelica-ui/src/ui   lunco-luncosim-edit-ui/src/ui   lunco-mission/ui
+   │    lunco-modelica-ui/src/ui   lunco-luncosim-edit-ui/src/ui   lunco-scripting-ui
    │         │                     │                       │
    │         │                     ├── lunco-luncosim-edit-gizmo-ui
    │         │                     ├── lunco-luncosim-edit-inspector-ui

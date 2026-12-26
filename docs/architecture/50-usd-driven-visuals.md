@@ -812,6 +812,12 @@ cargo run -p lunco-usd-authoring --example gen_schema -j 4 -- --check
 Do not hand-edit generated artifacts. A new schema needs a real consumer and
 validation through its production command or scene path.
 
+The published plugin is `assets/schemas/lunco/`. Stock OpenUSD loads it through
+`PXR_PLUGINPATH_NAME`; [`../usd-external-tools.md`](../usd-external-tools.md)
+says how to point usdview, Blender or Omniverse at it and what an external tool
+can and cannot resolve. `scripts/tests/test_schema_plugin_stock_openusd.py`
+loads the plugin with `usd-core` every night.
+
 ### Slider bounds live in the schema's `customData`
 
 A property's UI hints (`double min`, `double max`, `string unit`, plus
@@ -881,7 +887,10 @@ authored bloom and ordinary graphics profile.
 
 Prepared scene snapshots retain inactive prim identity for explicit queries.
 Their child traversal, schema indexes and projection facts expose only active
-prims. Physics refresh decisions also inspect current composed rigid-body and
+prims. An inactive prim resolves no material binding, for either purpose, in the
+prepared snapshot and in the live reader: nothing below it is composed, so a
+binding to a `Material` inside it is not an error. A binding from an active
+prim into an inactive subtree is still rejected. Physics refresh decisions also inspect current composed rigid-body and
 collision schemas when a previously inert shape becomes physical; existing
 Avian components alone do not prove the complete participation contract.
 

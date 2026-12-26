@@ -1493,10 +1493,11 @@ complete inactive Bevy `Camera3d` pipeline (see [`17-view-and-intent.md §6`](17
 | `LunCoCameraAPI` / `lunco:cameraPose` | explicit `authored`, `mounted` or `aimed` sole pose authority |
 | `rel lunco:cameraAim:target` | `aimed`: the prim the camera keeps in the picture (required) |
 | `float2 lunco:cameraAim:framing` | `aimed`: where the target sits in the picture, in fractions of half its width and height from the centre, `+x` right, `+y` up; default `(0, 0)` |
-| `token lunco:cameraAim:up` | `aimed`: up in the picture is `+Y` of the `scene` frame (default), of the `target`, or of the `anchor` |
+| `token lunco:cameraAim:up` | `aimed`: up in the picture is `+Y` of the `scene` frame (default), the local `vertical` at the camera (away from the centre of `lunco:cameraAim:body`), or `+Y` of the `target` or of the `anchor` |
 | `rel lunco:cameraAim:anchor`, `double3 lunco:cameraAim:offset` | `aimed`: the eye is the anchor's origin plus the offset (stage units), in place of the authored place |
 | `bool lunco:cameraAim:focus` | `aimed`: the lens focuses on the target; its distance replaces `focusDistance` every frame |
-| `token lunco:cameraAim:offsetAxes` | `aimed`: the offset is along the `scene` frame's axes (default: the camera does not turn with the anchor) or the `anchor`'s own |
+| `token lunco:cameraAim:offsetAxes` | `aimed`: the offset is along the `scene` frame's axes (default: the camera does not turn with the anchor), the local `vertical` frame of `lunco:cameraAim:body` at the anchor (`+X` east, `+Y` away from the body's centre, `-Z` north), or the `anchor`'s own axes |
+| `rel lunco:cameraAim:body` | `aimed`: the body whose centre is down; required when `up` or `offsetAxes` is `vertical` |
 
 - **Placement:** `lunco:cameraPose = "authored"` keeps the camera in its USD
   hierarchy. `lunco:cameraPose = "mounted"` explicitly creates an onboard,
@@ -1520,11 +1521,33 @@ complete inactive Bevy `Camera3d` pipeline (see [`17-view-and-intent.md §6`](17
   }
   ```
 
+  The target, the anchor and the body are prims with a place in the scene. A
+  celestial body declaration (`LunCoCelestialBodyAPI`) stands for the body its
+  owner placed from the ephemeris, also when that body is in another grid.
+  `scene` up is the local vertical of a scene that stands on the ground. Around
+  a planet use `vertical`:
+
+  ```usda
+  def Camera "OrbitChase" (prepend apiSchemas = ["LunCoCameraAPI"]) {
+      uniform token lunco:cameraRole = "viewport"
+      uniform token lunco:cameraPose = "aimed"
+      rel lunco:cameraAim:target = </Scene/Ship>
+      uniform token lunco:cameraAim:up = "vertical"
+      rel lunco:cameraAim:anchor = </Scene/Ship>
+      double3 lunco:cameraAim:offset = (0, 20, 90)    # 20 m higher, 90 m south
+      uniform token lunco:cameraAim:offsetAxes = "vertical"
+      rel lunco:cameraAim:body = </Scene/Moon>
+  }
+  ```
+
   The pose is solved in the frame that draws it, after that frame's poses are
   written, so a take needs no settling frame. A target that is not there yet
-  holds the rotation; a broken aim (no target, an anchor without an offset, a
-  framing outside the picture) rejects the camera with the attribute's name. A
-  runtime pose command on an aimed camera is refused, as for a mounted one.
+  holds the rotation. A body that is not there yet holds what depends on it: the
+  rotation for `up`, the whole pose for `offsetAxes`. A broken aim (no target,
+  an anchor without an offset, `vertical` without a body, a framing outside the
+  picture) rejects the camera with the attribute's name. A runtime pose command
+  on an aimed camera is refused, as for a mounted one. Scene gate:
+  `assets/scenes/tests/camera_aimed.usda`.
 
 - **Depth of field:** a camera with `fStop` above 0 has a lens with an
   opening. Its diameter is the focal length over `fStop`; a point at distance
@@ -1579,6 +1602,20 @@ projected by `UsdAvianPlugin` through Avian `MoveAndSlide`; no avatar-specific
 collider schema duplicates those authored facts. The BigSpace frame conversion
 and Twin-scoped traversal policy are defined in
 [`45-big-space-correct-usage.md`](45-big-space-correct-usage.md#physics-boundary).
+
+### Sun direction
+
+A scene has one Sun, a `DistantLight`. What aims it depends on the composed root:
+
+| The scene has | The Sun's direction |
+|---|---|
+| celestial bodies (`LunCoCelestialBodyAPI`, normally `solar_system.usda`) | toward the Sun body |
+| no bodies, a root site anchor (`lunco:anchor:*`) and a valid root epoch (`LunCoEpochAPI`, `lunco:time:epochJd`) | from the ephemeris for that place, following celestial time |
+| anything else | the light's own `xformOp` rotation: the light shines along −Z, so the Sun stands along its +Z |
+
+There are no separate Sun angle attributes. To light a scene as a real date
+does, author the anchor and the epoch; to keep a fixed Sun, leave the epoch out.
+See [the Sun of a dated site](23-domain-environment.md#the-sun-of-a-dated-site).
 
 ### glTF Payloads & Placeholders
 
@@ -1807,6 +1844,34 @@ sampler's writes don't fight the physics solver. Unbound authored animation foll
 **animation-preview** domain, driven by `ControlAnimation` and the Environment panel's
 **Animation** section. See [`19-unified-time-and-clock.md`](19-unified-time-and-clock.md)
 for the clock model.
+
+#### Stages of a scene: timed visibility or a variant
+
+USD has two places for "this part exists from phase N on". LunCoSim treats them
+differently at run time:
+
+| Mechanism | At run time | Author with | Evidence |
+|---|---|---|---|
+| Time-sampled `visibility` | Sampled every frame by `sample_usd_animation` (`lunco-usd-bevy-animation`). The token is held between samples: `inherited` shows, `invisible` hides, and a sampled ancestor applies to its descendants. No script takes part. | `UsdOp::SetTimeSample` on `visibility` (type `token`) | `read_token_at_holds_visibility_keyframes` (`lunco-usd-bevy-core`) for the held read across several samples; `assets/scenarios/tests/native_visibility.rhai` for one sample overriding an `invisible` default in a running scene |
+| Variant selection | A document operation, not a clock-driven or live-interaction mechanism. `UsdOp::SetVariantSelection` re-composes the prim's subtree, and the projection rebuilds for it. On `@root@` or `@runtime@` it is an authored, journaled edit. On the disposable `@view@` layer it is neither saved nor journaled. | `UsdOp::SetVariantSelection` | `assets/scenarios/tests/usd_variant_connection_plan.rhai` selects and clears a `@view@` variant in a running scene and reads the composed prim with `QueryUsdPrim` |
+
+The time code of a visibility sample is seconds multiplied by the stage's
+`timeCodesPerSecond`. For a prim with no `TimeBinding` the seconds are
+`SimulationPresentationTime::sim_secs`, the mission simulation seconds, so
+pause and rate apply to it. For a prim bound to another domain they are that
+domain's resolved time, for example the animation preview that
+`ControlAnimation` plays and seeks.
+
+Not established by reading the code, and not covered by a scene gate:
+
+- a show or hide transition at a later sample in a running scene (the gate
+  authors one sample at time code 0);
+- which time sampled visibility follows after a script sets the time
+  (`SetMissionEpoch`, or a `ControlAnimation` seek on a bound domain);
+- that geometry inside a variant appears or disappears in the projected scene
+  after a run-time selection (the gate reads composed attributes).
+
+Each needs a run before a Twin relies on it.
 
 ### Testing
 Production runtime acceptance tests load **real USD files** through the same

@@ -72,7 +72,8 @@ fn on_tick(me, ctx) {
         return;
     }
     if this.start == () {
-        if sim_tick() < 180 { return; }
+        // The suspension settles first; the hold is measured from rest.
+        if sim_tick() < 600 { return; }
         this.start = world_pos(rover); this.initial_tick = sim_tick();
     }
     this.maximum_drift = max(this.maximum_drift, vlen(vsub(world_pos(rover), this.start)));
@@ -95,7 +96,7 @@ fn on_tick(me, ctx) {
         t_true(this.contacts[0] && this.contacts[1] && this.contacts[2] && this.contacts[3],
             "all four wheels have carried normal load"),
         t_true(state.body_mode == "dynamic", "parked rover remains dynamic"),
-        t_true(this.maximum_drift < 0.05, "mixed-support parking drift stays below five centimetres"),
+        t_true(this.maximum_drift <= 0.01, "mixed-support parking holds within one centimetre; moved " + this.maximum_drift),
         t_true(state.sleeping, "held brake with live motor back-EMF permits island sleep"),
     ];
     this.begin_restart(rover);

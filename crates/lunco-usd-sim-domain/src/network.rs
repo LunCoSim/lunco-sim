@@ -514,24 +514,12 @@ pub(super) fn read_network_with_members(
         return Err(extraction_errors);
     }
     drop(_boundary_span);
-    // A boundary input nothing consumes is authored intent that reaches no
-    // equation: the wire into it lands, the value updates every tick, and the
-    // DAE never reads it. Silent, and indistinguishable from a working feed.
-    for input in &inputs {
-        let boundary = format!("{root_string}.inputs:{input}");
-        let consumed = components.iter().any(|component| {
-            component
-                .inputs
-                .values()
-                .any(|target| *target == boundary || input_sources.get(input) == Some(target))
-        });
-        if !consumed {
-            warn!(
-                "[domain-projection] `{boundary}` is declared on the network but no member \
-                 consumes it — nothing in the generated model reads this input. Connect a \
-                 member's `inputs:*` to it, or remove it."
-            );
-        }
+    for boundary in unconsumed_boundary_inputs(&root_string, &inputs, &input_sources, &components) {
+        warn!(
+            "[domain-projection] `{boundary}` is declared on the network but no member \
+             consumes it — nothing in the generated model reads this input. Connect a \
+             member's `inputs:*` to it, or remove it."
+        );
     }
     let network = DomainNetwork {
         root: root_string,
@@ -568,6 +556,34 @@ pub(super) fn read_network_with_members(
     } else {
         Err(errors)
     }
+}
+
+/// Root `inputs:*` properties that reach no consumer, as composed property paths.
+///
+/// A boundary input nothing consumes is authored intent that reaches no
+/// equation: the wire into it lands, the value updates every tick, and the DAE
+/// never reads it. The vessel brake command is consumed by the native brake
+/// actuator instead of a member, so it is not reported.
+fn unconsumed_boundary_inputs(
+    root: &str,
+    inputs: &BTreeSet<String>,
+    input_sources: &BTreeMap<String, String>,
+    components: &[DomainComponent],
+) -> Vec<String> {
+    inputs
+        .iter()
+        .filter(|input| input.as_str() != lunco_port_core::endpoints::BRAKE_COMMAND)
+        .filter_map(|input| {
+            let boundary = format!("{root}.inputs:{input}");
+            let consumed = components.iter().any(|component| {
+                component
+                    .inputs
+                    .values()
+                    .any(|target| *target == boundary || input_sources.get(input) == Some(target))
+            });
+            (!consumed).then_some(boundary)
+        })
+        .collect()
 }
 
 /// Validate that projection will preserve every authored network edge.
@@ -777,4 +793,51 @@ pub(super) fn retain_connected_acausal_components(
         keep
     });
     omitted
+}
+
+#[cfg(test)]
+mod boundary_input_tests {
+    use super::*;
+
+    fn member(path: &str, inputs: &[(&str, &str)]) -> DomainComponent {
+        DomainComponent {
+            path: path.into(),
+            source_asset: String::new(),
+            model_class: String::new(),
+            constants: BTreeMap::new(),
+            parameters: BTreeMap::new(),
+            connectors: BTreeMap::new(),
+            declared_connectors: BTreeSet::new(),
+            inputs: inputs
+                .iter()
+                .map(|(name, target)| ((*name).to_string(), (*target).to_string()))
+                .collect(),
+            declared_outputs: BTreeSet::new(),
+            connector_types: BTreeMap::new(),
+            topology_role: String::new(),
+        }
+    }
+
+    #[test]
+    fn only_inputs_without_a_member_or_native_consumer_are_reported() {
+        let inputs: BTreeSet<String> = ["brake", "drive_left", "shaft_speed", "unused"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let input_sources = BTreeMap::from([(
+            "shaft_speed".to_string(),
+            "/Rover/Wheel.outputs:shaft_speed".to_string(),
+        )]);
+        let components = [
+            member("/Rover/Motor", &[("demand", "/Rover.inputs:drive_left")]),
+            member(
+                "/Rover/Shaft",
+                &[("speed", "/Rover/Wheel.outputs:shaft_speed")],
+            ),
+        ];
+        assert_eq!(
+            unconsumed_boundary_inputs("/Rover", &inputs, &input_sources, &components),
+            ["/Rover.inputs:unused"]
+        );
+    }
 }

@@ -71,6 +71,7 @@ the short version is below.
 | Scene contract | Author | Use it when |
 |---|---|---|
 | Fixed instructional world | A real `DistantLight` reference such as `lunco://lighting/sun.usda`, with an authored rotation; omit the celestial payload. | Teaching UI, spawning, or basic controls where changing sunlight is not the subject. |
+| Dated site without a sky | A `DistantLight` reference, `LunCoAnchorAPI` with `lunco:anchor:body`/`lat`/`lon` and `LunCoEpochAPI` with `double lunco:time:epochJd` on the scene root; omit the celestial payload. The Sun stands where it stood over that place at that date and follows celestial time; the light's authored rotation is not used. `luncosim sun --lat DEG --lon DEG --utc TIME` prints the epoch and the direction to expect. | Earth or Moon sites that need true sunlight and no visible bodies. |
 | Ephemeris world | Reference `lunco://celestial/solar_system.usda` under `SolarSystem`; when authoring a site anchor, ensure its body ID resolves to a body in the composed celestial content. Add `LunCoEpochAPI` and a non-zero `double lunco:time:epochJd` on the scene root when a repeatable date is required. | Teaching a real lunar day, antenna pointing to a body-relative station, orbital motion, or another feature whose result depends on celestial time. |
 | Existing world | Reference or payload the authoritative scene that already owns gravity, lighting, time, and celestial content. | Adding a lesson or assembly whose subject is behaviour, not scenery. |
 | UI-only lesson | Omit the payload; the tutorial launcher clears an outgoing lesson scene before showing the UI-only lesson. | Teaching menus, commands, or workbench concepts. |
@@ -95,7 +96,8 @@ decision is applied. Missing time for a celestial source and an invalid
 `LunCoEpochAPI` value produce runtime warnings and `epoch-api-missing-time`
 lint findings. Author a root epoch when the scene must reproduce the same
 celestial date across launches. A fixed light is a complete scene contract
-without an orbital provider.
+without an orbital provider: leave out the root epoch, because an epoch together
+with a root anchor hands the light's direction to the ephemeris.
 
 Moving scene objects use ordinary USD animation. Author their translation as
 `double3 xformOp:translate` time samples in the scene's USD asset; each sample
@@ -104,6 +106,11 @@ time is elapsed seconds from the scene's TDB epoch multiplied by the stage's
 animation adapter samples these values from physical presentation time, with
 BigSpace splitting for a direct Grid child. Do not add a mission-specific
 trajectory component or downloader for authored motion.
+
+For parts that appear by phase or year, time-sampled `visibility` is sampled at
+run time on the same clock, and a variant selection is a document operation.
+See [stages of a scene](../../docs/architecture/21-domain-usd.md#stages-of-a-scene-timed-visibility-or-a-variant)
+for what each supports and what still needs a run.
 
 For tutorial payloads, use the fixed contract for onboarding scenes such as
 `first_drive.usda`, and the ephemeris contract for `driving_basics.usda` and
