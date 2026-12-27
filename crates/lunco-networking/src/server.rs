@@ -15,7 +15,9 @@ use lunco_command_contracts::{SessionId, SyncChannel};
 use lunco_core_runtime::SimTick;
 use lunco_core_session::{NetStatus, SessionProfiles, SessionRegistry};
 use lunco_doc_bevy::JournalResource;
-use lunco_networking_core::session::{BrokenJoints, broken_joint_ids};
+use lunco_networking_core::session::{
+    BrokenJoints, CommandedVessels, VesselInputs, broken_joint_ids, vessel_inputs,
+};
 use lunco_networking_scenario::{
     ScenarioAsset, ScenarioJournalHead, ScenarioManifestMsg, cid_for_content, scenario_revision,
 };
@@ -24,7 +26,7 @@ use lunco_networking_sync::sync::{
     BrokenJointsMsg, HandshakeMsg, MAX_SNAPSHOT_ENTRIES, MAX_WHEEL_SPIN_ENTRIES, NetworkConfig,
     NetworkTimingSettings, OwnershipMsg, PausedSystemsMsg, PeerInterest, ProfilesMsg,
     ReplicationState, SnapshotMsg, SyncEnvelope, SyncInbox, SyncOutbox, TimeTransportMsg,
-    ViewCenters, WheelSpinMsg, paused_system_entries,
+    VesselInputsMsg, ViewCenters, WheelSpinMsg, paused_system_entries,
 };
 use lunco_workspace::{Twin, TwinAdded, WorkspaceResource};
 
@@ -535,6 +537,7 @@ pub(crate) fn setup_host(app: &mut App, prepared: PreparedHost) {
                 broadcast_ownership,
                 broadcast_paused_systems,
                 broadcast_broken_joints,
+                broadcast_vessel_inputs,
                 broadcast_profiles,
                 broadcast_time_transport
                     .run_if(resource_exists_and_changed::<lunco_time::TimeTransport>),
@@ -639,6 +642,49 @@ fn broadcast_broken_joints(
     outbox
         .0
         .push((SyncChannel::CommandBus, SyncEnvelope::BrokenJoints(report)));
+}
+
+/// Broadcast the command inputs of each replicated vessel when one of them
+/// changes, at most once per snapshot interval. Reliable channel. Host-only
+/// (registered in `setup_host`).
+fn broadcast_vessel_inputs(
+    vessels: CommandedVessels,
+    facts: lunco_networking_sync::scope::SceneScopeFacts,
+    config: Res<NetworkConfig>,
+    real: Res<Time<Real>>,
+    mut outbox: ResMut<SyncOutbox>,
+    mut sent: Local<Vec<VesselInputs>>,
+    mut last_scope: Local<Option<lunco_core_session::ReplicationScope>>,
+    mut last_sent: Local<f64>,
+) {
+    let now = real.elapsed_secs_f64();
+    if now - *last_sent < 1.0 / f64::from(config.replication_hz.max(1.0)) {
+        return;
+    }
+    let Some(scope) = facts.host_scene_scope() else {
+        return;
+    };
+    if last_scope.replace(scope) != Some(scope) {
+        sent.clear();
+    }
+    let present = vessel_inputs(&vessels);
+    if *sent == present {
+        return;
+    }
+    let changed = present
+        .iter()
+        .filter(|vessel| !sent.contains(vessel))
+        .cloned()
+        .collect();
+    *sent = present;
+    *last_sent = now;
+    outbox.0.push((
+        SyncChannel::CommandBus,
+        SyncEnvelope::VesselInputs(VesselInputsMsg {
+            scope: lunco_networking_sync::scope::wire_scope(scope),
+            vessels: changed,
+        }),
+    ));
 }
 
 /// Broadcast the session's live transport to all clients whenever its play state
@@ -764,13 +810,14 @@ fn on_server_connected(
     facts: lunco_networking_sync::scope::SceneScopeFacts,
     application: Res<lunco_networking_sync::scope::ApplicationJournalBinding>,
     // Bundled: an observer takes at most 16 parameters.
-    (registry, paused, broken): (
+    (registry, paused, broken, vessels): (
         Res<SessionRegistry>,
         Query<(
             &lunco_core::GlobalEntityId,
             &lunco_core::SimulationObjectPaused,
         )>,
         BrokenJoints,
+        CommandedVessels,
     ),
     profiles: Res<SessionProfiles>,
     scenario: Option<Res<ScenarioManifestResource>>,
@@ -863,6 +910,16 @@ fn on_server_connected(
             &SyncEnvelope::BrokenJoints(BrokenJointsMsg {
                 scope: lunco_networking_sync::scope::wire_scope(scope),
                 joints: broken_joint_ids(&broken),
+            }),
+        );
+        server_send(
+            &mut sender,
+            server,
+            &target,
+            SyncChannel::CommandBus,
+            &SyncEnvelope::VesselInputs(VesselInputsMsg {
+                scope: lunco_networking_sync::scope::wire_scope(scope),
+                vessels: vessel_inputs(&vessels),
             }),
         );
     }

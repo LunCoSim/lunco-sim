@@ -486,7 +486,7 @@ session gives up control of it.
 | Output | a map of declared input names to finite setpoints; an empty map writes nothing |
 | Consumer | `lunco-cosim` validates the map as a `SetPorts` write and commits it as program setpoints at the release's tick |
 | Installation | the application manifest installs `assets/scripting/policy/control_release.rhai`; a mounted Twin may replace it |
-| Lifecycle | once per committed control release (a released claim, a possession handoff or a lost connection), after the session's holds are cleared, in the core simulation route and `Behavior` phase. It does not run on a network client, which receives the host's setpoints, or for the `ReleasePort` and `ReleaseControl` commands, which only clear holds |
+| Lifecycle | once per committed control release (a released claim, a possession handoff or a lost connection), after the session's holds are cleared, in the core simulation route and `Behavior` phase. It does not run on a network client, which receives the resulting input values from the host (`VesselInputsMsg`), or for the `ReleasePort` and `ReleaseControl` commands, which only clear holds |
 | Failure | optional and deterministic. Without a policy the release only clears holds. A fault, an undeclared input or a value that is not finite raises a runtime error, writes nothing, and the release stands |
 | Test | `assets/scenarios/tests/parking_tall_vehicle.rhai` (a released vessel parks) and `tutorial_first_drive.rhai` (a guided one drives on) |
 

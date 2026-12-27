@@ -22,6 +22,8 @@ The gate checks, through each peer's own API:
   rests, and a parked rover rests where the host has it;
 - a client that freezes for a moment while it holds the throttle is not left
   behind the host;
+- a rover its driver leaves is parked on both peers, and a client that takes it
+  back with the throttle alone knows that its brake is still on;
 - a loose rock the client's rover pushes gives way on the client as it does on
   the host: the rover comes no closer to the rock's centre than on the host,
   both peers have the rover at the same place afterwards, and the client then
@@ -331,6 +333,38 @@ def freeze_while_driving(host: ProductionSession, client: ProductionSession, rov
     on_host, on_client = settled_positions(host, client, rover)
     if math.dist(on_host, on_client) > POSE_TOLERANCE_M:
         raise RuntimeError(f"after the freeze the rover rests at {on_host} on the host and {on_client} on the client")
+
+
+def command_inputs(session: ProductionSession, rover: int) -> dict[str, float]:
+    """The command inputs of a rover, without the ports of its controller."""
+    ports = execute(session, "ReadPorts", api_id=rover, port_names=["throttle", "brake"])["ports"]
+    return {port["name"]: port["value"] for port in ports if port["metadata"]["source"] == "input surface"}
+
+
+def leave_and_retake(host: ProductionSession, client: ProductionSession, rover: int, producer: int) -> None:
+    """The host parks a rover its driver leaves; the client knows its brake is on."""
+    drive(client, rover, producer, 0.3, 0.0)
+    time.sleep(1.0)
+    execute(client, "ReleaseControlClaim", target=rover)
+    parked = {"throttle": 0.0, "brake": 1.0}
+    for peer, session in (("host", host), ("client", client)):
+        wait_until(f"the rover its driver left to be parked on the {peer}",
+                   lambda: command_inputs(session, rover) == parked, 5)
+    settled_positions(host, client, rover)
+    execute(client, "AcquireControl", target=rover, bind_camera=False)
+    time.sleep(0.5)
+    before = position(client, rover)
+    execute(client, "SetPorts", target=rover, writes=[["throttle", 0.3]], producer_id=producer)
+    wait_until("the host to have the throttle", lambda: command_inputs(host, rover)["throttle"] == 0.3, 5)
+    furthest = 0.0
+    until = time.monotonic() + 1.5
+    while time.monotonic() < until:
+        furthest = max(furthest, math.dist(before, position(client, rover)))
+    on_client = command_inputs(client, rover)
+    print(f"  retaken with the throttle only: brake {on_client['brake']:g}, the client moves it {furthest * 1000:.1f} mm")
+    if on_client != {"throttle": 0.3, "brake": 1.0} or furthest > POSE_TOLERANCE_M:
+        raise RuntimeError(f"the client drives a rover whose brake the host holds: {on_client}, {furthest:.3f} m")
+    drive(client, rover, producer, 0.0, 1.0)
 
 
 def distance_between(session: ProductionSession, rover: int, rock: int) -> float:
@@ -661,6 +695,7 @@ def main() -> None:
             check_host_capture(host, comet, me)
             if os.name == "posix":
                 freeze_while_driving(host, client, comet, 7006)
+            leave_and_retake(host, client, comet, 7008)
             rock = entity_id(host, PUSHED_ROCK, "component")
             push_and_compare(host, client, comet, rock, 7004)
 
