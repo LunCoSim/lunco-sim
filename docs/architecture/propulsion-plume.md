@@ -166,7 +166,8 @@ the plume emits and has no extinction, so its majorant is zero. A mirror then sh
 flame, and surfaces near it are lit by it. `PlumeLight` gives the same light in the
 rasterizer, which does not light surfaces with a volume. It names the flame in
 `rel lunco:light:standsFor`, and the path tracer leaves the lamp out while it traces that
-flame. Author the relationship on every lamp that represents a plume.
+flame. Author the relationship on every lamp that represents a plume. `VolumeLightAPI` on the
+flame makes the path tracer sample it as a light, which removes most of the noise of its light.
 
 The coherent lateral displacement is a function of axial position and the
 Modelica phase only. It translates each cross-section without changing its area.

@@ -138,6 +138,10 @@
 //       every light with `lunco:light:standsFor`. `volume` says that the target
 //       is bound to a material with a shader on `outputs:volume`.
 //
+//   facts.volume_lights[] #{ path, volume, authored_inputs[] }
+//       every prim with `VolumeLightAPI`. `volume` as above, of the prim itself.
+//       `authored_inputs` holds the names of its own `inputs:` that are authored.
+//
 //   facts.site_gravity_anchors[] #{ path, body_id, body_valid }
 //       explicit root site anchors; an omitted body ID uses the runtime Moon
 //       default. facts.celestial_bodies[] #{ path, body_id, body_id_valid }
@@ -501,6 +505,7 @@ fn lint_usd(facts) {
     for f in site_anchor_gravity_source(facts) { out.push(f); }
     for f in sight_line_contract(facts) { out.push(f); }
     for f in stand_in_light_contract(facts) { out.push(f); }
+    for f in volume_light_contract(facts) { out.push(f); }
     for f in direction_consumer_contract(facts) { out.push(f); }
     for f in connection_contract(facts) { out.push(f); }
     for f in runtime_connection_contract(facts) { out.push(f); }
@@ -1198,6 +1203,29 @@ fn stand_in_light_contract(facts) {
         } else if !target.volume {
             out.push(finding("light-stands-for-not-a-volume", "error", light.path,
                 "`lunco:light:standsFor` names `" + target.path + "`, whose material has no shader on outputs:volume. Name the volume that emits this light, or remove the relationship."));
+        }
+    }
+    out
+}
+
+// The light inputs that `VolumeLightAPI` brings with it. The emission of the
+// material is the whole light, so a value here would have no effect.
+const VOLUME_LIGHT_INPUTS = ["inputs:intensity", "inputs:exposure", "inputs:color",
+    "inputs:normalize", "inputs:enableColorTemperature", "inputs:colorTemperature",
+    "inputs:diffuse", "inputs:specular"];
+
+/// `VolumeLightAPI` says that a volume is a light. Its material gives the light.
+fn volume_light_contract(facts) {
+    let out = [];
+    for light in facts.volume_lights {
+        if !light.volume {
+            out.push(finding("volume-light-not-a-volume", "error", light.path,
+                "`VolumeLightAPI` is applied to a prim whose material has no shader on outputs:volume, so there is no light. Bind a volume material, or remove the schema."));
+        }
+        for name in light.authored_inputs {
+            if !(name in VOLUME_LIGHT_INPUTS) { continue; }
+            out.push(finding("volume-light-input-unread", "warn", light.path,
+                "a volume light authors `" + name + "`, which no renderer reads: the emission of its material is the light. Set the emission there."));
         }
     }
     out

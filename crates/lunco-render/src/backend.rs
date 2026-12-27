@@ -107,6 +107,9 @@ impl TwinRendererOverride {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EnvironmentFiltered(pub bevy::asset::AssetId<bevy::image::Image>);
 
+/// Frames without a drawing of its view after which an image ticket fails.
+const MAX_UNDRAWN_FRAMES: u32 = 300;
+
 /// An image ticket held stable while the renderer gathers samples. The capture
 /// owner issues a new revision only after its fixed-step and participant barriers.
 #[derive(Resource, Default, Debug)]
@@ -124,6 +127,8 @@ pub struct OfflineImageSampling {
     /// while the samples were gathered. An image of a held step that keeps
     /// starting again is never ready; its owner reports this as the reason.
     pub restarts: u32,
+    /// Frames that the owner waited since the view of this ticket was drawn.
+    undrawn_frames: u32,
     pub error: Option<String>,
     /// A take keeps its renderer and sample target until it ends.
     pub capture_settings: Option<RendererSettings>,
@@ -137,6 +142,7 @@ impl lunco_core::SceneResource for OfflineImageSampling {
         self.ready = false;
         self.presents = false;
         self.restarts = 0;
+        self.undrawn_frames = 0;
         self.error = None;
         self.capture_settings = None;
     }
@@ -151,7 +157,26 @@ impl OfflineImageSampling {
         self.ready = false;
         self.presents = false;
         self.restarts = 0;
+        self.undrawn_frames = 0;
         self.error = None;
+    }
+
+    /// The capture owner waits another frame for the samples of its ticket. A
+    /// view that is not drawn gives none, and no renderer can say so.
+    pub fn wait_for_samples(&mut self) {
+        self.undrawn_frames = self.undrawn_frames.saturating_add(1);
+        if self.undrawn_frames >= MAX_UNDRAWN_FRAMES && self.error.is_none() {
+            self.error = Some(format!(
+                "The camera of the picture was not drawn for {MAX_UNDRAWN_FRAMES} frames: it is not active, or its picture has no size"
+            ));
+        }
+    }
+
+    /// The renderer drew the view of the current ticket, as a sample or not.
+    pub fn note_drawn(&mut self, revision: u64) {
+        if self.requested && revision == self.revision {
+            self.undrawn_frames = 0;
+        }
     }
 
     /// The capture owner reads the image of the frame it is in.
@@ -225,6 +250,23 @@ mod tests {
         assert!(!image.ready);
         image.acknowledge(image.revision(), 128, 128);
         assert!(image.ready);
+    }
+
+    #[test]
+    fn a_ticket_whose_view_is_never_drawn_fails() {
+        let mut image = OfflineImageSampling::default();
+        image.begin_image();
+        for _ in 1..MAX_UNDRAWN_FRAMES {
+            image.wait_for_samples();
+        }
+        image.note_drawn(image.revision());
+        image.wait_for_samples();
+        assert_eq!(image.error, None);
+        image.note_drawn(image.revision().wrapping_sub(1));
+        for _ in 1..MAX_UNDRAWN_FRAMES {
+            image.wait_for_samples();
+        }
+        assert!(image.error.is_some());
     }
 
     #[test]

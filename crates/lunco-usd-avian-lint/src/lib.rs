@@ -43,6 +43,7 @@
 //!   prims: [ #{ path, type, parent, schemas[], attributes[],
 //!                connected_attributes[], connections[], reals, epoch_jd } ],
 //!   stand_in_lights: [ #{ path, targets: [ #{ path, exists, volume } ] } ],
+//!   volume_lights: [ #{ path, volume, authored_inputs[] } ],
 //!   site_gravity_anchors: [ #{ path, body_id, body_valid } ],
 //!   celestial_bodies: [ #{ path, body_id, body_id_valid } ],
 //!   mass_inertia: [ #{ path, diagonal_inertia_authored, principal_axes_authored } ],
@@ -1125,18 +1126,35 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
     let mut unsupported_program_prims: Vec<H> = Vec::new();
     let mut connector_programs: Vec<H> = Vec::new();
     let mut stand_in_lights: Vec<H> = Vec::new();
+    let mut volume_lights: Vec<H> = Vec::new();
+    let is_volume = |prim: &SdfPath| {
+        matches!(
+            reader.bound_terminal(prim),
+            Ok(Some(shader)) if shader.terminal == MaterialTerminal::Volume
+        )
+    };
     for p in &paths {
+        if reader.has_api_schema(p, "VolumeLightAPI") {
+            let authored_inputs = reader
+                .attr_names(p)
+                .into_iter()
+                .filter(|name| name.starts_with("inputs:"))
+                .filter(|name| reader.has_authored_attribute(p, name))
+                .map(H::str)
+                .collect();
+            volume_lights.push(H::map([
+                ("path", H::str(p.to_string())),
+                ("volume", H::Bool(is_volume(p))),
+                ("authored_inputs", H::Array(authored_inputs)),
+            ]));
+        }
         let stands_for = reader.rel_targets(p, "lunco:light:standsFor");
         if !stands_for.is_empty() {
             let targets = stands_for
                 .into_iter()
                 .map(|target| {
                     let exists = reader.has_prim(&target);
-                    let volume = exists
-                        && matches!(
-                            reader.bound_terminal(&target),
-                            Ok(Some(shader)) if shader.terminal == MaterialTerminal::Volume
-                        );
+                    let volume = exists && is_volume(&target);
                     H::map([
                         ("path", H::str(target.to_string())),
                         ("exists", H::Bool(exists)),
@@ -1721,6 +1739,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
         ("network_roots", H::Array(network_roots)),
         ("prims", H::Array(prims)),
         ("stand_in_lights", H::Array(stand_in_lights)),
+        ("volume_lights", H::Array(volume_lights)),
         ("site_gravity_anchors", H::Array(site_gravity_anchors)),
         ("celestial_bodies", H::Array(celestial_bodies)),
         ("vehicle_parts", H::Array(vehicle_parts)),

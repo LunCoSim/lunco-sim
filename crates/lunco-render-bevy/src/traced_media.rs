@@ -141,6 +141,7 @@ pub(crate) fn admit_medium(
             },
         },
         content,
+        sampled_as_light: look.volume_light,
     };
     medium.check(transform)?;
     if let RaytracingMediumContent::Even { extinction, .. } = medium.content {
@@ -349,7 +350,21 @@ mod tests {
                     asymmetry: 0.0,
                     emission: Vec3::ZERO,
                 },
+                sampled_as_light: false,
             }))
+        );
+        let mut light = volume();
+        light.volume_light = true;
+        let admitted = admit_medium(
+            &light,
+            Some(&source()),
+            &material,
+            MediumField::Pending,
+            &still,
+        );
+        assert!(
+            matches!(admitted, Ok(MediumAdmission::Medium(medium)) if medium.sampled_as_light),
+            "{admitted:?}"
         );
         assert_eq!(
             admit_medium(&volume(), None, &material, MediumField::Pending, &still),

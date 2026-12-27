@@ -81,6 +81,7 @@ fn empty_usd_lint_facts(shader_interface) {
     facts.celestial_bodies = [];
     facts.shader_interfaces = [shader_interface];
     facts.stand_in_lights = [];
+    facts.volume_lights = [];
     let stage = #{};
     stage.meters_per_unit_authored = true;
     stage.meters_per_unit = 1.0;

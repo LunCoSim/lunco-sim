@@ -3527,6 +3527,7 @@ fn drive_offline_clock(
             state.sampling_started = true;
         }
         if !sampling.ready {
+            sampling.wait_for_samples();
             did(&profile, DID_DRAW);
             return;
         }

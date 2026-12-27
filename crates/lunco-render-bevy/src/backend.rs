@@ -10,9 +10,11 @@ use bevy::core_pipeline::{
     tonemapping::tonemapping,
 };
 use bevy::light::{PointLightTexture, RectLight, SpotLightTexture};
+use bevy::math::DVec3;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
+use bevy::render::sync_world::MainEntity;
 use bevy::render::{
     ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems,
     camera::ExtractedCamera,
@@ -39,6 +41,7 @@ use lunco_settings::AppSettingsExt;
 use std::collections::HashMap;
 
 use crate::medium_fields::{MediumFields, update_medium_fields};
+use crate::sample_ack::{ImageProblem, Missing, SampleAck};
 use crate::traced_media::{
     MediumAdmission, TracedMedia, admit_medium, extract_traced_media, kept_ranges, overrun_problem,
 };
@@ -196,8 +199,9 @@ fn writes_scene_image(camera: &Camera) -> bool {
 
 /// Derived GPU geometry is private to the ray tracer; authored/shared raster
 /// mesh buffers are never modified to meet another backend's vertex layout.
+/// A mesh without triangles has none.
 #[derive(Resource, Default)]
-struct RayMeshCache(HashMap<AssetId<Mesh>, Handle<Mesh>>);
+struct RayMeshCache(HashMap<AssetId<Mesh>, Option<Handle<Mesh>>>);
 impl SceneResource for RayMeshCache {}
 
 #[derive(Component)]
@@ -251,7 +255,60 @@ fn stand_in_for_zero_normals(mesh: &mut Mesh) {
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
 }
 
-fn ray_mesh(source: &Mesh) -> Result<Mesh, String> {
+/// How an error names the object it is about: its prim path, else its name,
+/// else its entity.
+fn subject_name(prim: Option<&str>, name: Option<&Name>, entity: Entity) -> String {
+    match (prim, name) {
+        (Some(path), _) => format!("`{path}`"),
+        (None, Some(name)) => format!("`{name}` ({entity})"),
+        (None, None) => format!("Entity {entity}"),
+    }
+}
+
+/// `subject_name` in the main World, for an entity of a render acknowledgement.
+/// A picture's camera is named by the authored camera whose view it takes.
+fn subject_in(world: &World, entity: Entity) -> String {
+    let entity = world
+        .get::<lunco_render::camera::SceneViewDemand>(entity)
+        .map_or(entity, |demand| demand.source);
+    let prim = std::iter::successors(Some(entity), |entity| {
+        world.get::<ChildOf>(*entity).map(ChildOf::parent)
+    })
+    .find_map(|entity| world.get::<lunco_usd_bevy_scene::UsdPrimPath>(entity));
+    subject_name(
+        prim.map(|prim| prim.path.as_str()),
+        world.get::<Name>(entity),
+        entity,
+    )
+}
+
+/// Whether a ray can meet a surface with this transform. `Ok(false)` is one
+/// that is shrunk to a line or a point, which no renderer draws. An error
+/// completes the sentence that starts with the surface's name.
+fn traceable_transform(transform: &GlobalTransform) -> Result<bool, &'static str> {
+    let affine = transform.affine();
+    if !affine.is_finite() {
+        return Err("is a surface with a transform that is not a finite number");
+    }
+    let axes = affine.matrix3;
+    let [x, y, z] = [axes.x_axis, axes.y_axis, axes.z_axis].map(|axis| axis.as_dvec3());
+    // Smaller parts than this are the rounding of the axes in single precision.
+    const FLAT: f64 = 1.0e-6;
+    let spans = |a: DVec3, b: DVec3| a.cross(b).length() > FLAT * a.length() * b.length();
+    if x.cross(y).dot(z).abs() > FLAT * x.length() * y.length() * z.length() {
+        return Ok(true);
+    }
+    if spans(x, y) || spans(y, z) || spans(z, x) {
+        Err(
+            "is a surface whose scale flattens it, which the path tracer cannot draw: give it a small thickness or hide it",
+        )
+    } else {
+        Ok(false)
+    }
+}
+
+/// The mesh as the ray tracer reads it, or `None` if it has no triangles.
+fn ray_mesh(source: &Mesh) -> Result<Option<Mesh>, String> {
     if source.primitive_topology() != PrimitiveTopology::TriangleList {
         return Err("path tracing requires triangle-list geometry".into());
     }
@@ -259,6 +316,13 @@ fn ray_mesh(source: &Mesh) -> Result<Mesh, String> {
         || !source.contains_attribute(Mesh::ATTRIBUTE_NORMAL)
     {
         return Err("path tracing requires mesh positions and normals".into());
+    }
+    if source
+        .indices()
+        .map_or(source.count_vertices(), Indices::len)
+        < 3
+    {
+        return Ok(None);
     }
     let mut mesh = source.clone();
     let kept = [
@@ -308,7 +372,7 @@ fn ray_mesh(source: &Mesh) -> Result<Mesh, String> {
         .unwrap_or_else(|| (0..vertices as u32).collect());
     mesh.insert_indices(Indices::U32(indices));
     mesh.enable_raytracing = true;
-    Ok(mesh)
+    Ok(Some(mesh))
 }
 
 /// Whether the path tracer can draw a local light. `Ok(false)` is a light
@@ -391,7 +455,7 @@ fn bind_backend(
     custom_materials: Res<Assets<crate::ShaderMaterial>>,
     instances: Query<(
         Entity,
-        &Mesh3d,
+        (&Mesh3d, &GlobalTransform),
         Option<&MeshMaterial3d<StandardMaterial>>,
         Option<&MeshMaterial3d<crate::ShaderMaterial>>,
         Option<&InheritedVisibility>,
@@ -479,12 +543,12 @@ fn bind_backend(
             .chain(parents.iter_ancestors(entity))
             .find_map(|entity| Some((entity, subjects.get(entity).ok()?.0?)))
     };
-    // How an error names the object it is about: its prim path, else its name,
-    // else its entity.
-    let named = |entity: Entity| match (prim_of(entity), subjects.get(entity)) {
-        (Some((_, prim)), _) => format!("`{}`", prim.path),
-        (None, Ok((_, Some(name), ..))) => format!("`{name}` ({entity})"),
-        _ => format!("Entity {entity}"),
+    let named = |entity: Entity| {
+        subject_name(
+            prim_of(entity).map(|(_, prim)| prim.path.as_str()),
+            subjects.get(entity).ok().and_then(|subject| subject.1),
+            entity,
+        )
     };
     let mut next = RendererStatus {
         hardware_ray_tracing: device
@@ -553,7 +617,7 @@ fn bind_backend(
         } else if oit_cameras.iter().any(writes_scene_image) {
             next.error = Some("Offline path tracing supports sorted transparency, not order-independent transparency".into());
         } else {
-            for (entity, mesh, material, custom, visibility, _, mesh_layers) in &instances {
+            for (entity, (mesh, _), material, custom, visibility, _, mesh_layers) in &instances {
                 if !visible(visibility, mesh_layers) {
                     continue;
                 }
@@ -664,7 +728,7 @@ fn bind_backend(
     {
         next.error = Some("Offline path tracing requires exactly one active scene camera".into());
     }
-    for (entity, mesh, material, _, visibility, existing, mesh_layers) in &instances {
+    for (entity, (mesh, transform), material, _, visibility, existing, mesh_layers) in &instances {
         let opaque = material
             .and_then(|h| materials.get(&h.0))
             .is_some_and(|surface| surface.alpha_mode == AlphaMode::Opaque);
@@ -674,7 +738,16 @@ fn bind_backend(
             }
             continue;
         }
-        let handle = if let Some(handle) = cache.0.get(&mesh.0.id()) {
+        let solid = match traceable_transform(transform) {
+            Ok(solid) => solid,
+            Err(problem) => {
+                next.error = Some(format!("{} {problem}", named(entity)));
+                break;
+            }
+        };
+        let handle = if !solid {
+            None
+        } else if let Some(handle) = cache.0.get(&mesh.0.id()) {
             handle.clone()
         } else {
             let Some(source) = meshes.get(&mesh.0) else {
@@ -682,7 +755,7 @@ fn bind_backend(
             };
             match ray_mesh(source) {
                 Ok(mesh_copy) => {
-                    let handle = meshes.add(mesh_copy);
+                    let handle = mesh_copy.map(|mesh| meshes.add(mesh));
                     cache.0.insert(mesh.0.id(), handle.clone());
                     handle
                 }
@@ -692,8 +765,15 @@ fn bind_backend(
                 }
             }
         };
-        if existing.is_none_or(|ray| ray.0 != handle) {
-            commands.entity(entity).insert(RaytracingMesh3d(handle));
+        match (existing, handle) {
+            (Some(ray), Some(handle)) if ray.0 == handle => {}
+            (_, Some(handle)) => {
+                commands.entity(entity).insert(RaytracingMesh3d(handle));
+            }
+            (Some(_), None) => {
+                commands.entity(entity).remove::<RaytracingMesh3d>();
+            }
+            (None, None) => {}
         }
     }
     // A path names one prim in each copy of an asset, so the copy is part of it.
@@ -830,22 +910,6 @@ fn bind_backend(
     status.set_if_neq(next);
 }
 
-/// Acknowledgements cross the same extraction boundary as the rendered ticket.
-#[derive(Resource, Default)]
-struct SampleAck {
-    revision: Option<u64>,
-    samples: u32,
-    required: u32,
-    submitted: Option<(u64, u32, u32)>,
-    /// The path tracer's counts of a submitted image that has all its samples.
-    status: Option<PathtracerStatus>,
-    /// Times the view moved under this ticket and its image began again.
-    restarts: u32,
-    error: Option<String>,
-    /// This frame's image is shown or read: a window's, or a ticket's last.
-    presents: bool,
-}
-
 /// Why an image with all its samples is not the scene, if it is not.
 fn image_problem(
     status: &PathtracerStatus,
@@ -877,30 +941,37 @@ fn check_finished_image(
     };
     if let Some(problem) = image_problem(&status, &media, &traced, &device, &queue) {
         ack.submitted = None;
-        ack.error = Some(problem);
+        ack.problem = Some(ImageProblem::Other(problem));
     }
 }
 
 fn extract_sample_request(mut main: ResMut<MainWorld>, mut ack: ResMut<SampleAck>) {
     let settings = main.resource::<RendererStatus>().clone();
+    let problem = ack
+        .problem
+        .as_ref()
+        .map(|problem| problem.describe(|entity| subject_in(&main, entity)));
     let mut sampling = main.resource_mut::<OfflineImageSampling>();
     if let Some((revision, samples, required)) = ack.submitted.take() {
         sampling.acknowledge(revision, samples, required);
         sampling.note_restarts(revision, ack.restarts);
     }
+    if std::mem::take(&mut ack.drawn)
+        && let Some(revision) = ack.revision
+    {
+        sampling.note_drawn(revision);
+    }
     ack.presents = !sampling.requested || sampling.presents;
     if !sampling.requested {
-        ack.revision = None;
-        ack.samples = 0;
-        ack.restarts = 0;
-        ack.error = None;
+        ack.begin(None);
         return;
     }
-    if ack.revision != Some(sampling.revision()) {
-        ack.revision = Some(sampling.revision());
-        ack.samples = 0;
-        ack.restarts = 0;
-        ack.error = None;
+    if ack.begins_again && ack.revision == Some(sampling.revision()) {
+        sampling.begin_image();
+    }
+    let new_ticket = ack.revision != Some(sampling.revision());
+    if new_ticket {
+        ack.begin(Some(sampling.revision()));
     }
     if let Some(error) = settings.error {
         sampling.error = Some(error);
@@ -909,29 +980,31 @@ fn extract_sample_request(mut main: ResMut<MainWorld>, mut ack: ResMut<SampleAck
     if settings.pending_reason.is_some() {
         return;
     }
-    if let Some(error) = &ack.error {
-        sampling.error = Some(error.clone());
+    if let Some(problem) = problem.filter(|_| !new_ticket) {
+        sampling.error = Some(problem);
         return;
     }
     if settings.requested == RenderingBackend::Raster {
-        sampling.acknowledge(ack.revision.unwrap(), 1, 1);
+        let revision = sampling.revision();
+        sampling.acknowledge(revision, 1, 1);
     } else {
         ack.required = settings.samples_per_pixel;
     }
 }
 
-/// The upstream pass has run before tonemapping. Waiting pipelines or missing
-/// ray-scene bindings are not samples and must not advance an image ticket.
+/// The upstream pass has run before tonemapping. A frame that lacks a pipeline
+/// or a part of the scene is not a sample and must not advance an image ticket.
 fn acknowledge_path_sample(
-    view: ViewQuery<(&Pathtracer, &PathtracerStatus)>,
+    view: ViewQuery<(&MainEntity, &Pathtracer, &PathtracerStatus)>,
     pipelines: Res<PipelineCache>,
     bindings: Option<Res<RaytracingSceneBindings>>,
+    main_entities: Query<&MainEntity>,
     mut ack: ResMut<SampleAck>,
 ) {
-    let (pathtracer, status) = view.into_inner();
-    let Some(revision) = ack.revision else {
+    let (camera, pathtracer, status) = view.into_inner();
+    if ack.revision.is_none() {
         return;
-    };
+    }
     if let Some(error) = pipelines
         .pipelines()
         .find_map(|pipeline| match &pipeline.state {
@@ -941,26 +1014,31 @@ fn acknowledge_path_sample(
             _ => None,
         })
     {
-        ack.error = Some(error);
+        ack.problem = Some(ImageProblem::Other(error));
         return;
     }
-    if pipelines.waiting_pipelines().next().is_some()
-        || bindings.is_none_or(|b| b.bind_group.is_none())
-    {
-        return;
+    let missing = if pipelines.waiting_pipelines().next().is_some() {
+        Some(Missing::Pipelines)
+    } else if let Some(bindings) = bindings {
+        let unresolved: Vec<_> = bindings
+            .unresolved_instances()
+            .map(|(entity, reason)| (main_entities.get(entity).ok().map(MainEntity::id), reason))
+            .collect();
+        unresolved
+            .iter()
+            .min_by_key(|(entity, _)| (entity.is_none(), *entity))
+            .map(|&(entity, reason)| Missing::Surfaces {
+                count: unresolved.len(),
+                entity,
+                reason,
+            })
+            .or_else(|| bindings.bind_group.is_none().then_some(Missing::Scene))
+    } else {
+        Some(Missing::Scene)
+    };
+    if ack.note_frame(missing, pathtracer.reset, camera.id()) {
+        ack.status = Some(status.clone());
     }
-    // The integrator also begins again when its camera's world transform is
-    // written (Solari's extraction). The first frame of a ticket begins by
-    // request; any later one is a view that moved under a held step.
-    if pathtracer.reset {
-        if ack.samples > 0 {
-            ack.restarts = ack.restarts.saturating_add(1);
-        }
-        ack.samples = 0;
-    }
-    ack.samples = ack.samples.saturating_add(1);
-    ack.submitted = Some((revision, ack.samples, ack.required));
-    ack.status = (ack.samples >= ack.required).then(|| status.clone());
 }
 
 #[cfg(test)]
@@ -1003,7 +1081,9 @@ mod ray_mesh_tests {
                 .chain([[0.0; 3]; 3])
                 .collect(),
         );
-        let ray = ray_mesh(&mesh).expect("a zero-area triangle is not an error");
+        let ray = ray_mesh(&mesh)
+            .expect("a zero-area triangle is not an error")
+            .expect("the mesh has triangles");
         let normals = normals(&ray);
         assert!(normals.iter().all(|n| (n.length() - 1.0).abs() < 1e-5));
         assert_eq!(
@@ -1026,8 +1106,38 @@ mod ray_mesh_tests {
             vec![[0.0; 3], [0.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
         );
         mesh.insert_indices(Indices::U32(vec![0, 1, 2]));
-        let ray = ray_mesh(&mesh).expect("the mesh is supported");
+        let ray = ray_mesh(&mesh)
+            .expect("the mesh is supported")
+            .expect("the mesh has triangles");
         assert!((normals(&ray)[0] - Vec3::Y).length() < 1e-5);
+    }
+
+    #[test]
+    fn a_mesh_without_triangles_leaves_nothing_to_trace() {
+        let empty = flat(Vec::new(), Vec::new());
+        assert!(ray_mesh(&empty).expect("it is no error").is_none());
+        let mut unused = flat(vec![[0.0; 3]; 3], vec![[0.0, 1.0, 0.0]; 3]);
+        unused.insert_indices(Indices::U32(Vec::new()));
+        assert!(ray_mesh(&unused).expect("it is no error").is_none());
+    }
+
+    #[test]
+    fn a_surface_that_is_flattened_is_refused_and_one_shrunk_away_is_left_out() {
+        let scaled =
+            |x, y, z| traceable_transform(&Transform::from_scale(Vec3::new(x, y, z)).into());
+        assert_eq!(scaled(1.0, 2.0, 3.0), Ok(true));
+        assert_eq!(scaled(1.0e-9, 1.0e-9, -1.0e-9), Ok(true));
+        assert!(scaled(1.0, 1.0, 0.0).unwrap_err().contains("flattens"));
+        assert_eq!(scaled(1.0, 0.0, 0.0), Ok(false));
+        assert_eq!(scaled(0.0, 0.0, 0.0), Ok(false));
+        // The scale of a parent flattens a child that is turned in it.
+        let turned =
+            |angle| Transform::from_rotation(Quat::from_euler(EulerRot::XYZ, angle, 1.0, 0.3));
+        let flat = GlobalTransform::from(turned(0.4))
+            * Transform::from_scale(Vec3::new(1.0, 0.0, 1.0))
+            * turned(0.7);
+        assert!(traceable_transform(&flat).is_err());
+        assert!(scaled(1.0, f32::NAN, 1.0).unwrap_err().contains("finite"));
     }
 
     #[test]

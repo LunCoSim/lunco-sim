@@ -59,7 +59,7 @@ def Xform "Engine"
             }
         }
         def Cylinder "Flame" (
-            prepend apiSchemas = ["MaterialBindingAPI"]
+            prepend apiSchemas = ["MaterialBindingAPI", "VolumeLightAPI"]
         )
         {
             bool physics:collisionEnabled = false

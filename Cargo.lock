@@ -2536,7 +2536,7 @@ dependencies = [
 [[package]]
 name = "bevy_solari"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=693d00ce06000cdb6ad085b8dbe39cd1e2b5837e#693d00ce06000cdb6ad085b8dbe39cd1e2b5837e"
+source = "git+https://github.com/LunCoSim/bevy?rev=b15da23a692725d8f8d40f9cd844f485c77a8218#b15da23a692725d8f8d40f9cd844f485c77a8218"
 dependencies = [
  "bevy_anti_alias",
  "bevy_app",

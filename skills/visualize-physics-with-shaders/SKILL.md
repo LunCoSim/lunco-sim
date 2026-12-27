@@ -121,7 +121,8 @@ The engine plume is the worked example: Modelica supplies conservative gas
 stations, an energy-bounded optical estimate and transported distance; USD
 connects these to `plume.wesl` and a local light. A Cylinder bounds the expanding
 field. The lamp names the volume whose light it gives in `rel lunco:light:standsFor`, or the
-path tracer counts that light twice. Modelica owns gas math; WESL integrates emission and advected detail;
+path tracer counts that light twice. Apply `VolumeLightAPI` to the Cylinder of a flame that lights
+its surroundings: the path tracer then samples it as a light, with less noise. Modelica owns gas math; WESL integrates emission and advected detail;
 Rhai authors connections and test stimuli. Read the
 [model and limits](../../docs/architecture/propulsion-plume.md) before changing
 this contract. The observation horizon is not a physical vacuum plume length,

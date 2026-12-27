@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    defaultPrim = "VolumeLightLint"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "VolumeLightLint" (
+    doc = "Runner of the lint gate for a volume that is a light."
+)
+{
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/volume_light_lint.rhai@
+    }
+}
