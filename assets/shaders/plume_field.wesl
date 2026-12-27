@@ -82,6 +82,8 @@ struct Plume {
     core_fraction: f32,
     /// Width of the bright core far downstream, a share of the plume's.
     core_width: f32,
+    /// Where the light starts to fade to nothing at the end, a share of the length.
+    fade_start: f32,
     /// cd/m2 per metre for each W/m3.
     radiant_to_luminous: f32,
     fuel: vec3<f32>,
@@ -141,7 +143,7 @@ fn plume_emission(p: vec3<f32>, plume: Plume, span: PlumeSpan) -> vec3<f32> {
     let texture=mix(1.0,intermittent,clamp(plume.flicker,0.0,1.0)*development);
     let outer_weight=radial_weight(radial,development,1.0)*(1.0-plume.core_fraction);
     let inner_weight=radial_weight(radial,development,sigma)*plume.core_fraction;
-    let tail=1.0-smoothstep(0.85,1.0,a);
+    let tail=1.0-smoothstep(plume.fade_start,1.0,a);
     let hot=clamp(temperature/max(1.0,plume.exit_temperature_k),0.0,1.0)*(1.0-radial*radial);
     let tint=mix(plume.edge_color*plume.fuel,plume.core_color*mix(plume.fuel,vec3<f32>(1.0),0.7),hot);
     let chroma=tint/max(0.000001,dot(tint,vec3<f32>(0.2126,0.7152,0.0722)));

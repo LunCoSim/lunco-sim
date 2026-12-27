@@ -158,6 +158,8 @@ integrates isotropic `j*efficacy/(4*pi)` in cd/m2 with camera exposure. Output i
 additive RGB with zero alpha. `core_fraction` partitions the field between the
 outer profile and `core_width`; their normalized radial weights have unit
 cross-sectional mean. Each component retains its hot/edge colour parameters.
+`fade_start` is the share of the length after which the light fades to nothing at the end:
+0.85 by default, less for a long soft exhaust.
 
 `plume_emission` in `plume_field.wesl` gives the light of one point, in cd/m2 per
 metre. The fragment marches it for the rasterizer. The path tracer reads it through

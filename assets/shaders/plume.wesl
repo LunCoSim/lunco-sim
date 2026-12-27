@@ -26,6 +26,8 @@ import super::volume_resolution::volume_march_start;
 //!@default core_width 0.45
 //!@default inner_hot_color 1.0,1.0,1.0
 //!@default inner_edge_color 1.0,0.5,0.2
+//!@ui      fade_start 0 0.95 "Where the end fade starts, a share of the length"
+//!@default fade_start 0.85
 //!@default seed 0.0
 //!@default bound_radius_m 0.0
 //!@default profile_length_m 0.0
@@ -62,6 +64,7 @@ struct Material {
     core_width: f32,
     inner_hot_color: vec3<f32>,
     inner_edge_color: vec3<f32>,
+    fade_start: f32,
     seed: f32,
     bound_radius_m: f32,
     profile_length_m: f32,
@@ -95,7 +98,7 @@ fn is_lit(m: Material) -> bool {
 fn plume_of(m: Material) -> Plume {
     return Plume(m.bound_radius_m,m.profile_length_m,m.radius_m_0,m.temperature_k_0,
         atan2(m.flow_phase_sin,m.flow_phase_cos)*1024.0/6.283185307179586,
-        m.seed,m.flicker,m.flicker_scale,clamp(m.core_fraction,0.0,1.0),clamp(m.core_width,0.1,1.0),
+        m.seed,m.flicker,m.flicker_scale,clamp(m.core_fraction,0.0,1.0),clamp(m.core_width,0.1,1.0),clamp(m.fade_start,0.0,0.95),
         m.luminous_efficacy_lm_w/(4.0*3.14159265359),
         max(vec3<f32>(m.fuel_color_r,m.fuel_color_g,m.fuel_color_b),vec3<f32>(0.0)),
         m.core_color,m.edge_color,m.inner_hot_color,m.inner_edge_color);

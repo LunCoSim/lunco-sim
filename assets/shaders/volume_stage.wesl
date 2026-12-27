@@ -13,9 +13,13 @@ import super::volume_resolution::volume_scene_depth;
 fn volume_ray(input: VertexOutput, coverage: u32) -> VolumeRay {
     let ndc = frag_coord_to_ndc(volume_frag_coord(input.position)).xy;
     let world_start = position_ndc_to_world(vec3<f32>(ndc, 1.0));
-    // Orthographic rays are parallel; the others part at the camera.
+    // Orthographic rays are parallel; the others part at the camera. The direction is taken in
+    // the view: the near plane is so close that two places in the world differ by rounding
+    // alone when the camera is far from the origin.
     let orthographic = view.clip_from_view[3].w == 1.0;
-    let world_direction = normalize(select(world_start - view.world_position, -view.world_from_view[2].xyz, orthographic));
+    let near = view.view_from_clip*vec4<f32>(ndc, 1.0, 1.0);
+    let view_direction = select(near.xyz/near.w, vec3<f32>(0.0, 0.0, -1.0), orthographic);
+    let world_direction = normalize((view.world_from_view*vec4<f32>(view_direction, 0.0)).xyz);
     let local_from_world = mesh_functions::get_local_from_world(input.instance_index);
     return VolumeRay(
         (local_from_world*vec4<f32>(world_start, 1.0)).xyz,
