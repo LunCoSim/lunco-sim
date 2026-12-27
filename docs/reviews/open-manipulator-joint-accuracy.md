@@ -46,29 +46,53 @@ not compared like for like.
   request settles once its cycles complete, so an external controller can run
   in lock-step.
 
-## Hypothesis for the soft joints
-
-Not verified. The motor in the LunCoSim Avian fork (`motor_lagrange`, in
-`src/dynamics/solver/xpbd/joints/mod.rs`) sizes each impulse from the two
-bodies of its joint. A chain carrying a distal load may then converge poorly,
-with less damping and more substeps both helping.
+## Cause of the soft joints
 
 `joint_servo_readout.rhai` separates readout error from solver error on the
 `pendulum_reference` chains of one, two and seven links, with sleeping switched
 off and the chains at rest. Readouts are sound: `QueryArticulation` and the
 `gravity_torque` ports are within 0.04 % of the moment computed from the body
-poses, the `torque` ports within 0.06 %. The drive is softer than its stiffness:
-the spring law at the measured root angle asks for more than the joint carries,
-by these factors.
+poses, the `torque` ports within 0.06 %. The error is the solver's. With
+sleeping on, a chain can fall asleep during a swing. Its angle and torque then
+stay those of that moment.
 
-| Links | 8 substeps | 64 substeps |
-|---|---|---|
-| 1 | 1.24 (35.1 mrad) | 1.03 (29.1 mrad) |
-| 2 | 1.97 (55.5 mrad) | 1.12 (31.6 mrad) |
-| 7 | 12.9 (268.6 mrad) | 2.46 (68.1 mrad) |
+The Avian fork sizes a position drive from the two bodies of its joint
+(`motor_lagrange`). The implicit spring-damper then resists a motion that the
+joint pins prevent, and a drive at rest holds
 
-With sleeping on, a chain can fall asleep during a swing. Its angle and torque
-then stay those of that moment.
+`stiffness × angle / (1 + h·w·(damping + h·stiffness))`
+
+with `h` the substep and `w` the inverse inertia of the two bodies about the
+hinge axis, each about its own center of mass. The formula gives the measured
+root factors within 0.05 %. It has no term for chain length: the chains soften
+with length because their authored damping grows with the load they carry.
+
+## Fix in the fork, not adopted
+
+Branch `fix/joint-motor-convergence` of the Avian fork, commit `d938ec2`, not
+pushed and not pinned here. It solves every mechanism with a hinge position
+drive as one system before positions are integrated, with the hard joint rows,
+drives, armatures, torque limits and hard stops together. Measured in the
+fork's own tests, on chains with the same parameters:
+
+| Links | Substeps | Pinned revision | Branch | Exact sag |
+|---|---|---|---|---|
+| 1 | 8 | 1.242 (35.09 mrad) | 1.000 (28.26 mrad) | 28.26 mrad |
+| 1 | 64 | 1.030 (29.11 mrad) | 1.000 (28.26 mrad) | 28.26 mrad |
+| 2 | 8 | 1.967 (55.50 mrad) | 1.000 (28.26 mrad) | 28.26 mrad |
+| 2 | 64 | 1.120 (31.63 mrad) | 1.000 (28.26 mrad) | 28.26 mrad |
+| 7 | 8 | 12.86 (268.7 mrad) | 1.000 (28.15 mrad) | 28.15 mrad |
+| 7 | 64 | 2.465 (68.06 mrad) | 1.000 (28.15 mrad) | 28.15 mrad |
+
+The remaining sag is the authored spring's own. An arm meets the 2 mrad target
+only if its gains or a gravity feedforward ask for it.
+
+Open before adoption:
+
+- Slider drives keep the two-body sizing. An offset sprung slider is 1.16 times
+  too soft at 8 substeps, and a hinge drive riding on it 1.10 times.
+- Vehicles steered through a hinge `angle` port, and hinge gains tuned against
+  the soft drives, need requalification on the production binary.
 
 ## Reference method
 
@@ -172,8 +196,8 @@ Constant targets need no resampling.
    have not run it.
 2. **Benchmarks.** The exact-answer tests and the five arm tests, as Rhai scene
    tests with negative cases. Python only produces the MuJoCo reference.
-3. **Solver.** Armature is authored from `physxJoint:armature`. Find the cause
-   of the soft joints and fix it in the Avian fork.
+3. **Solver.** Armature is authored from `physxJoint:armature`. Qualify and
+   adopt the fork's fix for the soft joints.
 4. **Gate.** Proposed targets at 8 substeps: sag under 2 mrad, gravity torque
    error under 1 %, placement under 1 mm. The baseline comparison confirms or
    revises them.

@@ -2226,6 +2226,16 @@ fn apply_control_release_policy(
         ),
         ("inputs", values(&inputs.values)),
         ("rest", values(&inputs.rest)),
+        (
+            "program",
+            HookValue::map(
+                world
+                    .resource::<PortHolds>()
+                    .program_levels(target)
+                    .into_iter()
+                    .map(|(name, value)| (name, HookValue::Float(value))),
+            ),
+        ),
     ]);
     let tick = world
         .get_resource::<lunco_core_runtime::SimTick>()
