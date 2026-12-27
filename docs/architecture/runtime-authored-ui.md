@@ -966,7 +966,7 @@ Engine-owned lists use their normal `EngineExposures` producer. Twin Rhai
 policies can publish UI-owned rows with `SetRuntimeUiDataSource`, which accepts
 an ordered array of string maps. A collection declaration adds a HUI row host;
 a `data_sources` declaration exposes the same typed records directly to native
-controls without mounting a hidden list. The command requires an active Twin,
+controls without mounting a hidden list. The command
 checks the namespace and source against the active authored manifest, rejects
 missing or duplicate keys, and bounds row/field/payload sizes. When manifest
 state is unavailable, only a mounted collection declaration can authorize the
@@ -975,7 +975,9 @@ to mount its surface tree, so startup scripts can publish initial rows without
 racing presentation creation.
 The runtime retains the typed rows with their Twin owner and uses that snapshot
 when the keyed host mounts, including after an exposure rebuild. Publications
-are removed when the owner Twin closes or another Twin takes ownership. This
+are removed when the owner Twin closes or another Twin takes ownership. A scene
+opened without a Twin, such as the host's scene on a network client, owns the
+publications of its programs, and they end with it. This
 keeps application code, Rhai policy, and HTML templates on the same generic
 data path without giving scripts direct resource access.
 

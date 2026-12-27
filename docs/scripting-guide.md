@@ -207,7 +207,10 @@ act with `cmd`/`set`.
 
 The runtime assigns persistent scenario hooks to the cycles owned by the
 selected application plugins. Use `// @peer host|client|both` to choose the
-network peer. `host` includes the standalone authoritative process. Continuous
+network peer. `host` includes the standalone authoritative process. A program
+that serves the user of its own computer (view, selection, driving) is `both`;
+on a client it may command that user's window, ask for control of a vehicle and
+drive what the session owns, and nothing else. Continuous
 behavior uses `// @timing simulation` by default. Explicit
 `// @timing presentation` programs run the same task interpreter on application
 frames with presentation-clock waits, including during a simulation pause or

@@ -116,6 +116,11 @@ Re-reads the cert only at startup — restart the process after a renewal.
    the server is only needed for networked/multiplayer.
 
 ### Native
+**File → Network → Connect to the global server** joins `sandbox.lunco.space`;
+the server address below it joins any other host. The status bar shows the
+connection and, after a failure, its reason. When the connection ends, the
+host's scene closes. From a command line:
+
 ```bash
 # Hostname + CA cert (production): validated via the system root store.
 ./target/release/luncosim --connect sandbox.lunco.space

@@ -314,7 +314,9 @@ Shape:
     solver (`hold_followed_joints`), so a followed vehicle's links rest on the
     host's poses, and an unreplicated wheel is placed on the link that carries
     it (`reconstruct_proxy_wheels`) with that link's velocity at the hub and
-    the turning the host reports.
+    the turning the host reports. The solver's step turns the wheel body; the
+    placement keeps that roll. A snapshot to the presentation World carries
+    body poses, so roll held anywhere else would not be drawn.
 - **The host reports how wheels turn.** A wheel that slips, spins free in the air
   or is held by its motor does not roll with the ground, so its turning does not
   follow from the vehicle's pose and velocity. `WheelSpinMsg` carries each wheel

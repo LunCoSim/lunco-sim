@@ -63,9 +63,8 @@ fn commit_possession_authority(
 ) -> Result<(), Reject> {
     let origin = authority.guard.0.unwrap_or(authority.session.0);
     let target_gid = authority.q_owned.get(target).ok().map(|gid| gid.get());
-    // Clients keep the host's table as the authority and only use the shared
-    // table as the authority and only use the shared predicate for optimistic
-    // local binding.
+    // The host decides a client's claim; the client binds meanwhile and awaits
+    // the answer (`AwaitingHostGrant`).
     if matches!(*authority.role, lunco_core_session::NetworkRole::Client) {
         return Ok(());
     }
@@ -111,28 +110,71 @@ fn clear_scene_possession_claims(
     }
 }
 
+/// Client: the host has not yet answered the claim behind this avatar's
+/// [`ControlLink`]. The avatar is bound at once, and the ownership table that
+/// names this session arrives a round trip later.
+#[derive(Component)]
+struct AwaitingHostGrant;
+
+/// Link a local controller to the endpoint it has claimed.
+fn link_controller(
+    commands: &mut Commands,
+    role: lunco_core_session::NetworkRole,
+    controller: Entity,
+    target: Entity,
+) {
+    let mut controller = commands.entity(controller);
+    controller.try_insert(ControlLink { target });
+    if matches!(role, lunco_core_session::NetworkRole::Client) {
+        controller.try_insert(AwaitingHostGrant);
+    } else {
+        controller.try_remove::<AwaitingHostGrant>();
+    }
+}
+
+/// Client: the host refused the claim, so `enforce_ownership` ends the binding.
+fn on_claim_refused_by_host(
+    trigger: On<lunco_core_session::CommandRefusedByHost>,
+    q_avatar: Query<Entity, (With<LocalEmbodiment>, With<AwaitingHostGrant>)>,
+    mut commands: Commands,
+) {
+    if trigger.event().command != AcquireControl::short_type_path() {
+        return;
+    }
+    for avatar in &q_avatar {
+        commands.entity(avatar).try_remove::<AwaitingHostGrant>();
+    }
+}
+
 /// Client-side correction: drop control of any vessel the synced ownership table
-/// no longer attributes to us (we lost a possession race, or the host force-
-/// released us). Keeps "only one owner" true even when an optimistic local bind
-/// raced another client. A missing target identity is stale scene state and is
+/// does not attribute to us (the host refused the claim, another session took
+/// the vessel, or the host released us). A claim the host has not answered yet
+/// keeps its binding. A missing target identity is stale scene state and is
 /// released through the same command path.
 fn enforce_ownership(
     role: Res<lunco_core_session::NetworkRole>,
     registry: Res<lunco_core_session::SessionRegistry>,
     session: Res<lunco_core_session::LocalSession>,
-    q_avatar: Query<(Entity, &ControlLink), (With<Embodiment>, With<LocalEmbodiment>)>,
+    q_avatar: Query<
+        (Entity, &ControlLink, Has<AwaitingHostGrant>),
+        (With<Embodiment>, With<LocalEmbodiment>),
+    >,
     q_gid: Query<&lunco_core::GlobalEntityId>,
     mut commands: Commands,
 ) {
     if !matches!(*role, lunco_core_session::NetworkRole::Client) {
         return;
     }
-    for (avatar, link) in q_avatar.iter() {
+    for (avatar, link, awaiting) in q_avatar.iter() {
         let Ok(gid) = q_gid.get(link.target) else {
             commands.trigger(ReleaseControlSource { source: avatar });
             continue;
         };
-        if registry.owner_of(gid.get()) != Some(session.0) {
+        if registry.owns(session.0, gid.get()) {
+            if awaiting {
+                commands.entity(avatar).try_remove::<AwaitingHostGrant>();
+            }
+        } else if !awaiting {
             commands.trigger(ReleaseControlSource { source: avatar });
         }
     }
@@ -227,7 +269,8 @@ impl Plugin for LunCoAvatarPlugin {
             });
         }
 
-        app.add_systems(Update, (enforce_ownership, sync_profile));
+        app.add_systems(Update, (enforce_ownership, sync_profile))
+            .add_observer(on_claim_refused_by_host);
         app.configure_sets(
             lunco_time::InteractionSchedule,
             // The flight realization consumes the ports the controller resolved
@@ -510,7 +553,9 @@ fn on_release_command(
         }
     }
     let avatar_ent = cmd.source;
-    commands.entity(avatar_ent).remove::<ControlLink>();
+    commands
+        .entity(avatar_ent)
+        .remove::<(ControlLink, AwaitingHostGrant)>();
     commands.trigger(lunco_camera_core::ClearCameraBinding { camera: avatar_ent });
     info!("Released control source {:?}", avatar_ent);
 }
@@ -591,9 +636,12 @@ fn on_possess_command(
                 ))));
             }
             commit_possession_authority(&mut commands, &mut possession_authority, cmd.target)?;
-            commands
-                .entity(requested)
-                .try_insert(ControlLink { target: cmd.target });
+            link_controller(
+                &mut commands,
+                *possession_authority.role,
+                requested,
+                cmd.target,
+            );
         } else {
             commit_possession_authority(&mut commands, &mut possession_authority, cmd.target)?;
         }
@@ -616,9 +664,12 @@ fn on_possess_command(
         return Err(Reject::InvalidOp(message));
     }
     commit_possession_authority(&mut commands, &mut possession_authority, cmd.target)?;
-    commands
-        .entity(avatar_ent)
-        .try_insert(ControlLink { target: cmd.target });
+    link_controller(
+        &mut commands,
+        *possession_authority.role,
+        avatar_ent,
+        cmd.target,
+    );
     if cmd.bind_camera {
         commands.trigger(lunco_camera_core::BindCameraTarget {
             camera: avatar_ent,
@@ -751,6 +802,85 @@ mod tests {
                 .owner_of(target_gid),
             None
         );
+    }
+
+    /// A client whose avatar has just claimed a vessel the host has not answered for.
+    fn client_awaiting_a_claim() -> (App, Entity, u64) {
+        let mut app = App::new();
+        app.init_resource::<lunco_core::CommandResults>()
+            .init_resource::<lunco_core::ActiveCommandId>()
+            .init_resource::<lunco_core_session::SyncApplyGuard>()
+            .insert_resource(NetworkRole::Client)
+            .insert_resource(LocalSession(lunco_command_contracts::SessionId(7)))
+            .init_resource::<lunco_core_session::SessionRegistry>()
+            .init_resource::<lunco_core_session::SessionRbac>()
+            .init_resource::<lunco_hooks::HookRegistry>()
+            .add_observer(on_possess_command)
+            .add_observer(on_release_command)
+            .add_observer(on_claim_refused_by_host)
+            .add_systems(Update, enforce_ownership);
+        let gid = 0xA1;
+        let target = app
+            .world_mut()
+            .spawn((
+                lunco_port_core::InputPorts::new(&["throttle"]),
+                lunco_core::GlobalEntityId::from_raw(gid),
+            ))
+            .id();
+        let avatar = app
+            .world_mut()
+            .spawn((
+                Embodiment,
+                LocalEmbodiment,
+                ActionState::<lunco_control_core::UserIntent>::default(),
+            ))
+            .id();
+        app.world_mut().trigger(AcquireControl {
+            source: Some(avatar),
+            target,
+            bind_camera: true,
+        });
+        app.world_mut().flush();
+        app.update();
+        app.update();
+        assert!(
+            app.world().get::<ControlLink>(avatar).is_some(),
+            "a claim on its way to the host keeps its binding"
+        );
+        (app, avatar, gid)
+    }
+
+    #[test]
+    fn a_client_drives_until_the_host_takes_the_vessel_away() {
+        let (mut app, avatar, gid) = client_awaiting_a_claim();
+        let mut own = |entries: Vec<(u64, lunco_command_contracts::SessionId)>| {
+            app.world_mut()
+                .resource_mut::<lunco_core_session::SessionRegistry>()
+                .replace_all(entries);
+            app.update();
+            app.world().get::<ControlLink>(avatar).is_some()
+        };
+        assert!(own(vec![(gid, lunco_command_contracts::SessionId(7))]));
+        assert!(!own(vec![(gid, lunco_command_contracts::SessionId(8))]));
+    }
+
+    #[test]
+    fn a_claim_the_host_refuses_ends_the_binding() {
+        let (mut app, avatar, _) = client_awaiting_a_claim();
+        for (command, bound) in [("SetTimeTransport", true), ("AcquireControl", false)] {
+            app.world_mut()
+                .trigger(lunco_core_session::CommandRefusedByHost {
+                    command: command.to_owned(),
+                    reason: "refused".to_owned(),
+                });
+            app.world_mut().flush();
+            app.update();
+            assert_eq!(
+                app.world().get::<ControlLink>(avatar).is_some(),
+                bound,
+                "after a refused {command}"
+            );
+        }
     }
 
     #[test]

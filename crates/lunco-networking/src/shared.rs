@@ -91,6 +91,21 @@ pub(crate) fn netcode_key() -> Result<[u8; 32], String> {
     Ok(DEV_NETCODE_KEY)
 }
 
+/// The key of the public server ([`lunco_core_session::PUBLIC_SERVER_ADDRESS`]).
+/// It is published with the source, so it admits everyone who has LunCoSim and
+/// protects nothing: a private server needs a key of its own.
+const PUBLIC_SERVER_KEY: &str = include_str!("../keys/public-server.key");
+
+/// The key a client dials `server` with: the configured one, else the published
+/// key for the public server and the development key for any other address.
+pub(crate) fn client_netcode_key(server: &crate::ConnectEndpoint) -> Result<[u8; 32], String> {
+    let key = netcode_key()?;
+    if is_dev_netcode_key(&key) && server.address() == lunco_core_session::PUBLIC_SERVER_ADDRESS {
+        return parse_netcode_key(PUBLIC_SERVER_KEY);
+    }
+    Ok(key)
+}
+
 pub(crate) fn is_dev_netcode_key(key: &[u8; 32]) -> bool {
     key == &DEV_NETCODE_KEY
 }
@@ -160,6 +175,7 @@ pub(crate) fn build_networking(app: &mut App, mode: &Option<NetworkMode>) {
             Ok(prepared) => {
                 app.insert_resource(NetworkRole::Host);
                 app.insert_resource(NetStatus {
+                    connect_hint: crate::default_connect_host(),
                     role: NetworkRole::Host,
                     endpoint: format!(":{port}"),
                     connected: true,
@@ -191,6 +207,7 @@ pub(crate) fn build_networking(app: &mut App, mode: &Option<NetworkMode>) {
     if let Some(NetworkMode::Connect { server, client_id }) = mode {
         app.insert_resource(NetworkRole::Client);
         app.insert_resource(NetStatus {
+            connect_hint: crate::default_connect_host(),
             role: NetworkRole::Client,
             endpoint: server.address().to_owned(),
             ..Default::default()
@@ -222,6 +239,7 @@ pub(crate) fn build_networking(app: &mut App, mode: &Option<NetworkMode>) {
         }
         app.insert_resource(NetworkRole::Standalone);
         app.insert_resource(NetStatus {
+            connect_hint: crate::default_connect_host(),
             last_error: startup_error.unwrap_or_default(),
             ..Default::default()
         });
@@ -268,6 +286,17 @@ mod tests {
     fn development_key_is_nonzero_and_marked() {
         assert_ne!(DEV_NETCODE_KEY, [0; 32]);
         assert!(is_dev_netcode_key(&DEV_NETCODE_KEY));
+    }
+
+    #[test]
+    fn only_the_public_server_is_dialed_with_the_published_key() {
+        let key = |address: &str| {
+            client_netcode_key(&crate::ConnectEndpoint::parse(address).expect("address"))
+                .expect("key")
+        };
+        let public = key(lunco_core_session::PUBLIC_SERVER_ADDRESS);
+        assert!(!is_dev_netcode_key(&public));
+        assert!(is_dev_netcode_key(&key("127.0.0.1:5888")));
     }
 
     #[test]

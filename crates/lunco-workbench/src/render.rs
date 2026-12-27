@@ -804,10 +804,13 @@ fn render_profile_name(ui: &mut egui::Ui, saved: String, world: &mut World) {
 
 /// Render the network controls shared by the File → Network submenu.
 ///
-/// The workbench owns only the menu surface and typed bridge events; the
-/// networking adapter owns connection behavior and observes those events.
+/// The workbench owns only the menu surface; the networking adapter in the
+/// simulation serves the `JoinServer` and `LeaveServer` commands.
 pub(crate) fn render_network_menu(ui: &mut egui::Ui, world: &mut World) {
-    use lunco_core_session::{NetConnectRequest, NetDisconnectRequest, NetStatus, NetworkRole};
+    use lunco_core_session::{
+        NetStatus, NetworkRole, PUBLIC_SERVER_ADDRESS,
+        commands::{JoinServer, LeaveServer},
+    };
 
     let status = world
         .get_resource::<NetStatus>()
@@ -821,10 +824,19 @@ pub(crate) fn render_network_menu(ui: &mut egui::Ui, world: &mut World) {
         ui.separator();
     }
 
+    let Some((tone, state)) = net_state(&status) else {
+        ui.label("This build has no networking");
+        return;
+    };
+    let color = net_tone_color(tone, &world.resource::<lunco_theme::Theme>().tokens);
+    ui.label(egui::RichText::new(state).color(color));
+    if !status.last_error.is_empty() {
+        ui.label(&status.last_error);
+    }
+    ui.separator();
+
     match status.role {
         NetworkRole::Host => {
-            ui.label(format!("Hosting · {}", status.endpoint));
-            ui.separator();
             // Copy invite link. The address a guest should dial isn't
             // knowable from the host side (which interface?), so it's
             // editable — prefilled with the best-guess LAN IP:port the
@@ -880,32 +892,46 @@ pub(crate) fn render_network_menu(ui: &mut egui::Ui, world: &mut World) {
             ui.data_mut(|d| d.insert_temp(addr_id, invite_addr));
         }
         NetworkRole::Client => {
-            let state = if status.connected {
-                "Connected"
-            } else {
-                "Connecting…"
-            };
-            ui.label(format!("{state} -> {}", status.endpoint));
+            if !status.last_error.is_empty() && ui.button("Try again").clicked() {
+                trigger_or_defer(
+                    world,
+                    JoinServer {
+                        address: status.endpoint.clone(),
+                        digest: String::new(),
+                    },
+                );
+                ui.close();
+            }
             if ui.button("Disconnect").clicked() {
-                trigger_or_defer(world, NetDisconnectRequest);
+                trigger_or_defer(world, LeaveServer {});
                 ui.close();
             }
         }
         NetworkRole::Standalone => {
-            ui.label("Single-player (local)");
+            if ui
+                .button("Connect to the global server")
+                .on_hover_text(format!(
+                    "Join everyone on {PUBLIC_SERVER_ADDRESS}. Its scene replaces the open one."
+                ))
+                .clicked()
+            {
+                trigger_or_defer(
+                    world,
+                    JoinServer {
+                        address: PUBLIC_SERVER_ADDRESS.to_owned(),
+                        digest: String::new(),
+                    },
+                );
+                ui.close();
+            }
             ui.separator();
             // Editable address persisted in egui temp memory so it
             // survives across frames while the menu is open. Seeded
             // from the adapter's `connect_hint` (page origin / local).
             let id = ui.make_persistent_id("lunco_network_menu_address");
             let mut address = ui.data_mut(|d| {
-                d.get_temp::<String>(id).unwrap_or_else(|| {
-                    if status.connect_hint.is_empty() {
-                        format!("127.0.0.1:{}", lunco_core_session::DEFAULT_HOST_PORT)
-                    } else {
-                        status.connect_hint.clone()
-                    }
-                })
+                d.get_temp::<String>(id)
+                    .unwrap_or_else(|| status.connect_hint.clone())
             });
             ui.horizontal(|ui| {
                 ui.label("Server:");
@@ -936,9 +962,9 @@ pub(crate) fn render_network_menu(ui: &mut egui::Ui, world: &mut World) {
             {
                 trigger_or_defer(
                     world,
-                    NetConnectRequest {
-                        address: address.clone(),
-                        digest: digest.clone(),
+                    JoinServer {
+                        address: address.trim().to_owned(),
+                        digest: digest.trim().to_owned(),
                     },
                 );
                 ui.close();
@@ -1715,12 +1741,11 @@ pub(crate) fn render_status_bar_inner(
         perf_stats.process_memory_gib,
         perf_stats.gpu_memory_gib,
     ));
-    // The networking chip only paints when not standalone; reserve room
-    // for it on the right so the clickable status region doesn't overlap.
+    // Reserve room for the networking chip on the right so the clickable
+    // status region doesn't overlap it.
     let net_active = world
         .get_resource::<lunco_core_session::NetStatus>()
-        .map(|s| !matches!(s.role, lunco_core_session::NetworkRole::Standalone))
-        .unwrap_or(false);
+        .is_some_and(lunco_core_session::NetStatus::available);
     let scene_name = world
         .get_resource::<CurrentSceneName>()
         .map(|s| s.0.clone())
@@ -2874,37 +2899,78 @@ fn status_bar_right_widths(
     }
 }
 
-/// Render the always-visible networking chip in the status bar.
-/// Reads `lunco_core_session::NetStatus` (always present; populated by the
-/// optional `lunco-networking` adapter when it's wired). Silent (zero pixels)
-/// in single-player (`Standalone`), so non-networked apps show nothing.
-///
-/// - **Host**: green dot, `HOST :PORT · N peers` (this window's listen port).
-/// - **Client (connected)**: green dot, `CLIENT → host:port`.
-/// - **Client (connecting)**: amber dot, `connecting → host:port`.
-fn render_net_chip(ui: &mut egui::Ui, world: &World, theme: &lunco_theme::Theme, width: f32) {
-    use lunco_core_session::{NetStatus, NetworkRole};
-    let Some(status) = world.get_resource::<NetStatus>().cloned() else {
-        return;
-    };
-    let (dot, label) = match status.role {
-        // Single-player — the wire is inert, so show nothing.
-        NetworkRole::Standalone => return,
+/// How the network state reads at a glance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NetTone {
+    /// Not in a session, by choice.
+    Idle,
+    /// Hosting, or connected to a host.
+    Live,
+    /// Waiting for the host's answer.
+    Waiting,
+    /// The session could not start, or it ended.
+    Failed,
+}
+
+fn net_tone_color(tone: NetTone, tokens: &lunco_theme::DesignTokens) -> egui::Color32 {
+    match tone {
+        NetTone::Idle => tokens.text_subdued,
+        NetTone::Live => tokens.success,
+        NetTone::Waiting => tokens.warning,
+        NetTone::Failed => tokens.error,
+    }
+}
+
+/// The network state in words, for the status bar and the Network menu.
+/// `None` when this build has no networking.
+fn net_state(status: &lunco_core_session::NetStatus) -> Option<(NetTone, String)> {
+    use lunco_core_session::NetworkRole;
+    if !status.available() {
+        return None;
+    }
+    let failed = !status.last_error.is_empty();
+    Some(match status.role {
         NetworkRole::Host => {
             let s = if status.peers == 1 { "" } else { "s" };
             (
-                theme.tokens.success,
-                format!("HOST {} · {} peer{s}", status.endpoint, status.peers),
+                if failed {
+                    NetTone::Failed
+                } else {
+                    NetTone::Live
+                },
+                format!("Hosting {} · {} peer{s}", status.endpoint, status.peers),
             )
         }
-        NetworkRole::Client if status.connected => (
-            theme.tokens.success,
-            format!("CLIENT → {}", status.endpoint),
+        NetworkRole::Client if status.connected => {
+            (NetTone::Live, format!("Connected to {}", status.endpoint))
+        }
+        NetworkRole::Client if failed => (
+            NetTone::Failed,
+            format!("Not connected to {}", status.endpoint),
         ),
         NetworkRole::Client => (
-            theme.tokens.warning,
-            format!("connecting → {}", status.endpoint),
+            NetTone::Waiting,
+            format!("Connecting to {}…", status.endpoint),
         ),
+        NetworkRole::Standalone if failed => (NetTone::Failed, "Not connected".to_owned()),
+        NetworkRole::Standalone => (NetTone::Idle, "Not connected".to_owned()),
+    })
+}
+
+/// Render the networking chip in the status bar: a coloured dot and the state
+/// in words, with the last error on hover. A build without networking has none.
+fn render_net_chip(ui: &mut egui::Ui, world: &World, theme: &lunco_theme::Theme, width: f32) {
+    let Some(status) = world.get_resource::<lunco_core_session::NetStatus>() else {
+        return;
+    };
+    let Some((tone, label)) = net_state(status) else {
+        return;
+    };
+    let dot = net_tone_color(tone, &theme.tokens);
+    let hover = if status.last_error.is_empty() {
+        format!("{label}\nFile ▸ Network connects and disconnects")
+    } else {
+        format!("{label}\n{}", status.last_error)
     };
     ui.allocate_ui_with_layout(
         egui::vec2(width, 18.0),
@@ -2917,7 +2983,7 @@ fn render_net_chip(ui: &mut egui::Ui, world: &World, theme: &lunco_theme::Theme,
                 [label_width, 18.0],
                 egui::Label::new(egui::RichText::new(label).small()).truncate(),
             )
-            .on_hover_text("LunCoSim networking");
+            .on_hover_text(hover);
         },
     );
     ui.separator();
@@ -4460,6 +4526,37 @@ mod tests {
         );
 
         assert_eq!(job.text, "WARN updates: updates unavailable");
+    }
+
+    #[test]
+    fn network_state_names_every_connection_state() {
+        use lunco_core_session::{NetStatus, NetworkRole};
+        let status = |role, connected, last_error: &str| NetStatus {
+            role,
+            connected,
+            endpoint: "host:5888".to_owned(),
+            connect_hint: "127.0.0.1:5888".to_owned(),
+            last_error: last_error.to_owned(),
+            ..Default::default()
+        };
+        let state = |status: NetStatus| net_state(&status).expect("networking is available");
+        assert_eq!(net_state(&NetStatus::default()), None);
+        assert_eq!(
+            state(status(NetworkRole::Standalone, false, "")),
+            (NetTone::Idle, "Not connected".to_owned())
+        );
+        assert_eq!(
+            state(status(NetworkRole::Client, false, "")),
+            (NetTone::Waiting, "Connecting to host:5888…".to_owned())
+        );
+        assert_eq!(
+            state(status(NetworkRole::Client, true, "")),
+            (NetTone::Live, "Connected to host:5888".to_owned())
+        );
+        assert_eq!(
+            state(status(NetworkRole::Client, false, "offline")),
+            (NetTone::Failed, "Not connected to host:5888".to_owned())
+        );
     }
 
     #[test]

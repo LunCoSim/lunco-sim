@@ -57,7 +57,7 @@ use bevy::render::view::screenshot::{
 use lunco_api::executor::ApiResponseEvent;
 use lunco_api_core::ApiResponse;
 use lunco_command_contracts::{Ack, OpId, Reject};
-use lunco_core::{Command, MarkClientLocalExt, on_command, register_commands};
+use lunco_core::{Command, on_command, register_commands};
 use lunco_core::{DeferredCommandAppExt, PendingApiRequest};
 use lunco_render::SceneCamera;
 use lunco_tools_bevy::{ToolResult, register_closure_tool};
@@ -241,7 +241,6 @@ impl Plugin for ScreenshotPlugin {
         // plugin cleanly reports "command not found") AND marks it deferred (so the executor
         // holds the HTTP response open for the PNG instead of answering with a
         // provisional acknowledgement.
-        app.mark_client_local::<CaptureCameraFeed>();
         app.register_deferred_command::<CaptureScreenshot>()
             .register_deferred_command::<CaptureFromCamera>()
             .register_deferred_command::<CaptureCameraFeed>()

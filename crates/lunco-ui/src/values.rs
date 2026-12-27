@@ -10,7 +10,8 @@
 //! back typed and `ClearRuntimeUiValues` removes them.
 //!
 //! Values belong to the Twin that set them. They survive a scene change, are
-//! never shown for another Twin and are dropped when their Twin closes. A
+//! never shown for another Twin and are dropped when their Twin closes. The
+//! values of a scene opened without a Twin end with that scene. A
 //! namespace that only programs of one scene feed is shown in that scene: in
 //! the next one its values can still be read, and the first write of a program
 //! there shows all of them again. The publisher holds them through [`HeldProperties`], so
@@ -130,6 +131,7 @@ struct ScreenValues {
 /// Screen values of the Twin that set them, by namespace and name.
 #[derive(Resource, Default)]
 pub struct RuntimeUiValues {
+    /// `None` for a scene without a Twin.
     owner: Option<TwinId>,
     namespaces: BTreeMap<String, ScreenValues>,
 }
@@ -197,7 +199,7 @@ impl RuntimeUiValues {
 
     /// The values shown for the active Twin in the scene `scene`.
     fn held_values(&self, active: Option<TwinId>, scene: Option<u64>) -> HeldValues {
-        if self.owner.is_none() || self.owner != active {
+        if self.owner != active {
             return HeldValues::new();
         }
         self.namespaces
@@ -213,7 +215,7 @@ impl RuntimeUiValues {
 }
 
 /// Set typed screen values on one runtime surface namespace of the active
-/// Twin. Values are patched: names not given keep their value.
+/// Twin, or of the open scene when it has none. Values are patched: names not given keep their value.
 #[lunco_core::Command(default, window)]
 pub struct SetRuntimeUiValues {
     pub namespace: String,
@@ -233,10 +235,8 @@ pub struct InspectRuntimeUiValues {
     pub namespace: String,
 }
 
-fn active_twin(workspace: Option<&WorkspaceResource>, command: &str) -> Result<TwinId, String> {
-    workspace
-        .and_then(|workspace| workspace.active_twin)
-        .ok_or_else(|| format!("{command} requires an active Twin"))
+fn active_twin(workspace: Option<&WorkspaceResource>) -> Option<TwinId> {
+    workspace.and_then(|workspace| workspace.active_twin)
 }
 
 fn valid_name(name: &str) -> bool {
@@ -256,16 +256,16 @@ fn on_set_runtime_ui_values(
     mut store: ResMut<RuntimeUiValues>,
 ) -> Result<Ack, String> {
     let event = trigger.event();
-    let twin = active_twin(workspace.as_deref(), "SetRuntimeUiValues")?;
+    let twin = active_twin(workspace.as_deref());
     let declared = manifest_state
         .as_deref()
-        .map(|state| state.declares_namespace(Some(twin), &event.namespace))
+        .map(|state| state.declares_namespace(twin, &event.namespace))
         .transpose()?
         .flatten()
         .unwrap_or(false);
     if !declared {
         return Err(format!(
-            "`{}` is not a runtime surface namespace of the active Twin",
+            "`{}` is not a runtime surface namespace of this workspace",
             event.namespace
         ));
     }
@@ -278,9 +278,9 @@ fn on_set_runtime_ui_values(
         }
         validated.insert(name.clone(), StoredValue::validate(name, value)?);
     }
-    if store.owner != Some(twin) {
+    if store.owner != twin {
         *store = RuntimeUiValues {
-            owner: Some(twin),
+            owner: twin,
             ..default()
         };
     }
@@ -296,8 +296,8 @@ fn on_clear_runtime_ui_values(
     mut store: ResMut<RuntimeUiValues>,
 ) -> Result<Ack, String> {
     let event = trigger.event();
-    let twin = active_twin(workspace.as_deref(), "ClearRuntimeUiValues")?;
-    if store.owner == Some(twin) {
+    let twin = active_twin(workspace.as_deref());
+    if store.owner == twin {
         if event.names.is_empty() {
             store.namespaces.remove(&event.namespace);
         } else if let Some(held) = store.namespaces.get_mut(&event.namespace) {
@@ -318,8 +318,8 @@ fn on_inspect_runtime_ui_values(
     workspace: Option<Res<WorkspaceResource>>,
     store: Res<RuntimeUiValues>,
 ) -> Result<Ack, String> {
-    let twin = active_twin(workspace.as_deref(), "InspectRuntimeUiValues")?;
-    let values = (store.owner == Some(twin))
+    let twin = active_twin(workspace.as_deref());
+    let values = (store.owner == twin)
         .then(|| store.namespaces.get(&trigger.event().namespace))
         .flatten()
         .map(|held| {
@@ -337,6 +337,13 @@ fn on_inspect_runtime_ui_values(
 
 fn drop_closed_twin_values(trigger: On<TwinClosed>, mut store: ResMut<RuntimeUiValues>) {
     if store.owner == Some(trigger.event().twin) {
+        *store = RuntimeUiValues::default();
+    }
+}
+
+/// The values of a scene without a Twin end with that scene.
+fn drop_scene_values(mut store: ResMut<RuntimeUiValues>) {
+    if store.owner.is_none() {
         *store = RuntimeUiValues::default();
     }
 }
@@ -374,6 +381,7 @@ pub(super) fn install(app: &mut App) {
     app.init_resource::<RuntimeUiValues>()
         .init_resource::<EngineExposures>()
         .add_observer(drop_closed_twin_values)
+        .add_systems(lunco_core::SceneTeardown, drop_scene_values)
         .add_systems(
             Update,
             publish_runtime_ui_values
@@ -441,6 +449,31 @@ mod tests {
         assert_eq!(store.held_values(twin, Some(2)).len(), 3);
         store.write("panel", Writer::Scene(1), tab("late")).unwrap();
         assert_eq!(store.held_values(twin, Some(2)).len(), 3);
+    }
+
+    #[test]
+    fn values_of_a_scene_without_a_twin_end_with_it() {
+        for (owner, kept) in [(None, 0), (Some(TwinId::new(1)), 1)] {
+            let mut app = App::new();
+            app.add_systems(lunco_core::SceneTeardown, drop_scene_values)
+                .insert_resource(RuntimeUiValues {
+                    owner,
+                    namespaces: BTreeMap::from([(
+                        "panel".to_owned(),
+                        ScreenValues {
+                            scene: None,
+                            values: tab("soil"),
+                        },
+                    )]),
+                });
+            let shown = |app: &App| {
+                let store = app.world().resource::<RuntimeUiValues>();
+                store.held_values(owner, None).len()
+            };
+            assert_eq!(shown(&app), 1);
+            app.world_mut().run_schedule(lunco_core::SceneTeardown);
+            assert_eq!(shown(&app), kept);
+        }
     }
 
     #[test]

@@ -50,9 +50,8 @@ mod shared;
 /// app crate `lunco-luncosim`, not here — this crate only parses + dials.)
 #[cfg(all(feature = "networking", not(target_family = "wasm")))]
 pub mod single_instance;
-/// Layer-4 UI: the in-sim *Connect* panel (address field + Connect/Disconnect),
-/// which dispatches the `JoinServer`/`LeaveServer` commands, plus the egui
-/// presence-cursor / tutorial overlays. Behind the `ui` feature (which implies
+/// Layer-4 UI: the egui presence-cursor / tutorial overlays and the deep-link
+/// confirmation, which dispatches `JoinServer`. Behind the `ui` feature (which implies
 /// `networking`) so headless servers never link egui (CQ-601).
 #[cfg(feature = "ui")]
 pub mod ui;

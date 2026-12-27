@@ -164,7 +164,9 @@ A timestamp is stored as its UTC instant and shown through the strftime format
 `css: true` turns a tab name or a boolean into `display` for a page or form.
 The namespace must be one the active Twin's manifest declares; a malformed name,
 time or format rejects the whole write. Values survive a scene change, are never
-shown for another Twin and are dropped on `TwinClosed`. A screen that only a
+shown for another Twin and are dropped on `TwinClosed`. In a scene opened
+without a Twin (the host's scene on a network client is one) values, forms and
+rows belong to that scene and end with it. A screen that only a
 scene's own program feeds is hidden in the next scene until a program there
 sets one of its values; `InspectRuntimeUiValues` still reads what was kept. A screen action is
 handled in Rhai (`runtime.ui.action`) and only sets values, so opening a

@@ -1825,7 +1825,7 @@ pub fn drain_sync_inbox(
                             envelope: env,
                         }) {
                             error!("[net] {error}; disconnecting");
-                            commands.trigger(lunco_core_session::NetDisconnectRequest {});
+                            commands.trigger(lunco_core_session::commands::LeaveServer {});
                         }
                     } else {
                         warn!("[net] rejected scene message from a retired or mismatched owner");
@@ -2016,7 +2016,7 @@ pub fn drain_sync_inbox(
                     // before admitting this connection's state or commands.
                     if let Err(message) = validate_wire_version(h.wire_version) {
                         error!("[net] {message}");
-                        commands.trigger(lunco_core_session::NetDisconnectRequest {});
+                        commands.trigger(lunco_core_session::commands::LeaveServer {});
                         break;
                     }
                     ctx.scenario.handshake.0 = ctx.connection.0;
@@ -2026,7 +2026,7 @@ pub fn drain_sync_inbox(
                         let author = lunco_twin_journal::AuthorId::new(h.journal_author.clone());
                         if let Err(e) = journal.rebind_local_author(author) {
                             error!("[journal-plane] could not rebind offline entries at join: {e}");
-                            commands.trigger(lunco_core_session::NetDisconnectRequest {});
+                            commands.trigger(lunco_core_session::commands::LeaveServer {});
                             ctx.scenario.handshake.0 = None;
                             break;
                         }
@@ -4014,8 +4014,8 @@ pub fn apply_tutorial_mirroring(
             #[cfg(feature = "layout-sync")]
             if let Some(ref target_persp) = tutor_status.active_perspective {
                 if let Some(ref l) = layout {
-                    let current_persp = l.active_perspective().map(|pid| pid.as_str());
-                    if current_persp != Some(target_persp) {
+                    let current_persp = l.active_perspective();
+                    if current_persp.as_ref().map(|pid| pid.as_str()) != Some(target_persp) {
                         commands.trigger(lunco_workbench_core::commands::ActivatePerspective {
                             id: target_persp.clone(),
                         });
@@ -4052,8 +4052,8 @@ pub fn apply_tutorial_mirroring(
         #[cfg(feature = "layout-sync")]
         if let Some(ref target_persp) = tutor_status.observed_student_perspective {
             if let Some(ref l) = layout {
-                let current_persp = l.active_perspective().map(|pid| pid.as_str());
-                if current_persp != Some(target_persp) {
+                let current_persp = l.active_perspective();
+                if current_persp.as_ref().map(|pid| pid.as_str()) != Some(target_persp) {
                     commands.trigger(lunco_workbench_core::commands::ActivatePerspective {
                         id: target_persp.clone(),
                     });
@@ -4089,8 +4089,8 @@ pub fn apply_tutorial_mirroring(
         #[cfg(feature = "layout-sync")]
         if let Some(ref target_persp) = msg.active_perspective {
             if let Some(ref l) = layout {
-                let current_persp = l.active_perspective().map(|pid| pid.as_str());
-                if current_persp != Some(target_persp) {
+                let current_persp = l.active_perspective();
+                if current_persp.as_ref().map(|pid| pid.as_str()) != Some(target_persp) {
                     commands.trigger(lunco_workbench_core::commands::ActivatePerspective {
                         id: target_persp.clone(),
                     });
@@ -4185,55 +4185,6 @@ fn setup_host_rbac(local: Res<LocalSession>, mut rbac: ResMut<lunco_core_session
             token: Some(lunco_id::random_token()),
         },
     );
-}
-
-/// Startup invariant guard: **client-local ⊆ non-networked**.
-///
-/// A `// @peer client` script may only issue commands that never replicate —
-/// otherwise the command double-applies / fights replication on a predicting
-/// client (the Case 1 rationale). The capability axis
-/// ([`lunco_core::ClientCommandPolicy`] via `mark_client_local`) and the routing
-/// axis ([`SyncChannelRegistry`] via [`declare_channel`]) are DELIBERATELY
-/// separate registries (see [`SyncChannel`]'s orthogonality note), so nothing
-/// structurally stops a command being marked client-local AND declared on a
-/// networked channel. This catches that miswiring loudly — `error!` always, plus
-/// a `debug_assert` so dev/test builds fail fast — instead of letting a client
-/// script quietly smuggle an authoritative command onto the wire. A command that
-/// is `Local` or simply undeclared (de-facto local) is fine.
-///
-/// TODO(b — fold client-local into the authority substrate): the deeper
-/// unification is NOT with `SyncChannel` (wrong axis — routing ≠ capability) but
-/// with the RBAC gate ([`lunco_core_session::CommandPolicyRegistry`] /
-/// `authorize`). A client-targeted script is just a low-privilege *principal*; its
-/// `cmd()`s should resolve through the SAME `authorize()` seam every other
-/// command uses, so operator overrides and the `rbac.authorize` hook apply to it
-/// uniformly (one authorization gate, not two). Design friction to resolve first:
-/// `authorize` defaults OPEN (absent → allow) while client scripts need
-/// deny-by-default — so it needs a deny-by-default capability class / synthetic
-/// client-script principal, not a straight fold. Until (b) lands, the two
-/// registries stay separate and THIS guard enforces the invariant between them.
-fn validate_client_local_channels(
-    channels: Res<SyncChannelRegistry>,
-    policy: Option<Res<lunco_core::ClientCommandPolicy>>,
-) {
-    let Some(policy) = policy else { return };
-    for name in policy.iter() {
-        if let Some(&channel) = channels.0.get(name) {
-            if channel != SyncChannel::Local {
-                error!(
-                    "client-local invariant violated: `{name}` is marked \
-                     client-local (mark_client_local) but declared on networked \
-                     channel {channel:?} — a `@peer client` script could smuggle \
-                     it onto the wire. Drop the mark_client_local or the \
-                     declare_channel for `{name}`."
-                );
-                debug_assert!(
-                    false,
-                    "client-local command `{name}` is on networked channel {channel:?}"
-                );
-            }
-        }
-    }
 }
 
 /// Observer system to handle Profile updates: marks client as authenticated and promotes role.
@@ -4520,11 +4471,7 @@ impl Plugin for SyncPlugin {
             )
             .add_systems(
                 Startup,
-                (
-                    setup_host_rbac,
-                    validate_client_local_channels,
-                    crate::scope::bind_application_journal,
-                ),
+                (setup_host_rbac, crate::scope::bind_application_journal),
             )
             // Journal plane: stamp this peer's stable per-install journal author
             // (both roles) so edits are attributable + durable across reconnects.

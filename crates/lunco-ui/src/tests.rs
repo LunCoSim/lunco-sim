@@ -880,6 +880,37 @@ fn authored_action_includes_current_form_values_and_button_tags() {
 }
 
 #[test]
+fn a_scene_without_a_twin_owns_its_forms_until_it_closes() {
+    let mut app = App::new();
+    app.init_resource::<RuntimeUiForms>()
+        .init_resource::<lunco_core::CommandResults>()
+        .init_resource::<lunco_core::ActiveCommandId>()
+        .add_observer(on_set_runtime_ui_form_values)
+        .add_systems(lunco_core::SceneTeardown, retire_scene_ui_content)
+        .add_systems(Update, update_runtime_ui_form_text);
+    let mut tags = Tags::default();
+    tags.insert("ui_form".to_owned(), "navigation".to_owned());
+    tags.insert("ui_value".to_owned(), "unit".to_owned());
+    let label = app.world_mut().spawn((tags, Text::new("none"))).id();
+
+    app.world_mut().trigger(SetRuntimeUiFormValues {
+        form_id: "navigation".to_owned(),
+        values: BTreeMap::from([("unit".to_owned(), "Scout".to_owned())]),
+    });
+    app.world_mut().flush();
+    app.update();
+    assert_eq!(app.world().get::<Text>(label).unwrap().0, "Scout");
+
+    app.world_mut().run_schedule(lunco_core::SceneTeardown);
+    assert_eq!(
+        app.world()
+            .resource::<RuntimeUiForms>()
+            .owner("navigation", None),
+        None
+    );
+}
+
+#[test]
 fn authored_value_and_status_labels_follow_the_active_twins_form() {
     use super::*;
     let mut app = App::new();

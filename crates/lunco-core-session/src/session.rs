@@ -19,8 +19,7 @@
 //! stream are owned here while domain crates supply payload consumers; prediction
 //! logs ([`OwnedInputLog`], [`BufferedClientInputs`], [`AppliedInputSeq`],
 //! [`LocalDriveInput`]) are written by `lunco-controller` every frame;
-//! [`NetConnectRequest`]/[`NetDisconnectRequest`] are fired by the workbench's
-//! Network menu; the replication/prediction markers ([`NetReplicate`],
+//! the replication/prediction markers ([`NetReplicate`],
 //! [`NetExcluded`], [`PredictedDynamic`], [`NotPredictable`],
 //! [`ArticulatedVehicle`], [`ArticulatedLink`], [`OwnedLocally`],
 //! [`SkipContentStamp`], [`NetSpawn`], [`PendingReplicatedSpawns`]) are stamped
@@ -36,7 +35,7 @@ use bevy::prelude::*;
 use lunco_command_contracts::{Reject, SessionId};
 use lunco_telemetry_core::{OrderedTelemetryEvent, Severity, TelemetryEvent, TelemetryValue};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
 };
 
@@ -47,6 +46,9 @@ use std::{
 /// — even ones without a `lunco-networking` dependency (e.g. the workbench
 /// Network menu) — can reference one constant.
 pub const DEFAULT_HOST_PORT: u16 = 5888;
+
+/// The public server everyone who has LunCoSim may join.
+pub const PUBLIC_SERVER_ADDRESS: &str = "sandbox.lunco.space:5888";
 
 /// Which side of the wire is this process? Drives three decisions:
 /// capture (`Standalone` never serializes), id minting (`Host` mints
@@ -92,13 +94,13 @@ impl NetworkRole {
 }
 
 /// Human-readable networking status for the status bar. Always present
-/// (default = single-player → the chip stays hidden). The optional
+/// (default = no networking in this build → no chip). The optional
 /// `lunco-networking` adapter populates it; the workbench reads it with **no**
 /// lightyear / lunco-networking dependency — the same always-on-seam trick the
 /// substrate uses everywhere (D7).
 #[derive(Resource, Clone, Debug, Default)]
 pub struct NetStatus {
-    /// Host / Client / Standalone (`Standalone` ⇒ status chip hidden).
+    /// Host / Client / Standalone.
     pub role: NetworkRole,
     /// Endpoint label: the host's listen `:PORT`, or the client's `host:port`.
     pub endpoint: String,
@@ -107,9 +109,8 @@ pub struct NetStatus {
     /// Client: handshake completed (session assigned). Always `true` on a host.
     pub connected: bool,
     /// Suggested address to pre-fill the Connect field (page origin on wasm,
-    /// `127.0.0.1:5888` on native). Seeded by the `lunco-networking` adapter so
-    /// the workbench's Network menu can offer a sensible default with **no**
-    /// lunco-networking dependency. Empty until the adapter seeds it.
+    /// `127.0.0.1:5888` on native). Set by the `lunco-networking` adapter, so an
+    /// empty hint says that this build has no networking ([`Self::available`]).
     pub connect_hint: String,
     /// **Host only**: best-guess `LAN_IP:port` a guest on the same network should
     /// dial, pre-filled into the *Copy invite link* address field. Seeded by the
@@ -119,11 +120,16 @@ pub struct NetStatus {
     /// the invite link's `#fragment` so a browser guest can pin a self-signed
     /// host. Empty when serving a CA cert (guests need no digest then).
     pub invite_digest: String,
-    /// Last connection-setup failure, human-readable (e.g. netcode client
-    /// construction rejected the config). Empty = no error. Cleared when a new
-    /// connect attempt starts; the status UI can surface it instead of the app
-    /// panicking on a malformed address/config.
+    /// Why the last session could not start, or why it ended. Empty = no error.
+    /// Cleared when a new connect attempt starts.
     pub last_error: String,
+}
+
+impl NetStatus {
+    /// Whether this build can host or join a session.
+    pub fn available(&self) -> bool {
+        !self.connect_hint.is_empty()
+    }
 }
 
 /// Client: the host did not apply a command this peer sent. The sync runtime
@@ -165,27 +171,6 @@ impl RefusedCommands {
             .map(|(command, reason)| (command.as_str(), reason.as_str()))
     }
 }
-
-/// UI → wire bridge: "dial this server". Fired by the workbench's **Network**
-/// menu (which has no lunco-networking dependency); the optional adapter observes
-/// it and re-dispatches the typed `JoinServer` command. No-op when the wire layer
-/// isn't compiled in. This is the same always-on-seam trick as [`NetStatus`] (D7).
-#[derive(Event, Clone, Debug)]
-pub struct NetConnectRequest {
-    /// `host:port` — a hostname (`lunica.lunco.space:5888`) or `ip:port`.
-    pub address: String,
-    /// Optional self-signed cert SHA-256 digest to pin (hex; colons/whitespace
-    /// tolerated — paste the host's printed digest as-is). Empty ⇒ normal CA
-    /// validation. A **browser** dialing a self-signed LAN/dev host by IP needs
-    /// this (it can't skip TLS validation); native bare-IP dials skip validation
-    /// and ignore it. The adapter forwards it to `JoinServer`.
-    pub digest: String,
-}
-
-/// UI → wire bridge: "leave the current session" (return to single-player).
-/// Counterpart to [`NetConnectRequest`]; the adapter re-dispatches `LeaveServer`.
-#[derive(Event, Clone, Debug, Default)]
-pub struct NetDisconnectRequest;
 
 /// This peer's own session id. [`SessionId::LOCAL`] until a client handshake
 /// replaces it. Stamped as `origin` on every outgoing mutation so the host can
@@ -2722,6 +2707,7 @@ impl ControlPathRegistry {
 #[derive(Resource, Debug, Clone)]
 pub struct CommandPolicyRegistry {
     base: HashMap<&'static str, CommandPolicy>,
+    control_requests: HashSet<&'static str>,
     overrides: HashMap<String, CommandPolicy>,
 }
 
@@ -2748,6 +2734,12 @@ impl Default for CommandPolicyRegistry {
         );
         Self {
             base,
+            control_requests: HashSet::from([
+                "AcquireControl",
+                "ReleaseControlSource",
+                "ClaimControl",
+                "ReleaseControlClaim",
+            ]),
             overrides: HashMap::new(),
         }
     }
@@ -2760,6 +2752,13 @@ impl CommandPolicyRegistry {
             return *p;
         }
         self.base.get(type_name).copied().unwrap_or_default()
+    }
+
+    /// Whether a command only asks for, or gives back, the caller's own control
+    /// of an endpoint. The host decides such a request, so a program on a
+    /// client may make it for the user it serves.
+    pub fn requests_control(&self, type_name: &str) -> bool {
+        self.control_requests.contains(type_name)
     }
 
     /// Declare a command's compile-time policy (the future `#[Command]`-derive seam).

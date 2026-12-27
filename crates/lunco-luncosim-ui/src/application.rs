@@ -1216,6 +1216,11 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
             lunco_luncosim_runtime::mirror_resource_to_presentation::<
                 lunco_core_session::SessionProfiles,
             >(app);
+            // The status bar and the Network menu show the session this
+            // process hosts or has joined; the simulation runs it.
+            lunco_luncosim_runtime::mirror_resource_to_presentation::<lunco_core_session::NetStatus>(
+                app,
+            );
             // The Network menu shows the saved user name; edits return
             // through `SetUserProfile`.
             lunco_luncosim_runtime::mirror_resource_to_presentation::<

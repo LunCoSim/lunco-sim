@@ -305,7 +305,5 @@ register_commands!(on_act_on_guided_hud_card);
 pub(super) fn install(app: &mut App) {
     RuntimeUiCapabilities::provide(app, "guidance");
     register_all_commands(app);
-    use lunco_core::MarkClientLocalExt;
-    app.mark_client_local::<ActOnGuidedHudCard>()
-        .add_systems(Update, publish_cards.after(sync_signals));
+    app.add_systems(Update, publish_cards.after(sync_signals));
 }

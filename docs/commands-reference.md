@@ -62,10 +62,6 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - [`lunco-doc-bevy`](#lunco-doc-bevy) (11 commands)
 
-**Networking**
-
-- [`lunco-networking`](#lunco-networking) (2 commands)
-
 **Time & clock**
 
 - [`lunco-time`](#lunco-time) (9 commands)
@@ -98,7 +94,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-celestial-spatial`](#lunco-celestial-spatial) (4 commands)
 - [`lunco-control-core`](#lunco-control-core) (2 commands)
 - [`lunco-core-runtime`](#lunco-core-runtime) (1 command)
-- [`lunco-core-session`](#lunco-core-session) (7 commands)
+- [`lunco-core-session`](#lunco-core-session) (9 commands)
 - [`lunco-cosim-core`](#lunco-cosim-core) (4 commands)
 - [`lunco-fmi`](#lunco-fmi) (2 commands)
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
@@ -1839,7 +1835,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `SetRuntimeUiDataSource`
 
- Publish keyed rows from the active Twin's presentation policy. A declared
+ Publish keyed rows from the presentation policy of the active Twin, or of the
+ open scene when it has none. A declared
  data source can feed a native dropdown without creating a hidden HUI list;
  collection sources use the same rows for their authored HUI host. The rows
  replace the published ones, or with `merge` join them: a row whose key is
@@ -1880,7 +1877,7 @@ actually call, with the fields the deserializer actually accepts. See the
 #### `SetRuntimeUiValues`
 
  Set typed screen values on one runtime surface namespace of the active
- Twin. Values are patched: names not given keep their value.
+ Twin, or of the open scene when it has none. Values are patched: names not given keep their value.
 
 - *defined in:* `crates/lunco-ui/src/values.rs`
 
@@ -2301,31 +2298,6 @@ actually call, with the fields the deserializer actually accepts. See the
 | Field | Type | Description |
 |---|---|---|
 | `doc_id` | `DocumentId` |  The document whose most recent history group should be undone. |
-
-## Networking
-
-### `lunco-networking` <a id="lunco-networking"></a>
-
-#### `JoinServer`
-
- Join a networked session at `address` (`host:port` — a hostname like
- `lunica.lunco.space:5888` or an `ip:port`). The same typed command the
- in-sim *Connect* button, the HTTP API, MCP, and the CLI all dispatch — the
- networking internals establish the connection. Replaces any current one.
-
-- *defined in:* `crates/lunco-networking/src/client.rs`
-
-| Field | Type | Description |
-|---|---|---|
-| `address` | `String` |   |
-| `digest` | `String` |  Optional self-signed cert SHA-256 digest to pin (hex; colons/whitespace  tolerated). Empty ⇒ fall back to the ambient digest source  ([`client_cert_digest`]: `LUNCO_CERT_DIGEST` on native, the URL `#hash` on  wasm). A browser joining a self-signed LAN host by IP must supply this. |
-
-#### `LeaveServer`
-
- Leave the current session and return to single-player (local sandbox).
-
-- *defined in:* `crates/lunco-networking/src/client.rs`
-- *fields:* none — call with `LeaveServer` (no params)
 
 ## Time & clock
 
@@ -3413,6 +3385,27 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-core-session/src/commands.rs`
 - *fields:* none — call with `ClearSessionInputCapture` (no params)
+
+#### `JoinServer`
+
+ Join a networked session at `address` (`host:port` — a hostname like
+ `sandbox.lunco.space:5888` or an `ip:port`). The Network menu, the HTTP API
+ and MCP dispatch it; the networking adapter establishes the connection,
+ which replaces any current one.
+
+- *defined in:* `crates/lunco-core-session/src/commands.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `address` | `String` |  `host:port` to dial. |
+| `digest` | `String` |  Optional self-signed cert SHA-256 digest to pin (hex; colons/whitespace  tolerated). Empty ⇒ the ambient digest (`LUNCO_CERT_DIGEST` on native,  the URL `#hash` on wasm), else normal certificate validation. A browser  joining a self-signed LAN host by IP must supply this. |
+
+#### `LeaveServer`
+
+ Leave the current session and return to single-player (local sandbox).
+
+- *defined in:* `crates/lunco-core-session/src/commands.rs`
+- *fields:* none — call with `LeaveServer` (no params)
 
 #### `ReleaseControlClaim`
 

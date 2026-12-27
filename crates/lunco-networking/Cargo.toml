@@ -44,10 +44,8 @@ networking = [
 # silenced with `LUNCO_NET_DIAG=0`. Implies `networking` (pointless without the wire).
 net-diag = ["networking"]
 # Layer-4 in-sim UI (`mod ui`): the egui presence-cursor / tutorial overlays +
-# the Network/settings menu bridge. Pulls `bevy_egui` (otherwise NOT linked) and
-# the renderer-independent workbench contract. Implies `networking` because the
-# bridge re-dispatches the typed JoinServer/LeaveServer commands from
-# `client`/`sync`. OFF for headless servers.
+# the Collaboration settings. Pulls `bevy_egui` (otherwise NOT linked) and the
+# renderer-independent workbench contract. OFF for headless servers.
 ui = ["networking", "dep:bevy_egui", "dep:lunco-theme", "layout-sync"]
 # Perspective/layout sync against the renderer-independent workbench contract
 # (`sync.rs` ActivatePerspective + WorkbenchSnapshot reads). This does not pull

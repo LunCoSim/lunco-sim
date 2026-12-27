@@ -381,10 +381,13 @@ pub fn scenario_audience(window_present: bool, override_value: Option<&str>) -> 
 ///
 /// - `Host` — host / standalone only (the safe default; all existing scenarios).
 /// - `Client` — **client only**: presentation / HUD / camera / authored guidance.
-///   Its `cmd()`s are restricted to the client-local surface
-///   ([`lunco_core::ClientCommandPolicy`]); an authoritative command is dropped.
-/// - `Both` — every peer (each peer still filtered by the same client-local rule
-///   when it is the client).
+/// - `Both` — every peer: a program that serves the user of its own peer.
+///
+/// On a client a program's `cmd()`s may change that user's window, request or
+/// release control of an endpoint, and drive the endpoints the session owns;
+/// any other command is dropped and reported as a warning of the document.
+/// Work a user starts (a click, a menu, a panel button) runs through the UI
+/// tools on every peer, with the rights of that user's own commands.
 ///
 /// Authored via a `// @peer host|client|both` directive on one of the first
 /// lines of the script source, so it rides the same channel for API-attached
@@ -2964,9 +2967,8 @@ impl<R: ScenarioRuntime> ScenarioDriver<R> {
                 if !dropped.is_empty() {
                     diags.push(Diagnostic::warning(
                         format!(
-                            "client-targeted scenario dropped authoritative command(s): {} — \
-                             the host owns shared sim state. Move these to a host scenario, \
-                             or remove the `// @peer client` directive.",
+                            "scenario on a network client dropped command(s) that change shared \
+                             state: {} — the host owns that state. Move these to a host scenario.",
                             dropped.join(", ")
                         ),
                         None,

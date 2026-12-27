@@ -1233,14 +1233,6 @@ impl Plugin for GuidedOverlayPlugin {
             .add_observer(clear_overlay_on_scene_transition);
         hud::install(app);
         register_all_commands(app);
-        // HUD / tour / spotlight are per-client presentation — client-local, so a
-        // client-targeted guided scenario may drive them (see `ClientCommandPolicy`).
-        use lunco_core::MarkClientLocalExt;
-        app.mark_client_local::<Spotlight>()
-            .mark_client_local::<ClearSpotlight>()
-            .mark_client_local::<SetTourStep>()
-            .mark_client_local::<ClearTour>()
-            .mark_client_local::<ClearGuidedOverlay>();
         app.add_systems(
             EguiPrimaryContextPass,
             (draw_spotlight, draw_tour, draw_guided_recovery)

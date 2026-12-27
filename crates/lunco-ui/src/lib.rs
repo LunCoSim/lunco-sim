@@ -73,6 +73,7 @@ mod scroll;
 mod select;
 mod shortcut;
 pub use shortcut::RuntimeUiShortcutRecording;
+mod anchors;
 mod show_when;
 mod slider;
 mod style;
@@ -84,7 +85,6 @@ pub mod tab_page;
 mod table;
 mod text_input;
 mod tooltip;
-mod anchors;
 mod tree_panel;
 mod ui_probe;
 mod values;
@@ -354,6 +354,7 @@ impl Plugin for RuntimeUiPlugin {
             .add_observer(admit_runtime_ui_manifest)
             .add_observer(retire_runtime_ui_manifest)
             .add_observer(on_runtime_ui_form_owner_closed)
+            .add_systems(lunco_core::SceneTeardown, retire_scene_ui_content)
             .add_systems(
                 Update,
                 (

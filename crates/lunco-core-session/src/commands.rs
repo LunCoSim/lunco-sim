@@ -11,6 +11,26 @@ use crate::{
     SessionInputStreamSettings, SessionRbac, SessionRegistry, SyncApplyGuard,
 };
 
+/// Join a networked session at `address` (`host:port` — a hostname like
+/// `sandbox.lunco.space:5888` or an `ip:port`). The Network menu, the HTTP API
+/// and MCP dispatch it; the networking adapter establishes the connection,
+/// which replaces any current one.
+#[Command(default, simulation)]
+pub struct JoinServer {
+    /// `host:port` to dial.
+    pub address: String,
+    /// Optional self-signed cert SHA-256 digest to pin (hex; colons/whitespace
+    /// tolerated). Empty ⇒ the ambient digest (`LUNCO_CERT_DIGEST` on native,
+    /// the URL `#hash` on wasm), else normal certificate validation. A browser
+    /// joining a self-signed LAN host by IP must supply this.
+    #[reflect(default)]
+    pub digest: String,
+}
+
+/// Leave the current session and return to single-player (local sandbox).
+#[Command(default, simulation)]
+pub struct LeaveServer {}
+
 /// Claim a stable control endpoint for the originating session.
 ///
 /// The command only changes session authority. Embodiment camera binding and

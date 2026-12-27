@@ -9,7 +9,7 @@ use lunco_capture::camera_feed::{
     SetCameraFeedResolution,
 };
 use lunco_command_contracts::{Ack, OpId, Reject};
-use lunco_core::{Command, MarkClientLocalExt, on_command, register_commands};
+use lunco_core::{Command, on_command, register_commands};
 use lunco_core::{GlobalEntityId, SceneResource};
 use lunco_workbench_core::scene::CurrentScenePath;
 use lunco_workbench_core::{PerspectiveId, WorkbenchSnapshot, scene_window_perspective};
@@ -151,11 +151,6 @@ fn inspect_camera_hud_windows(
 
 pub(super) fn install(app: &mut App) {
     register_all_commands(app);
-    app.mark_client_local::<ShowCameraImageSettings>();
-    app.mark_client_local::<CloseCameraImageSettings>();
-    app.mark_client_local::<InspectCameraHudWindows>();
-    app.mark_client_local::<SetCameraHudPerspective>();
-    app.mark_client_local::<AddCameraView>();
     app.init_resource::<PendingRuntimeViewRestore>()
         .init_resource::<SignalDescriptorRestoreCursor>()
         .add_systems(Update, restore_pending_runtime_views)

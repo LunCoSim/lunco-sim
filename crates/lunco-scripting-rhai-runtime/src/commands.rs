@@ -2064,9 +2064,7 @@ fn on_run_stored_timeline(
 /// Declare data-driven RBAC policies for the script-execution commands in the
 /// shared [`lunco_core_session::CommandPolicyRegistry`], so script submission is
 /// gated through the **same authorization seam** as every other command —
-/// instead of sitting at the registry's OPEN default while only the node-role
-/// [`crate::scripts_run_here`] condition (which decides *where* scripts run, not
-/// *who* may submit them) guards execution.
+/// instead of sitting at the registry's OPEN default.
 ///
 /// Rationale (design §3.4 "Security"): a script body reaches the *entire*
 /// `cmd()` surface and executes under host authority, so a script-executing

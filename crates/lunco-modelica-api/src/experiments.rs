@@ -267,7 +267,7 @@ fn dispatch_experiment(
         // locally. The RunExperiment / FastRun command replicates to the host,
         // which creates + runs + journals the experiment; the client receives
         // the *definition* via the experiment journal and the *results* via the
-        // content plane. Mirrors `scripts_run_here` in lunco-scripting.
+        // content plane.
         if matches!(
             world.get_resource::<lunco_core_session::NetworkRole>(),
             Some(lunco_core_session::NetworkRole::Client)

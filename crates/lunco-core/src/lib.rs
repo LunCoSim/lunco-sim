@@ -49,10 +49,10 @@ pub use assembly::{
 };
 pub use build_identity::BuildIdentity;
 pub use commands::{
-    ActiveCommandId, ApiCommandMarker, ClientCommandPolicy, CommandDeclaration, CommandOrigin,
-    CommandOutcome, CommandResults, CommandSettled, DeferredCommandAppExt, DeferredCommands,
-    EditIntent, HandledCommands, LocalCommandRoute, MarkClientLocalExt, OwnedCommand,
-    PendingApiRequest, SpawnEntity, WorldOwner, route_local_command,
+    ActiveCommandId, ApiCommandMarker, CommandDeclaration, CommandOrigin, CommandOutcome,
+    CommandResults, CommandSettled, DeferredCommandAppExt, DeferredCommands, EditIntent,
+    HandledCommands, LocalCommandRoute, OwnedCommand, PendingApiRequest, SpawnEntity, WorldOwner,
+    route_local_command,
 };
 pub use cycles::{
     RuntimeClock, RuntimeCycle, RuntimeCycleSet, RuntimeExecutionContext,

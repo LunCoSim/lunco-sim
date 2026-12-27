@@ -54,7 +54,7 @@ done
 # ── 1. Runtime packages ──────────────────────────────────────────────────
 # The headless binary links no GPU/X11/audio — only the wayland-client + udev
 # libs must be loadable (libwayland-client0 is linked-but-unused under --no-ui).
-PKGS=(libwayland-client0 libudev1)
+PKGS=(libwayland-client0 libudev1 openssl)
 [ "$SELF_SIGNED" -eq 0 ] && [ "$NO_CERT" -eq 0 ] && PKGS+=(certbot)
 [ "$WEB" -eq 1 ] && PKGS+=(nginx python3-certbot-nginx)
 info "apt-get install: ${PKGS[*]}"
@@ -90,12 +90,22 @@ if [ "$PREFIX" != "/opt/lunco" ]; then
     sed -i "s#/opt/lunco#$PREFIX#g" /etc/systemd/system/lunco-server.service
 fi
 
+# Without a key of its own the server accepts loopback clients only.
+KEY_FILE="$PREFIX/netcode.key"
+if [ ! -s "$KEY_FILE" ]; then
+    info "creating a private netcode key → $KEY_FILE"
+    (umask 077; openssl rand -hex 32 > "$KEY_FILE")
+    warn "clients need this key; the public server uses crates/lunco-networking/keys/public-server.key instead"
+fi
+chown lunco:lunco "$KEY_FILE"; chmod 0600 "$KEY_FILE"
+
 ENV_FILE="$PREFIX/lunco-server.env"
 if [ "$SELF_SIGNED" -eq 1 ]; then
     info "DEV self-signed: writing env WITHOUT cert vars (server mints its own)"
     {
         echo "# DEV: cert env intentionally unset → server uses a self-signed cert."
         echo "# Browsers must pin its #digest (see journal: 'WebTransport cert digest')."
+        echo "LUNCO_NETCODE_KEY_FILE=$KEY_FILE"
         echo "RUST_LOG=info"
     } > "$ENV_FILE"
 else
@@ -103,6 +113,7 @@ else
     {
         echo "LUNCO_TLS_CERT=$PREFIX/certs/fullchain.pem"
         echo "LUNCO_TLS_KEY=$PREFIX/certs/privkey.pem"
+        echo "LUNCO_NETCODE_KEY_FILE=$KEY_FILE"
         echo "RUST_LOG=info"
     } > "$ENV_FILE"
 fi

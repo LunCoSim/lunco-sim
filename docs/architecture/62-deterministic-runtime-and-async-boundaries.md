@@ -656,7 +656,23 @@ Nested Rhai functions inherit the current phase. Runtime owner scope
 (`Core`, `Application`, or `Twin`) is assigned by the Rust owner and remains
 independent of cycle and clock. The authored `@peer host|client|both` directive
 selects the network peer for a scenario; it does not select the runtime owner
-scope. Continuous scenario behavior may state its required
+scope.
+
+A network session runs scripts by whom they serve:
+
+- **A user's own actions** (scene clicks, menus, panel buttons, snippets) run on
+  every peer that has a user, and command what that user could command by hand.
+- **A scene program** runs on the host unless it declares `@peer client|both`.
+  On a client it serves that peer's user: it may issue window-owned commands
+  (`#[Command(window)]`), ask for control of an endpoint or give it back, and
+  drive the endpoints its session owns. Any other command is dropped and
+  reported as a warning of the document.
+- **No script writes the world of a client directly**: the host owns it.
+
+What a command may do on a client follows from its declared owner and
+`CommandPolicyRegistry`; there is no separate list to keep.
+
+Continuous scenario behavior may state its required
 cadence with `@timing simulation` (the default) or `@timing presentation`.
 Both use one lifecycle FSM and native task interpreter. Presentation behavior
 receives `Time<Real>` frame samples and a frame sequence; waits use that typed

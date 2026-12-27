@@ -42,9 +42,12 @@ impl HeldField {
 
 /// Values and operator status of the forms embedded in HUI markup. A Twin's forms
 /// are keyed by the Twin that published them so a delayed action cannot read
-/// values from a different active Twin.
+/// values from a different active Twin. The programs of a scene opened without a
+/// Twin, such as the host's scene on a network client, publish for that scene:
+/// their content has no Twin and ends with the scene.
 #[derive(Resource, Default)]
 pub struct RuntimeUiForms {
+    /// The Twin whose content this is; `None` for a scene without a Twin.
     pub(crate) owner_twin_id: Option<u64>,
     pub(crate) forms: BTreeMap<String, RuntimeUiFormState>,
     /// The forms of the application's panels.
@@ -137,15 +140,13 @@ impl RuntimeUiForms {
         }
     }
 
-    /// The owner of a form that is in use now: `Some(None)` for the
-    /// application's, `None` when no such form is shown for `active_twin`.
+    /// The owner of a form that is in use now: `Some(None)` for a form of the
+    /// application or of a scene without a Twin, `None` when no such form is
+    /// shown for `active_twin`.
     pub(crate) fn owner(&self, form_id: &str, active_twin: Option<u64>) -> Option<Option<u64>> {
         if self.application.contains_key(form_id) {
             Some(None)
-        } else if self.owner_twin_id.is_some()
-            && self.owner_twin_id == active_twin
-            && self.forms.contains_key(form_id)
-        {
+        } else if self.owner_twin_id == active_twin && self.forms.contains_key(form_id) {
             Some(self.owner_twin_id)
         } else {
             None
@@ -193,7 +194,8 @@ pub struct SetRuntimeUiFormValues {
     pub values: BTreeMap<String, String>,
 }
 
-/// Publish keyed rows from the active Twin's presentation policy. A declared
+/// Publish keyed rows from the presentation policy of the active Twin, or of the
+/// open scene when it has none. A declared
 /// data source can feed a native dropdown without creating a hidden HUI list;
 /// collection sources use the same rows for their authored HUI host. The rows
 /// replace the published ones, or with `merge` join them: a row whose key is
@@ -228,11 +230,7 @@ pub(crate) fn on_set_runtime_ui_form_values(
     mut exposures: Option<ResMut<EngineExposures>>,
     diagnostics: Option<ResMut<RuntimeUiDiagnostics>>,
 ) -> Result<Ack, String> {
-    let owner = workspace
-        .as_deref()
-        .and_then(|workspace| workspace.active_twin)
-        .map(TwinId::raw)
-        .ok_or_else(|| "SetRuntimeUiFormValues requires an active Twin".to_owned())?;
+    let owner = active_twin_id(workspace.as_deref());
     let event = trigger.event();
     if event.form_id.trim().is_empty() || event.form_id.len() > 64 {
         return Err("form_id must contain 1 to 64 characters".to_owned());
@@ -254,10 +252,10 @@ pub(crate) fn on_set_runtime_ui_form_values(
             return Err(format!("value for `{field}` exceeds 2048 characters"));
         }
     }
-    if forms.owner_twin_id != Some(owner) {
+    if forms.owner_twin_id != owner {
         clear_runtime_ui_data_sources(&mut forms, exposures.as_deref_mut());
         forms.forms.clear();
-        forms.owner_twin_id = Some(owner);
+        forms.owner_twin_id = owner;
     }
     let form = forms.forms.entry(event.form_id.clone()).or_default();
     form.pending_fields.extend(event.values.keys().cloned());
@@ -283,8 +281,7 @@ pub(crate) fn on_set_runtime_ui_data_source(
 ) -> Result<Ack, String> {
     let active_twin = workspace
         .as_deref()
-        .and_then(|workspace| workspace.active_twin)
-        .ok_or_else(|| "SetRuntimeUiDataSource requires an active Twin".to_owned())?;
+        .and_then(|workspace| workspace.active_twin);
     let event = trigger.event();
     let result = publish_runtime_ui_data_source(
         active_twin,
@@ -333,7 +330,7 @@ pub(crate) fn on_set_runtime_ui_data_source(
 }
 
 pub(crate) fn publish_runtime_ui_data_source(
-    active_twin: TwinId,
+    active_twin: Option<TwinId>,
     namespace: &str,
     source: &str,
     items: &[BTreeMap<String, String>],
@@ -343,7 +340,7 @@ pub(crate) fn publish_runtime_ui_data_source(
     forms: &mut RuntimeUiForms,
     mut exposures: Option<&mut EngineExposures>,
 ) -> Result<Ack, String> {
-    let owner = active_twin.raw();
+    let owner = active_twin.map(TwinId::raw);
     if namespace.trim().is_empty() || namespace.len() > 96 {
         return Err("namespace must contain 1 to 96 characters".to_owned());
     }
@@ -368,7 +365,7 @@ pub(crate) fn publish_runtime_ui_data_source(
         })
     };
     let source_key = match manifest_state {
-        Some(state) => match state.find_data_source(Some(active_twin), namespace, source)? {
+        Some(state) => match state.find_data_source(active_twin, namespace, source)? {
             Some(Some(key)) => Some(key),
             Some(None) => None,
             None => mounted_collection_source(),
@@ -381,14 +378,14 @@ pub(crate) fn publish_runtime_ui_data_source(
         ));
     };
     let limits = match manifest_state {
-        Some(state) => state.data_source_limits(Some(active_twin), namespace, source)?,
+        Some(state) => state.data_source_limits(active_twin, namespace, source)?,
         None => DataSourceLimits::MOUNTED,
     };
     let rows = runtime_ui_data_source_value(&source_key, items, limits)?;
     let ExposureValue::Array(rows) = rows else {
         unreachable!("validated runtime UI data source rows are always an array")
     };
-    let rows = if merge && forms.owner_twin_id == Some(owner) {
+    let rows = if merge && forms.owner_twin_id == owner {
         let published = forms.published_rows(namespace, source).unwrap_or_default();
         merge_data_source_rows(&source_key, published, rows, limits)?
     } else {
@@ -397,10 +394,10 @@ pub(crate) fn publish_runtime_ui_data_source(
     let Some(exposures) = exposures.as_deref_mut() else {
         return Err("EngineExposures is not available for runtime UI data sources".to_owned());
     };
-    if forms.owner_twin_id != Some(owner) {
+    if forms.owner_twin_id != owner {
         clear_runtime_ui_data_sources(forms, Some(exposures));
         forms.forms.clear();
-        forms.owner_twin_id = Some(owner);
+        forms.owner_twin_id = owner;
     }
     exposures
         .writer(namespace)
@@ -577,12 +574,8 @@ pub(crate) fn on_set_runtime_ui_form_status(
     workspace: Option<Res<WorkspaceResource>>,
     mut forms: ResMut<RuntimeUiForms>,
 ) -> Result<Ack, String> {
-    let owner = workspace
-        .as_deref()
-        .and_then(|workspace| workspace.active_twin)
-        .map(TwinId::raw)
-        .ok_or_else(|| "SetRuntimeUiFormStatus requires an active Twin".to_owned())?;
-    if forms.owner_twin_id != Some(owner) {
+    let owner = active_twin_id(workspace.as_deref());
+    if forms.owner_twin_id != owner {
         return Err("SetRuntimeUiFormStatus does not own the active Twin form".to_owned());
     }
     let form = forms
@@ -633,7 +626,7 @@ pub(crate) fn on_inspect_runtime_ui_form(
             ("form_id", HookValue::str(trigger.event().form_id.clone())),
             ("field_count", HookValue::UInt(form.values.len() as u64)),
             ("status", HookValue::str(form.status.clone())),
-            // Zero names a form of the application.
+            // Zero names a form of the application or of a scene without a Twin.
             ("owner_twin_id", HookValue::UInt(owner.unwrap_or_default())),
             ("data_sources", HookValue::map(published_rows)),
             (
@@ -673,6 +666,13 @@ pub(crate) fn on_runtime_ui_form_owner_closed(
     }
 }
 
+/// The content of a scene without a Twin ends with that scene.
+pub(crate) fn retire_scene_ui_content(mut forms: ResMut<RuntimeUiForms>) {
+    if forms.owner_twin_id.is_none() {
+        forms.clear_twin();
+    }
+}
+
 fn active_twin_id(workspace: Option<&WorkspaceResource>) -> Option<u64> {
     workspace
         .and_then(|workspace| workspace.active_twin)
@@ -689,8 +689,7 @@ pub(crate) fn apply_runtime_ui_form_values(
     let waiting = |forms: &BTreeMap<String, RuntimeUiFormState>| {
         forms.values().any(|form| !form.pending_fields.is_empty())
     };
-    let twin_shown = forms.owner_twin_id.is_some()
-        && forms.owner_twin_id == active_twin_id(workspace.as_deref());
+    let twin_shown = forms.owner_twin_id == active_twin_id(workspace.as_deref());
     if !waiting(&forms.application) && !(twin_shown && waiting(&forms.forms)) {
         return;
     }
