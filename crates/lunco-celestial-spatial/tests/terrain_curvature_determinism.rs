@@ -138,10 +138,9 @@ fn terrain_body_selects_the_radius() {
     );
 }
 
-/// A terrain with no authored georef falls back to the SAME default the celestial
-/// bridge uses (Moon) — deterministically, not to whatever anchor exists.
+/// A terrain without a georeference stands on the body of the scene's one site.
 #[test]
-fn unauthored_terrain_defaults_to_moon() {
+fn unauthored_terrain_takes_the_body_of_its_site() {
     let mut app = app_with_registry();
     app.world_mut().spawn((
         SiteAnchor,
@@ -157,12 +156,27 @@ fn unauthored_terrain_defaults_to_moon() {
             .get_resource::<TerrainBodyCurvature>()
             .unwrap()
             .radius_m,
-        MOON_R
+        EARTH_R
     );
-    assert_eq!(
-        TerrainGeoref::default().body,
-        lunco_terrain_surface::DEFAULT_ANCHOR_BODY
-    );
+}
+
+/// Two sites give a terrain without a georeference no body: it is not curved to
+/// whichever anchor comes first.
+#[test]
+fn unauthored_terrain_is_not_curved_between_two_sites() {
+    let mut app = app_with_registry();
+    for body in [EARTH, MOON] {
+        app.world_mut().spawn((
+            SiteAnchor,
+            GeodeticAnchor {
+                body,
+                geodetic: Geodetic::new(0.0, 0.0, 0.0),
+            },
+        ));
+    }
+    app.world_mut().spawn(dem_height_field());
+    app.update();
+    assert!(app.world().get_resource::<TerrainBodyCurvature>().is_none());
 }
 
 /// No site anchor → no curvature (the gate is unchanged by the fix).

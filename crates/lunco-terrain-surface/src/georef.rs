@@ -20,8 +20,9 @@ use bevy::prelude::*;
 #[derive(Component, Reflect, Debug, Clone, Copy)]
 #[reflect(Component)]
 pub struct TerrainGeoref {
-    /// NAIF id of the body this terrain sits on (301 Moon, 399 Earth) —
-    /// `lunco:anchor:body`, defaulting to [`DEFAULT_ANCHOR_BODY`].
+    /// NAIF id of the body this terrain sits on (301 Moon, 399 Earth):
+    /// `lunco:anchor:body` of the terrain, else of the site it stands under,
+    /// else [`DEFAULT_ANCHOR_BODY`].
     ///
     /// This is what makes the terrain's own curvature a property of the TERRAIN
     /// rather than of ECS iteration order. The body's radius is folded into the
@@ -46,9 +47,10 @@ pub struct TerrainGeoref {
     pub meters_per_unit: f64,
 }
 
-/// Body a terrain anchors to when the scene does not author `lunco:anchor:body`.
-/// Matches the celestial bridge's own default (Moon) — the two MUST agree, or an
-/// unauthored scene curves to one body and pins its site frame to another.
+/// Body of an anchor when neither the terrain nor its site authors
+/// `lunco:anchor:body`. Matches the celestial bridge's own default (Moon) — the
+/// two MUST agree, or an unauthored scene curves to one body and pins its site
+/// frame to another.
 pub const DEFAULT_ANCHOR_BODY: i32 = 301;
 
 impl Default for TerrainGeoref {

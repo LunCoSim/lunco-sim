@@ -703,7 +703,9 @@ fn refresh_layered_terrain_layers(
             // from which the canonical owner can build one — skip this update.
             continue;
         };
-        if !project_wheel_soil(&cs.view(), &sdf, entity, prim_path, &mut commands) {
+        if !project_wheel_soil(&cs.view(), &sdf, entity, prim_path, &mut commands)
+            || !project_georef(&cs.view(), &sdf, entity, prim_path, &mut commands)
+        {
             continue;
         }
         let stack = parse_terrain_layer_stack(&cs.view(), &sdf, &registry);
@@ -1188,10 +1190,18 @@ fn cache_terrain_document(
     }
 }
 
-/// Last registry-document generation a doc-backed terrain re-baked at, so
-/// [`refresh_docbacked_terrain_from_doc`] re-parses only when the document moved.
+/// Document generation, as applied to the composed stage, that a doc-backed
+/// terrain last read, so [`refresh_docbacked_terrain_from_doc`] re-parses only
+/// when the stage moved.
 #[derive(Component)]
 struct TerrainDocGeneration(u64);
+
+/// Document generation that was applied to the composed stage when
+/// [`bridge_usd_dem_terrain`] read this terrain. Edits applied after it, also
+/// while the DEM is still building, are not in the built terrain. Absent when
+/// the stage had no recorded generation at that time.
+#[derive(Component)]
+struct TerrainBridgeGeneration(u64);
 
 /// Whether `changed` (a prim path from a [`UsdChange`]) lies on or under
 /// `terrain` — the only region whose edits can alter the terrain layer stack.
@@ -1217,16 +1227,18 @@ fn resync_touches_terrain(changed: &str, terrain: &str) -> bool {
 /// a change lands **on the terrain's subtree** (an authored crater/rock/edit op) —
 /// the generation counter alone only gates the cheap early-out; the change ring
 /// ([`UsdDocument::changes_since`]) decides whether a re-parse is due. Reads
-/// the composed (`base ⊕ runtime`) layer straight from the registry — the source
-/// of truth — and re-parses the composable `TerrainLayerStack` in place;
+/// the live composed stage and re-parses the composable `TerrainLayerStack` in place;
 /// `regenerate_dem_layers` then re-stamps off the retained base grid (no GeoTIFF
 /// re-read, no entity despawn).
 ///
 /// This is the twin-scene counterpart to the asset-event
 /// [`refresh_layered_terrain_layers`] (now document-free only): a doc-backed terrain's
-/// `LiveRebuildExempt` marker suppresses the twin stage reload, so the registry
-/// generation is the re-bake trigger. One re-bake path keyed on the document, not the
-/// projected asset — covering twin default and live-imported (`OpenFile`) scenes alike.
+/// `LiveRebuildExempt` marker suppresses the twin stage reload, so the document
+/// generation applied to the composed stage is the re-bake trigger. The stage receives
+/// a document edit in `PreUpdate`, after the edit is authored; the cursor
+/// ([`TerrainDocGeneration`]) follows the stage, so an edit is consumed only once it
+/// can be read. One re-bake path covers twin default and live-imported (`OpenFile`)
+/// scenes alike.
 fn refresh_docbacked_terrain_from_doc(
     registry: Option<
         Res<lunco_doc_bevy::DocumentRegistry<lunco_usd_document::document::UsdDocument>>,
@@ -1235,6 +1247,7 @@ fn refresh_docbacked_terrain_from_doc(
     // `CanonicalStage` as every other runtime projector; the stage is the
     // composed document that twin_projection updates for every authored op.
     stages: NonSend<lunco_usd_bevy_stage::canonical::CanonicalStages>,
+    twin_scenes: Res<lunco_usd_bevy_twin::DocBackedTwinScenes>,
     parser: Res<lunco_terrain_surface::TerrainLayerParserRegistry>,
     mut obstacle_spec: ResMut<lunco_obstacle_field::ObstacleFieldSpec>,
     mut terrains: Query<
@@ -1243,29 +1256,35 @@ fn refresh_docbacked_terrain_from_doc(
             &lunco_usd_bevy_scene::UsdPrimPath,
             &TerrainDocument,
             Option<&mut TerrainDocGeneration>,
+            Option<&TerrainBridgeGeneration>,
             Has<lunco_terrain_surface::DemBaseGrid>,
         ),
         With<lunco_terrain_surface::DemTerrainSurface>,
     >,
     mut commands: Commands,
 ) {
-    // Brings the `Document::generation` trait method into scope (method
-    // resolution only — the name isn't bound, so it can't clash).
-    use lunco_doc::Document as _;
     let Some(registry) = registry else { return };
-    for (entity, prim_path, td, tracker, has_base_grid) in &mut terrains {
+    for (entity, prim_path, td, tracker, bridged, has_base_grid) in &mut terrains {
         let doc = lunco_doc::DocumentId::new(td.doc);
         let Some(host) = registry.host(doc) else {
             continue;
         };
-        let cur_gen = host.document().generation();
+        let stage_id = prim_path.stage_handle.id();
+        let Some(applied) = twin_scenes.applied_stage_generation(doc, stage_id) else {
+            continue; // the document has not reached this stage yet
+        };
         match tracker {
             Some(mut g) => {
-                if g.0 == cur_gen {
-                    continue; // document unchanged since our last re-bake
+                if g.0 == applied {
+                    continue; // stage unchanged since our last re-bake
+                }
+                // The re-stamp needs the retained base grid and the parse needs the
+                // live stage. The cursor keeps the edit pending until both exist.
+                if !has_base_grid || stages.get(stage_id).is_none() {
+                    continue;
                 }
                 let last = g.0;
-                g.0 = cur_gen;
+                g.0 = applied;
                 // Path/kind filter over the change ring: a generation bump alone
                 // says nothing about WHERE the edit landed — runtime ops from a
                 // spawn or an unrelated attr edit bump it too, and re-inserting
@@ -1279,6 +1298,9 @@ fn refresh_docbacked_terrain_from_doc(
                 for (r#gen, change) in host.document().changes_since(last) {
                     if oldest_seen.is_none() {
                         oldest_seen = Some(r#gen);
+                    }
+                    if r#gen > applied {
+                        break; // not on the stage yet
                     }
                     let hit = match change {
                         UsdChange::FullReload => true,
@@ -1324,13 +1346,20 @@ fn refresh_docbacked_terrain_from_doc(
                         spec.ty == openusd::sdf::SpecType::Prim
                             && in_terrain_subtree(path.as_str(), &prim_path.path)
                     });
-                if has_runtime_override && !has_base_grid {
+                // Without a recorded bridge generation, which edits the built terrain
+                // contains is unknown, so it is read again as well.
+                let built = bridged
+                    .filter(|_| !has_runtime_override)
+                    .map(|generation| generation.0);
+                if built.is_none() && !has_base_grid {
                     continue; // retry next frame, once the base grid is built
                 }
+                // The cursor starts at the generation the terrain was built from, so
+                // an edit applied during the DEM build is still pending.
                 commands
                     .entity(entity)
-                    .try_insert(TerrainDocGeneration(cur_gen));
-                if !has_runtime_override {
+                    .try_insert(TerrainDocGeneration(built.unwrap_or(applied)));
+                if built.is_some() {
                     continue; // nothing persisted to re-apply
                 }
                 // fall through: re-parse composed + insert stack → one startup re-bake
@@ -1339,7 +1368,7 @@ fn refresh_docbacked_terrain_from_doc(
         let Ok(sdf) = openusd::sdf::Path::new(&prim_path.path) else {
             continue;
         };
-        let Some(cs) = stages.get(prim_path.stage_handle.id()) else {
+        let Some(cs) = stages.get(stage_id) else {
             continue;
         };
         let reader = cs.view();
@@ -1349,7 +1378,9 @@ fn refresh_docbacked_terrain_from_doc(
         // that produces the new terrain stack. Bypass change detection: this is a
         // document projection, not a new local spec edit.
         sync_obstacle_spec_from_usd(&reader, &sdf, obstacle_spec.bypass_change_detection());
-        if !project_wheel_soil(&reader, &sdf, entity, prim_path, &mut commands) {
+        if !project_wheel_soil(&reader, &sdf, entity, prim_path, &mut commands)
+            || !project_georef(&reader, &sdf, entity, prim_path, &mut commands)
+        {
             continue;
         }
         let stack = parse_terrain_layer_stack(&reader, &sdf, &parser);
@@ -1839,6 +1870,7 @@ fn bridge_usd_dem_terrain(
     registry: Res<lunco_terrain_surface::TerrainLayerParserRegistry>,
     mut obstacle_spec: ResMut<lunco_obstacle_field::ObstacleFieldSpec>,
     canonical: NonSend<lunco_usd_bevy_stage::canonical::CanonicalStages>,
+    twin_scenes: Res<lunco_usd_bevy_twin::DocBackedTwinScenes>,
     mut candidate_index: Local<DemBridgeCandidateIndex>,
     mut commands: Commands,
 ) {
@@ -1920,6 +1952,13 @@ fn bridge_usd_dem_terrain(
             obstacle_spec.bypass_change_detection(),
             &mut commands,
         );
+        if let Some(applied) = lunco_usd_bevy_twin::scene_document_for(&twin_scenes, id)
+            .and_then(|doc| twin_scenes.applied_stage_generation(doc, id))
+        {
+            commands
+                .entity(entity)
+                .try_insert(TerrainBridgeGeneration(applied));
+        }
         if has_retry {
             commands.entity(entity).try_remove::<DemBridgeRetry>();
         }
@@ -2027,6 +2066,98 @@ fn project_far_horizon<R: UsdRead>(
         return false;
     };
     commands.entity(entity).try_insert(profile);
+    true
+}
+
+/// Project where a DEM terrain sits on its body, on first admission and after
+/// document/stage edits.
+///
+/// A field that the terrain does not author is the one of the site it stands
+/// under: the scene root, when that declares a site anchor. A terrain with
+/// neither has no georeference. The body's radius becomes the curvature of the
+/// surface, so it is read from the document and never from the anchors that
+/// happen to be live.
+fn project_georef<R: UsdRead>(
+    reader: &R,
+    sdf: &openusd::sdf::Path,
+    entity: Entity,
+    prim_path: &lunco_usd_bevy_scene::UsdPrimPath,
+    commands: &mut Commands,
+) -> bool {
+    const FIELDS: [&str; 5] = [
+        "lunco:anchor:lat",
+        "lunco:anchor:lon",
+        "lunco:anchor:height",
+        "lunco:anchor:body",
+        "lunco:anchor:heightReference",
+    ];
+    let declares_anchor = |prim: &openusd::sdf::Path| {
+        FIELDS
+            .iter()
+            .any(|field| reader.has_authored_attribute(prim, field))
+    };
+    let site = reader
+        .default_prim()
+        .map(|name| format!("/{name}"))
+        .filter(|root| {
+            prim_path
+                .path
+                .strip_prefix(root.as_str())
+                .is_some_and(|below| below.starts_with('/'))
+        })
+        .and_then(|root| openusd::sdf::Path::new(&root).ok())
+        .filter(|root| declares_anchor(root));
+    if site.is_none() && !declares_anchor(sdf) {
+        commands
+            .entity(entity)
+            .try_remove::<lunco_terrain_surface::TerrainGeoref>();
+        return true;
+    }
+    // The prim whose opinion on `field` holds for this terrain.
+    let owner = |field: &str| {
+        std::iter::once(sdf)
+            .chain(site.as_ref())
+            .find(|prim| reader.has_authored_attribute(prim, field))
+    };
+    let coordinate = |field: &str| match owner(field) {
+        Some(prim) => reader.real(prim, field).filter(|value| value.is_finite()),
+        None => Some(0.0),
+    };
+    let body = match owner("lunco:anchor:body") {
+        Some(prim) => reader
+            .scalar::<i32>(prim, "lunco:anchor:body")
+            .filter(|body| *body != 0),
+        None => Some(lunco_terrain_surface::DEFAULT_ANCHOR_BODY),
+    };
+    let (Some(body), Some(center_lat_deg), Some(center_lon_deg), Some(anchor_height_m)) = (
+        body,
+        coordinate("lunco:anchor:lat"),
+        coordinate("lunco:anchor:lon"),
+        coordinate("lunco:anchor:height"),
+    ) else {
+        reject_local_surface(
+            commands,
+            prim_path,
+            "invalid `lunco:anchor:*` on the terrain or on its site: the body is a non-zero NAIF id and the coordinates are finite numbers",
+        );
+        return false;
+    };
+    let georef = lunco_terrain_surface::TerrainGeoref {
+        body,
+        center_lat_deg,
+        center_lon_deg,
+        anchor_height_m,
+        meters_per_unit: reader.real(sdf, "metersPerUnit").unwrap_or(1.0),
+    };
+    commands.entity(entity).try_insert(georef);
+    info!(
+        "[usd-dem] georef: body {} lat {:.4} lon {:.4} height {:.1} m (mpu {})",
+        georef.body,
+        georef.center_lat_deg,
+        georef.center_lon_deg,
+        georef.anchor_height_m,
+        georef.meters_per_unit
+    );
     true
 }
 
@@ -2454,6 +2585,9 @@ fn bridge_dem_prim_read<R: UsdRead>(
     // at each consumer's own resolution; no separate grid-upsample control is
     // part of the terrain projection contract.
 
+    if !project_georef(reader, sdf, entity, prim_path, commands) {
+        return;
+    }
     let layer_count = stack.0.len();
     if let Some(regional_request) = regional_request {
         commands.entity(entity).try_insert(regional_request);
@@ -2485,20 +2619,8 @@ fn bridge_dem_prim_read<R: UsdRead>(
             prim_path.path
         );
     }
-    // Georeference (#5): the `lunco:anchor:*` lat/lon/height anchor + the stage
-    // `metersPerUnit`. The terrain math is metres, so a non-1 `metersPerUnit`
-    // is recorded but flagged loudly (we don't rescale the DEM). Attach a
-    // `TerrainGeoref` whenever any of these are authored.
-    let anchor_lat = reader.real(sdf, "lunco:anchor:lat");
-    let anchor_lon = reader.real(sdf, "lunco:anchor:lon");
-    let anchor_height = reader.real(sdf, "lunco:anchor:height");
-    // The BODY is part of the terrain's own georeference: its radius folds into
-    // the surface oracle as curvature, so it must come from the document, not
-    // from whichever `SiteAnchor` an ECS query happened to yield first (see
-    // `TerrainGeoref::body`).
-    let anchor_body = reader.scalar::<i32>(sdf, "lunco:anchor:body");
-    let meters_per_unit = reader.real(sdf, "metersPerUnit");
-    if let Some(mpu) = meters_per_unit {
+    // The terrain math is metres; another `metersPerUnit` does not rescale the DEM.
+    if let Some(mpu) = reader.real(sdf, "metersPerUnit") {
         if (mpu - 1.0).abs() >= 1e-6 {
             warn!(
                 "[usd-dem] prim {} authors metersPerUnit={mpu}; terrain assumes 1 m/unit — \
@@ -2506,27 +2628,6 @@ fn bridge_dem_prim_read<R: UsdRead>(
                 prim_path.path
             );
         }
-    }
-    if anchor_lat.is_some()
-        || anchor_lon.is_some()
-        || anchor_height.is_some()
-        || anchor_body.is_some()
-    {
-        let georef = lunco_terrain_surface::TerrainGeoref {
-            body: anchor_body.unwrap_or(lunco_terrain_surface::DEFAULT_ANCHOR_BODY),
-            center_lat_deg: anchor_lat.unwrap_or(0.0),
-            center_lon_deg: anchor_lon.unwrap_or(0.0),
-            anchor_height_m: anchor_height.unwrap_or(0.0),
-            meters_per_unit: meters_per_unit.unwrap_or(1.0),
-        };
-        commands.entity(entity).try_insert(georef);
-        info!(
-            "[usd-dem] georef: lat {:.4} lon {:.4} height {:.1} m (mpu {})",
-            georef.center_lat_deg,
-            georef.center_lon_deg,
-            georef.anchor_height_m,
-            georef.meters_per_unit
-        );
     }
     debug!(
         "[usd-dem] bridged layered terrain prim {} → DEM '{identifier}' (target_res {target_res}, \
@@ -2873,6 +2974,14 @@ def Xform \"Traverse\"\n{\n}\n"
     fn bridge_with_spec(
         scene: &str,
     ) -> (World, Entity, lunco_obstacle_field::spec::ObstacleFieldSpec) {
+        bridge_at(scene, "/Terrain")
+    }
+
+    /// [`bridge_with_spec`] for the terrain prim at `path`.
+    fn bridge_at(
+        scene: &str,
+        path: &str,
+    ) -> (World, Entity, lunco_obstacle_field::spec::ObstacleFieldSpec) {
         let cs = CanonicalStage::from_recipe(&StageRecipe::from_source(
             "lunco://fixture/scene.usda",
             scene,
@@ -2884,10 +2993,10 @@ def Xform \"Traverse\"\n{\n}\n"
         let mut world = World::new();
         let entity = world.spawn_empty().id();
         let prim_path = lunco_usd_bevy_scene::UsdPrimPath {
-            path: "/Terrain".to_string(),
+            path: path.to_string(),
             ..Default::default()
         };
-        let sdf = SdfPath::new("/Terrain").unwrap();
+        let sdf = SdfPath::new(path).unwrap();
         let mut queue = CommandQueue::default();
         {
             let mut commands = Commands::new(&mut queue, &world);
@@ -3256,6 +3365,50 @@ def Xform \"Traverse\"\n{\n}\n"
         assert_eq!(georef.center_lat_deg, -26.1332);
         assert_eq!(georef.center_lon_deg, 3.6335);
         assert_eq!(georef.anchor_height_m, 1946.0);
+    }
+
+    /// [`dem_scene`]'s terrain below a scene root with its own attributes.
+    fn site_scene(root: &str, terrain: &str) -> String {
+        format!(
+            "#usda 1.0\n(\n    defaultPrim = \"World\"\n)\n\
+             def Xform \"World\"\n{{\n{root}\
+             \x20   def Xform \"Terrain\"\n    {{\n\
+             \x20       token lunco:assetMode = \"dem\"\n{terrain}\
+             \x20       def Xform \"ground\"\n        {{\n\
+             \x20           token lunco:layer = \"dem\"\n\
+             \x20           asset lunco:layer:demSource = @site@\n\
+             \x20       }}\n    }}\n}}\n"
+        )
+    }
+
+    #[test]
+    fn terrain_takes_the_anchor_fields_of_its_site() {
+        let georef = |root: &str, terrain: &str| {
+            let (world, entity, _) = bridge_at(&site_scene(root, terrain), "/World/Terrain");
+            world
+                .get::<lunco_terrain_surface::TerrainGeoref>(entity)
+                .copied()
+        };
+        let earth = "    int lunco:anchor:body = 399\n    double lunco:anchor:lat = 45.25\n";
+        let inherited = georef(earth, "").expect("a terrain on a site is georeferenced");
+        assert_eq!((inherited.body, inherited.center_lat_deg), (399, 45.25));
+        let own = georef(earth, "        int lunco:anchor:body = 301\n")
+            .expect("a terrain with its own body is georeferenced");
+        assert_eq!((own.body, own.center_lat_deg), (301, 45.25));
+        let site_without_body =
+            georef("    double lunco:anchor:lat = 10.0\n", "").expect("the root is a site");
+        assert_eq!(
+            site_without_body.body,
+            lunco_terrain_surface::DEFAULT_ANCHOR_BODY
+        );
+        assert!(
+            georef("", "").is_none(),
+            "a scene without a site has no georeference"
+        );
+        assert!(
+            georef(earth, "        int lunco:anchor:body = 0\n").is_none(),
+            "an invalid body does not become the site's"
+        );
     }
 
     #[test]

@@ -491,8 +491,9 @@ impl Plugin for CelestialPlugin {
         app.add_systems(
             PreUpdate,
             (
+                // A body added between two solves waits for its binding.
                 placement::bind_site_physics
-                    .run_if(cadence::tracked_needs_solve())
+                    .run_if(cadence::tracked_needs_solve().or_else(placement::site_gravity_is_held))
                     .after(placement::attach_site_scene_to_surface_grid)
                     .before(placement::place_celestial_bound_entities),
                 pose::update_solar_poses
@@ -505,6 +506,12 @@ impl Plugin for CelestialPlugin {
                 .run_if(lunco_time::scene_time_ready)
                 .after(lunco_time::SimulationAdmissionSet)
                 .after(lunco_time::CelestialTimeSet),
+        );
+        // Judged before admission, so a body of the site is never integrated in
+        // the update in which it still lacks its gravitational parent.
+        app.add_systems(
+            PreUpdate,
+            placement::hold_site_without_gravity.before(lunco_time::SimulationAdmissionSet),
         );
         app.register_type::<lunco_celestial_spatial_core::OrbitState>();
         app.add_systems(

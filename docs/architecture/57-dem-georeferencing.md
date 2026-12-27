@@ -123,6 +123,12 @@ anchor with no terrain at all. The rule is therefore narrower than "delete it":
 
 Author position once, in whichever artifact actually has it.
 
+A terrain takes each `lunco:anchor:*` field that it does not author from the
+site it stands under, the anchored scene root. An Earth site therefore needs no
+`lunco:anchor:body` on its terrain. A terrain that names another body than its
+site is reported as `site-anchor-body` and does not join the globe. A live edit
+of these fields on the terrain takes effect without a reload.
+
 ### Standing a prim on the map
 
 A prim below the anchored scene root takes a latitude and longitude with

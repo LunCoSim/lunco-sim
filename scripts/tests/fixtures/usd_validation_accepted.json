@@ -1186,6 +1186,14 @@
      "/World/Looks/Blue/Shader.info:wesl:sourceAsset",
      "/World/Looks/Normal/Shader.info:wesl:sourceAsset"
     ],
+    "assets/scenes/tests/sun_in_object_axes.usda": [
+     "/SunInObjectAxes/Looks/Height/Shader.info:wesl:sourceAsset",
+     "/SunInObjectAxes/Looks/OwnUp/Shader.info:wesl:sourceAsset",
+     "/SunInObjectAxes/Looks/RenderUp/Shader.info:wesl:sourceAsset",
+     "/SunInObjectAxes/Looks/SunObject/Shader.info:wesl:sourceAsset",
+     "/SunInObjectAxes/Looks/SunSite/Shader.info:wesl:sourceAsset",
+     "/SunInObjectAxes/Looks/Up/Shader.info:wesl:sourceAsset"
+    ],
     "assets/scenes/tests/sun_material_precision.usda": [
      "/World/Looks/Ground/Shader.info:wesl:sourceAsset",
      "/World/Looks/Sky/Shader.info:wesl:sourceAsset"
@@ -1211,6 +1219,13 @@
     "assets/scenes/tests/vertex_shadow_alignment.usda": [
      "/VertexShadowAlignment/Looks/Caster/Shader.info:wesl:sourceAsset",
      "/VertexShadowAlignment/Looks/Receiver/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/scenes/tests/volume_resolution.usda": [
+     "/VolumeResolution/Looks/Air/Shader.info:wesl:sourceAsset",
+     "/VolumeResolution/Looks/Black/Shader.info:wesl:sourceAsset",
+     "/VolumeResolution/Looks/Flame/Shader.info:wesl:sourceAsset",
+     "/VolumeResolution/Looks/Gas/Shader.info:wesl:sourceAsset",
+     "/VolumeResolution/Looks/Witness/Shader.info:wesl:sourceAsset"
     ],
     "assets/structures/landing_pad.usda": [
      "/LandingPad/Looks/BlastRegolith/Shader.info:wesl:sourceAsset"

@@ -36,8 +36,10 @@ vertical support before changing its drivetrain:
    `CelestialBody.ephemeris_id`, that the body has its `GravityProvider`, and
    that the rover has the corresponding body association. A `SiteAnchor` alone
    is not a body payload: it selects body-surface gravity immediately, while
-   celestial declarations may still be projecting. In surface mode, a missing
-   body link/provider clears the rover's derived gravity; a stage `PhysicsScene`
+   celestial declarations may still be projecting. While a dynamic body lacks
+   that link, physics is held under `site-gravity-source`, and a loaded scene
+   that cannot supply the body reports `site-anchor-celestial-body-missing`; a
+   stage `PhysicsScene`
    does not restore flat gravity after that site-frame takeover. Wait for
    projection to settle, then treat an unresolved body ID as a scene fault.
 3. Read any exposed environment `gravity_accel` port with `ReadPorts`, then

@@ -88,7 +88,7 @@ impl DocumentLease {
 
     /// Whether the document is the one captured: open, unedited, under the same
     /// origin, owner and scene. The stage that composes it may have changed.
-    fn holds_document(&self, world: &World) -> bool {
+    pub(super) fn holds_document(&self, world: &World) -> bool {
         let Some(host) = world
             .resource::<DocumentRegistry<UsdDocument>>()
             .host(self.owner.document)
