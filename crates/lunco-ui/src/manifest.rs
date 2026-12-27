@@ -572,6 +572,10 @@ pub struct RuntimeUiTableDefinition {
     /// Makes the rows a tree; see the module of `<table>` trees.
     #[serde(default)]
     pub tree: Option<RuntimeUiTreeDefinition>,
+    /// A data source of fresh values for the rows in view: a row of it has the
+    /// `key` of a row of `source` and the column fields it replaces.
+    #[serde(default)]
+    pub live: Option<String>,
 }
 
 /// What a table with tree rows reads besides its rows.

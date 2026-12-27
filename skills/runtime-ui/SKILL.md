@@ -194,6 +194,8 @@ publication over the limits is rejected with a `data-rejected` diagnostic. See "
 `docs/architecture/runtime-authored-ui.md`;
 `assets/scenarios/tests/runtime_ui_table.rhai` is the reference test. For a log,
 set `follow_end`, `row_class` and the width `fit` on the last column. For a
+long table with changing values set `live` to a second data source and publish
+there only the changed fields of the rows in view, by `key`. For a
 hierarchy set `tree`: rows then have a depth and a sign that opens them, a menu, a
 name to edit and can be dragged; see "Trees" there and
 `assets/scenarios/tests/runtime_ui_tree.rhai`.
