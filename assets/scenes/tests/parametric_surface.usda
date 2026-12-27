@@ -14,15 +14,31 @@ def Xform "ParametricSurfaceTest" (
     bool physics:kinematicEnabled = true
     float physics:mass = 1.0
     float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+    quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     def "AntennaReflector" (
         prepend references = @lunco://components/comms/antenna.usda@</CommsAntenna/YawHead/DishGimbal/DishHead/Reflector>
     )
     {
+        rel material:binding = </ParametricSurfaceTest/Looks/Reflector>
     }
     def "LanderNozzle" (
         prepend references = @lunco://vessels/landers/descent_lander.usda@</DescentLander/Nozzle>
     )
     {
+        rel material:binding = </ParametricSurfaceTest/Looks/Nozzle>
+    }
+    def Scope "Looks"
+    {
+        def Material "Reflector" (
+            prepend references = @lunco://components/comms/antenna.usda@</CommsAntenna/Looks/CeramicWhite>
+        )
+        {
+        }
+        def Material "Nozzle" (
+            prepend references = @lunco://vessels/landers/descent_lander.usda@</DescentLander/Looks/Nozzle_Mat>
+        )
+        {
+        }
     }
     def Scope "Test" (
         prepend apiSchemas = ["LunCoProgramAPI"]

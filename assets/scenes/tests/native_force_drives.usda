@@ -6,7 +6,7 @@
 )
 
 def Xform "World" (
-    prepend apiSchemas = "LunCoEpochAPI"
+    prepend apiSchemas = ["LunCoEpochAPI"]
 )
 {
     double lunco:time:epochJd = 2451545.0
@@ -37,7 +37,7 @@ def Xform "World" (
         float physics:mass = 2.0
     }
     def PhysicsPrismaticJoint "Finite" (
-        prepend apiSchemas = "PhysicsDriveAPI:linear"
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
     )
     {
         custom rel physics:body0 = </World/FiniteHost>
@@ -67,7 +67,7 @@ def Xform "World" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
     def PhysicsPrismaticJoint "Computed" (
-        prepend apiSchemas = "PhysicsDriveAPI:linear"
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
     )
     {
         custom rel physics:body0 = </World/ComputedHost>
@@ -99,7 +99,7 @@ def Xform "World" (
         vector3f physics:velocity = (1.0, 0.0, 0.0)
     }
     def PhysicsPrismaticJoint "Damping" (
-        prepend apiSchemas = "PhysicsDriveAPI:linear"
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
     )
     {
         custom rel physics:body0 = </World/DampingHost>
@@ -130,7 +130,7 @@ def Xform "World" (
         float physics:mass = 2.0
     }
     def PhysicsPrismaticJoint "ZeroCap" (
-        prepend apiSchemas = "PhysicsDriveAPI:linear"
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
     )
     {
         custom rel physics:body0 = </World/ZeroCapHost>
@@ -161,7 +161,7 @@ def Xform "World" (
         float physics:mass = 2.0
     }
     def PhysicsPrismaticJoint "ZeroGains" (
-        prepend apiSchemas = "PhysicsDriveAPI:linear"
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
     )
     {
         custom rel physics:body0 = </World/ZeroGainsHost>
@@ -190,7 +190,7 @@ def Xform "World" (
         float physics:mass = 2.0
     }
     def PhysicsRevoluteJoint "Angular" (
-        prepend apiSchemas = "PhysicsDriveAPI:angular"
+        prepend apiSchemas = ["PhysicsDriveAPI:angular"]
     )
     {
         custom rel physics:body0 = </World/AngularHost>
@@ -203,7 +203,7 @@ def Xform "World" (
         float drive:angular:physics:damping = 2.0
     }
     def Scope "Observer" (
-        prepend apiSchemas = "LunCoProgramAPI"
+        prepend apiSchemas = ["LunCoProgramAPI"]
     )
     {
         uniform token info:implementationSource = "sourceAsset"
@@ -228,7 +228,7 @@ def Xform "World" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
     def PhysicsPrismaticJoint "Stop" (
-        prepend apiSchemas = "PhysicsDriveAPI:linear"
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
     )
     {
         custom rel physics:body0 = </World/StopHost>
@@ -262,7 +262,7 @@ def Xform "World" (
         vector3f physics:angularVelocity = (0.0, 30.0, 0.0)
     }
     def PhysicsRevoluteJoint "Damped" (
-        prepend apiSchemas = "LunCoJointDampingAPI"
+        prepend apiSchemas = ["LunCoJointDampingAPI"]
     )
     {
         custom rel physics:body0 = </World/DampedHost>
@@ -293,7 +293,7 @@ def Xform "World" (
         vector3f physics:velocity = (1.0, 0.0, 0.0)
     }
     def PhysicsPrismaticJoint "KinematicDamped" (
-        prepend apiSchemas = "LunCoJointDampingAPI"
+        prepend apiSchemas = ["LunCoJointDampingAPI"]
     )
     {
         custom rel physics:body0 = </World/KinematicDampedHost>
@@ -324,7 +324,7 @@ def Xform "World" (
         vector3f physics:angularVelocity = (0.0, 30.0, 0.0)
     }
     def PhysicsRevoluteJoint "KinematicSpin" (
-        prepend apiSchemas = "LunCoJointDampingAPI"
+        prepend apiSchemas = ["LunCoJointDampingAPI"]
     )
     {
         custom rel physics:body0 = </World/KinematicSpinHost>

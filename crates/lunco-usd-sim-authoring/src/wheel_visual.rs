@@ -6,13 +6,16 @@ use openusd_schemas::geom::{Purpose, PurposeVisibility};
 
 /// Select an explicit render child, or the wheel prim's own geometry.
 /// A render root is centered on the axle; offset submeshes belong below it.
+/// An inactive child is absent from the wheel, so a vehicle replaces the
+/// referenced render root by deactivating it and adding its own.
 pub fn wheel_render_root(
     reader: &dyn UsdReadObject,
     wheel: &SdfPath,
 ) -> Result<Option<SdfPath>, String> {
     let mut roots = Vec::new();
     for child in reader.children(wheel) {
-        if reader.has_authored_attribute(&child, "purpose")
+        if reader.is_active(&child)?
+            && reader.has_authored_attribute(&child, "purpose")
             && reader.purpose(&child)? == Purpose::Render
         {
             roots.push(child);

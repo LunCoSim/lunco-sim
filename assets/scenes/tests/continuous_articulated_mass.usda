@@ -41,6 +41,7 @@ def Xform "World" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         vector3f physics:velocity = (1200.0, 0.0, 0.0)
         float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def Cube "Wall" (
         prepend apiSchemas = ["PhysicsCollisionAPI"]
@@ -69,6 +70,7 @@ def Xform "World" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         float physics:mass = 1.0
         float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         vector3f physics:velocity = (1200.0, 0.0, 0.0)
     }
     def Scope "Observer" (

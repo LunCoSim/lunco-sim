@@ -8,13 +8,13 @@
 # Disabled joints exercise composed authoring diagnostics, not solver behavior.
 def Xform "JointAudit"
 {
-    def DistantLight "TestLight" { float intensity = 1 }
-    def PhysicsFixedJoint "PayloadAdapter" { bool physics:jointEnabled = false }
-    def PhysicsDistanceJoint "Tether" { bool physics:jointEnabled = false }
-    def PhysicsJoint "Generic" { bool physics:jointEnabled = false }
-    def PhysicsRevoluteJoint "Hinge" { bool physics:jointEnabled = false }
-    def PhysicsPrismaticJoint "Slide" { bool physics:jointEnabled = false }
-    def PhysicsSphericalJoint "Ball" { bool physics:jointEnabled = false }
+    def DistantLight "TestLight" { float intensity = 1; }
+    def PhysicsFixedJoint "PayloadAdapter" { bool physics:jointEnabled = false; }
+    def PhysicsDistanceJoint "Tether" { bool physics:jointEnabled = false; }
+    def PhysicsJoint "Generic" { bool physics:jointEnabled = false; }
+    def PhysicsRevoluteJoint "Hinge" { bool physics:jointEnabled = false; }
+    def PhysicsPrismaticJoint "Slide" { bool physics:jointEnabled = false; }
+    def PhysicsSphericalJoint "Ball" { bool physics:jointEnabled = false; }
     def PhysicsRevoluteJoint "Steering"
     {
         bool physics:jointEnabled = false
@@ -40,8 +40,8 @@ def Xform "JointAudit"
         quatd doubleRotation = (0, 0, 1, 0)
         quath halfRotation = (0, 0, 0, 1)
     }
-    def Xform "NotJoint" { token physics:axis = "X" }
-    def PretendJoint "Unknown" { token physics:axis = "X" }
+    def Xform "NotJoint" { token physics:axis = "X"; }
+    def PretendJoint "Unknown" { token physics:axis = "X"; }
     def PhysicsRevoluteJoint "BadAxis"
     {
         bool physics:jointEnabled = false

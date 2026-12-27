@@ -2,6 +2,8 @@
 import "lunco://scripting/tools/asset_preflight" as preflight;
 const ROOT="/WheelRenderRoot";
 const INVALID="lunco://scenes/tests/wheel_render_root_invalid.usda";
+// Wheels that deactivate the referenced render root and add their own.
+const REPLACED=[["RoverPhysical","RR"],["RoverRaycast","RL"]];
 fn simulation_dependencies(me,ctx) {
     let reads=[];
     for kind in ["RoverPhysical","RoverRaycast"] {
@@ -47,6 +49,14 @@ fn on_tick(me,ctx) {
             }
             this.checks.push(t_true(found,"invalid wheel visual rejected visibly: "+entry[1]));
         }
+        for entry in REPLACED {
+            let accepted=true;
+            for finding in report.findings {
+                if finding.rule=="wheel-visual-contract"
+                    && finding.subject==ROOT+"/"+entry[0]+"/Suspension_"+entry[1]+"/Wheel_"+entry[1] {accepted=false;}
+            }
+            this.checks.push(t_true(accepted,entry[0]+": an inactive render child does not count as a second render root"));
+        }
         let disabled_ok=true;
         for finding in report.findings {
             if finding.rule=="raycast-wheel-collision-contract"
@@ -64,9 +74,11 @@ fn on_tick(me,ctx) {
     for kind in ["RoverPhysical","RoverRaycast"] {
         let wheel=find_path(ROOT+"/"+kind+"/Suspension_FL/Wheel_FL");
         let visual=find_path(ROOT+"/"+kind+"/Suspension_FL/Wheel_FL/Render");
-        let component=if kind=="RoverPhysical" {"PhysicalWheel"} else {"WheelRaycast"};
-        checks.push(t_true(get(wheel,component+".visual_entity").to_string()!="None",
-            kind+": authored render root is bound to wheel presentation"));
+        if kind=="RoverPhysical" {
+            let bound=get(wheel,"PhysicalWheel.visual_entity");
+            checks.push(t_true(bound!=() && bound.to_string()!="None",
+                kind+": authored render root is bound to wheel presentation"));
+        }
         checks.push(t_true(get(wheel,"Visibility").to_string().contains("Hidden"),
             kind+": analytic proxy stays hidden"));
         if kind=="RoverRaycast" {
@@ -79,6 +91,14 @@ fn on_tick(me,ctx) {
                 "X-axis visual mesh rolls about the authored axle with its measured spin"));
         }
         drive(find_path(ROOT+"/"+kind),0.0,0.0);
+    }
+    for entry in REPLACED {
+        let path=ROOT+"/"+entry[0]+"/Suspension_"+entry[1]+"/Wheel_"+entry[1];
+        let q=relative(world_rotation(find_path(path)),world_rotation(find_path(path+"/Alloy")));
+        // A raycast hub keeps its attitude and rolls the bound root; a physical hub rolls with it.
+        let bound=if entry[0]=="RoverRaycast" {abs(q[0])>0.01 && abs(q[1])<0.0001 && abs(q[2])<0.0001}
+            else {let visual=get(find_path(path),"PhysicalWheel.visual_entity"); visual!=() && visual.to_string()!="None"};
+        checks.push(t_true(bound,entry[0]+": the active render root replaces the deactivated one"));
     }
     this.checks=checks;this.phase="lint";
 }

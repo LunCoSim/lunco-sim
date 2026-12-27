@@ -21,7 +21,8 @@ def Xform "DescentLander" (
     bool physics:rigidBodyEnabled = true
     float physics:mass = 4000.0
     float3 physics:diagonalInertia = (5905.0, 6250.0, 5905.0)
-    float3 physics:centerOfMass = (0.0, 0.0, 0.0)
+    quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
+    point3f physics:centerOfMass = (0.0, 0.0, 0.0)
     float physxRigidBody:linearDamping = 0.0
     uniform token info:implementationSource = "sourceAsset"
     uniform asset info:sourceAsset = @lunco://models/Lander.mo@
@@ -193,9 +194,9 @@ def Xform "DescentLander" (
         {
             bool lunco:telemetry = true
             string ui:displayName = "FUEL LEFT"
-            token lunco:telemetry:port = "propellant_mass"
-            token lunco:telemetry:name = "lander.fuel_remaining"
-            token lunco:telemetry:unit = "kg"
+            string lunco:telemetry:port = "propellant_mass"
+            string lunco:telemetry:name = "lander.fuel_remaining"
+            string lunco:telemetry:unit = "kg"
             string lunco:telemetry:description = "Remaining fuel and oxidizer mass from the lander's PropellantStatus model."
             rel lunco:telemetry:target = </DescentLander/MainPropulsion>
         }
@@ -205,9 +206,9 @@ def Xform "DescentLander" (
         {
             bool lunco:telemetry = true
             string ui:displayName = "THRUST"
-            token lunco:telemetry:port = "thrust_n"
-            token lunco:telemetry:name = "lander.main_thrust"
-            token lunco:telemetry:unit = "N"
+            string lunco:telemetry:port = "thrust_n"
+            string lunco:telemetry:name = "lander.main_thrust"
+            string lunco:telemetry:unit = "N"
             string lunco:telemetry:description = "Delivered main-engine thrust from the lander's Modelica propulsion model."
             rel lunco:telemetry:target = </DescentLander/MainPropulsion>
         }
@@ -3716,7 +3717,7 @@ def Xform "DescentLander" (
         double3 xformOp:rotateXYZ = (0.0, 0.0, 20.0)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
         float physics:mass = 40.0
-        float3 physics:centerOfMass = (0.0, -4.458749771118164, 0.0)
+        point3f physics:centerOfMass = (0.0, -4.458749771118164, 0.0)
         float3 physics:diagonalInertia = (223.27825927734375, 7.29226016998291, 229.45101928710938)
         quatf physics:principalAxes = (0.9982871413230896, 0.0, 0.0, -0.05850403010845184)
         custom bool physxRigidBody:enableCCD = true
@@ -3844,7 +3845,7 @@ def Xform "DescentLander" (
         double3 xformOp:rotateXYZ = (0.0, 0.0, -20.0)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
         float physics:mass = 40.0
-        float3 physics:centerOfMass = (0.0, -4.458749771118164, 0.0)
+        point3f physics:centerOfMass = (0.0, -4.458749771118164, 0.0)
         float3 physics:diagonalInertia = (223.27825927734375, 7.29226016998291, 229.45101928710938)
         quatf physics:principalAxes = (0.9982871413230896, 0.0, 0.0, 0.05850403010845184)
         custom bool physxRigidBody:enableCCD = true
@@ -3896,7 +3897,7 @@ def Xform "DescentLander" (
         double3 xformOp:rotateXYZ = (-20.0, 0.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
         float physics:mass = 40.0
-        float3 physics:centerOfMass = (0.0, -4.458749771118164, 0.0)
+        point3f physics:centerOfMass = (0.0, -4.458749771118164, 0.0)
         float3 physics:diagonalInertia = (229.45101928710938, 7.29226016998291, 223.27825927734375)
         quatf physics:principalAxes = (0.9982871413230896, 0.05850403010845184, 0.0, 0.0)
         custom bool physxRigidBody:enableCCD = true
@@ -3948,7 +3949,7 @@ def Xform "DescentLander" (
         double3 xformOp:rotateXYZ = (20.0, 0.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
         float physics:mass = 40.0
-        float3 physics:centerOfMass = (0.0, -4.458749771118164, 0.0)
+        point3f physics:centerOfMass = (0.0, -4.458749771118164, 0.0)
         float3 physics:diagonalInertia = (229.45101928710938, 7.29226016998291, 223.27825927734375)
         quatf physics:principalAxes = (0.9982871413230896, -0.05850403010845184, 0.0, 0.0)
         custom bool physxRigidBody:enableCCD = true

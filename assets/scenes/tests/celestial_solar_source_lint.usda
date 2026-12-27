@@ -12,7 +12,7 @@ def Xform "World" (
     {
         custom string lunco:scenario = "celestial-solar-source-lint"
         def Scope "Test" (
-            prepend apiSchemas = "LunCoProgramAPI"
+            prepend apiSchemas = ["LunCoProgramAPI"]
         )
         {
             uniform token info:implementationSource = "sourceAsset"

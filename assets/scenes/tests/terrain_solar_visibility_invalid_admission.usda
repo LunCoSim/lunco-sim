@@ -12,7 +12,7 @@ def Xform "InvalidSolarAdmission" (
     def Scope "Scenario"
     {
         def Xform "Test" (
-            prepend apiSchemas = "LunCoProgramAPI"
+            prepend apiSchemas = ["LunCoProgramAPI"]
         )
         {
             uniform asset info:sourceAsset = @lunco://scenarios/tests/terrain_solar_visibility_invalid.rhai@

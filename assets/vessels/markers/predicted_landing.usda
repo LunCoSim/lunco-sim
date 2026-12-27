@@ -38,7 +38,7 @@ def Xform "PredictedLandingMarker" (
                 # lit channels so changing the scene light cannot change it.
                 color3f inputs:diffuseColor = (0, 0, 0)
                 color3f inputs:specularColor = (0, 0, 0)
-                float inputs:useSpecularWorkflow = 1
+                int inputs:useSpecularWorkflow = 1
                 color3f inputs:emissiveColor = (0.08, 2.4, 4.0)
                 token outputs:surface
             }
@@ -51,7 +51,9 @@ def Xform "PredictedLandingMarker" (
         prepend apiSchemas = ["MaterialBindingAPI"]
     )
     {
-        def Cube "PX" {
+        def Cube "PX" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        ) {
             double size = 1
             double3 xformOp:translate = (1.25, 0, 0)
             double3 xformOp:scale = (0.38, 0.05, 0.10)
@@ -60,7 +62,9 @@ def Xform "PredictedLandingMarker" (
             bool primvars:doNotCastShadows = true
             bool physics:collisionEnabled = false
         }
-        def Cube "NX" {
+        def Cube "NX" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        ) {
             double size = 1
             double3 xformOp:translate = (-1.25, 0, 0)
             double3 xformOp:scale = (0.38, 0.05, 0.10)
@@ -69,7 +73,9 @@ def Xform "PredictedLandingMarker" (
             bool primvars:doNotCastShadows = true
             bool physics:collisionEnabled = false
         }
-        def Cube "PZ" {
+        def Cube "PZ" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        ) {
             double size = 1
             double3 xformOp:translate = (0, 0, 1.25)
             double3 xformOp:scale = (0.10, 0.05, 0.38)
@@ -78,7 +84,9 @@ def Xform "PredictedLandingMarker" (
             bool primvars:doNotCastShadows = true
             bool physics:collisionEnabled = false
         }
-        def Cube "NZ" {
+        def Cube "NZ" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        ) {
             double size = 1
             double3 xformOp:translate = (0, 0, -1.25)
             double3 xformOp:scale = (0.10, 0.05, 0.38)

@@ -10,7 +10,7 @@ def Xform "World"
     def Scope "Scenario"
     {
         def Scope "SysmlTwinAnalysis" (
-            prepend apiSchemas = "LunCoProgramAPI"
+            prepend apiSchemas = ["LunCoProgramAPI"]
         )
         {
             uniform token info:implementationSource = "sourceAsset"

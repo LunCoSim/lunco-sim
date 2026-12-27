@@ -9,7 +9,7 @@ def Xform "UsdMaterialEditProjection"
 {
     def Xform "World"
     {
-        def DistantLight "TestLight" { float intensity = 1.0 }
+        def DistantLight "TestLight" { float intensity = 1.0; }
 
         def Material "MyMaterial"
         {

@@ -21,6 +21,7 @@ def Xform "World"
         bool physics:kinematicEnabled = true
         float physics:mass = 50.0
         float3 physics:diagonalInertia = (41.0, 41.0, 41.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         point3f physics:centerOfMass = (0.0, 0.0, 0.0)
     }
     def Xform "Base" (
@@ -32,6 +33,7 @@ def Xform "World"
         bool physics:kinematicEnabled = false
         float physics:mass = 50.0
         float3 physics:diagonalInertia = (41.0, 41.0, 41.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         point3f physics:centerOfMass = (0.8999999761581421, 0.0, 0.0)
     }
     def Xform "Middle" (
@@ -43,6 +45,7 @@ def Xform "World"
         bool physics:kinematicEnabled = false
         float physics:mass = 50.0
         float3 physics:diagonalInertia = (41.0, 41.0, 41.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         point3f physics:centerOfMass = (0.8999999761581421, 0.0, 0.0)
     }
     def Xform "Toe" (
@@ -54,6 +57,7 @@ def Xform "World"
         bool physics:kinematicEnabled = false
         float physics:mass = 50.0
         float3 physics:diagonalInertia = (41.0, 41.0, 41.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         point3f physics:centerOfMass = (0.8999999761581421, 0.0, 0.0)
     }
     def PhysicsFixedJoint "BaseLatch"
@@ -132,6 +136,7 @@ def Xform "World"
         bool physics:kinematicEnabled = true
         float physics:mass = 50.0
         float3 physics:diagonalInertia = (41.0, 41.0, 41.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         point3f physics:centerOfMass = (0.0, 0.0, 0.0)
     }
     def Xform "Control" (
@@ -143,6 +148,7 @@ def Xform "World"
         bool physics:kinematicEnabled = false
         float physics:mass = 50.0
         float3 physics:diagonalInertia = (41.0, 41.0, 41.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         point3f physics:centerOfMass = (0.0, 0.0, 0.0)
         vector3f physics:angularVelocity = (0.0, 0.0, 50.0)
     }

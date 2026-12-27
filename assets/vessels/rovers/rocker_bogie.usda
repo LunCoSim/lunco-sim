@@ -609,6 +609,7 @@ def Xform "RockerBogie" (
     {
         float physics:mass = 50.0
         float3 physics:diagonalInertia = (30.0, 30.0, 3.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         float physxRigidBody:angularDamping = 0.10000000149011612
         double3 xformOp:translate = (-0.99, -0.2, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -788,6 +789,7 @@ def Xform "RockerBogie" (
     {
         float physics:mass = 50.0
         float3 physics:diagonalInertia = (30.0, 30.0, 3.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         float physxRigidBody:angularDamping = 0.10000000149011612
         double3 xformOp:translate = (0.99, -0.2, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -966,6 +968,7 @@ def Xform "RockerBogie" (
     {
         float physics:mass = 30.0
         float3 physics:diagonalInertia = (15.0, 15.0, 1.5)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         float physxRigidBody:angularDamping = 0.10000000149011612
         double3 xformOp:translate = (-0.99, -0.4, 0.6)
         uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -1229,6 +1232,7 @@ def Xform "RockerBogie" (
     {
         float physics:mass = 30.0
         float3 physics:diagonalInertia = (15.0, 15.0, 1.5)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         float physxRigidBody:angularDamping = 0.10000000149011612
         double3 xformOp:translate = (0.99, -0.4, 0.6)
         uniform token[] xformOpOrder = ["xformOp:translate"]

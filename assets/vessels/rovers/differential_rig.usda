@@ -25,6 +25,7 @@ def Xform "DiffRig" (
 {
     float physics:mass = 3000.0
     float3 physics:diagonalInertia = (4000.0, 4000.0, 4000.0)
+    quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
 
     # Isolated G5 differential TEST FIXTURE, not a vehicle (see header): kinematic
     # base, no PhysxVehicleContextAPI, no wheels, no actuator ports — so it can't be
@@ -68,6 +69,7 @@ def Xform "DiffRig" (
     {
         float physics:mass = 60.0
         float3 physics:diagonalInertia = (50.0, 50.0, 5.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         float physxRigidBody:angularDamping = 8.0
         double3 xformOp:translate = (-1.2, 1.0, 0.75)
         uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -97,6 +99,7 @@ def Xform "DiffRig" (
     {
         float physics:mass = 60.0
         float3 physics:diagonalInertia = (50.0, 50.0, 5.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         float physxRigidBody:angularDamping = 8.0
         double3 xformOp:translate = (1.2, 1.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]

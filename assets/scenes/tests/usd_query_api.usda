@@ -7,7 +7,7 @@
 
 def Xform "UsdQueryApi"
 {
-    def DistantLight "TestLight" { float intensity = 1.0 }
+    def DistantLight "TestLight" { float intensity = 1.0; }
 
     def Xform "Assembly" {}
 

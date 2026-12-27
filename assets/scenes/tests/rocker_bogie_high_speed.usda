@@ -7,7 +7,7 @@
 
 def Xform "RockerBogieHighSpeed" (
     kind = "assembly"
-    prepend apiSchemas = "LunCoEpochAPI"
+    prepend apiSchemas = ["LunCoEpochAPI"]
 )
 {
     double lunco:anchor:lat = 26.13
@@ -28,7 +28,7 @@ def Xform "RockerBogieHighSpeed" (
     def Scope "PhysicsMaterials"
     {
         def Material "Friction_1_0" (
-            prepend apiSchemas = "PhysicsMaterialAPI"
+            prepend apiSchemas = ["PhysicsMaterialAPI"]
         )
         {
             float physics:dynamicFriction = 1.0
@@ -77,7 +77,7 @@ def Xform "RockerBogieHighSpeed" (
     {
         custom string lunco:scenario = "rocker-bogie-high-speed"
         def Scope "Test" (
-            prepend apiSchemas = "LunCoProgramAPI"
+            prepend apiSchemas = ["LunCoProgramAPI"]
         )
         {
             uniform token info:implementationSource = "sourceAsset"

@@ -10,7 +10,7 @@ def Xform "World"
     def Scope "SearchRootProbe"
     {
         def Scope "Program" (
-            prepend apiSchemas = "LunCoProgramAPI"
+            prepend apiSchemas = ["LunCoProgramAPI"]
         )
         {
             uniform token info:implementationSource = "sourceAsset"
@@ -21,7 +21,7 @@ def Xform "World"
     def Scope "SearchPrecedence"
     {
         def Scope "Program" (
-            prepend apiSchemas = "LunCoProgramAPI"
+            prepend apiSchemas = ["LunCoProgramAPI"]
         )
         {
             uniform token info:implementationSource = "sourceAsset"

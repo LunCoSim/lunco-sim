@@ -28,6 +28,7 @@ def Xform "AssemblyMountFrameRealignTest" (
     {
         float physics:mass = 20.0
         float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         double3 xformOp:translate = (50.0, 2.0, 3.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         rel lunco:mount:sockets = [
@@ -79,6 +80,7 @@ def Xform "AssemblyMountFrameRealignTest" (
         {
             float physics:mass = 2.0
             float3 physics:diagonalInertia = (0.5, 0.5, 0.5)
+            quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
             # Deliberately wrong; the scenario replaces it with the composed
             # socket-to-plug placement in the host-local frame.
             double3 xformOp:translate = (8.0, -2.0, 0.0)
@@ -113,6 +115,7 @@ def Xform "AssemblyMountFrameRealignTest" (
         {
             float physics:mass = 2.0
             float3 physics:diagonalInertia = (0.5, 0.5, 0.5)
+            quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
             uniform token lunco:mount:plug = "bad_payload"
             rel lunco:mount:frame = </AssemblyMountFrameRealignTest/Chassis/BadPayload/Interfaces/hub>
             rel lunco:mount:attachmentJoint = </AssemblyMountFrameRealignTest/Chassis/Constraints/BadPayloadMount>

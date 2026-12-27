@@ -22,6 +22,7 @@ def Xform "ModelAuthoring" (
         float physics:mass = 10
         point3f physics:centerOfMass = (0, 0, 0)
         float3 physics:diagonalInertia = (1, 1, 1)
+        quatf physics:principalAxes = (1, 0, 0, 0)
         double3 xformOp:translate = (0, 0.2, 0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         float inputs:throttle = 0

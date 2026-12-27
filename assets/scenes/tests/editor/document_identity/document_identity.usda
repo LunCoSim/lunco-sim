@@ -6,8 +6,8 @@
 )
 def Xform "DocumentIdentity"
 {
-    def DistantLight "Light" { float intensity = 1 }
-    def Cube "Part" { double size = 1 }
+    def DistantLight "Light" { float intensity = 1; }
+    def Cube "Part" { double size = 1; }
     def Scope "Scenario" (prepend apiSchemas = ["LunCoProgramAPI"])
     {
         uniform token info:implementationSource = "sourceAsset"

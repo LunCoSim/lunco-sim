@@ -8,7 +8,7 @@
 def Xform "Orion" (
     documentation = "Orion crew capsule."
     kind = "component"
-    prepend apiSchemas = "LunCoCatalogAPI"
+    prepend apiSchemas = ["LunCoCatalogAPI"]
     displayName = "Orion Capsule"
 )
 {

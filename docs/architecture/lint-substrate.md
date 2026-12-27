@@ -510,7 +510,7 @@ merely **wrong** — `error` severities join `errors`, everything else joins
 | `joint-same-body` | error | Both endpoints resolve to one rigid body, including aliases under that body; native admission is refused |
 | `collision-enabled-without-api` | error | ordinary non-terrain, non-wheel geometry authors `physics:collisionEnabled=true` without `PhysicsCollisionAPI`, so the USD-to-Avian reader ignores the intended solid shape |
 | `raycast-wheel-collision-contract` | error | a query-only `PhysxVehicleWheelAPI` prim has a rigid body or enabled/malformed collision; explicitly disabled collision metadata is valid |
-| `wheel-visual-contract` | error | a wheel has overlapping visible proxy/render geometry, multiple render roots, an off-center render root, or a root that resets its wheel-local transform stack |
+| `wheel-visual-contract` | error | a wheel has overlapping visible proxy/render geometry, multiple active render roots, an off-center render root, or a root that resets its wheel-local transform stack |
 | `physical-wheel-collision-contract` | error | a standard revolute joint selects a `PhysxVehicleWheelAPI` prim as a physical wheel, but its authored rigid-body/collision contract is missing, disabled, malformed, or unsupported |
 | `vehicle-part-collision-contract` | error | a non-wheel renderable gprim under an assembly body has no usable collider or explicit visual-only intent; unsupported enabled shapes are reported too |
 | `connector-requires-network-root` | error | a `connectors:*.connect` **wire** authored outside every `CollectionAPI:components` scope — no compiler network owns it, so no `connect()` equation is generated and the pin solves as unconnected. A bare declaration is exempt (below) |

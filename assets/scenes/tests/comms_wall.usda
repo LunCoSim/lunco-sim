@@ -95,9 +95,19 @@ def Xform "CommsWallTest" (
 
         over "Antenna"
         {
-            over "YawHead" { over "DishGimbal" { over "DishHead" { over "LinkAperture" {
-                string lunco:link:class = "relay"
-            } } } }
+            over "YawHead"
+            {
+                over "DishGimbal"
+                {
+                    over "DishHead"
+                    {
+                        over "LinkAperture"
+                        {
+                            string lunco:link:class = "relay"
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -149,9 +159,19 @@ def Xform "CommsWallTest" (
 
         over "Antenna"
         {
-            over "YawHead" { over "DishGimbal" { over "DishHead" { over "LinkAperture" {
-                string lunco:link:class = "relay"
-            } } } }
+            over "YawHead"
+            {
+                over "DishGimbal"
+                {
+                    over "DishHead"
+                    {
+                        over "LinkAperture"
+                        {
+                            string lunco:link:class = "relay"
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -167,9 +187,19 @@ def Xform "CommsWallTest" (
 
         over "Comms"
         {
-            over "YawHead" { over "DishGimbal" { over "DishHead" { over "LinkAperture" {
-                string lunco:link:class = "rover"
-            } } } }
+            over "YawHead"
+            {
+                over "DishGimbal"
+                {
+                    over "DishHead"
+                    {
+                        over "LinkAperture"
+                        {
+                            string lunco:link:class = "rover"
+                        }
+                    }
+                }
+            }
         }
     }
 

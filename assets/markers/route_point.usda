@@ -32,7 +32,7 @@ def Xform "RoutePoint" (
             {
                 uniform token info:id = "UsdPreviewSurface"
                 color3f inputs:specularColor = (0, 0, 0)
-                float inputs:useSpecularWorkflow = 1
+                int inputs:useSpecularWorkflow = 1
                 float inputs:roughness = 1.0
                 color3f inputs:emissiveColor = (0, 0, 0)
                 token outputs:surface

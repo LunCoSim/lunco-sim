@@ -1,6 +1,7 @@
 #usda 1.0
 (
     defaultPrim = "LinkTest"
+    upAxis = "Y"
     metersPerUnit = 1.0
     documentation = "Connectivity-kernel smoke scene: every PLACEMENT kind the kernel can pose a link node from — geodetic (Earth + Moon surface), Kepler (lunar orbit), and libration (Earth-Moon L1/L2/L4). No terrain, globe or rovers, so it exercises pose -> pairwise -> verdict -> LinkState on its own."
 )
@@ -15,7 +16,7 @@ def Xform "LinkTest" (
     bool lunco:spawnable = false
     double lunco:time:epochJd = 2461395.5
     def Xform "Relay" (
-        prepend apiSchemas = "LunCoLinkAPI"
+        prepend apiSchemas = ["LunCoLinkAPI"]
     )
     {
         bool lunco:linkNode = true
@@ -27,7 +28,7 @@ def Xform "LinkTest" (
         double lunco:orbit:meanAnomalyDeg = 0.0
     }
     def Xform "DSS_Goldstone" (
-        prepend apiSchemas = "LunCoLinkAPI"
+        prepend apiSchemas = ["LunCoLinkAPI"]
     )
     {
         bool lunco:linkNode = true
@@ -39,7 +40,7 @@ def Xform "LinkTest" (
         int lunco:anchor:body = 399
     }
     def Xform "DSS_Canberra" (
-        prepend apiSchemas = "LunCoLinkAPI"
+        prepend apiSchemas = ["LunCoLinkAPI"]
     )
     {
         bool lunco:linkNode = true
@@ -51,7 +52,7 @@ def Xform "LinkTest" (
         int lunco:anchor:body = 399
     }
     def Xform "DSS_Madrid" (
-        prepend apiSchemas = "LunCoLinkAPI"
+        prepend apiSchemas = ["LunCoLinkAPI"]
     )
     {
         bool lunco:linkNode = true
@@ -63,7 +64,7 @@ def Xform "LinkTest" (
         int lunco:anchor:body = 399
     }
     def Xform "MalapertBase" (
-        prepend apiSchemas = "LunCoLinkAPI"
+        prepend apiSchemas = ["LunCoLinkAPI"]
     )
     {
         bool lunco:linkNode = true
@@ -74,7 +75,7 @@ def Xform "LinkTest" (
         int lunco:anchor:body = 301
     }
     def Xform "L1_Relay" (
-        prepend apiSchemas = "LunCoLinkAPI"
+        prepend apiSchemas = ["LunCoLinkAPI"]
     )
     {
         bool lunco:linkNode = true
@@ -84,7 +85,7 @@ def Xform "LinkTest" (
         token lunco:libration:point = "L1"
     }
     def Xform "L2_Relay" (
-        prepend apiSchemas = "LunCoLinkAPI"
+        prepend apiSchemas = ["LunCoLinkAPI"]
     )
     {
         bool lunco:linkNode = true
@@ -94,7 +95,7 @@ def Xform "LinkTest" (
         token lunco:libration:point = "L2"
     }
     def Xform "L4_Camp" (
-        prepend apiSchemas = "LunCoLinkAPI"
+        prepend apiSchemas = ["LunCoLinkAPI"]
     )
     {
         bool lunco:linkNode = true
@@ -104,7 +105,7 @@ def Xform "LinkTest" (
         token lunco:libration:point = "L4"
     }
     def Xform "ShortRangeSat" (
-        prepend apiSchemas = "LunCoLinkAPI"
+        prepend apiSchemas = ["LunCoLinkAPI"]
     )
     {
         bool lunco:linkNode = true
@@ -117,7 +118,7 @@ def Xform "LinkTest" (
         double lunco:orbit:meanAnomalyDeg = 180.0
     }
     def Xform "ShortRangeCompanion" (
-        prepend apiSchemas = "LunCoLinkAPI"
+        prepend apiSchemas = ["LunCoLinkAPI"]
     )
     {
         bool lunco:linkNode = true
@@ -132,7 +133,7 @@ def Xform "LinkTest" (
     {
         custom string lunco:scenario = "link"
         def Scope "Test" (
-            prepend apiSchemas = "LunCoProgramAPI"
+            prepend apiSchemas = ["LunCoProgramAPI"]
         )
         {
             uniform token info:implementationSource = "sourceAsset"

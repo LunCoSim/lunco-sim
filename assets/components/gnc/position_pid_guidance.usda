@@ -71,10 +71,10 @@ def Xform "PositionPIDGuidance" (
         float inputs:initial_vel_y = 0.0
         float inputs:initial_vel_z = 0.0
         float inputs:altitude_velocity_correction_gain = 4.0 (
-            customData = { double min = 0.0 double max = 20.0 string unit = "1/s2" }
+            customData = { double min = 0.0; double max = 20.0; string unit = "1/s2" }
         )
         float inputs:lateral_position_correction_gain = 2.0 (
-            customData = { double min = 0.0 double max = 20.0 string unit = "1/s" }
+            customData = { double min = 0.0; double max = 20.0; string unit = "1/s" }
         )
 
         # Target position and velocity are mission inputs. A scene may connect
@@ -92,83 +92,83 @@ def Xform "PositionPIDGuidance" (
         # this input from the vessel's live `inputs:command_tilt_limit_rad` so
         # guidance and physical actuation cannot silently use different limits.
         float inputs:command_tilt_limit_rad = 0.35 (
-            customData = { double min = 0.000001 double max = 1.570796 string unit = "rad" }
+            customData = { double min = 0.000001; double max = 1.570796; string unit = "rad" }
         )
 
         # PID gains are live inputs, with Inspector ranges authored at the
         # consumer boundary.  Changing them does not rebuild or replace the
         # Modelica component.
         float inputs:kp_x = 0.08 (
-            customData = { double min = 0.0 double max = 1.0 string unit = "1/s2" }
+            customData = { double min = 0.0; double max = 1.0; string unit = "1/s2" }
         )
         float inputs:ki_x = 0.003 (
-            customData = { double min = 0.0 double max = 0.1 string unit = "1/s3" }
+            customData = { double min = 0.0; double max = 0.1; string unit = "1/s3" }
         )
         float inputs:kd_x = 0.75 (
-            customData = { double min = 0.0 double max = 5.0 string unit = "1/s" }
+            customData = { double min = 0.0; double max = 5.0; string unit = "1/s" }
         )
         float inputs:kp_y = 0.18 (
-            customData = { double min = 0.0 double max = 1.0 string unit = "1/s2" }
+            customData = { double min = 0.0; double max = 1.0; string unit = "1/s2" }
         )
         # Vertical descent is derivative-dominated: an integral term accumulates
         # the deliberate long coast above the landing site and delays braking.
         # Keep it exposed for experiments, but ship the stable default at zero.
         float inputs:ki_y = 0.0 (
-            customData = { double min = 0.0 double max = 0.1 string unit = "1/s3" }
+            customData = { double min = 0.0; double max = 0.1; string unit = "1/s3" }
         )
         float inputs:kd_y = 2.0 (
-            customData = { double min = 0.0 double max = 5.0 string unit = "1/s" }
+            customData = { double min = 0.0; double max = 5.0; string unit = "1/s" }
         )
         float inputs:kp_z = 0.08 (
-            customData = { double min = 0.0 double max = 1.0 string unit = "1/s2" }
+            customData = { double min = 0.0; double max = 1.0; string unit = "1/s2" }
         )
         float inputs:ki_z = 0.003 (
-            customData = { double min = 0.0 double max = 0.1 string unit = "1/s3" }
+            customData = { double min = 0.0; double max = 0.1; string unit = "1/s3" }
         )
         float inputs:kd_z = 0.75 (
-            customData = { double min = 0.0 double max = 5.0 string unit = "1/s" }
+            customData = { double min = 0.0; double max = 5.0; string unit = "1/s" }
         )
         float inputs:position_integral_limit = 12.0 (
-            customData = { double min = 0.0 double max = 100.0 string unit = "state" }
+            customData = { double min = 0.0; double max = 100.0; string unit = "state" }
         )
         float inputs:anti_windup_gain = 1.0 (
-            customData = { double min = 0.0 double max = 20.0 string unit = "1/s" }
+            customData = { double min = 0.0; double max = 20.0; string unit = "1/s" }
         )
         float inputs:max_lateral_accel = 4.0 (
-            customData = { double min = 0.1 double max = 20.0 string unit = "m/s2" }
+            customData = { double min = 0.1; double max = 20.0; string unit = "m/s2" }
         )
         float inputs:max_vertical_accel = 8.0 (
-            customData = { double min = 0.1 double max = 30.0 string unit = "m/s2" }
+            customData = { double min = 0.1; double max = 30.0; string unit = "m/s2" }
         )
         float inputs:descent_speed_limit_mps = 4.0 (
-            customData = { double min = 0.0 double max = 20.0 string unit = "m/s" }
+            customData = { double min = 0.0; double max = 20.0; string unit = "m/s" }
         )
         float inputs:descent_braking_accel_mps2 = 3.0 (
-            customData = { double min = 0.0 double max = 30.0 string unit = "m/s2" }
+            customData = { double min = 0.0; double max = 30.0; string unit = "m/s2" }
         )
         float inputs:landing_flare_range_m = 4.0 (
-            customData = { double min = 0.0 double max = 20.0 string unit = "m" }
+            customData = { double min = 0.0; double max = 20.0; string unit = "m" }
         )
         float inputs:g = 1.62 (
-            customData = { double min = 0.0 double max = 20.0 string unit = "m/s2" }
+            customData = { double min = 0.0; double max = 20.0; string unit = "m/s2" }
         )
         float inputs:max_thrust = 60000.0 (
-            customData = { double min = 1.0 double max = 1000000.0 string unit = "N" }
+            customData = { double min = 1.0; double max = 1000000.0; string unit = "N" }
         )
         float inputs:minimum_vertical_accel_mps2 = 0.000001 (
-            customData = { double min = 0.000001 double max = 1.0 string unit = "m/s2" }
+            customData = { double min = 0.000001; double max = 1.0; string unit = "m/s2" }
         )
         float inputs:minimum_thrust_accel_mps2 = 0.000001 (
-            customData = { double min = 0.000001 double max = 1.0 string unit = "m/s2" }
+            customData = { double min = 0.000001; double max = 1.0; string unit = "m/s2" }
         )
         float inputs:engage = 0.0 (
-            customData = { double min = 0.0 double max = 1.0 string unit = "bool" }
+            customData = { double min = 0.0; double max = 1.0; string unit = "bool" }
         )
         float inputs:landing_handoff_latched = 0.0 (
-            customData = { double min = 0.0 double max = 1.0 string unit = "bool" }
+            customData = { double min = 0.0; double max = 1.0; string unit = "bool" }
         )
         float inputs:landing_engine_cutoff_latched = 0.0 (
-            customData = { double min = 0.0 double max = 1.0 string unit = "bool" }
+            customData = { double min = 0.0; double max = 1.0; string unit = "bool" }
         )
 
         # Operator telemetry stays on the standard USD telemetry contract. The
@@ -180,9 +180,9 @@ def Xform "PositionPIDGuidance" (
         {
             bool lunco:telemetry = true
             string ui:displayName = "GNC AUTHORITY"
-            token lunco:telemetry:port = "flight_authority_gate"
-            token lunco:telemetry:name = "gnc.flight_authority"
-            token lunco:telemetry:unit = "gate"
+            string lunco:telemetry:port = "flight_authority_gate"
+            string lunco:telemetry:name = "gnc.flight_authority"
+            string lunco:telemetry:unit = "gate"
             string lunco:telemetry:description = "Live authority gate from the guidance computer after pilot and landing handoff conditions."
             rel lunco:telemetry:target = <..>
         }
@@ -192,9 +192,9 @@ def Xform "PositionPIDGuidance" (
         {
             bool lunco:telemetry = true
             string ui:displayName = "GNC TARGET"
-            token lunco:telemetry:port = "target_distance_m"
-            token lunco:telemetry:name = "gnc.target_distance"
-            token lunco:telemetry:unit = "m"
+            string lunco:telemetry:port = "target_distance_m"
+            string lunco:telemetry:name = "gnc.target_distance"
+            string lunco:telemetry:unit = "m"
             string lunco:telemetry:description = "Live navigation distance to the authored landing target."
             rel lunco:telemetry:target = <..>
         }
@@ -204,9 +204,9 @@ def Xform "PositionPIDGuidance" (
         {
             bool lunco:telemetry = true
             string ui:displayName = "GNC DESCENT"
-            token lunco:telemetry:port = "descent_rate_command"
-            token lunco:telemetry:name = "gnc.descent_rate"
-            token lunco:telemetry:unit = "m/s"
+            string lunco:telemetry:port = "descent_rate_command"
+            string lunco:telemetry:name = "gnc.descent_rate"
+            string lunco:telemetry:unit = "m/s"
             string lunco:telemetry:description = "Sensor-driven descent-rate command from the guidance computer."
             rel lunco:telemetry:target = <..>
         }

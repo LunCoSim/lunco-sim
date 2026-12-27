@@ -9,6 +9,46 @@ def Xform "WheelRenderRoot" (
     prepend references = @lunco://scenes/tests/drivetrain_parity.usda@</DrivetrainParity>
 )
 {
+    over "RoverPhysical"
+    {
+        over "Suspension_RR"
+        {
+            over "Wheel_RR"
+            {
+                # The wheel shows a render root of its own instead of the referenced one.
+                over "Render" (
+                    active = false
+                )
+                {
+                }
+                def Xform "Alloy" (
+                    prepend references = @lunco://components/mobility/sprint_wheel.usda@</SprintWheel>
+                )
+                {
+                }
+            }
+        }
+    }
+    over "RoverRaycast"
+    {
+        over "Suspension_RL"
+        {
+            over "Wheel_RL"
+            {
+                # The wheel shows a render root of its own instead of the referenced one.
+                over "Render" (
+                    active = false
+                )
+                {
+                }
+                def Xform "Alloy" (
+                    prepend references = @lunco://components/mobility/sprint_wheel.usda@</SprintWheel>
+                )
+                {
+                }
+            }
+        }
+    }
     over "Scenario"
     {
         over "ParityTest"
