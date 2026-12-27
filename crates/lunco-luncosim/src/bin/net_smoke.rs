@@ -25,11 +25,14 @@
 //!   5. writes two ports of G2 in one fixed tick, and replays those recorded
 //!      frames through the prediction replay,
 //!   6. loses G2 to a host takeover, reclaims it once it is free, and delivers a
-//!      packet of its first possession.
+//!      packet of its first possession,
+//!   7. drives G2 again with one write a tick while the host ticks at a third of
+//!      the client's rate, and stops it with a write whose first send is dropped.
 //!
-//! The host deletes G3 while client input for it is queued and later spawns a
-//! replacement with the same id. It records a session-input capture for the
-//! whole run and replays the capture's records beside its own integrator.
+//! The host deletes G3 while client input for it is queued and G2 is being
+//! driven, and later spawns a replacement with the same id. It records a
+//! session-input capture for the whole run and replays the capture's records
+//! beside its own integrator.
 //!
 //! The host authorizes each drive against ownership: G2's drives are applied (a
 //! synthetic integrator moves it) and snapshotted back; G1's drives are
@@ -53,13 +56,17 @@
 //!   - a completed, a refused and a faulted replay return the live clocks, and no
 //!     solver step follows the fault;
 //!   - the takeover retires the client's levels on G2 and keeps an unrelated hold;
-//!   - the packet of the first possession is refused and the second possession drives.
+//!   - the packet of the first possession is refused and the second possession drives;
+//!   - the dropped stop is sent again and acknowledged.
 //!
 //! The host logs `[test] HOST RESULT: PASS` when ALL of these hold:
 //!   - its capture holds the client's writes and releases, none of the refused
 //!     actions, and the two partial writes at one tick;
 //!   - the capture's records alone reproduce G2's position;
-//!   - deleting G3 retired its queued inputs, and its replacement stayed untouched.
+//!   - deleting G3 retired its queued inputs, its replacement stayed untouched,
+//!     and G2's actions kept being committed through the deletion;
+//!   - while it ticked slowly, G2's waiting input returned to its bound after
+//!     every tick, every action of that drive was committed, and the stop was last.
 //!
 //! Everything on the wire — the command reflect round-trip, `Entity`↔
 //! `GlobalEntityId` mapping, the avatar-strip, authority, ownership broadcast,
@@ -83,7 +90,7 @@ const CLIENT_JOURNAL_AT: f32 = 5.0;
 /// Each peer self-exits after this many seconds. Generous so the host stays up
 /// well past the client's connect/handshake latency (the active-overlap window
 /// must comfortably cover the possess→drive→snapshot exchange).
-const RUN_SECS: f32 = 25.0;
+const RUN_SECS: f32 = 28.0;
 
 /// Host-owned rover id (claimed by the host at startup).
 const G1_GID: u64 = 0x00AB_C001;
@@ -94,7 +101,7 @@ const G2_GID: u64 = 0x00AB_C002;
 const G3_GID: u64 = 0x00AB_C003;
 /// Earliest time (seconds) the host deletes G3 — after the handshake + proxy
 /// registration, well before `RUN_SECS` so the client observes the removal.
-const G3_DESPAWN_AT: f32 = 10.0;
+const G3_DESPAWN_AT: f32 = 8.0;
 /// Throttle the client holds on G3 until the host deletes it.
 const G3_THROTTLE: f64 = 0.3;
 
@@ -116,6 +123,12 @@ const UNRELATED_HOLD: f64 = 0.1;
 const LATE_PACKET_THROTTLE: f64 = 0.9876;
 /// Throttle of the client's drive in its second possession of G2.
 const REDRIVE_THROTTLE: f64 = 0.4;
+/// Fixed ticks the client holds that level, one write each.
+const REDRIVE_TICKS: u32 = 96;
+/// The host's fixed rate while it sees that level: a third of the client's.
+const SLOW_HOST_HZ: f64 = 64.0 / 3.0;
+/// G2 actions the host must commit in the second after it deleted G3.
+const DRIVEN_THROUGH_DELETE: usize = 48;
 /// Kind of the fault the last replay probe raises in the exchange.
 const REPLAY_EXCHANGE_FAULT: &str = "smoke-replay-exchange";
 
@@ -179,7 +192,12 @@ struct ControlCases {
     late_refused: Option<bool>,
     /// When the second possession began to drive, and G2's position then.
     redrive: Option<(f32, f64)>,
-    redrive_stopped: bool,
+    redrive_ticks: u32,
+    /// When the stop of the second drive was written.
+    redrive_stopped: Option<f32>,
+    /// The stop is to be taken out of the outbox before its first send.
+    drop_stop: bool,
+    stop_dropped: u32,
     regained: Option<bool>,
 }
 
@@ -214,6 +232,12 @@ struct HostCases {
     partial_seen_at: Option<f32>,
     /// 0 = waiting, 1 = took G2, 2 = freed G2, 3 = exclusive possession restored.
     takeover_stage: u8,
+    /// The fixed timestep to return to while the host ticks slowly.
+    slow: Option<std::time::Duration>,
+    slow_done: bool,
+    /// Most G2 actions waiting before and after the host consumed a slow tick.
+    waiting_before: usize,
+    waiting_after: usize,
 }
 
 /// G2's position computed from the capture's records alone, beside the live
@@ -606,7 +630,9 @@ fn main() {
             (
                 (
                     host_delete_queued_endpoint,
+                    host_waiting_before,
                     lunco_networking_core::prediction::apply_buffered_client_inputs,
+                    host_slow_window,
                 )
                     .chain()
                     .after(lunco_core_runtime::SimTickSet)
@@ -646,6 +672,8 @@ fn main() {
             fault_the_exchange.ambiguous_with_all(),
         );
         app.add_systems(Startup, client_spawn_proxies.after(setup_smoke_frame));
+        // After the fixed tick that wrote the stop, before the transport sends.
+        app.add_systems(FixedPostUpdate, client_drop_final_write);
         // The cadence drive runs on the FIXED clock (one seq-stamped input per tick).
         app.add_systems(
             FixedUpdate,
@@ -666,6 +694,7 @@ fn main() {
             Update,
             (
                 client_act,
+                client_mark_possessed,
                 test_apply_snapshots,
                 client_report,
                 client_author_journal_entry,
@@ -853,6 +882,48 @@ fn host_takeover(
 }
 
 /// The fixture's integrator reads the production port owner after propagation.
+fn host_waiting_before(
+    buffered: Res<lunco_core_session::BufferedClientInputs>,
+    mut cases: ResMut<HostCases>,
+) {
+    if cases.slow.is_some() {
+        cases.waiting_before = cases.waiting_before.max(buffered.waiting(G2_GID));
+    }
+}
+
+/// While the client's second drive is held the host ticks at a third of the
+/// client's rate, so the client's actions arrive faster than one per tick.
+fn host_slow_window(
+    rovers: Option<Res<Rovers>>,
+    ports: Query<&lunco_port_core::InputPorts>,
+    buffered: Res<lunco_core_session::BufferedClientInputs>,
+    mut fixed: ResMut<Time<Fixed>>,
+    mut cases: ResMut<HostCases>,
+) {
+    let Some(throttle) = rovers
+        .and_then(|rovers| ports.get(rovers.g2).ok())
+        .map(|ports| ports.cmd("throttle"))
+    else {
+        return;
+    };
+    if let Some(timestep) = cases.slow {
+        cases.waiting_after = cases.waiting_after.max(buffered.waiting(G2_GID));
+        if throttle == 0.0 {
+            fixed.set_timestep(timestep);
+            cases.slow = None;
+            cases.slow_done = true;
+            info!(
+                "[test] host ticks at its own rate again; waiting before/after a slow tick: {}/{}",
+                cases.waiting_before, cases.waiting_after
+            );
+        }
+    } else if !cases.slow_done && throttle == REDRIVE_THROTTLE {
+        cases.slow = Some(fixed.timestep());
+        fixed.set_timestep_hz(SLOW_HOST_HZ);
+        info!("[test] host ticks at {SLOW_HOST_HZ:.1} Hz");
+    }
+}
+
 fn host_apply_and_integrate(
     time: Res<Time>,
     mut q: Query<
@@ -986,6 +1057,36 @@ fn host_verdict(world: &mut World) {
     );
     let partial_one_tick = partial_ticks.0.is_some() && partial_ticks.0 == partial_ticks.1;
     let cases = world.resource::<HostCases>();
+    let throttle_writes = || {
+        remote(G2_GID).filter_map(|record| match &record.payload {
+            SessionInputPayload::PortInputWrites { writes, .. }
+                if writes.len() == 1 && writes[0].0 == "throttle" =>
+            {
+                Some(writes[0].1)
+            }
+            _ => None,
+        })
+    };
+    // Slow host: every action of the second drive committed, the stop last, and
+    // the waiting input back at its bound after every slow tick.
+    let redrive_writes = throttle_writes()
+        .filter(|value| *value == REDRIVE_THROTTLE)
+        .count();
+    let stop_arrived = throttle_writes().last() == Some(0.0);
+    let bound = lunco_core_session::BufferedClientInputs::MAX_WAITING_PER_TARGET;
+    let slow_host = cases.slow_done
+        && cases.waiting_before > bound
+        && cases.waiting_after <= bound
+        && redrive_writes == REDRIVE_TICKS as usize
+        && stop_arrived;
+    // G2 kept being driven while G3 and its queued input were removed.
+    let g2_through_delete = cases.g3_deleted.map(|(deleted_tick, _)| {
+        remote(G2_GID)
+            .filter(|record| {
+                (deleted_tick + 1..=deleted_tick + 64).contains(&record.effective_tick)
+            })
+            .count()
+    });
     let g3_writes = remote(G3_GID).count();
     let g3_after_delete = cases.g3_deleted.map(|(deleted_tick, _)| {
         remote(G3_GID)
@@ -1016,9 +1117,14 @@ fn host_verdict(world: &mut World) {
     );
     info!(
         "[test] ENDPOINTS g3_queued={} g3_retired={} g3_writes={g3_writes} \
-         g3_after_delete={g3_after_delete:?} replacement_untouched={replacement_untouched} \
-         takeover_stage={}",
+         g3_after_delete={g3_after_delete:?} g2_through_delete={g2_through_delete:?} \
+         replacement_untouched={replacement_untouched} takeover_stage={}",
         cases.g3_queued, cases.g3_retired, cases.takeover_stage
+    );
+    info!(
+        "[test] SLOW-HOST done={} waiting_before={} waiting_after={} bound={bound} \
+         redrive_writes={redrive_writes}/{REDRIVE_TICKS} stop_arrived={stop_arrived}",
+        cases.slow_done, cases.waiting_before, cases.waiting_after
     );
     let passed = recording
         && remote_writes > 0
@@ -1031,8 +1137,10 @@ fn host_verdict(world: &mut World) {
         && cases.g3_retired
         && g3_writes > 0
         && g3_after_delete == Some(0)
+        && g2_through_delete.is_some_and(|count| count >= DRIVEN_THROUGH_DELETE)
         && replacement_untouched
-        && cases.takeover_stage == 3;
+        && cases.takeover_stage == 3
+        && slow_host;
     world.resource_mut::<HostVerdict>().0 = Some(passed);
 }
 
@@ -1048,6 +1156,9 @@ fn client_spawn_proxies(mut commands: Commands, grid: Res<lunco_spatial::ActiveP
                 lunco_core::GlobalEntityId::from_raw(gid),
                 TestRover,
                 RoverGid(gid),
+                // A replicated body: its newest control action is resent until
+                // a snapshot acknowledges it.
+                lunco_core_session::NetReplicate,
                 lunco_port_core::InputPorts::new(&["throttle", "steer"]),
                 avian3d::prelude::Position::default(),
                 avian3d::prelude::Rotation::default(),
@@ -1167,6 +1278,29 @@ fn client_drive_cadence(
     ideal.0 += throttle as f32 * FWD_SPEED * time.delta_secs();
 }
 
+/// A replicated body this client possesses is one it simulates itself. The full
+/// app's prediction classifier keeps this marker; the harness has no solver, so
+/// it follows the ownership table directly.
+fn client_mark_possessed(
+    local: Res<lunco_core_session::LocalSession>,
+    ownership: Res<lunco_core_session::SessionRegistry>,
+    proxies: Query<(Entity, &RoverGid, Has<lunco_core_session::OwnedLocally>), With<TestRover>>,
+    mut commands: Commands,
+) {
+    for (proxy, gid, marked) in &proxies {
+        let possessed = local.0.0 != 0 && ownership.owns(local.0, gid.0);
+        if possessed && !marked {
+            commands
+                .entity(proxy)
+                .insert(lunco_core_session::OwnedLocally);
+        } else if !possessed && marked {
+            commands
+                .entity(proxy)
+                .remove::<lunco_core_session::OwnedLocally>();
+        }
+    }
+}
+
 /// The control cases that follow the named release, on the FIXED clock so that
 /// writes triggered in one run share one producer tick.
 #[allow(clippy::too_many_arguments)]
@@ -1264,23 +1398,69 @@ fn client_control_cases(
         cases.late_sent = Some((now, cases.g2_x));
         return;
     };
-    let Some((redrive_at, redrive_x)) = cases.redrive else {
+    let Some((_, redrive_x)) = cases.redrive else {
         if now >= late_at + 1.0 {
             // Without its fence the host would apply the packet: its sequence
             // is ahead of the second possession's empty stream.
             cases.late_refused = Some((cases.g2_x - late_x).abs() < 1e-9);
             cases.redrive = Some((now, cases.g2_x));
-            write(&mut commands, rovers.g2, "throttle", REDRIVE_THROTTLE);
         }
         return;
     };
-    if !cases.redrive_stopped && now >= redrive_at + 1.0 {
-        cases.redrive_stopped = true;
+    // The second drive: one write a tick while the host ticks slowly, then a
+    // stop whose first send is dropped.
+    if cases.redrive_ticks < REDRIVE_TICKS {
+        cases.redrive_ticks += 1;
+        write(&mut commands, rovers.g2, "throttle", REDRIVE_THROTTLE);
+        return;
+    }
+    let Some(stopped_at) = cases.redrive_stopped else {
+        cases.redrive_stopped = Some(now);
+        cases.drop_stop = true;
         write(&mut commands, rovers.g2, "throttle", 0.0);
-    } else if cases.redrive_stopped && cases.regained.is_none() && now >= redrive_at + 2.0 {
-        cases.regained = Some(
-            minted > cases.earlier_seq && cases.g2_ack >= minted && cases.g2_x - redrive_x > 0.5,
+        return;
+    };
+    if cases.regained.is_none() && now >= stopped_at + 1.5 {
+        info!(
+            "[test] REDRIVE minted={minted} acknowledged={} moved={:.3} stop_dropped={}",
+            cases.g2_ack,
+            cases.g2_x - redrive_x,
+            cases.stop_dropped
         );
+        cases.regained = Some(
+            minted > cases.earlier_seq
+                && cases.g2_ack >= minted
+                && cases.g2_x - redrive_x > 0.5
+                && cases.stop_dropped == 1,
+        );
+    }
+}
+
+/// Take the stop of the second drive out of the outbox before the transport
+/// sends it, once. The client must send it again until the host acknowledges it.
+fn client_drop_final_write(
+    mut cases: ResMut<ControlCases>,
+    mut outbox: ResMut<lunco_networking_sync::sync::SyncOutbox>,
+) {
+    if !cases.drop_stop {
+        return;
+    }
+    let is_g2_stop = |envelope: &lunco_networking_sync::sync::SyncEnvelope| {
+        let lunco_networking_sync::sync::SyncEnvelope::Command(mutation) = envelope else {
+            return false;
+        };
+        mutation.payload.type_name == "SetPorts"
+            && serde_json::from_str::<serde_json::Value>(&mutation.payload.data).is_ok_and(|data| {
+                data["target"] == G2_GID && data["writes"] == serde_json::json!([["throttle", 0.0]])
+            })
+    };
+    let before = outbox.0.len();
+    outbox.0.retain(|(_, envelope)| !is_g2_stop(envelope));
+    let dropped = before - outbox.0.len();
+    if dropped > 0 {
+        cases.stop_dropped += dropped as u32;
+        cases.drop_stop = false;
+        info!("[test] dropped the stop of the second drive before its first send");
     }
 }
 

@@ -292,7 +292,14 @@ Shape:
 
 The input queue consumes sequenced writes and named/all releases exactly once.
 Arrival does not install a hold, and acknowledgement follows successful owner
-commit. Releases use the reliable command channel and fence delayed older writes.
+commit. The control stream is unordered and the client sends its newest action
+again until it is acknowledged, so the queue expects frames it must drop: a
+repeat of a committed or waiting sequence, a frame of an earlier possession, a
+frame outside the window. It drops them without a log line or a notice to the
+client; the client learns what was applied from the acknowledged sequence. An
+action the owner cannot commit (an unknown port, for example) ends that
+vessel's stream with a `network-control-frame` runtime error on the host and
+releases its controller holds; other vessels keep their streams. Releases use the reliable command channel and fence delayed older writes.
 Rollback consumes captured control channels and holds through that same owner;
 it does not restore unrelated pose or velocity inputs. Unsupported history with
 a different control surface rejects before mutation. Tick-delay scheduling

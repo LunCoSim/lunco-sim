@@ -459,7 +459,8 @@ Current shipped-versus-planned capability status:
 
 ## Known gaps (open)
 
-TODO: the two-peer acceptance cases still to add are tracked in
+TODO: the open differences between a client's predicted rover and the host's,
+and the session timing settings, are tracked in
 [network control correctness](../../docs/reviews/open-network-control-correctness.md).
 
 The current model uses authoritative state replication and local prediction.
