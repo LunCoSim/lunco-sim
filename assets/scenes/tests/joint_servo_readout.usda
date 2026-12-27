@@ -1,0 +1,17 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The held chains of the pendulum reference, observed for the split between solver error and readout error."
+)
+
+def Xform "World" (
+    prepend references = @./pendulum_reference/pendulum_8.usda@</World>
+)
+{
+    over "Observer"
+    {
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/joint_servo_readout.rhai@
+    }
+}

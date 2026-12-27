@@ -60,6 +60,34 @@ pub struct GeodeticAnchor {
     pub geodetic: Geodetic,
 }
 
+/// Stands an entity on the terrain of its scene at a latitude and longitude.
+///
+/// The entity keeps its place in the scene hierarchy and its authored heading;
+/// its position comes from the elevation map, and its up axis is the local
+/// vertical. Unlike a [`GeodeticAnchor`], whose height is above the body's mean
+/// sphere, it has no position until the scene's terrain exists.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Reflect)]
+#[reflect(Component)]
+pub struct GroundAnchor {
+    /// NAIF id of the body (399 Earth, 301 Moon).
+    pub body: i32,
+    /// Latitude in degrees, +north.
+    pub lat_deg: f64,
+    /// Longitude in degrees, +east.
+    pub lon_deg: f64,
+    /// Height above the ground along the local vertical (meters).
+    pub height_above_ground_m: f64,
+}
+
+/// An authored geodetic anchor that could not be read. The declaration places
+/// nothing until it is corrected.
+#[derive(Component, Debug, Clone, PartialEq, Eq, Reflect)]
+#[reflect(Component)]
+pub struct GeodeticAnchorRefused {
+    /// What is wrong with the declaration.
+    pub reason: String,
+}
+
 /// Marks the scene-root [`GeodeticAnchor`] that defines the **site frame**:
 /// the local scene origin sits at this geodetic point with ENU axes
 /// (East=+X, North=−Z, Up=+Y). Inserted by the USD bridge on the root prim.
@@ -113,6 +141,14 @@ impl SiteFrame {
     pub fn position_of(&self, geodetic: &Geodetic) -> DVec3 {
         self.tangent()
             .from_frame(geodetic_to_body_fixed(geodetic, self.radius_m))
+    }
+
+    /// Unit local vertical at a latitude and longitude, in site axes. It leans
+    /// from the site's own vertical by the angle between the two places.
+    pub fn up_at(&self, lat_deg: f64, lon_deg: f64) -> DVec3 {
+        let place = Geodetic::new(lat_deg, lon_deg, 0.0);
+        self.tangent().frame_to_scene_rotation()
+            * geodetic_to_body_fixed(&place, self.radius_m).normalize_or_zero()
     }
 }
 

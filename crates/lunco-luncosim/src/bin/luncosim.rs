@@ -28,6 +28,23 @@ fn main() -> lunco_luncosim_core::AppExit {
         return lunco_luncosim_core::AppExit::Success;
     }
 
+    // `luncosim datasets …` downloads, prepares or lists the datasets of a Twin
+    // and exits; no app is built. The modes below search every argument for
+    // their name, so this one is matched first: a Twin folder may be named `test`.
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::args().nth(1).as_deref() == Some("datasets") {
+        #[cfg(feature = "datasets")]
+        {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            std::process::exit(lunco_assets::cli_datasets::run(&args));
+        }
+        #[cfg(not(feature = "datasets"))]
+        {
+            eprintln!("luncosim datasets needs a build with the `datasets` feature");
+            std::process::exit(2);
+        }
+    }
+
     #[cfg(not(target_family = "wasm"))]
     if std::env::args()
         .skip(1)
@@ -86,13 +103,20 @@ fn main() -> lunco_luncosim_core::AppExit {
                     std::process::exit(1);
                 }
             };
+            let functions = match lunco_scene_runner::preflight_script_functions(&hooks) {
+                Ok(functions) => functions,
+                Err(error) => {
+                    eprintln!("--validate cannot build the scripting engine: {error}");
+                    std::process::exit(1);
+                }
+            };
             #[cfg(feature = "ui")]
             let shaders: Option<lunco_scene_validation::shader_check::ShaderCheck> =
                 Some(lunco_luncosim_ui::check_shaders);
             #[cfg(not(feature = "ui"))]
             let shaders = None;
             std::process::exit(lunco_scene_validation::validate::run_cli(
-                &hooks, &paths, shaders,
+                &hooks, &functions, &paths, shaders,
             ));
         }
     }

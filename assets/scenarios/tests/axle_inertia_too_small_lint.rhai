@@ -7,8 +7,9 @@ import "lunco://scripting/tools/asset_preflight" as preflight;
 // minimum on a raycast wheel, and 0.2941 / 0.618 = 0.476 on a jointed one.
 const FIXTURE = "lunco://scenes/fixtures/axle_inertia_too_small.usda";
 const RULE = "axle-inertia-too-small";
-// ValidateAsset prepares off the simulation thread, and a headless run is not
-// paced to real time, so the wait is bounded in wall time.
+// The query prepares off the simulation thread. A headless run is not paced to
+// real time and its `clock_snapshot()` counts simulated time only, so the wait is
+// bounded with `timestamp()`.
 const PREFLIGHT_WALL_S = 60.0;
 
 fn simulation_dependencies(me, ctx) {
@@ -29,14 +30,14 @@ fn finding_at(findings, subject) {
 
 fn on_start(me, ctx) {
     this.done = false;
-    this.started = clock_snapshot().wall_elapsed_s;
+    this.started = timestamp();
     this.preflight = preflight::create([FIXTURE]);
 }
 
 fn on_tick(me, ctx) {
     if this.done { return; }
     this.preflight = preflight::advance(this.preflight);
-    if this.preflight.error != () || clock_snapshot().wall_elapsed_s - this.started > PREFLIGHT_WALL_S {
+    if this.preflight.error != () || this.started.elapsed > PREFLIGHT_WALL_S {
         this.done = true;
         report_verdict([if this.preflight.error != () { this.preflight.error } else { "preflight preparation timed out" }],
             "AXLE INERTIA LINT", "AXLE_INERTIA_LINT");

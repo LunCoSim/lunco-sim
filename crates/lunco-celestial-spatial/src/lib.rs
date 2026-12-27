@@ -27,6 +27,7 @@ pub mod cadence;
 mod globe_collision;
 mod globe_lod;
 mod gravity;
+mod ground_anchor;
 mod imagery;
 pub mod link;
 pub mod orbit_state;
@@ -292,6 +293,17 @@ impl Plugin for CelestialScenePlugin {
                 .run_if(lunco_time::scene_time_ready)
                 .after(lunco_time::SimulationAdmissionSet)
                 .after(lunco_time::CelestialTimeSet),
+        );
+
+        // Prims that stand on the terrain wait for its height field. They are
+        // placed in the update that publishes it, before physics judges the
+        // initial poses of the bodies they carry.
+        app.add_systems(
+            Update,
+            ground_anchor::place_ground_anchors
+                .run_if(lunco_time::scene_time_ready)
+                .after(lunco_terrain_surface::TerrainSurfaceSet::Build)
+                .before(lunco_physics::PhysicsSupportSet::Consume),
         );
 
         // The DEM-to-globe handoff is one scene fact with two consumers: the

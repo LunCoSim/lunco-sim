@@ -73,7 +73,8 @@ should test only the generic parser, resolver, or storage behavior.
   starting with `--`.
 - **Exact flag match only** — `--validate=path` and `-v` are not parsed.
 - Output per file: `OK  <path> (<kind>)` / `FAIL  <path> (<kind>)`, then
-  indented `error:` and `warning:` lines on stdout.
+  indented lines on stdout. Each starts with the severity of its finding:
+  `error`, `warning`, `info` or `hint`.
 
 ### API — against a running luncosim
 
@@ -226,7 +227,7 @@ the stage, or silently save. See the [model-authoring guide](../../docs/scriptin
 | `.sysml`/`.kerml` | SysML parser/resolver + typed requirement/verification facts + authored `lint.sysml` policy | yes |
 | `.usd`/`.usda`/`.usdc` | byte-layer preparation → **compose the reference closure** → strict `WheelParams::read` on every `PhysxVehicleWheelAPI` prim | yes |
 | `.wesl` | syntax, and the `struct Material` uniform + `//!@` annotations; `luncosim --validate` also compiles the shader with its imports, for this file and for every shader that a USD scene or Twin scene uses. Twin validation checks the syntax of every `.wesl` file in the folder | yes; a missing `struct Material` is a warning |
-| `.rhai` | `rhai::Engine::new().compile()`, nothing executed | yes |
+| `.rhai` | syntax, nothing executed; `luncosim --validate` also checks [calls by name](#rhai--calls-are-checked-by-name) | yes; an unknown call in a file validated by itself is a warning |
 | `.css` | runtime UI stylesheet split into rules, paired with the `runtime_surfaces.json` beside it, the parts it names and its templates, + authored `lint.runtime_ui` policy (`scale-over-text`, `scale-unchecked`) | yes, for an unbalanced stylesheet; lint findings are warnings |
 | anything else | `unsupported extension` error | yes |
 
@@ -340,6 +341,20 @@ Repeat step 3 with only `SetRelationship`, changing the target to
 [{"AddPrim":{"edit_target":"@root@","parent_path":"/BallStatic","name":"Group","type_name":"PhysicsCollisionGroup","reference":null,"reference_prim_path":null}},
  {"SetRelationship":{"edit_target":"@root@","path":"/BallStatic/Group","name":"collection:colliders:includes","targets":["/BallStatic/Body"]}}]
 ```
+
+### `.rhai` — calls are checked by name
+
+`luncosim --validate` and the `test-twin` pre-flight compile every Rhai source
+that a scene or a Twin's `[verification]` case names, and check each call by
+name: the function and its argument count must exist in the script, its imports,
+the prelude or the engine of this build. An unknown call in such a script is an
+error with its line. In a `.rhai` file validated by itself it is a warning,
+because the file may be one part of a larger program.
+
+Not judged: method calls, function pointers, computed import paths, names that
+the script tests with `is_def_fn`, and tools imported by bare name or called
+without an import when the pre-flight engine does not hold them. The
+`ValidateAsset` query only parses a script.
 
 ### `.wesl` — cannot fail, read the warnings
 
@@ -471,7 +486,8 @@ policy wording; unknown bindings are surfaced as
 edit .usda / .mo / .wesl / .rhai
         ↓
 --validate            ← seconds, no GPU. Catches: syntax, broken refs, missing
-        ↓               wheel attrs, invalid Modelica declarations, unparsable rhai.
+        ↓               wheel attrs, invalid Modelica declarations, unparsable rhai,
+        ↓               calls to functions that do not exist.
 load the scene        ← test-via-api
         ↓
 drive it / assert     ← author-scenario, drivetrain_parity
@@ -479,6 +495,11 @@ drive it / assert     ← author-scenario, drivetrain_parity
 
 Validate **every file you touched** before you launch anything. A `--validate`
 run costs seconds; a luncosim launch that dies on a typo costs a compile.
+
+Stock OpenUSD reads the same layers with its own validators in
+`scripts/tests/usd_validation_check.py`. Run it after a change to the text of USD
+layers: LunCoSim's reader accepts some text that stock OpenUSD refuses. See
+[`docs/usd-external-tools.md`](../../docs/usd-external-tools.md#every-layer-in-the-stock-validator).
 
 ## Anti-patterns
 

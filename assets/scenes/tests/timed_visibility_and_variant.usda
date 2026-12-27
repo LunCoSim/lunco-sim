@@ -1,0 +1,85 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    timeCodesPerSecond = 2.0
+    doc = "The stages of a scene in standard USD: two prims with timed visibility and one with a variant per phase."
+)
+
+def Xform "World" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2451545.0
+    def DistantLight "Sun"
+    {
+    }
+    def Xform "Survey" (
+        doc = "Shown until time code 4, which is 2 s."
+    )
+    {
+        token visibility.timeSamples = {
+            0.0: "inherited",
+            4.0: "invisible",
+        }
+        def Cylinder "Mast"
+        {
+            double radius = 0.1
+            double height = 2.0
+        }
+    }
+    def Xform "Base" (
+        doc = "Shown from time code 4 on."
+    )
+    {
+        token visibility.timeSamples = {
+            0.0: "invisible",
+            4.0: "inherited",
+        }
+        def Sphere "Dome"
+        {
+            double radius = 1.0
+        }
+    }
+    def Cube "Still" (
+        doc = "Without samples and outside the variant."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (4.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Xform "Plan" (
+        prepend variantSets = "phase"
+        variants = {
+            string phase = "one"
+        }
+    )
+    {
+        double3 xformOp:translate = (-4.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        variantSet "phase" = {
+            "one" {
+                def Cone "Tent"
+                {
+                    double radius = 1.0
+                    double height = 1.0
+                }
+            }
+            "two" {
+                def Sphere "Dome"
+                {
+                    double radius = 1.0
+                }
+            }
+        }
+    }
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/timed_visibility_and_variant.rhai@
+    }
+}

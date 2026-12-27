@@ -57,6 +57,12 @@ fn warm_up(me) {
         unit:"kg",rate_hz:60.0}));
     require(cmd("StepSimulation",#{steps:1}));
 }
+fn follow_position(me) {
+    if this.mode!="overflow" {return;}
+    // The first step lists the native channel; this read starts its recording.
+    query("QueryTelemetryHistory",#{key:this.position_key});
+    require(cmd("StepSimulation",#{steps:1}));
+}
 fn stimulate(me) {
             this.before=state(this.body);
             this.checks.push(t_true(finite_state(this.before) && this.before.body_mode=="dynamic",
@@ -151,6 +157,8 @@ fn task(me,ctx) {
         wait_until(|m| settled() && query("GetReadiness").ready
             && (this.mode!="overflow" || modelica_clock(this.model)!=())),
         once(Fn("warm_up")),
+        wait_until(|m| settled()),
+        once(Fn("follow_position")),
         wait_until(|m| settled()),
         once(Fn("stimulate")),
         wait_until(|m| terminal(this.pending).status!="pending"

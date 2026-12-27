@@ -50,3 +50,4 @@ modelica-processing = ["lunco-assets-processing/modelica-processing"]
 # GeoTIFF encoding out of the runtime asset-manager dependency closure.
 lunco-geotiff = { path = "../lunco-geotiff" }
 tiff = { workspace = true }
+tempfile = { workspace = true }

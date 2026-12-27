@@ -51,8 +51,24 @@ not compared like for like.
 Not verified. The motor in the LunCoSim Avian fork (`motor_lagrange`, in
 `src/dynamics/solver/xpbd/joints/mod.rs`) sizes each impulse from the two
 bodies of its joint. A chain carrying a distal load may then converge poorly,
-with less damping and more substeps both helping. Measure one, two and seven
-joints before changing the solver.
+with less damping and more substeps both helping.
+
+`joint_servo_readout.rhai` separates readout error from solver error on the
+`pendulum_reference` chains of one, two and seven links, with sleeping switched
+off and the chains at rest. Readouts are sound: `QueryArticulation` and the
+`gravity_torque` ports are within 0.04 % of the moment computed from the body
+poses, the `torque` ports within 0.06 %. The drive is softer than its stiffness:
+the spring law at the measured root angle asks for more than the joint carries,
+by these factors.
+
+| Links | 8 substeps | 64 substeps |
+|---|---|---|
+| 1 | 1.24 (35.1 mrad) | 1.03 (29.1 mrad) |
+| 2 | 1.97 (55.5 mrad) | 1.12 (31.6 mrad) |
+| 7 | 12.9 (268.6 mrad) | 2.46 (68.1 mrad) |
+
+With sleeping on, a chain can fall asleep during a swing. Its angle and torque
+then stay those of that moment.
 
 ## Reference method
 

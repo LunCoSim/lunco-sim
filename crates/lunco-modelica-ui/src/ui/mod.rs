@@ -511,6 +511,10 @@ impl Plugin for ModelicaUiPlugin {
             // Reactive UI observer of core `LibraryLoadState` → status bus (moved
             // here from the core source library plugin; core no longer touches the bus).
             .add_systems(Update, core_observers::mirror_library_state_to_status_bus)
+            .add_systems(
+                Update,
+                core_observers::mirror_library_editor_index_to_status_bus,
+            )
             // Presentation retires bindings for checked session replacements.
             // The shared telemetry owner retains all Modelica histories.
             .add_systems(Update, core_observers::retire_recompiled_model_bindings)
@@ -559,6 +563,11 @@ impl Plugin for ModelicaUiPlugin {
                 Update,
                 panels::package_browser::reconcile_library_roots_on_ready,
             )
+            .add_systems(
+                Update,
+                panels::package_browser::follow_library_editor_index
+                    .after(panels::package_browser::reconcile_library_roots_on_ready),
+            )
             // Reactive: fires once, the frame source library enters the engine session —
             // re-projects open canvas tabs (so std-lib icons resolve), rebuilds
             // the bundled-examples tree, reconciles library roots. Previously
@@ -567,7 +576,6 @@ impl Plugin for ModelicaUiPlugin {
             // source library loaded": restored/auto-opened tabs projected empty pre-source library
             // and never recovered).
             .add_observer(panels::package_browser::on_source_bundle_became_ready)
-            .add_observer(panels::package_browser::on_library_editor_index_became_ready)
             .add_observer(panels::package_browser::on_source_root_changed)
             .add_observer(panels::package_browser::on_source_roots_rejected)
             .add_systems(Update, cleanup_removed_simulators)
@@ -847,9 +855,11 @@ fn register_settings_submenu(world: &mut World) {
 fn render_assets_settings(ui: &mut bevy_egui::egui::Ui, ctx: &mut MenuCtx) {
     use bevy_egui::egui;
     use lunco_assets_runtime::library::{LibraryLoadPhase, LibraryLoadState};
+    use lunco_modelica_library::source_library::LibraryEditorIndexState;
 
     // Current state line.
     let state = ctx.resource::<LibraryLoadState>().cloned();
+    let index_state = ctx.resource::<LibraryEditorIndexState>().cloned();
 
     // If the Modelica UI is active, the LibrarySettings resource is installed
     // by SourceLibraryPlugin during ModelicaCorePlugin setup.
@@ -914,6 +924,28 @@ fn render_assets_settings(ui: &mut bevy_egui::egui::Ui, ctx: &mut MenuCtx) {
             ui.label("Status: not started");
         }
     }
+    match index_state.as_ref() {
+        Some(LibraryEditorIndexState::Building) => {
+            ui.label("Editor index: building");
+        }
+        Some(LibraryEditorIndexState::Loading) => {
+            ui.label("Editor index: loading");
+        }
+        Some(LibraryEditorIndexState::Ready) => {
+            ui.label("Editor index: ready");
+        }
+        Some(LibraryEditorIndexState::Failed(error)) => {
+            let problem = ctx
+                .resource::<lunco_theme::Theme>()
+                .map(|theme| theme.tokens.error);
+            let text = egui::RichText::new(format!("Editor index: failed — {error}"));
+            ui.label(match problem {
+                Some(color) => text.color(color),
+                None => text,
+            });
+        }
+        Some(LibraryEditorIndexState::NotStarted) | None => {}
+    }
 
     // Resolved on-disk path. May be the explicit-install destination, the
     // workspace `.cache/library/`, or a user-supplied override.
@@ -932,11 +964,12 @@ fn render_assets_settings(ui: &mut bevy_egui::egui::Ui, ctx: &mut MenuCtx) {
 
     #[cfg(not(target_arch = "wasm32"))]
     if root.is_some()
-        && matches!(state, Some(LibraryLoadState::Failed(_)))
+        && (matches!(state, Some(LibraryLoadState::Failed(_)))
+            || matches!(index_state, Some(LibraryEditorIndexState::Failed(_))))
         && ui
-            .button("Rebuild editor index")
+            .button("Prepare the library again")
             .on_hover_text(
-                "Re-scan the installed Modelica source and rebuild its editor index. \
+                "Parse the installed Modelica source again and rebuild its editor index. \
                  This does not download anything.",
             )
             .clicked()

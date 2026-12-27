@@ -163,6 +163,8 @@ fn on_event(me, evt, ctx) {
     }
     if sensor_entered(evt, this.sensor) && lab_within(evt.value, this.rover) { this.arrived = true; }
     if this.phase <= 1 && ["cmd:AcquireControl", "cmd:ReleaseControlSource", "cmd:ClaimControl"].contains(evt.name) {
+        // A speed signal is recorded from its first read, so the drive is on the graph.
+        lab_signal_assessment(this.rover);
         lab_show(this);
         return;
     }

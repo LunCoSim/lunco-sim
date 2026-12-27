@@ -4,6 +4,7 @@
 #   lints          clippy over every workspace package, with the ban list of clippy.toml
 #   feature list   whether crates/workspace-hack is up to date
 #   schema plugin  the shipped USD schema plugin, loaded by stock OpenUSD
+#   USD layers     every layer of assets/, checked by the validators of stock OpenUSD
 #   unit tests     every workspace package, divided over several machines
 #   scene tests    every headless scene, on the newest public nightly build
 #
@@ -106,6 +107,21 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/openusd"
           "$RUNNER_TEMP/openusd/bin/pip" install --quiet usd-core
       - run: '"$RUNNER_TEMP/openusd/bin/python" scripts/tests/test_schema_plugin_stock_openusd.py'
+
+  usd-validation:
+    name: USD layers in stock OpenUSD
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # A pinned version, because each release brings other validators. Raise it
+      # together with scripts/tests/fixtures/usd_validation_accepted.json.
+      - name: Install stock OpenUSD
+        run: |
+          python3 -m venv "$RUNNER_TEMP/openusd"
+          "$RUNNER_TEMP/openusd/bin/pip" install --quiet usd-core==26.11
+      # Findings go to the log's standard output; OpenUSD warns about the same
+      # layers on standard error.
+      - run: '"$RUNNER_TEMP/openusd/bin/python" scripts/tests/usd_validation_check.py'
 
   unit:
     name: Unit tests ${{ matrix.part }}/8

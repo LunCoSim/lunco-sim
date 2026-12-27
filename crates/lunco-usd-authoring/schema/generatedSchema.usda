@@ -376,6 +376,9 @@ class "LunCoAnchorAPI"
     double lunco:anchor:lat = 0.0
     double lunco:anchor:lon = 0.0
     double lunco:anchor:height = 0.0
+    token lunco:anchor:heightReference = "surface" (
+        allowedTokens = ["surface", "terrain"]
+    )
 }
 
 class "LunCoEpochAPI"

@@ -63,6 +63,8 @@ use lunco_render::SceneCamera;
 use lunco_tools_bevy::{ToolResult, register_closure_tool};
 use lunco_viewport_core::SceneViewport;
 
+use crate::signals::{RecordSignalSample, RecordSignals, SignalLog};
+
 /// **The one screenshot command.**
 ///
 /// Declared HERE, next to the only implementation, so a binary with no render backend does
@@ -2610,6 +2612,11 @@ fn teardown_recording(
         if let Some(mut sampling) = world.get_resource_mut::<lunco_render::OfflineImageSampling>() {
             sampling.end_capture();
         }
+        if let Some(log) = world.remove_resource::<SignalLog>()
+            && let Err(message) = log.finish()
+        {
+            insert_recording_failure(world, message);
+        }
     });
 
     // Video mode: EOF the encoder and wait for the container trailer. When
@@ -2974,6 +2981,11 @@ fn start_recording_when_scene_ready(
     ui_presentation: Option<Res<crate::presentation::CaptureUiPresentation>>,
     renderer: Option<Res<lunco_render::RendererStatus>>,
     mut sampling: ResMut<lunco_render::OfflineImageSampling>,
+    (signals, signal_sample, clock): (
+        Option<Res<RecordSignals>>,
+        Option<Res<RecordSignalSample>>,
+        Option<Res<lunco_time::RecordingClockState>>,
+    ),
     mut commands: Commands,
 ) {
     let Some(mut pending) = pending else { return };
@@ -3012,11 +3024,32 @@ fn start_recording_when_scene_ready(
                 "captured UI has not submitted a clean frame without loading indicators".to_string()
             })
         });
+    // The scene is complete once the held clock has settled, so a signal it
+    // does not have then is a wrong name.
+    let signal_values = signals.as_ref().map(|_| {
+        signal_sample
+            .as_deref()
+            .filter(|sample| {
+                clock
+                    .as_deref()
+                    .is_some_and(|clock| clock.held && clock.settled && clock.tick == sample.tick)
+            })
+            .map(|sample| &sample.values)
+    });
+    let blocker = blocker.or_else(|| {
+        matches!(signal_values, Some(None))
+            .then(|| "the recorded signals have not been read yet".to_string())
+    });
     if let Some(reason) = blocker {
         if pending.last_blocker.as_deref() != Some(reason.as_str()) {
             pending.last_blocker = Some(reason.clone());
             debug!("[offline-record] waiting for scene visuals — {reason}");
         }
+        return;
+    }
+
+    if let Some(Some(Err(message))) = signal_values {
+        fail_recording(&mut commands, format!("cannot record signal {message}"));
         return;
     }
 
@@ -3054,6 +3087,9 @@ fn start_recording_when_scene_ready(
         &lens_effects(lens),
         &mut commands,
     );
+    if let Some(signals) = signals {
+        commands.insert_resource(SignalLog::new(signals.clone(), &pending.output_dir));
+    }
     sampling.capture_settings = renderer
         .as_ref()
         .map(|renderer| lunco_render::RendererSettings {
@@ -3219,8 +3255,11 @@ fn drive_offline_clock(
     mut sampling: ResMut<lunco_render::OfflineImageSampling>,
     renderer: Option<Res<lunco_render::RendererStatus>>,
     times: Option<Res<OfflineRecordTimes>>,
-    mission: Option<Res<lunco_time::MissionClock>>,
-    timeline: Option<Res<lunco_core_runtime::SimulationTimeline>>,
+    (mission, timeline): (
+        Option<Res<lunco_time::MissionClock>>,
+        Option<Res<lunco_core_runtime::SimulationTimeline>>,
+    ),
+    (signal_sample, mut signal_log): (Option<Res<RecordSignalSample>>, Option<ResMut<SignalLog>>),
     profile: Option<Res<OfflineRecordingProfile>>,
     limit: Option<Res<OfflineRecordLimit>>,
     mut commands: Commands,
@@ -3335,6 +3374,32 @@ fn drive_offline_clock(
         did(&profile, DID_AWAIT_PRESENTED);
         return;
     }
+    let signal_values = if signal_log.is_some() {
+        let Some(sample) = signal_sample
+            .as_deref()
+            .filter(|sample| sample.tick == clock.tick)
+        else {
+            did(&profile, DID_AWAIT_PRESENTED);
+            return;
+        };
+        match (&sample.values, now) {
+            (Ok(values), Some(now)) => Some((now, values.clone())),
+            (Err(message), _) => {
+                fail_recording(&mut commands, format!("cannot record signal {message}"));
+                return;
+            }
+            (_, None) => {
+                fail_recording(
+                    &mut commands,
+                    "recorded signals need the simulation clock, which this host does not have"
+                        .to_owned(),
+                );
+                return;
+            }
+        }
+    } else {
+        None
+    };
     // A path-traced output image can require many GPU render passes. Keep
     // the completed physics state fixed until this image's own ticket has
     // enough samples; rendering throughput never changes the time quantum.
@@ -3363,6 +3428,9 @@ fn drive_offline_clock(
     };
     state.pending_frames.push_back(request);
     state.requested += 1;
+    if let (Some(log), Some((sim_s, values))) = (&mut signal_log, signal_values) {
+        log.picture_asked(sim_s, values);
+    }
     did(&profile, DID_DRAW);
     if eager
         && !all_requested(&state)
@@ -3425,12 +3493,14 @@ fn visual_work_pending(bus: Option<&lunco_status_core::status_bus::StatusBus>) -
 
 /// Publish the first terminal recording failure, preserving it through sink finalization.
 fn publish_recording_failure(commands: &mut Commands, message: String) {
-    commands.queue(move |world: &mut World| {
-        if !world.contains_resource::<OfflineRecordingFailure>() {
-            error!("[offline-record] {message}");
-            world.insert_resource(OfflineRecordingFailure(message));
-        }
-    });
+    commands.queue(move |world: &mut World| insert_recording_failure(world, message));
+}
+
+fn insert_recording_failure(world: &mut World, message: String) {
+    if !world.contains_resource::<OfflineRecordingFailure>() {
+        error!("[offline-record] {message}");
+        world.insert_resource(OfflineRecordingFailure(message));
+    }
 }
 
 fn fail_recording(commands: &mut Commands, message: String) {
@@ -3445,6 +3515,7 @@ fn deliver_offline_frame(
     mut video_sink: ResMut<OfflineVideoSink>,
     video_settings: Res<OfflineVideoSettings>,
     mut progress: Option<ResMut<OfflineRecordingProgress>>,
+    mut signal_log: Option<ResMut<SignalLog>>,
     mut commands: Commands,
 ) {
     let event = trigger.event();
@@ -3470,6 +3541,9 @@ fn deliver_offline_frame(
         state.frame_index += 1;
         if let Some(progress) = progress.as_mut() {
             progress.picture_done();
+        }
+        if let Some(log) = signal_log.as_mut() {
+            log.picture_written();
         }
         let next = state.pending_frames.front().copied();
         if let Some(early) = state
@@ -3876,6 +3950,44 @@ mod recording_readiness_tests {
             PICTURES_IN_FLIGHT,
             "one grant a requested picture, none while the take waits for a read-back"
         );
+    }
+
+    #[test]
+    fn a_picture_waits_for_the_signals_of_its_tick_and_a_lost_signal_ends_the_take() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = recorder(settled(0, 10), 10);
+        world.insert_resource(OfflineCaptureTarget(Handle::default()));
+        world.init_resource::<lunco_time::MissionClock>();
+        world.init_resource::<lunco_core_runtime::SimulationTimeline>();
+        let signals = RecordSignals::parse("/World/A.x").unwrap();
+        world.insert_resource(SignalLog::new(signals, std::path::Path::new("shots")));
+        world.insert_resource(RecordSignalSample {
+            tick: 9,
+            values: Ok(vec![Some(1.0)]),
+        });
+        world.run_system_once(drive_offline_clock).unwrap();
+        assert!(!image_requested(&world), "the sample is of an earlier tick");
+
+        world.insert_resource(RecordSignalSample {
+            tick: 10,
+            values: Err("/World/A.x: the scene has no such prim".into()),
+        });
+        world.run_system_once(drive_offline_clock).unwrap();
+        world.flush();
+        assert!(!image_requested(&world));
+        assert!(
+            world
+                .resource::<OfflineRecordingFailure>()
+                .0
+                .contains("/World/A.x")
+        );
+
+        world.insert_resource(RecordSignalSample {
+            tick: 10,
+            values: Ok(vec![Some(2.0)]),
+        });
+        world.run_system_once(drive_offline_clock).unwrap();
+        assert!(image_requested(&world));
     }
 
     /// A script that ends a shot counts delivered pictures and then stops the

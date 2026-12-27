@@ -4243,7 +4243,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
 #### `RebuildModelicaLibraryIndex`
 
- Re-scan the configured source root after a failed library load.
+ Prepare the configured source root again after its load or its editor index
+ failed.
 
 - *defined in:* `crates/lunco-modelica-assets/src/native_library.rs`
 - *fields:* none — call with `RebuildModelicaLibraryIndex` (no params)
@@ -6672,7 +6673,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ---
 
-<!-- 475 commands from the runtime schema; scanned 1340 .rs files for docs (0 parse failure(s) skipped).
+<!-- 475 commands from the runtime schema; scanned 1344 .rs files for docs (0 parse failure(s) skipped).
      `#[Command]` in source but NOT in the runtime schema — test fixtures, hidden
      (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, DeferredProbe, HiddenCommand, InternalEvent, LocalProbe, PluginCommand, ReflectedEvent, RoutedProbe, RunPython, ScriptOpenCommand, ScriptOwnedCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestLater, TestNestedCommand, TestNumericCommand, TickProbe, WindowOnlyProbe
 -->

@@ -1,0 +1,88 @@
+#usda 1.0
+(
+    defaultPrim = "GroundCloud"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "GroundCloud" (
+    doc = "Dust and steam that a jet raises from the ground, lit by the scene's Sun and by the flame. Place it on the ground under the jet, Y up, and connect thrust_n, height_m, air_pressure_pa and the wind of Growth. No thrust, no reach or no air gives no cloud. Another size needs bound_m and top_m of the Shader, and the same radius and height of Bound with half the height as its offset; Bound is never scaled."
+    kind = "component"
+)
+{
+    def Scope "Growth" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://models/LunCo/Effects/GroundCloud.mo@
+        custom double inputs:thrust_n = 0.0
+        custom double inputs:height_m = 0.0
+        custom double inputs:air_pressure_pa = 101325.0
+        custom double inputs:wind_x = 0.0
+        custom double inputs:wind_z = 0.0
+        custom double outputs:level = 0.0
+        custom double outputs:drift_x_m = 0.0
+        custom double outputs:drift_z_m = 0.0
+        custom double outputs:clock_sin = 0.0
+        custom double outputs:clock_cos = 0.0
+        custom double outputs:jet_m = 0.0
+        custom double outputs:splash_m = 0.0
+        custom double outputs:fire_luminance_cd_m2 = 0.0
+    }
+    def Scope "Looks"
+    {
+        def Material "Gas"
+        {
+            token outputs:surface.connect = </GroundCloud/Looks/Gas/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/smoke.wesl@
+                float inputs:level = 0.0
+                float inputs:drift_x_m = 0.0
+                float inputs:drift_z_m = 0.0
+                float inputs:clock_sin = 0.0
+                float inputs:clock_cos = 1.0
+                float inputs:jet_m = 0.0
+                float inputs:splash_m = 0.0
+                float inputs:fire_luminance_cd_m2 = 0.0
+                float inputs:bound_m = 420.0
+                float inputs:top_m = 150.0
+                float inputs:far_share = 0.5
+                token outputs:surface
+            }
+        }
+    }
+    def Cylinder "Bound" (
+        prepend apiSchemas = ["MaterialBindingAPI", "LunCoSurfaceAPI"]
+    )
+    {
+        double radius = 420.0
+        double height = 150.0
+        uniform token axis = "Y"
+        double3 xformOp:translate = (0.0, 75.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform bool doubleSided = true
+        uniform token purpose = "render"
+        bool lunco:surface:additive = true
+        bool primvars:doNotCastShadows = true
+        rel material:binding = </GroundCloud/Looks/Gas>
+        custom double inputs:level
+        double inputs:level.connect = </GroundCloud/Growth.outputs:level>
+        custom double inputs:drift_x_m
+        double inputs:drift_x_m.connect = </GroundCloud/Growth.outputs:drift_x_m>
+        custom double inputs:drift_z_m
+        double inputs:drift_z_m.connect = </GroundCloud/Growth.outputs:drift_z_m>
+        custom double inputs:clock_sin
+        double inputs:clock_sin.connect = </GroundCloud/Growth.outputs:clock_sin>
+        custom double inputs:clock_cos
+        double inputs:clock_cos.connect = </GroundCloud/Growth.outputs:clock_cos>
+        custom double inputs:jet_m
+        double inputs:jet_m.connect = </GroundCloud/Growth.outputs:jet_m>
+        custom double inputs:splash_m
+        double inputs:splash_m.connect = </GroundCloud/Growth.outputs:splash_m>
+        custom double inputs:fire_luminance_cd_m2
+        double inputs:fire_luminance_cd_m2.connect = </GroundCloud/Growth.outputs:fire_luminance_cd_m2>
+    }
+}

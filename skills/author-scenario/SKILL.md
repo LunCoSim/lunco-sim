@@ -614,8 +614,9 @@ deterministic headless default. Never weaken the ordinary graphics readiness
 gate to accommodate a diagnostic-only fixture.
 
 A test whose scene runs a Python program also declares
-`const TEST_REQUIRES = "python";`. A program without Python then skips the test
-instead of failing it.
+`const TEST_REQUIRES = "python";`, and a test of the path tracer declares
+`const TEST_REQUIRES = "ray_query";`. A program or computer without that runtime
+then skips the test instead of failing it.
 
 ## 3b. A rig test needs a CONTROL, and an anti-trivial guard
 

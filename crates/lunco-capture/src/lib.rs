@@ -15,3 +15,6 @@ pub mod presentation;
 
 #[cfg(feature = "api")]
 pub mod camera_feed;
+
+#[cfg(feature = "api")]
+pub mod signals;

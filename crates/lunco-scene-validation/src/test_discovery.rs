@@ -23,8 +23,9 @@
 //! const TEST_REQUIRES = "python";
 //! ```
 //!
-//! `luncosim test --list` marks such a test when this program cannot provide
-//! the runtime, and the runners report it as skipped instead of failed.
+//! `"ray_query"` names a GPU that can trace rays. `luncosim test --list` marks
+//! such a test when this program or computer cannot provide the runtime, and
+//! the runners report it as skipped instead of failed.
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::BTreeSet;
@@ -52,12 +53,16 @@ pub const EDITOR_TEST_KIND: &str = "editor";
 pub const TEST_REQUIRES_CONST: &str = "TEST_REQUIRES";
 /// The value for tests whose scene runs a Python program.
 pub const PYTHON_REQUIREMENT: &str = "python";
+/// The value for tests that trace rays on the GPU.
+pub const RAY_QUERY_REQUIREMENT: &str = "ray_query";
 
 /// An optional runtime that not every build or computer provides.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum SceneTestRequirement {
     /// The Python interpreter.
     Python,
+    /// A GPU with the ray-query features of the path tracer.
+    RayQuery,
 }
 
 impl SceneTestRequirement {
@@ -65,6 +70,7 @@ impl SceneTestRequirement {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Python => PYTHON_REQUIREMENT,
+            Self::RayQuery => RAY_QUERY_REQUIREMENT,
         }
     }
 }
@@ -139,9 +145,10 @@ pub fn classify_rhai_source(source: &str) -> Result<SceneTestDeclaration, String
     let requires = match literal_declaration(&ast, TEST_REQUIRES_CONST)?.as_deref() {
         None => None,
         Some(PYTHON_REQUIREMENT) => Some(SceneTestRequirement::Python),
+        Some(RAY_QUERY_REQUIREMENT) => Some(SceneTestRequirement::RayQuery),
         Some(value) => {
             return Err(format!(
-                "`{TEST_REQUIRES_CONST}` has unsupported value {value:?}; expected `{PYTHON_REQUIREMENT}`"
+                "`{TEST_REQUIRES_CONST}` has unsupported value {value:?}; expected `{PYTHON_REQUIREMENT}` or `{RAY_QUERY_REQUIREMENT}`"
             ));
         }
     };
@@ -586,6 +593,10 @@ def Scope "Program" (prepend apiSchemas = ["LunCoProgramAPI"])
         assert_eq!(
             requires("const TEST_REQUIRES = \"python\";"),
             Ok(Some(SceneTestRequirement::Python))
+        );
+        assert_eq!(
+            requires("const TEST_REQUIRES = \"ray_query\";"),
+            Ok(Some(SceneTestRequirement::RayQuery))
         );
         let error = requires("const TEST_REQUIRES = \"pyton\";").unwrap_err();
         assert!(error.contains("unsupported value"), "{error}");

@@ -473,7 +473,7 @@ const GROUND_MAX_STEPS: usize = 32;
 ///
 /// The vertical at a place leans from the site's own by the curvature between
 /// them, so the `(x, z)` above a latitude and longitude depends on the height.
-fn ground_on_vertical(
+pub(crate) fn ground_on_vertical(
     frame: &SiteFrame,
     lat: f64,
     lon: f64,

@@ -258,13 +258,31 @@ fn source_membership(mut entities: impl Iterator<Item = Entity>) -> SourceMember
     }
 }
 
+/// The rotation and illuminance the projection last left on the scene Sun. The
+/// gate reads it to tell the projection's own write from another writer's.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct ProjectedSunLight {
+    rotation: Quat,
+    illuminance_bits: u32,
+}
+
+impl ProjectedSunLight {
+    fn of(transform: &Transform, light: &bevy::light::DirectionalLight) -> Self {
+        Self {
+            rotation: transform.rotation,
+            illuminance_bits: light.illuminance.to_bits(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SunProjectionGateInputs {
     render: SunRenderInputs,
     scene: Option<Entity>,
     frame: Option<Entity>,
     light: SourceMembership,
-    light_values: Option<(Option<Entity>, Quat, u32)>,
+    light_parent: Option<Entity>,
+    light_values: Option<ProjectedSunLight>,
     target: SourceMembership,
 }
 
@@ -291,6 +309,7 @@ fn spatial_rotation(
 }
 
 pub fn project_environment_sun_to_light(
+    mut commands: Commands,
     poses: lunco_physics::SimulationPoseQuery<Without<bevy::light::DirectionalLight>>,
     sun: Option<Res<SunState>>,
     directions: Option<Res<crate::EnvironmentDirections>>,
@@ -531,6 +550,9 @@ pub fn project_environment_sun_to_light(
             light.illuminance = irradiance;
         }
     }
+    commands
+        .entity(scene_sun)
+        .try_insert(ProjectedSunLight::of(&transform, &light));
     *projection_cache = SunProjectionCache {
         scene_sun: Some(scene_sun),
         sun_parent,
@@ -544,13 +566,13 @@ pub fn project_environment_sun_to_light(
 
 /// Build the change gate for the Bevy scene-light projection. The light is
 /// updated when its direction source, irradiance, physics frame, or spatial
-/// ancestry changes.
+/// ancestry changes. A Sun that follows the scene clock moves on every step,
+/// so the gate declares itself open there.
 pub fn tracked_sun_light_projection() -> impl bevy::ecs::schedule::SystemCondition<()> {
-    lunco_core_runtime::gate::tracked(
-        "environment_sun_light_projection",
-        sun_light_projection_needed,
-    )
+    lunco_core_runtime::gate::tracked(SUN_PROJECTION_GATE, sun_light_projection_needed)
 }
+
+const SUN_PROJECTION_GATE: &str = "environment_sun_light_projection";
 
 fn sun_light_projection_needed(
     sun: Option<Res<SunState>>,
@@ -564,6 +586,7 @@ fn sun_light_projection_needed(
             &Transform,
             &bevy::light::DirectionalLight,
             Option<&ChildOf>,
+            Option<&ProjectedSunLight>,
         ),
         (
             Without<Earthshine>,
@@ -585,6 +608,11 @@ fn sun_light_projection_needed(
             )>,
         ),
     >,
+    classifications: Query<(
+        &crate::CelestialSourceClassification,
+        Has<crate::SiteSunDirection>,
+    )>,
+    activity: Option<Res<lunco_core_runtime::gate::GateActivity>>,
     mut previous_inputs: Local<Option<SunProjectionGateInputs>>,
 ) -> bool {
     // Bevy may mark a component changed even when a writer stores the same
@@ -599,18 +627,27 @@ fn sun_light_projection_needed(
         scene: mount.as_deref().and_then(|state| state.active_root()),
         frame: active_frame.as_deref().map(|frame| frame.0),
         light: membership,
-        light_values: scene_light.map(|(_, transform, light, parent)| {
-            (
-                parent.map(ChildOf::parent),
-                transform.rotation,
-                light.illuminance.to_bits(),
-            )
-        }),
+        light_parent: scene_light.and_then(|(.., parent, _)| parent.map(ChildOf::parent)),
+        light_values: scene_light
+            .map(|(_, transform, light, ..)| ProjectedSunLight::of(transform, light)),
         target: source_membership(q_targets.iter().filter_map(|(entity, target)| {
             (target.as_str() == crate::SUN_DIRECTION_SOURCE).then_some(entity)
         })),
     };
-    let inputs_changed = previous_inputs.replace(inputs) != Some(inputs);
+    if let Some(activity) = activity {
+        let follows_clock = inputs
+            .scene
+            .and_then(|root| classifications.get(root).ok())
+            .is_some_and(|(source, aimed_by_site)| source.has_source || aimed_by_site);
+        activity.expect_open(SUN_PROJECTION_GATE, follows_clock);
+    }
+    let projected = scene_light.and_then(|(.., projected)| projected.copied());
+    let inputs_changed = previous_inputs.replace(inputs).is_none_or(|mut previous| {
+        if projected.is_some() && projected == inputs.light_values {
+            previous.light_values = projected;
+        }
+        previous != inputs
+    });
     if inputs_changed {
         return true;
     }
@@ -627,7 +664,7 @@ fn sun_light_projection_needed(
         || q_targets.iter().any(|(entity, target)| {
             target.as_str() == crate::SUN_DIRECTION_SOURCE && changed_pose(entity)
         })
-        || scene_light.is_some_and(|(_, _, _, parent)| {
+        || scene_light.is_some_and(|(.., parent, _)| {
             parent.is_some_and(|parent| changed_pose(parent.parent()))
         })
 }
@@ -824,6 +861,79 @@ mod tests {
         app.world_mut().despawn(light);
         app.update();
         assert_eq!(app.world().resource::<ProjectionRuns>().0, 3);
+    }
+
+    #[test]
+    fn projection_gate_ignores_the_projections_own_write() {
+        fn project(
+            mut runs: ResMut<ProjectionRuns>,
+            mut commands: Commands,
+            mut lights: Query<(Entity, &mut Transform, &bevy::light::DirectionalLight)>,
+        ) {
+            runs.0 += 1;
+            for (entity, mut transform, light) in &mut lights {
+                transform.rotation = Quat::from_rotation_y(0.1 * runs.0 as f32);
+                commands
+                    .entity(entity)
+                    .insert(ProjectedSunLight::of(&transform, light));
+            }
+        }
+        let mut app = App::new();
+        app.init_resource::<ProjectionRuns>()
+            .add_plugins(lunco_core_runtime::gate::GatePlugin)
+            .add_systems(Update, project.run_if(tracked_sun_light_projection()));
+        let root = app
+            .world_mut()
+            .spawn(crate::CelestialSourceClassification { has_source: false })
+            .id();
+        app.init_resource::<lunco_core::SceneMountState>()
+            .world_mut()
+            .resource_mut::<lunco_core::SceneMountState>()
+            .register_root(root, true);
+        let light = app
+            .world_mut()
+            .spawn((
+                ChildOf(root),
+                AuthoredDirectionalLight {
+                    illuminance_lux: 100_000.0,
+                },
+                Transform::IDENTITY,
+                bevy::light::DirectionalLight::default(),
+            ))
+            .id();
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(
+            app.world().resource::<ProjectionRuns>().0,
+            1,
+            "the rotation the projection wrote does not run it again"
+        );
+        let expected_open = |app: &App| {
+            app.world()
+                .resource::<lunco_core_runtime::gate::GateActivity>()
+                .get(SUN_PROJECTION_GATE)
+                .unwrap()
+                .expected_open
+        };
+        assert!(!expected_open(&app), "a fixed Sun has to be gated");
+
+        app.world_mut()
+            .get_mut::<Transform>(light)
+            .unwrap()
+            .rotation = Quat::from_rotation_x(0.5);
+        app.update();
+        assert_eq!(
+            app.world().resource::<ProjectionRuns>().0,
+            2,
+            "another writer's rotation is projected over"
+        );
+
+        app.world_mut()
+            .entity_mut(root)
+            .insert(crate::SiteSunDirection);
+        app.update();
+        assert!(expected_open(&app), "a Sun aimed by the clock moves");
     }
 
     #[test]

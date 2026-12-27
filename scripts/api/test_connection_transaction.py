@@ -47,7 +47,8 @@ def main():
         probe, = execute(session, "ListTelemetryChannels", {"name": "exchange_mass_probe"})["channels"]
         native_key = f"api/{probe['source']}:position.x"
         stamps = [s["t"] for s in execute(session, "QueryTelemetryHistory", {"key": native_key})["samples"]]
-        if stamps != [i / 60.0 for i in (1, 2, 3)]:
+        # The scene reads the channel after the first step, which starts its recording.
+        if stamps != [i / 60.0 for i in (2, 3)]:
             raise RuntimeError(f"unexpected native position sample times after rejection: {stamps}")
     print(f"API Exit completed; port {args.port} released", flush=True)
 

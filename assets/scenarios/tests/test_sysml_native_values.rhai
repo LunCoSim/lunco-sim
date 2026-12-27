@@ -6,11 +6,16 @@ import "lunco://scripting/tools/sysml_requirements" as sysml_requirements;
 import "lunco://scripting/tools/asset_preflight" as preflight;
 
 const TEST_KIND = "headless";
+// The query prepares off the simulation thread. A headless run is not paced to
+// real time and its `clock_snapshot()` counts simulated time only, so the wait is
+// bounded with `timestamp()`.
+const PREFLIGHT_WALL_S = 60.0;
+
 fn simulation_dependencies(me, ctx) {
     #{modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["AnalyzeSysml", "RuntimeDiagnostics"], required_inputs: []}
 }
 fn on_start(me, ctx) {
-    this.done = false; this.elapsed = 0.0; this.preflight = preflight::requests();
+    this.done = false; this.started = timestamp(); this.preflight = preflight::requests();
     this.warm_index = 0;
     this.warm_requests = [
         #{query_name: "AnalyzeSysml", params: #{path: "lunco://scripting/tests/fixtures/sysml_native_values.sysml",
@@ -31,8 +36,7 @@ fn on_start(me, ctx) {
 }
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.preflight.error != () || this.elapsed > 30.0 {
+    if this.preflight.error != () || this.started.elapsed > PREFLIGHT_WALL_S {
         this.done = true;
         report_verdict([if this.preflight.error != () { this.preflight.error } else { "SysML file query preparation timed out" }], "SYSML NATIVE VALUES", "SYSML_NATIVE_VALUES");
         return;
@@ -159,9 +163,9 @@ fn on_tick(me, ctx) {
     let skirt_length = sysml_value(path, "NativeValues::Lander::skirtLength");
     let lander_mode = sysml_value(path, "NativeValues::Lander::mode");
     checks.push(t_true(skirt_length_attribute != () && mode_attribute != ()
-        && skirt_length.ok == true && type_of(skirt_length.value) == "Quantity"
+        && skirt_length.ok == true && type_of(skirt_length.value) == "SysmlQuantityLiteral"
         && skirt_length.value.value == skirt_length_attribute.typed_value.value
-        && skirt_length.value.unit == skirt_length_attribute.typed_value.unit
+        && skirt_length.value.unit_symbol == skirt_length_attribute.typed_value.unit_symbol
         && type_of(skirt_length.value.kind) == "SysmlTypeRef"
         && skirt_length.value.kind.qualified_name
             == skirt_length_attribute.declared_type.quantity_kind.qualified_name

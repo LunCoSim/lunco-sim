@@ -1,0 +1,257 @@
+#usda 1.0
+(
+    defaultPrim = "SmokeAndMistTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "In sunlight: the cloud under a jet beside one without thrust and one without air; 1 km aside, a full tank of cold propellant in damp air beside one in dry air; 2 km aside, an open vent."
+)
+
+def Xform "SmokeAndMistTest" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/smoke_and_mist.rhai@
+    }
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 14.5
+    }
+    def Scope "Looks"
+    {
+        def Material "Black"
+        {
+            token outputs:surface.connect = </SmokeAndMistTest/Looks/Black/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/opaque_depth_probe.wesl@
+                color4f inputs:color = (0.0, 0.0, 0.0, 1.0)
+                token outputs:surface
+            }
+        }
+    }
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+        double3 xformOp:rotateXYZ = (-45.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def Xform "Cloud"
+    {
+        double3 xformOp:translate = (-8.0, -2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Xform "Effect" (
+            prepend references = @lunco://components/environment/ground_cloud.usda@</GroundCloud>
+        )
+        {
+            over "Growth"
+            {
+                custom double parameters:full_thrust_n = 1000000.0
+                custom double parameters:nozzle_radius_m = 0.1
+                custom double parameters:reach_m = 40.0
+                custom double parameters:flame_m = 0.0
+                custom double inputs:thrust_n = 1000000.0
+                custom double inputs:height_m = 5.0
+                custom double inputs:air_pressure_pa = 101325.0
+            }
+            over "Looks"
+            {
+                over "Gas"
+                {
+                    over "Shader"
+                    {
+                        float inputs:bound_m = 10.0
+                        float inputs:top_m = 4.0
+                    }
+                }
+            }
+            over "Bound"
+            {
+                double radius = 10.0
+                double height = 4.0
+                double3 xformOp:translate = (0.0, 2.0, 0.0)
+            }
+        }
+    }
+    def Xform "NoThrust"
+    {
+        double3 xformOp:translate = (8.0, -2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Xform "Effect" (
+            prepend references = @lunco://components/environment/ground_cloud.usda@</GroundCloud>
+        )
+        {
+            over "Growth"
+            {
+                custom double parameters:full_thrust_n = 1000000.0
+                custom double parameters:nozzle_radius_m = 0.1
+                custom double parameters:reach_m = 40.0
+                custom double parameters:flame_m = 0.0
+                custom double inputs:thrust_n = 0.0
+                custom double inputs:height_m = 5.0
+                custom double inputs:air_pressure_pa = 101325.0
+            }
+            over "Looks"
+            {
+                over "Gas"
+                {
+                    over "Shader"
+                    {
+                        float inputs:bound_m = 10.0
+                        float inputs:top_m = 4.0
+                    }
+                }
+            }
+            over "Bound"
+            {
+                double radius = 10.0
+                double height = 4.0
+                double3 xformOp:translate = (0.0, 2.0, 0.0)
+            }
+        }
+    }
+    def Xform "NoAir"
+    {
+        double3 xformOp:translate = (24.0, -2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Xform "Effect" (
+            prepend references = @lunco://components/environment/ground_cloud.usda@</GroundCloud>
+        )
+        {
+            over "Growth"
+            {
+                custom double parameters:full_thrust_n = 1000000.0
+                custom double parameters:nozzle_radius_m = 0.1
+                custom double parameters:reach_m = 40.0
+                custom double parameters:flame_m = 0.0
+                custom double inputs:thrust_n = 1000000.0
+                custom double inputs:height_m = 5.0
+                custom double inputs:air_pressure_pa = 0.0
+            }
+            over "Looks"
+            {
+                over "Gas"
+                {
+                    over "Shader"
+                    {
+                        float inputs:bound_m = 10.0
+                        float inputs:top_m = 4.0
+                    }
+                }
+            }
+            over "Bound"
+            {
+                double radius = 10.0
+                double height = 4.0
+                double3 xformOp:translate = (0.0, 2.0, 0.0)
+            }
+        }
+    }
+    def Xform "Damp"
+    {
+        double3 xformOp:translate = (988.0, -15.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Cylinder "Hull" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 4.5
+            double height = 91.5
+            uniform token axis = "Y"
+            double3 xformOp:translate = (0.0, 15.75, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            bool primvars:doNotCastShadows = true
+            rel material:binding = </SmokeAndMistTest/Looks/Black>
+        }
+        def Xform "Effect" (
+            prepend references = @lunco://components/environment/tank_fog.usda@</TankFog>
+        )
+        {
+            over "Fog"
+            {
+                custom double inputs:wetted = 1.0
+                custom double inputs:humidity = 0.65
+                custom double inputs:wind_x = 3.0
+            }
+        }
+    }
+    def Xform "Dry"
+    {
+        double3 xformOp:translate = (1012.0, -15.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Cylinder "Hull" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 4.5
+            double height = 91.5
+            uniform token axis = "Y"
+            double3 xformOp:translate = (0.0, 15.75, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            bool primvars:doNotCastShadows = true
+            rel material:binding = </SmokeAndMistTest/Looks/Black>
+        }
+        def Xform "Effect" (
+            prepend references = @lunco://components/environment/tank_fog.usda@</TankFog>
+        )
+        {
+            over "Fog"
+            {
+                custom double inputs:wetted = 1.0
+                custom double inputs:humidity = 0.0
+                custom double inputs:wind_x = 3.0
+            }
+        }
+    }
+    def Xform "Vent"
+    {
+        double3 xformOp:translate = (2000.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Xform "Effect" (
+            prepend references = @lunco://components/environment/vent_puff.usda@</VentPuff>
+        )
+        {
+            over "Growth"
+            {
+                custom double inputs:flow_kgs = 5.0
+                custom double inputs:wind_x = 2.0
+            }
+        }
+    }
+    def Camera "Clouds" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.0, 100.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 10000)
+    }
+    def Camera "Tanks" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (1000.0, 0.0, 150.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (1000.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 10000)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Clouds",
+        }
+    }
+}

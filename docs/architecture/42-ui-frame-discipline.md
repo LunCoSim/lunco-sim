@@ -278,9 +278,10 @@ the physics solver empties. Never block that queue:
   the same contract: it traverses extracted UI nodes only when an authored,
   visible surface is required by an active recording contract.
 - The Modelica editor index is an asset task, not a boot-time render dependency.
-  Native source-library readiness installs the source root immediately; the large
-  generated palette index is decoded off-thread and publishes one readiness
-  event for the browser to enrich its already-available bundled-model view.
+  Native source-library readiness registers the source root without it; the large
+  generated palette index is built and decoded off-thread under
+  `LibraryEditorIndexState`, and the browser enriches its already-available
+  bundled-model view when that state is ready.
 - Asset catalog enumeration is an async projection of the shared discovery
   owner. USD, WESL, Modelica, and Python listings are collected in one task and
   published by their consumers; startup and Twin lifecycle observers do not

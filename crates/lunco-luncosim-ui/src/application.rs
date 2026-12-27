@@ -211,6 +211,31 @@ fn parse_recording_args(
     ))
 }
 
+/// `--record-signals <prim.port,...>`: the ports a take writes beside its film.
+fn parse_record_signals(
+    args: &[String],
+) -> Result<Option<lunco_capture::signals::RecordSignals>, String> {
+    let mut signals = None;
+    let mut index = 0;
+    while index < args.len() {
+        let value = if args[index] == "--record-signals" {
+            index += 1;
+            Some(args.get(index).map(String::as_str).unwrap_or_default())
+        } else {
+            args[index].strip_prefix("--record-signals=")
+        };
+        if let Some(value) = value {
+            let parsed = lunco_capture::signals::RecordSignals::parse(value)
+                .map_err(|error| format!("`--record-signals`: {error}"))?;
+            if signals.replace(parsed).is_some() {
+                return Err("`--record-signals` may only be specified once".to_string());
+            }
+        }
+        index += 1;
+    }
+    Ok(signals)
+}
+
 /// `--camera <name>`: the camera this run shows and records, by its full USD
 /// prim path or its leaf name.
 fn parse_launch_camera(args: &[String]) -> Result<Option<String>, String> {
@@ -441,6 +466,51 @@ mod render_profile_tests {
     }
 
     #[test]
+    fn recorded_signals_need_a_take_and_name_ports() {
+        let parse = |list: &[&str]| {
+            GuiOptions::parse(
+                &list
+                    .iter()
+                    .map(|arg| (*arg).to_string())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        for good in [
+            vec![
+                "luncosim",
+                "--record-offline=take",
+                "--record-signals=/A.x,/B.y.z",
+            ],
+            vec![
+                "luncosim",
+                "--record-offline=take",
+                "--record-signals",
+                "/A.x",
+            ],
+        ] {
+            assert!(parse(&good).unwrap().record_signals.is_some(), "{good:?}");
+        }
+        for bad in [
+            vec!["luncosim", "--record-signals=/A.x"],
+            vec!["luncosim", "--record-offline=take", "--record-signals"],
+            vec!["luncosim", "--record-offline=take", "--record-signals=A.x"],
+            vec![
+                "luncosim",
+                "--record-offline=take",
+                "--record-signals=/A.x,/A.x",
+            ],
+            vec![
+                "luncosim",
+                "--record-offline=take",
+                "--record-signals=/A.x",
+                "--record-signals=/B.y",
+            ],
+        ] {
+            assert!(parse(&bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn recording_limits_require_an_output_and_positive_values() {
         assert!(
             parse_recording_args(&[
@@ -493,6 +563,9 @@ pub fn run_gui() -> AppExit {
             return AppExit::error();
         }
     };
+    if args.iter().any(|arg| arg == "--fresh-session") {
+        lunco_twin::request_isolated_run();
+    }
     if offscreen {
         lunco_luncosim_core::log_build_identity("offscreen");
         return run_single_world(true, options);
@@ -543,6 +616,8 @@ struct GuiOptions {
     record_profile: bool,
     recording: Option<lunco_capture::screenshot::OfflineRecordingRequest>,
     record_limit: Option<lunco_capture::screenshot::OfflineRecordLimit>,
+    /// `--record-signals`: the ports a take writes beside its film.
+    record_signals: Option<lunco_capture::signals::RecordSignals>,
     startup_scene: Option<String>,
     /// `--camera`: the camera the operator chose for this run.
     launch_camera: Option<String>,
@@ -551,6 +626,10 @@ struct GuiOptions {
 impl GuiOptions {
     fn parse(args: &[String]) -> Result<Self, String> {
         let (recording, record_limit) = parse_recording_args(args)?;
+        let record_signals = parse_record_signals(args)?;
+        if record_signals.is_some() && recording.is_none() {
+            return Err("`--record-signals` requires `--record-offline`".to_string());
+        }
         Ok(Self {
             scene_loading: lunco_workspace::scene_settings::parse_scene_loading_cli(args)?,
             render_profile: parse_render_profile(args)?,
@@ -560,6 +639,7 @@ impl GuiOptions {
             record_profile: args.iter().any(|arg| arg == "--record-profile"),
             recording,
             record_limit,
+            record_signals,
             startup_scene: lunco_luncosim_runtime::startup_scene_arg(args)?,
             launch_camera: parse_launch_camera(args)?,
         })
@@ -680,6 +760,7 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
         record_profile,
         recording,
         record_limit,
+        record_signals,
         startup_scene,
         launch_camera,
     } = options;
@@ -718,6 +799,10 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
         record_limit,
         &mut app,
     );
+    if let Some(signals) = record_signals {
+        app.insert_resource(signals);
+        app.add_plugins(lunco_capture::signals::RecordSignalsPlugin);
+    }
     install_launch_camera(launch_camera, &mut app);
 
     if !offscreen {
@@ -807,6 +892,7 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         record_profile,
         recording,
         record_limit,
+        record_signals,
         startup_scene,
         launch_camera,
     } = options;
@@ -834,6 +920,9 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         record_limit,
         &mut app,
     );
+    if let Some(signals) = &record_signals {
+        app.insert_resource(signals.clone());
+    }
     install_launch_camera(launch_camera, &mut app);
     crate::frame_schedules::install(&mut app);
     // One Twin mount registry per process: the window's asset reader serves
@@ -856,6 +945,15 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         end,
         move |app| {
             app.insert_resource(scene_loading_cli);
+            // The simulation samples the recorded signals; the window's
+            // recorder reads the sample of the tick it captures.
+            if let Some(signals) = record_signals {
+                app.insert_resource(signals);
+                app.add_plugins(lunco_capture::signals::RecordSignalsPlugin);
+                lunco_luncosim_runtime::mirror_resource_to_presentation::<
+                    lunco_capture::signals::RecordSignalSample,
+                >(app);
+            }
             apply_render_quality_override(app, render_quality);
             // The workspace and document verbs run where the workspace and
             // document registries live; the window keeps their pickers.
@@ -1324,6 +1422,7 @@ fn mirror_modelica_engine_to_presentation(app: &mut App) {
     };
     mirror_documents_to_presentation::<lunco_modelica_document::ModelicaDocument>(app);
     mirror_resource_to_presentation::<lunco_assets_runtime::library::LibraryLoadState>(app);
+    mirror_resource_to_presentation::<lunco_modelica_source_roots::LibraryEditorIndexState>(app);
     mirror_resource_to_presentation::<lunco_modelica_source_roots::SourceRootLoadStatus>(app);
     mirror_resource_to_presentation::<lunco_modelica_source_roots::resources::ResourceContextHandle>(
         app,
@@ -1566,6 +1665,7 @@ fn build_split_window_app(
             lunco_doc_bevy::drain_document_events::<lunco_modelica_document::ModelicaDocument>,
         )
         .init_resource::<lunco_assets_runtime::library::LibraryLoadState>()
+        .init_resource::<lunco_modelica_source_roots::LibraryEditorIndexState>()
         .init_resource::<lunco_modelica_source_roots::resources::ResourceContextHandle>()
         .init_resource::<lunco_experiments::ExperimentRegistry>()
         .init_resource::<lunco_experiments::ExperimentOrigins>()

@@ -123,6 +123,28 @@ anchor with no terrain at all. The rule is therefore narrower than "delete it":
 
 Author position once, in whichever artifact actually has it.
 
+### Standing a prim on the map
+
+A prim below the anchored scene root takes a latitude and longitude with
+`LunCoAnchorAPI`. `lunco:anchor:heightReference` says what `lunco:anchor:height`
+is measured from:
+
+- `surface` (default): the body's reference surface. The prim is mounted on the
+  body's surface grid.
+- `terrain`: the ground of the scene's elevation map. The prim stays below its
+  scene parent, stands upright along the local vertical, and keeps its authored
+  heading. Its authored translation is not used.
+
+`lunco-celestial-spatial` places `terrain` prims with the search behind
+`GroundAtGeolocation`, in the update that publishes the height field and before
+physics judges initial poses. A dynamic or kinematic body is placed once; later
+terrain changes do not move it. Until a map covers the place the prim is hidden
+and `RuntimeDiagnostics` carries a `ground-anchor-no-terrain` warning. A place
+outside the finished map is the error `ground-anchor-outside-map`: the prim stays
+hidden and its bodies are paused. An unknown token, or `terrain` on the scene root
+or a terrain prim, is the error `geodetic-anchor-invalid`.
+`assets/scenes/tests/terrain_imagery/anchor_on_ground.usda` is the gate.
+
 ## The body reference frame is declared, not transformed
 
 The tags say *where on a sphere* the crop sits; the **frame** those

@@ -573,6 +573,35 @@ fn keyed_collection_reconciliation_reuses_rows_updates_fields_and_retires_remove
         );
     }
 
+    // Several rows appended together are revealed from the first of them.
+    let records: Vec<_> = [
+        "ingredient-2",
+        "ingredient-3",
+        "ingredient-4",
+        "ingredient-5",
+    ]
+    .iter()
+    .map(|key| BTreeMap::from([("row_key".to_owned(), (*key).to_owned())]))
+    .collect();
+    let rows =
+        runtime_ui_data_source_value("row_key", &records, DataSourceLimits::MOUNTED).unwrap();
+    app.world_mut()
+        .resource_mut::<EngineExposures>()
+        .writer("factory-studio")
+        .property("ingredient_rows", rows);
+    app.update();
+    let target = app
+        .world()
+        .get::<RuntimeUiScrollIntoViewPending>(container)
+        .expect("appended rows should be revealed")
+        .target;
+    assert_eq!(
+        app.world()
+            .get::<RuntimeUiCollectionRow>(target)
+            .map(|row| row.key.as_str()),
+        Some("ingredient-4")
+    );
+
     // Only a row appended to rows that stay is revealed: one inserted above them, or
     // a list replaced as a whole, leaves the form where the user put it.
     for keys in [

@@ -73,12 +73,11 @@ fn t_true(cond, what) { if cond { "" } else { what } }
 /// `state` holds only what moves towards the result; a counter that always
 /// changes would hide a stall.
 fn t_progress(previous, state) {
-    let now = clock_snapshot().wall_elapsed_s;
     let text = state.to_string();
     if previous == () || previous.state != text {
-        return #{ state: text, since: now, stalled_s: 0.0 };
+        return #{ state: text, since: timestamp(), stalled_s: 0.0 };
     }
-    #{ state: text, since: previous.since, stalled_s: now - previous.since }
+    #{ state: text, since: previous.since, stalled_s: previous.since.elapsed }
 }
 
 /// A value must have been measured at all.

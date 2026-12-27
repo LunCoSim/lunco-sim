@@ -34,7 +34,7 @@ impl PackageTreeCache {
 
         // Bundled models are available from the runtime asset inventory before
         // the optional editor index has been decoded. Always keep this root
-        // last; the generated index enriches it through its readiness event.
+        // last; the generated index enriches it once it is ready.
         roots.push(PackageNode::Category {
             id: "bundled_root".into(),
             name: "LunCo Examples".into(),
@@ -118,8 +118,7 @@ impl Default for PackageTreeCache {
 }
 
 /// Initial example tree from the external asset inventory.
-/// `LibraryEditorIndexBecameReady` replaces these leaves with the generated tree
-/// after its decode completes off-thread.
+/// The generated tree replaces these leaves once the editor index is ready.
 fn build_bundled_tree() -> Vec<PackageNode> {
     let models = match crate::models::bundled_models() {
         Ok(models) => models,

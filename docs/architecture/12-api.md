@@ -271,7 +271,8 @@ edge for that target. The response composes the existing owners:
   `failed` state.
 - `joint_admission` reports target-related native joint admission, while
   `measured_channels` reports the latest retained `SignalRegistry` samples and
-  provenance metadata.
+  provenance metadata. The trace is a read: a native physics channel shows up once
+  a first trace or another reader has started its recording.
 - `origin` reports API transport or Rhai route, phase, generation, sequence,
   the stable actor id for scenario-owned Rhai calls, and the caller-assigned
   `producer_id` for API, direct typed, or actorless Rhai input.

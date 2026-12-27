@@ -79,8 +79,12 @@ source signature. After a revision changes, the existing dependency signature
 validates reuse or triggers reconstruction. The maintained Rumoca revision
 supplies this cache contract, the base-class lookup context described below,
 and immutable shared class interfaces.
-Native editor indexing retains the real loading state until metadata publication
-completes; clearing a progress indicator does not complete that work.
+The native source library is prepared in two steps with separate states.
+`LibraryLoadState` is ready as soon as the parsed source bundle is published;
+the library's namespaces come from its file names, so models compile from then
+on. `LibraryEditorIndexState` follows the editor index, which is built and read
+in the background. A failed index stays visible there and does not fail the
+library.
 
 The shared declaration lookup distinguishes member types from base-class names.
 Base names are resolved before expanding the current class's inherited contents
@@ -435,6 +439,12 @@ require a separately registered source library. The pinned Rumoca revision
 exposes parsed `StoredDefinition`, `Name`, and class queries, but no
 source-root dependency query. `lunco-modelica-ast::source_dependencies::required_source_roots`
 uses those AST facts to project external namespace roots before compilation.
+The facts are imports, base classes, component types and the targets of dotted
+function calls. A call target that is a component, an import alias, a class of
+the file or a builtin selects no root.
+`assets/scenes/tests/modelica_function_only_dependency.usda` covers a model whose
+only library reference is a call. The limits for authors are in
+[`run-modelica`](../../skills/run-modelica/SKILL.md#which-library-packages-load).
 This collector is stateless for a parsed definition and returns a sorted set;
 Rumoca remains the owner of full name resolution and reports unresolved members
 after the required roots are admitted. Structural component edits reparse

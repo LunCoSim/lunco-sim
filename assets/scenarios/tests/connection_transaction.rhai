@@ -35,7 +35,16 @@ fn task(me, ctx) {
             this.position_key = "api/" + this.target + ":position.x";
             require(cmd("ControlTelemetry", #{entity: this.target, channel: channel, port: "mass",
                 unit: "kg", rate_hz: 1.0 / this.start.simulation_dt_s}));
-            require(cmd("StepSimulation", #{steps: 3}));
+            require(cmd("StepSimulation", #{steps: 1}));
+        }),
+        wait_until(|m| settled()),
+        wait(0.1),
+        once(|m| {
+            // The first step lists the native channel; this read starts its recording.
+            if query("QueryTelemetryHistory", #{key: this.position_key}).samples == () {
+                throw "the native position channel is not listed after the first step";
+            }
+            require(cmd("StepSimulation", #{steps: 2}));
         }),
         wait_until(|m| settled()),
         wait(0.1),

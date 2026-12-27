@@ -15,6 +15,8 @@ identity, URI, storage, discovery, and embedded-source APIs remain in
 - **Composes the dataset lifecycle** — user-requested download and processing,
   cancellation, and installed status
 - **Provides the Bevy worker boundary** used by the GUI application
+- **Provides the `luncosim datasets` command** (`cli_datasets::run`), which
+  fetches or lists the datasets of one Twin
 - **Provides the `lunco-assets` CLI**, which composes the download and processing
   crates without making ordinary runtime asset readers link them
 
@@ -73,6 +75,12 @@ cargo run -p lunco-assets -- process
 
 # List dataset status across all groups
 cargo run -p lunco-assets -- list
+
+# Download, verify and prepare every dataset of a Twin with the application;
+# exits 0 when all are available, 1 when one is not, 2 on wrong arguments
+luncosim datasets fetch --twin <twin-dir>
+luncosim datasets fetch --twin <twin-dir> --dataset <key>
+luncosim datasets list --twin <twin-dir>
 
 # Use a Twin folder's own Assets.toml instead of the engine manifests
 cargo run -p lunco-assets -- download -t <twin-dir>

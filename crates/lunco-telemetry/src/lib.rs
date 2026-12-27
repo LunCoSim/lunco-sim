@@ -348,15 +348,15 @@ register_commands!(on_control_telemetry);
 #[derive(Component, Debug)]
 pub struct EngineHealthChannel;
 
+/// Fastest sampling rate of the process-wide engine health channels. They are
+/// sampled on every step of a slower scene ([`engine_health_rate`]).
+const ENGINE_HEALTH_RATE_HZ: f64 = 60.0;
+
 /// Publish the engine's own health as telemetry channels.
 ///
 /// Frame channels require registered diagnostics; Modelica channels require the
 /// execution snapshot. Physics and Modelica values use their shared snapshots.
 /// Frame-time history retains raw samples so short hitches remain visible.
-/// Sampling rate of the process-wide engine health channels, clamped like any
-/// channel to the scene's step rate.
-const ENGINE_HEALTH_RATE_HZ: f64 = 60.0;
-
 fn spawn_engine_health_channels(
     diags: Option<Res<bevy::diagnostic::DiagnosticsStore>>,
     modelica: Option<Res<lunco_core_runtime::ModelicaHealthSnapshot>>,
@@ -422,6 +422,13 @@ fn spawn_engine_health_channels(
             },
         ));
     }
+}
+
+/// The rate an engine health channel is sampled at in a scene stepping at
+/// `simulation_hz`. The engine declares its own channels for every scene, so
+/// their default rate follows the scene; `None` for a rate set on the channel.
+fn engine_health_rate(param: &Parameter, simulation_hz: f64) -> Option<f64> {
+    (param.rate_hz == Some(ENGINE_HEALTH_RATE_HZ)).then(|| ENGINE_HEALTH_RATE_HZ.min(simulation_hz))
 }
 
 /// Bevy diagnostic whose registration makes a frame or memory channel
@@ -1275,7 +1282,12 @@ fn sample_parameters(world: &mut World) {
             .map(clone_clock)
             .unwrap_or_default();
 
-        let Some(rate) = effective_rate(param, &settings, timeline.hz()) else {
+        let engine_rate = entity_ref
+            .contains::<EngineHealthChannel>()
+            .then(|| engine_health_rate(param, timeline.hz()))
+            .flatten();
+        let Some(rate) = engine_rate.or_else(|| effective_rate(param, &settings, timeline.hz()))
+        else {
             // An explicit invalid rate is an invalid channel declaration. Do not
             // replace it with the subsystem default: that would hide an authoring
             // error and silently substitute an implicit rate.
@@ -2338,6 +2350,20 @@ mod tests {
         let settings = TelemetrySettings::default();
         assert_eq!(effective_rate(&p, &settings, 60.0), Some(60.0));
         assert_eq!(effective_rate(&p, &settings, 1000.0), Some(1000.0));
+    }
+
+    /// The engine's own channels ask for a rate the scene has; a rate set on one
+    /// of them goes through the check of any authored rate.
+    #[test]
+    fn an_engine_channel_follows_the_scene_rate() {
+        let mut p = Parameter {
+            rate_hz: Some(ENGINE_HEALTH_RATE_HZ),
+            ..reflect_channel("engine.fps")
+        };
+        assert_eq!(engine_health_rate(&p, 20.0), Some(20.0));
+        assert_eq!(engine_health_rate(&p, 1000.0), Some(ENGINE_HEALTH_RATE_HZ));
+        p.rate_hz = Some(100.0);
+        assert_eq!(engine_health_rate(&p, 20.0), None);
     }
 
     /// A non-positive or non-finite explicit rate is rejected rather than silently

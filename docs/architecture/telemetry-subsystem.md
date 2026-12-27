@@ -134,6 +134,18 @@ it checks live history existence so existing channels continue recording while
 new channels are rejected. Cached producer identities do not authorize a new
 history after removal, and lowering the limit does not evict existing history.
 
+The physics producer separates listing from recording. Every channel of a moving
+body or raycast wheel is admitted with its metadata and an empty history, so the
+catalog, the browser and `ListTelemetryChannels` show it. Samples are recorded only
+for channels somebody reads: the producer turns on
+`SignalRegistry::track_history_reads` and takes the reads once per fixed step. A
+`QueryTelemetryHistory`, an `ExportTelemetryRecording` and the window's signal
+demand are all `scalar_history` reads. The first sample is taken on the step that
+sees the read, later ones at the telemetry rate, and the channel stays recorded for
+as long as its source lives. A history therefore starts at its first read: to export
+a run, read or export its channels before the run. Authored, Modelica and
+engine-health channels record without a read.
+
 `ScalarHistory` moves each completed tail into a shared immutable chunk.
 The registry slot sets the first chunk length between one and 256 samples.
 Synchronous channels therefore reach their subsequent 256-sample boundaries
@@ -536,6 +548,10 @@ honours it. An omitted rate uses
 `TelemetrySettings::default_rate_hz`; an explicit non-positive or non-finite rate is invalid,
 warned, and skipped until corrected — it is never replaced by the subsystem default.
 
+The engine's own health channels ask for 60 Hz or the scene's step rate, whichever is
+lower, so they never raise that warning; a rate a user sets on one of them is checked
+like any other.
+
 ---
 
 ## 4. Clock binding
@@ -621,20 +637,17 @@ scene-cache retirement wakes surviving sources without requiring a solver tick.
 New solver sessions explicitly clear a recorder once, including delayed
 admission, while absent values retain their archived history.
 
-Physics and Modelica producers add `SignalSource` when an entity first retains a sample. The
-marker owns history cleanup on source removal; later sample batches do not rewrite it.
-The physics producer uses one cached `HashMap::entry` lookup per signal sample, reusing the
-same entry for both cache lookup and mutation.
-It also caches each signal's last associated global owner and updates the registry only when
-that owner identity changes.
-The producer retains a metadata-publication flag, not a second `SignalMeta`.
-First discovery and USD owner-path changes construct the metadata and move it
-into the shared registry; the registry owns its descriptions and presentation.
+The Modelica producer adds `SignalSource` when an entity first retains a sample, the
+physics producer when it first lists a channel. The marker owns history cleanup on
+source removal; later sample batches do not rewrite it. The physics producer keeps one
+recorder per source and channel: its registry binding, its demand and its last
+published owner. It admits channels and publishes metadata again only when the source's
+USD path, identity or available values change, or when recorder membership or the
+channel limit changes. The registry owns the descriptions and presentation.
 
-Its transient per-entity cursors follow the same lifecycle boundary: `RemovedComponents` retires
-state when the last physical source leaves an entity, while the shared registry deliberately keeps
-the archived history. The producer does not rebuild a live-entity set or scan its state maps on
-every fixed step, and a body-to-wheel source transition does not discard still-live state.
+Recorder state is keyed by entity and component family (rigid body or raycast wheel) and
+retired through `RemovedComponents`, while the shared registry deliberately keeps the
+archived history.
 
 ---
 

@@ -109,6 +109,12 @@ the existing assembly as the structural template and change only the authored
 vehicle facts: poses, dimensions, mass properties, topology, bindings, and
 parameters.
 
+For a skid-steer rover from a wheel count (4 or 6), track, wheelbase and mass, use
+the `vehicle_template` tool: apply `instance_plan`, read `mass_kg` of the live rover
+from `QueryPhysicsState`, then apply `fit_plan`. It moves the stations, sizes the
+chassis, puts the mass difference into the structure and scales the springs and
+dampers. Wheels, tyres and drivetrain keep their shipped sizes.
+
 Classify the request before editing:
 
 ```text

@@ -7,6 +7,11 @@ import "lunco://scripting/tools/asset_preflight" as preflight;
 const FIXTURE = "lunco://scenes/fixtures/kind_outside_model_hierarchy.usda";
 const RULE = "kind-outside-model-hierarchy";
 
+// The query prepares off the simulation thread. A headless run is not paced to
+// real time and its `clock_snapshot()` counts simulated time only, so the wait is
+// bounded with `timestamp()`.
+const PREFLIGHT_WALL_S = 60.0;
+
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
        query_reads: ["ValidateAsset"], required_inputs: [] }
@@ -25,16 +30,14 @@ fn finding_at(findings, subject) {
 
 fn on_start(me, ctx) {
     this.done = false;
-    this.elapsed = 0.0;
+    this.started = timestamp();
     this.preflight = preflight::create([FIXTURE]);
 }
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.elapsed < 0.1 { return; }
     this.preflight = preflight::advance(this.preflight);
-    if this.preflight.error != () || this.elapsed > 30.0 {
+    if this.preflight.error != () || this.started.elapsed > PREFLIGHT_WALL_S {
         this.done = true;
         report_verdict([if this.preflight.error != () { this.preflight.error } else { "preflight preparation timed out" }],
             "MODEL HIERARCHY LINT", "MODEL_HIERARCHY_LINT");

@@ -17,6 +17,7 @@ use lunco_doc::{Diagnostic, DiagnosticSeverity};
 use lunco_hooks::HookValue as H;
 use lunco_usd_bevy_stage::{UsdRead, canonical::CanonicalStage};
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The structured verdict on one asset file. Serialized verbatim as the
@@ -34,6 +35,9 @@ pub struct ValidationReport {
     pub errors: Vec<String>,
     /// Non-fatal diagnostics produced by the loader or authored lint policy.
     pub warnings: Vec<String>,
+    /// The severity of each line of `warnings` that is lighter than a warning.
+    #[serde(skip)]
+    pub(crate) notes: BTreeMap<String, DiagnosticSeverity>,
     /// Structured findings produced by the authored lint policy. `errors` and
     /// `warnings` remain the concise display surface; automation should use
     /// these stable rule identifiers and fields instead of parsing prose.
@@ -72,6 +76,7 @@ impl ValidationReport {
             ok: true,
             errors: Vec::new(),
             warnings: Vec::new(),
+            notes: BTreeMap::new(),
             findings: Vec::new(),
             info: json!({}),
             lint_facts: None,
@@ -91,6 +96,28 @@ impl ValidationReport {
     pub(crate) fn finish(mut self) -> Self {
         self.ok = self.errors.is_empty();
         self
+    }
+
+    /// Record one finding of the authored lint policy.
+    fn add_finding(&mut self, finding: Diagnostic) {
+        let line = finding.summary();
+        match finding.severity {
+            DiagnosticSeverity::Error => self.errors.push(line),
+            DiagnosticSeverity::Warning => self.warnings.push(line),
+            lighter => {
+                self.notes.insert(line.clone(), lighter);
+                self.warnings.push(line);
+            }
+        }
+        self.findings.push(ValidationFinding {
+            domain: finding.domain.expect("run_lint sets the requested domain"),
+            rule: finding.code.expect("run_lint validates every rule id"),
+            severity: finding.severity.as_str().to_owned(),
+            subject: finding
+                .subject
+                .expect("run_lint preserves the subject field"),
+            message: finding.message,
+        });
     }
 }
 
@@ -361,6 +388,9 @@ pub struct TwinValidationReport {
     pub errors: Vec<String>,
     /// Warning/info policy findings.
     pub warnings: Vec<String>,
+    /// The severity of each line of `warnings` that is lighter than a warning.
+    #[serde(skip)]
+    pub(crate) notes: BTreeMap<String, DiagnosticSeverity>,
     /// Every resolver entry used to form the collision index.
     pub entries: Vec<crate::twin_lint::NamespaceEntry>,
     /// Only names ambiguous in an actual resolver scope.
@@ -389,6 +419,7 @@ fn twin_validation_error(
         ok: false,
         errors: vec![message],
         warnings: Vec::new(),
+        notes: BTreeMap::new(),
         entries: Vec::new(),
         collisions: Vec::new(),
         read_errors: Vec::new(),
@@ -408,11 +439,13 @@ fn resolve_twin_root(reference: &str) -> Result<PathBuf, String> {
 /// This is the pure pre-flight counterpart of `RunLint { scope: "twin" }`:
 /// both call the same Twin inspector and authored `lint.twin` policy. The
 /// explicit folder argument keeps this API independent of an active ECS
-/// workspace and makes it suitable for CI.
+/// workspace and makes it suitable for CI. `functions` are what the scripting
+/// engine of this program offers to the Twin's scripts.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn validate_twin(
     hooks: &lunco_hooks::HookRegistry,
     tools: &lunco_tools::ToolRegistry,
+    functions: &crate::script_check::ScriptFunctions,
     reference: &str,
     requested_policy: &str,
 ) -> TwinValidationReport {
@@ -466,16 +499,31 @@ pub fn validate_twin(
         })
         .collect::<Vec<_>>();
     let mut scenes = scenes;
-    crate::script_check::check_reports(&mut scenes.iter_mut().collect::<Vec<_>>(), Some(&twin.root));
+    crate::script_check::check_reports(
+        &mut scenes.iter_mut().collect::<Vec<_>>(),
+        Some(&twin.root),
+        functions,
+    );
     let observers = twin
         .manifest
         .as_ref()
         .and_then(|manifest| manifest.verification.as_ref())
-        .map(|verification| verification.cases.iter().map(|case| case.script.clone()).collect::<Vec<_>>())
+        .map(|verification| {
+            verification
+                .cases
+                .iter()
+                .map(|case| case.script.clone())
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default();
     let mut registry_errors =
         crate::twin_lint::TwinInspectionInput::capture(tools, &twin).registry_errors;
-    registry_errors.extend(crate::script_check::check_files(&twin.root, observers));
+    registry_errors.extend(crate::script_check::check_files(
+        &twin.root,
+        &source_name,
+        observers,
+        functions,
+    ));
     finish_twin_report(
         reference,
         policy,
@@ -515,12 +563,17 @@ pub(crate) fn finish_twin_report(
 ) -> TwinValidationReport {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
+    let mut notes = BTreeMap::new();
     let mut findings = Vec::with_capacity(lint_findings.len());
     for finding in lint_findings {
         let line = finding.summary();
         match finding.severity {
             DiagnosticSeverity::Error => errors.push(line),
-            _ => warnings.push(line),
+            DiagnosticSeverity::Warning => warnings.push(line),
+            lighter => {
+                notes.insert(line.clone(), lighter);
+                warnings.push(line);
+            }
         }
         findings.push(TwinValidationFinding {
             rule: finding.code.expect("run_lint validates every rule id"),
@@ -546,6 +599,12 @@ pub(crate) fn finish_twin_report(
                 .iter()
                 .map(|warning| format!("scene {}: {warning}", scene.path)),
         );
+        notes.extend(
+            scene
+                .notes
+                .iter()
+                .map(|(note, severity)| (format!("scene {}: {note}", scene.path), *severity)),
+        );
     }
     TwinValidationReport {
         path: reference.to_string(),
@@ -555,6 +614,7 @@ pub(crate) fn finish_twin_report(
         ok: errors.is_empty(),
         errors,
         warnings,
+        notes,
         entries: snapshot.entries,
         collisions: snapshot.collisions,
         read_errors: snapshot.read_errors,
@@ -634,20 +694,7 @@ pub(crate) fn apply_lint_policy_with_registration(
     for finding in
         lunco_lint::run_lint_with_registration(&report.kind, H::Map(facts), context, registration)
     {
-        let line = finding.summary();
-        report.findings.push(ValidationFinding {
-            domain: finding.domain.expect("run_lint sets the requested domain"),
-            rule: finding.code.expect("run_lint validates every rule id"),
-            severity: finding.severity.as_str().to_owned(),
-            subject: finding
-                .subject
-                .expect("run_lint preserves the subject field"),
-            message: finding.message,
-        });
-        match finding.severity {
-            DiagnosticSeverity::Error => report.errors.push(line),
-            _ => report.warnings.push(line),
-        }
+        report.add_finding(finding);
     }
     report.finish()
 }
@@ -950,45 +997,58 @@ fn validate_stylesheet(
 
 /// Compile-only — a bare engine with no bindings; nothing runs. Scripts using
 /// LunCo's registered functions still compile: rhai resolves names at call
-/// time, not compile time.
+/// time, not compile time. Checking the calls needs the functions of the
+/// scripting engine: `script_check`.
 fn validate_rhai(reference: &str, text: &str) -> ValidationReport {
-    let report = ValidationReport::new(reference, "rhai");
+    let mut report = ValidationReport::new(reference, "rhai");
     // Preflight and live execution must share the same parser/resource policy.
     // The comparison scenario uses the supported function depth; a bare Rhai
     // engine would reject it before the production scripting engine sees it.
-    match rhai_compile_error(text) {
-        None => report.finish(),
-        Some(error) => report.error(error),
+    match compile_rhai(text) {
+        Ok(_) => {
+            report.scripts = vec![reference.to_owned()];
+            report.finish()
+        }
+        Err(error) => report.error(error),
     }
 }
 
-/// The parse error of a Rhai source, with the parser limits of the running
-/// engine. rhai's Display includes "line N, position M".
-pub(crate) fn rhai_compile_error(text: &str) -> Option<String> {
+/// Compile a Rhai source with the parser limits of the running engine. The
+/// result keeps every call as written; nothing is optimized away. rhai's
+/// Display of an error includes "line N, position M".
+pub(crate) fn compile_rhai(text: &str) -> Result<rhai::AST, String> {
     let mut engine = rhai::Engine::new();
+    engine.set_optimization_level(rhai::OptimizationLevel::None);
     lunco_hooks_rhai::rhai_limits::apply(&mut engine);
     engine
         .compile(text)
-        .err()
-        .map(|error| format!("rhai compile: {error}"))
+        .map_err(|error| format!("rhai compile: {error}"))
 }
 
 // ─── CLI ────────────────────────────────────────────────────────────────────
 
 /// One-shot CLI leg (`luncosim --validate <path>…`): print each report
 /// human-readably, return the process exit code (0 = all ok, 1 = any failed).
-/// A build with the renderer passes `shaders` to compile the shaders that the
-/// assets use; without it they are only parsed.
+/// `functions` are what the scripting engine of this program offers to the
+/// scripts. A build with the renderer passes `shaders` to compile the shaders
+/// that the assets use; without it they are only parsed.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_cli(
     hooks: &lunco_hooks::HookRegistry,
+    functions: &crate::script_check::ScriptFunctions,
     paths: &[String],
     shaders: Option<crate::shader_check::ShaderCheck>,
 ) -> i32 {
     let mut failed = false;
     for p in paths {
         if Path::new(p).is_dir() {
-            let mut report = validate_twin(hooks, &lunco_tools::ToolRegistry::default(), p, "warn");
+            let mut report = validate_twin(
+                hooks,
+                &lunco_tools::ToolRegistry::default(),
+                functions,
+                p,
+                "warn",
+            );
             if let Some(check) = shaders {
                 let root = PathBuf::from(&report.root);
                 let mut scenes: Vec<_> = report.scenes.iter_mut().collect();
@@ -1012,13 +1072,13 @@ pub fn run_cli(
                 println!("  error: {e}");
             }
             for w in &report.warnings {
-                println!("  warning: {w}");
+                println!("  {}: {w}", warning_label(&report.notes, w));
             }
             failed |= !report.ok;
             continue;
         }
         let mut report = validate_asset(hooks, p);
-        crate::script_check::check_reports(&mut [&mut report], None);
+        crate::script_check::check_reports(&mut [&mut report], None, functions);
         if let Some(check) = shaders {
             crate::shader_check::check_reports(&mut [&mut report], None, check);
         }
@@ -1028,11 +1088,21 @@ pub fn run_cli(
             println!("  error: {e}");
         }
         for w in &report.warnings {
-            println!("  warning: {w}");
+            println!("  {}: {w}", warning_label(&report.notes, w));
         }
         failed |= !report.ok;
     }
     if failed { 1 } else { 0 }
+}
+
+/// The severity word in front of one line of a report's `warnings`.
+#[cfg(not(target_arch = "wasm32"))]
+fn warning_label(notes: &BTreeMap<String, DiagnosticSeverity>, line: &str) -> &'static str {
+    notes
+        .get(line)
+        .copied()
+        .unwrap_or(DiagnosticSeverity::Warning)
+        .as_str()
 }
 
 // ─── API registration ───────────────────────────────────────────────────────
@@ -1504,6 +1574,7 @@ pub fn register(app: &mut App) {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use crate::script_check::ScriptFunctions;
 
     /// Write an authored fixture through storage and retain its temporary
     /// directory for the duration of the validation call.
@@ -1559,6 +1630,7 @@ def Xform \"Battery\" (\n\
         let report = validate_twin(
             &lunco_hooks::HookRegistry::default(),
             &lunco_tools::ToolRegistry::default(),
+            &ScriptFunctions::of_engine(&rhai::Engine::new()),
             dir.path().to_str().unwrap(),
             "warn",
         );
@@ -1572,7 +1644,7 @@ def Xform \"Battery\" (\n\
     }
 
     #[test]
-    fn twin_validation_reports_a_script_that_does_not_parse() {
+    fn twin_validation_reports_a_script_that_cannot_run() {
         let dir = tempfile::tempdir().expect("temp dir");
         let scene = |script: &str| {
             format!(
@@ -1591,9 +1663,17 @@ def Scope \"Guide\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{{\n\
             ),
             ("scenes/good.usda", scene("good.rhai")),
             ("scenes/bad.usda", scene("bad.rhai")),
+            ("scenes/typo.usda", scene("typo.rhai")),
             ("scripts/good.rhai", "const FAR = 2.0;\nfn on_tick(me, ctx) { }\n".to_owned()),
             // A doc comment may only stand before a function.
             ("scripts/bad.rhai", "/// how far\nconst FAR = 2.0;\nfn on_tick(me, ctx) { }\n".to_owned()),
+            (
+                "scripts/typo.rhai",
+                "import \"./lib/gear.rhai\" as gear;\n\
+fn on_tick(me, ctx) { gear::lower(me); gear::raise(me); }\n"
+                    .to_owned(),
+            ),
+            ("scripts/lib/gear.rhai", "fn lower(rover) { }\n".to_owned()),
             ("scripts/observer.rhai", "fn on_tick(me, ctx) { let x = ; }\n".to_owned()),
         ] {
             let path = dir.path().join(relative);
@@ -1604,6 +1684,7 @@ def Scope \"Guide\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{{\n\
         let report = validate_twin(
             &lunco_hooks::HookRegistry::default(),
             &lunco_tools::ToolRegistry::default(),
+            &ScriptFunctions::of_engine(&rhai::Engine::new()),
             dir.path().to_str().unwrap(),
             "warn",
         );
@@ -1616,11 +1697,24 @@ def Scope \"Guide\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{{\n\
                 .find(|scene| scene.path.ends_with(name))
                 .unwrap_or_else(|| panic!("scene {name}: {:?}", report.errors))
         };
-        assert!(of("good.usda").errors.is_empty(), "{:?}", of("good.usda").errors);
+        assert!(
+            of("good.usda").errors.is_empty(),
+            "{:?}",
+            of("good.usda").errors
+        );
+        let typo = &of("typo.usda").errors;
+        assert!(
+            matches!(typo.as_slice(), [error]
+                if error.starts_with("script scripts/typo.rhai: rhai call: `gear::raise`")
+                    && error.contains("line 2")),
+            "{typo:?}"
+        );
         let bad = &of("bad.usda").errors;
         assert!(
-            bad.iter().any(|error| error.starts_with("script scripts/bad.rhai: rhai compile:")
-                && error.contains("line 1")),
+            bad.iter().any(
+                |error| error.starts_with("script scripts/bad.rhai: rhai compile:")
+                    && error.contains("line 1")
+            ),
             "{bad:?}"
         );
         assert!(
@@ -1631,6 +1725,29 @@ def Scope \"Guide\" (prepend apiSchemas = [\"LunCoProgramAPI\"])\n{{\n\
             "{:?}",
             report.errors
         );
+    }
+
+    #[test]
+    fn a_finding_is_printed_with_its_own_severity() {
+        let finding = |severity, subject: &str| {
+            Diagnostic::new(severity, "message", None, None)
+                .with_domain("usd")
+                .with_code("rule")
+                .with_subject(subject)
+        };
+        let mut report = ValidationReport::new("scene.usda", "usd");
+        report.add_finding(finding(DiagnosticSeverity::Error, "/E"));
+        report.add_finding(finding(DiagnosticSeverity::Warning, "/W"));
+        report.add_finding(finding(DiagnosticSeverity::Info, "/I"));
+        report.warnings.push("a loader note".to_owned());
+
+        let labels: Vec<_> = report
+            .warnings
+            .iter()
+            .map(|line| warning_label(&report.notes, line))
+            .collect();
+        assert_eq!(labels, ["warning", "info", "warning"]);
+        assert_eq!(report.errors.len(), 1);
     }
 
     fn program_scene(body: &str) -> String {

@@ -417,14 +417,6 @@ pub const LIBRARY_INDEX_FILE_NAME: &str = "library_index.json";
 
 static SOURCE_LIBRARY_INDEX: OnceLock<LibraryIndex> = OnceLock::new();
 
-/// Notify the UI that the editor index has been decoded and is available.
-///
-/// Source-bundle installation and editor metadata are separate readiness edges:
-/// source resolution must not wait for a multi-megabyte palette index, and the
-/// index must not be decoded on the render thread.
-#[derive(Event, Clone, Copy, Debug)]
-pub struct LibraryEditorIndexBecameReady;
-
 /// Install the decoded editor index exactly once.
 pub fn install_library_index(index: LibraryIndex) -> bool {
     SOURCE_LIBRARY_INDEX.set(index).is_ok()

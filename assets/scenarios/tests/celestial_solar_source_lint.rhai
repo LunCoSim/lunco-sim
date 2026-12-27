@@ -6,6 +6,11 @@ import "lunco://scripting/tools/asset_preflight" as preflight;
 const FIXTURE = "lunco://scenes/fixtures/sight_line_contract_errors.usda";
 const COMPONENT = "lunco://components/power/solar_panel.usda";
 
+// The query prepares off the simulation thread. A headless run is not paced to
+// real time and its `clock_snapshot()` counts simulated time only, so the wait is
+// bounded with `timestamp()`.
+const PREFLIGHT_WALL_S = 60.0;
+
 fn errors_for_rule(errors, rule) {
     let out = [];
     let marker = "[usd/" + rule + "]";
@@ -35,17 +40,15 @@ fn simulation_dependencies(me, ctx) {
 }
 
 fn on_start(me, ctx) {
-    this.elapsed = 0.0;
+    this.started = timestamp();
     this.done = false;
     this.preflight = preflight::create([FIXTURE, COMPONENT]);
 }
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.elapsed < 0.1 { return; }
     this.preflight = preflight::advance(this.preflight);
-    if this.preflight.error != () || this.elapsed > 30.0 {
+    if this.preflight.error != () || this.started.elapsed > PREFLIGHT_WALL_S {
         this.done = true;
         report_verdict([if this.preflight.error != () { this.preflight.error } else { "preflight preparation timed out" }], "SIGHT LINE CONTRACT", "SIGHT_LINE_CONTRACT");
         return;

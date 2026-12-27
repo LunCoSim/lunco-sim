@@ -13,6 +13,7 @@ use lunco_ui::log::LogBuffer;
 use lunco_viz::{SignalRef, SignalRegistry, VisualizationRegistry};
 
 use lunco_assets_runtime::library::{LibraryLoadPhase, LibraryLoadState};
+use lunco_modelica_library::source_library::LibraryEditorIndexState;
 
 /// Per-document playback entity: holds the latest completed run's
 /// time-series in `SignalRegistry` so canvas plot tiles can resolve
@@ -84,6 +85,37 @@ pub fn mirror_library_state_to_status_bus(
     }
 
     *last = Some(now_summary);
+}
+
+const LIBRARY_INDEX_STATUS: &str = "library-index";
+
+/// Show the background work on the editor index in the status bus, apart from
+/// the state of the library itself.
+pub fn mirror_library_editor_index_to_status_bus(
+    state: Option<Res<LibraryEditorIndexState>>,
+    bus: Option<ResMut<StatusBus>>,
+) {
+    let (Some(state), Some(mut bus)) = (state, bus) else {
+        return;
+    };
+    if !state.is_changed() {
+        return;
+    }
+    match &*state {
+        LibraryEditorIndexState::Building => {
+            bus.set_progress(LIBRARY_INDEX_STATUS, "building the editor index", 0, 0);
+        }
+        LibraryEditorIndexState::Loading => {
+            bus.set_progress(LIBRARY_INDEX_STATUS, "loading the editor index", 0, 0);
+        }
+        LibraryEditorIndexState::NotStarted | LibraryEditorIndexState::Ready => {
+            bus.remove_progress(LIBRARY_INDEX_STATUS);
+        }
+        LibraryEditorIndexState::Failed(error) => {
+            bus.push(LIBRARY_INDEX_STATUS, StatusLevel::Error, error.clone());
+            bus.remove_progress(LIBRARY_INDEX_STATUS);
+        }
+    }
 }
 
 fn library_phase_label(p: LibraryLoadPhase) -> &'static str {

@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    defaultPrim = "RecordingPresentationHold"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "RecordingPresentationHold" (
+    doc = "An empty scene whose presentation script holds and grants the recording clock."
+)
+{
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/recording_presentation_hold.rhai@
+    }
+}

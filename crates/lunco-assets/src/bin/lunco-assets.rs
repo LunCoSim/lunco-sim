@@ -17,14 +17,17 @@
 // raw `std::fs` access to the on-disk asset cache.
 #![cfg_attr(not(target_arch = "wasm32"), allow(clippy::disallowed_methods))]
 
-use lunco_assets_datasets::{
-    AssetEntry, entry_artifact_path, entry_dest_path, extracted_file_integrity_marker,
-    installed_destination_present, processed_output_present,
+#[cfg(not(target_arch = "wasm32"))]
+use lunco_assets::{
+    cli_datasets::verify_twin,
+    cli_download as download,
+    cli_process::{Quality, process_all_groups, process_for_twin, process_group},
 };
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "../cli_download.rs"]
-mod download;
-use lunco_assets_processing::process;
+use lunco_assets_datasets::{
+    entry_artifact_path, entry_dest_path, extracted_file_integrity_marker,
+    installed_destination_present, processed_output_present,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use lunco_settings::DownloadSettings;
 #[cfg(not(target_arch = "wasm32"))]
@@ -59,7 +62,7 @@ fn main() {
     // bake; `good` (default) bakes as authored. The bake key includes the
     // effective resolution, so switching quality rebakes exactly the
     // affected outputs and nothing silently serves the wrong tier.
-    let mut quality: &str = "good";
+    let mut quality = Quality::Good;
     let mut force = false;
     let mut parallel_limit: Option<usize> = None;
     let mut binary: Option<&str> = None;
@@ -99,7 +102,8 @@ fn main() {
             "--quality" => {
                 i += 1;
                 match args.get(i).map(|s| s.as_str()) {
-                    Some(q @ ("coarse" | "good")) => quality = q,
+                    Some("coarse") => quality = Quality::Coarse,
+                    Some("good") => quality = Quality::Good,
                     other => {
                         eprintln!(
                             "Error: --quality expects `coarse` or `good`, got {:?}",
@@ -240,166 +244,6 @@ fn main() {
 #[cfg(target_arch = "wasm32")]
 fn main() {}
 
-/// Process every `[*.process]` entry in a folder's `Assets.toml`.
-///
-/// Each entry's *source* is selected from its declared cache destination, so
-/// download and processing cannot disagree. `twin_root` is forwarded to
-/// `process_asset` so
-/// `output_root = "twin"` writes land inside the Twin; `None` for crates.
-/// Optional `-a KEY` filter — the process-side twin of the download filter,
-/// so a single territory can be re-baked without touching every other
-/// entry's sources — and the `--quality` preset (`coarse` quarters
-/// `target_resolution`, floor 64, for a quick first bake).
-#[cfg(not(target_arch = "wasm32"))]
-fn process_filtered(
-    manifest_path: &std::path::Path,
-    twin_root: Option<&std::path::Path>,
-    only_key: Option<&str>,
-    quality: &str,
-    force: bool,
-) -> Result<(), String> {
-    let manifest = lunco_assets_catalog::load_file(manifest_path)
-        .map_err(|e| format!("Failed to read {}: {}", manifest_path.display(), e))?;
-
-    if let Some(key) = only_key {
-        if !manifest.assets.contains_key(key) {
-            return Err(format!("no asset `{}` in {}", key, manifest_path.display()));
-        }
-    }
-
-    let processing_settings =
-        lunco_settings::load_section_from_disk::<lunco_settings::AssetProcessingSettings>();
-    let twin_manifest = twin_root
-        .map(lunco_twin::TwinMode::open)
-        .transpose()
-        .map_err(|e| format!("Failed to read owning Twin settings: {e}"))?;
-    let twin_manifest = match twin_manifest {
-        Some(lunco_twin::TwinMode::Twin(twin) | lunco_twin::TwinMode::Folder(twin)) => {
-            twin.manifest
-        }
-        Some(lunco_twin::TwinMode::Orphan(_)) => {
-            return Err("Asset owner must be a Twin or folder".into());
-        }
-        None => None,
-    };
-    let decode_budget = lunco_assets::settings::texture_decode_budget(
-        &processing_settings,
-        twin_manifest
-            .as_ref()
-            .and_then(|m| m.setting(lunco_assets::settings::TWIN_TEXTURE_DECODE_MAX_BYTES)),
-    )?;
-    let mut processed = 0;
-    for (key, entry) in &manifest.assets {
-        if only_key.is_some_and(|k| k != key) {
-            continue;
-        }
-        if let Some(ref proc_cfg) = entry.process {
-            let local_cache_root = twin_root
-                .map(lunco_assets_core::twin_cache_dir)
-                .unwrap_or_else(lunco_assets_core::cache_dir);
-            let source = lunco_assets_datasets::source_cache_path(entry, &local_cache_root);
-            let source_path = match source {
-                Ok(path) => path,
-                Err(error) if only_key.is_some() => {
-                    return Err(format!(
-                        "{key}: {error}; request the dataset before processing"
-                    ));
-                }
-                Err(error) => {
-                    println!("  skipping {key}: {error}");
-                    continue;
-                }
-            };
-            println!("  processing {}...", key);
-            // `coarse` is a derived config, not an edit: the bake key hashes
-            // the EFFECTIVE config, so coarse and good outputs never alias.
-            let mut cfg = proc_cfg.clone();
-            if quality == "coarse" {
-                if let Some([w, h]) = cfg.target_resolution {
-                    cfg.target_resolution = Some([(w / 4).max(64), (h / 4).max(64)]);
-                }
-                if let Some(pipeline) = &mut cfg.pipeline {
-                    for step in &mut pipeline.steps {
-                        if let Some(values) = step
-                            .parameters
-                            .get_mut("target_resolution")
-                            .and_then(toml::Value::as_array_mut)
-                        {
-                            for value in values {
-                                let n = value.as_integer().ok_or_else(|| {
-                                    "step resolution must contain integers".to_string()
-                                })?;
-                                *value = (n / 4).max(64).into();
-                            }
-                        }
-                    }
-                    for artifact in &mut pipeline.artifacts {
-                        if let Some([w, h]) = artifact.dimensions {
-                            artifact.dimensions = Some([(w / 4).max(64), (h / 4).max(64)]);
-                        }
-                    }
-                }
-            }
-            process::process_asset(
-                &source_path,
-                &cfg,
-                &entry_owner_cache_root(entry, twin_root),
-                twin_root,
-                &process::ProcessControl::unrestricted()
-                    .with_force(force)
-                    .with_texture_decode_budget(decode_budget),
-            )
-            .map_err(|e| format!("Failed to process {}: {}", key, e))?;
-            processed += 1;
-        }
-    }
-
-    if processed == 0 {
-        println!(
-            "  No assets with [process] section in {}",
-            manifest_path.display()
-        );
-    } else {
-        println!("  {} asset(s) processed", processed);
-    }
-
-    Ok(())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn entry_owner_cache_root(
-    entry: &AssetEntry,
-    twin_root: Option<&std::path::Path>,
-) -> std::path::PathBuf {
-    let local_cache = twin_root
-        .map(lunco_assets_core::twin_cache_dir)
-        .unwrap_or_else(lunco_assets_core::cache_dir);
-    lunco_assets_datasets::dataset_cache_root(&local_cache, entry.shared)
-}
-
-/// Process one engine manifest group (`assets/manifests/<group>.toml`).
-#[cfg(not(target_arch = "wasm32"))]
-fn process_group(group: &str, force: bool) -> Result<(), String> {
-    println!("Processing `{group}`...");
-    process_filtered(
-        &lunco_assets_catalog::engine_catalog_path(group).map_err(|error| error.to_string())?,
-        None,
-        None,
-        "good",
-        force,
-    )
-}
-
-/// Process every engine manifest group.
-#[cfg(not(target_arch = "wasm32"))]
-fn process_all_groups(force: bool) -> Result<(), String> {
-    let manifests = lunco_assets_catalog::engine_catalogs().map_err(|error| error.to_string())?;
-    for (group, _) in manifests {
-        process_group(&group, force)?;
-    }
-    Ok(())
-}
-
 /// List every engine manifest group.
 #[cfg(not(target_arch = "wasm32"))]
 fn list_all_groups() -> Result<(), String> {
@@ -407,76 +251,6 @@ fn list_all_groups() -> Result<(), String> {
     for (group, _) in manifests {
         println!();
         download::list_group(&group).map_err(|error| error.to_string())?;
-    }
-    Ok(())
-}
-
-/// Process a Twin folder's `[*.process]` entries: sources + twin-targeted
-/// outputs both resolve against the Twin root (the `--twin <DIR>` path).
-/// `only_key` narrows to a single entry (`-a KEY`); `quality` is the
-/// `--quality` preset.
-#[cfg(not(target_arch = "wasm32"))]
-fn process_for_twin(
-    twin_root: &std::path::Path,
-    only_key: Option<&str>,
-    quality: &str,
-    force: bool,
-) -> Result<(), String> {
-    process_filtered(
-        &lunco_assets_catalog::twin_catalog_path(twin_root).map_err(|error| error.to_string())?,
-        Some(twin_root),
-        only_key,
-        quality,
-        force,
-    )
-}
-
-/// Validate the same authored/cache selection used by the runtime registry.
-#[cfg(not(target_arch = "wasm32"))]
-fn verify_twin(root: &std::path::Path, only_key: Option<&str>) -> Result<(), String> {
-    let twin = match lunco_twin::TwinMode::open(root).map_err(|e| e.to_string())? {
-        lunco_twin::TwinMode::Twin(twin) | lunco_twin::TwinMode::Folder(twin) => twin,
-        lunco_twin::TwinMode::Orphan(path) => {
-            return Err(format!(
-                "Twin verification requires a folder: {}",
-                path.display()
-            ));
-        }
-    };
-    let source_identity = lunco_assets_core::logical_twin_source_identity(&twin);
-    let display_name = twin.display_name();
-    let mut registry = lunco_assets_datasets::DatasetRegistry::default();
-    let scope = lunco_assets_datasets::DatasetScope::Twin {
-        source_identity,
-        authority: None,
-        display_name,
-        root: root.to_path_buf(),
-    };
-    use lunco_assets_datasets::DatasetCatalogProvider;
-    let discovered = lunco_assets_catalog::RhaiCatalogProvider.scan(&scope);
-    registry.register_discovered_scope(scope, discovered);
-    let failures = registry.take_pending_failures();
-    if !failures.is_empty() {
-        return Err(failures.join("\n"));
-    }
-    let selected: Vec<_> = registry
-        .entries()
-        .iter()
-        .filter(|entry| only_key.map_or(entry.recommended, |key| entry.key == key))
-        .collect();
-    if selected.is_empty() {
-        return Err("no matching required datasets".to_string());
-    }
-    for entry in selected {
-        if !entry.available() {
-            return Err(format!(
-                "{}: artifact '{}' in Twin '{}' is incomplete or stale",
-                entry.key,
-                entry.artifact_rel,
-                entry.scope.label()
-            ));
-        }
-        println!("  verified {}", entry.artifact_path.display());
     }
     Ok(())
 }

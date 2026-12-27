@@ -14,10 +14,10 @@
 
 mod annotations;
 mod backend;
-mod environment_filter;
 mod camera_image;
 mod data_texture;
 mod draw_order;
+mod environment_filter;
 mod failed_pipelines;
 mod gpu_culling;
 mod gpu_memory;
@@ -44,6 +44,8 @@ mod shadow_view_schedule;
 
 mod world_label;
 
+#[cfg(not(target_family = "wasm"))]
+pub use backend::hardware_ray_tracing_available;
 pub use scene_camera::scene_camera_format;
 pub use shader_look::ShaderLookCache;
 // The concrete custom-shader material + its render pipeline. It lived in

@@ -70,6 +70,14 @@ All physical equations, conservation laws, and component dynamics live in `asset
 - **[tableValue.mo](../assets/models/LunCo/Aerodynamics/tableValue.mo)**: A table read with straight lines between its rows and the end values outside.
 - **[gravity.mo](../assets/models/LunCo/Orbits/gravity.mo)**, **[elementsFromState.mo](../assets/models/LunCo/Orbits/elementsFromState.mo)**: The gravity of an oblate body, shared by `LunCo.Orbits` and `LunCo.Flight`, and the elements of the closed orbit through one state.
 
+### 1.9 Effects (`LunCo.Effects`)
+The state that the shared volume shaders draw. No model here puts a force on anything.
+- **[EntryShockLayer.mo](../assets/models/LunCo/Effects/EntryShockLayer.mo)**: Stagnation heating (Sutton and Graves), the air stream in the vehicle's axes, and the luminance, thickness and wake length of the hot air. Takes air density, the velocity through the air and `quat_*`.
+- **[HeatShieldTile.mo](../assets/models/LunCo/Effects/HeatShieldTile.mo)**: Temperature through one LI-900 tile and the steel behind it. The coefficients of its conductivity curve, [tileConductivity.mo](../assets/models/LunCo/Effects/tileConductivity.mo): assumption, no source.
+- **[GroundCloud.mo](../assets/models/LunCo/Effects/GroundCloud.mo)**: Dust and steam a jet raises from the ground, in air: amount, drift with the wind, radius of the jet and of the flame on the ground.
+- **[VentPuff.mo](../assets/models/LunCo/Effects/VentPuff.mo)**: The cloud at an open vent, from its flow.
+- **[ColdWallFog.mo](../assets/models/LunCo/Effects/ColdWallFog.mo)**: Fog of damp air on a cold tank wall, from wall and air temperature, humidity, pressure, speed and wind.
+
 ## 2. USD Reusable Component Assets (`assets/components/`)
 
 This is the shipped tree. A Modelica class in section 1 is not automatically a
@@ -95,8 +103,12 @@ assets/components/
 │   ├── transmitter_power.usda
 │   └── wifi_radio.usda
 ├── environment/
+│   ├── entry_glow.usda
+│   ├── ground_cloud.usda
 │   ├── probe.usda
-│   └── starfield_sky.usda
+│   ├── starfield_sky.usda
+│   ├── tank_fog.usda
+│   └── vent_puff.usda
 ├── interfaces/
 │   ├── double_precision.usda
 │   └── single_precision.usda

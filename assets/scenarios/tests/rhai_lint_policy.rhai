@@ -7,6 +7,11 @@ const BUILD_PROFILE = "lunco://scenarios/tests/fixtures/invalid_build_profile_ga
 const PRODUCTION_TICK = "lunco://scripting/lint_fixtures/production_on_tick.rhai";
 const TEST_TICK = "lunco://scripting/tests/fixtures/on_tick_verdict.rhai";
 
+// The query prepares off the simulation thread. A headless run is not paced to
+// real time and its `clock_snapshot()` counts simulated time only, so the wait is
+// bounded with `timestamp()`.
+const PREFLIGHT_WALL_S = 60.0;
+
 fn has_error(report, needle) {
     if report == () || report.errors == () { return false; }
     for error in report.errors {
@@ -22,16 +27,14 @@ fn simulation_dependencies(me, ctx) {
 
 fn on_start(me, ctx) {
     this.done = false;
-    this.elapsed = 0.0;
+    this.started = timestamp();
     this.preflight = preflight::create([global::BUILD_PROFILE, global::PRODUCTION_TICK, global::TEST_TICK]);
 }
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.elapsed < 0.1 { return; }
     this.preflight = preflight::advance(this.preflight);
-    if this.preflight.error != () || this.elapsed > 30.0 {
+    if this.preflight.error != () || this.started.elapsed > PREFLIGHT_WALL_S {
         this.done = true;
         report_verdict([if this.preflight.error != () { this.preflight.error } else { "preflight preparation timed out" }], "RHAI LINT POLICY", "RHAI_LINT_POLICY");
         return;

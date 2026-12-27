@@ -6,7 +6,9 @@ Application/Presentation/Preparation, using the presentation clock even when
 simulation is paused. USD `CameraFollow` and the existing binding transaction
 choose the initial rig per subject. The opening distance, height and zoom range
 scale with the subject's bounding radius, measured over its shown parts: a hidden
-sensor beam or collider stand-in does not move the camera back. A Twin may replace the follow policy through
+sensor beam or collider stand-in does not move the camera back. A subject on an
+orbit, itself or through a prim above it, is aimed at its centre unless its
+follow height is authored: there is no ground under it to keep in view. A Twin may replace the follow policy through
 its ordinary policy manifest or a Twin-scoped operator tool; no vessel type is
 compiled into Rust.
 

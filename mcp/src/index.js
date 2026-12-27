@@ -418,7 +418,7 @@ const STATIC_TOOLS = [
   },
   {
     name: 'query_telemetry_history',
-    description: 'Read a channel\'s retained history: `{key, samples:[{t, v}], epoch_jd}`. `t` is `sim_secs` (the precise simulation timebase — do NOT difference `epoch_jd`, a Julian Date has only ~86 us of f64 resolution left). Optionally windowed by `start`/`end` and capped by `limit` (which keeps the NEWEST samples). This is how a client sees what happened BEFORE it connected.',
+    description: 'Read a channel\'s retained history: `{key, samples:[{t, v}], epoch_jd}`. `t` is `sim_secs` (the precise simulation timebase — do NOT difference `epoch_jd`, a Julian Date has only ~86 us of f64 resolution left). Optionally windowed by `start`/`end` and capped by `limit` (which keeps the NEWEST samples). This is how a client sees what happened BEFORE it connected. Native physics channels (provenance "avian") are recorded from their first read on, so the first query of one can be empty; query again after the simulation has stepped.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -432,7 +432,7 @@ const STATIC_TOOLS = [
   },
   {
     name: 'export_telemetry_recording',
-    description: 'Export several channels as one columnar recording: `{times, series:{key:[v,...]}}` — the same shape experiments produce, so it plots and exports with no second code path. Channels sample at DIFFERENT rates, so `times` is the sorted union of all sample times and a channel\'s missing slots are `null` (never interpolated: a hole is data the channel genuinely never reported).',
+    description: 'Export several channels as one columnar recording: `{times, series:{key:[v,...]}}` — the same shape experiments produce, so it plots and exports with no second code path. Channels sample at DIFFERENT rates, so `times` is the sorted union of all sample times and a channel\'s missing slots are `null` (never interpolated: a hole is data the channel genuinely never reported). Native physics channels (provenance "avian") are recorded from their first read on: query or export them once before the run you want to capture.',
     inputSchema: {
       type: 'object',
       properties: {

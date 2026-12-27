@@ -272,9 +272,17 @@ pub(crate) fn run() -> u8 {
             return 1;
         }
     };
+    let functions = match crate::preflight_script_functions(&hooks) {
+        Ok(functions) => functions,
+        Err(error) => {
+            eprintln!("cannot build the scripting engine: {error}");
+            return 1;
+        }
+    };
     let preflight = lunco_scene_validation::validate::validate_twin(
         &hooks,
         &lunco_tools::ToolRegistry::default(),
+        &functions,
         &twin.root.to_string_lossy(),
         "warn",
     );

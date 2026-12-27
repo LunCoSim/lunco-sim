@@ -5,11 +5,16 @@
 import "lunco://scripting/tools/asset_preflight" as preflight;
 
 const TEST_KIND = "headless";
+// The query prepares off the simulation thread. A headless run is not paced to
+// real time and its `clock_snapshot()` counts simulated time only, so the wait is
+// bounded with `timestamp()`.
+const PREFLIGHT_WALL_S = 60.0;
+
 fn simulation_dependencies(me, ctx) {
     #{modelica_entities: [], entity_reads: [], entity_writes: [], query_reads: ["AnalyzeSysml", "ValidateSysml"], required_inputs: []}
 }
 fn on_start(me, ctx) {
-    this.done = false; this.elapsed = 0.0; this.preflight = preflight::requests();
+    this.done = false; this.started = timestamp(); this.preflight = preflight::requests();
     this.warm_index = 0;
     this.warm_requests = [
         #{query_name: "ValidateSysml", params: #{path: "lunco://scripting/tests/fixtures/sysml_policy_isolation.sysml"}},
@@ -18,8 +23,7 @@ fn on_start(me, ctx) {
 }
 fn on_tick(me, ctx) {
     if this.done { return; }
-    this.elapsed += dt();
-    if this.preflight.error != () || this.elapsed > 30.0 {
+    if this.preflight.error != () || this.started.elapsed > PREFLIGHT_WALL_S {
         this.done = true;
         report_verdict([if this.preflight.error != () { this.preflight.error } else { "SysML file query preparation timed out" }], "SYSML POLICY ISOLATION", "SYSML_POLICY_ISOLATION");
         return;

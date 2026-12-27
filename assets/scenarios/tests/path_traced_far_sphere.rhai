@@ -12,6 +12,7 @@
 // changes the sphere first and then looks through the other camera, which
 // starts a new average.
 const TEST_KIND = "editor";
+const TEST_REQUIRES = "ray_query";
 
 const FAR = "/FarSphere/Far";
 const REGION = [760, 460, 80, 80];

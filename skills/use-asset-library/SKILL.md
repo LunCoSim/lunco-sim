@@ -175,7 +175,10 @@ retired mount through the production consumer; do not register an unrestricted
 Every Twin cache-backed download or processed artifact is declared in its
 `Assets.toml`, which selects the artifact owner. Runtime downloads begin only
 on explicit request (Settings ▸ Data & libraries, the
-Twin Browser Files section's Twin assets rows, or the `lunco-assets` CLI).
+Twin Browser Files section's Twin assets rows, or a command). Scripts, CI jobs
+and agents use [`luncosim datasets fetch --twin DIR`](../../docs/apps/assets-manager/README.md#datasets-of-a-twin)
+before they open or test the Twin; `luncosim datasets list --twin DIR` shows what
+is installed.
 Bundle targets declare build-time delivery for packaged runtime dependencies.
 The browser rows are only a view of
 `lunco_assets_datasets::DatasetRegistry`; they must emit its typed

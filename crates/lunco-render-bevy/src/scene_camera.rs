@@ -1589,7 +1589,10 @@ mod lens_tests {
             .focus_distance = 40.0;
         app.update();
         assert_eq!(
-            app.world().get::<DepthOfField>(drawing).unwrap().focal_distance,
+            app.world()
+                .get::<DepthOfField>(drawing)
+                .unwrap()
+                .focal_distance,
             40.0
         );
 

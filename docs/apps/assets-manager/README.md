@@ -32,6 +32,23 @@ cargo run -p lunco-assets -- <ACTION> [FLAGS]
 | `-a, --asset <KEY>` | Download/Process a single asset by its key. |
 | `--workspace-root <PATH>` | Override the workspace root directory. |
 
+### Datasets of a Twin
+
+The application prepares the data of a Twin without a window or the API:
+
+```bash
+luncosim datasets fetch --twin <DIR>                  # every dataset Assets.toml declares
+luncosim datasets fetch --twin <DIR> --dataset <KEY>  # only this one; may be repeated
+luncosim datasets list --twin <DIR>
+```
+
+`fetch` downloads what is missing, checks the checksums, runs the declared
+preparation, and checks each artifact as the runtime does. It exits 0 when every
+selected dataset is available, 1 with the reason when a download, a checksum or a
+preparation fails, and 2 on wrong arguments. A dataset that is already available
+is not downloaded again. It needs a build with the `datasets` feature, which the
+`ui` and `server` features select.
+
 ## Cache Layout
 
 Engine assets are stored in the shared cache returned by `lunco_assets_core::cache_dir()` (by default `~/.cache/lunco` on Linux (or `$XDG_CACHE_HOME/lunco`), `~/Library/Caches/lunco` on macOS and `%LOCALAPPDATA%\lunco` on Windows):

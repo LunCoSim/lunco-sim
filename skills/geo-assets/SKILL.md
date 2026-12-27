@@ -496,6 +496,13 @@ site position, height, normal and slope of the DEM at a latitude and longitude,
 or `#{ found: false }` outside the map. Use it to place something at published
 coordinates; `assets/scenarios/tests/ground_at_geolocation.rhai` is the gate.
 
+To author a prim there, use `LunCoAnchorAPI` with `lunco:anchor:body`, `lat`, `lon`
+and `token lunco:anchor:heightReference = "terrain"`; `lunco:anchor:height` is then
+metres above the ground. For a rigid body give the height of its origin above its
+lowest point, plus clearance on a slope. See
+[Standing a prim on the map](../../docs/architecture/57-dem-georeferencing.md#standing-a-prim-on-the-map);
+`assets/scenarios/tests/anchor_on_ground.rhai` is the gate.
+
 The terrain prim anchors with `lunco:anchor:body = 399` and the crop centre's
 latitude/longitude. Earth crops are written on the 6371 km Earth sphere; see
 [DEM georeferencing](../../docs/architecture/57-dem-georeferencing.md#earth-wgs84-sources-on-the-simulation-sphere).
