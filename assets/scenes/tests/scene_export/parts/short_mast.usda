@@ -1,0 +1,16 @@
+#usda 1.0
+(
+    defaultPrim = "Mast"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "Mast"
+{
+    def Cylinder "Pole"
+    {
+        uniform token axis = "Y"
+        double height = 1
+        double radius = 0.05
+    }
+}

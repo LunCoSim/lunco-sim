@@ -1,0 +1,64 @@
+#usda 1.0
+(
+    defaultPrim = "Station"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+# Each way a scene of a Twin names a file: the library, the Twin by its root and
+# by its identity, a layer-relative path, a variant that is not selected, a
+# texture and an array.
+def Xform "Station"
+{
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+
+    def Xform "Wheel" (
+        prepend payload = @lunco://components/mobility/wheel.usda@
+    )
+    {
+    }
+
+    def Xform "Mast" (
+        prepend variantSets = "height"
+        variants = {
+            string height = "short"
+        }
+    )
+    {
+        variantSet "height" = {
+            "short" (
+                prepend references = @twin:/parts/short_mast.usda@</Mast>
+            ) {
+            }
+            "tall" (
+                prepend references = @twin://uuid-3b7c1d0e52a84f6c9e1ab4d28f60c735/parts/tall_mast.usda@</Mast>
+            ) {
+            }
+        }
+    }
+
+    def Material "Panel"
+    {
+        token outputs:surface.connect = </Station/Panel/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor.connect = </Station/Panel/Texture.outputs:rgb>
+            token outputs:surface
+        }
+
+        def Shader "Texture"
+        {
+            uniform token info:id = "UsdUVTexture"
+            asset inputs:file = @lunco://textures/tests/shadow_cache_grid.png@
+            float3 outputs:rgb
+        }
+    }
+
+    custom asset[] notes = [@../notes/a.txt@, @twin:/notes/b.txt@]
+}

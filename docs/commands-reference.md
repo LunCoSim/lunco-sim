@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**475 commands** across **66** crates. All documented.
+**476 commands** across **66** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -136,7 +136,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-workbench-perf-ui`](#lunco-workbench-perf-ui) (1 command)
 - [`lunco-workbench-text-editor`](#lunco-workbench-text-editor) (1 command)
 - [`lunco-workbench-window`](#lunco-workbench-window) (4 commands)
-- [`lunco-workspace`](#lunco-workspace) (16 commands)
+- [`lunco-workspace`](#lunco-workspace) (17 commands)
 
 ---
 
@@ -6525,6 +6525,20 @@ actually call, with the fields the deserializer actually accepts. See the
 | `default_scene` | `String` |  Optional Twin-relative USD stage opened when the Twin is admitted. |
 | `starter` | `String` |  Optional starter to copy into the new folder: the name of a folder  under the engine's `assets/starters/`. Its `twin.toml` is kept, with  this Twin's name, a new uuid and the current `[requires]` versions.  Empty writes only a minimal `twin.toml`. |
 
+#### `ExportScene`
+
+ Pack one scene of the active Twin, with every file it depends on and with
+ relative asset paths, into the zip archive `path` for other USD tools.
+ Empty `path` asks the windowed workbench where to save it.
+
+- *defined in:* `crates/lunco-workspace/src/export.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `scene` | `String` |  Twin-relative USD layer. Empty means the Twin's default scene. |
+| `path` | `String` |  Destination `.zip` file. |
+| `replace` | `bool` |  Overwrite an existing file at `path`. |
+
 #### `ExportTwin`
 
  Pack the active Twin into the zip archive `path`.
@@ -6673,7 +6687,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ---
 
-<!-- 475 commands from the runtime schema; scanned 1344 .rs files for docs (0 parse failure(s) skipped).
+<!-- 476 commands from the runtime schema; scanned 1355 .rs files for docs (0 parse failure(s) skipped).
      `#[Command]` in source but NOT in the runtime schema — test fixtures, hidden
      (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, DeferredProbe, HiddenCommand, InternalEvent, LocalProbe, PluginCommand, ReflectedEvent, RoutedProbe, RunPython, ScriptOpenCommand, ScriptOwnedCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestLater, TestNestedCommand, TestNumericCommand, TickProbe, WindowOnlyProbe
 -->

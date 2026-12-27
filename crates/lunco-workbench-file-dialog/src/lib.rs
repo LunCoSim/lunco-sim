@@ -118,6 +118,11 @@ pub enum PickFollowUp {
     /// Resolve → trigger `ExportTwin { path, replace: true }`; the save
     /// picker has already confirmed any overwrite.
     ExportTwin,
+    /// Resolve → trigger `ExportScene { scene, path, replace: true }`.
+    ExportScene {
+        /// Twin-relative scene the archive holds; empty for the default scene.
+        scene: String,
+    },
     /// Resolve → trigger `CreateTwin { path, name, default_scene, starter }`
     /// for a new Twin folder.
     CreateTwin {

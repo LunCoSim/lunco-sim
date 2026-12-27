@@ -325,6 +325,27 @@ pub fn canonicalize(asset_path: &str, anchor: &str) -> String {
     }
 }
 
+/// The strictly layer-relative reference (`./…` or `../…`) by which the file
+/// `from` names the file `to`. Both are `/`-separated paths below one root, and
+/// [`canonicalize`] of the result at `from` is `to`.
+pub fn relative_reference(from: &str, to: &str) -> String {
+    let folders: Vec<&str> = from.split('/').collect();
+    let folders = &folders[..folders.len() - 1];
+    let target: Vec<&str> = to.split('/').collect();
+    let shared = folders
+        .iter()
+        .zip(&target[..target.len() - 1])
+        .take_while(|(left, right)| left == right)
+        .count();
+    let up = "../".repeat(folders.len() - shared);
+    let down = target[shared..].join("/");
+    if up.is_empty() {
+        format!("./{down}")
+    } else {
+        format!("{up}{down}")
+    }
+}
+
 /// Canonicalize a reference that NAMES a root — no document anchors it: the scene
 /// layer a stage is opened from. Native filesystem entrypoints must first
 /// encode their absolute paths as standard file URIs at the storage boundary.
@@ -415,8 +436,14 @@ mod twin_root_tests {
     #[test]
     fn twin_root_paths_bind_to_the_referencing_files_mount() {
         let anchor = "twin://a5184eea/scenes/sub/scene.usda";
-        for reference in ["twin:/vehicles/griffin_1.usda", "twin:///vehicles/griffin_1.usda"] {
-            assert_eq!(canonicalize(reference, anchor), "twin://a5184eea/vehicles/griffin_1.usda");
+        for reference in [
+            "twin:/vehicles/griffin_1.usda",
+            "twin:///vehicles/griffin_1.usda",
+        ] {
+            assert_eq!(
+                canonicalize(reference, anchor),
+                "twin://a5184eea/vehicles/griffin_1.usda"
+            );
         }
         assert_eq!(
             canonicalize("twin:/tools/../tools/x.rhai", anchor),
@@ -426,8 +453,14 @@ mod twin_root_tests {
 
     #[test]
     fn twin_root_paths_are_not_search_paths_or_named_twins() {
-        assert_eq!(twin_root_relative("twin:/tools/x.rhai"), Some("tools/x.rhai"));
-        assert_eq!(twin_root_relative("twin:///tools/x.rhai"), Some("tools/x.rhai"));
+        assert_eq!(
+            twin_root_relative("twin:/tools/x.rhai"),
+            Some("tools/x.rhai")
+        );
+        assert_eq!(
+            twin_root_relative("twin:///tools/x.rhai"),
+            Some("tools/x.rhai")
+        );
         assert_eq!(twin_root_relative("twin://mission/tools/x.rhai"), None);
         assert_eq!(twin_root_relative("twin:/"), None);
         assert!(!is_search_path("twin:/tools/x.rhai"));
@@ -436,7 +469,10 @@ mod twin_root_tests {
 
     #[test]
     fn twin_root_paths_without_a_twin_anchor_stay_unresolved() {
-        assert_eq!(canonicalize("twin:/x.usda", "lunco://scenes/a.usda"), "twin:/x.usda");
+        assert_eq!(
+            canonicalize("twin:/x.usda", "lunco://scenes/a.usda"),
+            "twin:/x.usda"
+        );
         assert_eq!(canonicalize_root("twin:/x.usda"), "twin:/x.usda");
     }
 }
@@ -586,6 +622,20 @@ mod tests {
             "scenes/child.usda"
         );
         assert_eq!(canonicalize_root("/scenes/child.usda"), "scenes/child.usda");
+    }
+
+    #[test]
+    fn a_relative_reference_leads_back_to_its_target() {
+        for (from, to, expected) in [
+            ("main.usda", "parts/arm.usda", "./parts/arm.usda"),
+            ("scenes/main.usda", "scenes/sky.png", "./sky.png"),
+            ("scenes/a/main.usda", "scenes/b/sky.png", "../b/sky.png"),
+            ("scenes/main.usda", "lunco/sun.usda", "../lunco/sun.usda"),
+            ("scenes/main.usda", "scenes", "../scenes"),
+        ] {
+            assert_eq!(relative_reference(from, to), expected);
+            assert_eq!(canonicalize(expected, from), to);
+        }
     }
 
     #[test]

@@ -66,14 +66,69 @@ stock OpenUSD from `usd-core`; it does not run Blender or Omniverse.
   `GetAppliedSchemas()`, and its `lunco:*` properties carry the declared type
   and fallback.
 
-## What does not work yet
+## Opening a scene of a Twin
 
-- `lunco://` asset paths. LunCoSim resolves them against its asset library; no
-  OpenUSD asset resolver for the scheme ships. In an external tool a reference,
-  payload, sublayer or asset-valued attribute with a `lunco://` path stays
-  unresolved: the tool reports it as a warning and the referenced content is
-  absent from the stage. Prims and properties authored in the opened layer
-  itself compose normally.
+`lunco://`, `twin:/` and `twin://` asset paths are resolved by LunCoSim; no
+OpenUSD asset resolver for these schemes ships. In a Twin's own files another
+tool therefore reports each such reference as a warning and shows the scene
+without it. Export the scene first: the archive holds the scene and every file
+it names, with relative paths.
+
+```rhai
+cmd("ExportScene", #{ scene: "scenes/main.usda", path: "/absolute/main.zip" })
+```
+
+The same command is `ExportScene` in the HTTP API. `scene` is relative to the
+open Twin's folder; without it the Twin's default scene is exported. An empty
+`path` opens a save dialog in the windowed application. `replace: true`
+overwrites an existing archive. The saved files are exported, not unsaved edits.
+
+Unpack the archive and open the scene in it. The folder is named after the
+scene, and the scene keeps its place in the Twin:
+
+```sh
+unzip /absolute/main.zip -d /tmp/lunco-export
+export PXR_PLUGINPATH_NAME="/absolute/path/to/assets/schemas/lunco"
+usdview /tmp/lunco-export/main/scenes/main.usda
+```
+
+The plugin variable is optional: without it the scene opens, and the tool does
+not know the LunCo schemas. The result does not depend on the current directory
+or on an installed LunCoSim.
+
+The finished export is a `scene.exported` event with the lists `included` and
+`unresolved`. A dependency that is missing, not downloaded or not readable does
+not stop the export: the rest of the scene is still worth opening, as it is in
+LunCoSim. It keeps its original path in the layer, is listed in `unresolved`,
+and is named in a `SCENE_EXPORT_INCOMPLETE` warning. A scene that cannot be read
+or composed gives `SCENE_EXPORT_FAILED` and no archive. See
+[the export rules](architecture/56-asset-resolution-and-cache.md#exporting-a-scene-with-local-references).
+
+To list what stock OpenUSD still cannot find in an exported scene:
+
+```sh
+/tmp/openusd/bin/python - /tmp/lunco-export/main/scenes/main.usda <<'EOF'
+import sys
+from pxr import UsdUtils
+layers, assets, unresolved = UsdUtils.ComputeAllDependencies(sys.argv[1])
+print(len(layers), "layers,", len(assets), "assets, unresolved:", unresolved)
+sys.exit(bool(unresolved))
+EOF
+```
+
+## What other tools do not show
+
+- **WESL shaders.** A material whose surface is a `.wesl` file is in the export
+  with its source, but no other renderer runs it. A prim is drawn with the
+  `UsdPreviewSurface` of its material if there is one, else with its display
+  color.
+- **What LunCo schemas mean.** The plugin declares the properties; the
+  behaviour is LunCoSim's. Terrain built from elevation data, environments,
+  skies, sight lines and wheel physics do not appear.
+- **Programs.** Rhai, Modelica and Python files are in the export and do not
+  run. Motion that a program produces is absent.
+- **glTF, OBJ and STL meshes**, unless the tool has an OpenUSD file format
+  plugin for them.
 
 ## Verifying
 

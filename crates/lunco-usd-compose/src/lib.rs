@@ -9,6 +9,8 @@
 mod resolver;
 
 pub mod recipe;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod scene_export;
 
 use recipe::StageClosureLimits;
 #[cfg(not(target_arch = "wasm32"))]
@@ -29,6 +31,76 @@ use openusd::usda;
 /// it must never be able to consume the process stack.
 pub const MAX_USDA_NESTING: usize = 128;
 
+/// A comment, quoted string or asset literal of a USDA text.
+struct UsdaLiteral {
+    /// Byte offset after the literal; the end of the text when it is not closed.
+    end: usize,
+    /// Byte range of the path between the `@` or `@@@` of an asset literal.
+    /// Only the native scene export reads it.
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
+    asset_path: Option<std::ops::Range<usize>>,
+}
+
+/// The literal that starts at byte `start`, delimited as openusd's lexer does.
+/// Its content is data, so no delimiter in it is structure.
+fn usda_literal(bytes: &[u8], start: usize) -> Option<UsdaLiteral> {
+    let rest = &bytes[start..];
+    let closed_by = |opening: usize, closing: &[u8]| {
+        rest[opening..]
+            .windows(closing.len())
+            .position(|window| window == closing)
+            .map(|offset| start + opening + offset)
+    };
+    let plain = |end| UsdaLiteral {
+        end,
+        asset_path: None,
+    };
+    match rest[0] {
+        b'#' => {
+            let length = rest.iter().position(|byte| matches!(byte, b'\n' | b'\r'));
+            Some(plain(start + length.unwrap_or(rest.len())))
+        }
+        b'/' if rest.starts_with(b"/*") => {
+            Some(plain(closed_by(2, b"*/").map_or(bytes.len(), |at| at + 2)))
+        }
+        quote @ (b'"' | b'\'') => {
+            let triple = [quote; 3];
+            if rest.starts_with(&triple) {
+                return Some(plain(
+                    closed_by(3, &triple).map_or(bytes.len(), |at| at + 3),
+                ));
+            }
+            let mut end = start + 1;
+            while end < bytes.len() {
+                match bytes[end] {
+                    b'\\' => end += 2,
+                    byte if byte == quote => return Some(plain(end + 1)),
+                    _ => end += 1,
+                }
+            }
+            Some(plain(bytes.len()))
+        }
+        b'@' => {
+            // `@@` followed by another path is an empty literal, so the triple
+            // form counts only when it is closed.
+            let triple = rest
+                .starts_with(b"@@@")
+                .then(|| closed_by(3, b"@@@").map(|at| (3, at)))
+                .flatten();
+            Some(
+                match triple.or_else(|| closed_by(1, b"@").map(|at| (1, at))) {
+                    Some((delimiter, at)) => UsdaLiteral {
+                        end: at + delimiter,
+                        asset_path: Some(start + delimiter..at),
+                    },
+                    None => plain(bytes.len()),
+                },
+            )
+        }
+        _ => None,
+    }
+}
+
 /// Validate delimiter nesting without invoking the recursive USDA parser.
 ///
 /// USDA uses braces for prim/variant bodies, brackets for arrays and
@@ -43,46 +115,11 @@ pub fn validate_usda_nesting(text: &str) -> Result<()> {
     let mut stack = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
+        if let Some(literal) = usda_literal(bytes, i) {
+            i = literal.end;
+            continue;
+        }
         match bytes[i] {
-            b'#' => {
-                i += 1;
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
-            }
-            b'"' => {
-                let triple = bytes.get(i..i + 3) == Some(b"\"\"\"");
-                let terminator = if triple {
-                    b"\"\"\"".as_slice()
-                } else {
-                    b"\"".as_slice()
-                };
-                i += terminator.len();
-                while i < bytes.len() {
-                    if !triple && bytes[i] == b'\\' {
-                        i = (i + 2).min(bytes.len());
-                    } else if bytes.get(i..i + terminator.len()) == Some(terminator) {
-                        i += terminator.len();
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
-            b'@' => {
-                // Asset literals are delimited by the next unescaped `@`.
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' {
-                        i = (i + 2).min(bytes.len());
-                    } else if bytes[i] == b'@' {
-                        i += 1;
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
-            }
             open @ (b'{' | b'[' | b'(') => {
                 stack.push((open, i));
                 if stack.len() > MAX_USDA_NESTING {
@@ -855,6 +892,8 @@ def Xform "World"
 }
 "#;
         validate_usda_nesting(source).expect("quoted and commented delimiters are data");
+        validate_usda_nesting("#usda 1.0\n/* { */ ( doc = '[ \\' (' )\n[@@, @@@a@{b@@@, @c@]\n")
+            .expect("block comments, single quotes and triple asset delimiters are data");
         parse_usda(source).expect("valid USDA remains parseable");
     }
 

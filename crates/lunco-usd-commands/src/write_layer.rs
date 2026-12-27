@@ -146,7 +146,11 @@ mod native {
         let twin = world
             .get_resource::<WorkspaceResource>()
             .and_then(|workspace| {
-                let handle = lunco_storage::StorageHandle::File(path.clone());
+                // A new file belongs to the Twin of the folder it is made in.
+                let existing = path
+                    .ancestors()
+                    .find(|path| lunco_storage::canonicalize_file_path(path).is_ok())?;
+                let handle = lunco_storage::StorageHandle::File(existing.to_path_buf());
                 workspace
                     .twins()
                     .find_map(|(_, twin)| twin.find_owning(&handle))

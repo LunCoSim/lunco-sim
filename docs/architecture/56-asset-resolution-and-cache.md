@@ -401,6 +401,56 @@ shipped asset). It must not be mapped at runtime to a newer name such as
 `route_point.usda`: that would hide a broken composition contract and make
 different Twins resolve the same authored identifier differently.
 
+## Exporting a scene with local references
+
+Another USD tool has no resolver for `lunco://` and `twin://`. `ExportScene`
+(`lunco-workspace/src/export.rs`) writes one scene and everything it names into
+a zip archive in which every path is relative. The user's side is in
+[usd-external-tools.md](../usd-external-tools.md#opening-a-scene-of-a-twin).
+`ExportTwin` is the other export: it packs a Twin folder for LunCoSim and
+changes no paths.
+
+`lunco_usd_compose::scene_export` does the work and adds no resolver of its own:
+
+- The layers are the closure a stage is composed from
+  (`recipe_from_bytes_with_roots`), so sublayers, references, payloads and every
+  variant are followed.
+- The other files are the asset paths openusd's visitor finds in those layers:
+  asset attributes, arrays, time samples, dictionaries and shader sources. A
+  bare path is searched as in the running scene (`PreparedAssetPaths`). A
+  `<UDIM>` path stands for its tiles 1001 to 1100.
+- Bytes come from `read_asset_bytes_in_scope`, which gives library, cache and
+  dataset routes their usual owner. Nothing outside the library, the shared
+  cache and the Twin is read.
+
+| Source | Place in the archive |
+|---|---|
+| `twin://<identity>/a/b.usda` | `a/b.usda` |
+| `lunco://a/b.usda` | `lunco/a/b.usda` |
+| a `file:` address inside the Twin | `files/b.usda` |
+
+If the place is taken by another source, or differs from one only in case, the
+file goes to the same path below `1/`, `2/` and so on; the tiles of a UDIM set
+move together. No source overwrites another.
+
+In a USDA layer only the text between the `@` signs of a moved path changes;
+comments, order and formatting stay. A crate layer is written again by openusd.
+Each changed layer is read back, and the export fails if its asset paths are not
+the intended ones. The source files are never written.
+
+A file that is absent, not downloaded or unreadable is listed by path in the
+result and keeps its authored path. A malformed layer, a reference into another
+Twin's layer and an exceeded closure limit fail the export, as they fail loading
+the scene.
+
+These are listed, not stored: a folder named by an attribute, such as a terrain
+dataset, a path that is a variable expression, a value clip template and a file
+inside a `.usdz` package. The companions of a `.gltf` or `.obj` file (buffers,
+images, material libraries) are listed too; use `.glb`. Files that only a
+program or shader imports are no USD dependency and are neither stored nor
+listed. A file the scene names is stored even when the Twin's `.gitignore` lists
+it, since downloaded data usually is.
+
 ## Industry practice
 
 Every mature system separates *declared identity* from *materialised bytes*:

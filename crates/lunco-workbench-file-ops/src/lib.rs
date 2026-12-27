@@ -57,7 +57,7 @@ use lunco_workbench_file_dialog::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use lunco_workspace::FileRenamed;
-use lunco_workspace::export::ExportTwin;
+use lunco_workspace::export::{ExportScene, ExportTwin};
 use lunco_workspace::open::{AddFolderToWorkspace, AddTwin, CreateTwin, OpenFolder, OpenTwin};
 use lunco_workspace::{WorkspaceResource, rename::RenameTwinEntry};
 
@@ -174,7 +174,6 @@ fn on_show_open_folder_picker(_trigger: On<ShowOpenFolderPicker>, mut commands: 
 
 /// Empty path means "ask where to save the archive", offering the Twin's folder
 /// name. A non-empty path is handled by the workspace-owned export observer.
-#[on_command(ExportTwin)]
 fn on_export_twin_pick(
     trigger: On<ExportTwin>,
     workspace: Res<WorkspaceResource>,
@@ -192,17 +191,45 @@ fn on_export_twin_pick(
         .file_name()
         .and_then(|part| part.to_str())
         .unwrap_or("twin");
-    request_pick(
+    pick_archive(&mut commands, folder, PickFollowUp::ExportTwin);
+}
+
+/// Empty path means "ask where to save the archive", offering the scene's name.
+fn on_export_scene_pick(
+    trigger: On<ExportScene>,
+    workspace: Res<WorkspaceResource>,
+    mut commands: Commands,
+) {
+    let event = trigger.event();
+    // Without a Twin the workspace observer rejects the command.
+    if !event.path.is_empty() || workspace.active_twin.is_none() {
+        return;
+    }
+    let name = std::path::Path::new(&event.scene)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("scene");
+    pick_archive(
         &mut commands,
+        name,
+        PickFollowUp::ExportScene {
+            scene: event.scene.clone(),
+        },
+    );
+}
+
+fn pick_archive(commands: &mut Commands, name: &str, follow_up: PickFollowUp) {
+    request_pick(
+        commands,
         PickMode::SaveFile(lunco_workbench_file_dialog::SaveHint {
-            suggested_name: Some(format!("{folder}.zip")),
+            suggested_name: Some(format!("{name}.zip")),
             start_dir: None,
             filters: vec![lunco_workbench_file_dialog::OpenFilter {
                 name: "Zip archive".into(),
                 extensions: vec!["zip".into()],
             }],
         }),
-        PickFollowUp::ExportTwin,
+        follow_up,
         (),
     );
 }
@@ -1357,6 +1384,11 @@ fn on_pick_resolved(
             path,
             replace: true,
         }),
+        PickFollowUp::ExportScene { scene } => commands.trigger(ExportScene {
+            scene: scene.clone(),
+            path,
+            replace: true,
+        }),
         PickFollowUp::OpenFile => match lunco_storage::file_path_to_uri(native_path) {
             Ok(path) => commands.trigger(OpenFile { path }),
             Err(reason) => reject_pick(
@@ -1505,6 +1537,8 @@ impl Plugin for FileOpsPlugin {
         // The picker seams answer an empty path the window triggers; the
         // commands themselves belong to the workspace.
         app.add_observer(on_create_twin_pick)
+            .add_observer(on_export_twin_pick)
+            .add_observer(on_export_scene_pick)
             .add_observer(on_open_twin_pick)
             .add_observer(on_add_folder_to_workspace_pick)
             .add_observer(on_add_twin_pick);

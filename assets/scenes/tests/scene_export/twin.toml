@@ -1,0 +1,8 @@
+# ExportScene fixture. `scenes/station.usda` is complete; `scenes/incomplete.usda`
+# names two files that do not exist.
+name = "Scene export"
+version = "0.1.0"
+uuid = "3b7c1d0e-52a8-4f6c-9e1a-b4d28f60c735"
+
+[usd]
+default_scene = "runner.usda"

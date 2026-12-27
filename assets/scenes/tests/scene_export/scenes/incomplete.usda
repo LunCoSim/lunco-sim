@@ -1,0 +1,24 @@
+#usda 1.0
+(
+    defaultPrim = "Station"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+# Names a layer and a texture that do not exist, beside a mast that does.
+def Xform "Station"
+{
+    def Xform "Mast" (
+        prepend references = @twin:/parts/short_mast.usda@</Mast>
+    )
+    {
+    }
+
+    def Xform "Gone" (
+        prepend references = @lunco://scenes/tests/scene_export/no_such_part.usda@</Part>
+    )
+    {
+    }
+
+    custom asset picture = @twin:/notes/no_such_picture.png@
+}

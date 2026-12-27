@@ -436,6 +436,10 @@ the I/O pool. A finished export raises `twin.exported` (`twin`, `path`,
 `included`, `excluded`, `notice`) and shows in Recent Events; a failure is a
 `TWIN_EXPORT_FAILED` warning.
 
+**File ▸ Export Scene for USD Tools…** (API: `ExportScene`) writes one scene
+with every file it names and relative paths, for programs without LunCoSim's
+asset resolver; see [usd-external-tools.md](../usd-external-tools.md).
+
 #### Required component versions
 
 `[requires]` names the lowest version of each component the Twin needs, as

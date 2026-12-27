@@ -37,7 +37,8 @@ fn ask(n) {
         2 => write(at, user("@./part.usda@</Nothing>")),
         3 => write(at, "#usda 1.0\n\ndef Xform World\n{\n}\n"),
         4 => write(at, good + "{\n"),
-        5 => write(twin_root() + "/never.usda", user("@./missing.usda@")),
+        // A new layer already reaches the files of its Twin.
+        5 => write(twin_root() + "/never.usda", user("@twin:/part.usda@</Nothing>")),
         6 => write("user.usda", good),
         7 => write(outside(), part()),
         8 => write(outside(), part()),
@@ -69,7 +70,7 @@ fn wanted(n) {
         no.call("line 11: @./part.usda@</Nothing>, referenced by /World/Part, has no such prim"),
         no.call("--> 3:"),
         no.call("line 16: `{` is never closed"),
-        no.call("line 11: the referenced layer"),
+        no.call("line 11: @twin:/part.usda@</Nothing>, referenced by /World/Part, has no such prim"),
         no.call("must be absolute"),
         ok.call("path"),
         ok.call("path"),

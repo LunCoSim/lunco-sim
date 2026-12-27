@@ -1,13 +1,22 @@
-//! `ExportTwin`: the active Twin as one zip archive someone else can open.
+//! `ExportTwin`: the active Twin as one zip archive someone else can open, and
+//! `ExportScene`: one of its scenes as a zip archive other USD tools can open.
 //!
-//! The archive holds the Twin folder under its own name, so unpacking it gives
+//! The Twin archive holds the Twin folder under its own name, so unpacking it gives
 //! a folder that **File ▸ Open Twin** opens. Dot entries (`.lunco` local state,
 //! `.git`, `.env` and similar) and everything the Twin's `.gitignore` lists are
 //! left out: that is where a Twin keeps credentials and private data. The
 //! archived `twin.toml` is the author's text with any missing `[requires]`
 //! versions of the running engine added, so the receiver sees what it needs.
-//! Packing runs on the I/O pool; the result is a `twin.exported` event (shown
-//! in Recent Events) or a `TWIN_EXPORT_FAILED` warning.
+//! Its result is a `twin.exported` event (shown in Recent Events) or a
+//! `TWIN_EXPORT_FAILED` warning.
+//!
+//! The scene archive holds the saved scene and every file it names, wherever
+//! that file is stored, with relative asset paths; see
+//! [`lunco_usd_compose::scene_export`]. Its result is a `scene.exported` event,
+//! with a `SCENE_EXPORT_INCOMPLETE` warning beside it that names each file
+//! missing from the archive, or a `SCENE_EXPORT_FAILED` warning.
+//!
+//! Both are packed on the I/O pool.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,6 +40,19 @@ pub struct ExportTwin {
     pub replace: bool,
 }
 
+/// Pack one scene of the active Twin, with every file it depends on and with
+/// relative asset paths, into the zip archive `path` for other USD tools.
+/// Empty `path` asks the windowed workbench where to save it.
+#[Command(default, simulation)]
+pub struct ExportScene {
+    /// Twin-relative USD layer. Empty means the Twin's default scene.
+    pub scene: String,
+    /// Destination `.zip` file.
+    pub path: String,
+    /// Overwrite an existing file at `path`.
+    pub replace: bool,
+}
+
 /// What one finished export packed and left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportedTwin {
@@ -42,7 +64,7 @@ pub struct ExportedTwin {
 }
 
 #[derive(Resource, Default)]
-struct PendingExports(Vec<(String, Task<Result<ExportedTwin, String>>)>);
+struct PendingExports(Vec<Task<Vec<TelemetryEvent>>>);
 
 /// `relative` with `/` separators, as zip entry names and reports use.
 fn slashed(relative: &Path) -> String {
@@ -161,9 +183,9 @@ fn pack(
     ))
 }
 
-fn export_failed(detail: String) -> TelemetryEvent {
+fn export_warning(name: &str, detail: String) -> TelemetryEvent {
     TelemetryEvent {
-        name: "TWIN_EXPORT_FAILED".into(),
+        name: name.into(),
         source: 0,
         severity: Severity::Warning,
         data: TelemetryValue::String(detail),
@@ -171,6 +193,10 @@ fn export_failed(detail: String) -> TelemetryEvent {
         sim_secs: 0.0,
         sim_tick: 0,
     }
+}
+
+fn strings(items: Vec<String>) -> TelemetryValue {
+    TelemetryValue::Array(items.into_iter().map(TelemetryValue::String).collect())
 }
 
 fn exported(twin: &str, export: ExportedTwin) -> TelemetryEvent {
@@ -184,9 +210,6 @@ fn exported(twin: &str, export: ExportedTwin) -> TelemetryEvent {
         export.archive.display(),
         export.included.len()
     );
-    let strings = |items: Vec<String>| {
-        TelemetryValue::Array(items.into_iter().map(TelemetryValue::String).collect())
-    };
     TelemetryEvent {
         name: "twin.exported".into(),
         source: 0,
@@ -207,6 +230,33 @@ fn exported(twin: &str, export: ExportedTwin) -> TelemetryEvent {
     }
 }
 
+/// The archive a command names, when it may be written.
+fn destination(path: &str, replace: bool) -> Result<PathBuf, String> {
+    let archive = PathBuf::from(path);
+    if !archive.is_absolute()
+        || !archive
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
+    {
+        return Err(format!(
+            "Export path `{path}` must be an absolute path to a .zip file"
+        ));
+    }
+    match lunco_storage::entry_kind_no_follow_file_sync(&archive) {
+        Err(lunco_storage::StorageError::NotFound) => {}
+        Ok(lunco_storage::StorageEntryKind::File) if replace => {}
+        Ok(_) => {
+            return Err(format!(
+                "{} already exists; export with `replace` to overwrite it",
+                archive.display()
+            ));
+        }
+        Err(error) => return Err(format!("{}: {error}", archive.display())),
+    }
+    Ok(archive)
+}
+
 #[on_command(ExportTwin)]
 fn on_export_twin(
     trigger: On<ExportTwin>,
@@ -223,29 +273,7 @@ fn on_export_twin(
         // The windowed workbench asks for a destination and calls again.
         return Ok(Ack::new(OpId::new()));
     }
-    let archive = PathBuf::from(&event.path);
-    if !archive.is_absolute()
-        || !archive
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
-    {
-        return Err(format!(
-            "Export path `{}` must be an absolute path to a .zip file",
-            event.path
-        ));
-    }
-    match lunco_storage::entry_kind_no_follow_file_sync(&archive) {
-        Err(lunco_storage::StorageError::NotFound) => {}
-        Ok(lunco_storage::StorageEntryKind::File) if event.replace => {}
-        Ok(_) => {
-            return Err(format!(
-                "{} already exists; export with `replace` to overwrite it",
-                archive.display()
-            ));
-        }
-        Err(error) => return Err(format!("{}: {error}", archive.display())),
-    }
+    let archive = destination(&event.path, event.replace)?;
     let name = twin
         .manifest
         .as_ref()
@@ -268,30 +296,191 @@ fn on_export_twin(
                 .collect()
         })
         .unwrap_or_default();
-    let task = IoTaskPool::get().spawn(async move {
-        let (bytes, export) = pack(&root, &folder, &archive, &versions)?;
-        lunco_storage::write_file_sync(&archive, &bytes)
-            .map_err(|error| format!("{}: {error}", archive.display()))?;
-        Ok(export)
-    });
-    pending.0.push((name, task));
+    pending.0.push(IoTaskPool::get().spawn(async move {
+        let result = pack(&root, &folder, &archive, &versions).and_then(|(bytes, export)| {
+            lunco_storage::write_file_sync(&archive, &bytes)
+                .map_err(|error| format!("{}: {error}", archive.display()))?;
+            Ok(export)
+        });
+        vec![match result {
+            Ok(export) => exported(&name, export),
+            Err(error) => export_warning(
+                "TWIN_EXPORT_FAILED",
+                format!("Export of Twin `{name}` failed: {error}"),
+            ),
+        }]
+    }));
     Ok(Ack::new(OpId::new()))
 }
 
+/// Pack `scene` of the Twin at `root` into `archive`. Entries sit under
+/// `folder/`.
+#[cfg(not(target_arch = "wasm32"))]
+fn pack_scene(
+    roots: &lunco_assets_core::TwinRoots,
+    root: &Path,
+    scene: &str,
+    folder: &str,
+    archive: &Path,
+) -> Result<lunco_usd_compose::scene_export::ExportedScene, String> {
+    use std::io::Write as _;
+
+    let authority = roots
+        .authority_for_root(root)
+        .map_err(|error| error.to_string())?
+        .ok_or("the Twin is not mounted")?;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let mut export = lunco_usd_compose::scene_export::export_scene(
+        roots,
+        &authority,
+        scene,
+        None,
+        lunco_usd_compose::recipe::StageClosureLimits::default(),
+        &mut |path, bytes| {
+            zip.start_file(format!("{folder}/{path}").as_str(), options)
+                .and_then(|()| zip.write_all(bytes).map_err(Into::into))
+                .map_err(|error| error.to_string())
+        },
+    )
+    .map_err(|error| format!("{error:#}"))?;
+    let bytes = zip
+        .finish()
+        .map_err(|error| error.to_string())?
+        .into_inner();
+    lunco_storage::write_file_sync(archive, &bytes)
+        .map_err(|error| format!("{}: {error}", archive.display()))?;
+    export.scene = format!("{folder}/{}", export.scene);
+    for path in &mut export.files {
+        *path = format!("{folder}/{path}");
+    }
+    Ok(export)
+}
+
+/// The finished export, and a warning naming each missing file: a scene
+/// without them is still an archive other tools open.
+#[cfg(not(target_arch = "wasm32"))]
+fn scene_exported(
+    twin: &str,
+    archive: &Path,
+    export: lunco_usd_compose::scene_export::ExportedScene,
+) -> Vec<TelemetryEvent> {
+    let unresolved: Vec<String> = export.unresolved.iter().map(ToString::to_string).collect();
+    let warning = (!unresolved.is_empty()).then(|| {
+        export_warning(
+            "SCENE_EXPORT_INCOMPLETE",
+            format!(
+                "The archive of scene `{}` lacks {}",
+                export.scene,
+                unresolved.join("; ")
+            ),
+        )
+    });
+    let notice = format!(
+        "Exported scene `{}` to {} ({} files)",
+        export.scene,
+        archive.display(),
+        export.files.len()
+    );
+    let finished = TelemetryEvent {
+        name: "scene.exported".into(),
+        source: 0,
+        severity: Severity::Info,
+        data: TelemetryValue::Map(BTreeMap::from([
+            ("twin".into(), TelemetryValue::String(twin.to_owned())),
+            (
+                "path".into(),
+                TelemetryValue::String(archive.display().to_string()),
+            ),
+            ("scene".into(), TelemetryValue::String(export.scene)),
+            ("included".into(), strings(export.files)),
+            ("unresolved".into(), strings(unresolved)),
+            ("notice".into(), TelemetryValue::String(notice)),
+        ])),
+        timestamp: 0.0,
+        sim_secs: 0.0,
+        sim_tick: 0,
+    };
+    std::iter::once(finished).chain(warning).collect()
+}
+
+#[on_command(ExportScene)]
+fn on_export_scene(
+    trigger: On<ExportScene>,
+    workspace: Res<WorkspaceResource>,
+    roots: Option<Res<lunco_assets_core::TwinRoots>>,
+    mut pending: ResMut<PendingExports>,
+) -> Result<Ack, String> {
+    let event = trigger.event();
+    let twin = workspace
+        .active_twin
+        .and_then(|id| workspace.twin(id))
+        .ok_or("Export needs an open Twin")?;
+    let scene = if event.scene.is_empty() {
+        twin.manifest
+            .as_ref()
+            .and_then(|manifest| manifest.usd.as_ref())
+            .and_then(|usd| usd.default_scene.clone())
+            .ok_or("Export needs a `scene`: the Twin declares no default scene")?
+    } else {
+        event.scene.clone()
+    };
+    let scene = lunco_assets_path::slashed(scene);
+    if !lunco_assets_path::is_safe_relative_path(&scene)
+        || !lunco_usd_compose::is_usd_layer(Path::new(&scene))
+    {
+        return Err(format!(
+            "Export scene `{scene}` must be a Twin-relative .usd, .usda or .usdc file"
+        ));
+    }
+    if event.path.is_empty() {
+        // The windowed workbench asks for a destination and calls again.
+        return Ok(Ack::new(OpId::new()));
+    }
+    let archive = destination(&event.path, event.replace)?;
+    let roots = roots.ok_or("Export needs the Twin asset source")?;
+    let roots = lunco_assets_core::TwinRoots::clone(&roots);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (archive, roots, &mut pending);
+        Err("Exporting a scene for other tools needs native files".into())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let name = twin.display_name();
+        let root = twin.root.clone();
+        let folder = Path::new(&scene)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or("Export scene has no file name")?
+            .to_owned();
+        pending.0.push(IoTaskPool::get().spawn(async move {
+            match pack_scene(&roots, &root, &scene, &folder, &archive) {
+                Ok(export) => scene_exported(&name, &archive, export),
+                Err(error) => vec![export_warning(
+                    "SCENE_EXPORT_FAILED",
+                    format!("Export of scene `{scene}` failed: {error}"),
+                )],
+            }
+        }));
+        Ok(Ack::new(OpId::new()))
+    }
+}
+
 fn drain_exports(mut pending: ResMut<PendingExports>, mut commands: Commands) {
-    pending.0.retain_mut(|(twin, task)| {
-        let Some(result) = block_on(poll_once(task)) else {
+    pending.0.retain_mut(|task| {
+        let Some(finished) = block_on(poll_once(task)) else {
             return true;
         };
-        commands.trigger(match result {
-            Ok(export) => exported(twin, export),
-            Err(error) => export_failed(format!("Export of Twin `{twin}` failed: {error}")),
-        });
+        for event in finished {
+            commands.trigger(event);
+        }
         false
     });
 }
 
-register_commands!(on_export_twin);
+register_commands!(on_export_twin, on_export_scene);
 
 pub(crate) fn build(app: &mut App) {
     app.init_resource::<PendingExports>()
