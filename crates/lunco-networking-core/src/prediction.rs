@@ -1223,7 +1223,16 @@ fn start_simulating(
     commands
         .entity(body)
         .try_insert((lunco_core_session::OwnedLocally, RigidBody::Dynamic));
-    commands.queue(move |world: &mut World| seat_on_newest_snapshot(world, body, first_step));
+    commands.queue(move |world: &mut World| {
+        // The host time of the state `first_step` starts from.
+        let starts_from = world.resource::<InputLead>().secs().map(|lead| {
+            world
+                .resource::<lunco_core_runtime::SimulationTimeline>()
+                .seconds_at(first_step)
+                + lead
+        });
+        seat_on_newest_snapshot(world, body, starts_from);
+    });
 }
 
 /// Client-only: start simulating a vehicle in the fixed step that commits an
@@ -1468,30 +1477,27 @@ fn crosswise_acceleration(buffer: &VecDeque<InterpSample>) -> DVec3 {
     direction * before.dot(direction).clamp(0.0, size)
 }
 
-/// Seat a vehicle this client starts to simulate, its root and every link, on
-/// the state the host will have when it takes the input that `first_step`
-/// integrates here.
+/// Seat a vehicle this client simulates, its root and every link, on the state
+/// the host has at host time `starts_from`. For a vehicle it takes over that is
+/// when the host takes the input of the first step here; for one that lost steps
+/// it is the state this client would show without the loss
+/// ([`regain_lost_steps`]).
 ///
 /// A body with a snapshot of its own takes that pose and velocity, advanced
-/// along its own motion from the snapshot's time to that state's time: the
-/// snapshot's age plus the measured [`InputLead`], at most
+/// along its own motion from the snapshot's time to `starts_from`, at most
 /// [`INTERP_MAX_EXTRAPOLATION`]. A vehicle at rest is seated where it is. One
 /// that rolls would otherwise start behind the host by its speed times that
 /// time. Every body also takes the root's [`travel_acceleration`] over that
 /// time, so a vehicle that speeds up or slows down starts at the host's speed,
 /// and its own [`crosswise_acceleration`], so one on a curve or a crest starts
-/// in the host's direction. Before the first measurement a body takes its snapshot as sent. A
+/// in the host's direction. Without a `starts_from` a body takes its snapshot as sent. A
 /// link the host does not replicate (a vehicle wheel) keeps its place on the
 /// nearest body above it that was seated and moves with it. A wheel turns about
 /// its axle at the rate the host reports ([`crate::wheel_spin`]). The vehicle then starts its local
 /// simulation in the host's configuration: suspension travel, steer angle,
 /// link velocities and wheel roll included. Its earlier predicted states are
 /// dropped.
-fn seat_on_newest_snapshot(
-    world: &mut World,
-    root: Entity,
-    first_step: lunco_core_runtime::SimTick,
-) {
+fn seat_on_newest_snapshot(world: &mut World, root: Entity, starts_from: Option<f64>) {
     struct Seat {
         from: (DVec3, Quat),
         /// Angular velocity the body had as a follower.
@@ -1529,13 +1535,6 @@ fn seat_on_newest_snapshot(
     bodies.push((0, root));
     bodies.sort_unstable_by_key(|(depth, body)| (*depth, body.to_bits()));
 
-    // The host time of the state the first step here starts from.
-    let starts_from = world.resource::<InputLead>().secs().map(|lead| {
-        world
-            .resource::<lunco_core_runtime::SimulationTimeline>()
-            .seconds_at(first_step)
-            + lead
-    });
     // The vehicle speeds up or slows down as one body.
     let acceleration = world
         .get::<lunco_core::GlobalEntityId>(root)
@@ -1967,6 +1966,10 @@ pub struct PredictionStep(pub u64);
 pub struct PredictionStepClock {
     /// A host time (s) and the local step that shows the host's state of it.
     anchor: Option<(f64, u64)>,
+    /// How many steps this client was ahead of a snapshot when it compared the
+    /// first one that acknowledged its newest input: the time an input takes to
+    /// the host and its effect takes back. With the `(gid, seq)` of that input.
+    ahead: Option<((u64, u32), u64)>,
 }
 
 impl PredictionStepClock {
@@ -1976,6 +1979,51 @@ impl PredictionStepClock {
         let (anchor_secs, anchor_step) = self.anchor?;
         let ticks = ((host_secs - anchor_secs) / secs_per_tick).round();
         anchor_step.checked_add_signed(ticks as i64)
+    }
+}
+
+/// Client-only: put this client ahead of the host again after it lost steps.
+///
+/// A frame that takes longer than the virtual clock's `max_delta` drops the rest
+/// of its time, and the host keeps stepping. The host's snapshots then show steps
+/// this client has not run, so [`reconcile_owned_prediction`] has nothing to
+/// compare them with, and a held input brings no new acknowledgement to count
+/// from. The lost steps are skipped on [`PredictionStep`] and every vehicle this
+/// client simulates from its input is seated where the host has it after them, so
+/// the client is as far ahead as before the loss. Runs before the step's
+/// actuation.
+pub fn regain_lost_steps(
+    mut step: ResMut<PredictionStep>,
+    step_clock: Res<PredictionStepClock>,
+    timeline: Res<lunco_core_runtime::SimulationTimeline>,
+    q_owned: Query<
+        Entity,
+        (
+            With<lunco_core_session::OwnedLocally>,
+            Without<lunco_core_session::ArticulatedLink>,
+        ),
+    >,
+    mut commands: Commands,
+) {
+    let Some((host_secs, host_step)) = step_clock.anchor else {
+        return;
+    };
+    // The snapshot was handled in the last step, before that step's own state was
+    // recorded: a host that was already there was not compared either.
+    if host_step < step.0 || q_owned.is_empty() {
+        return;
+    }
+    let ahead = step_clock.ahead.map_or(0, |(_, steps)| steps);
+    let lost = host_step + ahead - step.0;
+    info!("[predict] this client lost {lost} steps; seating its vehicles on the host's state");
+    step.0 += lost;
+    let starts_from = host_secs + ahead as f64 * timeline.secs_per_tick();
+    for body in &q_owned {
+        commands.entity(body).remove::<PendingCorrection>();
+        commands.queue(move |world: &mut World| {
+            seat_on_newest_snapshot(world, body, Some(starts_from));
+            world.write_message(lunco_core_session::BodyPoseCorrected { body });
+        });
     }
 }
 
@@ -2263,6 +2311,12 @@ pub fn reconcile_owned_prediction(
         let Some(hs) = vlog.ring.front().copied().filter(|s| s.step == step) else {
             continue; // not predicted yet, or older than the history
         };
+        if step_clock.ahead.is_none_or(|(input, _)| input != (g, ack))
+            && let Some(newest) = vlog.ring.back()
+        {
+            // Counting the step this system runs in.
+            step_clock.ahead = Some(((g, ack), newest.step + 1 - step));
+        }
 
         // Resolve the body so we can read its present pose (the correction is
         // expressed relative to "now") and mutate it.
@@ -3270,7 +3324,9 @@ impl Plugin for NetcodePredictionPlugin {
         // systems, which read `BodyPoseCorrected` in the same step.
         app.add_systems(
             FixedUpdate,
-            drain_pending_corrections.before(lunco_core_runtime::ControlDacSet),
+            (regain_lost_steps, drain_pending_corrections)
+                .chain()
+                .before(lunco_core_runtime::ControlDacSet),
         );
     }
 }
@@ -4021,7 +4077,7 @@ mod pose_write_tests {
 
         // No input has been acknowledged yet: the bodies take their snapshots
         // as sent, however long ago that was.
-        seat_on_newest_snapshot(&mut world, chassis, lunco_core_runtime::SimTick(600));
+        seat_on_newest_snapshot(&mut world, chassis, None);
         assert!(world.resource::<PredictedStateLog>().0[&1].ring.is_empty());
 
         let position =
@@ -4057,10 +4113,6 @@ mod pose_write_tests {
                 let mut world = World::new();
                 world.init_resource::<InterpBuffers>();
                 world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
-                world.init_resource::<lunco_core_runtime::SimulationTimeline>();
-                let mut measured = InputLead::default();
-                measured.observe(lead);
-                world.insert_resource(measured);
                 world.init_resource::<PredictedStateLog>();
                 let chassis = world
                     .spawn((
@@ -4089,7 +4141,7 @@ mod pose_write_tests {
                     buffer.push_back(sample(now - sample_age - before, earlier_lv));
                 }
                 buffer.push_back(sample(now - sample_age, lv));
-                seat_on_newest_snapshot(&mut world, chassis, tick);
+                seat_on_newest_snapshot(&mut world, chassis, Some(now + lead));
                 let chassis = world.entity(chassis);
                 (
                     chassis.get::<Position>().unwrap().0,
@@ -4576,6 +4628,7 @@ mod pose_write_tests {
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.insert_resource(PredictionStepClock {
             anchor: Some((0.10, 14)),
+            ..default()
         });
         world.insert_resource(lunco_core_session::NetworkRole::Client);
         world.insert_resource(lunco_core_session::NetStatus {
@@ -4703,6 +4756,7 @@ mod pose_write_tests {
 
         world.insert_resource(PredictionStepClock {
             anchor: Some((0.10, 14)),
+            ..default()
         });
         prop_snapshot(&mut world, gid, 4, 50.06, DVec3::new(2.6, 0.0, 0.0));
         world.run_system_once(reconcile_predicted_dynamic).unwrap();
@@ -4832,6 +4886,7 @@ mod pose_write_tests {
         assert_eq!(PredictionStepClock::default().step_at(0.1, tick), None);
         let clock = PredictionStepClock {
             anchor: Some((10.0, 600)),
+            ..default()
         };
         assert_eq!(clock.step_at(10.0, tick), Some(600));
         assert_eq!(clock.step_at(10.0 + 3.0 * tick, tick), Some(603));
@@ -5020,6 +5075,58 @@ mod pose_write_tests {
             (parked_again.pos.x - parked.pos.x - left * blend).abs() < 1e-5,
             "the second correction covers the remaining error only; got {parked_again:?}"
         );
+    }
+
+    /// A client that lost steps while an input is held is behind every snapshot.
+    /// It skips the lost steps and seats its vehicle as far ahead of the host as
+    /// it was before the loss.
+    #[test]
+    fn a_client_that_lost_steps_is_ahead_of_the_host_again() {
+        let gid = 0x00DD_0003u64;
+        let (mut world, body) = held_input_world(gid, 2.0);
+        world.init_resource::<Messages<lunco_core_session::BodyPoseCorrected>>();
+        world
+            .entity_mut(body)
+            .insert(ComputedCenterOfMass(Vec3::ZERO));
+        world.insert_resource(PredictionStep(20));
+        let step_secs = world
+            .resource::<lunco_core_runtime::SimulationTimeline>()
+            .secs_per_tick();
+        let position = |world: &World| world.entity(body).get::<Position>().unwrap().0.x;
+
+        // Local step 14 while this client runs step 21: seven steps ahead.
+        held_input_snapshot(&mut world, gid, 0.10, 10, 1.4);
+        world.run_system_once(reconcile_owned_prediction).unwrap();
+        world.insert_resource(PredictionStep(21));
+        world.run_system_once(regain_lost_steps).unwrap();
+        assert_eq!(world.resource::<PredictionStep>().0, 21, "no step was lost");
+        assert_eq!(position(&world), 0.0);
+
+        // The host is at the step this client has just run: not compared either.
+        held_input_snapshot(&mut world, gid, 0.22, 17, 2.1);
+        world.run_system_once(reconcile_owned_prediction).unwrap();
+        world.run_system_once(regain_lost_steps).unwrap();
+        assert_eq!(world.resource::<PredictionStep>().0, 28);
+
+        // The host is at local step 44 and this client still at 28.
+        held_input_snapshot(&mut world, gid, 0.60, 40, 4.4);
+        world.run_system_once(reconcile_owned_prediction).unwrap();
+        world.run_system_once(regain_lost_steps).unwrap();
+        assert_eq!(world.resource::<PredictionStep>().0, 51);
+        let ahead = 4.4 + 6.0 * 7.0 * step_secs;
+        assert!(
+            (position(&world) - ahead).abs() < 1e-6,
+            "seated at {}, expected {ahead}",
+            position(&world)
+        );
+        assert!(
+            world.resource::<PredictedStateLog>().0[&gid]
+                .ring
+                .is_empty()
+        );
+
+        world.run_system_once(regain_lost_steps).unwrap();
+        assert_eq!(world.resource::<PredictionStep>().0, 51, "regained once");
     }
 
     /// A snapshot that still acknowledges the older input is not compared with a

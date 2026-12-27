@@ -288,6 +288,10 @@ Shape:
     The states predicted before the seat are dropped, so a snapshot that still
     acknowledges an earlier input is not compared with them.
     `maintain_owned_locally` hands the vehicle back once it has come to rest.
+    A client that freezes for longer than the virtual clock's `max_delta` loses
+    steps, and the host's snapshots then show steps it has not run. It skips the
+    lost ones and seats its vehicle again, as far ahead of the host as before the
+    loss (`regain_lost_steps`).
   - *Loose props and single-body remote rovers near a body this client drives*
     (`PredictedDynamic`): run local avian `Dynamic`, so they **yield** to a push
     in the step it happens. `promote_contacting_proxies` adds a body when its
