@@ -9,12 +9,11 @@ description = "LunCoSim's visualization framework — signals, viz kinds, and vi
 # A default (no-feature) dependency on this crate is egui-free: it exposes
 # only the `signal` re-export of `lunco-signal`. Everything that renders —
 # viz kinds, VizPanel, the registry plumbing, `LuncoVizPlugin` — sits
-# behind `ui`, which is what links the Bevy presentation adapter,
-# `egui_plot`, and the workbench contracts.
+# behind `ui`, which is what links Bevy, the runtime UI, egui for the dock
+# tabs, and the workbench contracts.
 default = []
 ui = [
     "dep:bevy",
-    "dep:bevy_egui",
     "dep:egui",
     "dep:lunco-workbench-core",
     "dep:lunco-workbench-widgets",
@@ -41,7 +40,6 @@ lunco-api-core = { path = "../lunco-api-core", optional = true }
 lunco-viz-core = { path = "../lunco-viz-core" }
 lunco-command-contracts = { path = "../lunco-command-contracts", optional = true }
 bevy = { workspace = true, optional = true }
-bevy_egui = { workspace = true, optional = true }
 egui = { workspace = true, optional = true }
 lunco-workbench-core = { path = "../lunco-workbench-core", optional = true }
 lunco-workbench-widgets = { path = "../lunco-workbench-widgets", optional = true }
@@ -49,7 +47,7 @@ lunco-theme = { path = "../lunco-theme", optional = true }
 # The signal DATA model (SignalRegistry / SignalRef / ScalarHistory). Render-free, and
 # re-exported from `signal.rs` so existing `lunco_viz::SignalRegistry` callers are
 # unaffected. It lives outside this crate so `lunco-telemetry` can push samples into the
-# ring buffer without linking bevy_egui → bevy_render (this crate's `ui` feature does).
+# ring buffer without linking a renderer (this crate's `ui` feature does).
 lunco-signal = { path = "../lunco-signal" }
 # Plot bindings persist a source through scene reload using the content-derived
 # GlobalEntityId on the USD entity that owns it.

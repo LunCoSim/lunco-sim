@@ -208,8 +208,8 @@ pub(crate) fn chart(
             if let Some(rgb) = style.series_color {
                 series.rgb = Some(rgb);
             }
-            if let Some(color) = binding.color {
-                series.rgb = Some([color.r(), color.g(), color.b()]);
+            if let Some(rgb) = binding.color {
+                series.rgb = Some(rgb);
             }
             series
         })
