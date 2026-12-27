@@ -150,10 +150,7 @@ fn curve(size: Vec2, data: &PlotNodeData, samples: &[[f64; 2]], look: &Look) -> 
         let at = vec2(share(*time, start, end), 1.0 - share(*value, low, high));
         area.min + at * area.size()
     });
-    let tint = color(lunco_viz::signal::color_for_signal(
-        theme,
-        &data.signal_path,
-    ));
+    let tint = color(theme.plot.color_for_path(&data.signal_path));
     let line = shape(DiagramOutline::Line, line.collect(), tint, 1.5);
     picture.shapes.push(line);
 

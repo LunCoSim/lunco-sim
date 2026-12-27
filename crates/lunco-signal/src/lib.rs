@@ -14,8 +14,7 @@
 //! ring buffer of `f64`s is **data**, not rendering, and a headless `--no-ui` run needs
 //! retention exactly as much as a plot does — the telemetry sampler must be able to push
 //! here without linking a GPU stack. So the data core lives here and `lunco-viz`
-//! re-exports it; `color_for_signal` (the one genuinely render-bound item, returning an
-//! `egui::Color32`) stayed behind. Same split as `lunco-render` / `lunco-render-bevy`.
+//! re-exports it; the colour of a signal is the theme's. Same split as `lunco-render` / `lunco-render-bevy`.
 //!
 //! See `docs/architecture/render-decoupling.md` and
 //! `docs/architecture/telemetry-subsystem.md`.

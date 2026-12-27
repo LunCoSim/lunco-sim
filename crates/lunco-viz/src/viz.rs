@@ -67,8 +67,8 @@ pub struct SignalBinding {
     pub label: Option<String>,
     /// User-chosen line/marker color, if any. `None` means
     /// "auto-assign from the palette".
-    #[serde(default, with = "color_opt")]
-    pub color: Option<egui::Color32>,
+    #[serde(default)]
+    pub color: Option<[u8; 3]>,
     /// Whether the binding currently contributes to the render.
     /// Click-to-toggle on the legend flips this without deleting the
     /// binding.
@@ -94,23 +94,6 @@ impl SignalBinding {
 
 fn default_true() -> bool {
     true
-}
-
-// Small serde glue for `Option<Color32>` — keeps workspace files
-// human-readable (`[r, g, b]` / `null`).
-mod color_opt {
-    use egui::Color32;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    pub(super) fn serialize<S: Serializer>(c: &Option<Color32>, s: S) -> Result<S::Ok, S::Error> {
-        c.map(|c| [c.r(), c.g(), c.b()]).serialize(s)
-    }
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-        d: D,
-    ) -> Result<Option<Color32>, D::Error> {
-        let opt: Option<[u8; 3]> = Option::deserialize(d)?;
-        Ok(opt.map(|[r, g, b]| Color32::from_rgb(r, g, b)))
-    }
 }
 
 /// Per-role declaration of what a viz expects. Used by the inspector
