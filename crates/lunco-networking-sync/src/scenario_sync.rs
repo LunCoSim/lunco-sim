@@ -202,6 +202,7 @@ impl ClientScenarioLifecycle<'_> {
         if let Some(scene) = self.scene.0.as_ref() {
             self.spawns.retire(scene.connection, scene.host_twin);
         }
+        self.prediction.forget_host_verdicts();
         self.clear_content(commands);
     }
 

@@ -87,6 +87,22 @@ pub struct HostPausedSystem {
 #[derive(Resource, Default, Debug)]
 pub struct HostPausedSystems(pub Vec<HostPausedSystem>);
 
+/// The joints of this world that broke and have a stable identity.
+pub type BrokenJoints<'w, 's> =
+    Query<'w, 's, &'static lunco_core::GlobalEntityId, With<lunco_physics::JointBroken>>;
+
+/// The stable identities of `broken`, in order.
+pub fn broken_joint_ids(broken: &BrokenJoints) -> Vec<u64> {
+    let mut joints: Vec<_> = broken.iter().map(|gid| gid.get()).collect();
+    joints.sort_unstable();
+    joints
+}
+
+/// Client-only: the joints that broke on the host, by stable identity, as it
+/// last reported them.
+#[derive(Resource, Default, Debug)]
+pub struct HostBrokenJoints(pub Vec<u64>);
+
 /// Which prediction path a divergence sample came from (see [`DivergenceStats`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PredictionKind {

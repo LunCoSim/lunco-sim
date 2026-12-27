@@ -35,6 +35,8 @@ The gate checks, through each peer's own API:
 - a rover the host pauses while the client drives it is shown as paused on the
   client with the host's reason, holds there where the host has it however the
   client drives, and is shown as paused to a client that joins later;
+- a joint that breaks on the host is broken on a connected client and on one
+  that joins later, however it was simulated there;
 - a client that exits gives its rover back at once;
 - a client that joins while the host is paused shows every rover where the
   host has it;
@@ -59,6 +61,15 @@ from runtime import ROOT, ProductionSession, get_json, wait_for_ready  # noqa: E
 
 TWIN = ROOT / "assets" / "scenes" / "luncosim"
 WORK = ROOT / "target" / "network-session-test"
+# A scene in which a thrown body tears another off its tether.
+BREAKING_SCENE = ROOT / "assets" / "scenes" / "tests" / "structural_limits.usda"
+BREAKING_TWIN_MANIFEST = """name = "Network session gate: breaking joint"
+version = "0.1.0"
+uuid = "3b0f6c0e-52f1-4f0c-9d0e-6a1b7f2c9e14"
+
+[usd]
+default_scene = "structural_limits.usda"
+"""
 HOST_ROVER = "Scout"
 CLIENT_ROVER = "Comet"
 SCRIPTED_ROVER = "Miner"
@@ -474,6 +485,52 @@ def require_free(port: int, kind: socket.SocketKind) -> None:
         probe.bind(("127.0.0.1", port))
 
 
+def check_breaking_joint(host_api: int, client_api: int, session_port: int, asset_port: int) -> None:
+    """A joint breaks on a host with a connected client, then another client joins."""
+    twin = WORK / "breaking-twin"
+    shutil.rmtree(twin, ignore_errors=True)
+    twin.mkdir(parents=True)
+    shutil.copy(BREAKING_SCENE, twin)
+    (twin / "twin.toml").write_text(BREAKING_TWIN_MANIFEST, encoding="utf-8")
+    cache = WORK / "breaking-client-cache"
+    shutil.rmtree(cache, ignore_errors=True)
+    cache.mkdir(parents=True)
+
+    def broken(session: ProductionSession) -> bool:
+        tether = entity_id(session, "Tether", "untyped")
+        return execute(session, "QueryPhysicsState", id=tether)["physics_object_paused"]
+
+    def client(name: str) -> ProductionSession:
+        return ProductionSession(
+            client_api,
+            extra_args=["--no-load-default-scene", "--connect", f"127.0.0.1:{session_port}"],
+            log_path=WORK / f"{name}.log",
+            env=peer_env("client", LUNCOSIM_CACHE=str(cache)),
+        )
+
+    def check(host: ProductionSession, peer: ProductionSession, label: str) -> None:
+        wait_until(f"the {label} to admit the host's scene", lambda: network(peer)["scene_admitted"], 60)
+        wait_for_ready(client_api)
+        wait_until("the joint to break on the host", lambda: broken(host), 20)
+        wait_until(f"the joint to break on the {label}", lambda: broken(peer), 5)
+        require_healthy(peer, label)
+        print(f"  the joint that broke on the host is broken on the {label}")
+
+    with ProductionSession(
+        host_api,
+        extra_args=["--host", str(session_port)],
+        log_path=WORK / "breaking-host.log",
+        env=peer_env("host", LUNCO_ASSET_PORT=str(asset_port)),
+    ) as host:
+        with client("breaking-client") as connected:
+            wait_until("the client to connect", lambda: network(host)["peers"] == 1, 30)
+            execute(host, "OpenTwin", path=str(twin))
+            check(host, connected, "connected client")
+        wait_until("the client to leave", lambda: network(host)["peers"] == 0, 15)
+        with client("breaking-late-client") as late:
+            check(host, late, "late client")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", type=int, default=4621,
@@ -699,6 +756,9 @@ def main() -> None:
             print("  the scripted rover moves on both peers after the resume")
             require_healthy(late, "late client")
         require_healthy(host, "host")
+
+    print("breaking joint:")
+    check_breaking_joint(host_api, client_api, session_port, asset_port)
     print("RESULT: PASS")
 
 

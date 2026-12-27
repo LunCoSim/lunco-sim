@@ -328,8 +328,14 @@ Shape:
   follow the host's snapshots, and the client does not simulate them from its own
   input. The host sends a paused body as at rest, whatever velocity its
   components keep. Crashes are judged by the host only
-  (`lunco_physics::JudgesCrashes`): the client's own simulation is a prediction,
+  (`lunco_physics::JudgesStructure`): the client's own simulation is a prediction,
   and a crash it predicted alone would pause the object for good.
+- **The host breaks a joint, clients break it too.** A joint loaded beyond its
+  `physics:breakForce` or `physics:breakTorque` breaks on the host only, by the
+  same rule, and stays broken. `BrokenJointsMsg` carries the whole list, on every
+  change and to a joining peer, and `mirror_host_broken_joints` takes each one
+  out of the client's solver. A client that leaves the host's scene drops this
+  list and the paused systems (`forget_host_verdicts`).
 - **Correction = physics-space, never render-space.** A reconciler that diverges
   does **not** seat the pose or touch `Transform`. It parks the delta in a
   `PendingCorrection` component; `drain_pending_corrections` (FixedUpdate, pre-solve)

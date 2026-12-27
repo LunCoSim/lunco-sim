@@ -1092,12 +1092,12 @@ pub fn maintain_owned_locally(
     }
 }
 
-/// Client-only: leave the judgement of crashes to the host.
-pub fn bind_crash_judgement(
+/// Client-only: leave the judgement of crashes and broken joints to the host.
+pub fn bind_structural_judgement(
     role: Res<lunco_core_session::NetworkRole>,
-    mut judges: ResMut<lunco_physics::JudgesCrashes>,
+    mut judges: ResMut<lunco_physics::JudgesStructure>,
 ) {
-    judges.set_if_neq(lunco_physics::JudgesCrashes(!matches!(
+    judges.set_if_neq(lunco_physics::JudgesStructure(!matches!(
         *role,
         lunco_core_session::NetworkRole::Client
     )));
@@ -1160,6 +1160,38 @@ pub fn mirror_host_pauses(
                 &mut commands,
             );
         }
+    }
+}
+
+/// Client-only: break the joints that broke on the host
+/// ([`crate::session::HostBrokenJoints`]). A broken joint stays broken, so there
+/// is nothing to undo. A joint this client has not spawned yet is broken in the
+/// frame it appears.
+pub fn mirror_host_broken_joints(
+    role: Res<lunco_core_session::NetworkRole>,
+    broken: Res<crate::session::HostBrokenJoints>,
+    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    q_whole: Query<
+        (),
+        (
+            With<lunco_physics::PhysicsJointLink>,
+            Without<lunco_physics::JointBroken>,
+        ),
+    >,
+    mut commands: Commands,
+) {
+    if !matches!(*role, lunco_core_session::NetworkRole::Client) {
+        return;
+    }
+    for gid in &broken.0 {
+        let Some(joint) = registry
+            .resolve(&lunco_core::GlobalEntityId::from_raw(*gid))
+            .filter(|joint| q_whole.contains(*joint))
+        else {
+            continue;
+        };
+        info!("[predict] joint {gid} broke on the host");
+        lunco_physics::break_joint(joint, &mut commands);
     }
 }
 
@@ -3528,6 +3560,7 @@ pub struct PredictionStateLifecycle<'w> {
     free_predicted: Option<ResMut<'w, FreePredictedStateLog>>,
     host_paused: Option<ResMut<'w, crate::session::HostPausedSystems>>,
     wheel_spins: Option<ResMut<'w, crate::wheel_spin::WheelSpinBuffers>>,
+    broken_joints: Option<ResMut<'w, crate::session::HostBrokenJoints>>,
 }
 impl PredictionStateLifecycle<'_> {
     /// Take the wheel rates the host had at `host_secs`, as `(gid, rad/s)`.
@@ -3548,6 +3581,21 @@ impl PredictionStateLifecycle<'_> {
         if let Some(value) = self.host_paused.as_mut() {
             value.0 = systems;
         }
+    }
+
+    /// Take the host's list of broken joints for [`mirror_host_broken_joints`].
+    pub fn adopt_host_broken_joints(&mut self, joints: Vec<u64>) {
+        if let Some(value) = self.broken_joints.as_mut() {
+            value.0 = joints;
+        }
+    }
+
+    /// Drop what the host said for good about its scene, because this client
+    /// leaves that scene. [`Self::reset`] keeps it: the host does not repeat it
+    /// when the client reloads the same scene.
+    pub fn forget_host_verdicts(&mut self) {
+        self.adopt_host_pauses(Vec::new());
+        self.adopt_host_broken_joints(Vec::new());
     }
 
     pub fn reset(&mut self) {
@@ -3630,10 +3678,11 @@ impl Plugin for NetcodePredictionPlugin {
         app.init_resource::<PredictionStepClock>();
         app.init_resource::<FreePredictedStateLog>();
         app.init_resource::<crate::session::HostPausedSystems>();
-        app.init_resource::<lunco_physics::JudgesCrashes>();
+        app.init_resource::<crate::session::HostBrokenJoints>();
+        app.init_resource::<lunco_physics::JudgesStructure>();
         app.add_systems(
             PreUpdate,
-            bind_crash_judgement
+            bind_structural_judgement
                 .run_if(resource_exists_and_changed::<lunco_core_session::NetworkRole>),
         );
         app.init_resource::<ProxyPlaybackClock>();
@@ -3672,6 +3721,7 @@ impl Plugin for NetcodePredictionPlugin {
                 // Before the prediction membership below, which leaves a
                 // paused body to the host.
                 mirror_host_pauses,
+                mirror_host_broken_joints,
                 maintain_owned_locally,
                 // Mirror the root's `OwnedLocally` onto the owned vehicle's links
                 // so the rover you drive runs local physics on every body. After
@@ -5324,12 +5374,47 @@ mod pose_write_tests {
         let lead = VisualLeadSettings::default();
         assert!(!simulates_owned(true, true, 10, 11, &lead));
 
-        world.init_resource::<lunco_physics::JudgesCrashes>();
-        world.run_system_once(bind_crash_judgement).unwrap();
-        assert!(!world.resource::<lunco_physics::JudgesCrashes>().0);
+        world.init_resource::<lunco_physics::JudgesStructure>();
+        world.run_system_once(bind_structural_judgement).unwrap();
+        assert!(!world.resource::<lunco_physics::JudgesStructure>().0);
         world.insert_resource(lunco_core_session::NetworkRole::Host);
-        world.run_system_once(bind_crash_judgement).unwrap();
-        assert!(world.resource::<lunco_physics::JudgesCrashes>().0);
+        world.run_system_once(bind_structural_judgement).unwrap();
+        assert!(world.resource::<lunco_physics::JudgesStructure>().0);
+    }
+
+    /// A joint that broke on the host is broken here, and stays out of the solver
+    /// when this client takes over a body it held.
+    #[test]
+    fn a_joint_the_host_broke_is_broken_here_and_stays_so() {
+        let gid = 0x00BB_0005u64;
+        let mut world = World::new();
+        world.insert_resource(lunco_core_session::NetworkRole::Client);
+        world.add_observer(solve_joints_of_simulated_body);
+        let [body0, body1] = [(); 2].map(|_| world.spawn(RigidBody::Kinematic).id());
+        let joint = world
+            .spawn((
+                lunco_physics::PhysicsJointLink { body0, body1 },
+                lunco_core::GlobalEntityId::from_raw(gid),
+            ))
+            .id();
+        registry_with(&mut world, joint, gid);
+        world.run_system_once(hold_followed_joints).unwrap();
+        // A joint this client has not spawned is no error.
+        world.insert_resource(crate::session::HostBrokenJoints(vec![gid, gid + 1]));
+        world.run_system_once(mirror_host_broken_joints).unwrap();
+        assert!(world.entity(joint).contains::<lunco_physics::JointBroken>());
+
+        let reported = world
+            .run_system_once(|broken: crate::session::BrokenJoints| {
+                crate::session::broken_joint_ids(&broken)
+            })
+            .unwrap();
+        assert_eq!(reported, [gid]);
+
+        world.entity_mut(body1).insert(RigidBody::Dynamic);
+        world.flush();
+        assert!(!world.entity(joint).contains::<FollowedJoint>());
+        assert!(world.entity(joint).contains::<JointDisabled>());
     }
 
     /// A steady turn of the velocity continues, by the smaller of the two last

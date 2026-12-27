@@ -63,13 +63,13 @@ impl SceneResource for CrashSettings {
     }
 }
 
-/// Whether this peer decides that a body crashed. A client of a session does
-/// not: a crash pauses an object for good, and the client's own simulation of a
-/// body is a prediction the host may not confirm. The host's pause reaches it.
+/// Whether this peer decides that a body crashed or a joint broke. A client of
+/// a session does not: neither can be undone, and the client's own simulation is
+/// a prediction the host may not confirm. The host's verdicts reach it.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct JudgesCrashes(pub bool);
+pub struct JudgesStructure(pub bool);
 
-impl Default for JudgesCrashes {
+impl Default for JudgesStructure {
     fn default() -> Self {
         Self(true)
     }
@@ -515,6 +515,13 @@ fn shape_contact_constraints(
     }
 }
 
+/// Take a joint out of the solver for good.
+pub fn break_joint(joint: Entity, commands: &mut Commands) {
+    commands
+        .entity(joint)
+        .try_insert((JointDisabled, JointBroken, PhysicsObjectPaused));
+}
+
 /// Break every joint whose measured reaction exceeds its authored limits.
 fn break_overloaded_joints(
     joints: Query<
@@ -550,9 +557,7 @@ fn break_overloaded_joints(
         let label = name.map_or_else(|| format!("joint {joint}"), |name| name.as_str().to_owned());
         let detail = format!("{label} broke under {reason}");
         warn!("[physics] {detail}");
-        commands
-            .entity(joint)
-            .try_insert((JointDisabled, JointBroken, PhysicsObjectPaused));
+        break_joint(joint, &mut commands);
         commands.trigger(TelemetryEvent {
             name: "physics.joint-broken".to_owned(),
             source: id.map_or(0, |id| id.get()),
@@ -637,7 +642,7 @@ impl Plugin for StructuralLimitsPlugin {
     fn build(&self, app: &mut App) {
         app.init_scene_resource::<CrashSettings>()
             .init_resource::<ArrestedThisStep>()
-            .init_resource::<JudgesCrashes>()
+            .init_resource::<JudgesStructure>()
             .register_type::<CrashSettings>()
             .register_type::<StructuralLimits>()
             .register_type::<MaxContactImpulse>()
@@ -649,7 +654,7 @@ impl Plugin for StructuralLimitsPlugin {
                 PhysicsSchedule,
                 arrest_crashes
                     .run_if(resource_exists::<ContactGraph>)
-                    .run_if(|judges: Res<JudgesCrashes>| judges.0)
+                    .run_if(|judges: Res<JudgesStructure>| judges.0)
                     .in_set(avian3d::collision::narrow_phase::NarrowPhaseSystems::Last),
             )
             .add_systems(
@@ -664,7 +669,7 @@ impl Plugin for StructuralLimitsPlugin {
             .add_systems(
                 PhysicsSchedule,
                 (
-                    break_overloaded_joints,
+                    break_overloaded_joints.run_if(|judges: Res<JudgesStructure>| judges.0),
                     report_contact_forces.run_if(resource_exists::<ContactGraph>),
                 )
                     .run_if(|time: Res<Time<Physics>>| !time.is_paused())

@@ -237,7 +237,7 @@ pub struct DespawnReplicationMsg {
 /// Current positional codec and ordered-control contract.
 /// Bump for wire shape or semantics changes, including command input ordering.
 /// Only this exact version may enter a session.
-pub const WIRE_VERSION: u32 = 13;
+pub const WIRE_VERSION: u32 = 14;
 
 fn validate_wire_version(version: u32) -> Result<(), String> {
     if version != WIRE_VERSION {
@@ -647,6 +647,8 @@ pub enum SyncEnvelope {
     PausedSystems(PausedSystemsMsg),
     /// Host → clients: how the wheels of the vehicles in a peer's interest turn.
     WheelSpins(WheelSpinMsg),
+    /// Host → clients: the joints that broke on the host.
+    BrokenJoints(BrokenJointsMsg),
 }
 
 /// Host → the client that sent a command: the host did not apply it, and why.
@@ -700,6 +702,15 @@ pub fn paused_system_entries(
             }
         })
         .collect()
+}
+
+/// Host → clients: every joint that broke on the host. The whole list, sent to a
+/// joining peer and on every change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrokenJointsMsg {
+    pub scope: crate::scope::WireSceneScope,
+    /// The joints' stable identities, in order.
+    pub joints: Vec<u64>,
 }
 
 /// Host → clients: whether the session's simulation is playing and at what
@@ -1774,6 +1785,7 @@ pub fn drain_sync_inbox(
             SyncEnvelope::JournalBatch(messages) => messages.first().map(|message| message.scope),
             SyncEnvelope::RunStatus(message) => Some(message.scope),
             SyncEnvelope::PausedSystems(message) => Some(message.scope),
+            SyncEnvelope::BrokenJoints(message) => Some(message.scope),
             _ => None,
         };
         if *role == NetworkRole::Client {
@@ -2056,6 +2068,15 @@ pub fn drain_sync_inbox(
                     })
                     .collect();
                 ctx.scenario.prediction.adopt_host_pauses(systems);
+            }
+            SyncEnvelope::BrokenJoints(message) => {
+                // Authority: only the host decides that a joint broke.
+                if role.is_host() {
+                    continue;
+                }
+                ctx.scenario
+                    .prediction
+                    .adopt_host_broken_joints(message.joints);
             }
             SyncEnvelope::TimeTransport(report) => {
                 // Authority: only the host reports the session transport.
@@ -4796,6 +4817,19 @@ mod codec_roundtrip {
         );
         match deserialize_env(&bytes) {
             Some(SyncEnvelope::WheelSpins(decoded)) => assert_eq!(decoded, message),
+            other => panic!("unexpected envelope {other:?}"),
+        }
+    }
+
+    #[test]
+    fn broken_joints_roundtrip() {
+        let message = BrokenJointsMsg {
+            scope: crate::scope::WireSceneScope::Twin { mount_id: 3 },
+            joints: vec![2, 9],
+        };
+        let bytes = serialize_env(&SyncEnvelope::BrokenJoints(message.clone())).unwrap();
+        match deserialize_env(&bytes) {
+            Some(SyncEnvelope::BrokenJoints(decoded)) => assert_eq!(decoded, message),
             other => panic!("unexpected envelope {other:?}"),
         }
     }
