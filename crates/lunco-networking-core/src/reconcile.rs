@@ -20,10 +20,16 @@ use bevy::math::{Quat, Vec3};
 /// truth for the thresholds the live system uses.
 #[derive(Clone, Copy, Debug)]
 pub struct ReconcileParams {
-    /// Below this positional error (m) between prediction-at-the-acked-seq and
-    /// authority, the prediction is "correct" and we do **nothing** — no pull,
-    /// no rubber-band. Only genuine divergence past this is reconciled.
+    /// Positional error (m) tolerated on a body the host has at rest. Below the
+    /// tolerance the prediction is "correct" and we do **nothing** — no pull,
+    /// no rubber-band. Only genuine divergence past it is reconciled.
     pub eps_pos: f32,
+    /// Further tolerance per unit of the host's speed (s): how far the
+    /// prediction may run ahead of or behind the host along its path. The
+    /// tolerance closes as the body slows, so what the prediction gathered
+    /// under way is corrected while the body still moves and it comes to rest
+    /// where the host has it.
+    pub eps_lead_secs: f32,
     /// Angular tolerance (rad, ≈1.7°) for the same "prediction correct" test.
     pub eps_rot: f32,
     /// Beyond this positional divergence (m) the prediction has grossly desynced
@@ -40,12 +46,13 @@ impl Default for ReconcileParams {
     fn default() -> Self {
         Self {
             // Dead-zone. The comparison is made at the same instant on both
-            // timelines, so what is left is the real prediction error: a few
-            // millimetres of wire quantization on a rover that tracks the host,
-            // growing by about half a percent of the distance driven. Below the
-            // dead-zone nothing is corrected; above it the error is drained in
-            // small steps.
-            eps_pos: 0.03,
+            // timelines, so what is left is the real prediction error. A rover
+            // taken over from its proxy accelerates about 20 mm/s behind the
+            // host's, and one fixed tick more or less of a held input is 16 ms
+            // of travel. Below the dead-zone nothing is corrected; above it
+            // the error is drained in small steps.
+            eps_pos: 0.003,
+            eps_lead_secs: 0.010,
             eps_rot: 0.02, // ≈1.1°
             snap_pos: 6.0,
             blend: 0.3,
@@ -65,10 +72,17 @@ pub enum Reconciliation {
     Snap { pos: Vec3, rot: Quat },
 }
 
+impl ReconcileParams {
+    /// The positional error (m) tolerated on a body the host has at `speed` (m/s).
+    pub fn pos_tolerance(&self, speed: f32) -> f32 {
+        self.eps_pos + self.eps_lead_secs * speed
+    }
+}
+
 /// Decide how to reconcile, comparing the **prediction at the acked seq**
 /// (`predicted_*`) against the **authoritative state at that same seq**
-/// (`auth_*`), then expressing any correction relative to the body's **present**
-/// pose (`current_*`).
+/// (`auth_*`, the host's speed there being `auth_speed`), then expressing any
+/// correction relative to the body's **present** pose (`current_*`).
 ///
 /// Comparing at the same seq is load-bearing: a correct prediction yields a
 /// near-zero error even though `current` has advanced well past `auth` (the
@@ -82,6 +96,7 @@ pub fn reconcile_decision(
     current_rot: Quat,
     auth_pos: Vec3,
     auth_rot: Quat,
+    auth_speed: f32,
     p: ReconcileParams,
 ) -> Reconciliation {
     let err_pos = auth_pos - predicted_pos;
@@ -93,7 +108,7 @@ pub fn reconcile_decision(
     let angle = err_rot.to_axis_angle().1.abs();
 
     // COMMON CASE: prediction matched authority → leave the body alone.
-    if dist < p.eps_pos && angle < p.eps_rot {
+    if dist < p.pos_tolerance(auth_speed) && angle < p.eps_rot {
         return Reconciliation::InSync;
     }
     // GROSS DESYNC: hard-snap the present fully to authority.
@@ -125,7 +140,7 @@ mod tests {
     #[test]
     fn in_sync_even_with_a_large_latency_lead() {
         let predicted = Vec3::new(10.0, 0.0, 0.0);
-        let auth = Vec3::new(10.01, 0.0, 0.0); // within eps_pos of prediction
+        let auth = Vec3::new(10.01, 0.0, 0.0); // within the tolerance at 3 m/s
         let current = Vec3::new(25.0, 0.0, 0.0); // moved 15 m ahead since the ack
         let r = reconcile_decision(
             predicted,
@@ -134,9 +149,45 @@ mod tests {
             Quat::IDENTITY,
             auth,
             Quat::IDENTITY,
+            3.0,
             p(),
         );
         assert_eq!(r, Reconciliation::InSync);
+    }
+
+    /// The tolerance closes as the host's body slows: an error that is left
+    /// alone under way is corrected once the body is at rest.
+    #[test]
+    fn the_same_error_is_corrected_once_the_host_is_at_rest() {
+        let decide = |speed: f32| {
+            reconcile_decision(
+                Vec3::ZERO,
+                Quat::IDENTITY,
+                Vec3::ZERO,
+                Quat::IDENTITY,
+                Vec3::new(0.02, 0.0, 0.0),
+                Quat::IDENTITY,
+                speed,
+                p(),
+            )
+        };
+        assert_eq!(decide(3.0), Reconciliation::InSync);
+        assert!(matches!(decide(0.5), Reconciliation::Correct { .. }));
+        assert!(matches!(decide(0.0), Reconciliation::Correct { .. }));
+        // At rest only a few millimetres are left alone.
+        assert_eq!(
+            reconcile_decision(
+                Vec3::ZERO,
+                Quat::IDENTITY,
+                Vec3::ZERO,
+                Quat::IDENTITY,
+                Vec3::new(0.002, 0.0, 0.0),
+                Quat::IDENTITY,
+                0.0,
+                p(),
+            ),
+            Reconciliation::InSync
+        );
     }
 
     /// A genuine small mispredict nudges the present by `blend * err` — it does
@@ -153,6 +204,7 @@ mod tests {
             Quat::IDENTITY,
             auth,
             Quat::IDENTITY,
+            0.0,
             p(),
         ) {
             Reconciliation::Correct { pos, .. } => {
@@ -174,6 +226,7 @@ mod tests {
             Quat::IDENTITY,
             Vec3::new(50.0, 0.0, 0.0), // >> snap_pos
             Quat::IDENTITY,
+            0.0,
             p(),
         );
         assert_eq!(
@@ -199,17 +252,19 @@ mod tests {
             Quat::IDENTITY,
             auth,
             Quat::IDENTITY,
+            0.0,
             p(),
         );
         assert!(matches!(big, Reconciliation::Correct { .. }));
         // once the prediction lands within eps of auth → InSync
         let converged = reconcile_decision(
-            Vec3::new(1.99, 0.0, 0.0),
+            Vec3::new(1.999, 0.0, 0.0),
             Quat::IDENTITY,
             current,
             Quat::IDENTITY,
             auth,
             Quat::IDENTITY,
+            0.0,
             p(),
         );
         assert_eq!(converged, Reconciliation::InSync);
@@ -227,6 +282,7 @@ mod tests {
             Quat::IDENTITY,
             Vec3::ZERO,
             auth_rot,
+            0.0,
             p(),
         ) {
             Reconciliation::Correct { rot, .. } => {
