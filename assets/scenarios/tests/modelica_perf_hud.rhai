@@ -1,5 +1,6 @@
 // @timing presentation
 // Run on an admitted Modelica scene; retained across the negative clear case.
+// The performance meter samples real time, so the waits are in real seconds.
 fn simulation_dependencies(me, ctx) {
     #{modelica_entities: [], entity_reads: [], entity_writes: [],
       query_reads: ["ReadExposures", "GetReadiness", "ListTelemetryChannels", "QueryTelemetryHistory"], required_inputs: []}
@@ -13,14 +14,14 @@ fn on_start(me, params) {
     this.participants = params.participants;
     this.checks = [];
     this.phase = 0;
-    this.since = clock_snapshot().wall_elapsed_s;
+    this.since = timestamp();
     this.done = false;
     cmd("SetTimeTransport", #{playing: true, rate: 1.0});
 }
 
 fn on_tick(me, ctx) {
     if this.done { return; }
-    let elapsed = clock_snapshot().wall_elapsed_s - this.since;
+    let elapsed = this.since.elapsed;
     if elapsed < 3.0 { return; }
     let value = health();
     if this.phase == 0 {
@@ -65,7 +66,7 @@ fn on_tick(me, ctx) {
         }
         cmd("SetTimeTransport", #{playing: false, rate: 1.0});
         this.phase = 1;
-        this.since = clock_snapshot().wall_elapsed_s;
+        this.since = timestamp();
     } else if this.phase == 1 {
         this.checks.push(t_true(value.modelica_worker_ms_per_physics_step == (),
             "paused physics retains a Modelica cost per step without completed physics steps"));
@@ -73,7 +74,7 @@ fn on_tick(me, ctx) {
             "an idle worker publishes a mean for an empty sample window"));
         cmd("ClearScene", #{});
         this.phase = 2;
-        this.since = clock_snapshot().wall_elapsed_s;
+        this.since = timestamp();
     } else {
         let ready = query("GetReadiness", #{}).ready;
         if !ready && elapsed < 15.0 { return; }

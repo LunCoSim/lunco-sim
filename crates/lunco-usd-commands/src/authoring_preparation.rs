@@ -15,6 +15,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 type Commit = Box<dyn FnOnce(&mut World) -> Result<Ack, String> + Send + Sync>;
 
+/// How many times one edit is prepared again because the stage that composes
+/// its document changed while the worker ran.
+const MAX_STAGE_CHANGES: u32 = 8;
+
 #[derive(Clone, Copy)]
 enum OperationLifetime {
     Document,
@@ -82,7 +86,9 @@ impl DocumentLease {
         matches!(self.lifetime, OperationLifetime::Scene(_))
     }
 
-    pub(super) fn is_current(&self, world: &World) -> bool {
+    /// Whether the document is the one captured: open, unedited, under the same
+    /// origin, owner and scene. The stage that composes it may have changed.
+    fn holds_document(&self, world: &World) -> bool {
         let Some(host) = world
             .resource::<DocumentRegistry<UsdDocument>>()
             .host(self.owner.document)
@@ -91,8 +97,6 @@ impl DocumentLease {
         };
         let document = host.document();
         let replication = lunco_core_session::current_replication_owner_in(world);
-        let canonical =
-            lunco_usd_bevy_twin::canonical_stage_for_document(world, self.owner.document);
         let lifetime_current = match self.lifetime {
             OperationLifetime::Document => true,
             OperationLifetime::Scene(generation) => {
@@ -115,6 +119,13 @@ impl DocumentLease {
                 document.runtime_revision(),
                 document.view_revision(),
             ) == self.revisions
+    }
+
+    /// Whether the document holds and the same stage content composes it.
+    pub(super) fn is_current(&self, world: &World) -> bool {
+        let canonical =
+            lunco_usd_bevy_twin::canonical_stage_for_document(world, self.owner.document);
+        self.holds_document(world)
             && world
                 .get_resource::<lunco_usd_bevy_twin::DocBackedTwinScenes>()
                 .and_then(|backed| {
@@ -126,16 +137,23 @@ impl DocumentLease {
     }
 }
 
+/// An edit command and the reply it owes. `commit` runs at most once.
+struct EditRequest {
+    ops: Vec<UsdOp>,
+    command_id: Option<u64>,
+    correlation_id: Option<u64>,
+    /// Preparations already dropped because the composing stage changed.
+    stage_changes: u32,
+    commit: Commit,
+}
+
 struct PendingEdit {
     lease: DocumentLease,
     operation: u64,
     key: AsyncWorkKey,
-    command_id: Option<u64>,
-    correlation_id: Option<u64>,
-    commit: Commit,
+    request: EditRequest,
     /// Composes an opened document and commits no edit.
     composes_only: bool,
-    snapshot: UsdDocument,
     completion: Arc<Mutex<Option<Result<StageRecipe, String>>>>,
 }
 
@@ -246,8 +264,8 @@ fn finish(world: &mut World, edit: PendingEdit, result: Result<Ack, String>) {
     }
     finish_command_result(
         world,
-        edit.command_id,
-        edit.correlation_id,
+        edit.request.command_id,
+        edit.request.correlation_id,
         result,
         ApiErrorCode::CommandRejected,
     );
@@ -374,11 +392,32 @@ fn drain(world: &mut World) {
                 prepare_unstaged_document(world, edit.lease.document());
                 continue;
             }
-            finish(
-                world,
-                edit,
-                Err("USD edit preparation has a retired or changed document/stage lease".into()),
-            );
+            if !edit.lease.holds_document(world) {
+                finish(
+                    world,
+                    edit,
+                    Err(
+                        "USD edit preparation has a retired or changed document/stage lease".into(),
+                    ),
+                );
+                continue;
+            }
+            if edit.request.stage_changes >= MAX_STAGE_CHANGES {
+                let error = format!(
+                    "USD document {} was not edited: the stage composing it changed during each of {} preparations",
+                    edit.lease.document(),
+                    edit.request.stage_changes + 1
+                );
+                finish(world, edit, Err(error));
+                continue;
+            }
+            // Only the composing stage changed, as when a preview mounts a
+            // document that was just opened. The edit is judged against the
+            // stage that composes the document now.
+            release(world, edit.operation);
+            let mut request = edit.request;
+            request.stage_changes += 1;
+            admit(world, edit.lease.document(), request);
             continue;
         }
         let recipe = match result {
@@ -394,31 +433,34 @@ fn drain(world: &mut World) {
                 edit.lease.document()
             );
         }
-        world
-            .resource_mut::<DocumentRegistry<UsdDocument>>()
-            .host_mut(edit.lease.document())
-            .expect("validated document lease")
-            .document_mut()
-            .set_authoring_recipe(edit.lease.recipe_revision, Some(recipe));
         let PendingEdit {
             lease,
-            command_id,
-            correlation_id,
-            commit,
+            request:
+                EditRequest {
+                    command_id,
+                    correlation_id,
+                    commit,
+                    ..
+                },
             operation,
-            snapshot,
             ..
         } = edit;
+        let mut registry = world.resource_mut::<DocumentRegistry<UsdDocument>>();
+        let document = registry
+            .host_mut(lease.document())
+            .expect("validated document lease")
+            .document_mut();
+        let previous_revision = document.authoring_recipe_revision();
+        let previous_recipe = document.authoring_recipe().cloned();
+        document.set_authoring_recipe(lease.recipe_revision, Some(recipe));
         let result = commit(world);
         if result.is_err() {
             if let Some(host) = world
                 .resource_mut::<DocumentRegistry<UsdDocument>>()
                 .host_mut(lease.document())
             {
-                host.document_mut().set_authoring_recipe(
-                    snapshot.authoring_recipe_revision(),
-                    snapshot.authoring_recipe().cloned(),
-                );
+                host.document_mut()
+                    .set_authoring_recipe(previous_revision, previous_recipe);
             }
         }
         release(world, operation);
@@ -437,7 +479,8 @@ fn drain(world: &mut World) {
 
 /// Prepare newly introduced composition arcs, then execute the original command
 /// once at its owner. An admitted dependency closure can commit immediately.
-/// One in-flight edit per document holds its immutable generation lease.
+/// One in-flight edit per document holds its immutable generation lease; the
+/// automatic composition of an opened document does not occupy that place.
 pub(super) fn run(
     world: &mut World,
     doc: DocumentId,
@@ -446,55 +489,43 @@ pub(super) fn run(
     correlation_id: Option<u64>,
     commit: impl FnOnce(&mut World) -> Result<Ack, String> + Send + Sync + 'static,
 ) {
-    let preparation = capture(world, doc, ops);
-    let (document, root_id, missing) = match preparation {
-        Ok(Some(capture)) => capture,
-        Ok(None) => {
-            let result = commit(world);
-            if let Err(error) = &result {
-                warn!("[UsdAuthoringPreparation] {error}");
-            }
-            finish_command_result(
-                world,
-                command_id,
-                correlation_id,
-                result,
-                ApiErrorCode::CommandRejected,
-            );
-            return;
-        }
-        Err(error) => {
-            warn!("[UsdAuthoringPreparation] {error}");
-            finish_command_result(
-                world,
-                command_id,
-                correlation_id,
-                Err(error),
-                ApiErrorCode::CommandRejected,
-            );
-            return;
-        }
-    };
-    let result = submit(
+    admit(
         world,
         doc,
-        document,
-        root_id,
-        missing,
-        command_id,
-        correlation_id,
-        Box::new(commit),
-    );
-    if let Err(error) = result {
-        warn!("[UsdAuthoringPreparation] {error}");
-        finish_command_result(
-            world,
+        EditRequest {
+            ops: ops.to_vec(),
             command_id,
             correlation_id,
-            Err(error),
-            ApiErrorCode::CommandRejected,
-        );
+            stage_changes: 0,
+            commit: Box::new(commit),
+        },
+    );
+}
+
+/// Commit the request now when its dependencies are at hand, otherwise hand it
+/// to the preparation worker.
+fn admit(world: &mut World, doc: DocumentId, request: EditRequest) {
+    let (command_id, correlation_id) = (request.command_id, request.correlation_id);
+    let result = match capture(world, doc, &request.ops) {
+        Ok(Some((document, root_id, missing))) => {
+            match submit(world, doc, document, root_id, missing, request) {
+                Ok(()) => return,
+                Err(error) => Err(error),
+            }
+        }
+        Ok(None) => (request.commit)(world),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = &result {
+        warn!("[UsdAuthoringPreparation] {error}");
     }
+    finish_command_result(
+        world,
+        command_id,
+        correlation_id,
+        result,
+        ApiErrorCode::CommandRejected,
+    );
 }
 
 fn capture(
@@ -506,7 +537,7 @@ fn capture(
         .resource::<PendingAuthoring>()
         .edits
         .values()
-        .any(|edit| edit.lease.document() == doc)
+        .any(|edit| edit.lease.document() == doc && !edit.composes_only)
     {
         return Err(format!(
             "USD document {doc} already has an edit awaiting dependency preparation"
@@ -625,9 +656,7 @@ fn submit(
     document: UsdDocument,
     root_id: String,
     missing: BTreeSet<String>,
-    command_id: Option<u64>,
-    correlation_id: Option<u64>,
-    commit: Commit,
+    request: EditRequest,
 ) -> Result<(), String> {
     let (assets_root, twin_root) = match document.origin() {
         DocumentOrigin::File { path, .. } => {
@@ -640,7 +669,6 @@ fn submit(
         ),
     };
     let lease = DocumentLease::capture(world, doc)?;
-    let worker_document = document.clone();
     let generation = lease.generation;
     let authoritative = lease
         .stage
@@ -670,7 +698,7 @@ fn submit(
         .resource_mut::<AsyncWorkAdmission>()
         .submit_ordered(priority, key, operation, move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let recipe = worker_document
+                let recipe = document
                     .stage_recipe(&root_id, true)
                     .map_err(|error| error.to_string())?;
                 prepare(recipe, missing, assets_root.as_deref(), twin_root.as_ref())
@@ -692,11 +720,8 @@ fn submit(
             lease,
             operation,
             key,
-            command_id,
-            correlation_id,
-            commit,
+            request,
             composes_only: false,
-            snapshot: document,
             completion,
         },
     );
@@ -721,9 +746,7 @@ fn submit(
     _document: UsdDocument,
     _root_id: String,
     _missing: BTreeSet<String>,
-    _command_id: Option<u64>,
-    _correlation_id: Option<u64>,
-    _commit: Commit,
+    _request: EditRequest,
 ) -> Result<(), String> {
     Err("USD dependency preparation requires the native worker transport".into())
 }
@@ -776,6 +799,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_changed_stage_keeps_the_document_and_a_changed_document_does_not() {
+        let mut app = App::new();
+        app.init_resource::<DocumentRegistry<UsdDocument>>();
+        let doc = app
+            .world_mut()
+            .resource_mut::<DocumentRegistry<UsdDocument>>()
+            .allocate(
+                "#usda 1.0\ndef Xform \"Scratch\" {}\n".into(),
+                lunco_doc::PathlessOrigin::untitled("scratch.usda"),
+            );
+        let mut lease = DocumentLease::capture(app.world(), doc).unwrap();
+        assert!(lease.holds_document(app.world()) && lease.is_current(app.world()));
+        lease.stage_identity = Some(1);
+        lease.recipe_revision = Some((1, 1));
+        assert!(lease.holds_document(app.world()) && !lease.is_current(app.world()));
+
+        let mut lease = DocumentLease::capture(app.world(), doc).unwrap();
+        lease.generation += 1;
+        assert!(!lease.holds_document(app.world()) && !lease.is_current(app.world()));
+    }
+
+    #[test]
     fn independent_document_work_keeps_its_completion_across_scene_teardown() {
         let mut app = App::new();
         app.init_resource::<AsyncWorkAdmission>()
@@ -792,13 +837,6 @@ mod tests {
             );
         let lease = DocumentLease::capture(app.world(), doc).unwrap();
         assert!(!lease.is_scene_owned());
-        let snapshot = app
-            .world()
-            .resource::<DocumentRegistry<UsdDocument>>()
-            .host(doc)
-            .unwrap()
-            .document()
-            .clone();
         let committed = Arc::new(AtomicBool::new(false));
         let committed_result = committed.clone();
         let completion = Arc::new(Mutex::new(None));
@@ -810,7 +848,6 @@ mod tests {
             1,
             PendingEdit {
                 lease,
-                snapshot,
                 operation: 1,
                 key: AsyncWorkKey::new(
                     AsyncWorkKind::UsdDocumentAuthoring,
@@ -819,14 +856,18 @@ mod tests {
                     0,
                     1,
                 ),
-                command_id: Some(31),
-                correlation_id: None,
+                request: EditRequest {
+                    ops: Vec::new(),
+                    command_id: Some(31),
+                    correlation_id: None,
+                    stage_changes: 0,
+                    commit: Box::new(move |_| {
+                        committed_result.store(true, Ordering::Release);
+                        Ok(Ack::new(OpId::new()))
+                    }),
+                },
                 completion,
                 composes_only: false,
-                commit: Box::new(move |_| {
-                    committed_result.store(true, Ordering::Release);
-                    Ok(Ack::new(OpId::new()))
-                }),
             },
         );
         lunco_core::run_scene_teardown(app.world_mut());
@@ -903,15 +944,18 @@ mod tests {
                 },
                 operation,
                 key,
-                command_id: Some(23),
-                correlation_id: None,
+                request: EditRequest {
+                    ops: Vec::new(),
+                    command_id: Some(23),
+                    correlation_id: None,
+                    stage_changes: 0,
+                    commit: Box::new(move |_| {
+                        drop(captured);
+                        panic!("retired edit must never commit")
+                    }),
+                },
                 completion,
                 composes_only: false,
-                snapshot: UsdDocument::new(doc, "#usda 1.0\n"),
-                commit: Box::new(move |_| {
-                    drop(captured);
-                    panic!("retired edit must never commit")
-                }),
             },
         );
         lunco_core::run_scene_teardown(app.world_mut());
