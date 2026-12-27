@@ -1,0 +1,13 @@
+#usda 1.0
+(
+    defaultPrim = "MistTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The fog of path_traced_mist, drawn by the rasterizer: its Twin selects the backend."
+)
+
+def Xform "MistTest" (
+    prepend references = @lunco://scenes/tests/path_traced_mist/path_traced_mist.usda@</MistTest>
+)
+{
+}

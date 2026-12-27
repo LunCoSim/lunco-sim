@@ -649,6 +649,22 @@ light from behind that they stop, as in the table above. A scene with a camera
 inside a cloud sets `lunco:surface:drawOrder` itself. Tests: `entry_glow`,
 `smoke_and_mist`.
 
+`mist.wesl` and `smoke.wesl` are media on `outputs:volume`: `mist_field.wesl` and
+`smoke_field.wesl` give the cloud at a point to both renderers. Albedo and phase function are
+those of water droplets, and of mineral dust by the share `far_share` of `smoke.wesl`. The path
+tracer lights them with nothing added. The sheet of flame that a jet spreads over the ground
+emits, so there it lights the cloud itself.
+
+The rasterizer is matched to the path tracer. It finds the light that is scattered once,
+`albedo * illuminance * phase`, and multiplies it by one factor for the light that is
+scattered again. That light has lost its direction, so for a cloud that absorbs nothing the
+factor is `1 + multiple_scattering / (4 pi phase)`: it adds the same light each way. Where the
+albedo is below 1 the added light is less, by the series in `scattered_light`; dust turns
+brown by it. A deep cloud scatters more light again than a thin one, so fog and smoke have a
+value each, `MULTIPLE_SCATTERING_FOG` and `MULTIPLE_SCATTERING_SMOKE`. They are in
+`cloud_light.wesl` and nowhere else, and are measured with the reference clouds of `raster_mist`, `path_traced_mist`, `raster_smoke` and
+`path_traced_smoke`.
+
 ### Even media
 
 A material connects either `outputs:surface` or `outputs:volume`; both is an error
@@ -664,6 +680,48 @@ replace them. The rasterizer scatters the Sun once and casts no shadow of the me
 on surfaces. The inputs, limits and refusals are in
 [Offline recording](../offline-recording.md). Tests: `raster_uniform_medium`,
 `path_traced_uniform_medium`, `path_traced_medium_refused`.
+
+### Media given as functions
+
+A volume shader whose medium changes from place to place declares
+`//!@capability lunco.medium.v1` and, beside its `struct Material`, the two functions
+of `assets/shaders/medium.wesl`:
+
+- `medium_at(position, m) -> MediumSample`: extinction (1/m), asymmetry, albedo and
+  emission (cd/m2 per metre) at a point. The position is in metres of the geometry's
+  local space, from its centre, without the geometry's scale; the lengths in the units
+  are metres of the world;
+- `medium_majorant(m) -> f32`: a limit that the extinction does not exceed anywhere.
+  The closer it is, the fewer steps a path needs.
+
+They read only their arguments, and each loop in them has a constant limit. The
+rasterizer draws the shader's own `fragment`, which should march the same functions; the
+path tracer calls them alone. The terminal is `outputs:volume`; on `outputs:surface` the
+path tracer refuses the prim.
+
+`medium_fields.rs` in `lunco-render-bevy` compiles the functions of every volume shader
+in the scene on the CPU, and writes the module that selects them by number. It replaces
+the source of `media_fields.wesl` in the Bevy fork, and the pipeline of the path tracer
+recompiles. The shaders are ordered by asset path, so equal scenes give equal source. A new
+shader compiles the pipeline again; a new parameter value only writes a buffer.
+
+- The path tracer imports the shader by its asset path. The path needs a source
+  (`lunco://`, a Twin's), and only letters, digits and `_` in its folder and file names.
+- The parameters are those of `struct Material`, up to 512 bytes. The bound is given as
+  for even media.
+- The majorant depends on parameters that change while a scene runs, so the path tracer
+  compares it with the length of each ray, and not at admission.
+- `luncosim --validate` compiles the functions too: no pipeline of a mesh does.
+
+Tests: `path_traced_field_medium`, `path_traced_medium_majorant`,
+`path_traced_medium_refused`.
+
+The rasterizer does not light surfaces with a medium, so an emitting one has a lamp
+beside it. The lamp names the medium in `rel lunco:light:standsFor` (`LunCoLightAPI`), and
+the path tracer leaves the lamp out while it traces that medium. A medium that is hidden or
+empty keeps its lamp. The match is by prim path within one copy of the asset
+(`LightStandsFor` in `lunco-render`, read in `bind_backend`). Tests: `raster_flame_lamp`,
+`path_traced_flame_lamp`, `light_stands_for_lint`.
 
 ### Sunlight in a volume shader
 

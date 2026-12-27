@@ -52,7 +52,7 @@ pub use look::{
     ShaderLook, ShaderLookApplySet, ShaderLookBound, ShaderLookKey, ShaderLookReady,
     ShaderLookSourceInterface, TextureLayer,
 };
-pub use medium::{MediumBound, UNIFORM_MEDIUM_CAPABILITY};
+pub use medium::{FIELD_MEDIUM_CAPABILITY, MediumBound, UNIFORM_MEDIUM_CAPABILITY};
 pub use naming::to_snake_case;
 pub use regolith_detail::RegolithDetail;
 /// Producer of the runtime findings about shaders that cannot be drawn.

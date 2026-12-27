@@ -1,0 +1,13 @@
+#usda 1.0
+(
+    defaultPrim = "SmokeTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The cloud of path_traced_smoke, drawn by the rasterizer: its Twin selects the backend."
+)
+
+def Xform "SmokeTest" (
+    prepend references = @lunco://scenes/tests/path_traced_smoke/path_traced_smoke.usda@</SmokeTest>
+)
+{
+}

@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    defaultPrim = "LightStandsForLint"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "LightStandsForLint" (
+    doc = "Runner of the lint gate for a lamp that names the volume it stands for."
+)
+{
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/light_stands_for_lint.rhai@
+    }
+}

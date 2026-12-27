@@ -267,7 +267,6 @@ def Xform "World"
                 float inputs:scale_y.connect = </World/Engine/Photometry.outputs:envelope_length_m>
                 custom float inputs:translation_y
                 float inputs:translation_y.connect = </World/Engine/Photometry.outputs:envelope_center_y_m>
-                bool lunco:surface:additive = true
                 custom float inputs:bound_radius_m
                 float inputs:bound_radius_m.connect = </World/Engine/Photometry.outputs:envelope_radius_m>
                 custom float inputs:profile_length_m

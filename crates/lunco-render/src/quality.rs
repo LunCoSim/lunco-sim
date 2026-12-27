@@ -1364,6 +1364,11 @@ pub struct LightRangeAuthorship {
 #[derive(Component, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct UndrawnLightTexture;
 
+/// The prim whose emission this lamp gives to surfaces, in a renderer that does
+/// not light them with it. A renderer that does leaves the lamp out.
+#[derive(Component, Clone, PartialEq, Eq, Debug)]
+pub struct LightStandsFor(pub String);
+
 /// Editor-owned preview illumination, independent of USD schema photometry.
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub struct EditorPreviewLight {

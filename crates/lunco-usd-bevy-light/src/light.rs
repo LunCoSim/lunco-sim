@@ -54,7 +54,7 @@
 
 use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
-use lunco_render::{LightRangeAuthorship, UndrawnLightTexture};
+use lunco_render::{LightRangeAuthorship, LightStandsFor, UndrawnLightTexture};
 use lunco_usd_bevy_stage::read::get_attribute_as_vec3;
 use openusd::sdf::Path as SdfPath;
 use openusd_schemas::lux::tokens as ltok;
@@ -509,6 +509,26 @@ pub fn distant_light_illuminance(intensity: f32, normalize: bool, angle_degrees:
     intensity * size_factor
 }
 
+/// The one volume that a local lamp stands for (`LunCoLightAPI`). More than one
+/// target is an authoring error, and the lamp then stands for none.
+fn read_stands_for(
+    reader: &impl lunco_usd_bevy_stage::UsdRead,
+    path: &SdfPath,
+) -> Option<LightStandsFor> {
+    match reader.rel_targets(path, "lunco:light:standsFor").as_slice() {
+        [] => None,
+        [volume] => Some(LightStandsFor(volume.to_string())),
+        targets => {
+            error!(
+                "[usd-bevy] {} has lunco:light:standsFor with {} targets; expected one volume",
+                path.as_str(),
+                targets.len()
+            );
+            None
+        }
+    }
+}
+
 /// If `prim_type` is a supported UsdLux light, attach the corresponding
 /// Bevy light components to `entity` and return `true`. Called from
 /// `instantiate_usd_prim`; the prim's transform/visibility are applied by
@@ -545,6 +565,16 @@ pub fn instantiate_light_prim(
             return false;
         }
     };
+    if matches!(prim_type, Some(ltok::SPHERE_LIGHT | ltok::RECT_LIGHT)) {
+        match read_stands_for(reader, sdf_path) {
+            Some(stands_for) => {
+                commands.entity(entity).try_insert(stands_for);
+            }
+            None => {
+                commands.entity(entity).try_remove::<LightStandsFor>();
+            }
+        }
+    }
     match prim_type {
         Some(ltok::DISTANT_LIGHT) => {
             let Ok(settings) =
@@ -1051,6 +1081,40 @@ def Xform "World"
             read_shadow_distance(&view, &lamp, 1500.0, convention),
             Ok((6.0, true))
         );
+    }
+
+    #[test]
+    fn a_lamp_stands_for_the_one_volume_it_names() {
+        let source = r#"#usda 1.0
+
+def Xform "World"
+{
+    def SphereLight "Free"
+    {
+    }
+    def SphereLight "One"
+    {
+        rel lunco:light:standsFor = </World/Flame>
+    }
+    def SphereLight "Two"
+    {
+        rel lunco:light:standsFor = [</World/Flame>, </World/Free>]
+    }
+    def Cylinder "Flame"
+    {
+    }
+}
+"#;
+        let stage = CanonicalStage::from_recipe(&StageRecipe::from_source("scene.usda", source))
+            .expect("stage builds");
+        let view = stage.view();
+        let read = |path: &str| read_stands_for(&view, &SdfPath::new(path).unwrap());
+        assert_eq!(read("/World/Free"), None);
+        assert_eq!(
+            read("/World/One"),
+            Some(LightStandsFor("/World/Flame".into()))
+        );
+        assert_eq!(read("/World/Two"), None);
     }
 
     #[test]

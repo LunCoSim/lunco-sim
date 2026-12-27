@@ -14,7 +14,8 @@ const STEPS = [
     #{ part: "/White", says: ["`/MediumRefused/White`", "albedo outside 0 to 1"] },
     #{ part: "/OnSurface", says: ["`/MediumRefused/OnSurface`", "on outputs:surface"] },
     #{ part: "/Foreign", says: ["`/MediumRefused/Foreign`", "does not declare the capability"] },
-    #{ part: "/Many", says: ["17 media", "up to 16"] },
+    #{ part: "/Broken", says: ["`/MediumRefused/Broken`", "path_traced_medium_refused/broken_field.wesl:13: "] },
+    #{ part: "/Many", says: ["33 media", "up to 32"] },
     #{ part: "/Fine", says: [] },
 ];
 const SETTLE_FRAMES = 60;

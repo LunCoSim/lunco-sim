@@ -69,7 +69,19 @@ def Xform "MediumRefused" (
             def Shader "Shader"
             {
                 uniform token info:implementationSource = "sourceAsset"
-                uniform asset info:wesl:sourceAsset = @lunco://shaders/mist.wesl@
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/volume_resolution_probe.wesl@
+                token outputs:volume
+            }
+        }
+        def Material "Broken"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </MediumRefused/Looks/Broken/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://scenes/tests/path_traced_medium_refused/broken_field.wesl@
+                float inputs:extinction = 0.1
                 token outputs:volume
             }
         }
@@ -142,8 +154,18 @@ def Xform "MediumRefused" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         rel material:binding = </MediumRefused/Looks/Foreign>
     }
+    def Sphere "Broken" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "A medium shader whose function does not compile."
+    )
+    {
+        double radius = 2.0
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </MediumRefused/Looks/Broken>
+    }
     def Xform "Many" (
-        doc = "17 media, one more than the path tracer holds."
+        doc = "33 media, one more than the path tracer holds."
     )
     {
         def Sphere "Ball00" (
@@ -160,7 +182,7 @@ def Xform "MediumRefused" (
         )
         {
             double radius = 0.1
-            double3 xformOp:translate = (-1.75, 0, 0)
+            double3 xformOp:translate = (-1.875, 0, 0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             rel material:binding = </MediumRefused/Looks/Fine>
         }
@@ -169,7 +191,7 @@ def Xform "MediumRefused" (
         )
         {
             double radius = 0.1
-            double3 xformOp:translate = (-1.5, 0, 0)
+            double3 xformOp:translate = (-1.75, 0, 0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             rel material:binding = </MediumRefused/Looks/Fine>
         }
@@ -178,7 +200,7 @@ def Xform "MediumRefused" (
         )
         {
             double radius = 0.1
-            double3 xformOp:translate = (-1.25, 0, 0)
+            double3 xformOp:translate = (-1.625, 0, 0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             rel material:binding = </MediumRefused/Looks/Fine>
         }
@@ -187,7 +209,7 @@ def Xform "MediumRefused" (
         )
         {
             double radius = 0.1
-            double3 xformOp:translate = (-1, 0, 0)
+            double3 xformOp:translate = (-1.5, 0, 0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             rel material:binding = </MediumRefused/Looks/Fine>
         }
@@ -196,7 +218,7 @@ def Xform "MediumRefused" (
         )
         {
             double radius = 0.1
-            double3 xformOp:translate = (-0.75, 0, 0)
+            double3 xformOp:translate = (-1.375, 0, 0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             rel material:binding = </MediumRefused/Looks/Fine>
         }
@@ -205,7 +227,7 @@ def Xform "MediumRefused" (
         )
         {
             double radius = 0.1
-            double3 xformOp:translate = (-0.5, 0, 0)
+            double3 xformOp:translate = (-1.25, 0, 0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             rel material:binding = </MediumRefused/Looks/Fine>
         }
@@ -214,7 +236,7 @@ def Xform "MediumRefused" (
         )
         {
             double radius = 0.1
-            double3 xformOp:translate = (-0.25, 0, 0)
+            double3 xformOp:translate = (-1.125, 0, 0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             rel material:binding = </MediumRefused/Looks/Fine>
         }
@@ -223,7 +245,7 @@ def Xform "MediumRefused" (
         )
         {
             double radius = 0.1
-            double3 xformOp:translate = (0, 0, 0)
+            double3 xformOp:translate = (-1, 0, 0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             rel material:binding = </MediumRefused/Looks/Fine>
         }
@@ -232,7 +254,7 @@ def Xform "MediumRefused" (
         )
         {
             double radius = 0.1
-            double3 xformOp:translate = (0.25, 0, 0)
+            double3 xformOp:translate = (-0.875, 0, 0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             rel material:binding = </MediumRefused/Looks/Fine>
         }
@@ -241,7 +263,7 @@ def Xform "MediumRefused" (
         )
         {
             double radius = 0.1
-            double3 xformOp:translate = (0.5, 0, 0)
+            double3 xformOp:translate = (-0.75, 0, 0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             rel material:binding = </MediumRefused/Looks/Fine>
         }
@@ -250,7 +272,7 @@ def Xform "MediumRefused" (
         )
         {
             double radius = 0.1
-            double3 xformOp:translate = (0.75, 0, 0)
+            double3 xformOp:translate = (-0.625, 0, 0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             rel material:binding = </MediumRefused/Looks/Fine>
         }
@@ -259,7 +281,7 @@ def Xform "MediumRefused" (
         )
         {
             double radius = 0.1
-            double3 xformOp:translate = (1, 0, 0)
+            double3 xformOp:translate = (-0.5, 0, 0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             rel material:binding = </MediumRefused/Looks/Fine>
         }
@@ -268,7 +290,7 @@ def Xform "MediumRefused" (
         )
         {
             double radius = 0.1
-            double3 xformOp:translate = (1.25, 0, 0)
+            double3 xformOp:translate = (-0.375, 0, 0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             rel material:binding = </MediumRefused/Looks/Fine>
         }
@@ -277,7 +299,7 @@ def Xform "MediumRefused" (
         )
         {
             double radius = 0.1
-            double3 xformOp:translate = (1.5, 0, 0)
+            double3 xformOp:translate = (-0.25, 0, 0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             rel material:binding = </MediumRefused/Looks/Fine>
         }
@@ -286,11 +308,155 @@ def Xform "MediumRefused" (
         )
         {
             double radius = 0.1
-            double3 xformOp:translate = (1.75, 0, 0)
+            double3 xformOp:translate = (-0.125, 0, 0)
             uniform token[] xformOpOrder = ["xformOp:translate"]
             rel material:binding = </MediumRefused/Looks/Fine>
         }
         def Sphere "Ball16" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball17" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (0.125, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball18" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (0.25, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball19" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (0.375, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball20" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (0.5, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball21" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (0.625, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball22" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (0.75, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball23" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (0.875, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball24" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (1, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball25" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (1.125, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball26" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (1.25, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball27" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (1.375, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball28" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (1.5, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball29" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (1.625, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball30" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (1.75, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball31" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (1.875, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball32" (
             prepend apiSchemas = ["MaterialBindingAPI"]
         )
         {

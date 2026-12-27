@@ -13,8 +13,8 @@ def Xform "Engine"
         {
             def Material "Flame_Mat"
             {
-                custom token outputs:surface
-                token outputs:surface.connect = </Engine/Exhaust/Looks/Flame_Mat/Surface.outputs:surface>
+                custom token outputs:volume
+                token outputs:volume.connect = </Engine/Exhaust/Looks/Flame_Mat/Surface.outputs:volume>
                 def Shader "Surface"
                 {
                     float inputs:throttle = 0.0
@@ -25,7 +25,7 @@ def Xform "Engine"
                     float inputs:steps = 128.0
                     float inputs:flicker = 0.9700000286102295
                     color3f inputs:edge_color = (6.0, 6.0, 6.0)
-                    token outputs:surface = ""
+                    token outputs:volume = ""
                     float inputs:fuel_color_r = 1.0
                     float inputs:fuel_color_g = 1.0
                     float inputs:fuel_color_b = 1.0
@@ -62,7 +62,6 @@ def Xform "Engine"
             prepend apiSchemas = ["MaterialBindingAPI"]
         )
         {
-            bool lunco:surface:additive = true
             bool physics:collisionEnabled = false
             float[] primvars:displayOpacity = [0.41999998688697815]
             uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
@@ -112,6 +111,7 @@ def Xform "Engine"
         {
             color3f inputs:color = (1.0, 0.4000000059604645, 0.03999999910593033)
             float lunco:light:range = 25.0
+            rel lunco:light:standsFor = </Engine/Exhaust/Flame>
             bool inputs:shadow:enable = false
             float inputs:light_intensity = 0.0
             float inputs:light_radius = 0.0

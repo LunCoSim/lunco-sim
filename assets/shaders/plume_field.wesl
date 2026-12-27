@@ -67,3 +67,89 @@ fn radial_weight(radial: f32, development: f32, sigma: f32) -> f32 {
 fn segment_visibility(start: f32, width: f32, opaque_exit: f32) -> f32 {
     return clamp((opaque_exit-start)/width,0.0,1.0);
 }
+
+/// What one plume is made of, the same at all of its points.
+struct Plume {
+    bound_radius_m: f32,
+    length_m: f32,
+    exit_radius_m: f32,
+    exit_temperature_k: f32,
+    /// The transported distance, in exit radii.
+    phase: f32,
+    seed: f32,
+    flicker: f32,
+    flicker_scale: f32,
+    core_fraction: f32,
+    /// Width of the bright core far downstream, a share of the plume's.
+    core_width: f32,
+    /// cd/m2 per metre for each W/m3.
+    radiant_to_luminous: f32,
+    fuel: vec3<f32>,
+    core_color: vec3<f32>,
+    edge_color: vec3<f32>,
+    inner_hot_color: vec3<f32>,
+    inner_edge_color: vec3<f32>,
+}
+
+/// The part of a plume between two stations of its profile.
+struct PlumeSpan {
+    /// Shares of the length.
+    node0: f32,
+    node1: f32,
+    radius0: f32,
+    radius1: f32,
+    temperature0: f32,
+    temperature1: f32,
+    /// Logarithms of the emission in W/m3.
+    log_emission0: f32,
+    log_emission1: f32,
+}
+
+/// Where the profile's stations lie: denser near the exit.
+fn plume_node(station: u32) -> f32 {
+    return f32(station*station)/16.0;
+}
+
+/// Light from one point of a span, in cd/m2 per metre. `p` is in the space where the plume is a
+/// cylinder of radius 1 about Y, from y = -0.5 at the exit to 0.5.
+fn plume_emission(p: vec3<f32>, plume: Plume, span: PlumeSpan) -> vec3<f32> {
+    let a=p.y+0.5;
+    let f=clamp((a-span.node0)/(span.node1-span.node0),0.0,1.0);
+    let radius=mix(span.radius0,span.radius1,f);
+    let temperature=mix(span.temperature0,span.temperature1,f);
+    let emission=exp(mix(span.log_emission0,span.log_emission1,f));
+    if length(p.xz)*plume.bound_radius_m>1.15*radius {return vec3<f32>(0.0);}
+    let z=a*plume.length_m;
+    // Both layers leave the entire exit disk. A narrow rendering core is
+    // a downstream optical profile, never a smaller physical nozzle.
+    let development=smoothstep(0.0,4.0*plume.exit_radius_m,z);
+    let sigma=mix(1.0,plume.core_width,development);
+    // Convected spatial texture uses Modelica distance: pause, time scaling
+    // and shutdown share the simulation clock, with no render-clock mirror.
+    let q=vec3<f32>(p.x*plume.bound_radius_m/plume.exit_radius_m,
+        p.z*plume.bound_radius_m/plume.exit_radius_m,z/plume.exit_radius_m-plume.phase);
+    let offset=centerline_offset(z/plume.exit_radius_m,plume.phase,plume.seed,radius,
+        plume.bound_radius_m,plume.flicker,development);
+    let radial=length(p.xz*plume.bound_radius_m-offset)/radius;
+    if radial>=1.0 {return vec3<f32>(0.0);}
+    let n0=periodic_noise(q,1.7,plume.seed);
+    let n1=periodic_noise(q,plume.flicker_scale,plume.seed+53.0);
+    let noise_weight=smoothstep(0.25,0.75,0.7*n0+0.3*n1);
+    let intermittent=noise_weight*noise_weight*noise_weight;
+    // An attached jet has a filled, coherent exit, with increasing
+    // downstream structure. Noise attenuates, never creates radiant power.
+    let texture=mix(1.0,intermittent,clamp(plume.flicker,0.0,1.0)*development);
+    let outer_weight=radial_weight(radial,development,1.0)*(1.0-plume.core_fraction);
+    let inner_weight=radial_weight(radial,development,sigma)*plume.core_fraction;
+    let tail=1.0-smoothstep(0.85,1.0,a);
+    let hot=clamp(temperature/max(1.0,plume.exit_temperature_k),0.0,1.0)*(1.0-radial*radial);
+    let tint=mix(plume.edge_color*plume.fuel,plume.core_color*mix(plume.fuel,vec3<f32>(1.0),0.7),hot);
+    let chroma=tint/max(0.000001,dot(tint,vec3<f32>(0.2126,0.7152,0.0722)));
+    let inner_hot=clamp(temperature/max(1.0,plume.exit_temperature_k),0.0,1.0)
+        *max(0.0,1.0-radial*radial/(sigma*sigma));
+    let inner_tint=mix(plume.inner_edge_color*plume.fuel,
+        plume.inner_hot_color*mix(plume.fuel,vec3<f32>(1.0),0.7),inner_hot);
+    let inner_chroma=inner_tint/max(0.000001,dot(inner_tint,vec3<f32>(0.2126,0.7152,0.0722)));
+    let luminous_emission=emission*plume.radiant_to_luminous;
+    return (chroma*outer_weight+inner_chroma*inner_weight)*luminous_emission*texture*tail;
+}

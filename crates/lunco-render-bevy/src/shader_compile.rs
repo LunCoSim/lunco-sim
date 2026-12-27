@@ -7,6 +7,7 @@
 //! statement that caused it. The renderer uses it to explain a failed
 //! pipeline, and `luncosim --validate` to check a shader without a GPU.
 
+use crate::medium_fields::check_medium_functions;
 use bevy::asset::AssetId;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::shader::{Shader, ShaderDefVal, ShaderImport, ShaderResolver, Source};
@@ -89,6 +90,25 @@ impl ShaderLibrary {
         id: AssetId<Shader>,
         definitions: &[ShaderDefVal],
     ) -> Result<(), ShaderCompileError> {
+        self.compile_checked(id, definitions, |_| Ok(()))
+    }
+
+    /// [`compile`](Self::compile), and refuse a shader whose functions read a
+    /// buffer, texture or other resource.
+    pub(crate) fn compile_without_resources(
+        &self,
+        id: AssetId<Shader>,
+        definitions: &[ShaderDefVal],
+    ) -> Result<(), ShaderCompileError> {
+        self.compile_checked(id, definitions, refuse_resources)
+    }
+
+    fn compile_checked(
+        &self,
+        id: AssetId<Shader>,
+        definitions: &[ShaderDefVal],
+        accept: impl Fn(&naga::Module) -> Result<(), WgslError>,
+    ) -> Result<(), ShaderCompileError> {
         let Some(shader) = self.shaders.get(&id) else {
             return Ok(());
         };
@@ -135,7 +155,7 @@ impl ShaderLibrary {
         let composed = wesl::compile(&main, &options, &resolver)
             .map_err(|error| self.compose_error(shader, &modules, error))?;
         let text = composed.to_string();
-        let Err((offset, reason)) = check_wgsl(&text) else {
+        let Err((offset, reason)) = check_wgsl(&text).and_then(|module| accept(&module)) else {
             return Ok(());
         };
         let (file, line) = offset
@@ -318,7 +338,15 @@ pub fn check_shaders(
         .iter()
         .filter_map(|path| {
             let error = match ids.get(path) {
-                Some(id) => library.compile(*id, &definitions).err()?.to_string(),
+                Some(id) => library
+                    .compile(*id, &definitions)
+                    .map_err(|error| error.to_string())
+                    .and_then(|()| match assets.get(*id) {
+                        // No pipeline of the scene compiles these functions.
+                        Some(shader) => check_medium_functions(&mut library, shader),
+                        None => Ok(()),
+                    })
+                    .err()?,
                 None => format!("{path}: the shader file cannot be read"),
             };
             Some((path.clone(), error))
@@ -452,8 +480,23 @@ fn module_path(import: &ShaderImport) -> Option<ModulePath> {
         .then_some(ModulePath { origin, components })
 }
 
-/// Parse and validate WGSL: the byte of the first error and its reason.
-fn check_wgsl(text: &str) -> Result<(), (Option<usize>, String)> {
+/// The byte of an error in WGSL and its reason.
+type WgslError = (Option<usize>, String);
+
+fn refuse_resources(module: &naga::Module) -> Result<(), WgslError> {
+    let mut variables = module.global_variables.iter();
+    let Some((resource, _)) = variables.find(|(_, variable)| variable.binding.is_some()) else {
+        return Ok(());
+    };
+    let span = module.global_variables.get_span(resource).to_range();
+    Err((
+        span.map(|range| range.start),
+        "the function reads this resource; it may read only its arguments".to_owned(),
+    ))
+}
+
+/// Parse and validate WGSL.
+fn check_wgsl(text: &str) -> Result<naga::Module, WgslError> {
     let module = naga::front::wgsl::parse_str(text).map_err(|error| {
         let offset = error
             .labels()
@@ -466,7 +509,6 @@ fn check_wgsl(text: &str) -> Result<(), (Option<usize>, String)> {
         naga::valid::Capabilities::all(),
     )
     .validate(&module)
-    .map(|_| ())
     .map_err(|error| {
         // Outer spans cover a whole function; the narrowest one is the cause.
         let offset = error
@@ -482,7 +524,8 @@ fn check_wgsl(text: &str) -> Result<(), (Option<usize>, String)> {
             source = cause.source();
         }
         (offset, reason)
-    })
+    })?;
+    Ok(module)
 }
 
 /// The error without the diagnostics that wrap it.
@@ -607,6 +650,37 @@ mod tests {
             &|path| match path {
                 "test://good.wesl" => Some(source("vec4")),
                 "test://bad.wesl" => Some(source("vec3")),
+                _ => None,
+            },
+        );
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(
+            failures[0].1.starts_with("test://bad.wesl:5: "),
+            "{failures:?}"
+        );
+    }
+
+    /// The functions for the path tracer are in no pipeline of a mesh, and a
+    /// shader whose fragment is right does not hide their error.
+    #[test]
+    fn the_functions_of_a_medium_are_checked_without_a_gpu() {
+        let source = |majorant: &str| {
+            format!(
+                "//!@capability lunco.medium.v1
+struct At {{ extinction: f32, asymmetry: f32, albedo: vec3<f32>, emission: vec3<f32> }}
+struct Material {{ density: f32 }}
+fn medium_at(p: vec3<f32>, m: Material) -> At {{ return At(m.density, 0.0, p, p); }}
+fn medium_majorant(m: Material) -> f32 {{ return {majorant}; }}
+@fragment
+fn fragment() -> @location(0) vec4<f32> {{ return vec4(1.0); }}
+"
+            )
+        };
+        let failures = check_shaders(
+            &["test://good.wesl".into(), "test://bad.wesl".into()],
+            &|path| match path {
+                "test://good.wesl" => Some(source("m.density")),
+                "test://bad.wesl" => Some(source("m.thickness")),
                 _ => None,
             },
         );

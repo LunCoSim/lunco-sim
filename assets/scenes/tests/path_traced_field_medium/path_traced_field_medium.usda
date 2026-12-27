@@ -1,0 +1,162 @@
+#usda 1.0
+(
+    defaultPrim = "FieldMedium"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The media of path_traced_uniform_medium beside the same media given as functions of the position. Both must look the same."
+)
+
+def Xform "FieldMedium" (
+    prepend references = @lunco://scenes/tests/path_traced_uniform_medium/path_traced_uniform_medium.usda@</UniformMedium>
+)
+{
+    over "Looks"
+    {
+        # A majorant of twice the extinction: half of the steps meet nothing.
+        def Material "FieldAbsorb2"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </FieldMedium/Looks/FieldAbsorb2/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://scenes/tests/path_traced_field_medium/constant_field.wesl@
+                float inputs:extinction = 2
+                float inputs:asymmetry = 0
+                float inputs:majorant = 2
+                color3f inputs:albedo = (0, 0, 0)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:volume
+            }
+        }
+        def Material "FieldAbsorbHalf"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </FieldMedium/Looks/FieldAbsorbHalf/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://scenes/tests/path_traced_field_medium/constant_field.wesl@
+                float inputs:extinction = 0.5
+                float inputs:asymmetry = 0
+                float inputs:majorant = 2
+                color3f inputs:albedo = (0, 0, 0)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:volume
+            }
+        }
+        def Material "FieldHazeBack"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </FieldMedium/Looks/FieldHazeBack/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://scenes/tests/path_traced_field_medium/constant_field.wesl@
+                float inputs:extinction = 0.1
+                float inputs:asymmetry = -0.5
+                float inputs:majorant = 2
+                color3f inputs:albedo = (0.01666667, 0.01666667, 0.01666667)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:volume
+            }
+        }
+        def Material "FieldGlow"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </FieldMedium/Looks/FieldGlow/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://scenes/tests/path_traced_field_medium/constant_field.wesl@
+                float inputs:extinction = 0
+                float inputs:asymmetry = 0
+                float inputs:majorant = 2
+                color3f inputs:albedo = (0, 0, 0)
+                color3f inputs:emission = (79.57747, 79.57747, 79.57747)
+                token outputs:volume
+            }
+        }
+        def Material "Gradient"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </FieldMedium/Looks/Gradient/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://scenes/tests/path_traced_field_medium/gradient_field.wesl@
+                color3f inputs:tint = (0, 0, 0)
+                float inputs:peak = 2
+                float inputs:mean_extinction = 2
+                token outputs:volume
+            }
+        }
+    }
+    def Cube "FieldSlab" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Slab as a function."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, 1.2)
+        float3 xformOp:scale = (4, 4, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </FieldMedium/Looks/FieldAbsorb2>
+    }
+    def Cube "GradientSlab" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Slab with its density along the view, from none to twice as much."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, 1.2)
+        float3 xformOp:scale = (4, 4, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </FieldMedium/Looks/Gradient>
+    }
+    def Sphere "FieldAround" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Around as a function."
+    )
+    {
+        double radius = 2.0
+        double3 xformOp:translate = (0, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </FieldMedium/Looks/FieldAbsorbHalf>
+    }
+    def Sphere "FieldHazeBack" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "HazeBack as a function."
+    )
+    {
+        double radius = 1.0
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </FieldMedium/Looks/FieldHazeBack>
+    }
+    def Sphere "FieldGlow" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Glow as a function."
+    )
+    {
+        double radius = 1.0
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </FieldMedium/Looks/FieldGlow>
+    }
+    def Cube "FieldShade" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Shade as a function."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, 1.5)
+        float3 xformOp:scale = (1, 1, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </FieldMedium/Looks/FieldAbsorb2>
+    }
+    over "Scenario"
+    {
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/path_traced_field_medium.rhai@
+    }
+}

@@ -1,0 +1,13 @@
+#usda 1.0
+(
+    defaultPrim = "FlameLamp"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The flame and lamps of path_traced_flame_lamp, drawn by the rasterizer: its Twin selects the backend."
+)
+
+def Xform "FlameLamp" (
+    prepend references = @lunco://scenes/tests/path_traced_flame_lamp/path_traced_flame_lamp.usda@</FlameLamp>
+)
+{
+}

@@ -26,8 +26,8 @@ use bevy::solari::{
     SolariPlugins,
     pathtracer::{Pathtracer, PathtracerStatus, PathtracingPlugin, PathtracingSystems},
     scene::{
-        MAX_RAYTRACING_MEDIA, RaytracingLight, RaytracingMedium, RaytracingMesh3d, RaytracingOrder,
-        RaytracingSceneBindings, RaytracingScenePlugin,
+        ExtractedMedia, MAX_RAYTRACING_MEDIA, RaytracingLight, RaytracingMedium, RaytracingMesh3d,
+        RaytracingOrder, RaytracingSceneBindings, RaytracingScenePlugin,
     },
 };
 use lunco_core::{AppSceneExt, SceneResource};
@@ -38,8 +38,9 @@ use lunco_render::{
 use lunco_settings::AppSettingsExt;
 use std::collections::HashMap;
 
+use crate::medium_fields::{MediumFields, update_medium_fields};
 use crate::traced_media::{
-    MediumAdmission, TracedMedia, admit_medium, extract_traced_media, kept_ranges,
+    MediumAdmission, TracedMedia, admit_medium, extract_traced_media, kept_ranges, overrun_problem,
 };
 
 /// Whether the GPU a run selects by default has the ray-query features of the
@@ -82,10 +83,12 @@ pub(crate) fn build(app: &mut App) {
     if app.get_sub_app(RenderApp).is_none() {
         return;
     }
-    app.add_plugins((RaytracingScenePlugin, PathtracingPlugin))
+    app.init_resource::<MediumFields>()
+        .add_plugins((RaytracingScenePlugin, PathtracingPlugin))
         .add_systems(
             PostUpdate,
             (
+                update_medium_fields,
                 bind_backend,
                 crate::ray_order::order_ray_scene.run_if(path_tracer_requested),
             )
@@ -395,7 +398,7 @@ fn bind_backend(
         Option<&RaytracingMesh3d>,
         Option<&RenderLayers>,
     )>,
-    (subjects, parents, local_lights, looks): (
+    (subjects, parents, local_lights, looks, fields, (provenance, global_ids, instance_roots)): (
         Query<(
             Option<&lunco_usd_bevy_scene::UsdPrimPath>,
             Option<&Name>,
@@ -415,6 +418,7 @@ fn bind_backend(
                 Option<&RectLight>,
                 (Has<PointLightTexture>, Has<SpotLightTexture>),
                 Has<RaytracingLight>,
+                Option<&lunco_render::LightStandsFor>,
             ),
             Or<(
                 With<PointLight>,
@@ -433,6 +437,12 @@ fn bind_backend(
             ),
             Or<(With<ShaderLook>, With<RaytracingMedium>)>,
         >,
+        Res<MediumFields>,
+        (
+            Query<&lunco_core::Provenance>,
+            Query<&lunco_core::GlobalEntityId>,
+            Query<(), With<lunco_usd_bevy_stage::UsdInstanceRoot>>,
+        ),
     ),
     oit_cameras: Query<
         &Camera,
@@ -463,17 +473,18 @@ fn bind_backend(
     mut last_request: Local<Option<u64>>,
     mut commands: Commands,
 ) {
-    // How an error names the object it is about: its prim path or that of the
-    // prim whose visual it is, else its name, else its entity.
-    let named = |entity: Entity| {
-        let prim = std::iter::once(entity)
+    // The prim that an entity draws: its own, or that of the nearest ancestor.
+    let prim_of = |entity: Entity| {
+        std::iter::once(entity)
             .chain(parents.iter_ancestors(entity))
-            .find_map(|entity| subjects.get(entity).ok()?.0);
-        match (prim, subjects.get(entity)) {
-            (Some(prim), _) => format!("`{}`", prim.path),
-            (None, Ok((_, Some(name), ..))) => format!("`{name}` ({entity})"),
-            _ => format!("Entity {entity}"),
-        }
+            .find_map(|entity| Some((entity, subjects.get(entity).ok()?.0?)))
+    };
+    // How an error names the object it is about: its prim path, else its name,
+    // else its entity.
+    let named = |entity: Entity| match (prim_of(entity), subjects.get(entity)) {
+        (Some((_, prim)), _) => format!("`{}`", prim.path),
+        (None, Ok((_, Some(name), ..))) => format!("`{name}` ({entity})"),
+        _ => format!("Entity {entity}"),
     };
     let mut next = RendererStatus {
         hardware_ray_tracing: device
@@ -529,7 +540,7 @@ fn bind_backend(
                 spot,
                 rect,
                 (point_map, spot_map),
-                _,
+                ..,
             )| {
                 let textured = point_map || spot_map;
                 visible(visibility, layers)
@@ -542,7 +553,7 @@ fn bind_backend(
         } else if oit_cameras.iter().any(writes_scene_image) {
             next.error = Some("Offline path tracing supports sorted transparency, not order-independent transparency".into());
         } else {
-            for (entity, _, material, custom, visibility, _, mesh_layers) in &instances {
+            for (entity, mesh, material, custom, visibility, _, mesh_layers) in &instances {
                 if !visible(visibility, mesh_layers) {
                     continue;
                 }
@@ -558,7 +569,8 @@ fn bind_backend(
                     // A look with a medium is traced; the others are drawn over
                     // the traced picture.
                     if let Ok((_, transform, Some(look), source, _)) = looks.get(entity) {
-                        match admit_medium(look, source, &surface.values, transform) {
+                        let field = fields.get(&look.shader);
+                        match admit_medium(look, source, surface, field, transform) {
                             Ok(MediumAdmission::Surface) => {}
                             Ok(MediumAdmission::Pending) => {
                                 next.pending_reason =
@@ -569,6 +581,7 @@ fn bind_backend(
                                 media.insert(entity, medium);
                                 continue;
                             }
+                            Ok(MediumAdmission::Empty) => continue,
                             Err(problem) => {
                                 next.error = Some(format!("{} {problem}", subject()));
                                 break;
@@ -619,6 +632,14 @@ fn bind_backend(
                         "{} is an alpha-tested surface, which the reference path tracer cannot render",
                         subject()
                     ));
+                    break;
+                }
+                // Without it the picture would lack the surface.
+                if alpha == AlphaMode::Opaque
+                    && !cache.0.contains_key(&mesh.0.id())
+                    && !meshes.contains(&mesh.0)
+                {
+                    next.pending_reason = Some(format!("{} waits for its mesh to load", subject()));
                     break;
                 }
             }
@@ -675,11 +696,41 @@ fn bind_backend(
             commands.entity(entity).insert(RaytracingMesh3d(handle));
         }
     }
-    for (entity, transform, visibility, layers, point, spot, rect, (point_map, spot_map), marked) in
-        &local_lights
+    // A path names one prim in each copy of an asset, so the copy is part of it.
+    let copy_of = |entity: Entity, prim: &lunco_usd_bevy_scene::UsdPrimPath| {
+        (
+            prim.stage_handle.id(),
+            lunco_usd_bevy_scene::instance_key(entity, &provenance, &global_ids, &instance_roots),
+        )
+    };
+    let traced_volumes: std::collections::HashSet<_> = media
+        .keys()
+        .filter_map(|entity| prim_of(*entity))
+        .map(|(entity, prim)| (copy_of(entity, prim), prim.path.as_str()))
+        .collect();
+    for (
+        entity,
+        transform,
+        visibility,
+        layers,
+        point,
+        spot,
+        rect,
+        (point_map, spot_map),
+        marked,
+        stands_for,
+    ) in &local_lights
     {
+        // Rays gather the emission of a traced volume, so its lamp would add
+        // the same light again.
+        let replaced = stands_for
+            .zip(prim_of(entity))
+            .is_some_and(|(volume, (entity, prim))| {
+                traced_volumes.contains(&(copy_of(entity, prim), volume.0.as_str()))
+            });
         let textured = point_map || spot_map;
         let traced = trace
+            && !replaced
             && visible(visibility, layers)
             && traceable_local_light(transform, point, spot, rect, textured) == Ok(true);
         if traced && !marked {
@@ -798,15 +849,13 @@ struct SampleAck {
 /// Why an image with all its samples is not the scene, if it is not.
 fn image_problem(
     status: &PathtracerStatus,
+    media: &ExtractedMedia,
+    traced: &TracedMedia,
     device: &RenderDevice,
     queue: &RenderQueue,
 ) -> Option<String> {
     match status.read(device, queue) {
-        Ok(overruns) if overruns.passed_backs == 0 => None,
-        Ok(overruns) => Some(format!(
-            "{} camera rays of the path tracer ended behind more than 64 backs of one-sided surfaces, so the picture lacks their light: make those surfaces doubleSided or hide them",
-            overruns.passed_backs
-        )),
+        Ok(overruns) => overrun_problem(&overruns, |index| traced.name(media.entities()[index])),
         Err(error) => Some(format!(
             "The path tracer's status could not be read: {error}"
         )),
@@ -817,13 +866,16 @@ fn image_problem(
 /// frame's work is submitted, and waits for the GPU once per finished image.
 fn check_finished_image(
     mut ack: ResMut<SampleAck>,
+    media: Option<Res<ExtractedMedia>>,
+    traced: Res<TracedMedia>,
     device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) {
-    let Some(status) = ack.status.take() else {
+    // The path tracer has both, or none.
+    let (Some(status), Some(media)) = (ack.status.take(), media) else {
         return;
     };
-    if let Some(problem) = image_problem(&status, &device, &queue) {
+    if let Some(problem) = image_problem(&status, &media, &traced, &device, &queue) {
         ack.submitted = None;
         ack.error = Some(problem);
     }

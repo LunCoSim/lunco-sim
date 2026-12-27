@@ -1,0 +1,84 @@
+#usda 1.0
+(
+    defaultPrim = "Lamps"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Lamps" (
+    doc = "Lint fixture: lunco:light:standsFor names the one volume whose light a lamp gives."
+)
+{
+    def Scope "Looks"
+    {
+        def Material "Gas"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </Lamps/Looks/Gas/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                token outputs:volume
+            }
+        }
+        def Material "Metal"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </Lamps/Looks/Metal/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                token outputs:surface
+            }
+        }
+    }
+    def Sphere "Flame" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1.0
+        rel material:binding = </Lamps/Looks/Gas>
+    }
+    def Sphere "Bell" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1.0
+        rel material:binding = </Lamps/Looks/Metal>
+    }
+    def SphereLight "Good" (
+        doc = "Control: a lamp of a volume."
+        prepend apiSchemas = ["LunCoLightAPI"]
+    )
+    {
+        rel lunco:light:standsFor = </Lamps/Flame>
+    }
+    def SphereLight "Free" (
+        doc = "Control: a lamp of its own."
+        prepend apiSchemas = ["LunCoLightAPI"]
+    )
+    {
+    }
+    def SphereLight "Missing" (
+        doc = "Fault: the target is not on the stage."
+        prepend apiSchemas = ["LunCoLightAPI"]
+    )
+    {
+        rel lunco:light:standsFor = </Lamps/Flam>
+    }
+    def SphereLight "Solid" (
+        doc = "Fault: the target has a surface and no volume."
+        prepend apiSchemas = ["LunCoLightAPI"]
+    )
+    {
+        rel lunco:light:standsFor = </Lamps/Bell>
+    }
+    def SphereLight "Two" (
+        doc = "Fault: a lamp stands for one volume."
+        prepend apiSchemas = ["LunCoLightAPI"]
+    )
+    {
+        rel lunco:light:standsFor = [</Lamps/Flame>, </Lamps/Bell>]
+    }
+}

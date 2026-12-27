@@ -29,6 +29,7 @@ pub mod link_beams;
 mod link_markers;
 mod local_light_shadow_relevance;
 pub mod look_cache;
+mod medium_fields;
 mod planet_shadow;
 mod procedural_sky;
 mod ray_order;

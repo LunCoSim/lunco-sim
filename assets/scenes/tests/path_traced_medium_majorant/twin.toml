@@ -1,0 +1,6 @@
+name = "path_traced_medium_majorant"
+version = "0.1.0"
+
+[settings]
+"render.backend" = "path_tracer"
+"render.samples_per_pixel" = 4

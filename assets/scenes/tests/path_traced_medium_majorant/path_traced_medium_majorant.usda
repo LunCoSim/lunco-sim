@@ -1,0 +1,111 @@
+#usda 1.0
+(
+    defaultPrim = "MediumMajorant"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Two media of the same extinction. One states half of it as its majorant, so a take with it must fail."
+)
+
+def Xform "MediumMajorant" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 9.0
+    }
+    def Scope "Looks"
+    {
+        def Material "Right"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </MediumMajorant/Looks/Right/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://scenes/tests/path_traced_field_medium/constant_field.wesl@
+                float inputs:extinction = 1
+                float inputs:asymmetry = 0
+                float inputs:majorant = 1
+                color3f inputs:albedo = (0.5, 0.5, 0.5)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:volume
+            }
+        }
+        def Material "Half"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </MediumMajorant/Looks/Half/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://scenes/tests/path_traced_field_medium/constant_field.wesl@
+                float inputs:extinction = 1
+                float inputs:asymmetry = 0
+                float inputs:majorant = 0.5
+                color3f inputs:albedo = (0.5, 0.5, 0.5)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:volume
+            }
+        }
+    }
+    def DistantLight "Sun" (
+        prepend apiSchemas = ["ShadowAPI"]
+        doc = "Any light."
+    )
+    {
+        float inputs:intensity = 1000
+        float inputs:angle = 0.53
+        bool inputs:normalize = true
+        color3f inputs:color = (1.0, 1.0, 1.0)
+        double3 xformOp:translate = (0.0, 0.0, 10.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Sphere "Right" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Its majorant is its extinction."
+    )
+    {
+        double radius = 1.0
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </MediumMajorant/Looks/Right>
+    }
+    def Sphere "Half" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Its majorant is half of its extinction."
+    )
+    {
+        double radius = 1.0
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </MediumMajorant/Looks/Half>
+    }
+    def Camera "Front" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Front",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/path_traced_medium_majorant.rhai@
+    }
+}

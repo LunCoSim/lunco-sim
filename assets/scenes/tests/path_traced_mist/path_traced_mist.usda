@@ -1,0 +1,234 @@
+#usda 1.0
+(
+    defaultPrim = "MistTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The fog of tank_fog.usda in still, damp air, held at one moment, on a black hull. Matte walls of known reflectance in the same sunlight tell how bright it is. The scenario shows and hides the parts."
+)
+
+def Xform "MistTest" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 10.5
+    }
+    def Scope "Looks"
+    {
+        def Material "Black"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </MistTest/Looks/Black/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.0, 0.0, 0.0)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        def Material "Wall1"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </MistTest/Looks/Wall1/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.005, 0.005, 0.005)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        def Material "Wall2"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </MistTest/Looks/Wall2/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.01, 0.01, 0.01)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        def Material "Wall3"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </MistTest/Looks/Wall3/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.02, 0.02, 0.02)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        def Material "Wall4"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </MistTest/Looks/Wall4/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.04, 0.04, 0.04)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        # LunCo.Effects.ColdWallFog at 295.15 K, humidity 0.65 and a wall of 61.5 m at 110 K.
+        def Material "Gas"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </MistTest/Looks/Gas/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/mist.wesl@
+                float inputs:fog_per_m = 1.11
+                float inputs:layer_m = 1.095
+                float inputs:stream_mps = 7.07
+                float inputs:edge = 0.79
+                float inputs:trail_m = 30.6
+                float inputs:sky_share = 0.0
+                token outputs:volume
+            }
+        }
+    }
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+        double3 xformOp:rotateXYZ = (-45.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def Cylinder "Base" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "The hull."
+    )
+    {
+        double radius = 4.5
+        double height = 91.5
+        uniform token axis = "Y"
+        double3 xformOp:translate = (0.0, 15.75, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform bool doubleSided = true
+        rel material:binding = </MistTest/Looks/Black>
+    }
+    def Cylinder "Cloud" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "The lower end of the cold wall is at y = 0."
+    )
+    {
+        double radius = 15.0
+        double height = 91.5
+        uniform token axis = "Y"
+        double3 xformOp:translate = (0.0, 15.75, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform bool doubleSided = true
+        rel material:binding = </MistTest/Looks/Gas>
+    }
+    def Cube "Wall1" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Reflectance 0.005, facing the camera."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 10.0, -0.05)
+        float3 xformOp:scale = (20.0, 20.0, 0.1)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </MistTest/Looks/Wall1>
+    }
+    def Cube "Wall2" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Reflectance 0.01, facing the camera."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 10.0, -0.05)
+        float3 xformOp:scale = (20.0, 20.0, 0.1)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </MistTest/Looks/Wall2>
+    }
+    def Cube "Wall3" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Reflectance 0.02, facing the camera."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 10.0, -0.05)
+        float3 xformOp:scale = (20.0, 20.0, 0.1)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </MistTest/Looks/Wall3>
+    }
+    def Cube "Wall4" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Reflectance 0.04, facing the camera."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 10.0, -0.05)
+        float3 xformOp:scale = (20.0, 20.0, 0.1)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </MistTest/Looks/Wall4>
+    }
+    def Cube "Plate" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Stands between the Sun and the part of the fog that the camera looks at."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 35.0, 29.0)
+        double3 xformOp:rotateXYZ = (-45.0, 0.0, 0.0)
+        float3 xformOp:scale = (30.0, 30.0, 0.1)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        rel material:binding = </MistTest/Looks/Black>
+    }
+    def Camera "Near" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 10.0, 60.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 10.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 1000.0)
+    }
+    def Camera "Back" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 10.02, 60.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 10.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 1000.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Back",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/cloud_brightness.rhai@
+    }
+}

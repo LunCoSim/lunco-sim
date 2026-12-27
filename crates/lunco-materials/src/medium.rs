@@ -11,6 +11,11 @@ use crate::ParamValue;
 /// inputs of [`MediumBound`].
 pub const UNIFORM_MEDIUM_CAPABILITY: &str = "lunco.medium.uniform.v1";
 
+/// A shader whose medium is a function of the position. It declares the
+/// functions `medium_at` and `medium_majorant` of `lunco://shaders/medium.wesl`,
+/// which the path tracer calls with the shader's own parameters.
+pub const FIELD_MEDIUM_CAPABILITY: &str = "lunco.medium.v1";
+
 /// Engine input: which shape the bound is.
 pub const BOUND_SHAPE_PARAM: &str = "bound_shape";
 /// Engine input: half of the bound's size along its local axes, metres.

@@ -1,0 +1,88 @@
+#usda 1.0
+(
+    defaultPrim = "FlameMirror"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A mirror ball beside a flame. The cameras look at the place on the ball that shows the flame; the flame itself is outside their picture. Nothing else gives light."
+)
+
+def Xform "FlameMirror" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 15.0
+    }
+    def Scope "Looks"
+    {
+        def Material "Mirror"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </FlameMirror/Looks/Mirror/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.95, 0.95, 0.95)
+                color3f inputs:emissiveColor = (0, 0, 0)
+                float inputs:metallic = 1.0
+                float inputs:roughness = 0.0
+                token outputs:surface
+            }
+        }
+    }
+    def Sphere "Ball" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1.0
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </FlameMirror/Looks/Mirror>
+    }
+    def Xform "Engine" (
+        prepend references = @lunco://scenes/tests/plume_depth_occlusion.usda@</Engine/Exhaust>
+        doc = "The steady flame: 4 m long, 1 m in radius, from y = 2 down to y = -2."
+    )
+    {
+        double3 xformOp:translate = (4, 2, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Camera "Near" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0, 0, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.777, 0.0, 0.63)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Camera "Back" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0, 0.02, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.777, 0.0, 0.63)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Back",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/path_traced_flame_mirror.rhai@
+    }
+}

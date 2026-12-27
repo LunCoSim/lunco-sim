@@ -145,7 +145,7 @@ assumptions**. They are not a combustion spectrum, blackbody law, or measured
 Griffin radiometry. Calibration needs species/temperature/emission data.
 
 USD connects the physical scalar outputs to a unit Cylinder's scale/center and
-to `plume.wesl`. The nozzle is at local y=-0.5 after its 180 degree rotation;
+to `plume.wesl` on the material's `outputs:volume`. The nozzle is at local y=-0.5 after its 180 degree rotation;
 exhaust expands downstream. The cylinder is an invertible render bound, never
 a collider or force-actuator frame. Keep a shared RCS actuator on its original
 mount and put its visual volume in a child, so volume scaling cannot change
@@ -158,6 +158,15 @@ integrates isotropic `j*efficacy/(4*pi)` in cd/m2 with camera exposure. Output i
 additive RGB with zero alpha. `core_fraction` partitions the field between the
 outer profile and `core_width`; their normalized radial weights have unit
 cross-sectional mean. Each component retains its hot/edge colour parameters.
+
+`plume_emission` in `plume_field.wesl` gives the light of one point, in cd/m2 per
+metre. The fragment marches it for the rasterizer. The path tracer reads it through
+`medium_at` ([Media given as functions](50-usd-driven-visuals.md#media-given-as-functions)):
+the plume emits and has no extinction, so its majorant is zero. A mirror then shows the
+flame, and surfaces near it are lit by it. `PlumeLight` gives the same light in the
+rasterizer, which does not light surfaces with a volume. It names the flame in
+`rel lunco:light:standsFor`, and the path tracer leaves the lamp out while it traces that
+flame. Author the relationship on every lamp that represents a plume.
 
 The coherent lateral displacement is a function of axial position and the
 Modelica phase only. It translates each cross-section without changing its area.

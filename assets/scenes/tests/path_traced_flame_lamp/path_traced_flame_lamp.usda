@@ -1,0 +1,118 @@
+#usda 1.0
+(
+    defaultPrim = "FlameLamp"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A matte wall that a flame and its lamp light from outside the picture. The scenario shows and hides them."
+)
+
+def Xform "FlameLamp" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 12.0
+    }
+    def Scope "Looks"
+    {
+        def Material "Matte"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </FlameLamp/Looks/Matte/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.5, 0.5, 0.5)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+    }
+    def Cube "Wall" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, -0.005)
+        float3 xformOp:scale = (2, 2, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </FlameLamp/Looks/Matte>
+    }
+    def Xform "Engine" (
+        prepend references = @lunco://scenes/tests/plume_depth_occlusion.usda@</Engine/Exhaust>
+        doc = "The steady flame: 4 m long, 1 m in radius, from y = 2 down to y = -2."
+    )
+    {
+        double3 xformOp:translate = (3, 2, 2.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def SphereLight "Lamp" (
+        prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+        doc = "The lamp that gives the light of the flame where the flame gives none."
+    )
+    {
+        float inputs:intensity = 2400000.0
+        float inputs:radius = 0.05
+        bool inputs:normalize = true
+        color3f inputs:color = (1.0, 1.0, 1.0)
+        bool inputs:shadow:enable = false
+        float lunco:light:range = 1000.0
+        rel lunco:light:standsFor = </FlameLamp/Engine/Flame>
+        double3 xformOp:translate = (3, 0, 2.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def SphereLight "FreeLamp" (
+        prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+        doc = "The same lamp without the relationship."
+    )
+    {
+        float inputs:intensity = 2400000.0
+        float inputs:radius = 0.05
+        bool inputs:normalize = true
+        color3f inputs:color = (1.0, 1.0, 1.0)
+        bool inputs:shadow:enable = false
+        float lunco:light:range = 1000.0
+        double3 xformOp:translate = (3, 0, 2.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Camera "Near" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0, 0, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Camera "Back" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0, 0.02, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Back",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/flame_lamp.rhai@
+    }
+}

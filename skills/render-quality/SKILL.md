@@ -625,7 +625,10 @@ wall cooling continues after delivered thrust reaches zero. Measure actual
 engine close-ups separately from whole-scene FPS.
 
 Fog, haze or gas that is even inside a Sphere, Cylinder or Cube uses `outputs:volume`
-with `uniform_medium.wesl`; one look then holds in both renderers.
+with `uniform_medium.wesl`; one look then holds in both renderers. A medium that changes from
+place to place declares `lunco.medium.v1`; read *Media given as functions* in
+`docs/architecture/50-usd-driven-visuals.md`. If a take ends because an extinction is above its
+majorant, correct `medium_majorant`; do not lower the extinction to hide it.
 
 When volumes that fill the view cost too much, compare `main_transparent_pass_3d` and
 `reduced_volumes_*` in `--record-profile` with `lunco:surface:volumeResolution` at 1, 0.5

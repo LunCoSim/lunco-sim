@@ -409,7 +409,9 @@ The USD rules include:
   ambiguous or incorrectly framed wheel render roots),
   `joint-drive-invalid-parameters`, `joint-drive-negative-stiffness`,
   `joint-drive-negative-damping`, `joint-armature-invalid`,
-  `invalid-gear-drive`, `invalid-network-synthesizer`;
+  `invalid-gear-drive`, `invalid-network-synthesizer`,
+  `light-stands-for-missing`, `light-stands-for-not-a-volume`,
+  `light-stands-for-ambiguous`;
 - **warn**: `dynamic-body-no-collider`, `mass-outside-any-body`,
   `inertia-principal-axes-unpaired`, `shape-under-shape`,
   `kind-outside-model-hierarchy`, `lunco-property-undeclared`,

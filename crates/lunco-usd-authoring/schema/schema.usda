@@ -334,6 +334,10 @@ class "LunCoLightAPI" (
     float lunco:light:range = 0.0 (
         doc = "Attenuation cutoff radius, metres. 0 = engine default."
     )
+
+    rel lunco:light:standsFor (
+        doc = "The volume whose light this lamp gives in a renderer that does not light surfaces with the volume itself. A renderer that traces the volume leaves the lamp out. Exactly one target, bound to a material with outputs:volume."
+    )
 }
 
 class "LunCoCatalogAPI" (

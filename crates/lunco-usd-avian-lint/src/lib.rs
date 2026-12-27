@@ -42,6 +42,7 @@
 //!                                direct_surface, source_valid } ],
 //!   prims: [ #{ path, type, parent, schemas[], attributes[],
 //!                connected_attributes[], connections[], reals, epoch_jd } ],
+//!   stand_in_lights: [ #{ path, targets: [ #{ path, exists, volume } ] } ],
 //!   site_gravity_anchors: [ #{ path, body_id, body_valid } ],
 //!   celestial_bodies: [ #{ path, body_id, body_id_valid } ],
 //!   mass_inertia: [ #{ path, diagonal_inertia_authored, principal_axes_authored } ],
@@ -88,7 +89,7 @@ use bevy::math::Vec3;
 use lunco_hooks::HookValue as H;
 use lunco_usd_bevy_core::program::ProgramGraph;
 use lunco_usd_bevy_stage::read::has_runtime_port_surface;
-use lunco_usd_bevy_stage::{StageView, UsdRead};
+use lunco_usd_bevy_stage::{MaterialTerminal, StageView, UsdRead};
 use openusd::sdf::Path as SdfPath;
 use openusd_schemas::physics::tokens as ptok;
 
@@ -470,7 +471,7 @@ fn vehicle_part_facts(
         let purpose = reader.purpose(path)?;
         let render_excluded_by_proxy =
             purpose == openusd_schemas::geom::Purpose::Render && proxy_bodies.contains(&body);
-        let visual_only = purpose == openusd_schemas::geom::Purpose::Guide
+        let visual_only = (purpose == openusd_schemas::geom::Purpose::Guide && !collision_api)
             || collision_state == "disabled"
             || render_excluded_by_proxy;
         let covered =
@@ -1123,7 +1124,31 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
     let mut body_facts: Vec<H> = Vec::new();
     let mut unsupported_program_prims: Vec<H> = Vec::new();
     let mut connector_programs: Vec<H> = Vec::new();
+    let mut stand_in_lights: Vec<H> = Vec::new();
     for p in &paths {
+        let stands_for = reader.rel_targets(p, "lunco:light:standsFor");
+        if !stands_for.is_empty() {
+            let targets = stands_for
+                .into_iter()
+                .map(|target| {
+                    let exists = reader.has_prim(&target);
+                    let volume = exists
+                        && matches!(
+                            reader.bound_terminal(&target),
+                            Ok(Some(shader)) if shader.terminal == MaterialTerminal::Volume
+                        );
+                    H::map([
+                        ("path", H::str(target.to_string())),
+                        ("exists", H::Bool(exists)),
+                        ("volume", H::Bool(volume)),
+                    ])
+                })
+                .collect();
+            stand_in_lights.push(H::map([
+                ("path", H::str(p.to_string())),
+                ("targets", H::Array(targets)),
+            ]));
+        }
         if reader.prim_type_name(p).as_deref() == Some("LunCoProgram") {
             unsupported_program_prims.push(H::str(p.to_string()));
         }
@@ -1695,6 +1720,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
         ("collections", H::Array(collections)),
         ("network_roots", H::Array(network_roots)),
         ("prims", H::Array(prims)),
+        ("stand_in_lights", H::Array(stand_in_lights)),
         ("site_gravity_anchors", H::Array(site_gravity_anchors)),
         ("celestial_bodies", H::Array(celestial_bodies)),
         ("vehicle_parts", H::Array(vehicle_parts)),

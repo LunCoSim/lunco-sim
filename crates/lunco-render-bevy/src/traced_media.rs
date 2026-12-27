@@ -7,42 +7,60 @@
 
 use bevy::prelude::*;
 use bevy::render::Extract;
-use bevy::render::sync_world::{MainEntity, MainEntityHashSet};
-use bevy::solari::scene::{RaytracingMedium, RaytracingMediumShape};
+use bevy::render::sync_world::{MainEntity, MainEntityHashMap};
+use bevy::solari::pathtracer::PathtracerOverruns;
+use bevy::solari::scene::{
+    RaytracingMedium, RaytracingMediumContent, RaytracingMediumShape, RaytracingOrder,
+};
 use lunco_materials::medium::{BOUND_HALF_PARAM, BOUND_SHAPE_PARAM};
 use lunco_materials::{
-    MediumBound, ParamValue, ShaderLook, ShaderLookSourceInterface, UNIFORM_MEDIUM_CAPABILITY,
+    FIELD_MEDIUM_CAPABILITY, MediumBound, ParamValue, ShaderLook, ShaderLookSourceInterface,
+    UNIFORM_MEDIUM_CAPABILITY,
 };
-use std::collections::BTreeMap;
 use std::ops::Range;
 
-/// The largest optical depth along the longest line through one medium. Light
-/// that scatters in a thicker one mostly ends at the path tracer's limit of 256
-/// events, and the picture would lack it.
+use crate::ShaderMaterial;
+use crate::medium_fields::MediumField;
+
+/// The largest optical depth along the longest line through one even medium.
+/// Light that scatters in a thicker one mostly ends at the path tracer's limit
+/// of 256 events, and the picture would lack it.
 const MAX_OPTICAL_DEPTH: f64 = 128.0;
+
+/// The largest majorant times length of a ray through a medium that is a
+/// function: `MAX_MAJORANT_DEPTH` in `media.wesl` of the path tracer. Such a
+/// medium is mostly thinner than its majorant.
+const MAX_MAJORANT_DEPTH: u32 = 256;
 
 /// What a custom shader look is to the path tracer.
 #[derive(Debug, PartialEq)]
 pub(crate) enum MediumAdmission {
     /// The shader draws a surface.
     Surface,
-    /// The source of the volume shader is not reflected yet.
+    /// The volume shader is not ready for the path tracer yet.
     Pending,
+    /// The bound has no volume. The flame of an engine that has not run yet is
+    /// such a medium: the simulation drives the size of its geometry.
+    Empty,
     Medium(RaytracingMedium),
 }
 
-/// The medium of a look, from the parameter values of its material. An error
+/// The medium of a look, from the parameters of its material. `field` is what
+/// the path tracer knows of the functions of the look's shader. An error
 /// completes the sentence that starts with the geometry's name.
 pub(crate) fn admit_medium(
     look: &ShaderLook,
     source: Option<&ShaderLookSourceInterface>,
-    values: &BTreeMap<String, ParamValue>,
+    material: &ShaderMaterial,
+    field: MediumField,
     transform: &GlobalTransform,
 ) -> Result<MediumAdmission, String> {
-    let uniform =
-        source.is_some_and(|source| source.capabilities.contains(UNIFORM_MEDIUM_CAPABILITY));
+    let declares =
+        |capability: &str| source.is_some_and(|source| source.capabilities.contains(capability));
+    let uniform = declares(UNIFORM_MEDIUM_CAPABILITY);
+    let function = declares(FIELD_MEDIUM_CAPABILITY);
     if !look.medium {
-        return if uniform {
+        return if uniform || function {
             Err(format!(
                 "has the medium shader `{}` on outputs:surface; a medium is connected to outputs:volume",
                 look.shader
@@ -54,19 +72,24 @@ pub(crate) fn admit_medium(
     let Some(source) = source else {
         return Ok(MediumAdmission::Pending);
     };
+    // Its error names the line, so it comes before the general one.
+    if function && let MediumField::Broken(problem) = field {
+        return Err(problem);
+    }
     if !source.source_valid {
         return Err(format!(
             "has the volume shader `{}`, which did not load or is not valid",
             look.shader
         ));
     }
-    if !uniform {
+    if !uniform && !function {
         return Err(format!(
-            "has the volume shader `{}`, which the path tracer cannot trace: it does not declare the capability {UNIFORM_MEDIUM_CAPABILITY}",
+            "has the volume shader `{}`, which the path tracer cannot trace: it does not declare the capability {UNIFORM_MEDIUM_CAPABILITY} or {FIELD_MEDIUM_CAPABILITY}",
             look.shader
         ));
     }
 
+    let values = &material.values;
     let value = |name: &str| values.get(name).or_else(|| source.defaults.get(name));
     let missing = |name: &str| format!("has a medium without a usable input `{name}`");
     let scalar = |name: &str| match value(name) {
@@ -79,6 +102,28 @@ pub(crate) fn admit_medium(
     };
     let bound = MediumBound::from_params(scalar(BOUND_SHAPE_PARAM)?, vector(BOUND_HALF_PARAM)?)
         .ok_or_else(|| missing(BOUND_SHAPE_PARAM))?;
+    let content = if function {
+        let MediumField::Ready(kind) = field else {
+            return Ok(MediumAdmission::Pending);
+        };
+        if transform.affine().matrix3.determinant() == 0.0 {
+            return Ok(MediumAdmission::Empty);
+        }
+        RaytracingMediumContent::Field {
+            kind,
+            // The block may hold integers, so it stays bits.
+            parameters: material
+                .raw
+                .map(|vector| UVec4::from_array(vector.to_array().map(f32::to_bits))),
+        }
+    } else {
+        RaytracingMediumContent::Even {
+            extinction: scalar("extinction")?,
+            albedo: Vec3::from_array(vector("albedo")?),
+            asymmetry: scalar("asymmetry")?,
+            emission: Vec3::from_array(vector("emission")?),
+        }
+    };
     let medium = RaytracingMedium {
         shape: match bound {
             MediumBound::Sphere { radius } => RaytracingMediumShape::Sphere {
@@ -95,17 +140,16 @@ pub(crate) fn admit_medium(
                 half_size: Vec3::splat(half_size as f32),
             },
         },
-        extinction: scalar("extinction")?,
-        albedo: Vec3::from_array(vector("albedo")?),
-        asymmetry: scalar("asymmetry")?,
-        emission: Vec3::from_array(vector("emission")?),
+        content,
     };
     medium.check(transform)?;
-    let depth = f64::from(medium.extinction) * longest_chord(bound, transform);
-    if depth.is_nan() || depth > MAX_OPTICAL_DEPTH {
-        return Err(format!(
-            "has a medium with an optical depth of {depth:.0}, and the path tracer draws up to {MAX_OPTICAL_DEPTH:.0}: lower its extinction or its size"
-        ));
+    if let RaytracingMediumContent::Even { extinction, .. } = medium.content {
+        let depth = f64::from(extinction) * longest_chord(bound, transform);
+        if depth.is_nan() || depth > MAX_OPTICAL_DEPTH {
+            return Err(format!(
+                "has a medium with an optical depth of {depth:.0}, and the path tracer draws up to {MAX_OPTICAL_DEPTH:.0}: lower its extinction or its size"
+            ));
+        }
     }
     Ok(MediumAdmission::Medium(medium))
 }
@@ -130,23 +174,80 @@ fn longest_chord(bound: MediumBound, transform: &GlobalTransform) -> f64 {
     }
 }
 
-/// The geometry that the current picture traces as a medium. The forward pass
-/// over the traced picture leaves it out.
+/// The geometry that the current picture traces as a medium, and its name for
+/// an error. The forward pass over the traced picture leaves it out.
 #[derive(Resource, Default)]
-pub(crate) struct TracedMedia(MainEntityHashSet);
+pub(crate) struct TracedMedia(MainEntityHashMap<String>);
 
 impl TracedMedia {
     pub(crate) fn contains(&self, entity: &MainEntity) -> bool {
-        self.0.contains(entity)
+        self.0.contains_key(entity)
+    }
+
+    /// The prim path of a medium, or its entity if it has none.
+    pub(crate) fn name(&self, entity: Entity) -> String {
+        match self.0.get(&MainEntity::from(entity)) {
+            Some(path) if !path.is_empty() => format!("`{path}`"),
+            _ => format!("Entity {entity}"),
+        }
     }
 }
 
 pub(crate) fn extract_traced_media(
-    media: Extract<Query<Entity, With<RaytracingMedium>>>,
+    media: Extract<Query<(Entity, Option<&RaytracingOrder>), With<RaytracingMedium>>>,
     mut traced: ResMut<TracedMedia>,
 ) {
     traced.0.clear();
-    traced.0.extend(media.iter().map(MainEntity::from));
+    traced.0.extend(media.iter().map(|(entity, order)| {
+        let path = order.map(|order| order.0.clone()).unwrap_or_default();
+        (MainEntity::from(entity), path)
+    }));
+}
+
+/// Why an image that has all its samples lacks light, if it does. `name` gives
+/// the name of the medium at a place in the counts.
+pub(crate) fn overrun_problem(
+    overruns: &PathtracerOverruns,
+    name: impl Fn(usize) -> String,
+) -> Option<String> {
+    if overruns.passed_backs > 0 {
+        return Some(format!(
+            "{} camera rays of the path tracer ended behind more than 64 backs of one-sided surfaces, so the picture lacks their light: make those surfaces doubleSided or hide them",
+            overruns.passed_backs
+        ));
+    }
+    for (index, medium) in overruns.media.iter().enumerate() {
+        let problem = if medium.invalid_samples > 0 {
+            format!(
+                "has a medium shader that returned a value that is not a number or not allowed, on {} paths: extinction, majorant and emission are zero or more, albedo is 0 to 1, asymmetry -0.95 to 0.95",
+                medium.invalid_samples
+            )
+        } else if medium.above_majorant > 0 {
+            format!(
+                "has a medium shader with an extinction above its majorant, on {} paths, so the picture shows the medium too thin: medium_majorant must be a limit for all of medium_at",
+                medium.above_majorant
+            )
+        } else if medium.too_thick > 0 {
+            format!(
+                "has a medium with a majorant times length over {MAX_MAJORANT_DEPTH}, on {} paths: lower its extinction or its size, or return a closer medium_majorant",
+                medium.too_thick
+            )
+        } else if medium.tracking_steps > 0 {
+            format!(
+                "has a medium that {} paths did not cross in 512 steps: lower its extinction or its size, or return a closer medium_majorant",
+                medium.tracking_steps
+            )
+        } else {
+            continue;
+        };
+        return Some(format!("{} {problem}", name(index)));
+    }
+    (overruns.field_evaluations > 0).then(|| {
+        format!(
+            "{} paths of the path tracer ended after 4096 calls of medium shaders, so the picture lacks their light: lower the extinction of the media, or return a closer medium_majorant",
+            overruns.field_evaluations
+        )
+    })
 }
 
 /// The ranges of a list between the entries that are left out.
@@ -167,6 +268,8 @@ pub(crate) fn kept_ranges(left_out: impl Iterator<Item = bool>) -> Vec<Range<usi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::solari::pathtracer::MediumOverruns;
+    use std::collections::BTreeMap;
 
     const FOG: &str = "shaders/uniform_medium.wesl";
 
@@ -201,6 +304,13 @@ mod tests {
             .collect()
     }
 
+    fn material(values: BTreeMap<String, ParamValue>) -> ShaderMaterial {
+        ShaderMaterial {
+            values,
+            ..default()
+        }
+    }
+
     fn admit(
         bound: MediumBound,
         extinction: f32,
@@ -209,7 +319,8 @@ mod tests {
         admit_medium(
             &volume(),
             Some(&source()),
-            &values(bound, extinction),
+            &material(values(bound, extinction)),
+            MediumField::Pending,
             &transform.into(),
         )
     }
@@ -220,38 +331,148 @@ mod tests {
     fn a_volume_look_becomes_the_medium_of_its_parameters() {
         let mut values = values(BALL, 0.25);
         values.insert("albedo".into(), ParamValue::Vec4([0.9, 0.8, 0.7, 1.0]));
+        let material = material(values);
         let still = GlobalTransform::IDENTITY;
         assert_eq!(
-            admit_medium(&volume(), Some(&source()), &values, &still),
+            admit_medium(
+                &volume(),
+                Some(&source()),
+                &material,
+                MediumField::Pending,
+                &still
+            ),
             Ok(MediumAdmission::Medium(RaytracingMedium {
                 shape: RaytracingMediumShape::Sphere { radius: 2.0 },
-                extinction: 0.25,
-                albedo: Vec3::new(0.9, 0.8, 0.7),
-                asymmetry: 0.0,
-                emission: Vec3::ZERO,
+                content: RaytracingMediumContent::Even {
+                    extinction: 0.25,
+                    albedo: Vec3::new(0.9, 0.8, 0.7),
+                    asymmetry: 0.0,
+                    emission: Vec3::ZERO,
+                },
             }))
         );
         assert_eq!(
-            admit_medium(&volume(), None, &values, &still),
+            admit_medium(&volume(), None, &material, MediumField::Pending, &still),
             Ok(MediumAdmission::Pending)
         );
     }
 
     #[test]
+    fn a_function_becomes_a_medium_when_the_path_tracer_has_it() {
+        let source = ShaderLookSourceInterface {
+            capabilities: [FIELD_MEDIUM_CAPABILITY.to_owned()].into(),
+            ..source()
+        };
+        let mut material = material(values(BALL, 0.25));
+        material.raw[1] = Vec4::new(1.0, 2.0, 3.0, f32::from_bits(7));
+        let admit = |look: &ShaderLook, field: MediumField, scale: Vec3| {
+            let transform = GlobalTransform::from_scale(scale);
+            admit_medium(look, Some(&source), &material, field, &transform)
+        };
+        let ready = MediumField::Ready(3);
+
+        let Ok(MediumAdmission::Medium(medium)) = admit(&volume(), ready.clone(), Vec3::ONE) else {
+            panic!("the medium is traced");
+        };
+        let RaytracingMediumContent::Field { kind, parameters } = medium.content else {
+            panic!("the content is a function");
+        };
+        assert_eq!(kind, 3);
+        assert_eq!(parameters[1].x, 1.0_f32.to_bits());
+        assert_eq!(parameters[1].w, 7, "an integer keeps its bits");
+
+        assert_eq!(
+            admit(&volume(), MediumField::Pending, Vec3::ONE),
+            Ok(MediumAdmission::Pending)
+        );
+        assert_eq!(
+            admit(
+                &volume(),
+                MediumField::Broken("is broken".into()),
+                Vec3::ONE
+            ),
+            Err("is broken".into())
+        );
+        assert_eq!(
+            admit(&volume(), ready.clone(), Vec3::new(0.0, 1.0, 0.0)),
+            Ok(MediumAdmission::Empty)
+        );
+        assert!(admit(&volume(), ready.clone(), Vec3::splat(f32::NAN)).is_err());
+        let surface = admit(&ShaderLook::new(FOG), ready, Vec3::ONE).unwrap_err();
+        assert!(surface.contains("on outputs:surface"), "{surface}");
+    }
+
+    #[test]
+    fn an_overrun_names_its_medium() {
+        let name = |index: usize| format!("`/Smoke{index}`");
+        let mut overruns = PathtracerOverruns::default();
+        assert_eq!(overrun_problem(&overruns, name), None);
+        overruns.field_evaluations = 5;
+        let spent = overrun_problem(&overruns, name).unwrap();
+        assert!(
+            spent.starts_with("5 paths") && spent.contains("4096"),
+            "{spent}"
+        );
+        for (medium, says) in [
+            (
+                MediumOverruns {
+                    tracking_steps: 1,
+                    ..default()
+                },
+                "512 steps",
+            ),
+            (
+                MediumOverruns {
+                    above_majorant: 1,
+                    ..default()
+                },
+                "above its majorant",
+            ),
+            (
+                MediumOverruns {
+                    invalid_samples: 1,
+                    ..default()
+                },
+                "not a number",
+            ),
+            (
+                MediumOverruns {
+                    too_thick: 1,
+                    ..default()
+                },
+                "over 256",
+            ),
+        ] {
+            overruns.media[2] = medium;
+            let problem = overrun_problem(&overruns, name).unwrap();
+            assert!(
+                problem.starts_with("`/Smoke2` ") && problem.contains(says),
+                "{problem}"
+            );
+        }
+    }
+
+    #[test]
     fn a_shader_and_its_terminal_must_agree() {
         let still = GlobalTransform::IDENTITY;
-        let values = values(BALL, 0.25);
+        let material = material(values(BALL, 0.25));
         let surface = ShaderLook::new(FOG);
         let plain = ShaderLookSourceInterface {
             capabilities: default(),
             ..source()
         };
         assert_eq!(
-            admit_medium(&surface, Some(&plain), &values, &still),
+            admit_medium(
+                &surface,
+                Some(&plain),
+                &material,
+                MediumField::Pending,
+                &still
+            ),
             Ok(MediumAdmission::Surface)
         );
         let refused = |look: &ShaderLook, source: &ShaderLookSourceInterface| {
-            admit_medium(look, Some(source), &values, &still).unwrap_err()
+            admit_medium(look, Some(source), &material, MediumField::Pending, &still).unwrap_err()
         };
         assert!(refused(&surface, &source()).contains("on outputs:surface"));
         assert!(refused(&volume(), &plain).contains(UNIFORM_MEDIUM_CAPABILITY));
@@ -269,7 +490,8 @@ mod tests {
         let error = admit_medium(
             &volume(),
             Some(&source()),
-            &values,
+            &material(values),
+            MediumField::Pending,
             &GlobalTransform::IDENTITY,
         )
         .unwrap_err();

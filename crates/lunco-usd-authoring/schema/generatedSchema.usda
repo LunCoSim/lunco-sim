@@ -126,6 +126,7 @@ class "LunCoShadowAPI"
 class "LunCoLightAPI"
 {
     float lunco:light:range = 0.0
+    rel lunco:light:standsFor
 }
 
 class "LunCoCatalogAPI"

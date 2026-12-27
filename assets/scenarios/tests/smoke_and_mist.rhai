@@ -20,12 +20,14 @@ fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: models, entity_reads: models, entity_writes: [], query_reads: ["ReadExposures"], required_inputs: [] }
 }
 
+// The fog is thin, so before a black hull it sends back about a hundredth of the sunlight.
+// Its views count a fainter pixel as lit; before the dry hull there is nothing.
 fn views() {
     [
-        #{ name: "cloud under a jet", camera: "Clouds", region: [500, 508, 140, 36], lit: true },
-        #{ name: "no thrust", camera: "Clouds", region: [960, 508, 140, 36], lit: false },
-        #{ name: "tank in damp air", camera: "Tanks", region: [520, 440, 100, 100], lit: true },
-        #{ name: "tank in dry air", camera: "Tanks", region: [980, 440, 100, 100], lit: false },
+        #{ name: "cloud under a jet", camera: "Clouds", region: [500, 508, 140, 36], threshold: 0.12, lit: true },
+        #{ name: "no thrust", camera: "Clouds", region: [960, 508, 140, 36], threshold: 0.12, lit: false },
+        #{ name: "tank in damp air", camera: "Tanks", region: [520, 440, 100, 100], threshold: 0.03, lit: true },
+        #{ name: "tank in dry air", camera: "Tanks", region: [980, 440, 100, 100], threshold: 0.03, lit: false },
     ]
 }
 
@@ -89,7 +91,7 @@ fn lit(view) {
     let token = "view" + this.view;
     if !(token in this.answers) {
         let r = this.window_command("measure_" + token, "MeasureScreenshot",
-            #{ threshold: 0.12, region: view.region, request: token });
+            #{ threshold: view.threshold, region: view.region, request: token });
         if r == () { return (); }
         if !r.ok { this.finish("MeasureScreenshot refused: " + r.error); return (); }
         this.answers[token] = true;

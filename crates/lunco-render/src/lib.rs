@@ -41,7 +41,7 @@ pub use camera::{
     usd_default_perspective_projection,
 };
 pub use quality::{
-    EditorPreviewLight, LightRangeAuthorship, RENDER_DEFAULT_QUALITY_PROFILE_HOOK,
+    EditorPreviewLight, LightRangeAuthorship, LightStandsFor, RENDER_DEFAULT_QUALITY_PROFILE_HOOK,
     RENDER_QUALITY_PROFILE_HOOK, RenderQualityProfile, RenderingQuality, RenderingQualityProfiles,
     RenderingQualitySettings, ShadowFilteringQuality, ShadowRangeAuthorship, UndrawnLightTexture,
     estimate_directional_shadow_bytes, estimate_shadow_allocation_bytes,

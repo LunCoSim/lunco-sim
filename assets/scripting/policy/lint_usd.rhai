@@ -134,6 +134,10 @@
 //       from lunco:physics:substeps (defaults when none is authored). Each
 //       _error is () or why that selection fails.
 //
+//   facts.stand_in_lights[] #{ path, targets: [#{ path, exists, volume }] }
+//       every light with `lunco:light:standsFor`. `volume` says that the target
+//       is bound to a material with a shader on `outputs:volume`.
+//
 //   facts.site_gravity_anchors[] #{ path, body_id, body_valid }
 //       explicit root site anchors; an omitted body ID uses the runtime Moon
 //       default. facts.celestial_bodies[] #{ path, body_id, body_id_valid }
@@ -496,6 +500,7 @@ fn lint_usd(facts) {
     for f in physics_scene_substeps_invalid(facts) { out.push(f); }
     for f in site_anchor_gravity_source(facts) { out.push(f); }
     for f in sight_line_contract(facts) { out.push(f); }
+    for f in stand_in_light_contract(facts) { out.push(f); }
     for f in direction_consumer_contract(facts) { out.push(f); }
     for f in connection_contract(facts) { out.push(f); }
     for f in runtime_connection_contract(facts) { out.push(f); }
@@ -1172,6 +1177,30 @@ fn sight_target_missing(prim, target) {
     let message = "`lunco:sight:target` names `" + target;
     message += "`, which is not a prim in this stage.";
     finding("sight-line-target-missing", "error", prim.path, message)
+}
+
+/// A lamp with `lunco:light:standsFor` replaces the light of one volume where a
+/// renderer does not light surfaces with the volume itself. A target that is no
+/// volume is never traced, so the relationship would have no effect.
+fn stand_in_light_contract(facts) {
+    let out = [];
+    for light in facts.stand_in_lights {
+        let count = light.targets.len();
+        if count > 1 {
+            out.push(finding("light-stands-for-ambiguous", "error", light.path,
+                "`lunco:light:standsFor` names " + count + " prims; a lamp stands for exactly one volume."));
+            continue;
+        }
+        let target = light.targets[0];
+        if !target.exists {
+            out.push(finding("light-stands-for-missing", "error", light.path,
+                "`lunco:light:standsFor` names `" + target.path + "`, which is not a prim in this stage."));
+        } else if !target.volume {
+            out.push(finding("light-stands-for-not-a-volume", "error", light.path,
+                "`lunco:light:standsFor` names `" + target.path + "`, whose material has no shader on outputs:volume. Name the volume that emits this light, or remove the relationship."));
+        }
+    }
+    out
 }
 
 /// A direction consumer exposes the generic `inputs:target_mount_x/y/z` vector.

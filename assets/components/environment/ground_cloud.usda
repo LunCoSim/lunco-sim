@@ -34,7 +34,8 @@ def Xform "GroundCloud" (
     {
         def Material "Gas"
         {
-            token outputs:surface.connect = </GroundCloud/Looks/Gas/Shader.outputs:surface>
+            token outputs:volume
+            token outputs:volume.connect = </GroundCloud/Looks/Gas/Shader.outputs:volume>
             def Shader "Shader"
             {
                 uniform token info:implementationSource = "sourceAsset"
@@ -50,7 +51,7 @@ def Xform "GroundCloud" (
                 float inputs:bound_m = 420.0
                 float inputs:top_m = 150.0
                 float inputs:far_share = 0.5
-                token outputs:surface
+                token outputs:volume
             }
         }
     }
@@ -65,7 +66,6 @@ def Xform "GroundCloud" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         uniform bool doubleSided = true
         uniform token purpose = "render"
-        bool lunco:surface:additive = true
         bool primvars:doNotCastShadows = true
         rel material:binding = </GroundCloud/Looks/Gas>
         custom double inputs:level

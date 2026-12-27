@@ -3,14 +3,16 @@
 The path tracer draws flames, smoke and dust as forward shaders over the
 finished picture. Rays do not see them: such a medium has no reflection, casts and
 receives no traced shadow, and lights nothing. This page gives the design that
-closes the gap, in steps 3 to 5 that each land on `main` alone. Step 1, point,
-spot and rectangle lights, and step 2, even media (`uniform_medium.wesl`), are
-done; `docs/offline-recording.md` states their contract.
+closes the gap, in steps 3 to 5 that each land on `main` alone. Done are step 1, point,
+spot and rectangle lights; step 2, even media (`uniform_medium.wesl`); and the
+mechanism of step 3, media given as functions. `docs/offline-recording.md` and
+[Media given as functions](../architecture/50-usd-driven-visuals.md#media-given-as-functions)
+state their contract. Engine flames use it; smoke, mist and entry glow do not yet.
 
 **How to read it.** "Current state" is read from the code. Everything from
-"Medium contract" on is a proposal. `S/` is
+"Medium contract" on is a proposal, unless it says that it is done. `S/` is
 `crates/bevy_solari/src/` in `github.com/LunCoSim/bevy` at
-`0bc23ea003cee6ad1b11c05165e270aefcfe1d02`, the commit before steps 1 and 2. `B/` is `crates/` of the same commit. Other paths are in this
+`0bc23ea003cee6ad1b11c05165e270aefcfe1d02`, the commit before steps 1 to 3. `B/` is `crates/` of the same commit. Other paths are in this
 repository. Line numbers belong to those revisions.
 
 ## Current state
@@ -97,16 +99,14 @@ that `ParamSchema` reflects into one 512-byte block
 
 | `assets/shaders/` | Extinction, 1/m | Emission | Bound |
 |---|---|---|---|
-| `smoke.wesl` | `cloud(p)` 116-139, at most `thickness * shrink() * level` | flame light inside the cloud (200) and a ground flame sheet (210-225) | Cylinder |
-| `mist.wesl` | `fog(p)` 97-133, at most about `1.4 * fog_per_m` | none | Cylinder |
+| `smoke.wesl` | `cloud` in `smoke_field.wesl`, at most `thickness * shrink * level` | `sheet_glow`: the flame on the ground | Cylinder |
+| `mist.wesl` | `fog` in `mist_field.wesl`, at most `fog_per_m` | none | Cylinder |
 | `entry_glow.wesl` | 0 | `layer` 119-129 and `wake` 134-154, cd/m2 per metre; a glow of the hull at the opaque hit 234-242 | Sphere |
 | `plume.wesl` | 0 | five stations, W/m3 times efficacy / 4 pi (153, 236) | Cylinder, unit size |
 
 Extinction and emission are already physical quantities. Lighting is not
 separate from them: Sun, sky and shadow terms are inside the march, and read
-`mesh_view_bindings`, which a compute pass does not have. The clouds take the
-source term as `color * E / pi`, which is four times isotropic single
-scattering, `color * E / 4 pi`.
+`mesh_view_bindings`, which a compute pass does not have.
 
 `composite_path_traced_effects` (`backend.rs:95-113`) draws these passes after
 the trace.
@@ -133,46 +133,42 @@ prepared. A material with both terminals is an error when the scene loads.
 
 ### WESL
 
-One pure module per medium supplies both renderers. It imports no view or mesh
-binding and declares no global.
-
-```wgsl
-//!@capability lunco.medium.v1
-struct Material { /* reflected inputs */ }
-
-struct MediumSample {          // package module medium.wesl
-    extinction: f32,           // 1/m
-    asymmetry: f32,            // Henyey-Greenstein g, -0.95..0.95
-    albedo: vec3<f32>,         // 0..1
-    emission: vec3<f32>,       // cd/m^3, that is cd/m^2 per metre of path
-}
-fn medium_at(p: vec3<f32>, m: Material) -> MediumSample  // p in local metres
-fn medium_majorant(m: Material) -> f32                   // >= extinction everywhere
-```
-
-Emission is given whole, not multiplied by extinction, because plume and entry
-glow emit with zero extinction. Extinction is one number: coloured media get
+Done: the volume shader of a medium exports `medium_at` and `medium_majorant`
+(`assets/shaders/medium.wesl`), because the `struct Material` that `ParamSchema` reads is in
+that file. What both renderers share is a pure module that it imports, such as
+`plume_field.wesl`. Emission is given whole, not multiplied by extinction, because plume and
+entry glow emit with zero extinction. Extinction is one number: coloured media get
 their colour from the albedo. Step 5 extends this for air.
 
-- **Raster:** one shared fragment module marches `medium_at`, and owns Sun, sky,
-  shadow and depth. The present shaders split into `*_field.wesl` and this
-  marcher; `volume_resolution.wesl` stays as it is.
-- **Path tracer:** a module `media.wesl` in the fork has the entry points
-  `media_at(kind, p, block)` and `media_majorant(kind, block)`, and by default
-  knows no kind. LunCoSim replaces its source with a generated `switch` over the
-  field modules in use. The generator writes one loader per kind that builds
-  `Material` from a storage buffer of 512-byte blocks at the offsets of
-  `ParamSchema`. WESL packages already resolve `lunco::shaders::x`
-  (`B/bevy_shader/src/shader.rs:243-251`), and `ShaderCache` recompiles
-  dependents of a changed module.
+The fork's `media.wesl` tracks the rays and calls `medium_field(kind, index, position)` and
+`medium_majorant(kind, index)` of `media_fields.wesl`. LunCoSim replaces only that second
+module, so the tracking is not generated. WESL keeps the declarations of two modules apart,
+also when both are named `Material`, and `ShaderCache` recompiles the dependents of a
+replaced module.
 
-A new kind recompiles the path tracer pipeline; a changed parameter only writes
-the buffer. The set of kinds is sorted by asset path, so the same scene
-generates the same source.
+The hull glow of `entry_glow.wesl` is no medium: it belongs to the hull's emission, and needs a
+decision when the shader is split.
 
-Two effects are not media and need a decision when their shader is split: the
-hull glow of `entry_glow.wesl` belongs to the hull's emission, and the ground
-flame sheet of `smoke.wesl` becomes a thin emitting layer.
+## Brightness of clouds
+
+Decided by the owner: the path tracer is physically correct, and the rasterizer is
+matched to it. In the path tracer smoke and mist have a true albedo and phase function and
+no brightness factor. The rasterizer takes single scattering, `albedo * E * phase`, times one
+stated factor for the light that is scattered more than once. The look of smoke and mist may
+change with it.
+
+The factor cannot be one number for a droplet cloud. Droplets scatter onward: with an
+asymmetry of 0.85, the light scattered once is 0.12 of even scattering to the side and 82
+times it straight on. A number that makes the side right makes a cloud before the Sun far too
+bright. Light scattered often has no direction, so the factor is
+`1 + multiple_scattering / (4 pi phase)` (`cloud_light.wesl`).
+
+**Fog and smoke need different values.** The share of the light that scatters again grows with
+the optical depth of the cloud times `1 - asymmetry`. The fog on a tank is thin: about 0.4
+across, 0.06 in that sense, before a black hull. A ground cloud is deep. A Monte Carlo estimate of
+the two reference clouds, outside the renderers and with a simplified shape, gives about 0.04
+for the fog and 1.4 to 2.3 for the smoke. The renderers themselves gave 0.04 and 1.0. So
+`cloud_light.wesl` holds a value for each.
 
 ## Sampling
 
@@ -195,9 +191,8 @@ alone gives shadows of a medium on surfaces, on itself and on other media, and
 shadows of objects in a medium.
 
 **Majorant.** The author states it, because only the author knows the function.
-Every probe compares. `extinction > majorant` adds to a counter in a status
-buffer that the CPU reads back; a non-zero counter fails the take with the prim
-path. A non-finite sample counts the same way.
+Every sample is compared with it, and a path that met a larger extinction or a value that
+is not finite is counted for its medium. A count fails the take with the prim path.
 
 ## Loop bounds and GPU cost
 
@@ -207,15 +202,16 @@ Every loop is a `for` with a constant limit.
 |---|---|---|
 | Path events | 256 | the path ends. The chance to get there is at most 0.95^256 = 2e-6. The light lost is what paths longer than 256 events carry: a fraction of at most `a^256` for albedo `a`, so nothing visible at 0.95, and up to 8 % at 0.99 if no path can leave |
 | Backs passed by the camera ray | 64 | the path ends black; counted (`PathtracerStatus`), fails the take |
-| Media on a ray | 16 | none: more than 16 are refused before the trace |
-| Tracking steps in one medium and segment | 256 | counted, fails the take |
+| Media on a ray | 32 | none: more than 32 are refused before the trace |
+| Tracking steps in one medium and segment | 512 | counted, fails the take |
 | Field evaluations in one path | 4096 | the path ends; counted, fails the take |
 
-Admission keeps the tracking limit unreachable in practice: a medium with
-`majorant * longest chord > 128` is refused. The number of steps is then Poisson
-with mean at most 128, and more than 256 has a chance below 1e-20. The per-path
-limit is the one that bounds the dispatch: 256 events times 16 media times 256
-steps would be far too long. A counted overrun is an error, not a bias.
+A ray whose `majorant * length` in a medium is above 256 does not follow it; it is counted,
+and fails the take. The check is per ray on the GPU: the majorant is a function in WESL, of
+parameters that change while the scene runs. The number of steps is then Poisson with mean
+at most 256, and more than 512 has a chance below 1e-44. The per-path limit is the one that
+bounds the dispatch: 256 events times 32 media times 512 steps would be far too long. A
+counted overrun is an error, not a bias.
 
 The dispatch covers the whole view. The `pathtracer` time span at 4K is still to
 be measured; if one dispatch takes more than 100 ms, split it into tiles, each in its
@@ -243,10 +239,11 @@ not change the mean.
 - With the shading point inside the bounding sphere the cone does not exist. The
   light density is 0 and the surface or phase ray has weight 1.
 
-`PlumeLight` in
-`assets/components/propulsion/rocket_engine_visual.usda:109-121` stands for the
-plume's light in raster. Under the path tracer it counts that light twice from
-step 3 on.
+A lamp that gives the light of a plume in the rasterizer names the plume in
+`rel lunco:light:standsFor`. The path tracer leaves it out while the plume is traced. No
+UsdLux property says this: `light:materialSyncMode` with `VolumeLightAPI` relates the
+emission of a prim to the light of that same prim, light linking chooses the surfaces that
+a light reaches, and `UsdGeomImageable.proxyPrim` swaps whole prims by purpose.
 
 ## Random numbers and repeatable takes
 
@@ -279,8 +276,8 @@ Nothing is skipped silently. `RendererStatus.error` names the prim;
 |---|---|
 | Volume shader without a medium capability, or on an unsupported bound | error |
 | Non-finite input, singular transform, albedo outside 0..1 | error |
-| `majorant * chord > 128`, or more than 16 media | error with the number |
-| Counter non-zero after a sample | error; the sample is not acknowledged |
+| more than 32 media | error with the number |
+| Counter non-zero after the samples of an image | error; the image is not acknowledged |
 | Field module or pipeline still compiling | pending |
 | Field module failed to compile | error with file and line from `ShaderLibrary` |
 | Grid field before a reader exists | error |
@@ -292,26 +289,14 @@ readback of the last sample of an image.
 
 ## Step 3: function-driven media
 
-- **Fork:** `media_at` and `media_majorant` entry points, block buffer at
-  binding 21, delta and ratio tracking, emission along segments, the counters.
-- **LunCoSim:** one raster marcher shared by the function-driven media
-  (`uniform_medium.wesl` has a closed form and keeps its own); the generator beside `ShaderLibrary`
-  (`crates/lunco-render-bevy/src/shader_compile.rs`); `smoke_field`,
-  `mist_field`, `entry_glow_field` and `plume_field_medium` modules; their
-  assets move to `outputs:volume`, through the document tools; traced media
-  leave the forward composite. Migrate plume, mist, smoke, entry glow, one commit
-  each.
-- **Test** `path_traced_flame_mirror`: a mirror ball beside a flame, the camera
-  set so that the flame itself is outside the measured region. The ball shows
-  it, and is dark when the flame is hidden. Also: a constant field module equals
-  step 2 within 2 %; `smoke_and_mist`, `entry_glow` and `plume_depth_occlusion`
-  stay green in raster.
-- **Negative:** a fixture field whose majorant is half its extinction fails the
-  take with the prim path; one that does not compile fails with file and line.
-- **Risk:** the generated module is the least proven part. Begin with a fixture
-  of two kinds that both declare `struct Material`, and confirm that WESL keeps
-  the names apart.
-- **Owner:** decisions 1 and 2.
+The mechanism is done. What remains is one commit for each kind of medium:
+
+- **Entry glow:** split the shader into a pure field module and the fragment that marches it,
+  declare `lunco.medium.v1`, and move the asset from `outputs:surface` with
+  `lunco:surface:additive` to `outputs:volume` with the document tools.
+- **Test:** `entry_glow` stays green in raster. Flames (`path_traced_flame_mirror`), fog and smoke
+  (`path_traced_mist`, `path_traced_smoke` and their raster Twins) are done;
+  the two `MULTIPLE_SCATTERING` values are measured: 0.04 for fog and 1.0 for smoke.
 
 ## Step 4: emission as a light
 
@@ -327,7 +312,6 @@ readback of the last sample of an image.
   a flame with zero emission adds no light source.
 - **Risk:** a wrong weight brightens the picture and looks plausible. The
   equal-mean check is the guard.
-- **Owner:** decision 2.
 
 ## Step 5: aerial perspective
 
@@ -346,7 +330,7 @@ readback of the last sample of an image.
 - **Risk:** a dome picture or `sky_view.wesl` already holds the scattered light
   of the whole atmosphere. A ray that misses all geometry must not add the air's
   light a second time: it takes the sky only.
-- **Owner:** decision 3.
+- **Owner:** decision 1.
 
 Grids (`OpenVDBAsset`) are a sixth step after these. A field module samples a 3D
 texture and the majorant is the grid's largest value. It needs a pure-Rust
@@ -354,12 +338,5 @@ reader, found and approved under the dependency rule.
 
 ## Decisions for the owner
 
-1. **Brightness of clouds.** The raster source term is four times isotropic
-   single scattering. Recommended: physical in the path tracer, and raster
-   changed to match with a stated multiple-scattering factor. Smoke and mist
-   will look different and need a look approval.
-2. **`PlumeLight`.** Recommended: off under the path tracer once its plume is
-   traced (step 3), decided by an explicit relation in the asset, not by a guess
-   from the name.
-3. **Owner of the air.** Which prim describes the atmosphere for both renderers?
+1. **Owner of the air.** Which prim describes the atmosphere for both renderers?
    No schema for it was settled here. Decide before step 5.

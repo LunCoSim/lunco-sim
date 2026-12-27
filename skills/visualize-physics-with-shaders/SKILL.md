@@ -107,8 +107,11 @@ legitimately drives, as scalar In ports on the prim that carries the component:
 | `Transform` | `translation_x/y/z`, `scale_x/y/z` |
 
 ```usda
-def SphereLight "PlumeLight"
+def SphereLight "PlumeLight" (
+    prepend apiSchemas = ["LunCoLightAPI"]
+)
 {
+    rel lunco:light:standsFor = </…/Flame>
     float inputs:light_intensity.connect = </…/Photometry.outputs:intensity>
     float inputs:light_radius.connect    = </…/Photometry.outputs:radius>
 }
@@ -117,7 +120,8 @@ def SphereLight "PlumeLight"
 The engine plume is the worked example: Modelica supplies conservative gas
 stations, an energy-bounded optical estimate and transported distance; USD
 connects these to `plume.wesl` and a local light. A Cylinder bounds the expanding
-field. Modelica owns gas math; WESL integrates emission and advected detail;
+field. The lamp names the volume whose light it gives in `rel lunco:light:standsFor`, or the
+path tracer counts that light twice. Modelica owns gas math; WESL integrates emission and advected detail;
 Rhai authors connections and test stimuli. Read the
 [model and limits](../../docs/architecture/propulsion-plume.md) before changing
 this contract. The observation horizon is not a physical vacuum plume length,

@@ -4,6 +4,7 @@ import bevy_pbr::render::{mesh_functions, forward_io::VertexOutput, mesh_view_bi
 @if((DEPTH_PREPASS))
 import bevy_pbr::prepass::utils::prepass_depth;
 import bevy_pbr::render::view_transformations::{frag_coord_to_ndc, position_ndc_to_world};
+import super::cloud_light::phase_function;
 import super::sun_direction::{scene_sun, sun_past_objects};
 
 //! Fog, haze or gas that is the same everywhere in a Sphere, Cylinder or Cube. The
@@ -89,16 +90,9 @@ fn shade(input: VertexOutput, front: bool, depth: f32) -> vec4<f32> {
             let past = crossing(eye + ray*at, to_sun, 1.0e30);
             sunlit += exp(-mat.extinction*(past.y - past.x))*sun_past_objects(sun, near_world + direction*at, input.position.xy);
         }
-        light += mat.albedo*sun.illuminance*phase(dot(direction, sun.direction))*stopped*sunlit/f32(SUN_STEPS);
+        light += mat.albedo*sun.illuminance*phase_function(clamp(mat.asymmetry, -0.95, 0.95), dot(direction, sun.direction))*stopped*sunlit/f32(SUN_STEPS);
     }
     return vec4<f32>(light*view.exposure, stopped);
-}
-
-/// Henyey-Greenstein, per steradian. `cosine` is between the directions of travel.
-fn phase(cosine: f32) -> f32 {
-    let g = clamp(mat.asymmetry, -0.95, 0.95);
-    let s = 1.0 + g*g - 2.0*g*cosine;
-    return (1.0 - g*g)/(4.0*3.14159265359*s*sqrt(s));
 }
 
 fn is_inside(p: vec3<f32>) -> bool {

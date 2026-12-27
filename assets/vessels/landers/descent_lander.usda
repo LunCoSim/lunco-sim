@@ -1519,8 +1519,8 @@ def Xform "DescentLander" (
         }
         def Material "Flame_Mat"
         {
-            token outputs:surface
-            token outputs:surface.connect = </DescentLander/Looks/Flame_Mat/Surface.outputs:surface>
+            token outputs:volume
+            token outputs:volume.connect = </DescentLander/Looks/Flame_Mat/Surface.outputs:volume>
             def Shader "Surface"
             {
                 uniform token info:implementationSource = "sourceAsset"
@@ -1531,7 +1531,7 @@ def Xform "DescentLander" (
                 float inputs:flicker = 0.9700000286102295
                 float inputs:flicker_scale = 7.0
                 float inputs:steps = 128.0
-                token outputs:surface
+                token outputs:volume
                 custom float inputs:bound_radius_m = 0.0
                 custom float inputs:profile_length_m = 0.0
                 custom float inputs:luminous_efficacy_lm_w = 0.0
@@ -1562,8 +1562,8 @@ def Xform "DescentLander" (
         }
         def Material "RcsFlame_Mat"
         {
-            token outputs:surface
-            token outputs:surface.connect = </DescentLander/Looks/RcsFlame_Mat/Surface.outputs:surface>
+            token outputs:volume
+            token outputs:volume.connect = </DescentLander/Looks/RcsFlame_Mat/Surface.outputs:volume>
             def Shader "Surface"
             {
                 uniform token info:implementationSource = "sourceAsset"
@@ -1574,7 +1574,7 @@ def Xform "DescentLander" (
                 float inputs:flicker = 0.9700000286102295
                 float inputs:flicker_scale = 10.0
                 float inputs:steps = 128.0
-                token outputs:surface
+                token outputs:volume
                 custom float inputs:bound_radius_m = 0.0
                 custom float inputs:profile_length_m = 0.0
                 custom float inputs:luminous_efficacy_lm_w = 0.0
@@ -1894,7 +1894,6 @@ def Xform "DescentLander" (
         rel material:binding = </DescentLander/Looks/Flame_Mat>
         float[] primvars:displayOpacity = [0.41999998688697815]
         uniform bool doubleSided = true
-        bool lunco:surface:additive = true
         bool physics:collisionEnabled = false
         bool primvars:doNotCastShadows = true
         float inputs:throttle
@@ -2183,6 +2182,7 @@ def Xform "DescentLander" (
             bool inputs:shadow:enable = false
             color3f inputs:color = (0.20000000298023224, 0.6499999761581421, 1.0)
             float lunco:light:range = 12.0
+            rel lunco:light:standsFor = </DescentLander/RcsPitchPos/Exhaust/Volume>
             float inputs:light_intensity
             float inputs:light_intensity.connect = </DescentLander/AttitudePropulsion/RcsPitchPosModel.outputs:light_intensity>
             float inputs:light_radius
@@ -2207,7 +2207,6 @@ def Xform "DescentLander" (
                 uniform token purpose = "render"
                 custom bool physics:collisionEnabled = false
                 custom bool primvars:doNotCastShadows = true
-                custom bool lunco:surface:additive = true
                 float[] primvars:displayOpacity = [0.5]
                 custom rel material:binding = </DescentLander/RcsPitchPos/Exhaust/Flame_Mat>
                 custom float inputs:bound_radius_m
@@ -2312,6 +2311,7 @@ def Xform "DescentLander" (
             bool inputs:shadow:enable = false
             color3f inputs:color = (0.20000000298023224, 0.6499999761581421, 1.0)
             float lunco:light:range = 12.0
+            rel lunco:light:standsFor = </DescentLander/RcsPitchNeg/Exhaust/Volume>
             float inputs:light_intensity
             float inputs:light_intensity.connect = </DescentLander/AttitudePropulsion/RcsPitchNegModel.outputs:light_intensity>
             float inputs:light_radius
@@ -2336,7 +2336,6 @@ def Xform "DescentLander" (
                 uniform token purpose = "render"
                 custom bool physics:collisionEnabled = false
                 custom bool primvars:doNotCastShadows = true
-                custom bool lunco:surface:additive = true
                 float[] primvars:displayOpacity = [0.5]
                 custom rel material:binding = </DescentLander/RcsPitchNeg/Exhaust/Flame_Mat>
                 custom float inputs:bound_radius_m
@@ -2441,6 +2440,7 @@ def Xform "DescentLander" (
             bool inputs:shadow:enable = false
             color3f inputs:color = (0.20000000298023224, 0.6499999761581421, 1.0)
             float lunco:light:range = 12.0
+            rel lunco:light:standsFor = </DescentLander/RcsRollPos/Exhaust/Volume>
             float inputs:light_intensity
             float inputs:light_intensity.connect = </DescentLander/AttitudePropulsion/RcsRollPosModel.outputs:light_intensity>
             float inputs:light_radius
@@ -2465,7 +2465,6 @@ def Xform "DescentLander" (
                 uniform token purpose = "render"
                 custom bool physics:collisionEnabled = false
                 custom bool primvars:doNotCastShadows = true
-                custom bool lunco:surface:additive = true
                 float[] primvars:displayOpacity = [0.5]
                 custom rel material:binding = </DescentLander/RcsRollPos/Exhaust/Flame_Mat>
                 custom float inputs:bound_radius_m
@@ -2570,6 +2569,7 @@ def Xform "DescentLander" (
             bool inputs:shadow:enable = false
             color3f inputs:color = (0.20000000298023224, 0.6499999761581421, 1.0)
             float lunco:light:range = 12.0
+            rel lunco:light:standsFor = </DescentLander/RcsRollNeg/Exhaust/Volume>
             float inputs:light_intensity
             float inputs:light_intensity.connect = </DescentLander/AttitudePropulsion/RcsRollNegModel.outputs:light_intensity>
             float inputs:light_radius
@@ -2594,7 +2594,6 @@ def Xform "DescentLander" (
                 uniform token purpose = "render"
                 custom bool physics:collisionEnabled = false
                 custom bool primvars:doNotCastShadows = true
-                custom bool lunco:surface:additive = true
                 float[] primvars:displayOpacity = [0.5]
                 custom rel material:binding = </DescentLander/RcsRollNeg/Exhaust/Flame_Mat>
                 custom float inputs:bound_radius_m
@@ -2699,6 +2698,7 @@ def Xform "DescentLander" (
             bool inputs:shadow:enable = false
             color3f inputs:color = (0.20000000298023224, 0.6499999761581421, 1.0)
             float lunco:light:range = 12.0
+            rel lunco:light:standsFor = </DescentLander/RcsYawPos/Exhaust/Volume>
             float inputs:light_intensity
             float inputs:light_intensity.connect = </DescentLander/AttitudePropulsion/RcsYawPosModel.outputs:light_intensity>
             float inputs:light_radius
@@ -2723,7 +2723,6 @@ def Xform "DescentLander" (
                 uniform token purpose = "render"
                 custom bool physics:collisionEnabled = false
                 custom bool primvars:doNotCastShadows = true
-                custom bool lunco:surface:additive = true
                 float[] primvars:displayOpacity = [0.5]
                 custom rel material:binding = </DescentLander/RcsYawPos/Exhaust/Flame_Mat>
                 custom float inputs:bound_radius_m
@@ -2828,6 +2827,7 @@ def Xform "DescentLander" (
             bool inputs:shadow:enable = false
             color3f inputs:color = (0.20000000298023224, 0.6499999761581421, 1.0)
             float lunco:light:range = 12.0
+            rel lunco:light:standsFor = </DescentLander/RcsYawNeg/Exhaust/Volume>
             float inputs:light_intensity
             float inputs:light_intensity.connect = </DescentLander/AttitudePropulsion/RcsYawNegModel.outputs:light_intensity>
             float inputs:light_radius
@@ -2852,7 +2852,6 @@ def Xform "DescentLander" (
                 uniform token purpose = "render"
                 custom bool physics:collisionEnabled = false
                 custom bool primvars:doNotCastShadows = true
-                custom bool lunco:surface:additive = true
                 float[] primvars:displayOpacity = [0.5]
                 custom rel material:binding = </DescentLander/RcsYawNeg/Exhaust/Flame_Mat>
                 custom float inputs:bound_radius_m
@@ -2957,6 +2956,7 @@ def Xform "DescentLander" (
             bool inputs:shadow:enable = false
             color3f inputs:color = (0.20000000298023224, 0.6499999761581421, 1.0)
             float lunco:light:range = 12.0
+            rel lunco:light:standsFor = </DescentLander/RcsPitchPosB/Exhaust/Volume>
             float inputs:light_intensity
             float inputs:light_intensity.connect = </DescentLander/AttitudePropulsion/RcsPitchPosBModel.outputs:light_intensity>
             float inputs:light_radius
@@ -2981,7 +2981,6 @@ def Xform "DescentLander" (
                 uniform token purpose = "render"
                 custom bool physics:collisionEnabled = false
                 custom bool primvars:doNotCastShadows = true
-                custom bool lunco:surface:additive = true
                 float[] primvars:displayOpacity = [0.5]
                 custom rel material:binding = </DescentLander/RcsPitchPosB/Exhaust/Flame_Mat>
                 custom float inputs:bound_radius_m
@@ -3086,6 +3085,7 @@ def Xform "DescentLander" (
             bool inputs:shadow:enable = false
             color3f inputs:color = (0.20000000298023224, 0.6499999761581421, 1.0)
             float lunco:light:range = 12.0
+            rel lunco:light:standsFor = </DescentLander/RcsPitchNegB/Exhaust/Volume>
             float inputs:light_intensity
             float inputs:light_intensity.connect = </DescentLander/AttitudePropulsion/RcsPitchNegBModel.outputs:light_intensity>
             float inputs:light_radius
@@ -3110,7 +3110,6 @@ def Xform "DescentLander" (
                 uniform token purpose = "render"
                 custom bool physics:collisionEnabled = false
                 custom bool primvars:doNotCastShadows = true
-                custom bool lunco:surface:additive = true
                 float[] primvars:displayOpacity = [0.5]
                 custom rel material:binding = </DescentLander/RcsPitchNegB/Exhaust/Flame_Mat>
                 custom float inputs:bound_radius_m
@@ -3215,6 +3214,7 @@ def Xform "DescentLander" (
             bool inputs:shadow:enable = false
             color3f inputs:color = (0.20000000298023224, 0.6499999761581421, 1.0)
             float lunco:light:range = 12.0
+            rel lunco:light:standsFor = </DescentLander/RcsRollPosB/Exhaust/Volume>
             float inputs:light_intensity
             float inputs:light_intensity.connect = </DescentLander/AttitudePropulsion/RcsRollPosBModel.outputs:light_intensity>
             float inputs:light_radius
@@ -3239,7 +3239,6 @@ def Xform "DescentLander" (
                 uniform token purpose = "render"
                 custom bool physics:collisionEnabled = false
                 custom bool primvars:doNotCastShadows = true
-                custom bool lunco:surface:additive = true
                 float[] primvars:displayOpacity = [0.5]
                 custom rel material:binding = </DescentLander/RcsRollPosB/Exhaust/Flame_Mat>
                 custom float inputs:bound_radius_m
@@ -3344,6 +3343,7 @@ def Xform "DescentLander" (
             bool inputs:shadow:enable = false
             color3f inputs:color = (0.20000000298023224, 0.6499999761581421, 1.0)
             float lunco:light:range = 12.0
+            rel lunco:light:standsFor = </DescentLander/RcsRollNegB/Exhaust/Volume>
             float inputs:light_intensity
             float inputs:light_intensity.connect = </DescentLander/AttitudePropulsion/RcsRollNegBModel.outputs:light_intensity>
             float inputs:light_radius
@@ -3368,7 +3368,6 @@ def Xform "DescentLander" (
                 uniform token purpose = "render"
                 custom bool physics:collisionEnabled = false
                 custom bool primvars:doNotCastShadows = true
-                custom bool lunco:surface:additive = true
                 float[] primvars:displayOpacity = [0.5]
                 custom rel material:binding = </DescentLander/RcsRollNegB/Exhaust/Flame_Mat>
                 custom float inputs:bound_radius_m
@@ -3473,6 +3472,7 @@ def Xform "DescentLander" (
             bool inputs:shadow:enable = false
             color3f inputs:color = (0.20000000298023224, 0.6499999761581421, 1.0)
             float lunco:light:range = 12.0
+            rel lunco:light:standsFor = </DescentLander/RcsYawPosB/Exhaust/Volume>
             float inputs:light_intensity
             float inputs:light_intensity.connect = </DescentLander/AttitudePropulsion/RcsYawPosBModel.outputs:light_intensity>
             float inputs:light_radius
@@ -3497,7 +3497,6 @@ def Xform "DescentLander" (
                 uniform token purpose = "render"
                 custom bool physics:collisionEnabled = false
                 custom bool primvars:doNotCastShadows = true
-                custom bool lunco:surface:additive = true
                 float[] primvars:displayOpacity = [0.5]
                 custom rel material:binding = </DescentLander/RcsYawPosB/Exhaust/Flame_Mat>
                 custom float inputs:bound_radius_m
@@ -3602,6 +3601,7 @@ def Xform "DescentLander" (
             bool inputs:shadow:enable = false
             color3f inputs:color = (0.20000000298023224, 0.6499999761581421, 1.0)
             float lunco:light:range = 12.0
+            rel lunco:light:standsFor = </DescentLander/RcsYawNegB/Exhaust/Volume>
             float inputs:light_intensity
             float inputs:light_intensity.connect = </DescentLander/AttitudePropulsion/RcsYawNegBModel.outputs:light_intensity>
             float inputs:light_radius
@@ -3626,7 +3626,6 @@ def Xform "DescentLander" (
                 uniform token purpose = "render"
                 custom bool physics:collisionEnabled = false
                 custom bool primvars:doNotCastShadows = true
-                custom bool lunco:surface:additive = true
                 float[] primvars:displayOpacity = [0.5]
                 custom rel material:binding = </DescentLander/RcsYawNegB/Exhaust/Flame_Mat>
                 custom float inputs:bound_radius_m
