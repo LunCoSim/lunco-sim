@@ -1,10 +1,12 @@
 # TODO: network control correctness
 
-SC37, SC38, SC39, SC44 and SC46 are fixed; their unit tests are in
-`lunco-core-session`. The production two-peer gate (`scripts/net_smoke.sh`) does
-not cover them yet: extend it with late packets of an earlier possession, a
-deleted endpoint with queued input, a takeover without an avatar `ControlLink`,
-and, with `LUNCO_ROLLBACK=1`, partial writes in one tick.
+SC37, SC38, SC39, SC44, SC45 and SC46 are fixed, and the prediction replay
+returns the live clocks. Their unit tests are in `lunco-core-session`,
+`lunco-cosim` and `lunco-networking-core`. The production two-peer gate
+(`scripts/net_smoke.sh`) covers the host capture of remote controls, two partial
+writes of one tick, an endpoint deleted with queued input, a takeover without an
+avatar `ControlLink`, a late packet of an earlier possession, and the replay
+with `LUNCO_ROLLBACK=1`.
 
 The [live session delivery](../../crates/lunco-networking/SYNC_ARCHITECTURE.md#live-session-delivery)
 contract has unit tests in `lunco-time`, `lunco-networking-core` and
@@ -14,19 +16,8 @@ host and receives every resting body, a client pause and rate change that both
 peers follow, a host that ticks slower than its client, and an uncommittable
 action on one vessel while another keeps driving.
 
-- [ ] **SC45 — P2: record committed remote controls.**
-  `lunco-cosim/src/lib.rs:1410` and the fixed consumer
-  (`commit_producer_tick` in `lunco-networking-core/src/prediction.rs`) bypass
-  the session-input recorder. A host capture completed with zero records while G2 moved to X=9.05
-  and release was acknowledged. Feed successful commits into the existing typed
-  ordered recorder. Acceptance: host capture contains remote writes/releases,
-  reproduces their effect, and excludes rejected actions. Do not add a second
-  recorder. Evidence: local ignored directory
-  `.cache/codex-evidence/simulation-core-third-review-20261104/`.
-- [ ] **Prediction replay must isolate the live physics clocks.**
-  With `LUNCO_ROLLBACK=1`, `replay_one_tick` runs the exchange, then advances
-  `Time<Physics>` and `Time<Substeps>` and runs the solver even if the exchange
-  raised a terminal fault. Its caller restores only the generic `Time`. This
-  path is outside the shared fixed runner. Exercise successful and rejected
-  replay in the two-peer harness and verify live native elapsed time and substep
-  time on both exits, plus zero replay integrations after a rejected exchange.
+- [ ] **A refused control frame is silent on the host.** A sequenced write the
+  host's input queue refuses (an earlier possession, an already committed
+  sequence, a full queue) records a rejected command result and nothing else:
+  no log line, and no refusal notice to the client. Decide whether the host
+  reports these, at a bounded rate.

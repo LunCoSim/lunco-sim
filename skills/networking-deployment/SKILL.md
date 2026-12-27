@@ -41,14 +41,21 @@ replication runtime; the deployment guide owns service and TLS facts.
   ports, verifies process ownership, and verifies release when both peers exit.
   It covers shared-client batch rejection, undeclared wire-batch refusal, ordered writes and reliable release,
   delayed/invalid packet refusal, and replay preservation of authoritative state.
+  The host records a session-input capture for the whole run and must reproduce
+  the driven rover's position from its records alone. The run also covers two
+  partial writes of one tick, an endpoint deleted with input queued for it, a
+  host takeover without an avatar link, a late packet of the client's earlier
+  possession, and the prediction replay (completed, refused and faulted) with
+  `LUNCO_ROLLBACK=1` on the client. The client logs `[test] RESULT: PASS` and
+  the host `[test] HOST RESULT: PASS`.
   The harness commits an empty scene through the shared Clear lifecycle before
   creating runtime fixtures, so session inputs have a real scene generation.
 - [`scripts/api/test_network_session.py`](../../scripts/api/test_network_session.py)
   is the real-scene gate for the headless server: a host and a client process
   share the bundled Twin, and the gate checks scene download and admission,
   fault-free readiness, host-driven and client-driven rovers ending at one
-  position on both peers, refused takeover and the client's notice of a
-  refusal, pause and resume with the paused pose, release of a silent client's
+  position on both peers, the host capture of the client's writes, refused
+  takeover and the client's notice of a refusal, pause and resume with the paused pose, release of a silent client's
   rover and of an exited client's rover, and that a client with another netcode
   key is not admitted. Build
   `lunco-luncosim-server` first; `--port` chooses the four ports it uses.

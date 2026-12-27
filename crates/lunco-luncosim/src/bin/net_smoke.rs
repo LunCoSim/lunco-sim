@@ -14,12 +14,22 @@
 //! - **G1** — the host claims it at startup (its own rover);
 //! - **G2** — free; the client claims it after the handshake.
 //!
+//! - **G3** — free; the client claims and drives it until the host deletes it.
+//!
 //! After the handshake the client:
-//!   1. possesses **G2** (free → granted; host records the client as owner),
+//!   1. possesses **G2** and **G3** (free → granted; host records the client as owner),
 //!   2. *also* tries to possess **G1** (owned by the host → must be **denied**
 //!      under the default `Exclusive` policy),
 //!   3. drives **both** G1 and G2, then releases G2's named throttle input,
-//!   4. submits stale, malformed and unauthorized control probes.
+//!   4. submits stale, malformed and unauthorized control probes,
+//!   5. writes two ports of G2 in one fixed tick, and replays those recorded
+//!      frames through the prediction replay,
+//!   6. loses G2 to a host takeover, reclaims it once it is free, and delivers a
+//!      packet of its first possession.
+//!
+//! The host deletes G3 while client input for it is queued and later spawns a
+//! replacement with the same id. It records a session-input capture for the
+//! whole run and replays the capture's records beside its own integrator.
 //!
 //! The host authorizes each drive against ownership: G2's drives are applied (a
 //! synthetic integrator moves it) and snapshotted back; G1's drives are
@@ -39,7 +49,17 @@
 //!   - named release is acknowledged, stops G2 and survives stale packets/replay;
 //!   - shared client batches and undeclared wire batches reject without mutation;
 //!   - the host's journal edit reached the client (journal-plane sync);
-//!   - the scripted merge policy is active and drives the convergent order.
+//!   - the scripted merge policy is active and drives the convergent order;
+//!   - a completed, a refused and a faulted replay return the live clocks, and no
+//!     solver step follows the fault;
+//!   - the takeover retires the client's levels on G2 and keeps an unrelated hold;
+//!   - the packet of the first possession is refused and the second possession drives.
+//!
+//! The host logs `[test] HOST RESULT: PASS` when ALL of these hold:
+//!   - its capture holds the client's writes and releases, none of the refused
+//!     actions, and the two partial writes at one tick;
+//!   - the capture's records alone reproduce G2's position;
+//!   - deleting G3 retired its queued inputs, and its replacement stayed untouched.
 //!
 //! Everything on the wire — the command reflect round-trip, `Entity`↔
 //! `GlobalEntityId` mapping, the avatar-strip, authority, ownership broadcast,
@@ -72,9 +92,32 @@ const G2_GID: u64 = 0x00AB_C002;
 /// Despawn-test rover id: host spawns it (replicated), then despawns it mid-run;
 /// the client must remove its proxy in response (B5 despawn replication).
 const G3_GID: u64 = 0x00AB_C003;
-/// When (seconds) the host despawns G3 — after the handshake + proxy
+/// Earliest time (seconds) the host deletes G3 — after the handshake + proxy
 /// registration, well before `RUN_SECS` so the client observes the removal.
 const G3_DESPAWN_AT: f32 = 10.0;
+/// Throttle the client holds on G3 until the host deletes it.
+const G3_THROTTLE: f64 = 0.3;
+
+/// Client time (seconds) of the two partial writes of one tick, their values, and
+/// when the client stops G2 again.
+const PARTIAL_WRITES_AT: f32 = 12.0;
+const PARTIAL_THROTTLE: f64 = 0.5;
+const PARTIAL_STEER: f64 = 0.25;
+const PARTIAL_STOP_AT: f32 = 13.0;
+/// Client time (seconds) of the replay probe, after the stop was recorded.
+const REPLAY_PROBE_AT: f32 = 13.5;
+/// The host takes G2 this long after it saw the partial writes, holds it this
+/// long, and then frees it.
+const TAKEOVER_AFTER: f32 = 2.5;
+const TAKEOVER_HELD: f32 = 2.0;
+/// Level the client holds on G1, an endpoint the takeover does not touch.
+const UNRELATED_HOLD: f64 = 0.1;
+/// Throttle of the packet from the client's first possession of G2.
+const LATE_PACKET_THROTTLE: f64 = 0.9876;
+/// Throttle of the client's drive in its second possession of G2.
+const REDRIVE_THROTTLE: f64 = 0.4;
+/// Kind of the fault the last replay probe raises in the exchange.
+const REPLAY_EXCHANGE_FAULT: &str = "smoke-replay-exchange";
 
 /// Cadence sub-test (proves the server-side input buffer): the client drives G2
 /// with a **changing** throttle SWEEP, one seq-stamped `SetPorts` per fixed tick.
@@ -108,6 +151,85 @@ struct ReleaseProof {
     batch_attempted: bool,
     batch_rejected: bool,
 }
+
+/// Client-side progress of the control cases that follow the named release.
+#[derive(Resource, Default)]
+struct ControlCases {
+    /// Newest host position of G2 and the input sequence it acknowledges.
+    g2_x: f64,
+    g2_ack: u32,
+    /// The stability window of the named release has ended; later cases move G2.
+    stable_closed: bool,
+    partial_sent: bool,
+    partial_stopped: bool,
+    replay_due: bool,
+    /// A completed and a refused replay returned the clocks.
+    replay: Option<bool>,
+    /// A faulted replay returned the clocks without a solver step.
+    fault_replay: Option<bool>,
+    /// This peer held levels on G2 before the takeover.
+    had_levels: bool,
+    lost_at: Option<f32>,
+    holds_retired: Option<bool>,
+    /// Highest sequence of the first possession.
+    earlier_seq: u32,
+    reclaim_sent: bool,
+    /// When the late packet left, and G2's position then.
+    late_sent: Option<(f32, f64)>,
+    late_refused: Option<bool>,
+    /// When the second possession began to drive, and G2's position then.
+    redrive: Option<(f32, f64)>,
+    redrive_stopped: bool,
+    regained: Option<bool>,
+}
+
+impl ControlCases {
+    fn passed(&self) -> bool {
+        [
+            self.replay,
+            self.fault_replay,
+            self.holds_retired,
+            self.late_refused,
+            self.regained,
+        ] == [Some(true); 5]
+    }
+}
+
+/// Solver steps the client's replay probes ran.
+#[derive(Resource, Default)]
+struct ReplaySolverSteps(u32);
+
+/// Makes the replayed exchange raise [`REPLAY_EXCHANGE_FAULT`].
+#[derive(Resource, Default)]
+struct FaultTheExchange(bool);
+
+/// Host-side progress of the deleted-endpoint and takeover cases.
+#[derive(Resource, Default)]
+struct HostCases {
+    /// Tick and time of G3's deletion, and its inputs queued then.
+    g3_deleted: Option<(u64, f32)>,
+    g3_queued: usize,
+    g3_retired: bool,
+    g3_replacement: Option<Entity>,
+    partial_seen_at: Option<f32>,
+    /// 0 = waiting, 1 = took G2, 2 = freed G2, 3 = exclusive possession restored.
+    takeover_stage: u8,
+}
+
+/// G2's position computed from the capture's records alone, beside the live
+/// integrator.
+#[derive(Resource, Default)]
+struct CaptureShadow {
+    cursor: usize,
+    level: f64,
+    x: f64,
+    /// Records whose tick is not the tick that consumed them.
+    tick_mismatches: u32,
+}
+
+/// The host's verdict, taken shortly before it exits.
+#[derive(Resource, Default)]
+struct HostVerdict(Option<bool>);
 
 /// Own an explicitly empty scene before runtime-generated fixture entities enter it.
 fn initialize_empty_smoke_scene(world: &mut World) {
@@ -419,6 +541,9 @@ fn main() {
     // `apply_tutorial_mirroring` takes `ResMut<WorkspaceResource>` (non-optional);
     // the full app provides it via the workspace plugin, absent here — seed an empty.
     app.init_resource::<lunco_workspace::WorkspaceResource>();
+    // Every producer of one tick shares this input order. The full app gets it
+    // from the semantic-control plugin, which also needs the input devices.
+    app.init_resource::<lunco_control_core::SimulationInputOrderAllocator>();
     app.init_resource::<MySession>();
     // This harness owns Application replication: it has no active Twin or USD
     // scene. The explicit wire scope must remain Application on both peers.
@@ -459,31 +584,46 @@ fn main() {
     // path works (the domain plugins normally do this; the harness skips them).
     app.register_type::<lunco_cosim_core::commands::SetPorts>();
     app.register_type::<lunco_control_core::commands::AcquireControl>();
+    app.register_type::<lunco_core_session::commands::ClaimControl>();
 
     // Both peers activate the SAME scripted (rhai) convergent merge policy before
     // any edits are authored — exercising conflict resolution over the real wire.
     app.add_systems(Startup, activate_smoke_merge_policy);
 
     if is_host {
-        app.add_systems(Startup, host_spawn_rovers.after(setup_smoke_frame));
+        app.init_resource::<HostCases>();
+        app.init_resource::<CaptureShadow>();
+        app.init_resource::<HostVerdict>();
+        app.add_systems(
+            Startup,
+            (host_spawn_rovers, host_start_capture).after(setup_smoke_frame),
+        );
         app.add_observer(host_on_possess);
         // Integrate per FIXED tick (not render Update): the cadence divergence is a
         // fixed-vs-render-rate artifact, so the integrator must live on the fixed clock.
         app.add_systems(
             FixedUpdate,
             (
-                lunco_networking_core::prediction::apply_buffered_client_inputs
+                (
+                    host_delete_queued_endpoint,
+                    lunco_networking_core::prediction::apply_buffered_client_inputs,
+                )
+                    .chain()
                     .after(lunco_core_runtime::SimTickSet)
                     .after(lunco_core_session::SessionInputCommitSet)
                     .before(lunco_core_runtime::ControlDacSet),
-                host_apply_and_integrate.after(lunco_core_runtime::ControlDacSet),
+                (host_apply_and_integrate, host_shadow_capture)
+                    .chain()
+                    .after(lunco_core_runtime::ControlDacSet),
             ),
         );
         app.add_systems(
             Update,
             (
                 host_report,
-                host_despawn_g3,
+                host_replace_g3,
+                host_takeover,
+                host_verdict,
                 host_author_journal_entry,
                 host_journal_report,
             ),
@@ -491,15 +631,37 @@ fn main() {
     } else {
         app.init_resource::<MaxProxyX>();
         app.init_resource::<ClientIdealX>();
+        app.init_resource::<ControlCases>();
+        app.init_resource::<ReplaySolverSteps>();
+        app.init_resource::<FaultTheExchange>();
+        // The solver schedule the prediction replay steps. This harness has no
+        // solver: a counter stands in for it.
+        app.init_resource::<lunco_core_runtime::RollbackInProgress>();
+        app.add_systems(
+            avian3d::prelude::PhysicsSchedule,
+            count_replayed_solver_step.ambiguous_with_all(),
+        );
+        app.add_systems(
+            lunco_core_runtime::RollbackReplay,
+            fault_the_exchange.ambiguous_with_all(),
+        );
         app.add_systems(Startup, client_spawn_proxies.after(setup_smoke_frame));
         // The cadence drive runs on the FIXED clock (one seq-stamped input per tick).
         app.add_systems(
             FixedUpdate,
-            client_drive_cadence
+            (client_drive_cadence, client_control_cases)
+                .chain()
                 .after(lunco_core_runtime::SimTickSet)
                 .before(lunco_core_runtime::ControlDacSet),
         );
-        app.add_systems(Update, (client_replay_probe, client_batch_rejection_probe));
+        app.add_systems(
+            Update,
+            (
+                client_replay_probe,
+                client_batch_rejection_probe,
+                client_prediction_replay_probe,
+            ),
+        );
         app.add_systems(
             Update,
             (
@@ -517,28 +679,29 @@ fn main() {
 
 // ── Host (authoritative) ──────────────────────────────────────────────────────
 
+fn spawn_host_rover(commands: &mut Commands, grid: Entity, name: &str, gid: u64) -> Entity {
+    commands
+        .spawn((
+            Name::new(name.to_string()),
+            Transform::default(),
+            GlobalTransform::default(),
+            lunco_core::GlobalEntityId::from_raw(gid),
+            lunco_core_session::NetReplicate,
+            TestRover,
+            RoverGid(gid),
+            lunco_port_core::InputPorts::new(&["throttle", "steer"]),
+            avian3d::prelude::Position::default(),
+            avian3d::prelude::Rotation::default(),
+            big_space::prelude::CellCoord::default(),
+            ChildOf(grid),
+        ))
+        .id()
+}
+
 fn host_spawn_rovers(mut commands: Commands, grid: Res<lunco_spatial::ActivePhysicsFrame>) {
-    let spawn = |commands: &mut Commands, name: &str, gid: u64| {
-        commands
-            .spawn((
-                Name::new(name.to_string()),
-                Transform::default(),
-                GlobalTransform::default(),
-                lunco_core::GlobalEntityId::from_raw(gid),
-                lunco_core_session::NetReplicate,
-                TestRover,
-                RoverGid(gid),
-                lunco_port_core::InputPorts::new(&["throttle", "steer"]),
-                avian3d::prelude::Position::default(),
-                avian3d::prelude::Rotation::default(),
-                big_space::prelude::CellCoord::default(),
-                ChildOf(grid.0),
-            ))
-            .id()
-    };
-    let g1 = spawn(&mut commands, "HostRover_G1", G1_GID);
-    let g2 = spawn(&mut commands, "HostRover_G2", G2_GID);
-    let g3 = spawn(&mut commands, "HostRover_G3", G3_GID);
+    let g1 = spawn_host_rover(&mut commands, grid.0, "HostRover_G1", G1_GID);
+    let g2 = spawn_host_rover(&mut commands, grid.0, "HostRover_G2", G2_GID);
+    let g3 = spawn_host_rover(&mut commands, grid.0, "HostRover_G3", G3_GID);
     install_zero_wiring(&mut commands, &[g1, g2, g3]);
     commands.insert_resource(Rovers { g1, g2, g3 });
 
@@ -580,23 +743,112 @@ fn host_on_possess(
     }
 }
 
-/// Despawn the replicated G3 rover mid-run. `broadcast_despawns` should emit a
-/// `Despawn(G3_GID)` over the wire, which the client's `drain_sync_inbox` Despawn
-/// arm resolves (via `ApiEntityRegistry`) and uses to remove its G3 proxy. This is
-/// the end-to-end exercise of B5 despawn replication.
-fn host_despawn_g3(
-    time: Res<Time>,
-    rovers: Option<Res<Rovers>>,
-    mut commands: Commands,
-    mut done: Local<bool>,
+/// Record every admitted input of the run.
+fn host_start_capture(
+    settings: Res<lunco_core_session::SessionInputStreamSettings>,
+    mut stream: ResMut<lunco_core_session::SessionInputStream>,
 ) {
-    if *done || time.elapsed_secs() < G3_DESPAWN_AT {
+    stream
+        .begin(settings.max_records_per_capture)
+        .expect("the smoke capture starts");
+}
+
+/// Delete the replicated G3 rover while authenticated client input for it is
+/// queued. The queue must go with it, and `broadcast_despawns` must emit a
+/// `Despawn(G3_GID)` that removes the client's proxy (B5 despawn replication).
+fn host_delete_queued_endpoint(world: &mut World) {
+    let now = world.resource::<Time>().elapsed_secs();
+    if world.resource::<HostCases>().g3_deleted.is_some() || now < G3_DESPAWN_AT {
         return;
     }
-    if let Some(rovers) = rovers {
-        commands.entity(rovers.g3).try_despawn();
-        *done = true;
-        info!("[test] host despawned G3 ({G3_GID:#x}) — expect client proxy removal");
+    let queued = world
+        .resource::<lunco_core_session::BufferedClientInputs>()
+        .waiting(G3_GID);
+    let Some(rovers) = world.get_resource::<Rovers>().copied() else {
+        return;
+    };
+    if queued == 0 {
+        return;
+    }
+    world.despawn(rovers.g3);
+    let retired = world
+        .resource::<lunco_core_session::BufferedClientInputs>()
+        .waiting(G3_GID)
+        == 0;
+    let tick = world.resource::<lunco_core_runtime::SimTick>().0;
+    let mut cases = world.resource_mut::<HostCases>();
+    cases.g3_deleted = Some((tick, now));
+    cases.g3_queued = queued;
+    cases.g3_retired = retired;
+    info!(
+        "[test] host deleted G3 ({G3_GID:#x}) with {queued} queued inputs; retired={retired} \
+         — expect client proxy removal"
+    );
+}
+
+/// A new endpoint takes the deleted rover's id. Nothing sent to the deleted
+/// rover may reach it.
+fn host_replace_g3(
+    time: Res<Time>,
+    grid: Res<lunco_spatial::ActivePhysicsFrame>,
+    mut cases: ResMut<HostCases>,
+    mut commands: Commands,
+) {
+    let Some((_, deleted_at)) = cases.g3_deleted else {
+        return;
+    };
+    if cases.g3_replacement.is_some() || time.elapsed_secs() < deleted_at + 1.0 {
+        return;
+    }
+    cases.g3_replacement = Some(spawn_host_rover(
+        &mut commands,
+        grid.0,
+        "HostRover_G3_replacement",
+        G3_GID,
+    ));
+    info!("[test] host spawned a replacement with G3's id");
+}
+
+/// Take G2 from the client through the generic claim, hold it, then free it by
+/// claiming G1 again. No peer has an avatar link to either rover.
+fn host_takeover(
+    time: Res<Time>,
+    rovers: Option<Res<Rovers>>,
+    ports: Query<&lunco_port_core::InputPorts>,
+    mut cases: ResMut<HostCases>,
+    mut registry: ResMut<lunco_core_session::SessionRegistry>,
+    mut commands: Commands,
+) {
+    let Some(rovers) = rovers else {
+        return;
+    };
+    let now = time.elapsed_secs();
+    let Some(seen) = cases.partial_seen_at else {
+        if ports
+            .get(rovers.g2)
+            .is_ok_and(|ports| ports.cmd("steer") == PARTIAL_STEER)
+        {
+            cases.partial_seen_at = Some(now);
+        }
+        return;
+    };
+    match cases.takeover_stage {
+        0 if now >= seen + TAKEOVER_AFTER => {
+            registry.set_policy(lunco_core_session::PossessionPolicy::LastWins);
+            commands.trigger(lunco_core_session::commands::ClaimControl { target: rovers.g2 });
+            cases.takeover_stage = 1;
+            info!("[test] host takes G2 from the client");
+        }
+        1 if now >= seen + TAKEOVER_AFTER + TAKEOVER_HELD => {
+            commands.trigger(lunco_core_session::commands::ClaimControl { target: rovers.g1 });
+            cases.takeover_stage = 2;
+            info!("[test] host frees G2 and claims G1 again");
+        }
+        2 if now >= seen + TAKEOVER_AFTER + TAKEOVER_HELD + 0.25 => {
+            registry.set_policy(lunco_core_session::PossessionPolicy::Exclusive);
+            cases.takeover_stage = 3;
+        }
+        _ => {}
     }
 }
 
@@ -636,6 +888,152 @@ fn host_report(
             inputs.cmd("throttle")
         );
     }
+}
+
+/// Follow the capture: consume the records the capture gained this tick and
+/// integrate G2 from them alone, as the live integrator does from the ports.
+fn host_shadow_capture(
+    time: Res<Time>,
+    tick: Res<lunco_core_runtime::SimTick>,
+    stream: Res<lunco_core_session::SessionInputStream>,
+    mut shadow: ResMut<CaptureShadow>,
+) {
+    use lunco_core_session::SessionInputPayload;
+    let records = stream.records();
+    while let Some(record) = records.get(shadow.cursor) {
+        shadow.cursor += 1;
+        if record.target.get() != G2_GID {
+            continue;
+        }
+        if record.effective_tick != tick.0 {
+            shadow.tick_mismatches += 1;
+        }
+        match &record.payload {
+            SessionInputPayload::PortInputWrites { writes, .. } => {
+                for (name, value) in writes {
+                    if name == "throttle" {
+                        shadow.level = *value;
+                    }
+                }
+            }
+            // A released throttle returns to the fixture's authored zero wiring.
+            SessionInputPayload::PortInputRelease { name, .. } if name == "throttle" => {
+                shadow.level = 0.0;
+            }
+            SessionInputPayload::ControlInputRelease { .. }
+            | SessionInputPayload::ControlInputsReleased => shadow.level = 0.0,
+            _ => {}
+        }
+    }
+    shadow.x += shadow.level * f64::from(FWD_SPEED) * time.delta_secs_f64();
+}
+
+/// Judge the capture and the host-side cases once every case has run.
+fn host_verdict(world: &mut World) {
+    use lunco_core_session::{SessionInputPayload, SessionInputProducer};
+    if world.resource::<HostVerdict>().0.is_some()
+        || world.resource::<Time>().elapsed_secs() < RUN_SECS - 1.0
+    {
+        return;
+    }
+    let Some(rovers) = world.get_resource::<Rovers>().copied() else {
+        return;
+    };
+    let stream = world.resource::<lunco_core_session::SessionInputStream>();
+    let records = stream.records();
+    let remote = |gid: u64| {
+        records.iter().filter(move |record| {
+            record.target.get() == gid
+                && matches!(record.producer, SessionInputProducer::Network { .. })
+        })
+    };
+    let recording = stream.is_recording() && stream.failure().is_none();
+    let remote_writes = remote(G2_GID)
+        .filter(|record| matches!(record.payload, SessionInputPayload::PortInputWrites { .. }))
+        .count();
+    let named_release = remote(G2_GID).any(|record| {
+        matches!(&record.payload,
+            SessionInputPayload::PortInputRelease { name, .. } if name == "throttle")
+    });
+    let takeover_release = records.iter().any(|record| {
+        record.target.get() == G2_GID
+            && record.payload == SessionInputPayload::ControlInputsReleased
+    });
+    // Refused: every drive on the host's G1, the write naming an unknown input,
+    // and the packet of the first possession.
+    let refused_recorded = remote(G1_GID).count()
+        + remote(G2_GID)
+            .filter(|record| {
+                matches!(&record.payload,
+                SessionInputPayload::PortInputWrites { writes, .. }
+                    if writes.iter().any(|(name, value)| {
+                        name == "unknown_input" || *value == LATE_PACKET_THROTTLE
+                    }))
+            })
+            .count();
+    let tick_of = |port: &str, value: f64| {
+        remote(G2_GID)
+            .find(|record| {
+                matches!(&record.payload,
+                    SessionInputPayload::PortInputWrites { writes, .. }
+                        if writes.len() == 1 && writes[0].0 == port && writes[0].1 == value)
+            })
+            .map(|record| record.effective_tick)
+    };
+    let partial_ticks = (
+        tick_of("throttle", PARTIAL_THROTTLE),
+        tick_of("steer", PARTIAL_STEER),
+    );
+    let partial_one_tick = partial_ticks.0.is_some() && partial_ticks.0 == partial_ticks.1;
+    let cases = world.resource::<HostCases>();
+    let g3_writes = remote(G3_GID).count();
+    let g3_after_delete = cases.g3_deleted.map(|(deleted_tick, _)| {
+        remote(G3_GID)
+            .filter(|record| record.effective_tick >= deleted_tick)
+            .count()
+    });
+    let replacement_untouched = cases.g3_replacement.is_some_and(|replacement| {
+        world
+            .get::<lunco_port_core::InputPorts>(replacement)
+            .is_some_and(|ports| ports.cmd("throttle") == 0.0)
+            && world
+                .get::<avian3d::prelude::Position>(replacement)
+                .is_some_and(|position| position.0.x == 0.0)
+    });
+    let shadow = world.resource::<CaptureShadow>();
+    let g2_x = world
+        .get::<avian3d::prelude::Position>(rovers.g2)
+        .map_or(f64::NAN, |position| position.0.x);
+    let reproduced = g2_x > 1.0 && (shadow.x - g2_x).abs() <= 1e-9 && shadow.tick_mismatches == 0;
+    info!(
+        "[test] CAPTURE recording={recording} records={} remote_writes={remote_writes} \
+         named_release={named_release} takeover_release={takeover_release} \
+         refused_recorded={refused_recorded} partial_ticks={partial_ticks:?} \
+         g2_x={g2_x:.9} from_capture={:.9} tick_mismatches={}",
+        records.len(),
+        shadow.x,
+        shadow.tick_mismatches
+    );
+    info!(
+        "[test] ENDPOINTS g3_queued={} g3_retired={} g3_writes={g3_writes} \
+         g3_after_delete={g3_after_delete:?} replacement_untouched={replacement_untouched} \
+         takeover_stage={}",
+        cases.g3_queued, cases.g3_retired, cases.takeover_stage
+    );
+    let passed = recording
+        && remote_writes > 0
+        && named_release
+        && takeover_release
+        && refused_recorded == 0
+        && partial_one_tick
+        && reproduced
+        && cases.g3_queued > 0
+        && cases.g3_retired
+        && g3_writes > 0
+        && g3_after_delete == Some(0)
+        && replacement_untouched
+        && cases.takeover_stage == 3;
+    world.resource_mut::<HostVerdict>().0 = Some(passed);
 }
 
 // ── Client (proxy) ────────────────────────────────────────────────────────────
@@ -688,6 +1086,12 @@ fn client_act(
         commands.trigger(lunco_control_core::commands::AcquireControl {
             source: Some(rovers.g2),
             target: rovers.g2,
+            bind_camera: true,
+        });
+        // …and the rover the host will delete…
+        commands.trigger(lunco_control_core::commands::AcquireControl {
+            source: Some(rovers.g3),
+            target: rovers.g3,
             bind_camera: true,
         });
         // …and attempt to steal the host's rover (must be refused).
@@ -763,6 +1167,279 @@ fn client_drive_cadence(
     ideal.0 += throttle as f32 * FWD_SPEED * time.delta_secs();
 }
 
+/// The control cases that follow the named release, on the FIXED clock so that
+/// writes triggered in one run share one producer tick.
+#[allow(clippy::too_many_arguments)]
+fn client_control_cases(
+    time: Res<Time>,
+    local: Res<lunco_core_session::LocalSession>,
+    ownership: Res<lunco_core_session::SessionRegistry>,
+    rovers: Option<Res<Rovers>>,
+    proxies: Query<(), With<TestRover>>,
+    log: Res<lunco_core_session::OwnedInputLog>,
+    mut holds: ResMut<lunco_cosim_core::PortHolds>,
+    mut outbox: ResMut<lunco_networking_sync::sync::SyncOutbox>,
+    mut cases: ResMut<ControlCases>,
+    mut commands: Commands,
+) {
+    if local.0.0 == 0 {
+        return;
+    }
+    let Some(rovers) = rovers else {
+        return;
+    };
+    let now = time.elapsed_secs();
+    let write = |commands: &mut Commands, target: Entity, port: &str, value: f64| {
+        commands.trigger(lunco_cosim_core::commands::SetPorts {
+            target,
+            writes: vec![(port.into(), value)],
+            seq: 0,
+            tick: 0,
+            producer_id: None,
+        });
+    };
+    // G3: hold a level every tick until the host deletes the rover.
+    if ownership.owns(local.0, G3_GID) && proxies.contains(rovers.g3) {
+        write(&mut commands, rovers.g3, "throttle", G3_THROTTLE);
+    }
+    let owner = ownership.owner_of(G2_GID);
+    let mine = owner == Some(local.0);
+    let minted = log.0.get(&G2_GID).map_or(0, |log| log.next_seq);
+
+    // Two partial writes of one tick, then a stop.
+    if mine && !cases.partial_sent && now >= PARTIAL_WRITES_AT {
+        cases.partial_sent = true;
+        cases.stable_closed = true;
+        write(&mut commands, rovers.g2, "throttle", PARTIAL_THROTTLE);
+        write(&mut commands, rovers.g2, "steer", PARTIAL_STEER);
+        return;
+    }
+    if mine && cases.partial_sent && !cases.partial_stopped && now >= PARTIAL_STOP_AT {
+        cases.partial_stopped = true;
+        write(&mut commands, rovers.g2, "throttle", 0.0);
+        return;
+    }
+    if cases.partial_stopped && now >= REPLAY_PROBE_AT {
+        cases.replay_due = true;
+    }
+
+    // Takeover. Before it this peer holds levels on G2 and an unrelated one on
+    // G1; after it only the unrelated one is left.
+    if mine && cases.replay.is_some() && !cases.had_levels {
+        holds.hold(rovers.g1, "steer", UNRELATED_HOLD);
+        cases.had_levels = !holds.control_levels(rovers.g2).is_empty();
+        cases.earlier_seq = minted;
+    }
+    if cases.had_levels && cases.lost_at.is_none() && owner.is_some_and(|owner| owner != local.0) {
+        cases.lost_at = Some(now);
+    }
+    if let Some(lost_at) = cases.lost_at
+        && cases.holds_retired.is_none()
+        && now >= lost_at + 0.5
+    {
+        cases.holds_retired = Some(
+            holds.control_levels(rovers.g2).is_empty()
+                && holds.get(rovers.g1, "steer") == Some(UNRELATED_HOLD),
+        );
+    }
+
+    // Second possession: reclaim the freed rover, deliver a packet of the first
+    // possession, then drive.
+    if cases.holds_retired.is_some() && owner.is_none() && !cases.reclaim_sent {
+        cases.reclaim_sent = true;
+        commands.trigger(lunco_core_session::commands::ClaimControl { target: rovers.g2 });
+        return;
+    }
+    if !(cases.reclaim_sent && mine) {
+        return;
+    }
+    let Some((late_at, late_x)) = cases.late_sent else {
+        enqueue_control_probe(
+            &mut outbox,
+            local.0,
+            G2_GID,
+            cases.earlier_seq,
+            vec![("throttle", LATE_PACKET_THROTTLE)],
+        );
+        cases.late_sent = Some((now, cases.g2_x));
+        return;
+    };
+    let Some((redrive_at, redrive_x)) = cases.redrive else {
+        if now >= late_at + 1.0 {
+            // Without its fence the host would apply the packet: its sequence
+            // is ahead of the second possession's empty stream.
+            cases.late_refused = Some((cases.g2_x - late_x).abs() < 1e-9);
+            cases.redrive = Some((now, cases.g2_x));
+            write(&mut commands, rovers.g2, "throttle", REDRIVE_THROTTLE);
+        }
+        return;
+    };
+    if !cases.redrive_stopped && now >= redrive_at + 1.0 {
+        cases.redrive_stopped = true;
+        write(&mut commands, rovers.g2, "throttle", 0.0);
+    } else if cases.redrive_stopped && cases.regained.is_none() && now >= redrive_at + 2.0 {
+        cases.regained = Some(
+            minted > cases.earlier_seq && cases.g2_ack >= minted && cases.g2_x - redrive_x > 0.5,
+        );
+    }
+}
+
+/// Give the world the solver clocks for the length of one replay probe. Their
+/// presence is how co-simulation recognises a solver, and this harness has none,
+/// so they exist only while the probe runs. They have run before the replay
+/// borrows them.
+fn with_solver_clocks(world: &mut World, probe: impl FnOnce(&mut World)) {
+    let mut physics = Time::<avian3d::prelude::Physics>::default();
+    physics.advance_by(std::time::Duration::from_secs(3));
+    let mut substeps = Time::<avian3d::prelude::Substeps>::default();
+    substeps.advance_by(std::time::Duration::from_millis(750));
+    world.insert_resource(physics);
+    world.insert_resource(substeps);
+    world.insert_resource(avian3d::prelude::SubstepCount(4));
+    probe(world);
+    world.remove_resource::<Time<avian3d::prelude::Physics>>();
+    world.remove_resource::<Time<avian3d::prelude::Substeps>>();
+    world.remove_resource::<avian3d::prelude::SubstepCount>();
+}
+
+fn count_replayed_solver_step(mut steps: ResMut<ReplaySolverSteps>) {
+    steps.0 += 1;
+}
+
+fn fault_the_exchange(
+    faulting: Res<FaultTheExchange>,
+    mut faults: ResMut<lunco_core::RuntimeFaults>,
+) {
+    if faulting.0 {
+        faults.raise(
+            REPLAY_EXCHANGE_FAULT,
+            None,
+            "smoke exchange",
+            "the replayed exchange failed on request",
+        );
+    }
+}
+
+/// Replay this client's recorded frames through the prediction replay: once to
+/// the end, once into a frame the endpoint refuses, and last into an exchange
+/// that faults. Each exit must return the live clocks, and no solver step may
+/// follow the fault.
+fn client_prediction_replay_probe(world: &mut World) {
+    use lunco_networking_core::prediction::{ReplayedTicks, replay_input_frames, rollback_enabled};
+    let (replay_due, replay, regained, fault_replay) = {
+        let cases = world.resource::<ControlCases>();
+        (
+            cases.replay_due,
+            cases.replay,
+            cases.regained,
+            cases.fault_replay,
+        )
+    };
+    let Some(rovers) = world.get_resource::<Rovers>().copied() else {
+        return;
+    };
+    let observe = |world: &World| {
+        (
+            world
+                .resource::<Time<avian3d::prelude::Physics>>()
+                .elapsed(),
+            world
+                .resource::<Time<avian3d::prelude::Substeps>>()
+                .elapsed(),
+            world.resource::<Time>().elapsed(),
+            world.resource::<lunco_core_runtime::RollbackInProgress>().0,
+        )
+    };
+    let steps = |world: &World| world.resource::<ReplaySolverSteps>().0;
+    let newest = |world: &World, count: usize| {
+        let frames = world
+            .resource::<lunco_core_session::OwnedInputLog>()
+            .0
+            .get(&G2_GID)
+            .map(|log| {
+                log.frames
+                    .iter()
+                    .rev()
+                    .take(count)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        frames.into_iter().rev().collect::<Vec<_>>()
+    };
+
+    if replay_due && replay.is_none() {
+        with_solver_clocks(world, |world| {
+            // The two partial writes of one tick, then the stop.
+            let frames = newest(world, 3);
+            let grouped = frames.len() == 3
+                && frames[0].tick != 0
+                && frames[0].tick == frames[1].tick
+                && frames[1].tick != frames[2].tick;
+            let (clocks, solved) = (observe(world), steps(world));
+            let completed = if grouped {
+                replay_input_frames(world, rovers.g2, &frames)
+            } else {
+                Err("the newest frames are not two writes of one tick and a stop".to_owned())
+            };
+            let levels = world
+                .get::<lunco_port_core::InputPorts>(rovers.g2)
+                .map(|ports| (ports.cmd("steer"), ports.cmd("throttle")));
+            let completed_ok = completed
+                == Ok(ReplayedTicks {
+                    replayed: 2,
+                    recorded: 2,
+                })
+                && steps(world) == solved + 2
+                && observe(world) == clocks
+                && levels == Some((PARTIAL_STEER, 0.0));
+            let (refused, refused_ok, restored) = if grouped {
+                let mut foreign = frames[2].clone();
+                foreign.input_values.push(("winch".to_owned(), 1.0));
+                let refused = replay_input_frames(
+                    world,
+                    rovers.g2,
+                    &[frames[0].clone(), frames[1].clone(), foreign],
+                );
+                let refused_ok =
+                    refused.is_err() && steps(world) == solved + 3 && observe(world) == clocks;
+                // Leave the endpoint as the live stream has it.
+                let restored =
+                    lunco_cosim::replay_control_frame(world, rovers.g2, &frames[2]).is_ok();
+                (refused, refused_ok, restored)
+            } else {
+                (Err("not run".to_owned()), false, false)
+            };
+            info!(
+                "[test] REPLAY rollback_enabled={} completed={completed:?} ok={completed_ok} \
+             refused={refused:?} ok={refused_ok} restored={restored}",
+                rollback_enabled()
+            );
+            world.resource_mut::<ControlCases>().replay =
+                Some(rollback_enabled() && completed_ok && refused_ok && restored);
+        });
+    }
+
+    // Last of all cases: the fault it raises stays for the rest of the run.
+    if regained.is_some() && fault_replay.is_none() {
+        with_solver_clocks(world, |world| {
+            let frames = newest(world, 1);
+            let (clocks, solved) = (observe(world), steps(world));
+            world.resource_mut::<FaultTheExchange>().0 = true;
+            let faulted = replay_input_frames(world, rovers.g2, &frames);
+            world.resource_mut::<FaultTheExchange>().0 = false;
+            let ok = !frames.is_empty()
+                && faulted
+                    .as_ref()
+                    .is_err_and(|detail| detail.contains(REPLAY_EXCHANGE_FAULT))
+                && steps(world) == solved
+                && observe(world) == clocks;
+            info!("[test] REPLAY faulted={faulted:?} ok={ok}");
+            world.resource_mut::<ControlCases>().fault_replay = Some(rollback_enabled() && ok);
+        });
+    }
+}
+
 /// Client-side snapshot apply for this stand-in rover. The production path is
 /// `lunco_networking_core::prediction::apply_incoming_snapshots`.
 fn test_apply_snapshots(
@@ -770,6 +1447,7 @@ fn test_apply_snapshots(
     mut snaps: ResMut<lunco_networking_core::session::IncomingSnapshots>,
     mut q: Query<(&mut Transform, &mut avian3d::prelude::Position)>,
     mut proof: ResMut<ReleaseProof>,
+    mut cases: ResMut<ControlCases>,
     mut outbox: ResMut<lunco_networking_sync::sync::SyncOutbox>,
     local: Res<lunco_core_session::LocalSession>,
 ) {
@@ -782,7 +1460,14 @@ fn test_apply_snapshots(
                 position.0 = bevy::math::DVec3::from_array(s.pos);
                 tf.translation = Vec3::from(s.t);
                 tf.rotation = Quat::from_array(s.r);
-                if s.gid == G2_GID && proof.seq.is_some_and(|seq| s.last_input_seq >= seq) {
+                if s.gid == G2_GID {
+                    cases.g2_x = s.pos[0];
+                    cases.g2_ack = s.last_input_seq;
+                }
+                if s.gid == G2_GID
+                    && !cases.stable_closed
+                    && proof.seq.is_some_and(|seq| s.last_input_seq >= seq)
+                {
                     if let Some(previous) = proof.stopped_x {
                         proof.stable &= (s.pos[0] - previous).abs() < 1e-6;
                     } else {
@@ -988,15 +1673,34 @@ fn exit_after_timeout(
     q_proxies: Query<&RoverGid, With<TestRover>>,
     journal: Option<Res<JournalResource>>,
     proof: Res<ReleaseProof>,
+    cases: Option<Res<ControlCases>>,
+    host: Option<Res<HostVerdict>>,
     faults: Res<lunco_core::RuntimeFaults>,
 ) {
     if time.elapsed_secs() <= RUN_SECS {
         return;
     }
-    if faults.active() {
-        error!("[test] RESULT: FAIL — runtime fault: {:?}", faults.first);
+    // The client's last replay probe raises one fault on purpose.
+    let probe_fault = cases
+        .as_ref()
+        .is_some_and(|cases| cases.fault_replay.is_some());
+    if let Some(fault) = &faults.first
+        && !(probe_fault && fault.kind == REPLAY_EXCHANGE_FAULT)
+    {
+        error!("[test] RESULT: FAIL — runtime fault: {fault:?}");
         exit.write(AppExit::error());
         return;
+    }
+    if let Some(host) = host {
+        if host.0 == Some(true) {
+            info!(
+                "[test] HOST RESULT: PASS — capture of remote controls + deleted endpoint + takeover all hold"
+            );
+        } else {
+            warn!("[test] HOST RESULT: FAIL — see CAPTURE and ENDPOINTS above");
+            exit.write(AppExit::error());
+            return;
+        }
     }
     // Only the client renders a verdict (it's the peer that observes both the
     // snapshot result and the synced ownership table).
@@ -1069,7 +1773,20 @@ fn exit_after_timeout(
             "[test] CONTROL release_ack={} stable={} replay={} batch_rejected={}",
             proof.acknowledged, proof.stable, proof.replay_ok, proof.batch_rejected
         );
-        if proof.acknowledged
+        let cases_passed = cases.as_ref().is_some_and(|cases| cases.passed());
+        if let Some(cases) = &cases {
+            info!(
+                "[test] CASES prediction_replay={:?} faulted_replay={:?} holds_retired={:?} \
+                 late_packet_refused={:?} regained={:?}",
+                cases.replay,
+                cases.fault_replay,
+                cases.holds_retired,
+                cases.late_refused,
+                cases.regained
+            );
+        }
+        if cases_passed
+            && proof.acknowledged
             && proof.stable
             && proof.replay_ok
             && proof.batch_rejected

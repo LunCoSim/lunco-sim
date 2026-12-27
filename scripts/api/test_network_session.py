@@ -14,6 +14,7 @@ The gate checks, through each peer's own API:
 - the client simulates the rover it drives itself, so its copy does not trail
   the host's by the playback delay, and a parked rover rests where the host
   has it;
+- a capture on the host holds the client's committed writes;
 - a rover held by one peer cannot be taken by the other, and the client is
   told when the host refuses its request;
 - a pause from the host and a resume from the client reach both peers, and the
@@ -110,6 +111,35 @@ def drive(driver: ProductionSession, rover: int, producer: int, throttle: float,
         writes=[["throttle", throttle], ["brake", brake]],
         producer_id=producer,
     )
+
+
+def check_host_capture(host: ProductionSession, rover: int, session: int) -> None:
+    """The host's capture holds the remote driver's committed writes, in order."""
+    capture = execute(host, "ReadSessionInputStream")
+    if capture["state"] != "recording":
+        raise RuntimeError(f"the host capture is {capture['state']}: {capture.get('failure')}")
+    remote = [record for record in capture["records"] if record["producer"]["kind"] == "network"]
+    writes = [
+        dict(record["payload"]["value"]["writes"])
+        for record in remote
+        if record["payload"]["kind"] == "port_input_writes"
+    ]
+    if {"throttle": 0.5, "brake": 0.0} not in writes or writes[-1] != {"throttle": 0.0, "brake": 1.0}:
+        raise RuntimeError(f"the host capture does not hold the client's drive and brake: {writes}")
+    if any(record["target"] != rover or record["producer"]["value"]["session_id"] != session for record in remote):
+        raise RuntimeError(f"a remote record names another rover or session: {remote[0]}")
+    print(f"  the host capture holds the client's {len(writes)} writes, the brake last")
+    wait_until("the host capture to stop", lambda: stopped(host), 10)
+    execute(host, "ClearSessionInputCapture")
+
+
+def stopped(host: ProductionSession) -> bool:
+    """Stop the capture. The host refuses while an admitted input still waits for its tick."""
+    try:
+        execute(host, "StopSessionInputCapture")
+    except RuntimeError:
+        return False
+    return True
 
 
 def settled_positions(host: ProductionSession, client: ProductionSession, rover: int):
@@ -248,7 +278,9 @@ def main() -> None:
                 lambda: {"gid": comet, "session": me} in network(host)["control"],
                 10,
             )
+            execute(host, "StartSessionInputCapture")
             drive_and_compare(client, host, client, comet, 7002, "client-driven rover")
+            check_host_capture(host, comet, me)
 
             try:
                 execute(host, "AcquireControl", target=comet, bind_camera=False)

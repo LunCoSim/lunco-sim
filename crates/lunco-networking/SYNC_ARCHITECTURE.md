@@ -298,6 +298,20 @@ it does not restore unrelated pose or velocity inputs. Unsupported history with
 a different control surface rejects before mutation. Tick-delay scheduling
 remains separate transport design work.
 
+Each action the host commits for a remote controller is appended to a recording
+session-input capture as a `network` producer record: the write or release, the
+controller's session, the target and the fixed tick that consumed it, in the
+order every producer of that tick shares. The action's sequence in its stream
+is the record's correlation id. A refused action is not recorded, so the
+capture alone reproduces what remote controllers did to the endpoint.
+
+The opt-in replay (`replay_input_frames`) runs one solver step per physical
+tick of the recorded frames and borrows the live clocks for it: the generic,
+physics and substep clocks read the same afterwards, whether the replay
+completes or stops. It stops at the first frame the endpoint refuses and at the
+first terminal fault of the replayed exchange, before the solver integrates
+that tick, and it does not start in a faulted simulation.
+
 ### Live session delivery
 
 - **Newest control action is resent until acknowledged.** The control stream
@@ -321,8 +335,8 @@ remains separate transport design work.
   vessel's waiting actions, fences its producer's earlier sequences, releases its
   controller holds, and emits a `network-control-frame` `RuntimeError`. Other
   vessels and the simulation continue. The producer's next action starts a new
-  stream. Only the client's own opt-in rollback replay holds physics on a
-  rejected frame, and only on that client.
+  stream. Only the client's own opt-in rollback replay holds physics when it
+  stops part-way, and only on that client.
 - **Unchanged poses are refreshed.** The per-peer snapshot diff sends a body when
   its pose or acknowledgement changed, and again when
   `NetworkConfig::snapshot_refresh_secs` (spread up to half longer per body) has

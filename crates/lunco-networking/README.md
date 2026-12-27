@@ -459,8 +459,7 @@ Current shipped-versus-planned capability status:
 
 ## Known gaps (open)
 
-TODO: the open control-correctness items (SC45, the prediction replay clocks)
-and the two-peer acceptance cases still to add are tracked in
+TODO: the two-peer acceptance cases still to add are tracked in
 [network control correctness](../../docs/reviews/open-network-control-correctness.md).
 
 The current model uses authoritative state replication and local prediction.

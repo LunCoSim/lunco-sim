@@ -8,10 +8,16 @@
 #   - each peer owns its own rover,
 #   - ownership-gated control (drives on an unowned rover are rejected),
 #   - ownership-table sync to the client,
-#   - the possess → drive → snapshot round-trip.
+#   - the possess → drive → snapshot round-trip,
+#   - the host's session-input capture of the client's controls,
+#   - two partial writes of one tick, on the host and through the prediction
+#     replay (the client runs with LUNCO_ROLLBACK=1),
+#   - an endpoint deleted with input queued for it,
+#   - a host takeover without an avatar link, and a late packet of the client's
+#     earlier possession.
 #
-# The client harness logs `RESULT: PASS`/`FAIL`; this script exits nonzero on
-# FAIL so it can gate CI. Pure-logic coverage of the policy/registry lives in
+# The client harness logs `RESULT: PASS`/`FAIL` and the host harness
+# `HOST RESULT: PASS`/`FAIL`; this script exits nonzero on FAIL so it can gate CI. Pure-logic coverage of the policy/registry lives in
 # `cargo test -p lunco-core` (session::tests).
 #
 # Usage:  scripts/net_smoke.sh [port]      (default 5888)
@@ -59,7 +65,7 @@ trap cleanup EXIT
 sleep 2
 
 echo "==> launching client -> 127.0.0.1:$PORT"
-LUNCO_PEER_ID="smoke-client-$PORT" ./target/debug/net_smoke --connect "127.0.0.1:$PORT" --api "$CLIENT_API" >"$CLIENT_LOG" 2>&1 &
+LUNCO_ROLLBACK=1 LUNCO_PEER_ID="smoke-client-$PORT" ./target/debug/net_smoke --connect "127.0.0.1:$PORT" --api "$CLIENT_API" >"$CLIENT_LOG" 2>&1 &
 CLIENT_PID=$!
 python3 - "$HOST_PID" "$CLIENT_PID" "$HOST_API" "$CLIENT_API" "$OUTPUT" <<'PY' || exit 2
 from pathlib import Path
@@ -87,7 +93,9 @@ HOST_EXIT=$?
 trap - EXIT
 
 echo "----- client verdict -----"
-grep -E "RESULT|checks:" "$CLIENT_LOG" || true
+grep -E "RESULT|checks:|CASES|REPLAY" "$CLIENT_LOG" || true
+echo "----- host verdict -----"
+grep -E "HOST RESULT|CAPTURE|ENDPOINTS" "$HOST_LOG" || true
 echo "----- host arbitration -----"
 grep -E "CLAIMED|DENIED|rejected SetPorts" "$HOST_LOG" | head -n 6 || true
 echo "----- journal sync (client→host leg: peer_entries should be >0) -----"
@@ -107,7 +115,8 @@ for port,kind in [(int(sys.argv[1]),socket.SOCK_DGRAM),
 PY
 
 if [[ "$HOST_EXIT" -eq 0 && "$CLIENT_EXIT" -eq 0 ]] \
-  && grep -qF "RESULT: PASS" "$CLIENT_LOG" \
+  && grep -qF "[test] RESULT: PASS" "$CLIENT_LOG" \
+  && grep -qF "[test] HOST RESULT: PASS" "$HOST_LOG" \
   && grep -qF "rejected undeclared/local wire command 'SetPortsBatch'" "$HOST_LOG"; then
   echo "net_smoke: PASS"
   exit 0

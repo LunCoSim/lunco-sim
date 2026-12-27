@@ -1339,10 +1339,10 @@ fn end_rejected_stream(world: &mut World, gid: u64, detail: String) {
     });
 }
 
-/// A replayed control frame the local prediction cannot apply leaves the client's
-/// physics state between two ticks, so the client holds its own physics.
-fn reject_control_frame(world: &mut World, gid: u64, detail: String) {
-    let message = format!("control frame for {gid} rejected: {detail}");
+/// A replay that stopped part-way leaves the client's physics state between two
+/// ticks, so the client holds its own physics.
+fn stop_rejected_replay(world: &mut World, gid: u64, detail: String) {
+    let message = format!("prediction replay for {gid} stopped: {detail}");
     world.trigger(lunco_core::RuntimeError {
         name: "network-control-frame".into(),
         message: message.clone(),
@@ -1506,7 +1506,7 @@ pub fn record_predicted_state(
 
 /// Enable deterministic rollback (`LUNCO_ROLLBACK=1`). Default OFF: the shipped
 /// path stays the current reconcile, so this cannot regress anything until chosen.
-fn rollback_enabled() -> bool {
+pub fn rollback_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("LUNCO_ROLLBACK").is_ok_and(|v| v == "1" || v == "true"))
 }
@@ -1680,6 +1680,17 @@ fn replay_one_tick(
     // Actuation runs on the FIXED clock, as it does live.
     *world.resource_mut::<Time>() = world.resource::<Time<Fixed>>().as_generic();
     world.run_schedule(lunco_core_runtime::RollbackReplay);
+    // A terminal fault raised by the exchange has invalidated the state the
+    // solver would integrate.
+    if let Some(fault) = world
+        .get_resource::<lunco_core::RuntimeFaults>()
+        .and_then(|faults| faults.first.as_ref())
+    {
+        return Err(format!(
+            "the replayed exchange raised {}: {}",
+            fault.kind, fault.detail
+        ));
+    }
 
     // Solve. Advance the physics + substep clocks exactly as avian's driver does,
     // then run the schedule (which includes the big_space bridge's Prepare/Writeback).
@@ -1691,6 +1702,55 @@ fn replay_one_tick(
     *world.resource_mut::<Time>() = world.resource::<Time<Physics>>().as_generic();
     world.run_schedule(PhysicsSchedule);
     Ok(())
+}
+
+/// How many recorded physical ticks a replay covered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReplayedTicks {
+    /// Ticks re-simulated, at most [`MAX_REPLAY_STEPS`].
+    pub replayed: usize,
+    /// Ticks the frames span.
+    pub recorded: usize,
+}
+
+/// Re-simulate `frames` over the present physics state, one physics step per
+/// physical tick that produced them.
+///
+/// The replay borrows the live clocks: the generic, physics and substep clocks
+/// read the same after it as before, whether it completes or stops. It stops at
+/// the first frame its endpoint refuses and at the first terminal fault of the
+/// exchange, before the solver integrates that tick.
+pub fn replay_input_frames(
+    world: &mut World,
+    chassis: Entity,
+    frames: &[lunco_core_session::InputFrame],
+) -> Result<ReplayedTicks, String> {
+    let ticks = physical_ticks(frames);
+    let replayed = ticks.len().min(MAX_REPLAY_STEPS);
+    let clocks = (
+        *world.resource::<Time>(),
+        *world.resource::<Time<Physics>>(),
+        *world.resource::<Time<Substeps>>(),
+    );
+    world
+        .resource_mut::<lunco_core_runtime::RollbackInProgress>()
+        .0 = true;
+    let result = ticks
+        .iter()
+        .take(replayed)
+        .try_for_each(|inputs| replay_one_tick(world, chassis, inputs));
+    world
+        .resource_mut::<lunco_core_runtime::RollbackInProgress>()
+        .0 = false;
+    (
+        *world.resource_mut::<Time>(),
+        *world.resource_mut::<Time<Physics>>(),
+        *world.resource_mut::<Time<Substeps>>(),
+    ) = clocks;
+    result.map(|()| ReplayedTicks {
+        replayed,
+        recorded: ticks.len(),
+    })
 }
 
 /// **Deterministic rollback reconciliation** for the owned, locally-predicted rover.
@@ -1705,6 +1765,13 @@ fn replay_one_tick(
 /// it MUST live outside the fixed loop to run schedules at all.
 pub fn rollback_owned_prediction(world: &mut World) {
     if !rollback_enabled() {
+        return;
+    }
+    // A faulted simulation is held; a replay would step it.
+    if world
+        .get_resource::<lunco_core::RuntimeFaults>()
+        .is_some_and(lunco_core::RuntimeFaults::active)
+    {
         return;
     }
 
@@ -1853,48 +1920,35 @@ pub fn rollback_owned_prediction(world: &mut World) {
                 }
             }
 
-            let ticks = physical_ticks(&unacked);
-            let steps = ticks.len().min(MAX_REPLAY_STEPS);
             if !apply_states(world, &restore) {
                 return;
             }
-            let saved_time = *world.resource::<Time>();
-            world
-                .resource_mut::<lunco_core_runtime::RollbackInProgress>()
-                .0 = true;
-            for inputs in ticks.iter().take(steps) {
-                if let Err(detail) = replay_one_tick(world, chassis, inputs) {
-                    world
-                        .resource_mut::<lunco_core_runtime::RollbackInProgress>()
-                        .0 = false;
-                    *world.resource_mut::<Time>() = saved_time;
-                    reject_control_frame(world, gid, detail);
+            let ticks = match replay_input_frames(world, chassis, &unacked) {
+                Ok(ticks) => ticks,
+                Err(detail) => {
+                    stop_rejected_replay(world, gid, detail);
                     return;
                 }
-            }
+            };
             // Put the frozen world back exactly as it was (they moved under gravity /
             // their own velocity during the replay steps).
-            let restored = apply_states(world, &frozen);
-            world
-                .resource_mut::<lunco_core_runtime::RollbackInProgress>()
-                .0 = false;
-            *world.resource_mut::<Time>() = saved_time;
-            if !restored {
+            if !apply_states(world, &frozen) {
                 return;
             }
 
             debug!(
-                "[rollback] gid={gid} ack={ack} dpos={dpos:.3}m drot={drot:.3}rad replayed={steps} \
+                "[rollback] gid={gid} ack={ack} dpos={dpos:.3}m drot={drot:.3}rad replayed={} \
                  (unacked={}) links={} frozen={}",
-                ticks.len(),
+                ticks.replayed,
+                ticks.recorded,
                 pred.links.len(),
                 frozen.len()
             );
-            if ticks.len() > MAX_REPLAY_STEPS {
+            if ticks.recorded > MAX_REPLAY_STEPS {
                 warn!(
                     "[rollback] gid={gid}: {} unacked ticks exceed cap {MAX_REPLAY_STEPS} — \
                      snapped without full replay (latency too high?)",
-                    ticks.len()
+                    ticks.recorded
                 );
             }
         }
@@ -4077,6 +4131,205 @@ mod pose_write_tests {
             world.resource::<crate::session::DivergenceStats>().bodies[&gid].rebaselines,
             1
         );
+    }
+}
+
+/// [`replay_input_frames`] against the real solver, its clocks and the real
+/// control owner: what a replay may change and what it must hand back.
+#[cfg(test)]
+mod replay_clock_tests {
+    use super::*;
+    use avian3d::prelude::{PhysicsPlugins, SubstepCount};
+    use bevy::asset::AssetApp;
+    use bevy::time::TimeUpdateStrategy;
+    use lunco_core_session::{InputFrame, PortControlAction};
+    use std::time::Duration;
+
+    const DRIVER: lunco_command_contracts::SessionId = lunco_command_contracts::SessionId(7);
+    const GID: u64 = 20;
+
+    /// Solver steps taken, live and replayed.
+    #[derive(Resource, Default)]
+    struct Solved(u32);
+
+    /// Makes the replayed exchange raise a terminal fault.
+    #[derive(Resource, Default)]
+    struct FaultingExchange(bool);
+
+    fn count_solver_step(mut solved: ResMut<Solved>) {
+        solved.0 += 1;
+    }
+
+    fn fault_the_exchange(
+        faulting: Res<FaultingExchange>,
+        mut faults: ResMut<lunco_core::RuntimeFaults>,
+    ) {
+        if faulting.0 {
+            faults.raise(
+                "replay-test-exchange",
+                None,
+                "exchange",
+                "the exchange failed",
+            );
+        }
+    }
+
+    /// A client that has run a few live ticks and holds one driven endpoint.
+    fn replay_app() -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(bevy::transform::TransformPlugin)
+            .add_plugins(bevy::asset::AssetPlugin::default())
+            .init_asset::<bevy::mesh::Mesh>()
+            .add_plugins(bevy::diagnostic::DiagnosticsPlugin)
+            .add_plugins(PhysicsPlugins::default())
+            .add_plugins(lunco_cosim::CoSimPlugin)
+            .insert_resource(SubstepCount(lunco_physics::DEFAULT_SUBSTEP_COUNT))
+            .insert_resource(Time::<Fixed>::from_hz(64.0))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+                1.0 / 64.0,
+            )))
+            .init_resource::<lunco_core_runtime::RollbackInProgress>()
+            .init_resource::<lunco_core_session::SessionRegistry>()
+            .init_resource::<lunco_core::RuntimeFaults>()
+            .init_resource::<Solved>()
+            .init_resource::<FaultingExchange>()
+            .add_systems(PhysicsSchedule, count_solver_step.ambiguous_with_all())
+            .add_systems(
+                lunco_core_runtime::RollbackReplay,
+                fault_the_exchange.ambiguous_with_all(),
+            );
+        app.finish();
+        app.cleanup();
+        let target = app
+            .world_mut()
+            .spawn((
+                lunco_core::GlobalEntityId::from_raw(GID),
+                lunco_port_core::InputPorts::new(&["steer", "throttle"]),
+                RigidBody::Dynamic,
+            ))
+            .id();
+        app.world_mut()
+            .resource_mut::<lunco_core_session::SessionRegistry>()
+            .claim(DRIVER, GID)
+            .unwrap();
+        for _ in 0..4 {
+            app.update();
+        }
+        (app, target)
+    }
+
+    /// One recorded write of the driver at producer tick `tick`, with the
+    /// controller levels it left.
+    fn frame(seq: u32, tick: u64, port: &str, steer: f64, throttle: f64) -> InputFrame {
+        let levels = vec![
+            ("steer".to_owned(), steer),
+            ("throttle".to_owned(), throttle),
+        ];
+        InputFrame {
+            seq,
+            tick,
+            producer: DRIVER,
+            action: PortControlAction::Writes(vec![(
+                port.to_owned(),
+                if port == "steer" { steer } else { throttle },
+            )]),
+            control_levels: levels.clone(),
+            input_values: levels,
+        }
+    }
+
+    /// The live clocks a replay borrows, and the solver steps so far.
+    fn clocks(app: &App) -> (Duration, Duration, Duration, Duration, Duration, bool) {
+        let world = app.world();
+        (
+            world.resource::<Time>().elapsed(),
+            world.resource::<Time>().delta(),
+            world.resource::<Time<Physics>>().elapsed(),
+            world.resource::<Time<Substeps>>().elapsed(),
+            world.resource::<Time<Substeps>>().delta(),
+            world.resource::<lunco_core_runtime::RollbackInProgress>().0,
+        )
+    }
+
+    fn solved(app: &App) -> u32 {
+        app.world().resource::<Solved>().0
+    }
+
+    #[test]
+    fn a_completed_replay_steps_once_per_physical_tick_and_returns_the_clocks() {
+        let (mut app, target) = replay_app();
+        let (before, steps) = (clocks(&app), solved(&app));
+        assert!(before.2 > Duration::ZERO, "the live physics clock has run");
+        // Two partial writes of one producer tick, then two more ticks.
+        let frames = [
+            frame(1, 11, "throttle", 0.0, 0.5),
+            frame(2, 11, "steer", 0.25, 0.5),
+            frame(3, 12, "throttle", 0.25, 0.75),
+            frame(4, 13, "steer", -0.5, 0.75),
+        ];
+        let ticks = replay_input_frames(app.world_mut(), target, &frames).unwrap();
+        assert_eq!(
+            ticks,
+            ReplayedTicks {
+                replayed: 3,
+                recorded: 3
+            }
+        );
+        assert_eq!(solved(&app), steps + 3);
+        assert_eq!(clocks(&app), before);
+        let inputs = app
+            .world()
+            .get::<lunco_port_core::InputPorts>(target)
+            .unwrap();
+        assert_eq!((inputs.cmd("steer"), inputs.cmd("throttle")), (-0.5, 0.75));
+    }
+
+    #[test]
+    fn a_refused_frame_stops_the_replay_and_returns_the_clocks() {
+        let (mut app, target) = replay_app();
+        let (before, steps) = (clocks(&app), solved(&app));
+        let mut foreign = frame(2, 12, "throttle", 0.0, 1.0);
+        foreign.input_values.push(("winch".to_owned(), 1.0));
+        let frames = [
+            frame(1, 11, "throttle", 0.0, 0.5),
+            foreign,
+            frame(3, 13, "throttle", 0.0, 0.25),
+        ];
+        let error = replay_input_frames(app.world_mut(), target, &frames).unwrap_err();
+        assert!(error.contains("different input surface"), "{error}");
+        assert_eq!(
+            solved(&app),
+            steps + 1,
+            "only the tick before the refusal ran"
+        );
+        assert_eq!(clocks(&app), before);
+        assert_eq!(
+            app.world()
+                .get::<lunco_port_core::InputPorts>(target)
+                .unwrap()
+                .cmd("throttle"),
+            0.5
+        );
+    }
+
+    #[test]
+    fn a_faulted_exchange_stops_the_replay_before_the_solver() {
+        let (mut app, target) = replay_app();
+        let (before, steps) = (clocks(&app), solved(&app));
+        app.world_mut().resource_mut::<FaultingExchange>().0 = true;
+        let frames = [
+            frame(1, 11, "throttle", 0.0, 0.5),
+            frame(2, 12, "throttle", 0.0, 0.75),
+        ];
+        let error = replay_input_frames(app.world_mut(), target, &frames).unwrap_err();
+        assert!(error.contains("replay-test-exchange"), "{error}");
+        assert_eq!(
+            solved(&app),
+            steps,
+            "no solver step follows a faulted exchange"
+        );
+        assert_eq!(clocks(&app), before);
     }
 }
 
