@@ -15,14 +15,16 @@ use lunco_command_contracts::{SessionId, SyncChannel};
 use lunco_core_runtime::SimTick;
 use lunco_core_session::{NetStatus, SessionProfiles, SessionRegistry};
 use lunco_doc_bevy::JournalResource;
+use lunco_networking_core::session::{BrokenJoints, broken_joint_ids};
 use lunco_networking_scenario::{
     ScenarioAsset, ScenarioJournalHead, ScenarioManifestMsg, cid_for_content, scenario_revision,
 };
 use lunco_networking_sync::scenario_sync::ScenarioManifestResource;
 use lunco_networking_sync::sync::{
-    HandshakeMsg, MAX_SNAPSHOT_ENTRIES, NetworkConfig, NetworkTimingSettings, OwnershipMsg,
-    PausedSystemsMsg, PeerInterest, ProfilesMsg, ReplicationState, SnapshotMsg, SyncEnvelope,
-    SyncInbox, SyncOutbox, TimeTransportMsg, ViewCenters, paused_system_entries,
+    BrokenJointsMsg, HandshakeMsg, MAX_SNAPSHOT_ENTRIES, MAX_WHEEL_SPIN_ENTRIES, NetworkConfig,
+    NetworkTimingSettings, OwnershipMsg, PausedSystemsMsg, PeerInterest, ProfilesMsg,
+    ReplicationState, SnapshotMsg, SyncEnvelope, SyncInbox, SyncOutbox, TimeTransportMsg,
+    ViewCenters, WheelSpinMsg, paused_system_entries,
 };
 use lunco_workspace::{Twin, TwinAdded, WorkspaceResource};
 
@@ -532,6 +534,7 @@ pub(crate) fn setup_host(app: &mut App, prepared: PreparedHost) {
                 drive_scenario_manifest,
                 broadcast_ownership,
                 broadcast_paused_systems,
+                broadcast_broken_joints,
                 broadcast_profiles,
                 broadcast_time_transport
                     .run_if(resource_exists_and_changed::<lunco_time::TimeTransport>),
@@ -609,6 +612,33 @@ fn broadcast_paused_systems(
     outbox
         .0
         .push((SyncChannel::CommandBus, SyncEnvelope::PausedSystems(report)));
+}
+
+/// Broadcast the joints that broke on the host to all clients whenever the list
+/// changes. Reliable channel. Host-only (registered in `setup_host`).
+fn broadcast_broken_joints(
+    broken: BrokenJoints,
+    facts: lunco_networking_sync::scope::SceneScopeFacts,
+    mut outbox: ResMut<SyncOutbox>,
+    mut last: Local<Option<BrokenJointsMsg>>,
+) {
+    if broken.is_empty() && last.as_ref().is_none_or(|sent| sent.joints.is_empty()) {
+        return;
+    }
+    let Some(scope) = facts.host_scene_scope() else {
+        return;
+    };
+    let report = BrokenJointsMsg {
+        scope: lunco_networking_sync::scope::wire_scope(scope),
+        joints: broken_joint_ids(&broken),
+    };
+    if last.as_ref() == Some(&report) {
+        return;
+    }
+    *last = Some(report.clone());
+    outbox
+        .0
+        .push((SyncChannel::CommandBus, SyncEnvelope::BrokenJoints(report)));
 }
 
 /// Broadcast the session's live transport to all clients whenever its play state
@@ -734,12 +764,13 @@ fn on_server_connected(
     facts: lunco_networking_sync::scope::SceneScopeFacts,
     application: Res<lunco_networking_sync::scope::ApplicationJournalBinding>,
     // Bundled: an observer takes at most 16 parameters.
-    (registry, paused): (
+    (registry, paused, broken): (
         Res<SessionRegistry>,
         Query<(
             &lunco_core::GlobalEntityId,
             &lunco_core::SimulationObjectPaused,
         )>,
+        BrokenJoints,
     ),
     profiles: Res<SessionProfiles>,
     scenario: Option<Res<ScenarioManifestResource>>,
@@ -822,6 +853,16 @@ fn on_server_connected(
             &SyncEnvelope::PausedSystems(PausedSystemsMsg {
                 scope: lunco_networking_sync::scope::wire_scope(scope),
                 systems: paused_system_entries(&paused),
+            }),
+        );
+        server_send(
+            &mut sender,
+            server,
+            &target,
+            SyncChannel::CommandBus,
+            &SyncEnvelope::BrokenJoints(BrokenJointsMsg {
+                scope: lunco_networking_sync::scope::wire_scope(scope),
+                joints: broken_joint_ids(&broken),
             }),
         );
     }
@@ -1280,6 +1321,13 @@ fn assemble_and_send_snapshots(
     // Phase 2). Persists across AOI exit/re-entry (soft-exit keeps the proxy), so a
     // body is spawned at most once per peer; pruned to the live set + connected peers.
     mut spawned: Local<std::collections::HashMap<SessionId, std::collections::HashSet<u64>>>,
+    // Per-session record of the last wheel rate sent per wheel gid.
+    mut spins_sent: Local<
+        std::collections::HashMap<
+            SessionId,
+            std::collections::HashMap<u64, lunco_networking_sync::sync::SentSpin>,
+        >,
+    >,
 ) {
     let Some(scope) = repl
         .scope
@@ -1289,6 +1337,7 @@ fn assemble_and_send_snapshots(
     };
     if *last_scope != Some(scope) {
         sent_last.clear();
+        spins_sent.clear();
         spawned.clear();
         *last_gen = 0;
         *last_scope = Some(scope);
@@ -1345,6 +1394,27 @@ fn assemble_and_send_snapshots(
         // `spawn_info`/`entries`); gids are never reused, so this can't cause a re-spawn.
         known.retain(|gid| repl.entries.contains_key(gid));
 
+        let spins = lunco_networking_sync::sync::diff_peer_wheel_spins(
+            set,
+            &repl.wheel_spins,
+            spins_sent.entry(session).or_default(),
+            now,
+            timing.snapshot_refresh_secs,
+        );
+        for chunk in spins.chunks(MAX_WHEEL_SPIN_ENTRIES) {
+            server_send(
+                &mut sender,
+                server,
+                &target,
+                config.snapshot_channel,
+                &SyncEnvelope::WheelSpins(WheelSpinMsg {
+                    scope: lunco_networking_sync::scope::wire_scope(scope),
+                    tick: repl.tick,
+                    wheels: chunk.to_vec(),
+                }),
+            );
+        }
+
         let digest = sent_last.entry(session).or_default();
         let batch = lunco_networking_sync::sync::diff_peer_batch(
             set,
@@ -1377,6 +1447,7 @@ fn assemble_and_send_snapshots(
     }
     // Drop per-session memory for peers no longer connected.
     sent_last.retain(|s, _| seen.contains(s));
+    spins_sent.retain(|s, _| seen.contains(s));
     spawned.retain(|s, _| seen.contains(s));
 }
 
@@ -1752,6 +1823,7 @@ impl HostScenarioLifecycle<'_> {
                     | SyncEnvelope::JournalBatch(_)
                     | SyncEnvelope::Ownership(_)
                     | SyncEnvelope::Snapshot(_)
+                    | SyncEnvelope::WheelSpins(_)
                     | SyncEnvelope::Spawn(_)
                     | SyncEnvelope::Despawn(_)
                     | SyncEnvelope::RunStatus(_)

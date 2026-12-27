@@ -113,6 +113,7 @@ impl Plugin for ModelicaCommandsPlugin {
 // in split submodules, so each entry uses the `module::fn` path form.
 register_commands!(
     diagram::on_add_canvas_plot,
+    crate::ui::panels::model_view::toolbar::on_dismiss_compile_error,
     plot::on_add_signal_to_plot,
     plot::on_set_plot_signals,
     plot::on_set_plot_scrub_time,

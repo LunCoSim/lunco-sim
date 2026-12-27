@@ -82,8 +82,8 @@ pub use scene_tuning::{
 };
 pub use spatial::{GridSpatialQuery, GridSpatialQueryState};
 pub use structural::{
-    ContactReportThreshold, CrashSettings, Crashed, JointBreakLimits, JointBroken, JudgesCrashes,
-    MaxContactImpulse, StructuralCrash, StructuralLimits, StructuralLimitsPlugin,
+    ContactReportThreshold, CrashSettings, Crashed, JointBreakLimits, JointBroken, JudgesStructure,
+    MaxContactImpulse, StructuralCrash, StructuralLimits, StructuralLimitsPlugin, break_joint,
 };
 pub use support::{
     JointHeldByPhysics, PHYSICS_INITIALIZATION_POLICY_HOOK, PhysicsInitializationCheck,

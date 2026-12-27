@@ -187,6 +187,31 @@ fn snapshot_sample_in_active_frame(
     }
 }
 
+/// Host → clients: how wheel bodies turn about their axles at a sim tick. The
+/// host does not replicate a wheel body, and a wheel that slips does not follow
+/// from the pose and velocity of its vehicle.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WheelSpinMsg {
+    pub scope: crate::scope::WireSceneScope,
+    pub tick: u64,
+    pub wheels: Vec<WheelSpinEntry>,
+}
+
+/// One wheel's rate about its axle relative to the body that carries it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WheelSpinEntry {
+    pub gid: u64,
+    /// rad/s, at the solver's own precision for angular velocity.
+    pub rate: f32,
+}
+
+/// A wheel's rate on the host and the replicated body that carries it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HostWheelSpin {
+    pub carrier: u64,
+    pub rate: f32,
+}
+
 /// Host → clients: instantiate this catalog entry locally pinned to the
 /// host-allocated id (M1 content-reconstruction).
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -212,7 +237,7 @@ pub struct DespawnReplicationMsg {
 /// Current positional codec and ordered-control contract.
 /// Bump for wire shape or semantics changes, including command input ordering.
 /// Only this exact version may enter a session.
-pub const WIRE_VERSION: u32 = 12;
+pub const WIRE_VERSION: u32 = 14;
 
 fn validate_wire_version(version: u32) -> Result<(), String> {
     if version != WIRE_VERSION {
@@ -620,6 +645,10 @@ pub enum SyncEnvelope {
     CommandRefused(CommandRefusedMsg),
     /// Host → clients: the coupled systems the host has paused.
     PausedSystems(PausedSystemsMsg),
+    /// Host → clients: how the wheels of the vehicles in a peer's interest turn.
+    WheelSpins(WheelSpinMsg),
+    /// Host → clients: the joints that broke on the host.
+    BrokenJoints(BrokenJointsMsg),
 }
 
 /// Host → the client that sent a command: the host did not apply it, and why.
@@ -673,6 +702,15 @@ pub fn paused_system_entries(
             }
         })
         .collect()
+}
+
+/// Host → clients: every joint that broke on the host. The whole list, sent to a
+/// joining peer and on every change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrokenJointsMsg {
+    pub scope: crate::scope::WireSceneScope,
+    /// The joints' stable identities, in order.
+    pub joints: Vec<u64>,
 }
 
 /// Host → clients: whether the session's simulation is playing and at what
@@ -918,6 +956,8 @@ pub struct ReplicationState {
     pub scope: Option<lunco_core_session::ReplicationScope>,
     /// Latest snapshot entry per live gid (overwritten every tick, pruned on despawn).
     pub entries: HashMap<u64, SnapshotEntry>,
+    /// Latest turning rate per live wheel body, gathered with `entries`.
+    pub wheel_spins: HashMap<u64, HostWheelSpin>,
     /// Semantic frame of `entries`. `None` means no valid physics-frame
     /// projection has been captured yet, so the assembler must send nothing.
     pub frame: Option<ReferenceFrame>,
@@ -1745,6 +1785,7 @@ pub fn drain_sync_inbox(
             SyncEnvelope::JournalBatch(messages) => messages.first().map(|message| message.scope),
             SyncEnvelope::RunStatus(message) => Some(message.scope),
             SyncEnvelope::PausedSystems(message) => Some(message.scope),
+            SyncEnvelope::BrokenJoints(message) => Some(message.scope),
             _ => None,
         };
         if *role == NetworkRole::Client {
@@ -1861,6 +1902,28 @@ pub fn drain_sync_inbox(
                             frame_transform,
                         ));
                 }
+            }
+            SyncEnvelope::WheelSpins(message) => {
+                // Authority: only the host reports how its wheels turn. Like a
+                // snapshot, a report for another scene is dropped, not kept.
+                if role.is_host() {
+                    continue;
+                }
+                let current = ctx.scope.client_scope(
+                    ctx.connection.0,
+                    ctx.scenario.scene.0.as_ref(),
+                    ctx.scenario.remote.host_twin,
+                );
+                if current.is_none() || crate::scope::internal_scope(message.scope) != current {
+                    continue;
+                }
+                ctx.scenario.prediction.adopt_wheel_spins(
+                    ctx.timeline.seconds_at(SimTick(message.tick)),
+                    message
+                        .wheels
+                        .into_iter()
+                        .map(|wheel| (wheel.gid, f64::from(wheel.rate))),
+                );
             }
             SyncEnvelope::Spawn(spawn) => {
                 // Authority: only the host spawns replicated entities; clients apply.
@@ -2005,6 +2068,15 @@ pub fn drain_sync_inbox(
                     })
                     .collect();
                 ctx.scenario.prediction.adopt_host_pauses(systems);
+            }
+            SyncEnvelope::BrokenJoints(message) => {
+                // Authority: only the host decides that a joint broke.
+                if role.is_host() {
+                    continue;
+                }
+                ctx.scenario
+                    .prediction
+                    .adopt_host_broken_joints(message.joints);
             }
             SyncEnvelope::TimeTransport(report) => {
                 // Authority: only the host reports the session transport.
@@ -2533,6 +2605,52 @@ pub fn drain_sync_inbox(
 pub struct HostReplicationFacts<'w, 's> {
     role: Res<'w, NetworkRole>,
     scope: crate::scope::SceneScopeFacts<'w, 's>,
+    wheels: Query<
+        'w,
+        's,
+        (
+            &'static GlobalEntityId,
+            &'static lunco_core_session::WheelAxle,
+            &'static Rotation,
+            &'static AngularVelocity,
+            Has<avian3d::prelude::Sleeping>,
+            Has<avian3d::prelude::RigidBodyDisabled>,
+        ),
+        // A wheel body that is replicated itself carries its turning.
+        Without<NetReplicate>,
+    >,
+    carriers:
+        Query<'w, 's, (&'static GlobalEntityId, &'static AngularVelocity), With<NetReplicate>>,
+}
+
+impl HostReplicationFacts<'_, '_> {
+    /// How every wheel body on a replicated carrier turns now. A sleeping or
+    /// disabled wheel stands still, whatever velocity its component retains.
+    /// A non-finite rate is left out; the bodies' own poses report the fault.
+    fn wheel_spins(&self) -> HashMap<u64, HostWheelSpin> {
+        self.wheels
+            .iter()
+            .filter_map(|(gid, wheel, rotation, angular, sleeping, disabled)| {
+                let (carrier, carrier_angular) = self.carriers.get(wheel.carrier).ok()?;
+                let rate = if sleeping || disabled {
+                    0.0
+                } else {
+                    lunco_networking_core::wheel_spin::relative_rate(
+                        rotation.0.as_dquat() * wheel.axle,
+                        angular.0.as_dvec3(),
+                        carrier_angular.0.as_dvec3(),
+                    ) as f32
+                };
+                rate.is_finite().then_some((
+                    gid.get(),
+                    HostWheelSpin {
+                        carrier: carrier.get(),
+                        rate,
+                    },
+                ))
+            })
+            .collect()
+    }
 }
 
 /// Host: at the configured HZ, emit a snapshot of changed networked transforms.
@@ -2647,6 +2765,7 @@ pub fn gather_snapshot(
     // gather, skipping the (render-throttled) `Update` frames where no new pose exists.
     repl.generation = repl.generation.wrapping_add(1);
     repl.tick = tick.0;
+    repl.wheel_spins = owner.wheel_spins();
 
     let mut live: HashSet<u64> = HashSet::with_capacity(last_sent.len());
     for (gid, lin, ang, position, rotation, sleeping, disabled) in q.iter() {
@@ -2750,6 +2869,8 @@ pub fn gather_snapshot(
 /// The per-peer assembler (`assemble_and_send_snapshots`) chunks each peer's batch at
 /// this bound.
 pub const MAX_SNAPSHOT_ENTRIES: usize = 11;
+/// Max [`WheelSpinEntry`]s per [`WheelSpinMsg`], for the same single fragment.
+pub const MAX_WHEEL_SPIN_ENTRIES: usize = 72;
 /// Lightyear's configured single-fragment payload ceiling for this channel.
 pub const SNAPSHOT_FRAGMENT_PAYLOAD_BYTES: usize = 1180;
 
@@ -2870,6 +2991,45 @@ pub fn diff_peer_batch(
         }
     }
     digest.retain(|gid, _| set.contains(gid));
+    batch
+}
+
+/// One wheel's last rate sent to one peer, as its bits, and the host's real
+/// time, in seconds, when it left.
+pub type SentSpin = (u32, f64);
+
+/// The wheel rates to send one peer: of each wheel whose carrier is in the
+/// peer's interest `set`, a rate that differs from the one last sent or that
+/// was sent a refresh period ago. The counterpart of [`diff_peer_batch`].
+pub fn diff_peer_wheel_spins(
+    set: &HashSet<u64>,
+    spins: &HashMap<u64, HostWheelSpin>,
+    digest: &mut HashMap<u64, SentSpin>,
+    now_secs: f64,
+    refresh_secs: f64,
+) -> Vec<WheelSpinEntry> {
+    digest.retain(|gid, _| {
+        spins
+            .get(gid)
+            .is_some_and(|spin| set.contains(&spin.carrier))
+    });
+    let mut batch = Vec::new();
+    for (&gid, spin) in spins {
+        if !set.contains(&spin.carrier) {
+            continue;
+        }
+        let bits = spin.rate.to_bits();
+        let current = digest.get(&gid).is_some_and(|&(sent, sent_at)| {
+            sent == bits && now_secs - sent_at < snapshot_refresh_period(gid, refresh_secs)
+        });
+        if !current {
+            batch.push(WheelSpinEntry {
+                gid,
+                rate: spin.rate,
+            });
+            digest.insert(gid, (bits, now_secs));
+        }
+    }
     batch
 }
 
@@ -4634,6 +4794,66 @@ mod codec_roundtrip {
             bytes.len(),
             SNAPSHOT_FRAGMENT_PAYLOAD_BYTES
         );
+    }
+
+    #[test]
+    fn a_full_wheel_spin_batch_fits_one_transport_fragment_and_roundtrips() {
+        let message = WheelSpinMsg {
+            scope: crate::scope::WireSceneScope::Application,
+            tick: u64::MAX,
+            wheels: vec![
+                WheelSpinEntry {
+                    gid: u64::MAX,
+                    rate: -4.5,
+                };
+                MAX_WHEEL_SPIN_ENTRIES
+            ],
+        };
+        let bytes = serialize_env(&SyncEnvelope::WheelSpins(message.clone())).unwrap();
+        assert!(
+            bytes.len() <= SNAPSHOT_FRAGMENT_PAYLOAD_BYTES,
+            "{} B",
+            bytes.len()
+        );
+        match deserialize_env(&bytes) {
+            Some(SyncEnvelope::WheelSpins(decoded)) => assert_eq!(decoded, message),
+            other => panic!("unexpected envelope {other:?}"),
+        }
+    }
+
+    #[test]
+    fn broken_joints_roundtrip() {
+        let message = BrokenJointsMsg {
+            scope: crate::scope::WireSceneScope::Twin { mount_id: 3 },
+            joints: vec![2, 9],
+        };
+        let bytes = serialize_env(&SyncEnvelope::BrokenJoints(message.clone())).unwrap();
+        match deserialize_env(&bytes) {
+            Some(SyncEnvelope::BrokenJoints(decoded)) => assert_eq!(decoded, message),
+            other => panic!("unexpected envelope {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_peer_gets_a_wheel_rate_when_it_changes_or_is_due() {
+        let spin = |rate: f32| HostWheelSpin { carrier: 1, rate };
+        let near = HashSet::from([1]);
+        let mut spins = HashMap::from([(10, spin(2.0))]);
+        let mut digest = HashMap::new();
+        let mut sent = |set: &HashSet<u64>, spins: &HashMap<u64, HostWheelSpin>, now: f64| {
+            diff_peer_wheel_spins(set, spins, &mut digest, now, 1.0)
+                .into_iter()
+                .map(|wheel| wheel.rate)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sent(&near, &spins, 0.0), [2.0]);
+        assert!(sent(&near, &spins, 0.1).is_empty());
+        spins.insert(10, spin(2.5));
+        assert_eq!(sent(&near, &spins, 0.2), [2.5]);
+        assert_eq!(sent(&near, &spins, 2.0), [2.5]);
+        // Out of interest nothing is sent; on return the rate is sent afresh.
+        assert!(sent(&HashSet::new(), &spins, 2.1).is_empty());
+        assert_eq!(sent(&near, &spins, 2.2), [2.5]);
     }
 
     #[test]

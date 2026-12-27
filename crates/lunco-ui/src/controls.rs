@@ -340,6 +340,7 @@ pub(super) fn install(app: &mut App) {
     popup::install(app);
     shortcut::install(app);
     tooltip::install(app);
+    anchors::install(app);
     folds::install(app);
 }
 

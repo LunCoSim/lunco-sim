@@ -409,6 +409,7 @@ contract; the others that `InspectWorkbench` lists may change.
 | Model State | `modelica_inspector` |
 | Experiments | `modelica_experiments` |
 | Model documentation (inside a model tab) | `modelica_documentation` |
+| Toolbar (one for each model tab) | `modelica_toolbar` |
 | Model icon (inside a model tab) | `modelica_icon` |
 | Twin settings | `lunco.workbench.twin_settings` |
 | Keybindings | `input_keybindings` |
@@ -891,7 +892,7 @@ of an action, and no Rhai forwards it:
 - Each `tag:arg_<field>` gives one field. Its text is the value, or `$name` is
   a parameter of the press: `$key`, `$value`, `$fields.<field>`, and for a
   chosen row `$choice.<field>`.
-- The value is read as the field's declared type: integers (also
+- The value is read as the field's declared type: integers (also `DocumentId` and
   `GlobalEntityId`), floats, booleans and text, each also when optional. Empty
   text leaves an optional field out. A field of another type needs an action.
 - `lunco-scripting-ui` publishes the application's commands in
@@ -942,6 +943,12 @@ means `busy=true` and `!busy` means `busy=false`. While the value is not
 published the element stays hidden. A shown element gets `display: flex`, so its
 stylesheet must not set `display`. Publish what is true (`has_messages`, `state`),
 not how it is drawn.
+
+`tag:ui_anchor="key"` makes an element a landmark: a lesson's `coach` or
+`spotlight` finds it under that key while it is on screen, and `InspectWorkbench`
+lists it in `landmarks`. `tag:ui_tab_strip="true"` marks the content of an engine
+strip above the page of a tab, such as the model toolbar; the dock leaves as much
+height as it takes (`lunco_ui::tab_page::leave_strip`).
 
 A condition that cannot be read is a `control-invalid` diagnostic and the lint
 error `ui-condition-invalid`.

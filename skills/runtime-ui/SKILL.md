@@ -455,7 +455,8 @@ For a list of unlike rows, declare `template_field` and `row_templates`.
 For collection rows, explicitly list presentation fields in the collection's
 `css` array. Each row publishes its own `--ui-<field-name>` custom properties.
 Use these in Flair for sizes and colours; HUI inline styles do not own rendered
-layout. To show an element only sometimes, write `tag:ui_show="state=ready|failed"`
+layout. To let a lesson point at an element, write `tag:ui_anchor="key"`.
+To show an element only sometimes, write `tag:ui_show="state=ready|failed"`
 (or `state!=idle`, `busy`, `!busy`) on it: it reads a published property or a
 field of its row, and needs no `<property>`, binding or CSS.
 Use that flag for authored CSS values, never labels, descriptions, or error

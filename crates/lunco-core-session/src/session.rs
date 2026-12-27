@@ -489,6 +489,25 @@ pub struct ReplicatedChassisMotion {
     pub ang: bevy::math::DVec3,
 }
 
+/// The axle of a vehicle wheel that is a rigid body of its own. Projected with
+/// the wheel on both peers. The host measures the wheel's turning about it and
+/// a client that takes the vehicle over starts the wheel with that turning.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct WheelAxle {
+    /// The body the wheel is mounted on.
+    pub carrier: Entity,
+    /// Unit axle direction in the wheel body's frame.
+    pub axle: bevy::math::DVec3,
+}
+
+/// Client-only: how a followed wheel turns on the host at the displayed time.
+/// Written by the netcode, read by the systems that place and draw the wheel.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct ReplicatedWheelSpin {
+    /// Rate about [`WheelAxle::axle`] relative to the carrier, rad/s.
+    pub rate: f64,
+}
+
 /// **Client-side predict-own marker:** this session owns *and locally predicts*
 /// this replicated body (its possessed rover). Maintained only on a client, by
 /// `maintain_owned_locally`, from the authoritative [`SessionRegistry`] +
@@ -575,7 +594,8 @@ pub struct ArticulatedVehicle;
 ///   pose-forced.
 ///
 /// A link replicates like any other body, except a wheel, which carries
-/// [`NetExcluded`] because a client reconstructs a proxy wheel from its chassis.
+/// [`NetExcluded`] because a client places a proxy wheel on its carrier and turns
+/// it by [`ReplicatedWheelSpin`].
 ///
 /// Always-on substrate; only the client reads it. Stamped on both peers.
 #[derive(Component, Clone, Copy, Debug, Default)]

@@ -1,0 +1,39 @@
+@import "engine_panel.css";
+@import "form_controls.css";
+
+/* The surface binds these; the values here hold until it does. */
+:root {
+  --ui-status-color: var(--muted-color);
+  --ui-text-fill: var(--button-background);
+  --ui-diagram-fill: var(--button-background);
+  --ui-icon-fill: var(--button-background);
+  --ui-docs-fill: var(--button-background);
+}
+
+#toolbar {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background-color: var(--dock-background);
+  color: var(--text-color);
+}
+/* The dock leaves as much height as this takes. */
+#toolbar-content { display: flex; flex-direction: column; flex-shrink: 0; width: 100%; }
+#toolbar-row, #toolbar-read-only {
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: var(--space-item);
+  column-gap: var(--space-panel);
+  row-gap: var(--space-item);
+}
+#toolbar-row { display: flex; }
+#toolbar-read-only { background-color: var(--panel-inner); }
+.toolbar-group { flex-shrink: 0; align-items: center; column-gap: var(--space-item); }
+.toolbar-status { flex-shrink: 0; font-size: var(--font-button); color: var(--ui-status-color); }
+.panel-button.toolbar-off, .panel-button.toolbar-off:hover { color: var(--muted-color); border-color: transparent; background-color: transparent; }
+#toolbar-text { background-color: var(--ui-text-fill); }
+#toolbar-diagram { background-color: var(--ui-diagram-fill); }
+#toolbar-icon { background-color: var(--ui-icon-fill); }
+#toolbar-docs { background-color: var(--ui-docs-fill); }

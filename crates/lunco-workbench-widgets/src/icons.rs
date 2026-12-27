@@ -481,7 +481,7 @@ pub fn icon_button_sized(
     size: egui::Vec2,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    paint_button_background(ui, rect, &response, false);
+    paint_button_background(ui, rect, &response);
     paint_icon(
         ui.painter(),
         icon,
@@ -491,75 +491,9 @@ pub fn icon_button_sized(
     icon_button_help(ui, response, tooltip, tooltip)
 }
 
-/// Allocate a compact icon-only toggle that shows whether it is selected.
-pub fn selectable_icon_button(
-    ui: &mut egui::Ui,
-    selected: bool,
-    icon: UiIcon,
-    tooltip: &str,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 24.0), egui::Sense::click());
-    paint_button_background(ui, rect, &response, selected);
-    let color = button_foreground(ui, &response, selected);
-    paint_icon(ui.painter(), icon, rect.shrink(2.0), color);
-    icon_button_help(ui, response, tooltip, tooltip)
-}
-
 /// Allocate a normal text button with a painted semantic icon on its left.
 pub fn icon_text_button(
     ui: &mut egui::Ui,
-    icon: UiIcon,
-    label: &str,
-    tooltip: &str,
-) -> egui::Response {
-    paint_icon_text_button(ui, false, icon, label, tooltip)
-}
-
-/// Allocate a text toggle with a painted semantic icon that shows whether it
-/// is selected.
-pub fn selectable_icon_text_button(
-    ui: &mut egui::Ui,
-    selected: bool,
-    icon: UiIcon,
-    label: &str,
-    tooltip: &str,
-) -> egui::Response {
-    paint_icon_text_button(ui, selected, icon, label, tooltip)
-}
-
-/// Show a non-interactive status label with a painted icon in the label's color.
-pub fn icon_label(
-    ui: &mut egui::Ui,
-    icon: UiIcon,
-    label: &str,
-    color: egui::Color32,
-) -> egui::Response {
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
-    let icon_side = galley.size().y.max(14.0);
-    let size = egui::vec2(icon_side + 4.0 + galley.size().x, icon_side);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
-    paint_icon(
-        ui.painter(),
-        icon,
-        egui::Rect::from_min_size(rect.left_top(), egui::vec2(icon_side, icon_side)),
-        color,
-    );
-    ui.painter().galley(
-        egui::pos2(
-            rect.left() + icon_side + 4.0,
-            rect.center().y - galley.size().y * 0.5,
-        ),
-        galley,
-        color,
-    );
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
-    response
-}
-
-fn paint_icon_text_button(
-    ui: &mut egui::Ui,
-    selected: bool,
     icon: UiIcon,
     label: &str,
     tooltip: &str,
@@ -572,8 +506,8 @@ fn paint_icon_text_button(
     );
     let size = egui::vec2(galley.size().x + 36.0, galley.size().y + 8.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    paint_button_background(ui, rect, &response, selected);
-    let color = button_foreground(ui, &response, selected);
+    paint_button_background(ui, rect, &response);
+    let color = button_foreground(ui, &response);
     paint_icon(
         ui.painter(),
         icon,
@@ -591,27 +525,17 @@ fn paint_icon_text_button(
     icon_button_help(ui, response, label, tooltip)
 }
 
-fn paint_button_background(
-    ui: &egui::Ui,
-    rect: egui::Rect,
-    response: &egui::Response,
-    selected: bool,
-) {
+fn paint_button_background(ui: &egui::Ui, rect: egui::Rect, response: &egui::Response) {
     let visuals = ui.visuals();
-    if selected {
-        ui.painter()
-            .rect_filled(rect, 4.0, visuals.selection.bg_fill);
-    } else if response.hovered() {
+    if response.hovered() {
         ui.painter()
             .rect_filled(rect, 4.0, visuals.widgets.hovered.bg_fill);
     }
 }
 
-fn button_foreground(ui: &egui::Ui, response: &egui::Response, selected: bool) -> egui::Color32 {
+fn button_foreground(ui: &egui::Ui, response: &egui::Response) -> egui::Color32 {
     let visuals = ui.visuals();
-    if selected {
-        visuals.selection.stroke.color
-    } else if response.hovered() {
+    if response.hovered() {
         visuals.widgets.hovered.fg_stroke.color
     } else {
         visuals.widgets.inactive.fg_stroke.color

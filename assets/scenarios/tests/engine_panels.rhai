@@ -89,7 +89,7 @@ end Loop;`;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["GetReadiness", "GetDocumentSource", "ReadExposures"], required_inputs: [] }
+       query_reads: ["GetReadiness", "GetDocumentSource", "ReadExposures", "InspectWorkbench"], required_inputs: [] }
 }
 
 fn act(name, params) {
@@ -355,6 +355,45 @@ fn graph(accept, what) {
 
 // The curves of finished runs in a chart: their legend names the run.
 fn run_curves(chart) { chart.series.filter(|series| series.label.contains(" · ")) }
+
+// Each model tab has a toolbar of its own. Keep the one of the tab called `title`.
+fn use_toolbar(title) {
+    wait_until(|m| {
+        let bench = this.window_query("bench", "InspectWorkbench", #{});
+        if bench == () { return false; }
+        for tab in bench.docked_instance_tabs {
+            if tab.title.contains(title) && tab.kind == "modelica_model_view" { this.bar = "modelica_toolbar-" + tab.instance; return true; }
+        }
+        false
+    })
+}
+
+// Wait until `accept` holds for the visible elements of that toolbar, by id.
+fn toolbar(accept, what) {
+    seq([
+        once(|m| { this.answers = 0; }),
+        wait_until(|m| {
+            let view = this.window_command("bar", "InspectRuntimeUiNodes", #{ surface: this.bar });
+            if view == () { return false; }
+            this.answers += 1;
+            let shown = #{};
+            if view.ok == true { for node in view.data.nodes { if node.visible && node.id != "" && node.id != () { shown[node.id] = node; } } }
+            let ok = accept.call(shown);
+            if !ok && this.answers < TIMEOUT_ANSWERS { return false; }
+            this.checks.push(t_true(ok, what + if ok { "" } else { ": " + this.bar + " " + shown.keys() }));
+            true
+        }),
+    ])
+}
+
+fn press_tool(id) {
+    wait_until(|m| {
+        let result = this.window_command("tool", "PressRuntimeUiNode", #{ surface: this.bar, id: id });
+        if result == () { return false; }
+        if result.ok != true { throw "press " + id + " failed: " + result; }
+        true
+    })
+}
 
 fn press(surface, label) { act("PressRuntimeUiNode", #{ surface: surface, label: label }) }
 fn select(path) { act("SelectEntities", #{ entity_ids: [find_path(path)], gizmo: false }) }
@@ -829,6 +868,9 @@ fn task(me, ctx) {
         shows(DOCUMENTATION, ["Open the rover drivetrain"], [], "the Docs view returns"),
         click_text(DOCUMENTATION, "Open the rover drivetrain"),
         shows(DOCUMENTATION, [], ["Open the rover drivetrain"], "a pressed link opens its class"),
+        use_toolbar("RoverDrivetrain"),
+        toolbar(|bar| "toolbar-read-only" in bar && "toolbar-duplicate" in bar, "a library model says that it is read-only and offers a copy"),
+        shot("toolbar_read_only"),
         act("CreateNewScratchModel", #{ name: "Bare", source: "model Bare Real x = 1; end Bare;" }),
         answers(40),
         act("SetViewMode", #{ mode: "icon" }),
@@ -836,7 +878,24 @@ fn task(me, ctx) {
 
         act("CreateNewScratchModel", #{ name: "Loop", source: LOOP }),
         answers(40),
-        act("SetViewMode", #{ mode: "diagram" }),
+        use_toolbar("Loop"),
+        press_tool("toolbar-text"),
+        toolbar(|bar| "toolbar-compile" in bar && "toolbar-run" in bar && "toolbar-fast-run" in bar && "toolbar-graphs" in bar
+            && !("toolbar-arrange" in bar) && !("toolbar-undo" in bar) && !("toolbar-read-only" in bar) && !("toolbar-reset" in bar),
+            "the toolbar offers what a new model can do, and neither undo nor a layout of its text"),
+        code(CODE, CODE_TEXT, |shown| shown.text.contains("Parts in a row"), "its Text button shows the source"),
+        press_tool("toolbar-docs"),
+        shows(DOCUMENTATION, ["Loop", "Parts in a row"], [], "its Docs button shows the documentation"),
+        press_tool("toolbar-diagram"),
+        toolbar(|bar| "toolbar-arrange" in bar, "the diagram can be laid out"),
+        wait_until(|m| {
+            let bench = this.window_query("landmarks", "InspectWorkbench", #{});
+            if bench == () { return false; }
+            let found = ["model_view.view_toggles", "model_view.compile_buttons"].all(|key| key in bench.landmarks && bench.landmarks[key][2] > 40.0);
+            this.checks.push(t_true(found, "a lesson's spotlight finds the views and the run buttons: " + bench.landmarks.keys()));
+            true
+        }),
+        shot("toolbar"),
         diagram(|view| ["first", "second", "third"].all(|part| part in view.nodes) && view.wires.len() == 1
             && ["first", "second", "third", "A loop"].all(|text| view.texts.some(|shown| shown.text == text)),
             "the diagram shows the parts with their names, the wire and the text"),
@@ -845,6 +904,11 @@ fn task(me, ctx) {
         shot("diagram"),
         drag(|view| view.nodes.third.center, |view| [view.nodes.third.center[0], view.nodes.third.center[1] - 20.0 * view.zoom]),
         diagram(|view| near(view.nodes.third.y, -30.0) && near(view.nodes.third.x, 60.0), "a dragged part moves"),
+        toolbar(|bar| "toolbar-undo" in bar && !("toolbar-redo" in bar), "the move can be undone and nothing redone"),
+        press_tool("toolbar-undo"),
+        diagram(|view| near(view.nodes.third.y, -10.0), "the pressed Undo takes the move back"),
+        toolbar(|bar| "toolbar-redo" in bar, "which can be redone"),
+        press_tool("toolbar-redo"),
         answers(60),
         diagram(|view| near(view.nodes.third.y, -30.0), "and stays there once its source is read again"),
         drag(|view| view.nodes.second.ports.b, |view| view.nodes.third.ports.a),

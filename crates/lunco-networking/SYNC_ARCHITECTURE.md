@@ -277,11 +277,14 @@ Shape:
     as far ahead as the last. Every link also takes the chassis' acceleration
     along its travel over that time, from the chassis' two newest snapshots
     (`travel_acceleration`), so a vehicle that speeds up or slows down starts
-    at the host's speed. A vehicle at rest is seated where it is; one taken
+    at the host's speed, and the steady turn of its own velocity
+    (`crosswise_acceleration`), so a vehicle on a curve or a crest starts in
+    the host's direction. A vehicle at rest is seated where it is; one taken
     over while it rolls at 0.25 to 0.65 m/s starts within 1 mm of the host's
     state instead of 12 mm behind it. Until an input has been acknowledged a
     link takes its snapshot as sent. A wheel the host does not replicate keeps
-    its place on the link that carries it and the roll it had as a follower.
+    its place on the link that carries it and turns at the rate the host
+    reports, continued by its last change over the same time.
     The states predicted before the seat are dropped, so a snapshot that still
     acknowledges an earlier input is not compared with them.
     `maintain_owned_locally` hands the vehicle back once it has come to rest.
@@ -307,7 +310,15 @@ Shape:
     solver (`hold_followed_joints`), so a followed vehicle's links rest on the
     host's poses, and an unreplicated wheel is placed on the link that carries
     it (`reconstruct_proxy_wheels`) with that link's velocity at the hub and
-    the roll the host's chassis motion gives.
+    the turning the host reports.
+- **The host reports how wheels turn.** A wheel that slips, spins free in the air
+  or is held by its motor does not roll with the ground, so its turning does not
+  follow from the vehicle's pose and velocity. `WheelSpinMsg` carries each wheel
+  body's rate about its axle (`WheelAxle`) relative to its carrier, on the
+  snapshot channel and by the same rule as poses: when it changed, or when its
+  refresh is due (`diff_peer_wheel_spins`). The client shows the rate in force
+  at the displayed time (`ReplicatedWheelSpin`) and seats a wheel it takes over
+  with the newest one (`lunco-networking-core::wheel_spin`).
 - **The host pauses an object, clients show it.** A coupled system the host
   pauses (`PauseSimulationObject`, a crash) stays paused until it is retired.
   `PausedSystemsMsg` carries the whole list of paused systems with condition,
@@ -317,8 +328,14 @@ Shape:
   follow the host's snapshots, and the client does not simulate them from its own
   input. The host sends a paused body as at rest, whatever velocity its
   components keep. Crashes are judged by the host only
-  (`lunco_physics::JudgesCrashes`): the client's own simulation is a prediction,
+  (`lunco_physics::JudgesStructure`): the client's own simulation is a prediction,
   and a crash it predicted alone would pause the object for good.
+- **The host breaks a joint, clients break it too.** A joint loaded beyond its
+  `physics:breakForce` or `physics:breakTorque` breaks on the host only, by the
+  same rule, and stays broken. `BrokenJointsMsg` carries the whole list, on every
+  change and to a joining peer, and `mirror_host_broken_joints` takes each one
+  out of the client's solver. A client that leaves the host's scene drops this
+  list and the paused systems (`forget_host_verdicts`).
 - **Correction = physics-space, never render-space.** A reconciler that diverges
   does **not** seat the pose or touch `Transform`. It parks the delta in a
   `PendingCorrection` component; `drain_pending_corrections` (FixedUpdate, pre-solve)

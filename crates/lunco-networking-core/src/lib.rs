@@ -15,5 +15,6 @@
 pub mod prediction;
 pub mod reconcile;
 pub mod session;
+pub mod wheel_spin;
 
 pub use reconcile::{ReconcileParams, Reconciliation, reconcile_decision};

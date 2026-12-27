@@ -510,6 +510,7 @@ pub fn prune_interp_buffers_on_despawn(
     q_added: Query<(Entity, &lunco_core::GlobalEntityId), Added<lunco_core::GlobalEntityId>>,
     mut known: Local<HashMap<Entity, u64>>,
     mut buffers: ResMut<InterpBuffers>,
+    mut spins: ResMut<crate::wheel_spin::WheelSpinBuffers>,
 ) {
     for (entity, gid) in q_added.iter() {
         known.insert(entity, gid.get());
@@ -517,6 +518,7 @@ pub fn prune_interp_buffers_on_despawn(
     for entity in removed.read() {
         if let Some(gid) = known.remove(&entity) {
             buffers.0.remove(&gid);
+            spins.forget(gid);
         }
     }
 }
@@ -1090,12 +1092,12 @@ pub fn maintain_owned_locally(
     }
 }
 
-/// Client-only: leave the judgement of crashes to the host.
-pub fn bind_crash_judgement(
+/// Client-only: leave the judgement of crashes and broken joints to the host.
+pub fn bind_structural_judgement(
     role: Res<lunco_core_session::NetworkRole>,
-    mut judges: ResMut<lunco_physics::JudgesCrashes>,
+    mut judges: ResMut<lunco_physics::JudgesStructure>,
 ) {
-    judges.set_if_neq(lunco_physics::JudgesCrashes(!matches!(
+    judges.set_if_neq(lunco_physics::JudgesStructure(!matches!(
         *role,
         lunco_core_session::NetworkRole::Client
     )));
@@ -1158,6 +1160,38 @@ pub fn mirror_host_pauses(
                 &mut commands,
             );
         }
+    }
+}
+
+/// Client-only: break the joints that broke on the host
+/// ([`crate::session::HostBrokenJoints`]). A broken joint stays broken, so there
+/// is nothing to undo. A joint this client has not spawned yet is broken in the
+/// frame it appears.
+pub fn mirror_host_broken_joints(
+    role: Res<lunco_core_session::NetworkRole>,
+    broken: Res<crate::session::HostBrokenJoints>,
+    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    q_whole: Query<
+        (),
+        (
+            With<lunco_physics::PhysicsJointLink>,
+            Without<lunco_physics::JointBroken>,
+        ),
+    >,
+    mut commands: Commands,
+) {
+    if !matches!(*role, lunco_core_session::NetworkRole::Client) {
+        return;
+    }
+    for gid in &broken.0 {
+        let Some(joint) = registry
+            .resolve(&lunco_core::GlobalEntityId::from_raw(*gid))
+            .filter(|joint| q_whole.contains(*joint))
+        else {
+            continue;
+        };
+        info!("[predict] joint {gid} broke on the host");
+        lunco_physics::break_joint(joint, &mut commands);
     }
 }
 
@@ -1387,8 +1421,7 @@ const SEAT_ACCELERATION_WINDOW: f64 = 0.15;
 const SEAT_STEADY_ACCELERATION_MAX: f64 = 10.0;
 
 /// A body's acceleration along its direction of travel, from its two newest
-/// snapshots. The other components are the suspension's bounce and are left
-/// out. Zero without two snapshots inside [`SEAT_ACCELERATION_WINDOW`] and
+/// snapshots. [`crosswise_acceleration`] is the rest. Zero without two snapshots inside [`SEAT_ACCELERATION_WINDOW`] and
 /// above [`SEAT_STEADY_ACCELERATION_MAX`].
 fn travel_acceleration(buffer: &VecDeque<InterpSample>) -> DVec3 {
     let mut newest = buffer.iter().rev();
@@ -1407,6 +1440,35 @@ fn travel_acceleration(buffer: &VecDeque<InterpSample>) -> DVec3 {
     along * rate
 }
 
+/// A body's acceleration across its direction of travel, as far as its last two
+/// snapshot intervals agree on it: a vehicle that follows a curve or drives over
+/// a crest keeps turning its velocity, while a suspension that bounces reverses
+/// it. Zero without three snapshots, each inside [`SEAT_ACCELERATION_WINDOW`]
+/// of the next, and above [`SEAT_STEADY_ACCELERATION_MAX`].
+fn crosswise_acceleration(buffer: &VecDeque<InterpSample>) -> DVec3 {
+    let mut newest = buffer.iter().rev();
+    let (Some(new), Some(old), Some(older)) = (newest.next(), newest.next(), newest.next()) else {
+        return DVec3::ZERO;
+    };
+    let along = new.lv.normalize_or_zero();
+    let across = |to: &InterpSample, from: &InterpSample| {
+        let between = to.gen_t - from.gen_t;
+        (between > 0.0 && between <= SEAT_ACCELERATION_WINDOW).then(|| {
+            let acceleration = (to.lv - from.lv) / between;
+            acceleration - along * acceleration.dot(along)
+        })
+    };
+    let (Some(last), Some(before)) = (across(new, old), across(old, older)) else {
+        return DVec3::ZERO;
+    };
+    let size = last.length();
+    if size > SEAT_STEADY_ACCELERATION_MAX {
+        return DVec3::ZERO;
+    }
+    let direction = last.normalize_or_zero();
+    direction * before.dot(direction).clamp(0.0, size)
+}
+
 /// Seat a vehicle this client starts to simulate, its root and every link, on
 /// the state the host will have when it takes the input that `first_step`
 /// integrates here.
@@ -1417,11 +1479,12 @@ fn travel_acceleration(buffer: &VecDeque<InterpSample>) -> DVec3 {
 /// [`INTERP_MAX_EXTRAPOLATION`]. A vehicle at rest is seated where it is. One
 /// that rolls would otherwise start behind the host by its speed times that
 /// time. Every body also takes the root's [`travel_acceleration`] over that
-/// time, so a vehicle that speeds up or slows down starts at the host's speed.
-/// Before the first measurement a body takes its snapshot as sent. A
+/// time, so a vehicle that speeds up or slows down starts at the host's speed,
+/// and its own [`crosswise_acceleration`], so one on a curve or a crest starts
+/// in the host's direction. Before the first measurement a body takes its snapshot as sent. A
 /// link the host does not replicate (a vehicle wheel) keeps its place on the
-/// nearest body above it that was seated, moves with it, and keeps the angular
-/// velocity it had relative to it. The vehicle then starts its local
+/// nearest body above it that was seated and moves with it. A wheel turns about
+/// its axle at the rate the host reports ([`crate::wheel_spin`]). The vehicle then starts its local
 /// simulation in the host's configuration: suspension travel, steer angle,
 /// link velocities and wheel roll included. Its earlier predicted states are
 /// dropped.
@@ -1501,6 +1564,13 @@ fn seat_on_newest_snapshot(
                 (starts_from - sample.gen_t).clamp(0.0, INTERP_MAX_EXTRAPOLATION)
             });
             let (to, turned) = advanced_pose(&sample, com, advance);
+            // The turn of its velocity is the body's own: a link on the ground
+            // does not share the chassis' vertical motion.
+            let acceleration = acceleration
+                + world
+                    .get::<lunco_core::GlobalEntityId>(body)
+                    .and_then(|gid| world.resource::<InterpBuffers>().0.get(&gid.get()))
+                    .map_or(DVec3::ZERO, crosswise_acceleration);
             Seat {
                 from: (position, rotation),
                 from_av,
@@ -1524,14 +1594,25 @@ fn seat_on_newest_snapshot(
             };
             let turn = (carrier.to.1 * carrier.from.1.inverse()).normalize();
             let to = carrier.to.0 + turn.as_dquat() * (position - carrier.from.0);
-            // It keeps the turning it had relative to its carrier: a wheel
-            // that rolled as a follower starts rolling.
+            let turned = (turn * rotation).normalize();
+            // A wheel turns about its axle as the host's does then. Any other
+            // link keeps the turning it had relative to its carrier.
+            let turning = world
+                .get::<lunco_core_session::WheelAxle>(body)
+                .zip(world.get::<lunco_core::GlobalEntityId>(body))
+                .and_then(|(wheel, gid)| {
+                    let rate = world
+                        .resource::<crate::wheel_spin::WheelSpinBuffers>()
+                        .ahead(gid.get(), starts_from, INTERP_MAX_EXTRAPOLATION)?;
+                    Some(turned.as_dquat() * wheel.axle * rate)
+                })
+                .unwrap_or_else(|| turn.as_dquat() * (from_av - carrier.from_av));
             Seat {
                 from: (position, rotation),
                 from_av,
-                to: (to, (turn * rotation).normalize()),
+                to: (to, turned),
                 lv: carrier.lv + carrier.av.cross(to - carrier.to.0),
-                av: carrier.av + turn.as_dquat() * (from_av - carrier.from_av),
+                av: carrier.av + turning,
             }
         };
         let Ok(mut entity) = world.get_entity_mut(body) else {
@@ -3478,8 +3559,23 @@ pub struct PredictionStateLifecycle<'w> {
     step_clock: Option<ResMut<'w, PredictionStepClock>>,
     free_predicted: Option<ResMut<'w, FreePredictedStateLog>>,
     host_paused: Option<ResMut<'w, crate::session::HostPausedSystems>>,
+    wheel_spins: Option<ResMut<'w, crate::wheel_spin::WheelSpinBuffers>>,
+    broken_joints: Option<ResMut<'w, crate::session::HostBrokenJoints>>,
 }
 impl PredictionStateLifecycle<'_> {
+    /// Take the wheel rates the host had at `host_secs`, as `(gid, rad/s)`.
+    pub fn adopt_wheel_spins(
+        &mut self,
+        host_secs: f64,
+        spins: impl IntoIterator<Item = (u64, f64)>,
+    ) {
+        if let Some(value) = self.wheel_spins.as_mut() {
+            for (gid, rate) in spins {
+                value.report(gid, host_secs, rate);
+            }
+        }
+    }
+
     /// Take the host's list of paused systems for [`mirror_host_pauses`].
     pub fn adopt_host_pauses(&mut self, systems: Vec<crate::session::HostPausedSystem>) {
         if let Some(value) = self.host_paused.as_mut() {
@@ -3487,9 +3583,27 @@ impl PredictionStateLifecycle<'_> {
         }
     }
 
+    /// Take the host's list of broken joints for [`mirror_host_broken_joints`].
+    pub fn adopt_host_broken_joints(&mut self, joints: Vec<u64>) {
+        if let Some(value) = self.broken_joints.as_mut() {
+            value.0 = joints;
+        }
+    }
+
+    /// Drop what the host said for good about its scene, because this client
+    /// leaves that scene. [`Self::reset`] keeps it: the host does not repeat it
+    /// when the client reloads the same scene.
+    pub fn forget_host_verdicts(&mut self) {
+        self.adopt_host_pauses(Vec::new());
+        self.adopt_host_broken_joints(Vec::new());
+    }
+
     pub fn reset(&mut self) {
         if let Some(value) = self.buffers.as_mut() {
             value.0.clear();
+        }
+        if let Some(value) = self.wheel_spins.as_mut() {
+            value.clear();
         }
         if let Some(value) = self.predicted.as_mut() {
             value.0.clear();
@@ -3557,16 +3671,18 @@ impl Plugin for NetcodePredictionPlugin {
         app.init_resource::<VisualLeadSettings>();
         app.init_resource::<VisualLeadState>();
         app.init_resource::<InterpBuffers>();
+        app.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         app.init_resource::<PredictedStateLog>();
         app.init_resource::<PredictionStep>();
         app.init_resource::<InputLead>();
         app.init_resource::<PredictionStepClock>();
         app.init_resource::<FreePredictedStateLog>();
         app.init_resource::<crate::session::HostPausedSystems>();
-        app.init_resource::<lunco_physics::JudgesCrashes>();
+        app.init_resource::<crate::session::HostBrokenJoints>();
+        app.init_resource::<lunco_physics::JudgesStructure>();
         app.add_systems(
             PreUpdate,
-            bind_crash_judgement
+            bind_structural_judgement
                 .run_if(resource_exists_and_changed::<lunco_core_session::NetworkRole>),
         );
         app.init_resource::<ProxyPlaybackClock>();
@@ -3605,6 +3721,7 @@ impl Plugin for NetcodePredictionPlugin {
                 // Before the prediction membership below, which leaves a
                 // paused body to the host.
                 mirror_host_pauses,
+                mirror_host_broken_joints,
                 maintain_owned_locally,
                 // Mirror the root's `OwnedLocally` onto the owned vehicle's links
                 // so the rover you drive runs local physics on every body. After
@@ -3653,7 +3770,12 @@ impl Plugin for NetcodePredictionPlugin {
         // host/standalone (guards on `NetworkRole::Client`).
         app.add_systems(
             FixedUpdate,
-            drive_kinematic_proxies.run_if(lunco_core_runtime::not_rolling_back),
+            (
+                drive_kinematic_proxies,
+                crate::wheel_spin::show_replicated_wheel_spin,
+            )
+                .chain()
+                .run_if(lunco_core_runtime::not_rolling_back),
         );
         app.add_systems(
             Update,
@@ -4256,6 +4378,7 @@ mod pose_write_tests {
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.init_resource::<Messages<lunco_core_session::BodyPoseCorrected>>();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         world.init_resource::<InputLead>();
         world.init_resource::<PredictionStepClock>();
         world.init_resource::<PredictedStateLog>();
@@ -4433,6 +4556,7 @@ mod pose_write_tests {
     fn a_takeover_seats_the_links_on_the_hosts_state() {
         let mut world = World::new();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         world.init_resource::<InputLead>();
         world.init_resource::<PredictionStepClock>();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
@@ -4465,7 +4589,7 @@ mod pose_write_tests {
         };
         let chassis = body(&mut world, Some(1), DVec3::new(0.0, 1.0, 0.0));
         let slider = body(&mut world, Some(2), DVec3::new(1.0, 0.5, 0.0));
-        let wheel = body(&mut world, None, DVec3::new(1.0, 0.3, 0.0));
+        let wheel = body(&mut world, Some(3), DVec3::new(1.0, 0.3, 0.0));
         let other = body(&mut world, None, DVec3::new(9.0, 0.3, 0.0));
         world
             .entity_mut(chassis)
@@ -4502,9 +4626,16 @@ mod pose_write_tests {
         world
             .entity_mut(slider)
             .insert(AngularVelocity(Vec3::Z * 0.5));
+        world.entity_mut(wheel).insert((
+            AngularVelocity(Vec3::Z * 5.5),
+            lunco_core_session::WheelAxle {
+                carrier: slider,
+                axle: DVec3::Z,
+            },
+        ));
         world
-            .entity_mut(wheel)
-            .insert(AngularVelocity(Vec3::Z * 5.5));
+            .resource_mut::<crate::wheel_spin::WheelSpinBuffers>()
+            .report(3, 1.0, 7.0);
 
         // No input has been acknowledged yet: the bodies take their snapshots
         // as sent, however long ago that was.
@@ -4520,11 +4651,11 @@ mod pose_write_tests {
             world.entity(wheel).get::<LinearVelocity>().unwrap().0,
             Vec3::X
         );
-        // The wheel rolled at 5 rad/s on a slider that turned at 0.5 rad/s as a
-        // follower; the host has the slider not turning.
+        // The wheel was shown at 5 rad/s on a slider that turned at 0.5 rad/s.
+        // The host has the slider not turning and the wheel slipping at 7.
         assert_eq!(
             world.entity(wheel).get::<AngularVelocity>().unwrap().0,
-            Vec3::Z * 5.0
+            Vec3::Z * 7.0
         );
         assert_eq!(position(&world, other), DVec3::new(9.0, 0.3, 0.0));
     }
@@ -4543,6 +4674,7 @@ mod pose_write_tests {
             |earlier: Option<(f64, DVec3)>, sample_age: f64, lead: f64, lv: DVec3, av: DVec3| {
                 let mut world = World::new();
                 world.init_resource::<InterpBuffers>();
+                world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
                 world.init_resource::<lunco_core_runtime::SimulationTimeline>();
                 let mut measured = InputLead::default();
                 measured.observe(lead);
@@ -4765,6 +4897,7 @@ mod pose_write_tests {
             ..Default::default()
         });
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         world.init_resource::<InputLead>();
         world.init_resource::<PredictionStepClock>();
         world.init_resource::<PredictedStateLog>();
@@ -4838,6 +4971,7 @@ mod pose_write_tests {
     fn interpolate_proxy_writes_avian_rotation() {
         let mut world = World::new();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         // Clock is now an external resource (advanced in FixedUpdate by
         // `drive_kinematic_proxies`); seat it at the render instant directly. For
         // the single sample at gen_t 0, render_t = −INTERP_DELAY ⇒ snap-to-oldest.
@@ -4908,6 +5042,7 @@ mod pose_write_tests {
         let mut world = World::new();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         world.init_resource::<IncomingSnapshots>();
         world.init_resource::<Time<Fixed>>();
         // newest_gen 0.50 − INTERP_DELAY 0.18 = 0.32 render instant (the clock is
@@ -4992,6 +5127,7 @@ mod pose_write_tests {
         let mut world = World::new();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         world.init_resource::<IncomingSnapshots>();
         world.init_resource::<Time<Fixed>>();
         world.init_resource::<ProxyPlaybackClock>();
@@ -5054,6 +5190,7 @@ mod pose_write_tests {
     fn pushed_prop_world(gid: u64) -> (World, Entity) {
         let mut world = World::new();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         world.init_resource::<FreePredictedStateLog>();
         world.init_resource::<crate::session::DivergenceStats>();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
@@ -5237,12 +5374,74 @@ mod pose_write_tests {
         let lead = VisualLeadSettings::default();
         assert!(!simulates_owned(true, true, 10, 11, &lead));
 
-        world.init_resource::<lunco_physics::JudgesCrashes>();
-        world.run_system_once(bind_crash_judgement).unwrap();
-        assert!(!world.resource::<lunco_physics::JudgesCrashes>().0);
+        world.init_resource::<lunco_physics::JudgesStructure>();
+        world.run_system_once(bind_structural_judgement).unwrap();
+        assert!(!world.resource::<lunco_physics::JudgesStructure>().0);
         world.insert_resource(lunco_core_session::NetworkRole::Host);
-        world.run_system_once(bind_crash_judgement).unwrap();
-        assert!(world.resource::<lunco_physics::JudgesCrashes>().0);
+        world.run_system_once(bind_structural_judgement).unwrap();
+        assert!(world.resource::<lunco_physics::JudgesStructure>().0);
+    }
+
+    /// A joint that broke on the host is broken here, and stays out of the solver
+    /// when this client takes over a body it held.
+    #[test]
+    fn a_joint_the_host_broke_is_broken_here_and_stays_so() {
+        let gid = 0x00BB_0005u64;
+        let mut world = World::new();
+        world.insert_resource(lunco_core_session::NetworkRole::Client);
+        world.add_observer(solve_joints_of_simulated_body);
+        let [body0, body1] = [(); 2].map(|_| world.spawn(RigidBody::Kinematic).id());
+        let joint = world
+            .spawn((
+                lunco_physics::PhysicsJointLink { body0, body1 },
+                lunco_core::GlobalEntityId::from_raw(gid),
+            ))
+            .id();
+        registry_with(&mut world, joint, gid);
+        world.run_system_once(hold_followed_joints).unwrap();
+        // A joint this client has not spawned is no error.
+        world.insert_resource(crate::session::HostBrokenJoints(vec![gid, gid + 1]));
+        world.run_system_once(mirror_host_broken_joints).unwrap();
+        assert!(world.entity(joint).contains::<lunco_physics::JointBroken>());
+
+        let reported = world
+            .run_system_once(|broken: crate::session::BrokenJoints| {
+                crate::session::broken_joint_ids(&broken)
+            })
+            .unwrap();
+        assert_eq!(reported, [gid]);
+
+        world.entity_mut(body1).insert(RigidBody::Dynamic);
+        world.flush();
+        assert!(!world.entity(joint).contains::<FollowedJoint>());
+        assert!(world.entity(joint).contains::<JointDisabled>());
+    }
+
+    /// A steady turn of the velocity continues, by the smaller of the two last
+    /// changes; a bounce, an impact or a gap in the snapshots does not.
+    #[test]
+    fn only_a_steady_turn_of_the_velocity_continues() {
+        let after = |speeds: [(f64, f64); 3]| {
+            let buffer = speeds
+                .into_iter()
+                .map(|(gen_t, up)| InterpSample {
+                    gen_t,
+                    pos: Vec3::ZERO,
+                    rot: Quat::IDENTITY,
+                    pos_world: GridPos(DVec3::ZERO),
+                    lv: DVec3::new(100.0, up, 0.0),
+                    av: DVec3::ZERO,
+                    last_input_seq: 0,
+                    input_steps: 0,
+                })
+                .collect();
+            crosswise_acceleration(&buffer).y
+        };
+        assert!((after([(1.0, 0.1), (1.05, 0.05), (1.1, 0.0)]) + 1.0).abs() < 1e-3);
+        assert!((after([(1.0, 0.075), (1.05, 0.05), (1.1, 0.0)]) + 0.5).abs() < 1e-3);
+        assert_eq!(after([(1.0, 0.0), (1.05, 0.05), (1.1, 0.0)]), 0.0);
+        assert_eq!(after([(1.0, 2.0), (1.05, 1.0), (1.1, 0.0)]), 0.0);
+        assert_eq!(after([(0.5, 0.1), (1.05, 0.05), (1.1, 0.0)]), 0.0);
     }
 
     /// The step clock counts steps from its pair, and the pair is dropped
@@ -5342,6 +5541,7 @@ mod pose_write_tests {
     fn held_input_world(gid: u64, present_x: f32) -> (World, Entity) {
         let mut world = World::new();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         world.init_resource::<PredictedStateLog>();
         world.init_resource::<lunco_core_session::OwnedInputLog>();
         world.init_resource::<crate::session::DivergenceStats>();
@@ -5479,6 +5679,7 @@ mod pose_write_tests {
     fn stale_ack_from_a_previous_owner_does_not_kill_reconciliation() {
         let mut world = World::new();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<crate::wheel_spin::WheelSpinBuffers>();
         world.init_resource::<InputLead>();
         world.init_resource::<PredictionStepClock>();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
