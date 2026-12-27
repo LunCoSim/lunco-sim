@@ -285,9 +285,21 @@ Shape:
     The states predicted before the seat are dropped, so a snapshot that still
     acknowledges an earlier input is not compared with them.
     `maintain_owned_locally` hands the vehicle back once it has come to rest.
-  - *Predicted props & all remote rovers* (`PredictedDynamic`): run local avian
-    `Dynamic`, **state**-reconciled per snapshot (no input seq). Remote rovers are
-    predicted so they **yield** to a local push (mutual push), not just push.
+  - *Loose props and single-body remote rovers near a body this client drives*
+    (`PredictedDynamic`): run local avian `Dynamic`, so they **yield** to a push
+    in the step it happens. `promote_contacting_proxies` adds a body when its
+    bounding box meets one of a driven body, before the first contact. The body
+    then lives on the driven vehicle's timeline, ahead of the host, so
+    `reconcile_predicted_dynamic` compares each snapshot with the state this
+    client predicted for the same instant and corrects by the same rule
+    (`reconcile_decision`). It has no input seq of its own: the driven vehicle's
+    acknowledged input pairs a host time with a local step
+    (`PredictionStepClock`). Compared with the host's displayed state instead, a
+    prop the host still has at rest would be held against the push.
+    A prop goes back to following the host once it rests on both peers
+    (`hands_back`), because under way it would fall back by the playback delay
+    into the vehicle behind it. It goes back at once when this client simulates
+    no vehicle of its own, and so does a remote vehicle that is no longer near.
   - *Everything else* (interpolated proxies): kinematic, **velocity-driven** toward
     the snapshot curve each tick (not teleported), so their motion enters contact
     resolution. Cosim-opaque bodies (`NotPredictable`) are never predicted (Gap C).
@@ -296,6 +308,17 @@ Shape:
     host's poses, and an unreplicated wheel is placed on the link that carries
     it (`reconstruct_proxy_wheels`) with that link's velocity at the hub and
     the roll the host's chassis motion gives.
+- **The host pauses an object, clients show it.** A coupled system the host
+  pauses (`PauseSimulationObject`, a crash) stays paused until it is retired.
+  `PausedSystemsMsg` carries the whole list of paused systems with condition,
+  explanation and members, on every change and to a joining peer.
+  `mirror_host_pauses` puts the same `SimulationObjectPaused` on the client's
+  members and disables their joints and colliders. Their bodies stay enabled and
+  follow the host's snapshots, and the client does not simulate them from its own
+  input. The host sends a paused body as at rest, whatever velocity its
+  components keep. Crashes are judged by the host only
+  (`lunco_physics::JudgesCrashes`): the client's own simulation is a prediction,
+  and a crash it predicted alone would pause the object for good.
 - **Correction = physics-space, never render-space.** A reconciler that diverges
   does **not** seat the pose or touch `Transform`. It parks the delta in a
   `PendingCorrection` component; `drain_pending_corrections` (FixedUpdate, pre-solve)

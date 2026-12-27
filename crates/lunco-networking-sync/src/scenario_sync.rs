@@ -147,7 +147,7 @@ pub(crate) struct ClientScenarioLifecycle<'w> {
     pub spawns: ResMut<'w, lunco_core_session::PendingReplicatedSpawns>,
     pub scene: ResMut<'w, lunco_core_session::ReplicatedScene>,
     pub snapshots: ResMut<'w, lunco_networking_core::session::IncomingSnapshots>,
-    prediction: lunco_networking_core::prediction::PredictionStateLifecycle<'w>,
+    pub(crate) prediction: lunco_networking_core::prediction::PredictionStateLifecycle<'w>,
     pub deferred: ResMut<'w, DeferredSceneMessages>,
     pub journal: ResMut<'w, crate::journal_plane::ReplicatedJournal>,
     roots: Option<Res<'w, lunco_assets_core::TwinRoots>>,

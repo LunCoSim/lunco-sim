@@ -273,9 +273,11 @@ canonical summary of the shipped shape:
     pose and velocity and to the recorded history, and the vehicle's links move with it. The
     pure decision is `lunco_networking_core::reconcile_decision`. Bounded assembly replay is
     explicitly enabled by `LUNCO_ROLLBACK=1`; ordinary reconciliation is the default.
-  - *Predicted props + all remote rovers* (`PredictedDynamic`): run local avian `Dynamic`,
-    **state**-reconciled per snapshot. Remote rovers predict so they **yield** to a local
-    push (mutual push), not just push.
+  - *Loose props and single-body remote rovers near a body this client drives*
+    (`PredictedDynamic`): run local avian `Dynamic`, so they **yield** to a push in the step
+    it happens. Each snapshot is compared with the state predicted for the same instant, by
+    the driven vehicle's rule. A prop goes back to following the host once it rests on both
+    peers, or once this client simulates no vehicle of its own.
   - *Everything else* (interpolated proxies): kinematic, **velocity-driven** toward the
     snapshot curve each tick (not teleported), so motion enters contact resolution.
     Cosim-opaque bodies (`NotPredictable`) are never predicted.

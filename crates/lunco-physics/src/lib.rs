@@ -66,7 +66,7 @@ pub use contact_limit::{
 };
 pub use escape::{
     EscapeDiagnosticPlugin, FiniteWorldEscapeGuard, PhysicsObjectPaused, UnboundedPhysicsDomain,
-    WorldBounds, pause_physics_members,
+    WorldBounds, pause_physics_connections, pause_physics_members,
 };
 pub use order::{
     PhysicsOrderError, PhysicsOrderKey, ordered_physics_entities, report_invalid_physics_order,
@@ -82,7 +82,7 @@ pub use scene_tuning::{
 };
 pub use spatial::{GridSpatialQuery, GridSpatialQueryState};
 pub use structural::{
-    ContactReportThreshold, CrashSettings, Crashed, JointBreakLimits, JointBroken,
+    ContactReportThreshold, CrashSettings, Crashed, JointBreakLimits, JointBroken, JudgesCrashes,
     MaxContactImpulse, StructuralCrash, StructuralLimits, StructuralLimitsPlugin,
 };
 pub use support::{

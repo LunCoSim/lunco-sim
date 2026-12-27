@@ -21,8 +21,8 @@ use lunco_networking_scenario::{
 use lunco_networking_sync::scenario_sync::ScenarioManifestResource;
 use lunco_networking_sync::sync::{
     HandshakeMsg, MAX_SNAPSHOT_ENTRIES, NetworkConfig, NetworkTimingSettings, OwnershipMsg,
-    PeerInterest, ProfilesMsg, ReplicationState, SnapshotMsg, SyncEnvelope, SyncInbox, SyncOutbox,
-    TimeTransportMsg, ViewCenters,
+    PausedSystemsMsg, PeerInterest, ProfilesMsg, ReplicationState, SnapshotMsg, SyncEnvelope,
+    SyncInbox, SyncOutbox, TimeTransportMsg, ViewCenters, paused_system_entries,
 };
 use lunco_workspace::{Twin, TwinAdded, WorkspaceResource};
 
@@ -531,6 +531,7 @@ pub(crate) fn setup_host(app: &mut App, prepared: PreparedHost) {
                 // this frame ships the same frame.
                 drive_scenario_manifest,
                 broadcast_ownership,
+                broadcast_paused_systems,
                 broadcast_profiles,
                 broadcast_time_transport
                     .run_if(resource_exists_and_changed::<lunco_time::TimeTransport>),
@@ -578,6 +579,36 @@ fn broadcast_ownership(
             entries: registry.snapshot(),
         }),
     ));
+}
+
+/// Broadcast the systems the host has paused to all clients whenever the list
+/// changes. Reliable channel. Host-only (registered in `setup_host`).
+fn broadcast_paused_systems(
+    paused: Query<(
+        &lunco_core::GlobalEntityId,
+        &lunco_core::SimulationObjectPaused,
+    )>,
+    facts: lunco_networking_sync::scope::SceneScopeFacts,
+    mut outbox: ResMut<SyncOutbox>,
+    mut last: Local<Option<PausedSystemsMsg>>,
+) {
+    if paused.is_empty() && last.as_ref().is_none_or(|sent| sent.systems.is_empty()) {
+        return;
+    }
+    let Some(scope) = facts.host_scene_scope() else {
+        return;
+    };
+    let report = PausedSystemsMsg {
+        scope: lunco_networking_sync::scope::wire_scope(scope),
+        systems: paused_system_entries(&paused),
+    };
+    if last.as_ref() == Some(&report) {
+        return;
+    }
+    *last = Some(report.clone());
+    outbox
+        .0
+        .push((SyncChannel::CommandBus, SyncEnvelope::PausedSystems(report)));
 }
 
 /// Broadcast the session's live transport to all clients whenever its play state
@@ -702,7 +733,14 @@ fn on_server_connected(
     q_client: Query<&RemoteId, With<ClientOf>>,
     facts: lunco_networking_sync::scope::SceneScopeFacts,
     application: Res<lunco_networking_sync::scope::ApplicationJournalBinding>,
-    registry: Res<SessionRegistry>,
+    // Bundled: an observer takes at most 16 parameters.
+    (registry, paused): (
+        Res<SessionRegistry>,
+        Query<(
+            &lunco_core::GlobalEntityId,
+            &lunco_core::SimulationObjectPaused,
+        )>,
+    ),
     profiles: Res<SessionProfiles>,
     scenario: Option<Res<ScenarioManifestResource>>,
     journal: Option<Res<JournalResource>>,
@@ -774,6 +812,16 @@ fn on_server_connected(
             &SyncEnvelope::Ownership(OwnershipMsg {
                 scope: lunco_networking_sync::scope::wire_scope(scope),
                 entries: registry.snapshot(),
+            }),
+        );
+        server_send(
+            &mut sender,
+            server,
+            &target,
+            SyncChannel::CommandBus,
+            &SyncEnvelope::PausedSystems(PausedSystemsMsg {
+                scope: lunco_networking_sync::scope::wire_scope(scope),
+                systems: paused_system_entries(&paused),
             }),
         );
     }

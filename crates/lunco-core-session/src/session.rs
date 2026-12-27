@@ -515,19 +515,14 @@ pub struct BodyPoseCorrected {
     pub body: Entity,
 }
 
-/// Client-side marker: predict this replicated body's **physics locally** even
-/// though this peer supplies it **no input** — a free dynamic prop (a ball /
-/// crate) you bump with your rover (design in git history). Like
-/// [`OwnedLocally`] it is excluded from kinematic-pinning and snapshot
-/// interpolation and runs its own avian step, so a local rover↔prop collision
-/// resolves crisply in the same frame. UNLIKE `OwnedLocally` it has no input seq
-/// to replay, so it is reconciled by **state** (`reconcile_predicted_dynamic`):
-/// each snapshot snaps it to authority if it has grossly diverged, else eases the
-/// small error in and seats velocity to authoritative. **Never on host/standalone**
-/// (they simulate authoritatively). Cosim-driven bodies (server-only forces) must
-/// NEVER get this — they are excluded by the runtime-spawn designation
-/// (`maintain_predicted_dynamic`), since cosim props are scene content, not
-/// `SkipContentStamp` runtime spawns.
+/// Client-side marker: this client simulates the replicated body's physics
+/// although it supplies it no input: a loose prop or a remote vehicle that a
+/// body it drives comes near. Like [`OwnedLocally`] it is excluded from
+/// kinematic pinning and snapshot interpolation and runs its own avian step,
+/// on the timeline of the driven body, so a push resolves in the step it
+/// happens. Each snapshot is compared with the state this client predicted
+/// for the snapshot's instant (`reconcile_predicted_dynamic`). Never on
+/// host/standalone, and never on a body that carries [`NotPredictable`].
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct PredictedDynamic;
 

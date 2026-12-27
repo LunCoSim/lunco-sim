@@ -12,7 +12,7 @@
 
 use avian3d::physics_transform::{Position, Rotation};
 use avian3d::prelude::{
-    AngularVelocity, Collisions, ComputedCenterOfMass, JointDisabled, LinearVelocity,
+    AngularVelocity, ComputedCenterOfMass, ContactGraph, JointDisabled, LinearVelocity,
     PhysicsSystems, RigidBody, SubstepCount,
 };
 use avian3d::schedule::{Physics, PhysicsSchedule, Substeps};
@@ -960,12 +960,17 @@ const REST_ANGULAR_SPEED: f64 = 0.1;
 const RESUME_LINEAR_SPEED: f64 = 0.3;
 const RESUME_ANGULAR_SPEED: f64 = 0.3;
 
+/// Whether a body with this linear and angular speed (m/s, rad/s) rests.
+fn resting(motion: (f64, f64)) -> bool {
+    motion.0 <= REST_LINEAR_SPEED && motion.1 <= REST_ANGULAR_SPEED
+}
+
 /// Whether a held control is driving a body somewhere. A predicted body is
 /// judged by its own motion. A proxy's own motion is the playback's, so it is
 /// judged by the host's.
 fn under_way(predicted: bool, own: (f64, f64), host: Option<(f64, f64)>) -> bool {
     if predicted {
-        own.0 > REST_LINEAR_SPEED || own.1 > REST_ANGULAR_SPEED
+        !resting(own)
     } else {
         host.is_some_and(|(linear, angular)| {
             linear > RESUME_LINEAR_SPEED || angular > RESUME_ANGULAR_SPEED
@@ -999,6 +1004,7 @@ pub fn maintain_owned_locally(
             Entity,
             &lunco_core::GlobalEntityId,
             Has<lunco_core_session::OwnedLocally>,
+            Has<lunco_core::SimulationObjectPaused>,
             Option<&LinearVelocity>,
             Option<&AngularVelocity>,
         ),
@@ -1014,7 +1020,7 @@ pub fn maintain_owned_locally(
     if !matches!(*role, lunco_core_session::NetworkRole::Client) {
         return;
     }
-    for (e, gid, has_marker, lin, ang) in q.iter() {
+    for (e, gid, has_marker, paused, lin, ang) in q.iter() {
         // Owned AND actively driven within the grace window. Grace gives
         // hysteresis so a brief gap between key taps doesn't flip the body
         // Kinematic↔Dynamic; when it does lapse the body cleanly returns to
@@ -1050,7 +1056,7 @@ pub fn maintain_owned_locally(
         // never promote to a local `Dynamic` step (the wobble source) — the rover
         // stays a kinematic proxy. In `visual_predict` the render-lead adds back
         // responsiveness on the presentation layer only.
-        let mine = simulates_owned(owns, last_active, tick.0, &lead);
+        let mine = simulates_owned(owns, paused, last_active, tick.0, &lead);
         match (mine, has_marker) {
             (true, false) => {
                 // Gaining ownership: mark it AND restore `Dynamic`. The marker
@@ -1084,10 +1090,89 @@ pub fn maintain_owned_locally(
     }
 }
 
+/// Client-only: leave the judgement of crashes to the host.
+pub fn bind_crash_judgement(
+    role: Res<lunco_core_session::NetworkRole>,
+    mut judges: ResMut<lunco_physics::JudgesCrashes>,
+) {
+    judges.set_if_neq(lunco_physics::JudgesCrashes(!matches!(
+        *role,
+        lunco_core_session::NetworkRole::Client
+    )));
+}
+
+/// Client-only: show the systems the host has paused as paused here
+/// ([`crate::session::HostPausedSystems`]).
+///
+/// Each member takes the host's [`lunco_core::SimulationObjectPaused`], which
+/// stops its models and keeps this client from simulating it. Its joints and
+/// colliders are disabled as on the host. Its bodies stay enabled, because they
+/// still follow the host's snapshots to the pose it stopped them in. A pause
+/// lasts until the object is retired, so there is nothing to undo. A member
+/// this client has not spawned yet is taken in the frame it appears.
+pub fn mirror_host_pauses(
+    role: Res<lunco_core_session::NetworkRole>,
+    paused: Res<crate::session::HostPausedSystems>,
+    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    q_running: Query<Has<RigidBody>, Without<lunco_core::SimulationObjectPaused>>,
+    q_joints: Query<(Entity, &lunco_physics::PhysicsJointLink)>,
+    q_colliders: Query<
+        (Entity, Option<&avian3d::prelude::ColliderOf>),
+        With<avian3d::prelude::Collider>,
+    >,
+    mut commands: Commands,
+) {
+    if paused.0.is_empty() || !matches!(*role, lunco_core_session::NetworkRole::Client) {
+        return;
+    }
+    for system in &paused.0 {
+        let mut bodies = Vec::new();
+        for gid in &system.members {
+            let Some(member) = registry.resolve(&lunco_core::GlobalEntityId::from_raw(*gid)) else {
+                continue;
+            };
+            let Ok(is_body) = q_running.get(member) else {
+                continue; // already shown as paused
+            };
+            commands
+                .entity(member)
+                .try_insert(lunco_core::SimulationObjectPaused {
+                    condition: system.condition.clone(),
+                    detail: system.detail.clone(),
+                });
+            if is_body {
+                bodies.push(member);
+            }
+        }
+        if !bodies.is_empty() {
+            info!(
+                "[predict] the host paused {} bodies: {}: {}",
+                bodies.len(),
+                system.condition,
+                system.detail
+            );
+            lunco_physics::pause_physics_connections(
+                &bodies,
+                &q_joints,
+                &q_colliders,
+                &mut commands,
+            );
+        }
+    }
+}
+
 /// Whether this client simulates a body ahead of the host at tick `now`: it owns
-/// the body, drove it within the grace window, and local prediction is on.
-fn simulates_owned(owns: bool, last_active: u64, now: u64, lead: &VisualLeadSettings) -> bool {
-    predicts_locally(owns, last_active, now, PREDICT_GRACE_TICKS)
+/// the body, drove it within the grace window, the host has not paused it, and
+/// local prediction is on.
+fn simulates_owned(
+    owns: bool,
+    paused: bool,
+    last_active: u64,
+    now: u64,
+    lead: &VisualLeadSettings,
+) -> bool {
+    !paused
+        && predicts_locally(owns, last_active, now, PREDICT_GRACE_TICKS)
         && !no_local_predict()
         && !lead.enabled
 }
@@ -1129,6 +1214,7 @@ pub fn simulate_on_committed_control(
         (
             &lunco_core::GlobalEntityId,
             Has<lunco_core_session::OwnedLocally>,
+            Has<lunco_core::SimulationObjectPaused>,
         ),
         (
             With<lunco_core_session::NetReplicate>,
@@ -1147,14 +1233,22 @@ pub fn simulate_on_committed_control(
         return;
     }
     let root = committed.event().target;
-    let Ok((gid, simulated)) = q_roots.get(root) else {
+    let Ok((gid, simulated, paused)) = q_roots.get(root) else {
         return;
     };
     let last_active = input_log
         .0
         .get(&gid.get())
         .map_or(0, |log| log.last_active_tick);
-    if simulated || !simulates_owned(reg.owns(local.0, gid.get()), last_active, tick.0, &lead) {
+    if simulated
+        || !simulates_owned(
+            reg.owns(local.0, gid.get()),
+            paused,
+            last_active,
+            tick.0,
+            &lead,
+        )
+    {
         return;
     }
     info!(
@@ -1805,6 +1899,136 @@ pub struct PredictedStateLog(HashMap<u64, BodyPredictionLog>);
 #[derive(Resource, Default)]
 pub struct PredictionStep(pub u64);
 
+/// Which local prediction step shows the host's state of a given host time.
+///
+/// A snapshot of a body this client simulates from its own input says how many
+/// host steps have integrated the acknowledged input, and this client knows
+/// which of its steps first integrated it. That pairs the snapshot's host time
+/// with a local step. [`reconcile_owned_prediction`] keeps the newest pair and
+/// [`reconcile_predicted_dynamic`] reads it for the bodies this client
+/// simulates beside its own. [`forget_step_clock_when_following`] drops the
+/// pair once this client simulates nothing, so the next drive starts from its
+/// own first acknowledged input.
+#[derive(Resource, Default)]
+pub struct PredictionStepClock {
+    /// A host time (s) and the local step that shows the host's state of it.
+    anchor: Option<(f64, u64)>,
+}
+
+impl PredictionStepClock {
+    /// The local step that shows the host's state of `host_secs`; `None`
+    /// before the host has acknowledged an input of this drive.
+    fn step_at(&self, host_secs: f64, secs_per_tick: f64) -> Option<u64> {
+        let (anchor_secs, anchor_step) = self.anchor?;
+        let ticks = ((host_secs - anchor_secs) / secs_per_tick).round();
+        anchor_step.checked_add_signed(ticks as i64)
+    }
+}
+
+/// Drop the [`PredictionStepClock`] pair once this client simulates no body
+/// any more, neither its own nor one beside it.
+pub fn forget_step_clock_when_following(
+    mut step_clock: ResMut<PredictionStepClock>,
+    q_simulated: Query<
+        (),
+        Or<(
+            With<lunco_core_session::OwnedLocally>,
+            With<lunco_core_session::PredictedDynamic>,
+        )>,
+    >,
+) {
+    if step_clock.anchor.is_some() && q_simulated.is_empty() {
+        step_clock.anchor = None;
+    }
+}
+
+/// One post-step state of a body this client simulates beside its own, in the
+/// grid-absolute frame of the snapshots.
+#[derive(Clone, Copy)]
+struct FreePredictedState {
+    step: u64,
+    pos: DVec3,
+    rot: Quat,
+    lv: DVec3,
+    av: DVec3,
+}
+
+#[derive(Default)]
+struct FreePredictionLog {
+    ring: VecDeque<FreePredictedState>,
+    /// Host time of the newest snapshot that was compared.
+    last_sample: Option<f64>,
+}
+
+impl FreePredictionLog {
+    /// Move the whole recorded trajectory by a correction that was just parked.
+    fn shift(&mut self, dpos: DVec3, drot: Quat, dlv: DVec3, dav: DVec3) {
+        for state in &mut self.ring {
+            state.pos += dpos;
+            state.rot = (drot * state.rot).normalize();
+            state.lv += dlv;
+            state.av += dav;
+        }
+    }
+}
+
+/// Predicted states of the bodies this client simulates beside its own
+/// ([`lunco_core_session::PredictedDynamic`]), keyed by gid. A body has an
+/// entry only while it is simulated here.
+#[derive(Resource, Default)]
+pub struct FreePredictedStateLog(HashMap<u64, FreePredictionLog>);
+
+/// Record the post-step state of every body this client simulates beside its
+/// own, after [`record_predicted_state`] has counted the step. A body that is
+/// followed again loses its history.
+pub fn record_free_predicted_state(
+    role: Res<lunco_core_session::NetworkRole>,
+    step: Res<PredictionStep>,
+    mut log: ResMut<FreePredictedStateLog>,
+    q: Query<
+        (
+            &lunco_core::GlobalEntityId,
+            &Position,
+            &Rotation,
+            &LinearVelocity,
+            &AngularVelocity,
+            Option<&PendingCorrection>,
+            Has<avian3d::prelude::Sleeping>,
+        ),
+        With<lunco_core_session::PredictedDynamic>,
+    >,
+) {
+    if !matches!(*role, lunco_core_session::NetworkRole::Client) {
+        return;
+    }
+    let mut simulated = HashSet::new();
+    for (gid, position, rotation, linear, angular, pending, sleeping) in &q {
+        simulated.insert(gid.get());
+        let pending = pending.copied().unwrap_or_default();
+        // A sleeping body keeps its last velocity in its components and does
+        // not move by it; the host sends such a body as at rest.
+        let awake = |velocity: Vec3| {
+            if sleeping {
+                DVec3::ZERO
+            } else {
+                velocity.as_dvec3()
+            }
+        };
+        let ring = &mut log.0.entry(gid.get()).or_default().ring;
+        ring.push_back(FreePredictedState {
+            step: step.0,
+            pos: position.0 + pending.pos.as_dvec3(),
+            rot: (pending.rot * rotation.0).normalize(),
+            lv: awake(linear.0),
+            av: awake(angular.0),
+        });
+        while ring.len() > MAX_PREDICTED_HISTORY {
+            ring.pop_front();
+        }
+    }
+    log.0.retain(|gid, _| simulated.contains(gid));
+}
+
 /// Client predict-own: record the owned rover's post-step state each fixed
 /// tick, and the step that first integrated each new input frame.
 /// Runs in `FixedPostUpdate` after avian writeback, after
@@ -2412,6 +2636,7 @@ pub fn reconcile_owned_prediction(
     registry: Res<lunco_api::registry::ApiEntityRegistry>,
     timeline: Res<lunco_core_runtime::SimulationTimeline>,
     mut input_lead: ResMut<InputLead>,
+    mut step_clock: ResMut<PredictionStepClock>,
     mut hist: ResMut<PredictedStateLog>,
     mut input_log: ResMut<lunco_core_session::OwnedInputLog>,
     // Desync detection (review N3): every compared snapshot feeds the per-body gauge.
@@ -2494,6 +2719,7 @@ pub fn reconcile_owned_prediction(
             continue; // the host has not stepped with this input yet
         }
         let step = first_step + u64::from(sample.input_steps) - 1;
+        step_clock.anchor = Some((sample.gen_t, step));
         // A later frame this peer integrated by then is one the host had not
         // applied in this snapshot, so the two states are not comparable.
         if il
@@ -2637,7 +2863,7 @@ pub fn reconcile_owned_prediction(
 /// prop** (a ball / crate / cone — whether runtime-spawned OR authored scene
 /// content) as [`crate::session::ContactPredictable`] — *eligible* to become a
 /// locally-`Dynamic` [`lunco_core_session::PredictedDynamic`] body, but only transiently,
-/// while an owned body is shoving it (`promote_contacting_proxies`). Until then it
+/// from the moment an owned body comes near it (`promote_contacting_proxies`). Until then it
 /// stays a kinematic snapshot proxy, perfectly synced to authority. This is the
 /// fix for the old "predict every prop the moment it's seen" design, whose N
 /// permanently-Dynamic bodies drifted then piled into chaos (see
@@ -2701,7 +2927,7 @@ pub fn maintain_predicted_dynamic(
             continue; // a static prop has no dynamics worth predicting
         }
         // Mark eligible, but leave it a kinematic proxy: `promote_contacting_proxies`
-        // flips it `Dynamic` only while an owned body is touching it.
+        // flips it `Dynamic` when an owned body comes near it.
         commands
             .entity(e)
             .try_insert(crate::session::ContactPredictable);
@@ -2784,7 +3010,7 @@ pub fn maintain_predicted_vehicles(
         if reg.owns(local.0, gid.get()) {
             continue;
         }
-        // Eligible only: stays a kinematic proxy until an owned body shoves it,
+        // Eligible only: stays a kinematic proxy until an owned body comes near it,
         // at which point `promote_contacting_proxies` flips it `Dynamic` to yield.
         commands
             .entity(e)
@@ -2792,49 +3018,77 @@ pub fn maintain_predicted_vehicles(
     }
 }
 
-/// Linger window (s) a contact-promoted body stays `Dynamic` after the last tick an
-/// owned body was touching it. Contacts chatter — a rolling/bouncing shove makes
-/// and breaks the manifold — so demoting the instant a touch drops would flip-flop
-/// Kinematic↔Dynamic mid-bump. Holding it Dynamic briefly keeps the yield smooth,
-/// then it demotes and re-syncs to authority.
+/// Seconds a body stays simulated here after nothing this client drives is
+/// near it any more. Contacts chatter: a rolling or bouncing push makes and
+/// breaks them, and the body must not change mode with each.
 const CONTACT_PREDICT_LINGER: f32 = 0.30;
 
-/// Per-body countdown (seconds remaining) keeping a contact-promoted proxy
-/// `Dynamic`. Re-armed to [`CONTACT_PREDICT_LINGER`] every tick an owned body is
-/// touching it; drained otherwise. Removed together with `PredictedDynamic` on
-/// demotion. Present only on client, only during a shove.
+/// Countdown (seconds) of [`CONTACT_PREDICT_LINGER`] on a body simulated here,
+/// started again every tick a body this client drives is near it. Removed
+/// together with `PredictedDynamic`. Client-only.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct ContactPredictLinger(f32);
 
-/// The contact-gate that makes the hybrid work (see [`crate::session::ContactPredictable`]):
-/// promote a `ContactPredictable` kinematic proxy to a locally-`Dynamic`
-/// [`lunco_core_session::PredictedDynamic`] body **only while an [`lunco_core_session::OwnedLocally`]
-/// body is touching it** (plus [`CONTACT_PREDICT_LINGER`]), then demote it back.
+/// Whether a body this client simulates beside its own goes back to following
+/// the host, once nothing this client drives has been near it for
+/// [`CONTACT_PREDICT_LINGER`].
 ///
-/// Non-owned bodies otherwise stay perfectly-synced kinematic proxies; the ONLY
-/// interval one runs local dynamics is the brief window your owned rover is shoving
-/// it, against exactly one pusher — so it yields crisply without the N-body free-run
-/// that produced the old drift-then-chaos. On demotion the body loses
-/// `PredictedDynamic`, so `force_kinematic_proxies` re-pins it `Kinematic` and
-/// `drive_kinematic_proxies` re-seats it on the authoritative curve next frame.
+/// A followed body is shown at the playback time, behind the time it is
+/// simulated at here, so a passive prop under way would fall back by its speed
+/// times that difference, into the vehicle that follows it: it goes back when
+/// it rests on both peers. A vehicle moves by inputs this client does not
+/// have, so it goes back at once. So does every body once this client
+/// simulates none of its own: nothing then renews [`PredictionStepClock`],
+/// and the vehicle it could fall back into is followed as well.
+fn hands_back(
+    simulating_own: bool,
+    driven: bool,
+    own: (f64, f64),
+    host: Option<(f64, f64)>,
+) -> bool {
+    !simulating_own || driven || (resting(own) && host.is_none_or(resting))
+}
+
+/// Simulate a [`crate::session::ContactPredictable`] proxy here
+/// ([`lunco_core_session::PredictedDynamic`], `Dynamic`) from the moment a body
+/// this client drives ([`lunco_core_session::OwnedLocally`]) comes near it, and
+/// hand it back by [`hands_back`].
 ///
-/// Contact is read from avian's `Collisions` graph via the **rigid-body** entities
-/// (`ContactPair::body{1,2}`), so it is robust to colliders living on child entities
-/// (compound/wheel colliders). Only `OwnedLocally` bodies act as pushers, which
-/// bounds promotion to one body at a time — a promoted body cannot cascade-promote a
-/// pile. Registered in `Update` **before** `force_kinematic_proxies` reads the
-/// marker; the chain's auto-inserted sync point applies the promote/demote command
-/// before the kinematic-pin pass runs, so a promoted body is skipped by the pin the
-/// same frame and a demoted one is re-pinned the same frame. Client-only.
+/// "Near" is a pair in avian's contact graph: the two bounding boxes overlap.
+/// The proxy is therefore already dynamic in the step that brings the first
+/// contact; a kinematic one would stop the vehicle like a wall for that step.
+/// Pairs are read by their **rigid-body** entities, so colliders on child
+/// entities count. Only bodies this client drives promote, so a promoted body
+/// does not promote a pile behind it.
+///
+/// A body handed back loses `PredictedDynamic`: `force_kinematic_proxies` pins
+/// it `Kinematic` and `drive_kinematic_proxies` takes it to the host's curve.
+/// Registered in `Update` before `force_kinematic_proxies`, whose pass reads
+/// the marker in the same frame. Client-only.
 pub fn promote_contacting_proxies(
     role: Res<lunco_core_session::NetworkRole>,
     time: Res<Time>,
-    collisions: Collisions,
+    contacts: Res<ContactGraph>,
+    buffers: Res<InterpBuffers>,
     q_owned: Query<(), With<lunco_core_session::OwnedLocally>>,
-    q_eligible: Query<(), With<crate::session::ContactPredictable>>,
-    // Bodies currently promoted (Dynamic) that carry the linger countdown.
+    q_eligible: Query<
+        (),
+        (
+            With<crate::session::ContactPredictable>,
+            Without<lunco_core::SimulationObjectPaused>,
+        ),
+    >,
     mut q_promoted: Query<
-        (Entity, &mut ContactPredictLinger),
+        (
+            Entity,
+            &lunco_core::GlobalEntityId,
+            &LinearVelocity,
+            &AngularVelocity,
+            Has<avian3d::prelude::Sleeping>,
+            Has<lunco_core::MobilityRoot>,
+            Has<lunco_core::SimulationObjectPaused>,
+            &mut ContactPredictLinger,
+        ),
         With<lunco_core_session::PredictedDynamic>,
     >,
     mut commands: Commands,
@@ -2842,56 +3096,58 @@ pub fn promote_contacting_proxies(
     if !matches!(*role, lunco_core_session::NetworkRole::Client) {
         return;
     }
-    // Which eligible proxies is an owned body touching this tick?
-    let mut touched: HashSet<Entity> = HashSet::new();
-    for pair in collisions.iter() {
-        if !pair.is_touching() {
-            continue;
-        }
-        // `body{1,2}` are the rigid-body entities behind each collider (None for a
-        // colliderless static). `OwnedLocally` / `ContactPredictable` live on those
-        // body entities, so match against them, not the collider entities.
+    // Which eligible proxies is a body this client drives near?
+    let mut near: HashSet<Entity> = HashSet::new();
+    for pair in contacts.iter_active().chain(contacts.iter_sleeping()) {
         let (Some(b1), Some(b2)) = (pair.body1, pair.body2) else {
             continue;
         };
-        let proxy = if q_owned.contains(b1) && q_eligible.contains(b2) {
-            b2
+        if q_owned.contains(b1) && q_eligible.contains(b2) {
+            near.insert(b2);
         } else if q_owned.contains(b2) && q_eligible.contains(b1) {
-            b1
-        } else {
-            continue; // not an owned↔eligible pair
-        };
-        touched.insert(proxy);
-    }
-
-    // Age already-promoted bodies: re-arm the linger if still shoved, else drain it
-    // and demote when the window closes. Consume (`remove`) the touched entries here
-    // so whatever remains in `touched` is a fresh promotion handled below — this also
-    // avoids re-inserting `RigidBody::Dynamic` every tick (which would churn avian's
-    // change detection) on a body that's already Dynamic.
-    let dt = time.delta_secs();
-    for (e, mut linger) in q_promoted.iter_mut() {
-        if touched.remove(&e) {
-            linger.0 = CONTACT_PREDICT_LINGER; // still shoved — re-arm
-        } else {
-            linger.0 -= dt;
-            if linger.0 <= 0.0 {
-                // Hand the body back to the kinematic proxy path.
-                // `force_kinematic_proxies` (later in this chain) re-pins it
-                // `Kinematic`; `drive_kinematic_proxies` re-seats it on the
-                // authoritative curve (snapping if it drifted > 2 m).
-                commands
-                    .entity(e)
-                    .remove::<(lunco_core_session::PredictedDynamic, ContactPredictLinger)>();
-            }
+            near.insert(b1);
         }
     }
 
-    // Fresh promotions: eligible proxies newly shoved this tick (not already in
-    // `q_promoted`). Inserting `PredictedDynamic` excludes the body from every
-    // kinematic-proxy seam so it free-runs local physics and yields to the shove;
-    // `reconcile_predicted_dynamic` keeps it from drifting past authority meanwhile.
-    for e in touched {
+    // Bodies already simulated here. The entries consumed from `near` leave
+    // the fresh promotions, so `RigidBody::Dynamic` is not inserted again on a
+    // body that has it.
+    let simulating_own = !q_owned.is_empty();
+    let dt = time.delta_secs();
+    for (e, gid, linear, angular, sleeping, driven, paused, mut linger) in q_promoted.iter_mut() {
+        let still_near = near.remove(&e);
+        if paused {
+            commands
+                .entity(e)
+                .remove::<(lunco_core_session::PredictedDynamic, ContactPredictLinger)>();
+            continue;
+        }
+        if still_near {
+            linger.0 = CONTACT_PREDICT_LINGER;
+            continue;
+        }
+        linger.0 = (linger.0 - dt).max(0.0);
+        if linger.0 > 0.0 {
+            continue;
+        }
+        let own = if sleeping {
+            (0.0, 0.0)
+        } else {
+            (f64::from(linear.0.length()), f64::from(angular.0.length()))
+        };
+        let host = buffers
+            .0
+            .get(&gid.get())
+            .and_then(|buffer| buffer.back())
+            .map(|sample| (sample.lv.length(), sample.av.length()));
+        if hands_back(simulating_own, driven, own, host) {
+            commands
+                .entity(e)
+                .remove::<(lunco_core_session::PredictedDynamic, ContactPredictLinger)>();
+        }
+    }
+
+    for e in near {
         commands.entity(e).try_insert((
             lunco_core_session::PredictedDynamic,
             RigidBody::Dynamic,
@@ -2900,164 +3156,160 @@ pub fn promote_contacting_proxies(
     }
 }
 
-/// Client Phase B: **state-based** reconciliation for [`lunco_core_session::PredictedDynamic`]
-/// bodies (free props + remote rovers). Unlike the owned rover there is NO input
-/// `seq` to replay, so we pull the body's CURRENT pose toward the authoritative
-/// curve directly.
+/// Reconcile the bodies this client simulates beside its own
+/// ([`lunco_core_session::PredictedDynamic`]: a prop its vehicle pushes, a
+/// remote vehicle it bumps).
 ///
-/// CONTINUOUS reconcile (revised 2026-06-26): runs EVERY fixed tick, in ABSOLUTE
-/// WORLD space, against the same delayed `sample_curve` target the kinematic proxies
-/// use (`pos_world`, f64). The previous design reconciled once per 20 Hz snapshot in
-/// f32 render space, which (a) let a free Dynamic body re-settle/tip on terrain
-/// between snapshots faster than the bounded correction could cancel → drift, and
-/// (b) seated `Position` from a cell-relative render value on the teleport path →
-/// non-origin-cell bodies collapsed toward the world origin (the pile-up). Working in
-/// absolute world fixes both. Pose is held by a soft spring fed through
-/// `PendingCorrection` (drained a bounded bit per tick — never a direct `Transform`
-/// write); velocity is left to LOCAL physics except on a gross teleport, so contacts
-/// and your push stay crisp. The `RECONCILE_EPS_*` dead-zone is the yield budget.
-/// `FixedPostUpdate` after avian writeback; no-op on host/standalone.
-/// Beyond this absolute-world position error (m) a predicted body has grossly
-/// desynced (first sight / respawn / long stall) → hard-teleport to authority.
-const RECONCILE_SNAP_DIST: f64 = 2.0;
-/// Dead-zone (m / rad ≈5.7°): below this the body is left to local physics — this
-/// tolerance IS the yield budget that lets a contact/push deviate the body crisply
-/// without the spring fighting it. Tune up if collisions feel mushy, down if drift.
-const RECONCILE_EPS_POS: f64 = 0.40;
-const RECONCILE_EPS_ROT: f32 = 0.10;
-
+/// Such a body lives on the same timeline as the vehicle that pushes it, ahead
+/// of the host by the input lead, so a snapshot is compared with the state this
+/// client predicted for the snapshot's instant: the step
+/// [`PredictionStepClock`] assigns to it. The error at that instant is the
+/// prediction error; it is applied to the present pose and velocity and to the
+/// recorded history, by the rule of the driven vehicle
+/// ([`crate::reconcile_decision`]). Compared with the host's present or
+/// displayed state instead, the host's body would still be at rest when the
+/// client's vehicle already pushes it, and the correction would hold it
+/// against the push.
+///
+/// A snapshot from before the body was simulated here has no predicted state
+/// and is not compared; nor is any before the host has acknowledged an input.
+/// `FixedPostUpdate` after avian writeback and after
+/// [`reconcile_owned_prediction`]; no-op on host/standalone.
 pub fn reconcile_predicted_dynamic(
     role: Res<lunco_core_session::NetworkRole>,
     status: Res<lunco_core_session::NetStatus>,
     buffers: Res<InterpBuffers>,
-    clock: Res<ProxyPlaybackClock>,
-    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    timeline: Res<lunco_core_runtime::SimulationTimeline>,
+    step_clock: Res<PredictionStepClock>,
+    mut log: ResMut<FreePredictedStateLog>,
     // Desync detection (review N3): free predicted bodies feed the same gauge as the
-    // owned rover, so a drifting prop is observable instead of silently teleporting.
+    // owned rover, so a drifting prop is observable.
     mut divergence: ResMut<crate::session::DivergenceStats>,
-    q_pred: Query<&lunco_core::GlobalEntityId, With<lunco_core_session::PredictedDynamic>>,
-    mut q: Query<(
-        Option<&mut Position>,
-        Option<&mut Rotation>,
-        Option<&mut LinearVelocity>,
-        Option<&mut AngularVelocity>,
-        Option<&mut PendingCorrection>,
-    )>,
+    mut q: Query<
+        (
+            Entity,
+            &lunco_core::GlobalEntityId,
+            &mut Position,
+            &mut Rotation,
+            &mut LinearVelocity,
+            &mut AngularVelocity,
+            Option<&mut PendingCorrection>,
+        ),
+        With<lunco_core_session::PredictedDynamic>,
+    >,
     mut commands: Commands,
 ) {
     if !matches!(*role, lunco_core_session::NetworkRole::Client) {
         return;
     }
     if !status.connected {
-        return; // host lost — freeze, don't chase a stale curve
+        return; // host lost: local physics only
     }
-    // Read (don't advance) the shared playback clock that `drive_kinematic_proxies`
-    // already stepped this tick: predicted bodies track the SAME delayed authoritative
-    // curve as the kinematic proxies, so the two never disagree on where authority is.
-    let render_t = clock.t;
-    for gid in q_pred.iter() {
+    let params = crate::ReconcileParams::default();
+    for (e, gid, mut pos, mut rot, mut lin, mut ang, pending) in &mut q {
         let g = gid.get();
-        let Some(buf) = buffers.0.get(&g) else {
+        let Some(sample) = buffers.0.get(&g).and_then(|buffer| buffer.back()) else {
             continue;
         };
-        if buf.is_empty() {
-            continue;
+        let Some(entry) = log.0.get_mut(&g) else {
+            continue; // no step simulated here yet
+        };
+        if entry
+            .last_sample
+            .is_some_and(|handled| sample.gen_t <= handled)
+        {
+            continue; // already handled this snapshot
         }
-        let Some(e) = registry.resolve(&lunco_core::GlobalEntityId::from_raw(g)) else {
+        entry.last_sample = Some(sample.gen_t);
+        let Some(step) = step_clock.step_at(sample.gen_t, timeline.secs_per_tick()) else {
             continue;
         };
-        let Ok((pos, rot, lin, ang, off)) = q.get_mut(e) else {
-            continue;
-        };
-        // Native bodies carry f64 world positions and f32 orientations.
-        let (Some(mut pos), Some(mut rot)) = (pos, rot) else {
-            continue;
-        };
-        // Authoritative target in ABSOLUTE WORLD (`pos_world`), via the same cubic
-        // curve the kinematic proxies follow. This is the fix for the earlier pile-up:
-        // the old code compared/seated in f32 render space (cell-relative), which
-        // collapsed non-origin-cell bodies toward the world origin. Everything here is
-        // absolute, so each body converges to its OWN pose.
-        let Some((here, here_rot, lv, av)) = sample_curve(buf, render_t) else {
-            continue;
+        while entry.ring.front().is_some_and(|state| state.step < step) {
+            entry.ring.pop_front();
+        }
+        let Some(predicted) = entry
+            .ring
+            .front()
+            .copied()
+            .filter(|state| state.step == step)
+        else {
+            continue; // from before the body was simulated here
         };
 
-        let err = here.0 - pos.0; // DVec3, frame-free error (both grid-absolute)
-        let dist = err.length();
-        let cur_rot = rot.0;
-        let mut rot_err = (here_rot * cur_rot.inverse()).normalize();
-        if rot_err.w < 0.0 {
-            rot_err = -rot_err; // shortest arc
-        }
-        let angle = rot_err.to_axis_angle().1.abs();
-
-        // DESYNC GAUGE (review N3) — same signal as the owned body, for the free
-        // predicted set (props, bumped rocks, contact-gated remote rovers).
-        if divergence.observe(g, crate::session::PredictionKind::Free, dist as f32) {
+        // The decision works on the error itself: the positions are f64 and
+        // only their difference is narrowed.
+        let error = sample.pos_world.0 - predicted.pos;
+        let decision = crate::reconcile_decision(
+            Vec3::ZERO,
+            predicted.rot,
+            Vec3::ZERO,
+            rot.0,
+            error.as_vec3(),
+            sample.rot,
+            sample.lv.length() as f32,
+            params,
+        );
+        let err_m = error.length() as f32;
+        trace!(
+            "[reconcile-free] gid={g:x} step={step} err_mm={:.1} verr_mm_s={:.1} \
+             host_speed={:.4} err_xyz_mm={:.1?} verr_xyz_mm_s={:.1?} {decision:?}",
+            err_m * 1000.0,
+            (sample.lv - predicted.lv).length() * 1000.0,
+            sample.lv.length(),
+            error * 1000.0,
+            (sample.lv - predicted.lv) * 1000.0,
+        );
+        if divergence.observe(g, crate::session::PredictionKind::Free, err_m) {
             warn!(
-                "[desync] free predicted gid={g:x} diverging: {dist:.2} m from authority for {} \
-                 consecutive ticks — local physics is not reproducing the host",
+                "[desync] free predicted gid={g:x} diverging: {err_m:.2} m from the host at \
+                 the same instant for {} consecutive snapshots",
                 divergence.warn_streak,
             );
         }
-
-        if dist > RECONCILE_SNAP_DIST {
-            // Counted + announced: this teleport was silent before (review N3).
-            divergence.note_rebaseline(g);
-            debug!("[desync] free predicted gid={g:x} REBASELINED (teleport {dist:.1} m)");
-            // Gross desync / first sight: teleport. Seat Position/Rotation directly
-            // (NEVER `Transform` — avian writeback derives it; a Transform write here
-            // resets `bevy_transform_interpolation` → the historical jitter) and seat
-            // velocity so it stops diverging. Closing a >2 m gap with velocity would
-            // be a violent kick into anything in contact.
-            pos.0 = here.0;
-            rot.0 = here_rot;
-            if let Some(mut l) = lin {
-                l.0 = lv.as_vec3();
-            }
-            if let Some(mut a) = ang {
-                a.0 = av.as_vec3();
-            }
-            if let Some(mut pc) = off {
-                *pc = PendingCorrection::default();
-            }
-        } else if dist > RECONCILE_EPS_POS || angle > RECONCILE_EPS_ROT {
-            // OUT of the in-sync dead-zone but not far enough to snap.
-            //
-            // Feed-forward authoritative velocity to ALL predicted bodies here so
-            // they dead-reckon smoothly between snapshots instead of sitting still
-            // (0 local velocity) and drifting until they cross RECONCILE_SNAP_DIST
-            // and teleport. This applies to free props (host-launched debris, a
-            // ball mid-flight) just as much as to driven rovers — gating it on
-            // `is_rover` left non-rover bodies stationary and snapping. A
-            // host-moved prop leaves the dead-zone immediately, so it reaches this
-            // branch and tracks authority velocity.
-            if let Some(mut l) = lin {
-                l.0 = lv.as_vec3();
-            }
-            if let Some(mut a) = ang {
-                a.0 = av.as_vec3();
-            }
-
-            // Soft CONTINUOUS spring (every fixed tick): SET the residual to the
-            // freshly-measured error; `drain_pending_corrections` eases a bounded bit
-            // per tick into Position/Rotation (smooth, never a Transform write).
-            let dpos = err.as_vec3();
-            match off {
-                Some(mut pc) => {
-                    pc.pos = dpos;
-                    pc.rot = rot_err;
+        match decision {
+            crate::Reconciliation::InSync => {}
+            // Parked as a residual that `drain_pending_corrections` applies a
+            // little per fixed tick, as for the driven vehicle.
+            crate::Reconciliation::Correct {
+                pos: dpos,
+                rot: new_rot,
+            } => {
+                let drot = (new_rot * rot.0.inverse()).normalize();
+                match pending {
+                    Some(mut pending) => {
+                        pending.pos += dpos;
+                        pending.rot = (drot * pending.rot).normalize();
+                    }
+                    None => {
+                        commands.entity(e).try_insert(PendingCorrection {
+                            pos: dpos,
+                            rot: drot,
+                        });
+                    }
                 }
-                None => {
-                    commands.entity(e).try_insert(PendingCorrection {
-                        pos: dpos,
-                        rot: rot_err,
-                    });
+                let blend = f64::from(params.blend);
+                let dlv = (sample.lv - predicted.lv) * blend;
+                let dav = (sample.av - predicted.av) * blend;
+                lin.0 = (lin.0.as_dvec3() + dlv).as_vec3();
+                ang.0 = (ang.0.as_dvec3() + dav).as_vec3();
+                entry.shift(dpos.as_dvec3(), drot, dlv, dav);
+            }
+            // Gross desync: the whole error at once, pose and velocity, and
+            // the history starts over.
+            crate::Reconciliation::Snap { .. } => {
+                divergence.note_rebaseline(g);
+                debug!("[desync] free predicted gid={g:x} REBASELINED ({err_m:.1} m)");
+                let drot = (sample.rot * predicted.rot.inverse()).normalize();
+                pos.0 += error;
+                rot.0 = (drot * rot.0).normalize();
+                lin.0 = (lin.0.as_dvec3() + sample.lv - predicted.lv).as_vec3();
+                ang.0 = (ang.0.as_dvec3() + sample.av - predicted.av).as_vec3();
+                if let Some(mut pending) = pending {
+                    *pending = PendingCorrection::default();
                 }
+                entry.ring.clear();
             }
         }
-        // else: within tolerance — leave the body entirely to local physics; any
-        // residual `PendingCorrection` finishes draining and removes itself.
     }
 }
 
@@ -3223,8 +3475,18 @@ pub struct PredictionStateLifecycle<'w> {
     visual: Option<ResMut<'w, VisualLeadState>>,
     divergence: Option<ResMut<'w, crate::session::DivergenceStats>>,
     input_lead: Option<ResMut<'w, InputLead>>,
+    step_clock: Option<ResMut<'w, PredictionStepClock>>,
+    free_predicted: Option<ResMut<'w, FreePredictedStateLog>>,
+    host_paused: Option<ResMut<'w, crate::session::HostPausedSystems>>,
 }
 impl PredictionStateLifecycle<'_> {
+    /// Take the host's list of paused systems for [`mirror_host_pauses`].
+    pub fn adopt_host_pauses(&mut self, systems: Vec<crate::session::HostPausedSystem>) {
+        if let Some(value) = self.host_paused.as_mut() {
+            value.0 = systems;
+        }
+    }
+
     pub fn reset(&mut self) {
         if let Some(value) = self.buffers.as_mut() {
             value.0.clear();
@@ -3246,6 +3508,15 @@ impl PredictionStateLifecycle<'_> {
         }
         if let Some(value) = self.input_lead.as_mut() {
             **value = InputLead::default();
+        }
+        if let Some(value) = self.step_clock.as_mut() {
+            **value = PredictionStepClock::default();
+        }
+        if let Some(value) = self.free_predicted.as_mut() {
+            value.0.clear();
+        }
+        if let Some(value) = self.host_paused.as_mut() {
+            value.0.clear();
         }
     }
 }
@@ -3289,6 +3560,15 @@ impl Plugin for NetcodePredictionPlugin {
         app.init_resource::<PredictedStateLog>();
         app.init_resource::<PredictionStep>();
         app.init_resource::<InputLead>();
+        app.init_resource::<PredictionStepClock>();
+        app.init_resource::<FreePredictedStateLog>();
+        app.init_resource::<crate::session::HostPausedSystems>();
+        app.init_resource::<lunco_physics::JudgesCrashes>();
+        app.add_systems(
+            PreUpdate,
+            bind_crash_judgement
+                .run_if(resource_exists_and_changed::<lunco_core_session::NetworkRole>),
+        );
         app.init_resource::<ProxyPlaybackClock>();
         // Wire-fed session state this plugin consumes. Only this crate touches
         // these resources, so they remain in the networking adapter.
@@ -3322,6 +3602,9 @@ impl Plugin for NetcodePredictionPlugin {
         app.add_systems(
             Update,
             (
+                // Before the prediction membership below, which leaves a
+                // paused body to the host.
+                mirror_host_pauses,
                 maintain_owned_locally,
                 // Mirror the root's `OwnedLocally` onto the owned vehicle's links
                 // so the rover you drive runs local physics on every body. After
@@ -3335,8 +3618,8 @@ impl Plugin for NetcodePredictionPlugin {
                 // so they yield to your push. After maintain_predicted_dynamic so the
                 // possession-demote ordering is stable.
                 maintain_predicted_vehicles,
-                // Contact-gate: promote an eligible proxy to Dynamic only while an
-                // owned body shoves it, demote it back otherwise. MUST run before
+                // Contact-gate: promote an eligible proxy to Dynamic when an
+                // owned body comes near it and hand it back afterwards. MUST run before
                 // force_kinematic_proxies so the chain's sync point applies the
                 // promote/demote before the kinematic-pin pass reads the marker.
                 promote_contacting_proxies,
@@ -3410,21 +3693,17 @@ impl Plugin for NetcodePredictionPlugin {
             FixedPostUpdate,
             (
                 reconcile_owned_prediction.run_if(|| !rollback_enabled()),
+                // The bodies simulated beside the driven one, on the step
+                // clock the reconcile above has just set.
+                reconcile_predicted_dynamic,
                 record_predicted_state,
+                record_free_predicted_state,
+                forget_step_clock_when_following,
                 // Rollback's rewind target: the full assembly (chassis + every wheel),
                 // because the wire replicates the chassis only.
                 record_assembly_state,
             )
                 .chain()
-                .after(PhysicsSystems::Writeback)
-                .run_if(lunco_core_runtime::not_rolling_back),
-        );
-        // Phase B: state-based reconcile for free predicted props (no input seq),
-        // likewise after avian writeback. Independent of the owned-rover chain
-        // above (acts on a disjoint set of bodies).
-        app.add_systems(
-            FixedPostUpdate,
-            reconcile_predicted_dynamic
                 .after(PhysicsSystems::Writeback)
                 .run_if(lunco_core_runtime::not_rolling_back),
         );
@@ -3978,6 +4257,7 @@ mod pose_write_tests {
         world.init_resource::<Messages<lunco_core_session::BodyPoseCorrected>>();
         world.init_resource::<InterpBuffers>();
         world.init_resource::<InputLead>();
+        world.init_resource::<PredictionStepClock>();
         world.init_resource::<PredictedStateLog>();
         world.init_resource::<lunco_core_session::OwnedInputLog>();
         world.init_resource::<crate::session::DivergenceStats>();
@@ -4154,6 +4434,7 @@ mod pose_write_tests {
         let mut world = World::new();
         world.init_resource::<InterpBuffers>();
         world.init_resource::<InputLead>();
+        world.init_resource::<PredictionStepClock>();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.init_resource::<PredictedStateLog>();
         world
@@ -4485,6 +4766,7 @@ mod pose_write_tests {
         });
         world.init_resource::<InterpBuffers>();
         world.init_resource::<InputLead>();
+        world.init_resource::<PredictionStepClock>();
         world.init_resource::<PredictedStateLog>();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.add_observer(simulate_on_committed_control);
@@ -4765,139 +5047,293 @@ mod pose_write_tests {
         assert_eq!(world.resource::<InterpBuffers>().0[&7].len(), 1);
     }
 
-    /// Phase B: a `PredictedDynamic` prop that has grossly diverged from authority
-    /// is hard-snapped to the authoritative pose AND has its velocity seated, so it
-    /// stops re-diverging.
-    #[test]
-    fn predicted_dynamic_snaps_far_body_and_seats_velocity() {
+    /// A client world with one body simulated beside the driven one. Its
+    /// predicted history says it rested at the origin up to local step 12 and
+    /// then moved 0.01 m per step along x; the present is local step 20. The
+    /// host's state of 0.10 s is shown by local step 14.
+    fn pushed_prop_world(gid: u64) -> (World, Entity) {
         let mut world = World::new();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<FreePredictedStateLog>();
         world.init_resource::<crate::session::DivergenceStats>();
-        // reconcile only runs as a connected Client; the clock is the render instant.
+        world.init_resource::<lunco_core_runtime::SimulationTimeline>();
+        world.insert_resource(PredictionStepClock {
+            anchor: Some((0.10, 14)),
+        });
         world.insert_resource(lunco_core_session::NetworkRole::Client);
         world.insert_resource(lunco_core_session::NetStatus {
             connected: true,
             ..Default::default()
         });
-        world.insert_resource(ProxyPlaybackClock {
-            t: 0.5,
-            init: true,
-            ..Default::default()
-        });
-
-        let gid = 0x00BB_0001u64;
+        let pushed = DVec3::new(0.6, 0.0, 0.0);
         let e = world
             .spawn((
-                Transform::default(), // at origin
-                Position::default(),
+                Position(DVec3::new(0.08, 0.0, 0.0)),
                 Rotation::default(),
-                LinearVelocity::default(),
+                LinearVelocity(pushed.as_vec3()),
                 AngularVelocity::default(),
                 lunco_core::GlobalEntityId::from_raw(gid),
                 lunco_core_session::PredictedDynamic,
             ))
             .id();
-        registry_with(&mut world, e, gid);
-
-        world
-            .resource_mut::<InterpBuffers>()
-            .0
-            .entry(gid)
-            .or_default()
-            .push_back(InterpSample {
-                gen_t: 0.5,
-                pos: Vec3::new(50.0, 0.0, 0.0), // ≫ snap_pos (6.0) from origin
+        let mut log = world.resource_mut::<FreePredictedStateLog>();
+        let ring = &mut log.0.entry(gid).or_default().ring;
+        for step in 10..=20u64 {
+            let moving = step > 12;
+            ring.push_back(FreePredictedState {
+                step,
+                pos: DVec3::new(0.01 * step.saturating_sub(12) as f64, 0.0, 0.0),
                 rot: Quat::IDENTITY,
-                pos_world: GridPos(DVec3::new(50.0, 0.0, 0.0)),
-                lv: DVec3::new(2.0, 0.0, 0.0),
+                lv: if moving { pushed } else { DVec3::ZERO },
                 av: DVec3::ZERO,
-                last_input_seq: 0,
-                input_steps: 1,
             });
-
-        world.run_system_once(reconcile_predicted_dynamic).unwrap();
-
-        // The snap branch seats avian `Position` (the physics truth — never
-        // `Transform`, which writeback derives) and the authoritative velocity.
-        let p = world.entity(e).get::<Position>().unwrap().0;
-        let v = world.entity(e).get::<LinearVelocity>().unwrap().0;
-        assert!(
-            (p.x - 50.0).abs() < 1e-4,
-            "should snap to authority, got {p:?}"
-        );
-        assert!(
-            (v.x - 2.0).abs() < 1e-4,
-            "velocity must be seated to authority, got {v:?}"
-        );
+        }
+        (world, e)
     }
 
-    /// Phase B: when a `PredictedDynamic` prop is already at authority (InSync), the
-    /// reconcile leaves it COMPLETELY alone — no pose change and, crucially, NO
-    /// velocity seating — so its local physics keeps running crisply between
-    /// snapshots instead of being clamped to the authoritative velocity each frame.
-    #[test]
-    fn predicted_dynamic_in_sync_is_left_untouched() {
-        let mut world = World::new();
-        world.init_resource::<InterpBuffers>();
-        world.init_resource::<crate::session::DivergenceStats>();
-        world.insert_resource(lunco_core_session::NetworkRole::Client);
-        world.insert_resource(lunco_core_session::NetStatus {
-            connected: true,
-            ..Default::default()
-        });
-        world.insert_resource(ProxyPlaybackClock {
-            t: 0.5,
-            init: true,
-            ..Default::default()
-        });
-
-        let gid = 0x00BB_0002u64;
-        let local_vel = DVec3::new(5.0, 0.0, 0.0); // the prop's own local velocity
-        let e = world
-            .spawn((
-                Transform::default(), // at origin
-                Position::default(),
-                Rotation::default(),
-                LinearVelocity(local_vel.as_vec3()),
-                AngularVelocity::default(),
-                lunco_core::GlobalEntityId::from_raw(gid),
-                lunco_core_session::PredictedDynamic,
-            ))
-            .id();
-        registry_with(&mut world, e, gid);
-
+    /// A snapshot of `gid` generated `steps_after` host steps after 0.10 s.
+    fn prop_snapshot(world: &mut World, gid: u64, steps_after: i32, x: f64, lv: DVec3) {
+        let secs_per_tick = world
+            .resource::<lunco_core_runtime::SimulationTimeline>()
+            .secs_per_tick();
         world
             .resource_mut::<InterpBuffers>()
             .0
             .entry(gid)
             .or_default()
             .push_back(InterpSample {
-                gen_t: 0.5,
-                pos: Vec3::new(0.05, 0.0, 0.0), // within eps_pos (0.25) of the body
+                gen_t: 0.10 + f64::from(steps_after) * secs_per_tick,
+                pos: Vec3::new(x as f32, 0.0, 0.0),
                 rot: Quat::IDENTITY,
-                pos_world: GridPos(DVec3::new(0.05, 0.0, 0.0)),
-                lv: DVec3::ZERO, // authority says 0 — must NOT overwrite local 5.0
+                pos_world: GridPos(DVec3::new(x, 0.0, 0.0)),
+                lv,
                 av: DVec3::ZERO,
                 last_input_seq: 0,
-                input_steps: 1,
+                input_steps: 0,
             });
+    }
 
+    /// A body this client simulates beside its own runs ahead of the host like
+    /// the vehicle that pushes it, so each snapshot is compared with the state
+    /// predicted for the snapshot's instant. The host still has the body at
+    /// rest when the client already pushes it; that is no error.
+    #[test]
+    fn a_pushed_prop_is_compared_with_the_host_at_the_same_instant() {
+        let gid = 0x00BB_0001u64;
+        let (mut world, e) = pushed_prop_world(gid);
+        let untouched = |world: &World| {
+            let body = world.entity(e);
+            body.get::<PendingCorrection>().is_none()
+                && body.get::<Position>().unwrap().0.x == 0.08
+                && body.get::<LinearVelocity>().unwrap().0.x == 0.6
+        };
+
+        // Host time 0.10 s − 6 steps is local step 8, from before the body was
+        // simulated here: nothing to compare with, however far the host has it.
+        prop_snapshot(&mut world, gid, -6, 0.5, DVec3::ZERO);
         world.run_system_once(reconcile_predicted_dynamic).unwrap();
+        assert!(untouched(&world), "no predicted state for that instant");
 
-        let v = world.entity(e).get::<LinearVelocity>().unwrap().0;
-        assert!(
-            (v.x - 5.0).abs() < 1e-9,
-            "InSync must NOT seat velocity — local physics keeps running; got {v:?}"
-        );
-        // The gauge saw the (tiny) divergence — a healthy body is measured, not just
-        // an unhealthy one, so the baseline is visible in the field (review N3).
+        // 0.10 s − 2 steps is local step 12: at rest at the origin on both
+        // peers, while the present is 0.08 m on and moving.
+        prop_snapshot(&mut world, gid, -2, 0.0, DVec3::ZERO);
+        world.run_system_once(reconcile_predicted_dynamic).unwrap();
+        assert!(untouched(&world), "the host's earlier rest is not an error");
+
+        // 0.10 s + 2 steps is local step 16, predicted at 0.04 m. The host has
+        // it 0.05 m further and 0.3 m/s faster.
+        prop_snapshot(&mut world, gid, 2, 0.09, DVec3::new(0.9, 0.0, 0.0));
+        world.run_system_once(reconcile_predicted_dynamic).unwrap();
+        let blend = crate::ReconcileParams::default().blend;
+        let parked = world
+            .entity(e)
+            .get::<PendingCorrection>()
+            .copied()
+            .expect("a diverged prediction parks a correction");
+        assert!((parked.pos.x - 0.05 * blend).abs() < 1e-6, "got {parked:?}");
+        let speed = world.entity(e).get::<LinearVelocity>().unwrap().0.x;
+        assert!((speed - (0.6 + 0.3 * blend)).abs() < 1e-6, "got {speed}");
+        // The history moved with the correction, so the next snapshot measures
+        // only what is left.
+        let log = world.resource::<FreePredictedStateLog>();
+        let at_16 = log.0[&gid].ring.front().unwrap();
+        assert_eq!(at_16.step, 16);
+        assert!((at_16.pos.x - (0.04 + 0.05 * f64::from(blend))).abs() < 1e-6);
+
+        // The same snapshot is not compared twice.
+        world.run_system_once(reconcile_predicted_dynamic).unwrap();
+        let again = world.entity(e).get::<PendingCorrection>().copied().unwrap();
+        assert_eq!(again.pos, parked.pos);
+
         let stats = world.resource::<crate::session::DivergenceStats>();
         assert_eq!(
             stats.bodies[&gid].kind,
             crate::session::PredictionKind::Free
         );
-        assert!(stats.bodies[&gid].last_m < 0.1);
         assert_eq!(stats.bodies[&gid].rebaselines, 0);
+    }
+
+    /// A gross error is taken out at once, in pose and velocity, and without
+    /// an acknowledged input there is no instant to compare at.
+    #[test]
+    fn a_grossly_diverged_prop_takes_the_whole_error_at_once() {
+        let gid = 0x00BB_0002u64;
+        let (mut world, e) = pushed_prop_world(gid);
+        world.insert_resource(PredictionStepClock::default());
+        prop_snapshot(&mut world, gid, 2, 50.04, DVec3::new(2.6, 0.0, 0.0));
+        world.run_system_once(reconcile_predicted_dynamic).unwrap();
+        assert_eq!(world.entity(e).get::<Position>().unwrap().0.x, 0.08);
+
+        world.insert_resource(PredictionStepClock {
+            anchor: Some((0.10, 14)),
+        });
+        prop_snapshot(&mut world, gid, 4, 50.06, DVec3::new(2.6, 0.0, 0.0));
+        world.run_system_once(reconcile_predicted_dynamic).unwrap();
+        // Local step 18 predicted 0.06 m at 0.6 m/s: the host is 50 m on and
+        // 2 m/s faster, and the present moves by exactly that.
+        let position = world.entity(e).get::<Position>().unwrap().0.x;
+        let speed = world.entity(e).get::<LinearVelocity>().unwrap().0.x;
+        assert!((position - 50.08).abs() < 1e-9, "got {position}");
+        assert!((speed - 2.6).abs() < 1e-6, "got {speed}");
+        assert!(
+            world.resource::<FreePredictedStateLog>().0[&gid]
+                .ring
+                .is_empty()
+        );
+        let stats = world.resource::<crate::session::DivergenceStats>();
+        assert_eq!(stats.bodies[&gid].rebaselines, 1);
+    }
+
+    /// A client shows a system the host paused as paused, keeps its body
+    /// enabled to follow the host, and stops simulating it.
+    #[test]
+    fn a_system_the_host_paused_is_paused_here_and_follows_the_host() {
+        let gid = 0x00BB_0004u64;
+        let mut world = World::new();
+        world.insert_resource(lunco_core_session::NetworkRole::Client);
+        let e = world
+            .spawn((
+                RigidBody::Dynamic,
+                avian3d::prelude::Collider::sphere(0.5),
+                lunco_core::GlobalEntityId::from_raw(gid),
+            ))
+            .id();
+        registry_with(&mut world, e, gid);
+        // A member this client has not spawned is no error.
+        world.insert_resource(crate::session::HostPausedSystems(vec![
+            crate::session::HostPausedSystem {
+                condition: "structural-crash".into(),
+                detail: "it hit the wall".into(),
+                members: vec![gid, gid + 1],
+            },
+        ]));
+        world.run_system_once(mirror_host_pauses).unwrap();
+        let body = world.entity(e);
+        let reason = body.get::<lunco_core::SimulationObjectPaused>().unwrap();
+        assert_eq!(reason.detail, "it hit the wall");
+        assert!(body.contains::<avian3d::prelude::ColliderDisabled>());
+        assert!(!body.contains::<avian3d::prelude::RigidBodyDisabled>());
+
+        let lead = VisualLeadSettings::default();
+        assert!(!simulates_owned(true, true, 10, 11, &lead));
+
+        world.init_resource::<lunco_physics::JudgesCrashes>();
+        world.run_system_once(bind_crash_judgement).unwrap();
+        assert!(!world.resource::<lunco_physics::JudgesCrashes>().0);
+        world.insert_resource(lunco_core_session::NetworkRole::Host);
+        world.run_system_once(bind_crash_judgement).unwrap();
+        assert!(world.resource::<lunco_physics::JudgesCrashes>().0);
+    }
+
+    /// The step clock counts steps from its pair, and the pair is dropped
+    /// once this client simulates nothing.
+    #[test]
+    fn the_step_clock_holds_while_this_client_simulates_a_body() {
+        let tick = 1.0 / 60.0;
+        assert_eq!(PredictionStepClock::default().step_at(0.1, tick), None);
+        let clock = PredictionStepClock {
+            anchor: Some((10.0, 600)),
+        };
+        assert_eq!(clock.step_at(10.0, tick), Some(600));
+        assert_eq!(clock.step_at(10.0 + 3.0 * tick, tick), Some(603));
+        assert_eq!(clock.step_at(10.0 - 3.0 * tick, tick), Some(597));
+
+        let mut world = World::new();
+        world.insert_resource(clock);
+        let prop = world.spawn(lunco_core_session::PredictedDynamic).id();
+        world
+            .run_system_once(forget_step_clock_when_following)
+            .unwrap();
+        assert!(world.resource::<PredictionStepClock>().anchor.is_some());
+        world.despawn(prop);
+        world
+            .run_system_once(forget_step_clock_when_following)
+            .unwrap();
+        assert!(world.resource::<PredictionStepClock>().anchor.is_none());
+    }
+
+    /// Each step of a body simulated here is recorded with the correction that
+    /// is still parked, and the history ends when the body is followed again.
+    #[test]
+    fn a_simulated_prop_records_each_step_until_it_is_followed_again() {
+        let gid = 0x00BB_0003u64;
+        let mut world = World::new();
+        world.init_resource::<FreePredictedStateLog>();
+        world.insert_resource(PredictionStep(7));
+        world.insert_resource(lunco_core_session::NetworkRole::Client);
+        let e = world
+            .spawn((
+                Position(DVec3::new(1.0, 0.0, 0.0)),
+                Rotation::default(),
+                LinearVelocity(Vec3::new(0.5, 0.0, 0.0)),
+                AngularVelocity::default(),
+                PendingCorrection {
+                    pos: Vec3::new(0.25, 0.0, 0.0),
+                    rot: Quat::IDENTITY,
+                },
+                lunco_core::GlobalEntityId::from_raw(gid),
+                lunco_core_session::PredictedDynamic,
+            ))
+            .id();
+        world.run_system_once(record_free_predicted_state).unwrap();
+        let state = *world.resource::<FreePredictedStateLog>().0[&gid]
+            .ring
+            .back()
+            .unwrap();
+        assert_eq!(state.step, 7);
+        assert_eq!(state.pos.x, 1.25);
+        assert_eq!(state.lv.x, 0.5);
+
+        // Asleep, it does not move by the velocity it still carries.
+        world.entity_mut(e).insert(avian3d::prelude::Sleeping);
+        world.run_system_once(record_free_predicted_state).unwrap();
+        let state = *world.resource::<FreePredictedStateLog>().0[&gid]
+            .ring
+            .back()
+            .unwrap();
+        assert_eq!(state.lv, DVec3::ZERO);
+
+        world
+            .entity_mut(e)
+            .remove::<lunco_core_session::PredictedDynamic>();
+        world.run_system_once(record_free_predicted_state).unwrap();
+        assert!(world.resource::<FreePredictedStateLog>().0.is_empty());
+    }
+
+    /// A body simulated beside the driven one goes back to following the host
+    /// when it rests on both peers; a vehicle, and a body left without a
+    /// driven one, go back at once.
+    #[test]
+    fn a_pushed_prop_follows_the_host_again_once_it_rests() {
+        let rest = (0.02, 0.05);
+        let rolling = (0.8, 0.1);
+        assert!(hands_back(true, false, rest, Some(rest)));
+        assert!(hands_back(true, false, rest, None));
+        assert!(!hands_back(true, false, rolling, Some(rest)));
+        assert!(!hands_back(true, false, rest, Some(rolling)));
+        assert!(!hands_back(true, false, (0.0, 0.5), Some(rest)));
+        assert!(hands_back(true, true, rolling, Some(rolling)));
+        assert!(hands_back(false, false, rolling, Some(rolling)));
     }
 
     /// A world with one owned body at `present_x` whose predicted history says it
@@ -4911,6 +5347,7 @@ mod pose_write_tests {
         world.init_resource::<crate::session::DivergenceStats>();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.init_resource::<InputLead>();
+        world.init_resource::<PredictionStepClock>();
         let e = world
             .spawn((
                 Transform::from_xyz(present_x, 0.0, 0.0),
@@ -4977,6 +5414,11 @@ mod pose_write_tests {
             world.entity(e).get::<PendingCorrection>().is_none(),
             "a prediction that matches the host at the same instant is not corrected"
         );
+        assert_eq!(
+            world.resource::<PredictionStepClock>().anchor,
+            Some((0.10, 14)),
+            "the snapshot's host time is paired with the local step it shows"
+        );
 
         // Twelve host steps = local step 16, predicted at 1.6 m, host at 1.8 m.
         held_input_snapshot(&mut world, gid, 0.15, 12, 1.8);
@@ -5038,6 +5480,7 @@ mod pose_write_tests {
         let mut world = World::new();
         world.init_resource::<InterpBuffers>();
         world.init_resource::<InputLead>();
+        world.init_resource::<PredictionStepClock>();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.init_resource::<PredictedStateLog>();
         world.init_resource::<lunco_core_session::OwnedInputLog>();

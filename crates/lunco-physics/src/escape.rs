@@ -98,6 +98,25 @@ pub fn pause_physics_members<F: bevy::ecs::query::QueryFilter>(
     colliders: &Query<(Entity, Option<&ColliderOf>), With<Collider>>,
     commands: &mut Commands,
 ) {
+    pause_physics_connections(members, joint_links, colliders, commands);
+    let mut bodies = members.to_vec();
+    bodies.sort_unstable_by_key(|entity| entity.to_bits());
+    for body in bodies {
+        commands
+            .entity(body)
+            .try_insert((RigidBodyDisabled, PhysicsObjectPaused));
+    }
+}
+
+/// Disable the joints and colliders of `members` and leave the bodies
+/// themselves enabled. A client that mirrors a pause keeps following the
+/// host's poses with them.
+pub fn pause_physics_connections<F: bevy::ecs::query::QueryFilter>(
+    members: &[Entity],
+    joint_links: &Query<(Entity, &crate::PhysicsJointLink), F>,
+    colliders: &Query<(Entity, Option<&ColliderOf>), With<Collider>>,
+    commands: &mut Commands,
+) {
     let member_set: EntityHashSet = members.iter().copied().collect();
     let mut joints = joint_links
         .iter()
@@ -115,9 +134,6 @@ pub fn pause_physics_members<F: bevy::ecs::query::QueryFilter>(
         })
         .collect::<Vec<_>>();
     owned_colliders.sort_unstable_by_key(|entity| entity.to_bits());
-    let mut bodies = members.to_vec();
-    bodies.sort_unstable_by_key(|entity| entity.to_bits());
-
     for joint in joints {
         commands
             .entity(joint)
@@ -127,11 +143,6 @@ pub fn pause_physics_members<F: bevy::ecs::query::QueryFilter>(
         commands
             .entity(collider)
             .try_insert((ColliderDisabled, PhysicsObjectPaused));
-    }
-    for body in bodies {
-        commands
-            .entity(body)
-            .try_insert((RigidBodyDisabled, PhysicsObjectPaused));
     }
 }
 
