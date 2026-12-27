@@ -1242,34 +1242,31 @@ pub fn solve_joints_of_simulated_body(
     }
 }
 
-/// How many measurements [`InputLead`] keeps.
-const INPUT_LEAD_WINDOW: usize = 8;
-
 /// How far ahead of this client's simulation time the host is when it takes
 /// one of this client's inputs, in seconds: the host time of the state its
 /// first step with the input started from, minus the time of the step in which
 /// this client committed the input. It covers the way to the host and the
 /// difference between the two clocks. [`reconcile_owned_prediction`] measures
 /// it from each acknowledged input and [`seat_on_newest_snapshot`] reads it.
+///
+/// The newest measurement stands for the next input: the host keeps this
+/// client's spacing between inputs
+/// ([`BufferedClientInputs::due`](lunco_core_session::BufferedClientInputs::due)),
+/// so it takes the next one as far ahead as the last, unless that one arrives
+/// later still.
 #[derive(Resource, Default)]
 pub struct InputLead {
-    recent: VecDeque<f64>,
+    newest: Option<f64>,
 }
 
 impl InputLead {
     fn observe(&mut self, secs: f64) {
-        self.recent.push_back(secs);
-        while self.recent.len() > INPUT_LEAD_WINDOW {
-            self.recent.pop_front();
-        }
+        self.newest = Some(secs);
     }
 
-    /// The median of the recent measurements; `None` until the host has
-    /// acknowledged an input.
+    /// `None` until the host has acknowledged an input.
     fn secs(&self) -> Option<f64> {
-        let mut sorted: Vec<f64> = self.recent.iter().copied().collect();
-        sorted.sort_unstable_by(f64::total_cmp);
-        sorted.get(sorted.len() / 2).copied()
+        self.newest
     }
 }
 
@@ -1300,7 +1297,8 @@ fn advanced_pose(sample: &InterpSample, com: Vec3, secs: f64) -> (DVec3, Quat) {
 /// nearest body above it that was seated, moves with it, and keeps the angular
 /// velocity it had relative to it. The vehicle then starts its local
 /// simulation in the host's configuration: suspension travel, steer angle,
-/// link velocities and wheel roll included.
+/// link velocities and wheel roll included. Its earlier predicted states are
+/// dropped.
 fn seat_on_newest_snapshot(
     world: &mut World,
     root: Entity,
@@ -1420,6 +1418,16 @@ fn seat_on_newest_snapshot(
             angular.0 = seat.av.as_vec3();
         }
         seated.insert(body, seat);
+    }
+    // States this client predicted before the seat belong to another
+    // trajectory: a snapshot that still acknowledges an earlier input is not
+    // compared with them.
+    if let Some(gid) = world
+        .get::<lunco_core::GlobalEntityId>(root)
+        .map(|gid| gid.get())
+        && let Some(log) = world.resource_mut::<PredictedStateLog>().0.get_mut(&gid)
+    {
+        log.ring.clear();
     }
 }
 
@@ -1572,8 +1580,10 @@ fn lead_owned_rover_render(
 }
 
 /// Commit the authenticated actions of one producer tick per vessel and fixed
-/// tick. The co-simulation owner applies both backend values and persistent holds;
-/// the acknowledgement advances only after each whole action succeeds.
+/// tick, once they are [due](lunco_core_session::BufferedClientInputs::due):
+/// the host runs each input for as many ticks as its producer did. The
+/// co-simulation owner applies both backend values and persistent holds; the
+/// acknowledgement advances only after each whole action succeeds.
 ///
 /// A vessel whose queue holds more than
 /// [`MAX_WAITING_PER_TARGET`](lunco_core_session::BufferedClientInputs::MAX_WAITING_PER_TARGET)
@@ -1592,25 +1602,27 @@ pub fn apply_buffered_client_inputs(world: &mut World) {
         .copied()
         .collect::<Vec<_>>();
     gids.sort_unstable();
+    let now = world.resource::<lunco_core_runtime::SimTick>().0;
     for gid in gids {
+        let mut committed = false;
         loop {
-            let frames = world
-                .resource::<lunco_core_session::BufferedClientInputs>()
-                .peek_for_tick(gid);
+            let frames = {
+                let mut inputs = world.resource_mut::<lunco_core_session::BufferedClientInputs>();
+                let over_bound = inputs.waiting(gid)
+                    > lunco_core_session::BufferedClientInputs::MAX_WAITING_PER_TARGET;
+                if !over_bound && (committed || !inputs.due(gid, now)) {
+                    break;
+                }
+                inputs.peek_for_tick(gid)
+            };
             if frames.is_empty() {
                 break;
             }
-            if let Err(detail) = commit_producer_tick(world, gid, &frames) {
+            if let Err(detail) = commit_producer_tick(world, gid, &frames, now) {
                 end_rejected_stream(world, gid, detail);
                 break;
             }
-            if world
-                .resource::<lunco_core_session::BufferedClientInputs>()
-                .waiting(gid)
-                <= lunco_core_session::BufferedClientInputs::MAX_WAITING_PER_TARGET
-            {
-                break;
-            }
+            committed = true;
         }
     }
 }
@@ -1619,6 +1631,7 @@ fn commit_producer_tick(
     world: &mut World,
     gid: u64,
     frames: &[lunco_core_session::InputFrame],
+    now: u64,
 ) -> Result<(), String> {
     for frame in frames {
         let target = world
@@ -1628,7 +1641,7 @@ fn commit_producer_tick(
         lunco_cosim::apply_network_control_frame(world, target, frame)?;
         world
             .resource_mut::<lunco_core_session::BufferedClientInputs>()
-            .commit(gid, frame.seq)?;
+            .commit(gid, frame.seq, now)?;
         world
             .resource_mut::<lunco_core_session::AppliedInputSeq>()
             .record(gid, Some(frame.producer), frame.seq);
@@ -3518,6 +3531,7 @@ mod tests {
             .init_resource::<lunco_cosim_core::CosimDiagnostics>()
             .init_resource::<lunco_core::RuntimeFaults>()
             .init_resource::<lunco_physics::PhysicsHolds>()
+            .init_resource::<lunco_core_runtime::SimTick>()
             .init_resource::<AppliedTargets>();
         app.world_mut()
             .resource_mut::<lunco_port_core::ports::PortRegistry>()
@@ -3554,7 +3568,14 @@ mod tests {
                     world.resource_mut::<AppliedTargets>().0.push(gid);
                 }),
             });
-        app.add_systems(FixedFirst, super::apply_buffered_client_inputs);
+        app.add_systems(
+            FixedFirst,
+            (
+                |mut tick: ResMut<lunco_core_runtime::SimTick>| tick.0 += 1,
+                super::apply_buffered_client_inputs,
+            )
+                .chain(),
+        );
         app
     }
 
@@ -3574,11 +3595,15 @@ mod tests {
 
     /// Queue one write whose producer tick equals its sequence.
     fn push_write(app: &mut App, gid: u64, seq: u32) -> Result<(), String> {
+        push_write_at(app, gid, seq, u64::from(seq))
+    }
+
+    fn push_write_at(app: &mut App, gid: u64, seq: u32, tick: u64) -> Result<(), String> {
         app.world_mut().resource_mut::<BufferedClientInputs>().push(
             gid,
             lunco_core_session::InputFrame {
                 seq,
-                tick: u64::from(seq),
+                tick,
                 producer: PRODUCER,
                 action: lunco_core_session::PortControlAction::Writes(vec![(
                     "frame".into(),
@@ -3613,6 +3638,24 @@ mod tests {
             [5, 10, 20, 30],
             "held values are not replayed by the network queue"
         );
+    }
+
+    /// The host takes an action as many ticks after the previous one as its
+    /// producer ran between the two.
+    #[test]
+    fn an_action_waits_for_its_producers_spacing() {
+        let mut app = consumer_app();
+        spawn_owned_endpoint(&mut app, 10);
+        push_write_at(&mut app, 10, 1, 100).unwrap();
+        push_write_at(&mut app, 10, 2, 103).unwrap();
+        let applied = |app: &mut App| {
+            app.world_mut().run_schedule(FixedFirst);
+            app.world().resource::<AppliedTargets>().0.len()
+        };
+        assert_eq!(applied(&mut app), 1);
+        assert_eq!(applied(&mut app), 1);
+        assert_eq!(applied(&mut app), 1);
+        assert_eq!(applied(&mut app), 2);
     }
 
     #[test]
@@ -4067,13 +4110,27 @@ mod pose_write_tests {
 
     /// A vehicle taken over starts in the host's configuration: a body with a
     /// snapshot takes it, a wheel without one moves with the link that carries
-    /// it, and another vehicle stays.
+    /// it, and another vehicle stays. The states predicted before are dropped.
     #[test]
     fn a_takeover_seats_the_links_on_the_hosts_state() {
         let mut world = World::new();
         world.init_resource::<InterpBuffers>();
         world.init_resource::<InputLead>();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
+        world.init_resource::<PredictedStateLog>();
+        world
+            .resource_mut::<PredictedStateLog>()
+            .0
+            .entry(1)
+            .or_default()
+            .ring
+            .push_back(PredictedState {
+                step: 580,
+                pos: Vec3::ZERO,
+                rot: Quat::IDENTITY,
+                lv: DVec3::ZERO,
+                av: DVec3::ZERO,
+            });
         let body = |world: &mut World, gid: Option<u64>, at: DVec3| {
             let mut entity = world.spawn((
                 Position(at),
@@ -4133,6 +4190,7 @@ mod pose_write_tests {
         // No input has been acknowledged yet: the bodies take their snapshots
         // as sent, however long ago that was.
         seat_on_newest_snapshot(&mut world, chassis, lunco_core_runtime::SimTick(600));
+        assert!(world.resource::<PredictedStateLog>().0[&1].ring.is_empty());
 
         let position =
             |world: &World, entity: Entity| world.entity(entity).get::<Position>().unwrap().0;
@@ -4168,6 +4226,7 @@ mod pose_write_tests {
             let mut measured = InputLead::default();
             measured.observe(lead);
             world.insert_resource(measured);
+            world.init_resource::<PredictedStateLog>();
             let chassis = world
                 .spawn((
                     Position(DVec3::ZERO),
@@ -4235,7 +4294,7 @@ mod pose_write_tests {
     }
 
     /// The first acknowledgement of an input frame measures how far ahead the
-    /// host is when it takes this client's input; the median of the recent
+    /// host is when it takes this client's input; the newest of the
     /// measurements is the estimate.
     #[test]
     fn an_acknowledged_frame_measures_the_input_lead() {
@@ -4283,17 +4342,7 @@ mod pose_write_tests {
             1.6,
         );
         world.run_system_once(reconcile_owned_prediction).unwrap();
-        assert_eq!(world.resource::<InputLead>().recent.len(), 1);
-
-        let mut lead = InputLead::default();
-        for secs in [0.10, 0.02, 0.03, 0.04, 0.03] {
-            lead.observe(secs);
-        }
-        assert_eq!(lead.secs(), Some(0.03));
-        for _ in 0..INPUT_LEAD_WINDOW {
-            lead.observe(0.07);
-        }
-        assert_eq!(lead.secs(), Some(0.07));
+        assert_eq!(world.resource::<InputLead>().secs(), Some(measured));
     }
 
     /// A joint is out of the solver while neither of its bodies is simulated
@@ -4368,6 +4417,7 @@ mod pose_write_tests {
         });
         world.init_resource::<InterpBuffers>();
         world.init_resource::<InputLead>();
+        world.init_resource::<PredictedStateLog>();
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.add_observer(simulate_on_committed_control);
         let body = |world: &mut World| {
