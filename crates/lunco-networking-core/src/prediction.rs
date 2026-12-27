@@ -12,8 +12,8 @@
 
 use avian3d::physics_transform::{Position, Rotation};
 use avian3d::prelude::{
-    AngularVelocity, Collisions, JointDisabled, LinearVelocity, PhysicsSystems, RigidBody,
-    SubstepCount,
+    AngularVelocity, Collisions, ComputedCenterOfMass, JointDisabled, LinearVelocity,
+    PhysicsSystems, RigidBody, SubstepCount,
 };
 use avian3d::schedule::{Physics, PhysicsSchedule, Substeps};
 use bevy::math::{DQuat, DVec3};
@@ -1067,7 +1067,8 @@ pub fn maintain_owned_locally(
                     last_active,
                     tick.0
                 );
-                start_simulating(&mut commands, e);
+                // This runs between fixed steps: the next one simulates it.
+                start_simulating(&mut commands, e, lunco_core_runtime::SimTick(tick.0 + 1));
             }
             (false, true) => {
                 info!(
@@ -1092,14 +1093,19 @@ fn simulates_owned(owns: bool, last_active: u64, now: u64, lead: &VisualLeadSett
 }
 
 /// Hand a body to this client's solver, starting from the host's newest state
-/// instead of the delayed pose the proxy rendered. The seat is deferred through
+/// instead of the delayed pose the proxy rendered. `first_step` is the tick of
+/// the first fixed step that simulates it here. The seat is deferred through
 /// a world closure so it lands after the `Dynamic` flip; `Position` and
 /// `Rotation` are the physics truth the bridge syncs to `Transform`.
-fn start_simulating(commands: &mut Commands, body: Entity) {
+fn start_simulating(
+    commands: &mut Commands,
+    body: Entity,
+    first_step: lunco_core_runtime::SimTick,
+) {
     commands
         .entity(body)
         .try_insert((lunco_core_session::OwnedLocally, RigidBody::Dynamic));
-    commands.queue(move |world: &mut World| seat_on_newest_snapshot(world, body));
+    commands.queue(move |world: &mut World| seat_on_newest_snapshot(world, body, first_step));
 }
 
 /// Client-only: start simulating a vehicle in the fixed step that commits an
@@ -1166,7 +1172,7 @@ pub fn simulate_on_committed_control(
                 .try_insert((lunco_core_session::OwnedLocally, RigidBody::Dynamic));
         }
     }
-    start_simulating(&mut commands, root);
+    start_simulating(&mut commands, root, *tick);
 }
 
 /// A joint this client keeps out of its solver because it simulates neither of
@@ -1236,17 +1242,74 @@ pub fn solve_joints_of_simulated_body(
     }
 }
 
-/// Seat a body this client takes over, and the articulated links below it, on
-/// the newest state the host sent.
+/// How many measurements [`InputLead`] keeps.
+const INPUT_LEAD_WINDOW: usize = 8;
+
+/// How far ahead of this client's simulation time the host is when it takes
+/// one of this client's inputs, in seconds: the host time of the state its
+/// first step with the input started from, minus the time of the step in which
+/// this client committed the input. It covers the way to the host and the
+/// difference between the two clocks. [`reconcile_owned_prediction`] measures
+/// it from each acknowledged input and [`seat_on_newest_snapshot`] reads it.
+#[derive(Resource, Default)]
+pub struct InputLead {
+    recent: VecDeque<f64>,
+}
+
+impl InputLead {
+    fn observe(&mut self, secs: f64) {
+        self.recent.push_back(secs);
+        while self.recent.len() > INPUT_LEAD_WINDOW {
+            self.recent.pop_front();
+        }
+    }
+
+    /// The median of the recent measurements; `None` until the host has
+    /// acknowledged an input.
+    fn secs(&self) -> Option<f64> {
+        let mut sorted: Vec<f64> = self.recent.iter().copied().collect();
+        sorted.sort_unstable_by(f64::total_cmp);
+        sorted.get(sorted.len() / 2).copied()
+    }
+}
+
+/// A sample's pose after `secs` more of its own motion: the centre of mass
+/// keeps the linear velocity and the body turns about it at the angular
+/// velocity. `com` is the centre of mass in the body's frame.
+fn advanced_pose(sample: &InterpSample, com: Vec3, secs: f64) -> (DVec3, Quat) {
+    let turn = Quat::from_scaled_axis((sample.av * secs).as_vec3());
+    let arm = sample.rot * com;
+    let centre = sample.pos_world.0 + arm.as_dvec3() + sample.lv * secs;
+    (
+        centre - (turn * arm).as_dvec3(),
+        (turn * sample.rot).normalize(),
+    )
+}
+
+/// Seat a vehicle this client starts to simulate, its root and every link, on
+/// the state the host will have when it takes the input that `first_step`
+/// integrates here.
 ///
-/// A body with a snapshot of its own takes that pose and velocity. A link the
-/// host does not replicate (a vehicle wheel) keeps its place on the nearest
-/// body above it that was seated, and moves with it. The vehicle then starts
-/// its local simulation in the host's configuration: suspension travel, steer
-/// angle and link velocities included.
-fn seat_on_newest_snapshot(world: &mut World, root: Entity) {
+/// A body with a snapshot of its own takes that pose and velocity, advanced
+/// along its own motion from the snapshot's time to that state's time: the
+/// snapshot's age plus the measured [`InputLead`], at most
+/// [`INTERP_MAX_EXTRAPOLATION`]. A vehicle at rest is seated where it is. One
+/// that rolls would otherwise start behind the host by its speed times that
+/// time. Before the first measurement a body takes its snapshot as sent. A
+/// link the host does not replicate (a vehicle wheel) keeps its place on the
+/// nearest body above it that was seated, moves with it, and keeps the angular
+/// velocity it had relative to it. The vehicle then starts its local
+/// simulation in the host's configuration: suspension travel, steer angle,
+/// link velocities and wheel roll included.
+fn seat_on_newest_snapshot(
+    world: &mut World,
+    root: Entity,
+    first_step: lunco_core_runtime::SimTick,
+) {
     struct Seat {
         from: (DVec3, Quat),
+        /// Angular velocity the body had as a follower.
+        from_av: DVec3,
         to: (DVec3, Quat),
         lv: DVec3,
         av: DVec3,
@@ -1280,11 +1343,22 @@ fn seat_on_newest_snapshot(world: &mut World, root: Entity) {
     bodies.push((0, root));
     bodies.sort_unstable_by_key(|(depth, body)| (*depth, body.to_bits()));
 
+    // The host time of the state the first step here starts from.
+    let starts_from = world.resource::<InputLead>().secs().map(|lead| {
+        world
+            .resource::<lunco_core_runtime::SimulationTimeline>()
+            .seconds_at(first_step)
+            + lead
+    });
     let mut seated: HashMap<Entity, Seat> = HashMap::new();
     for (_, body) in bodies {
-        let (Some(position), Some(rotation)) = (
+        let (Some(position), Some(rotation), Some(com), Some(from_av)) = (
             world.get::<Position>(body).map(|position| position.0),
             world.get::<Rotation>(body).map(|rotation| rotation.0),
+            world.get::<ComputedCenterOfMass>(body).map(|com| com.0),
+            world
+                .get::<AngularVelocity>(body)
+                .map(|angular| angular.0.as_dvec3()),
         ) else {
             continue;
         };
@@ -1294,9 +1368,13 @@ fn seat_on_newest_snapshot(world: &mut World, root: Entity) {
             .and_then(|buffer| buffer.back())
             .copied();
         let seat = if let Some(sample) = sample {
+            let advance = starts_from.map_or(0.0, |starts_from| {
+                (starts_from - sample.gen_t).clamp(0.0, INTERP_MAX_EXTRAPOLATION)
+            });
             Seat {
                 from: (position, rotation),
-                to: (sample.pos_world.0, sample.rot),
+                from_av,
+                to: advanced_pose(&sample, com, advance),
                 lv: sample.lv,
                 av: sample.av,
             }
@@ -1316,11 +1394,14 @@ fn seat_on_newest_snapshot(world: &mut World, root: Entity) {
             };
             let turn = (carrier.to.1 * carrier.from.1.inverse()).normalize();
             let to = carrier.to.0 + turn.as_dquat() * (position - carrier.from.0);
+            // It keeps the turning it had relative to its carrier: a wheel
+            // that rolled as a follower starts rolling.
             Seat {
                 from: (position, rotation),
+                from_av,
                 to: (to, (turn * rotation).normalize()),
                 lv: carrier.lv + carrier.av.cross(to - carrier.to.0),
-                av: carrier.av,
+                av: carrier.av + turn.as_dquat() * (from_av - carrier.from_av),
             }
         };
         let Ok(mut entity) = world.get_entity_mut(body) else {
@@ -2278,6 +2359,8 @@ fn apply_states(world: &mut World, states: &[(Entity, RbState)]) -> bool {
 pub fn reconcile_owned_prediction(
     buffers: Res<InterpBuffers>,
     registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    timeline: Res<lunco_core_runtime::SimulationTimeline>,
+    mut input_lead: ResMut<InputLead>,
     mut hist: ResMut<PredictedStateLog>,
     mut input_log: ResMut<lunco_core_session::OwnedInputLog>,
     // Desync detection (review N3): every compared snapshot feeds the per-body gauge.
@@ -2333,6 +2416,18 @@ pub fn reconcile_owned_prediction(
         }
         vlog.last_sample = Some(sample.gen_t);
         vlog.last_reconciled = vlog.last_reconciled.max(ack);
+        // The first acknowledgement of a frame places the host's clock against
+        // this client's: the host's first step with the frame started from the
+        // state `input_steps` ticks before this snapshot.
+        if sample.input_steps > 0
+            && let Some(frame) = il.frames.iter().find(|frame| frame.seq == ack)
+        {
+            let started_from =
+                sample.gen_t - f64::from(sample.input_steps) * timeline.secs_per_tick();
+            input_lead.observe(
+                started_from - timeline.seconds_at(lunco_core_runtime::SimTick(frame.tick)),
+            );
+        }
         // Acknowledged frames are done; the acknowledged frame's own step stays
         // as the anchor of the comparison.
         while il.frames.front().is_some_and(|f| f.seq <= ack) {
@@ -3076,6 +3171,7 @@ pub struct PredictionStateLifecycle<'w> {
     clock: Option<ResMut<'w, ProxyPlaybackClock>>,
     visual: Option<ResMut<'w, VisualLeadState>>,
     divergence: Option<ResMut<'w, crate::session::DivergenceStats>>,
+    input_lead: Option<ResMut<'w, InputLead>>,
 }
 impl PredictionStateLifecycle<'_> {
     pub fn reset(&mut self) {
@@ -3096,6 +3192,9 @@ impl PredictionStateLifecycle<'_> {
         }
         if let Some(value) = self.divergence.as_mut() {
             value.bodies.clear();
+        }
+        if let Some(value) = self.input_lead.as_mut() {
+            **value = InputLead::default();
         }
     }
 }
@@ -3138,6 +3237,7 @@ impl Plugin for NetcodePredictionPlugin {
         app.init_resource::<InterpBuffers>();
         app.init_resource::<PredictedStateLog>();
         app.init_resource::<PredictionStep>();
+        app.init_resource::<InputLead>();
         app.init_resource::<ProxyPlaybackClock>();
         // Wire-fed session state this plugin consumes. Only this crate touches
         // these resources, so they remain in the networking adapter.
@@ -3796,6 +3896,7 @@ mod pose_write_tests {
         world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.init_resource::<Messages<lunco_core_session::BodyPoseCorrected>>();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<InputLead>();
         world.init_resource::<PredictedStateLog>();
         world.init_resource::<lunco_core_session::OwnedInputLog>();
         world.init_resource::<crate::session::DivergenceStats>();
@@ -3971,12 +4072,15 @@ mod pose_write_tests {
     fn a_takeover_seats_the_links_on_the_hosts_state() {
         let mut world = World::new();
         world.init_resource::<InterpBuffers>();
-        let mut body = |world: &mut World, gid: Option<u64>, at: DVec3| {
+        world.init_resource::<InputLead>();
+        world.init_resource::<lunco_core_runtime::SimulationTimeline>();
+        let body = |world: &mut World, gid: Option<u64>, at: DVec3| {
             let mut entity = world.spawn((
                 Position(at),
                 Rotation::default(),
                 LinearVelocity::default(),
                 AngularVelocity::default(),
+                ComputedCenterOfMass::default(),
             ));
             if let Some(gid) = gid {
                 entity.insert(lunco_core::GlobalEntityId::from_raw(gid));
@@ -4019,8 +4123,16 @@ mod pose_write_tests {
         // The host has the chassis 2 m on and the slider pressed in by 0.03 m.
         sample(1, DVec3::new(2.0, 1.0, 0.0), DVec3::X);
         sample(2, DVec3::new(3.0, 0.53, 0.0), DVec3::X);
+        world
+            .entity_mut(slider)
+            .insert(AngularVelocity(Vec3::Z * 0.5));
+        world
+            .entity_mut(wheel)
+            .insert(AngularVelocity(Vec3::Z * 5.5));
 
-        seat_on_newest_snapshot(&mut world, chassis);
+        // No input has been acknowledged yet: the bodies take their snapshots
+        // as sent, however long ago that was.
+        seat_on_newest_snapshot(&mut world, chassis, lunco_core_runtime::SimTick(600));
 
         let position =
             |world: &World, entity: Entity| world.entity(entity).get::<Position>().unwrap().0;
@@ -4031,7 +4143,157 @@ mod pose_write_tests {
             world.entity(wheel).get::<LinearVelocity>().unwrap().0,
             Vec3::X
         );
+        // The wheel rolled at 5 rad/s on a slider that turned at 0.5 rad/s as a
+        // follower; the host has the slider not turning.
+        assert_eq!(
+            world.entity(wheel).get::<AngularVelocity>().unwrap().0,
+            Vec3::Z * 5.0
+        );
         assert_eq!(position(&world, other), DVec3::new(9.0, 0.3, 0.0));
+    }
+
+    /// A vehicle taken over while it moves starts where the host will have it
+    /// when it takes the input: the snapshot advanced by its age and the
+    /// measured input lead, the body turning about its centre of mass. The
+    /// advance is limited, and a body at rest stays on its snapshot.
+    #[test]
+    fn a_takeover_of_a_moving_vehicle_starts_where_the_host_takes_the_input() {
+        let timeline = lunco_core_runtime::SimulationTimeline::default();
+        let tick = lunco_core_runtime::SimTick(60);
+        let now = timeline.seconds_at(tick);
+        let seat = |sample_age: f64, lead: f64, lv: DVec3, av: DVec3| {
+            let mut world = World::new();
+            world.init_resource::<InterpBuffers>();
+            world.init_resource::<lunco_core_runtime::SimulationTimeline>();
+            let mut measured = InputLead::default();
+            measured.observe(lead);
+            world.insert_resource(measured);
+            let chassis = world
+                .spawn((
+                    Position(DVec3::ZERO),
+                    Rotation::default(),
+                    LinearVelocity::default(),
+                    AngularVelocity::default(),
+                    ComputedCenterOfMass(Vec3::X),
+                    lunco_core::GlobalEntityId::from_raw(1),
+                    lunco_core_session::ArticulatedVehicle,
+                ))
+                .id();
+            world
+                .resource_mut::<InterpBuffers>()
+                .0
+                .entry(1)
+                .or_default()
+                .push_back(InterpSample {
+                    gen_t: now - sample_age,
+                    pos: Vec3::ZERO,
+                    rot: Quat::IDENTITY,
+                    pos_world: GridPos(DVec3::new(2.0, 1.0, 0.0)),
+                    lv,
+                    av,
+                    last_input_seq: 0,
+                    input_steps: 0,
+                });
+            seat_on_newest_snapshot(&mut world, chassis, tick);
+            let chassis = world.entity(chassis);
+            (
+                chassis.get::<Position>().unwrap().0,
+                chassis.get::<Rotation>().unwrap().0,
+                chassis.get::<LinearVelocity>().unwrap().0,
+            )
+        };
+
+        // 0.05 s old and 0.05 s of lead at 3 m/s: 0.3 m on, velocity kept.
+        let (position, rotation, velocity) = seat(0.05, 0.05, DVec3::X * 3.0, DVec3::ZERO);
+        assert!(
+            (position - DVec3::new(2.3, 1.0, 0.0)).length() < 1e-9,
+            "{position}"
+        );
+        assert_eq!(rotation, Quat::IDENTITY);
+        assert_eq!(velocity, Vec3::X * 3.0);
+
+        // Turning at 1 rad/s about a centre of mass 1 m ahead of the origin:
+        // the centre stays, the origin swings around it.
+        let (position, rotation, _) = seat(0.05, 0.05, DVec3::ZERO, DVec3::Y);
+        let turn = Quat::from_rotation_y(0.1);
+        assert!(rotation.angle_between(turn) < 1e-6);
+        let expected = DVec3::new(3.0, 1.0, 0.0) - (turn * Vec3::X).as_dvec3();
+        assert!((position - expected).length() < 1e-6, "{position}");
+
+        // A snapshot that old is advanced by the limit only.
+        let (position, _, _) = seat(2.0, 0.05, DVec3::X * 3.0, DVec3::ZERO);
+        let limit = 2.0 + 3.0 * INTERP_MAX_EXTRAPOLATION;
+        assert!((position.x - limit).abs() < 1e-9, "{position}");
+
+        // A client whose clock runs ahead of the host's does not move it back.
+        let (position, _, _) = seat(0.0, -0.05, DVec3::X * 3.0, DVec3::ZERO);
+        assert_eq!(position, DVec3::new(2.0, 1.0, 0.0));
+
+        // At rest it stays on its snapshot.
+        let (position, _, _) = seat(0.05, 0.05, DVec3::ZERO, DVec3::ZERO);
+        assert_eq!(position, DVec3::new(2.0, 1.0, 0.0));
+    }
+
+    /// The first acknowledgement of an input frame measures how far ahead the
+    /// host is when it takes this client's input; the median of the recent
+    /// measurements is the estimate.
+    #[test]
+    fn an_acknowledged_frame_measures_the_input_lead() {
+        let gid = 0x00DD_0002u64;
+        let (mut world, _) = held_input_world(gid, 2.0);
+        let timeline = lunco_core_runtime::SimulationTimeline::default();
+        // Seq 1 was committed in the step of tick 30. The host's snapshot of
+        // tick 46 has integrated it for ten steps: its first step with the
+        // frame started from the state of tick 36, six ticks ahead.
+        world
+            .resource_mut::<lunco_core_session::OwnedInputLog>()
+            .0
+            .get_mut(&gid)
+            .unwrap()
+            .frames
+            .push_back(lunco_core_session::InputFrame {
+                seq: 1,
+                tick: 30,
+                producer: lunco_command_contracts::SessionId(7),
+                action: lunco_core_session::PortControlAction::Writes(Vec::new()),
+                control_levels: Vec::new(),
+                input_values: Vec::new(),
+            });
+        assert_eq!(world.resource::<InputLead>().secs(), None);
+        held_input_snapshot(
+            &mut world,
+            gid,
+            timeline.seconds_at(lunco_core_runtime::SimTick(46)),
+            10,
+            1.4,
+        );
+        world.run_system_once(reconcile_owned_prediction).unwrap();
+        let measured = world.resource::<InputLead>().secs().unwrap();
+        assert!(
+            (measured - 6.0 * timeline.secs_per_tick()).abs() < 1e-9,
+            "{measured}"
+        );
+
+        // A later snapshot of the same frame is no new measurement.
+        held_input_snapshot(
+            &mut world,
+            gid,
+            timeline.seconds_at(lunco_core_runtime::SimTick(49)),
+            12,
+            1.6,
+        );
+        world.run_system_once(reconcile_owned_prediction).unwrap();
+        assert_eq!(world.resource::<InputLead>().recent.len(), 1);
+
+        let mut lead = InputLead::default();
+        for secs in [0.10, 0.02, 0.03, 0.04, 0.03] {
+            lead.observe(secs);
+        }
+        assert_eq!(lead.secs(), Some(0.03));
+        for _ in 0..INPUT_LEAD_WINDOW {
+            lead.observe(0.07);
+        }
+        assert_eq!(lead.secs(), Some(0.07));
     }
 
     /// A joint is out of the solver while neither of its bodies is simulated
@@ -4105,6 +4367,8 @@ mod pose_write_tests {
             ..Default::default()
         });
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<InputLead>();
+        world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.add_observer(simulate_on_committed_control);
         let body = |world: &mut World| {
             world
@@ -4319,6 +4583,70 @@ mod pose_write_tests {
         );
     }
 
+    /// A snapshot's rotation crosses the wire as a raw quaternion. One that is
+    /// not a unit quaternion is not buffered and holds physics.
+    #[test]
+    fn a_snapshot_with_a_rotation_that_is_not_unit_holds_physics() {
+        use crate::session::{IncomingSnapshots, SnapshotSample};
+
+        let mut world = World::new();
+        world.init_resource::<lunco_core_runtime::SimulationTimeline>();
+        world.init_resource::<InterpBuffers>();
+        world.init_resource::<IncomingSnapshots>();
+        world.init_resource::<Time<Fixed>>();
+        world.init_resource::<ProxyPlaybackClock>();
+        world.init_resource::<lunco_physics::PhysicsHolds>();
+        let sample = |r: [f32; 4]| SnapshotSample {
+            gid: 7,
+            tick: 12,
+            t: [1.0, 0.0, 0.0],
+            r,
+            lv: [0.0; 3],
+            av: [0.0; 3],
+            last_input_seq: 0,
+            input_steps: 0,
+            pos: [1.0, 0.0, 0.0],
+        };
+        for rotation in [[0.0; 4], [0.0, 0.0, 0.0, 2.0], [f32::NAN, 0.0, 0.0, 1.0]] {
+            world
+                .resource_mut::<lunco_physics::PhysicsHolds>()
+                .set(lunco_physics::PhysicsHolds::SAFETY_FAILURE, false);
+            world
+                .resource_mut::<IncomingSnapshots>()
+                .0
+                .push(sample(rotation));
+            world.run_system_once(ingest_snapshots).unwrap();
+            assert!(
+                world
+                    .resource::<lunco_physics::PhysicsHolds>()
+                    .holds(lunco_physics::PhysicsHolds::SAFETY_FAILURE),
+                "{rotation:?}"
+            );
+            assert!(
+                world
+                    .resource::<InterpBuffers>()
+                    .0
+                    .get(&7)
+                    .is_none_or(VecDeque::is_empty)
+            );
+            world.resource_mut::<IncomingSnapshots>().0.clear();
+        }
+        world
+            .resource_mut::<lunco_physics::PhysicsHolds>()
+            .set(lunco_physics::PhysicsHolds::SAFETY_FAILURE, false);
+        world
+            .resource_mut::<IncomingSnapshots>()
+            .0
+            .push(sample(Quat::from_rotation_x(0.3).to_array()));
+        world.run_system_once(ingest_snapshots).unwrap();
+        assert!(
+            !world
+                .resource::<lunco_physics::PhysicsHolds>()
+                .holds(lunco_physics::PhysicsHolds::SAFETY_FAILURE)
+        );
+        assert_eq!(world.resource::<InterpBuffers>().0[&7].len(), 1);
+    }
+
     /// Phase B: a `PredictedDynamic` prop that has grossly diverged from authority
     /// is hard-snapped to the authoritative pose AND has its velocity seated, so it
     /// stops re-diverging.
@@ -4463,6 +4791,8 @@ mod pose_write_tests {
         world.init_resource::<PredictedStateLog>();
         world.init_resource::<lunco_core_session::OwnedInputLog>();
         world.init_resource::<crate::session::DivergenceStats>();
+        world.init_resource::<lunco_core_runtime::SimulationTimeline>();
+        world.init_resource::<InputLead>();
         let e = world
             .spawn((
                 Transform::from_xyz(present_x, 0.0, 0.0),
@@ -4589,6 +4919,8 @@ mod pose_write_tests {
     fn stale_ack_from_a_previous_owner_does_not_kill_reconciliation() {
         let mut world = World::new();
         world.init_resource::<InterpBuffers>();
+        world.init_resource::<InputLead>();
+        world.init_resource::<lunco_core_runtime::SimulationTimeline>();
         world.init_resource::<PredictedStateLog>();
         world.init_resource::<lunco_core_session::OwnedInputLog>();
         world.init_resource::<crate::session::DivergenceStats>();

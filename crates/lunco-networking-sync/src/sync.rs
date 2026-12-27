@@ -163,32 +163,14 @@ fn snapshot_entry_in_frame(
     }
 }
 
-/// Largest deviation of a received rotation's squared length from one. A
-/// sender's normalized f32 quaternion is within 1e-6.
-const SNAPSHOT_ROTATION_UNIT_TOLERANCE: f32 = 1.0e-4;
-
-/// Convert a received entry into this peer's active physics frame. `None` for
-/// an entry that must not reach the solver: a value that is not finite, or a
-/// rotation that is not a unit quaternion.
 fn snapshot_sample_in_active_frame(
     entry: SnapshotEntry,
     tick: u64,
     transform: lunco_spatial::coords::GridFrameTransform,
-) -> Option<SnapshotSample> {
-    let wire_rotation = Quat::from_array(entry.rotation);
-    let finite = wire_rotation.is_finite()
-        && [entry.position_m, entry.lv, entry.av]
-            .iter()
-            .flatten()
-            .all(|value| value.is_finite());
-    if !finite || (wire_rotation.length_squared() - 1.0).abs() > SNAPSHOT_ROTATION_UNIT_TOLERANCE {
-        return None;
-    }
+) -> SnapshotSample {
     let position = transform.transform_position(DVec3::from_array(entry.position_m));
-    let rotation = transform
-        .transform_rotation(wire_rotation.as_dquat())
-        .normalize();
-    Some(SnapshotSample {
+    let rotation = transform.transform_rotation(Quat::from_array(entry.rotation).as_dquat());
+    SnapshotSample {
         gid: entry.gid,
         tick,
         t: position.as_vec3().to_array(),
@@ -202,7 +184,7 @@ fn snapshot_sample_in_active_frame(
         last_input_seq: entry.last_input_seq,
         input_steps: entry.input_steps,
         pos: position.to_array(),
-    })
+    }
 }
 
 /// Host → clients: instantiate this catalog entry locally pinned to the
@@ -1823,17 +1805,16 @@ pub fn drain_sync_inbox(
                     continue;
                 };
                 for entry in s.entries {
-                    let (gid, acked) = (entry.gid, entry.last_input_seq);
-                    let Some(sample) =
-                        snapshot_sample_in_active_frame(entry, s.tick, frame_transform)
-                    else {
-                        error_once!(
-                            "snapshot entry for gid {gid} is not finite or its rotation is not a unit quaternion; dropping entry"
-                        );
-                        continue;
-                    };
-                    ctx.unacked_control.acknowledge(gid, acked);
-                    ctx.scenario.snapshots.0.push(sample);
+                    ctx.unacked_control
+                        .acknowledge(entry.gid, entry.last_input_seq);
+                    ctx.scenario
+                        .snapshots
+                        .0
+                        .push(snapshot_sample_in_active_frame(
+                            entry,
+                            s.tick,
+                            frame_transform,
+                        ));
                 }
             }
             SyncEnvelope::Spawn(spawn) => {
@@ -4532,7 +4513,7 @@ mod codec_roundtrip {
             7,
             host_to_semantic,
         );
-        let sample = snapshot_sample_in_active_frame(entry, 123, semantic_to_client).unwrap();
+        let sample = snapshot_sample_in_active_frame(entry, 123, semantic_to_client);
 
         let expected_position = semantic_to_client
             .transform_position(host_to_semantic.transform_position(host_position));
@@ -4556,45 +4537,6 @@ mod codec_roundtrip {
         assert_eq!(sample.last_input_seq, 91);
         assert_eq!(sample.input_steps, 7);
         assert_eq!(sample.tick, 123);
-    }
-
-    /// A received entry whose rotation is not a unit quaternion, or that holds
-    /// a value that is not finite, does not become a sample.
-    #[test]
-    fn a_malformed_snapshot_entry_is_refused() {
-        let identity = lunco_spatial::coords::GridFrameTransform {
-            translation: DVec3::ZERO,
-            rotation: DQuat::IDENTITY,
-        };
-        let entry = SnapshotEntry {
-            gid: 3,
-            position_m: [1.0, 2.0, 3.0],
-            rotation: Quat::from_rotation_x(0.3).to_array(),
-            lv: [0.0; 3],
-            av: [0.0; 3],
-            last_input_seq: 0,
-            input_steps: 0,
-        };
-        let sample =
-            |entry: &SnapshotEntry| snapshot_sample_in_active_frame(entry.clone(), 1, identity);
-        assert_eq!(sample(&entry).unwrap().r, entry.rotation);
-        for rotation in [[0.0; 4], [0.0, 0.0, 0.0, 2.0], [f32::NAN, 0.0, 0.0, 1.0]] {
-            assert!(
-                sample(&SnapshotEntry {
-                    rotation,
-                    ..entry.clone()
-                })
-                .is_none(),
-                "{rotation:?}"
-            );
-        }
-        assert!(
-            sample(&SnapshotEntry {
-                lv: [f64::INFINITY, 0.0, 0.0],
-                ..entry.clone()
-            })
-            .is_none()
-        );
     }
 
     #[test]

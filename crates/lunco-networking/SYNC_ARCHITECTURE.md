@@ -268,9 +268,16 @@ Shape:
     The vehicle joins this set in the fixed step that commits an active input
     for it (`simulate_on_committed_control`, on `PortControlCommitted`), so the
     client's model, links and contacts take the input in the same step of the
-    input's life as the host's. It starts from the host's newest state
-    (`seat_on_newest_snapshot`): a link with a snapshot takes it, and a wheel
-    the host does not replicate keeps its place on the link that carries it.
+    input's life as the host's. It starts from the state the host will have
+    when it takes that input (`seat_on_newest_snapshot`). A link with a
+    snapshot takes it, advanced along its own motion by the snapshot's age plus
+    the `InputLead`: how far ahead the host is when it takes one of this
+    client's inputs, measured from each acknowledged input frame (the median
+    of the last eight). A vehicle at rest is seated where it is; one taken
+    over while it rolls at 0.5 m/s starts within 0.3 mm of the host's state
+    instead of 12 mm behind it. Until an input has been acknowledged a link
+    takes its snapshot as sent. A wheel the host does not replicate keeps its
+    place on the link that carries it and the roll it had as a follower.
     `maintain_owned_locally` hands the vehicle back once it has come to rest.
   - *Predicted props & all remote rovers* (`PredictedDynamic`): run local avian
     `Dynamic`, **state**-reconciled per snapshot (no input seq). Remote rovers are
@@ -281,7 +288,8 @@ Shape:
     A joint between two bodies this client does not simulate stays out of its
     solver (`hold_followed_joints`), so a followed vehicle's links rest on the
     host's poses, and an unreplicated wheel is placed on the link that carries
-    it (`reconstruct_proxy_wheels`).
+    it (`reconstruct_proxy_wheels`) with that link's velocity at the hub and
+    the roll the host's chassis motion gives.
 - **Correction = physics-space, never render-space.** A reconciler that diverges
   does **not** seat the pose or touch `Transform`. It parks the delta in a
   `PendingCorrection` component; `drain_pending_corrections` (FixedUpdate, pre-solve)
@@ -381,10 +389,10 @@ that tick, and it does not start in a faulted simulation.
   the batch's semantic frame. Nothing is quantized, because a client that takes
   a vehicle over starts its own simulation from these values: a rotation that
   is 2 mrad off tilts the vehicle on its wheels and turns a 9 m drive 40 mm to
-  the side. A received entry that is not finite, or whose rotation is not a
-  unit quaternion, is dropped with an error and does not reach the solver. A
-  batch holds at most `MAX_SNAPSHOT_ENTRIES` entries so that it fits one
-  transport fragment.
+  the side. `ingest_snapshots` checks every received sample before it buffers
+  it: a value that is not finite, or a rotation that is not a unit quaternion,
+  raises `network-physics-state-invalid` and holds physics. A batch holds at
+  most `MAX_SNAPSHOT_ENTRIES` entries so that it fits one transport fragment.
 - **A body at rest is sent as at rest.** A sleeping body keeps its last
   velocity in its components, and the solver does not integrate it. Its snapshot
   carries zero velocity, and the change key (`pose_digest`) includes whether the

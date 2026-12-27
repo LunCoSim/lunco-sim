@@ -4352,6 +4352,40 @@ fn proxy_wheel_pose(
     (pos, rot)
 }
 
+/// Rolling rate (rad/s, positive for forward travel) of a followed wheel whose
+/// hub is at `hub`, from the motion of the vehicle's chassis that the host
+/// sent.
+fn proxy_wheel_roll_rate(
+    motion: &lunco_core_session::ReplicatedChassisMotion,
+    (chassis_pos, chassis_rot, chassis_com): (&Position, &Rotation, &ComputedCenterOfMass),
+    hub: DVec3,
+    wheel_rot: DQuat,
+    radius: f64,
+) -> Option<f64> {
+    let hub_vel = body_point_velocity(
+        motion.lin,
+        motion.ang,
+        GridPos(hub),
+        GridPos(chassis_pos.0),
+        GridRot(chassis_rot.0.as_dquat()),
+        chassis_com.0.as_dvec3(),
+    );
+    wheel_roll_rate(hub_vel, VehicleFrame::forward(GridRot(wheel_rot)), radius)
+}
+
+/// Angular velocity, relative to the body that carries it, of a wheel that
+/// rolls at `roll_rate` (rad/s, positive for forward travel): about `axle`, in
+/// the sense that moves the top of the wheel forward. Zero for an axle that
+/// lies in the plane of `up` and `forward`, about which nothing can roll.
+fn rolling_spin(axle: DVec3, forward: DVec3, up: DVec3, roll_rate: f64) -> DVec3 {
+    let sense = axle.dot(up.cross(forward));
+    if sense == 0.0 {
+        DVec3::ZERO
+    } else {
+        axle * (roll_rate * sense.signum())
+    }
+}
+
 /// Client-only: place a followed vehicle's wheels on the bodies that carry them.
 ///
 /// The host does not replicate a wheel body. It replicates the link the wheel
@@ -4359,8 +4393,15 @@ fn proxy_wheel_pose(
 /// the wheel's pose in that link's frame is authored ([`WheelBodyMount`]). The
 /// wheel is therefore a kinematic follower of its carrier: it travels with the
 /// suspension and turns with the steering, and its collider is where the host's
-/// wheel is. The roll about the axle is display state
-/// (`animate_proxy_physical_wheels`).
+/// wheel is. The displayed roll about the axle is
+/// `animate_proxy_physical_wheels`'.
+///
+/// The wheel also gets its own velocity. Its linear velocity is the carrier's
+/// at the hub, so the solver's step moves it along with its carrier instead of
+/// leaving it one step behind. Its angular velocity is the carrier's plus the
+/// roll the host's chassis motion gives, so a client that takes the vehicle
+/// over starts with wheels that already turn at the ground's speed. Before
+/// the host has sent a chassis motion, the wheel only turns with its carrier.
 ///
 /// Runs only on a **client**, only for wheels of a vehicle whose chassis and
 /// carrier are kinematic; the host and the vehicle this client simulates run
@@ -4374,20 +4415,39 @@ fn reconstruct_proxy_wheels(
     // replicated proxies to reconstruct, so no-op instead of panicking on a missing
     // resource. Only `NetworkRole::Client` does work here anyway.
     role: Option<Res<lunco_core_session::NetworkRole>>,
-    q_chassis: Query<&RigidBody, (With<lunco_core::MobilityRoot>, Without<PhysicalWheel>)>,
-    q_bodies: Query<(&RigidBody, &Position, &Rotation), Without<PhysicalWheel>>,
+    q_chassis: Query<
+        (
+            &RigidBody,
+            &Position,
+            &Rotation,
+            &ComputedCenterOfMass,
+            Option<&lunco_core_session::ReplicatedChassisMotion>,
+        ),
+        (With<lunco_core::MobilityRoot>, Without<PhysicalWheel>),
+    >,
+    q_bodies: Query<
+        (
+            &RigidBody,
+            &Position,
+            &Rotation,
+            &LinearVelocity,
+            &AngularVelocity,
+            &ComputedCenterOfMass,
+        ),
+        Without<PhysicalWheel>,
+    >,
     mut q_wheels: Query<
         (
             Entity,
+            &PhysicalWheel,
             &lunco_mobility::WheelBodyMount,
             &RigidBody,
             &mut Position,
             &mut Rotation,
+            &mut LinearVelocity,
+            &mut AngularVelocity,
         ),
-        (
-            With<PhysicalWheel>,
-            Without<lunco_core_session::OwnedLocally>,
-        ),
+        Without<lunco_core_session::OwnedLocally>,
     >,
     q_parents: Query<&ChildOf>,
     mut commands: Commands,
@@ -4396,8 +4456,10 @@ fn reconstruct_proxy_wheels(
     if !matches!(*role, lunco_core_session::NetworkRole::Client) {
         return;
     }
-    for (e, mount, rb, mut pos, mut rot) in q_wheels.iter_mut() {
-        let Ok((carrier_rb, carrier_pos, carrier_rot)) = q_bodies.get(mount.body) else {
+    for (e, wheel, mount, rb, mut pos, mut rot, mut lin, mut ang) in q_wheels.iter_mut() {
+        let Ok((carrier_rb, carrier_pos, carrier_rot, carrier_lin, carrier_ang, carrier_com)) =
+            q_bodies.get(mount.body)
+        else {
             continue;
         };
         if !matches!(carrier_rb, RigidBody::Kinematic) {
@@ -4413,7 +4475,7 @@ fn reconstruct_proxy_wheels(
             };
             cursor = parent;
         };
-        let Some(chassis_rb) = root else {
+        let Some((chassis_rb, chassis_pos, chassis_rot, chassis_com, motion)) = root else {
             continue;
         };
         if !matches!(chassis_rb, RigidBody::Kinematic) {
@@ -4425,6 +4487,28 @@ fn reconstruct_proxy_wheels(
         let (p, q) = proxy_wheel_pose(carrier_pos.0, carrier_rot.0.as_dquat(), &mount.local);
         pos.0 = p;
         rot.0 = q.as_quat();
+        let carrier_centre = carrier_pos.0 + carrier_rot.0.as_dquat() * carrier_com.0.as_dvec3();
+        let carrier_turn = carrier_ang.0.as_dvec3();
+        lin.0 = (carrier_lin.0.as_dvec3() + carrier_turn.cross(p - carrier_centre)).as_vec3();
+        let roll = motion
+            .and_then(|motion| {
+                proxy_wheel_roll_rate(
+                    motion,
+                    (chassis_pos, chassis_rot, chassis_com),
+                    p,
+                    q,
+                    f64::from(wheel.wheel_radius),
+                )
+            })
+            .map_or(DVec3::ZERO, |rate| {
+                rolling_spin(
+                    q * wheel.axis_rot.as_dquat() * DVec3::Y,
+                    VehicleFrame::forward(GridRot(q)),
+                    chassis_rot.0.as_dquat() * DVec3::Y,
+                    rate,
+                )
+            });
+        ang.0 = (carrier_turn + roll).as_vec3();
     }
 }
 
@@ -4512,22 +4596,17 @@ fn animate_proxy_physical_wheels(
             // wheel look like a valid simulation state.
             continue;
         };
-        let (vlin, vang) = (motion.lin, motion.ang);
         // The hub in the Avian cell-local frame, where `reconstruct_proxy_wheels`
-        // places the wheel body.
-        let chassis_pos = GridPos(pos.0);
+        // places the wheel body. The chassis velocity is the host's: ground
+        // speed of the hub along the wheel's forward axis gives the rolling rate.
         let (hub_pos, _) = proxy_wheel_pose(carrier_pos.0, carrier_rot.0.as_dquat(), &mount.local);
-        let hub_pos = GridPos(hub_pos);
-        let hub_vel = body_point_velocity(
-            vlin,
-            vang,
+        let Some(w) = proxy_wheel_roll_rate(
+            motion,
+            (pos, rot, center_of_mass),
             hub_pos,
-            chassis_pos,
-            GridRot(rot.0.as_dquat()),
-            center_of_mass.0.as_dvec3(),
-        );
-        let forward = VehicleFrame::forward(GridRot(wheel_rot.0.as_dquat()));
-        let Some(w) = wheel_roll_rate(hub_vel, forward, wheel.wheel_radius as f64) else {
+            wheel_rot.0.as_dquat(),
+            f64::from(wheel.wheel_radius),
+        ) else {
             continue;
         };
 
@@ -6947,6 +7026,23 @@ mod proxy_wheel_tests {
         let (p, q) = super::proxy_wheel_pose(DVec3::ZERO, DQuat::IDENTITY, &mount);
         assert!((p - mount.translation).length() < 1e-12, "p={p:?}");
         assert!(q.angle_between(mount.rotation) < 1e-12, "q={q:?}");
+    }
+
+    /// A rolling wheel turns about its axle in the sense that moves its top
+    /// forward, whichever way the axle is authored, so the contact point is at
+    /// rest on the ground.
+    #[test]
+    fn a_rolling_wheel_spins_with_its_contact_at_rest() {
+        let (forward, up, radius, speed) = (DVec3::NEG_Z, DVec3::Y, 0.4, 2.0);
+        for axle in [DVec3::X, DVec3::NEG_X] {
+            let spin = super::rolling_spin(axle, forward, up, speed / radius);
+            let contact_velocity = forward * speed + spin.cross(-up * radius);
+            assert!(
+                contact_velocity.length() < 1e-12,
+                "{axle}: {contact_velocity}"
+            );
+        }
+        assert_eq!(super::rolling_spin(up, forward, up, 5.0), DVec3::ZERO);
     }
 
     #[test]
