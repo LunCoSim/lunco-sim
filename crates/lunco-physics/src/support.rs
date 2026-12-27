@@ -57,6 +57,17 @@ pub struct PhysicsJointLink {
     pub body1: Entity,
 }
 
+/// Matches a joint that a physics owner keeps out of the solver: a readiness
+/// hold, an object pause, or an admission that has not activated it yet. An
+/// owner outside this crate that disabled a joint for its own reason leaves
+/// `JointDisabled` in place while this matches; the physics owner removes it.
+pub type JointHeldByPhysics = Or<(
+    With<crate::readiness::FrozenJointForReadiness>,
+    With<crate::escape::PhysicsObjectPaused>,
+    With<PhysicsJointPending>,
+    With<PhysicsJointPrepared>,
+)>;
+
 /// Requests the physics bridge to retire a live joint through its native
 /// constraint lifecycle.
 ///

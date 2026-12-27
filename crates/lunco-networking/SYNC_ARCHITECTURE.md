@@ -278,6 +278,10 @@ Shape:
   - *Everything else* (interpolated proxies): kinematic, **velocity-driven** toward
     the snapshot curve each tick (not teleported), so their motion enters contact
     resolution. Cosim-opaque bodies (`NotPredictable`) are never predicted (Gap C).
+    A joint between two bodies this client does not simulate stays out of its
+    solver (`hold_followed_joints`), so a followed vehicle's links rest on the
+    host's poses, and an unreplicated wheel is placed on the link that carries
+    it (`reconstruct_proxy_wheels`).
 - **Correction = physics-space, never render-space.** A reconciler that diverges
   does **not** seat the pose or touch `Transform`. It parks the delta in a
   `PendingCorrection` component; `drain_pending_corrections` (FixedUpdate, pre-solve)

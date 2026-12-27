@@ -12,7 +12,8 @@
 
 use avian3d::physics_transform::{Position, Rotation};
 use avian3d::prelude::{
-    AngularVelocity, Collisions, LinearVelocity, PhysicsSystems, RigidBody, SubstepCount,
+    AngularVelocity, Collisions, JointDisabled, LinearVelocity, PhysicsSystems, RigidBody,
+    SubstepCount,
 };
 use avian3d::schedule::{Physics, PhysicsSchedule, Substeps};
 use bevy::math::{DQuat, DVec3};
@@ -1166,6 +1167,73 @@ pub fn simulate_on_committed_control(
         }
     }
     start_simulating(&mut commands, root);
+}
+
+/// A joint this client keeps out of its solver because it simulates neither of
+/// the joint's bodies.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct FollowedJoint;
+
+/// Client-only: keep a joint out of the solver while this client simulates
+/// neither of its bodies.
+///
+/// The bodies of a followed vehicle are kinematic and take their poses from the
+/// host's snapshots, where the host has already solved the joints between them.
+/// The solver gives two kinematic bodies their own masses, so a joint solved
+/// again here moves both off those poses: a suspension spring extends to its
+/// unloaded length.
+///
+/// A joint another owner keeps disabled is left to that owner. A joint that
+/// owner enables while its bodies are still followed is taken on the next step.
+/// [`solve_joints_of_simulated_body`] gives the joint back.
+pub fn hold_followed_joints(
+    q_joints: Query<(Entity, &lunco_physics::PhysicsJointLink), Without<JointDisabled>>,
+    q_bodies: Query<&RigidBody>,
+    mut commands: Commands,
+) {
+    for (joint, link) in &q_joints {
+        let modes = [link.body0, link.body1].map(|body| q_bodies.get(body).ok());
+        let simulated = modes
+            .iter()
+            .any(|mode| mode.is_some_and(RigidBody::is_dynamic));
+        let followed = modes
+            .iter()
+            .any(|mode| mode.is_some_and(RigidBody::is_kinematic));
+        if followed && !simulated {
+            commands
+                .entity(joint)
+                .try_insert((JointDisabled, FollowedJoint));
+        }
+    }
+}
+
+/// Give a body's joints back to the solver when the body becomes dynamic.
+///
+/// It runs with the change itself, so a vehicle taken over in a fixed step has
+/// its joints enabled for that step's actuators and solver
+/// ([`simulate_on_committed_control`]). A joint a physics owner also holds
+/// stays disabled for that owner ([`lunco_physics::JointHeldByPhysics`]).
+pub fn solve_joints_of_simulated_body(
+    inserted: On<Insert<RigidBody>>,
+    q_bodies: Query<&RigidBody>,
+    q_joints: Query<(Entity, &lunco_physics::PhysicsJointLink), With<FollowedJoint>>,
+    q_held: Query<(), lunco_physics::JointHeldByPhysics>,
+    mut commands: Commands,
+) {
+    let body = inserted.entity;
+    if !q_bodies.get(body).is_ok_and(RigidBody::is_dynamic) {
+        return;
+    }
+    for (joint, link) in &q_joints {
+        if link.body0 != body && link.body1 != body {
+            continue;
+        }
+        let mut joint_commands = commands.entity(joint);
+        joint_commands.try_remove::<FollowedJoint>();
+        if !q_held.contains(joint) {
+            joint_commands.try_remove::<JointDisabled>();
+        }
+    }
 }
 
 /// Seat a body this client takes over, and the articulated links below it, on
@@ -2973,8 +3041,8 @@ pub fn drain_pending_corrections(
 /// - **static** colliders (the ground) — never move;
 /// - **runtime spawns** (`SkipContentStamp`) — already tagged at spawn time;
 /// - **USD opt-outs** (`NetExcluded`) — `lunco:net:replicate = false` / `authority = "local"`,
-///   and every vehicle wheel: the client reconstructs a proxy wheel's pose from its
-///   chassis (rigid axle ⇒ fixed mount + derived steer + cosmetic spin), saving ~4
+///   and every vehicle wheel: the client places a followed vehicle's wheel on the
+///   replicated body that carries it and derives the displayed roll, saving ~4
 ///   wheel poses/tick/rover. See `lunco-usd-sim::reconstruct_proxy_wheels` and
 ///   USD_REPLICATION_POLICY.md.
 pub fn apply_net_replication(
@@ -3134,6 +3202,14 @@ impl Plugin for NetcodePredictionPlugin {
                 .in_set(lunco_core_runtime::NetcodeSet::Predict),
         );
         app.add_observer(simulate_on_committed_control);
+        app.add_observer(solve_joints_of_simulated_body);
+        app.add_systems(
+            FixedPostUpdate,
+            hold_followed_joints
+                .before(PhysicsSystems::First)
+                .run_if(resource_equals(lunco_core_session::NetworkRole::Client))
+                .run_if(lunco_core_runtime::not_rolling_back),
+        );
         // Step 1: velocity-drive kinematic RigidBody proxies toward the snapshot
         // curve in `FixedUpdate`, so it runs BEFORE avian's solver step
         // (`FixedPostUpdate`) and the commanded velocity enters this tick's contact
@@ -3956,6 +4032,60 @@ mod pose_write_tests {
             Vec3::X
         );
         assert_eq!(position(&world, other), DVec3::new(9.0, 0.3, 0.0));
+    }
+
+    /// A joint is out of the solver while neither of its bodies is simulated
+    /// here, and back in it once one is. A joint another owner disabled stays
+    /// that owner's.
+    #[test]
+    fn a_joint_is_solved_only_while_one_of_its_bodies_is_simulated() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.add_observer(solve_joints_of_simulated_body);
+        let body = |world: &mut World, mode: RigidBody| world.spawn(mode).id();
+        let joint = |world: &mut World, body0: Entity, body1: Entity| {
+            world
+                .spawn(lunco_physics::PhysicsJointLink { body0, body1 })
+                .id()
+        };
+        let state = |world: &World, joint: Entity| {
+            let joint = world.entity(joint);
+            (
+                joint.contains::<JointDisabled>(),
+                joint.contains::<FollowedJoint>(),
+            )
+        };
+        let chassis = body(&mut world, RigidBody::Kinematic);
+        let slider = body(&mut world, RigidBody::Kinematic);
+        let ground = body(&mut world, RigidBody::Static);
+        let crate_body = body(&mut world, RigidBody::Dynamic);
+        let suspension = joint(&mut world, chassis, slider);
+        let dock = joint(&mut world, chassis, ground);
+        let tow = joint(&mut world, chassis, crate_body);
+        let paused = joint(&mut world, chassis, slider);
+        world
+            .entity_mut(paused)
+            .insert((JointDisabled, lunco_physics::PhysicsObjectPaused));
+
+        world.run_system_once(hold_followed_joints).unwrap();
+        assert_eq!(state(&world, suspension), (true, true));
+        assert_eq!(state(&world, dock), (true, true));
+        assert_eq!(state(&world, tow), (false, false));
+        assert_eq!(state(&world, paused), (true, false));
+
+        // An object pause lands on a joint this client already holds.
+        world
+            .entity_mut(dock)
+            .insert(lunco_physics::PhysicsObjectPaused);
+        world.entity_mut(chassis).insert(RigidBody::Dynamic);
+        world.flush();
+        assert_eq!(state(&world, suspension), (false, false));
+        assert_eq!(state(&world, dock), (true, false));
+        assert_eq!(state(&world, paused), (true, false));
+
+        world.entity_mut(chassis).insert(RigidBody::Kinematic);
+        world.run_system_once(hold_followed_joints).unwrap();
+        assert_eq!(state(&world, suspension), (true, true));
     }
 
     /// The step that commits an active input for an owned vehicle hands the

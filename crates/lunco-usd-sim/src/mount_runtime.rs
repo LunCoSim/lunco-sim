@@ -94,7 +94,7 @@ pub(super) fn refresh_mounted_physics(
             Option<&mut ForceActuator>,
             Option<&mut TorqueActuator>,
             Option<&mut WheelBodyMount>,
-            Option<&mut PhysicalWheel>,
+            Has<PhysicalWheel>,
             Option<&mut JointedWheelTire>,
             Option<&mut RaycastMassContribution>,
         ),
@@ -170,7 +170,7 @@ pub(super) fn refresh_mounted_physics(
                 if !reader.has_prim(&path) {
                     return Err("mounted USD prim is absent".into());
                 }
-                if (physical.is_some() || tire.is_some()) && wheel.is_none() {
+                if (physical || tire.is_some()) && wheel.is_none() {
                     return Err("physical wheel has lost its authored body mount".into());
                 }
                 let force = force.as_ref().map(|_| {
@@ -187,14 +187,6 @@ pub(super) fn refresh_mounted_physics(
                         relative_to_body(
                             &reader, &path, mount.body, stage_id, &prims, &parents, &previews,
                         )
-                    })
-                    .transpose()?;
-                let vehicle_local = physical
-                    .as_ref()
-                    .map(|_| {
-                        vehicle_mount_transform(&reader, &path)
-                            .map(|(_, local)| local)
-                            .ok_or("physical wheel has no valid enclosing vehicle mount".to_owned())
                     })
                     .transpose()?;
                 let mass_local = mass
@@ -216,9 +208,9 @@ pub(super) fn refresh_mounted_physics(
                         Ok::<_, String>((local, center))
                     })
                     .transpose()?;
-                Ok((force, torque, wheel_local, vehicle_local, mass_local))
+                Ok((force, torque, wheel_local, mass_local))
             })();
-            let (new_force, new_torque, wheel_local, vehicle_local, mass_local) = match update {
+            let (new_force, new_torque, wheel_local, mass_local) = match update {
                 Ok(update) => update,
                 Err(reason) => {
                     report_invalid_mount(&mut commands, &mut faults, entity, &prim.path, reason);
@@ -241,11 +233,6 @@ pub(super) fn refresh_mounted_physics(
             if let (Some(mut old), Some(local)) = (wheel, wheel_local) {
                 if old.local != local {
                     old.local = local;
-                }
-            }
-            if let (Some(mut old), Some(local)) = (physical, vehicle_local) {
-                if old.mount_local != local.translation {
-                    old.mount_local = local.translation;
                 }
             }
             if let (Some(mut old), Some(local)) = (tire, wheel_local) {

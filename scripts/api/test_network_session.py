@@ -11,6 +11,9 @@ The gate checks, through each peer's own API:
   and free of runtime faults;
 - rovers that nobody drives rest on the client where the host has them, also
   across a refresh of their pose;
+- every body of a rover the client follows (chassis, suspension, knuckles and
+  wheels) is where the host has it and is not moved by the client's solver,
+  before a drive, after the host drove it and after the client parked it;
 - a rover driven by the host and a rover driven by the client end at the same
   position on both peers;
 - the client simulates the rover it drives itself, so its copy does not trail
@@ -73,6 +76,13 @@ PAUSED_POSE_TOLERANCE_M = 0.002
 RESTING_POSE_TOLERANCE_M = 0.002
 # Longer than the host's refresh period of an unchanged pose.
 RESTING_WATCH_S = 5.0
+# Every body of a rover the client follows is this close to the host's, and
+# moves no faster than this on the client, which does not solve the joints of a
+# rover it follows: 0.0 to 0.7 mm are measured, and up to 6 mm/s while a rover
+# the host just stopped settles. A suspension the client solves again sits 20
+# to 30 mm from the host's and moves at 0.5 m/s.
+LINK_POSE_TOLERANCE_M = 0.002
+LINK_REST_SPEED_MPS = 0.05
 # The host frees a silent client's rover after the `control_silence_secs` of its
 # settings file, set here to another value than the default 1.5 s, and an exited
 # client's rover at once. Its transport gives a connection up after 5 s.
@@ -226,6 +236,48 @@ def drive_and_compare(
             raise RuntimeError(f"{label}: the parked rover stays {parked:.3f} m from where the host has it")
 
 
+def rover_bodies(session: ProductionSession, rover: int) -> dict[str, int]:
+    """The rigid bodies of a rover by USD path: its chassis and every link below it."""
+    root = execute(session, "QueryEntity", id=rover)["usd_prim_path"]
+    bodies = {}
+    for entity in session.post({"type": "ListEntities"})["data"]["entities"]:
+        if entity.get("type") == "untyped":
+            continue
+        state = execute(session, "QueryPhysicsState", id=entity["api_id"])
+        path = state.get("usd_prim_path") or ""
+        if state.get("body_mode") and (path == root or path.startswith(root + "/")):
+            bodies[path] = entity["api_id"]
+    if len(bodies) < 2:
+        raise RuntimeError(f"{root} has no jointed links: {bodies}")
+    return bodies
+
+
+def check_followed_bodies(
+    host: ProductionSession, client: ProductionSession, bodies: dict[str, int], label: str,
+) -> None:
+    """Every body of a rover the client follows is where the host has it."""
+    apart, speed = {}, {}
+    for path, body in bodies.items():
+        state = execute(client, "QueryPhysicsState", id=body)
+        if state.get("usd_prim_path") != path or state.get("body_mode") != "kinematic":
+            raise RuntimeError(f"{label}: the client does not follow {path}: {state}")
+        apart[path] = math.dist(position(host, body), position(client, body))
+        speed[path] = math.hypot(*state["linear_velocity_mps"])
+    furthest, fastest = max(apart, key=apart.get), max(speed, key=speed.get)
+    print(
+        f"  {label}: {len(bodies)} bodies at most {apart[furthest] * 1000:.1f} mm from the host's, "
+        f"moving at most {speed[fastest] * 1000:.1f} mm/s"
+    )
+    if apart[furthest] > LINK_POSE_TOLERANCE_M:
+        raise RuntimeError(
+            f"{label}: {furthest} is {apart[furthest] * 1000:.1f} mm from where the host has it"
+        )
+    if speed[fastest] > LINK_REST_SPEED_MPS:
+        raise RuntimeError(
+            f"{label}: the client's solver moves {fastest} at {speed[fastest] * 1000:.0f} mm/s"
+        )
+
+
 def is_frozen(session: ProductionSession, rover: int) -> bool:
     before = position(session, rover)
     time.sleep(1.0)
@@ -327,10 +379,14 @@ def main() -> None:
                 40, 0,
             )
             print(f"rest: undriven rovers stay within {gaps[-1] * 1000:.1f} mm of the host's for {RESTING_WATCH_S:g} s")
+            scout_bodies, comet_bodies = rover_bodies(host, scout), rover_bodies(host, comet)
+            check_followed_bodies(host, client, scout_bodies, HOST_ROVER)
+            check_followed_bodies(host, client, comet_bodies, CLIENT_ROVER)
 
             print("drive:")
             execute(host, "AcquireControl", target=scout, bind_camera=False)
             drive_and_compare(host, host, client, scout, 7001, "host-driven rover")
+            check_followed_bodies(host, client, scout_bodies, "host-driven rover, stopped")
 
             execute(client, "AcquireControl", target=comet, bind_camera=False)
             wait_until(
@@ -340,6 +396,7 @@ def main() -> None:
             )
             execute(host, "StartSessionInputCapture")
             drive_and_compare(client, host, client, comet, 7002, "client-driven rover")
+            check_followed_bodies(host, client, comet_bodies, "client-driven rover, parked")
             check_host_capture(host, comet, me)
 
             try:

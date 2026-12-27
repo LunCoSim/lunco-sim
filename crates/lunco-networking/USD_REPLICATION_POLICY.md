@@ -16,8 +16,8 @@ broader sync model.
   replicates by default (host-authoritative; clients see a smoothly interpolated proxy).
 - Chassis + jointed links and wheels (a *Physical* rover)? **Nothing to do** — the
   articulation is read from the standard USD joint graph; the chassis and its links replicate
-  per body, a client places each wheel from its chassis, and the driver's client simulates the
-  whole vehicle locally.
+  per body, a client places each wheel on the link that carries it, and the driver's client
+  simulates the whole vehicle locally.
 - A body driven by cosim/Modelica forces a client can't reproduce? **Nothing to do** —
   attaching a sim model marks it opaque automatically.
 - Want to *opt a body out* of the sync layer, or *force* a non-default authority? Author one
@@ -31,7 +31,7 @@ broader sync model.
 | Any non-static rigid body                                     | server-authoritative; client interpolates proxy | `NetReplicate`          |
 | Root of a joint tree with a vehicle wheel / `PhysicsArticulationRootAPI` | articulated **root** (kinematic-proxy assembly) | `+ ArticulatedVehicle`   |
 | Body jointed below such a root, directly or through other links | articulated **link**                          | `+ ArticulatedLink`      |
-| Vehicle wheel (`PhysxVehicleWheelAPI` on a revolute joint's `body1`) | link, placed from its chassis on a client  | `+ NetExcluded`          |
+| Vehicle wheel (`PhysxVehicleWheelAPI` on a revolute joint's `body1`) | link, placed on its carrier on a client    | `+ NetExcluded`          |
 | Bound to a cosim `SimComponent`                               | **opaque** — never client-predicted             | `+ NotPredictable`       |
 | Runtime spawn (`SkipContentStamp`)                            | server-spawned + replicated                     | `SkipContentStamp + NetReplicate` |
 
@@ -92,10 +92,16 @@ prediction systems in `lunco-networking::prediction`:
 - `NetReplicate` — host serialises this body's WORLD pose+velocity each snapshot
   (`gather_snapshot`); client pins it kinematic and drives it from the snapshot curve.
 - `NetExcluded` — the membership pass `apply_net_replication` skips it (never `NetReplicate`).
-  Stamped for the `lunco:net:*` opt-outs and for every vehicle wheel: a client places a proxy
-  wheel from its chassis and the authored mount, so the wheel body is not replicated.
+  Stamped for the `lunco:net:*` opt-outs and for every vehicle wheel: a client places a
+  followed vehicle's wheel on the replicated body that carries it (`WheelBodyMount`: the
+  suspension slider, the knuckle or the chassis), so the wheel body is not replicated.
 - `ArticulatedVehicle` — the root of a vehicle's joint tree; never single-body predicted. A
-  remote rover is a fully pose-forced assembly (kinematic root + kinematic links, joints inert).
+  followed rover is a fully pose-forced assembly: kinematic root and links, and its joints out
+  of the client's solver (`FollowedJoint`, `hold_followed_joints`). The host has solved them;
+  the solver would give two kinematic bodies their own masses and extend a suspension spring
+  to its unloaded length. A joint goes back into the solver when one of its bodies becomes
+  dynamic (`solve_joints_of_simulated_body`), unless a physics owner also holds it
+  (`lunco_physics::JointHeldByPhysics`).
 - `ArticulatedLink` — every body jointed below the root, directly or through other links
   (suspension sliders, knuckles, rockers, wheels). `maintain_owned_locally` skips it and
   `propagate_owned_to_links` mirrors the root's `OwnedLocally` onto it, so the rover you drive

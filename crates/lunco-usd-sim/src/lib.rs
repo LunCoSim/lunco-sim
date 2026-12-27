@@ -70,7 +70,7 @@ use lunco_usd_bevy_stage::{
 use lunco_core::{AppSceneExt, SceneResource};
 use lunco_materials::ShaderLook;
 use lunco_mobility::wheel_axle::WheelPartRig;
-use lunco_mobility::wheel_kinematics::{body_point_velocity, wheel_hub_pose, wheel_roll_rate};
+use lunco_mobility::wheel_kinematics::{body_point_velocity, wheel_roll_rate};
 use lunco_mobility::{DifferentialCoupling, JointedWheelTire, Suspension, WheelRaycast};
 use lunco_physics::joint::JointTorqueActuator;
 use lunco_physics::raycast::RaycastObservation;
@@ -1110,10 +1110,9 @@ impl Plugin for UsdSimPlugin {
         );
         app.init_scene_resource::<PendingUsdSimPrimWork>();
         app.add_systems(lunco_core::SceneTeardown, retire_joint_topology_work);
-        // Client-only: reconstruct a remote rover's wheels from its chassis
-        // (kinematic followers — wheels are no longer replicated), then re-derive
-        // the cosmetic visual roll. Chained so the visual spin layers on the
-        // freshly-placed body. Same `relative_speed > 0` gate as raycast wheels.
+        // Client-only: place a followed vehicle's wheels on their carriers, then
+        // derive the displayed roll. Chained so the roll layers on the placed
+        // body. Same `relative_speed > 0` gate as raycast wheels.
         app.add_systems(
             FixedUpdate,
             (reconstruct_proxy_wheels, animate_proxy_physical_wheels)
@@ -2371,8 +2370,8 @@ fn process_usd_sim_prim_read(
             .entity(entity)
             .try_insert(lunco_core_session::ArticulatedLink);
     }
-    // A client places a proxy vehicle's wheel from its chassis and the authored
-    // mount (`reconstruct_proxy_wheels`), so the wheel body is not replicated.
+    // A client places a followed vehicle's wheel on the body that carries it
+    // (`reconstruct_proxy_wheels`), so the wheel body is not replicated.
     if topology.joint_targets.contains_key(&prim_path.path) {
         commands
             .entity(entity)
@@ -3381,7 +3380,8 @@ fn process_usd_sim_prim_read(
                 commands.entity(entity).try_insert(UsdSimProcessed);
                 return;
             };
-            let Some((vehicle_path, vehicle_mount)) = vehicle_mount_transform(reader, &sdf_path)
+            let Some(vehicle_path) =
+                lunco_usd_sim_authoring::wheel_params::vehicle_context_path(reader, &sdf_path)
             else {
                 error!(
                     "USD physical wheel {} has no resolved PhysxVehicleContextAPI owner — refusing to spawn",
@@ -3451,7 +3451,6 @@ fn process_usd_sim_prim_read(
                 &params,
                 wheel_mass_properties,
                 body_mount,
-                vehicle_mount,
                 p_drive,
                 p_speed,
                 p_local_brake,
@@ -3590,19 +3589,6 @@ fn wheel_body_mount(
     )?;
     let local = lunco_usd_bevy_stage::transform_in_body_frame(reader, &body_path, wheel_path)?;
     Some(lunco_mobility::WheelBodyMount { body, local })
-}
-
-/// Resolve the enclosing authored vehicle frame used by heading geometry.
-/// This is separate from the wheel's immediate mechanical carrier: a physical
-/// wheel's carrier owns the prismatic DOF, while the authored heading program
-/// is evaluated in the vehicle context frame.
-fn vehicle_mount_transform(
-    reader: &dyn lunco_usd_bevy_stage::read::UsdReadObject,
-    wheel_path: &SdfPath,
-) -> Option<(SdfPath, lunco_core::DTransform)> {
-    let path = lunco_usd_sim_authoring::wheel_params::vehicle_context_path(reader, wheel_path)?;
-    let local = lunco_usd_bevy_stage::transform_in_body_frame(reader, &path, wheel_path)?;
-    Some((path, local))
 }
 
 /// Project a standard USD child mass into the reduced raycast realization.
@@ -4157,7 +4143,6 @@ fn setup_physical_wheel(
     params: &WheelParams,
     mass_properties: (avian3d::prelude::Mass, avian3d::prelude::AngularInertia),
     body_mount: lunco_mobility::WheelBodyMount,
-    vehicle_mount: lunco_core::DTransform,
     p_drive: Entity,
     p_speed: Entity,
     p_local_brake: Option<Entity>,
@@ -4219,10 +4204,6 @@ fn setup_physical_wheel(
                 geometry_basis: visual_basis,
                 generated_visual: render_root.is_none(),
                 spin_angle: 0.0,
-                // Authored wheel offset in the vehicle frame. The physical wheel is
-                // nested under its suspension carrier, so this is separate from
-                // the carrier-local joint pose.
-                mount_local: vehicle_mount.translation,
             },
             lunco_physics::PhysicsOrderKey(order_key),
             body_mount,
@@ -4358,52 +4339,55 @@ mod physical_wheel_geometry_tests {
     }
 }
 
-/// Client-only: place a remote rover's wheels by **reconstructing** them from the
-/// chassis instead of replicating their poses over the wire.
-///
-/// The authored vehicle mount is constant (`mount_local`) and its only locally
-/// reconstructed motion is cosmetic axle-spin (handled visually by
-/// `animate_proxy_physical_wheels`). So a remote rover can replicate **only its
-/// chassis**; each wheel is a kinematic follower at `mount_local`. This puts
-/// the wheel collider in the right place for contact (the original "free wheel collider"
-/// bug) at ~zero wire cost — no per-wheel snapshot.
-///
-/// Runs only on a **client**, only for wheels whose chassis is a **kinematic proxy**
-/// (a remote rover); the host and the rover this client owns run real local wheel
-/// physics (Dynamic + joint + motor). A kinematic child body's world pose is not
-/// auto-derived from its parent, so it must be driven every tick or it freezes in world
-/// World pose of a proxy wheel: the chassis pose composed with the
-/// authored vehicle mount offset. Returns `(position, rotation)`; the
-/// rotation is normalized.
-///
-/// Pure extract of the pose math in [`reconstruct_proxy_wheels`].
-fn proxy_wheel_pose(chassis_pos: DVec3, chassis_rot: DQuat, mount_local: DVec3) -> (DVec3, DQuat) {
-    let pos = chassis_pos + chassis_rot * mount_local;
-    let rot = chassis_rot.normalize();
+/// World pose of a proxy wheel: the pose of the body that carries it composed
+/// with the wheel's authored pose in that body's frame. Returns
+/// `(position, rotation)`; the rotation is normalized.
+fn proxy_wheel_pose(
+    carrier_pos: DVec3,
+    carrier_rot: DQuat,
+    mount: &lunco_core::DTransform,
+) -> (DVec3, DQuat) {
+    let pos = carrier_pos + carrier_rot * mount.translation;
+    let rot = (carrier_rot * mount.rotation).normalize();
     (pos, rot)
 }
 
+/// Client-only: place a followed vehicle's wheels on the bodies that carry them.
+///
+/// The host does not replicate a wheel body. It replicates the link the wheel
+/// is mounted on (a suspension slider, a knuckle, or the chassis itself), and
+/// the wheel's pose in that link's frame is authored ([`WheelBodyMount`]). The
+/// wheel is therefore a kinematic follower of its carrier: it travels with the
+/// suspension and turns with the steering, and its collider is where the host's
+/// wheel is. The roll about the axle is display state
+/// (`animate_proxy_physical_wheels`).
+///
+/// Runs only on a **client**, only for wheels of a vehicle whose chassis and
+/// carrier are kinematic; the host and the vehicle this client simulates run
+/// the wheel as a jointed dynamic body. A kinematic body's pose is not derived
+/// from its parent, so it is placed on every step.
+///
+/// [`WheelBodyMount`]: lunco_mobility::WheelBodyMount
 fn reconstruct_proxy_wheels(
     // Optional: with no network context (standalone / a minimal test harness that
     // ticks the fixed schedule without the full core plugin) there are no
     // replicated proxies to reconstruct, so no-op instead of panicking on a missing
     // resource. Only `NetworkRole::Client` does work here anyway.
     role: Option<Res<lunco_core_session::NetworkRole>>,
-    q_chassis: Query<
-        (&RigidBody, &Position, &Rotation),
-        (With<lunco_core::MobilityRoot>, Without<PhysicalWheel>),
-    >,
+    q_chassis: Query<&RigidBody, (With<lunco_core::MobilityRoot>, Without<PhysicalWheel>)>,
     q_bodies: Query<(&RigidBody, &Position, &Rotation), Without<PhysicalWheel>>,
     mut q_wheels: Query<
         (
             Entity,
-            &PhysicalWheel,
             &lunco_mobility::WheelBodyMount,
             &RigidBody,
             &mut Position,
             &mut Rotation,
         ),
-        Without<lunco_core_session::OwnedLocally>,
+        (
+            With<PhysicalWheel>,
+            Without<lunco_core_session::OwnedLocally>,
+        ),
     >,
     q_parents: Query<&ChildOf>,
     mut commands: Commands,
@@ -4412,11 +4396,11 @@ fn reconstruct_proxy_wheels(
     if !matches!(*role, lunco_core_session::NetworkRole::Client) {
         return;
     }
-    for (e, wheel, mount, rb, mut pos, mut rot) in q_wheels.iter_mut() {
-        let Ok((owner_rb, _, _)) = q_bodies.get(mount.body) else {
+    for (e, mount, rb, mut pos, mut rot) in q_wheels.iter_mut() {
+        let Ok((carrier_rb, carrier_pos, carrier_rot)) = q_bodies.get(mount.body) else {
             continue;
         };
-        if !matches!(owner_rb, RigidBody::Kinematic) {
+        if !matches!(carrier_rb, RigidBody::Kinematic) {
             continue; // host / owned rover — real local wheel physics
         }
         let mut cursor = mount.body;
@@ -4429,19 +4413,16 @@ fn reconstruct_proxy_wheels(
             };
             cursor = parent;
         };
-        let Some((c_rb, c_pos, c_rot)) = root else {
+        let Some(chassis_rb) = root else {
             continue;
         };
-        if !matches!(c_rb, RigidBody::Kinematic) {
+        if !matches!(chassis_rb, RigidBody::Kinematic) {
             continue;
         }
         if !matches!(rb, RigidBody::Kinematic) {
             commands.entity(e).try_insert(RigidBody::Kinematic);
         }
-        // World pose at the rigid mount offset. The cylinder
-        // collider (axis baked into its compound) lands correctly for contact; the
-        // visual child's spin is layered on by `animate_proxy_physical_wheels`.
-        let (p, q) = proxy_wheel_pose(c_pos.0, c_rot.0.as_dquat(), wheel.mount_local);
+        let (p, q) = proxy_wheel_pose(carrier_pos.0, carrier_rot.0.as_dquat(), &mount.local);
         pos.0 = p;
         rot.0 = q.as_quat();
     }
@@ -4459,7 +4440,7 @@ fn reconstruct_proxy_wheels(
 ///
 /// On a client proxy the chassis is kinematic and the motor is held at zero, so
 /// the visual roll is derived from the authoritative [`ReplicatedChassisMotion`]
-/// and the wheel's authored mount.
+/// and the wheel's place on the body that carries it.
 ///
 /// Guarded to a **kinematic** chassis so it is a no-op on the host/owned rover and
 /// never fights the joint-driven body there.
@@ -4501,10 +4482,10 @@ fn animate_proxy_physical_wheels(
     }
 
     for (mut wheel, wheel_rot, mount) in q_wheels.iter_mut() {
-        let Ok((owner, _, _)) = q_bodies.get(mount.body) else {
+        let Ok((carrier_rb, carrier_pos, carrier_rot)) = q_bodies.get(mount.body) else {
             continue;
         };
-        if !matches!(owner, RigidBody::Kinematic) {
+        if !matches!(carrier_rb, RigidBody::Kinematic) {
             continue;
         }
         let mut cursor = mount.body;
@@ -4532,19 +4513,11 @@ fn animate_proxy_physical_wheels(
             continue;
         };
         let (vlin, vang) = (motion.lin, motion.ang);
-        // Reconstruct the hub in the Avian cell-local frame from the chassis pose +
-        // the authored vehicle mount offset, exactly as
-        // `proxy_wheel_pose`/`reconstruct_proxy_wheels` do. The old code read
-        // `GlobalTransform` (big_space render frame) in this physics calculation.
-        // The wheel's Avian rotation is authoritative and already includes proxy
-        // steering, so no render projection crosses this boundary.
+        // The hub in the Avian cell-local frame, where `reconstruct_proxy_wheels`
+        // places the wheel body.
         let chassis_pos = GridPos(pos.0);
-        let (hub_pos, _) = wheel_hub_pose(
-            chassis_pos,
-            GridRot(rot.0.as_dquat()),
-            wheel.mount_local,
-            DQuat::IDENTITY,
-        );
+        let (hub_pos, _) = proxy_wheel_pose(carrier_pos.0, carrier_rot.0.as_dquat(), &mount.local);
+        let hub_pos = GridPos(hub_pos);
         let hub_vel = body_point_velocity(
             vlin,
             vang,
@@ -6700,7 +6673,6 @@ mod proxy_wheel_tests {
                 geometry_basis: Quat::IDENTITY,
                 generated_visual: true,
                 spin_angle: 0.0,
-                mount_local: DVec3::ZERO,
             },
             lunco_mobility::WheelBodyMount {
                 body: chassis,
@@ -6791,7 +6763,6 @@ mod proxy_wheel_tests {
                 geometry_basis: Quat::IDENTITY,
                 generated_visual: true,
                 spin_angle: 0.0,
-                mount_local: DVec3::ZERO,
             },
             lunco_mobility::WheelBodyMount {
                 body: chassis,
@@ -6835,13 +6806,11 @@ mod proxy_wheel_tests {
     /// non-zero wheel mount offset, and an arbitrary wheel `GlobalTransform`
     /// translation — returns the resulting `spin_angle`.
     ///
-    /// The chassis pose is read from avian `Position`/`Rotation` (identity here);
+    /// The carrier pose is read from avian `Position`/`Rotation` (identity here);
     /// the wheel's `GlobalTransform.translation` is what big_space rebases away
-    /// from the origin. Pre-fix the spin integrator built the lever arm as
-    /// `wheel_gtf − chassis_pos` (render-frame minus avian-frame), so the returned
-    /// spin depended on `wheel_gtf_translation`. Post-fix it reconstructs the hub
-    /// from `chassis_pos + chassis_rot · mount_local` (pure avian), so the spin is
-    /// **independent** of `wheel_gtf_translation` — which is what this drives.
+    /// from the origin. The hub is the carrier pose composed with the wheel's
+    /// body mount (pure avian), so the spin is independent of
+    /// `wheel_gtf_translation`.
     fn run_spin_with(ang: DVec3, mount_local: Vec3, wheel_gtf_translation: Vec3) -> f32 {
         let mut app = App::new();
         let mut time = Time::<()>::default();
@@ -6873,7 +6842,6 @@ mod proxy_wheel_tests {
                 geometry_basis: Quat::IDENTITY,
                 generated_visual: true,
                 spin_angle: 0.0,
-                mount_local: mount_local.as_dvec3(),
             },
             lunco_mobility::WheelBodyMount {
                 body: chassis,
@@ -6969,29 +6937,38 @@ mod proxy_wheel_tests {
     }
 
     #[test]
-    fn proxy_pose_at_identity_chassis_is_mount_offset() {
-        // Chassis at origin, no rotation, no steer ⇒ wheel sits exactly at mount_local.
-        let mount = DVec3::new(0.8, -0.3, 1.2);
-        let (p, q) = super::proxy_wheel_pose(DVec3::ZERO, DQuat::IDENTITY, mount);
-        assert!((p - mount).length() < 1e-12, "p={p:?}");
-        assert!(q.angle_between(DQuat::IDENTITY) < 1e-12, "q={q:?}");
+    fn a_proxy_wheel_at_an_identity_carrier_sits_at_its_mount() {
+        let mount = lunco_core::DTransform::new(
+            DVec3::new(0.8, -0.3, 1.2),
+            DQuat::from_rotation_x(0.2),
+            DVec3::ONE,
+        )
+        .unwrap();
+        let (p, q) = super::proxy_wheel_pose(DVec3::ZERO, DQuat::IDENTITY, &mount);
+        assert!((p - mount.translation).length() < 1e-12, "p={p:?}");
+        assert!(q.angle_between(mount.rotation) < 1e-12, "q={q:?}");
     }
 
     #[test]
-    fn proxy_pose_rotates_mount_into_world() {
-        // Chassis yawed 90° about +Y at a translated origin: the mount offset must
-        // be rotated into world space and added to the chassis position. A +90° yaw
+    fn a_proxy_wheel_travels_and_turns_with_its_carrier() {
+        // A carrier yawed 90° about +Y at a translated origin: the mount offset is
+        // rotated into world space and added to the carrier position. A +90° yaw
         // maps local +Z → world +X (right-handed, Y-up).
-        let chassis_pos = DVec3::new(10.0, 0.0, -5.0);
-        let chassis_rot = DQuat::from_rotation_y(std::f64::consts::FRAC_PI_2);
-        let mount = DVec3::new(0.0, 0.0, 1.0); // 1 m forward in chassis frame
-        let (p, q) = super::proxy_wheel_pose(chassis_pos, chassis_rot, mount);
-        let expected = chassis_pos + DVec3::new(1.0, 0.0, 0.0);
+        let carrier_pos = DVec3::new(10.0, 0.0, -5.0);
+        let carrier_rot = DQuat::from_rotation_y(std::f64::consts::FRAC_PI_2);
+        let mount = lunco_core::DTransform::new(
+            DVec3::new(0.0, 0.0, 1.0), // 1 m forward in the carrier frame
+            DQuat::IDENTITY,
+            DVec3::ONE,
+        )
+        .unwrap();
+        let (p, q) = super::proxy_wheel_pose(carrier_pos, carrier_rot, &mount);
+        let expected = carrier_pos + DVec3::new(1.0, 0.0, 0.0);
         assert!(
             (p - expected).length() < 1e-9,
             "p={p:?}, expected {expected:?}"
         );
-        // The proxy wheel inherits the chassis orientation.
-        assert!(q.angle_between(chassis_rot) < 1e-9, "q={q:?}");
+        // A steered carrier turns the wheel with it.
+        assert!(q.angle_between(carrier_rot) < 1e-9, "q={q:?}");
     }
 }

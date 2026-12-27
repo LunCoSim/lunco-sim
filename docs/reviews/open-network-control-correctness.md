@@ -8,11 +8,6 @@ contract has its two-peer cases. `scripts/net_smoke.sh` and
 
 Still open:
 
-- [ ] **A followed vehicle's joints are solved on the client.** The solver
-  solves a joint between two kinematic bodies with both bodies' masses, so a
-  followed rover's suspension links sit 23 to 37 mm from the host's and its
-  wheels are placed from the authored chassis mount, not from the link that
-  carries them. A takeover no longer reads those poses.
 - [ ] **A takeover of a rolling vehicle starts one snapshot behind.** The
   vehicle is seated on the newest snapshot as sent; at 0.38 m/s that is 12 mm,
   which the reconcile then corrects.
