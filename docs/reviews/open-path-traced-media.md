@@ -1,17 +1,16 @@
 # Open: media under the path tracer
 
-The path tracer draws flames, smoke, dust and haze as forward shaders over the
-finished picture. Rays do not see them: a medium has no reflection, casts and
+The path tracer draws flames, smoke and dust as forward shaders over the
+finished picture. Rays do not see them: such a medium has no reflection, casts and
 receives no traced shadow, and lights nothing. This page gives the design that
-closes the gap, in steps 2 to 5 that each land on `main` alone. Step 1, point,
-spot and rectangle lights, is on `main`; `docs/offline-recording.md` states its
-contract.
+closes the gap, in steps 3 to 5 that each land on `main` alone. Step 1, point,
+spot and rectangle lights, and step 2, even media (`uniform_medium.wesl`), are
+done; `docs/offline-recording.md` states their contract.
 
 **How to read it.** "Current state" is read from the code. Everything from
 "Medium contract" on is a proposal. `S/` is
 `crates/bevy_solari/src/` in `github.com/LunCoSim/bevy` at
-`0bc23ea003cee6ad1b11c05165e270aefcfe1d02`, the parent of the commit pinned in
-the root `Cargo.toml`, which adds step 1. `B/` is `crates/` of the same commit. Other paths are in this
+`0bc23ea003cee6ad1b11c05165e270aefcfe1d02`, the commit before steps 1 and 2. `B/` is `crates/` of the same commit. Other paths are in this
 repository. Line numbers belong to those revisions.
 
 ## Current state
@@ -129,10 +128,8 @@ No new `lunco:` property is needed. `Volume` has no shape of its own, only
 feature of `openusd-schemas` exists and is off (`Cargo.toml:355`).
 
 `outputs:volume` replaces `outputs:surface` with `lunco:surface:additive` on a
-medium. `bound_shader` (`crates/lunco-usd-bevy-stage/src/read.rs:704`) follows
-the surface terminal; a volume reader goes beside it, in both the live and the
-prepared reader. `TerminalKind::Volume` exists in `openusd-schemas`. A material
-with both terminals on one bound is a lint error.
+medium. `UsdRead::bound_terminal` gives the shader and its terminal, live and
+prepared. A material with both terminals is an error when the scene loads.
 
 ### WESL
 
@@ -209,7 +206,7 @@ Every loop is a `for` with a constant limit.
 | Loop | Limit | Result at the limit |
 |---|---|---|
 | Path events | 256 | the path ends. The chance to get there is at most 0.95^256 = 2e-6. The light lost is what paths longer than 256 events carry: a fraction of at most `a^256` for albedo `a`, so nothing visible at 0.95, and up to 8 % at 0.99 if no path can leave |
-| Backs passed by the camera ray | 64 | the path ends black; counted, fails the take |
+| Backs passed by the camera ray | 64 | the path ends black; counted (`PathtracerStatus`), fails the take |
 | Media on a ray | 16 | none: more than 16 are refused before the trace |
 | Tracking steps in one medium and segment | 256 | counted, fails the take |
 | Field evaluations in one path | 4096 | the path ends; counted, fails the take |
@@ -220,8 +217,8 @@ with mean at most 128, and more than 256 has a chance below 1e-20. The per-path
 limit is the one that bounds the dispatch: 256 events times 16 media times 256
 steps would be far too long. A counted overrun is an error, not a bias.
 
-The dispatch covers the whole view. Step 2 measures the `pathtracer` time span
-at 4K; if one dispatch takes more than 100 ms, split it into tiles, each in its
+The dispatch covers the whole view. The `pathtracer` time span at 4K is still to
+be measured; if one dispatch takes more than 100 ms, split it into tiles, each in its
 own submission. The 100 ms is a proposed margin, not a known driver limit.
 
 With no media the cost is one comparison per ray. The compiled pipeline does
@@ -255,10 +252,8 @@ step 3 on.
 
 - The seed stays a function of pixel and sample number only. Tracking draws from
   the same stream. Medium time comes from Modelica phases, as today.
-- The order of `light_sources` follows ECS and hash-set order
-  (`S/scene/binder/instances.rs`, `LightIndex`). Two runs converge to one
-  picture but can have different noise. Step 2 sorts media by prim path. Sorting
-  lights as well is owner decision 3.
+- `RaytracingOrder` holds the prim path of a light or medium. Both arrays follow
+  it, so two runs have the same noise.
 
 ## Precision
 
@@ -282,7 +277,7 @@ Nothing is skipped silently. `RendererStatus.error` names the prim;
 
 | Condition | Result |
 |---|---|
-| Volume shader without `lunco.medium.v1`, or on an unsupported bound | error |
+| Volume shader without a medium capability, or on an unsupported bound | error |
 | Non-finite input, singular transform, albedo outside 0..1 | error |
 | `majorant * chord > 128`, or more than 16 media | error with the number |
 | Counter non-zero after a sample | error; the sample is not acknowledged |
@@ -295,33 +290,12 @@ A traced medium must leave `composite_path_traced_effects`, or it is drawn
 twice. `acknowledge_path_sample` (`backend.rs:627-665`) waits for the counter
 readback of the last sample of an image.
 
-## Step 2: uniform medium
-
-- **Fork:** `S/scene/binder/media.rs` with `GpuMedium` (world-to-local 3x4,
-  shape, extinction, albedo, asymmetry, emission) at binding 20; the marker
-  component `RaytracingMedium`; `S/scene/media.wesl` with intervals, analytic
-  sampling, transmittance and phase function; the loop of `pathtracer.wesl`; the
-  status counter at group 1 binding 4 with readback.
-- **LunCoSim:** volume terminal in `crates/lunco-usd-bevy-stage/src/read.rs` and
-  `projection_plan.rs`; projection in `crates/lunco-usd-sim-shader/src/lib.rs`;
-  volume intent on `ShaderLook`; `assets/shaders/media/uniform.wesl` with inputs
-  `extinction`, `albedo`, `asymmetry`, `emission`; the shared raster marcher;
-  admission in `backend.rs`; the lint for two terminals; document 50.
-- **Test** `path_traced_uniform_medium`: a slab with optical depth 1 before a
-  white patch leaves `e^-1` of its luma; two overlapping slabs leave `e^-2`; a
-  camera inside sees the same law; a lit cube of fog casts a shadow on the
-  floor; a plate casts a shadow into it; raster gives the same transmittance.
-- **Negative:** `extinction * chord` of 200 is refused with the prim path;
-  removing the slab restores the patch.
-- **Risk:** the first large pipeline. Measure the dispatch time before and after,
-  with and without media.
-- **Owner:** decision 1.
-
 ## Step 3: function-driven media
 
 - **Fork:** `media_at` and `media_majorant` entry points, block buffer at
   binding 21, delta and ratio tracking, emission along segments, the counters.
-- **LunCoSim:** the generator beside `ShaderLibrary`
+- **LunCoSim:** one raster marcher shared by the function-driven media
+  (`uniform_medium.wesl` has a closed form and keeps its own); the generator beside `ShaderLibrary`
   (`crates/lunco-render-bevy/src/shader_compile.rs`); `smoke_field`,
   `mist_field`, `entry_glow_field` and `plume_field_medium` modules; their
   assets move to `outputs:volume`, through the document tools; traced media
@@ -372,7 +346,7 @@ readback of the last sample of an image.
 - **Risk:** a dome picture or `sky_view.wesl` already holds the scattered light
   of the whole atmosphere. A ray that misses all geometry must not add the air's
   light a second time: it takes the sky only.
-- **Owner:** decision 4.
+- **Owner:** decision 3.
 
 Grids (`OpenVDBAsset`) are a sixth step after these. A field module samples a 3D
 texture and the majorant is the grid's largest value. It needs a pure-Rust
@@ -387,7 +361,5 @@ reader, found and approved under the dependency rule.
 2. **`PlumeLight`.** Recommended: off under the path tracer once its plume is
    traced (step 3), decided by an explicit relation in the asset, not by a guess
    from the name.
-3. **Identical noise between runs.** Sort the light array by prim path, at the
-   cost of a rebuild when lights change? Recommended: yes, with step 2.
-4. **Owner of the air.** Which prim describes the atmosphere for both renderers?
+3. **Owner of the air.** Which prim describes the atmosphere for both renderers?
    No schema for it was settled here. Decide before step 5.

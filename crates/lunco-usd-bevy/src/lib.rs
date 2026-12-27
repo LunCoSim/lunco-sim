@@ -3187,7 +3187,10 @@ fn surface_dependencies(
         .bound_material(prim, lunco_usd_bevy_stage::MaterialPurpose::Render)
         .map_err(|_| MaterialReadError::new("material:binding"))?
     {
-        let mut pending = vec![format!("{material}.outputs:surface")];
+        let mut pending = vec![
+            format!("{material}.outputs:surface"),
+            format!("{material}.outputs:volume"),
+        ];
         let mut visited = std::collections::HashSet::new();
         while let Some(property) = pending.pop() {
             if !visited.insert(property.clone()) {
@@ -3945,6 +3948,19 @@ fn refresh_standard_surface_material_intents(
                             .or_insert_with(std::collections::BTreeSet::new)
                             .insert(prim);
                     }
+                }
+                // The look of a medium holds the size of the geometry it fills.
+                _ if matches!(property, "size" | "radius" | "height")
+                    && UsdRead::bound_terminal(&reader, &prim).is_ok_and(|bound| {
+                        bound.is_some_and(|bound| {
+                            bound.terminal == lunco_usd_bevy_stage::MaterialTerminal::Volume
+                        })
+                    }) =>
+                {
+                    edited_prims
+                        .entry(change.stage_id)
+                        .or_insert_with(std::collections::HashSet::new)
+                        .insert(path.to_owned());
                 }
                 _ if property == "doubleSided"
                     || matches!(

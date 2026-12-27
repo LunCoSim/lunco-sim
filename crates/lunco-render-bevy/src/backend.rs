@@ -2,10 +2,10 @@
 //! tracer is an offline image producer; it never advances simulation time.
 
 use bevy::camera::visibility::RenderLayers;
-use bevy::camera::{CameraMainTextureUsages, MainPassResolutionOverride};
+use bevy::camera::{CameraMainTextureUsages, MainPassResolutionOverride, Viewport};
 use bevy::core_pipeline::{
-    core_3d::{Transparent3d, main_transparent_pass_3d},
-    oit::{OrderIndependentTransparencySettings, resolve::OitResolvePipelineId},
+    core_3d::Transparent3d,
+    oit::OrderIndependentTransparencySettings,
     schedule::{Core3d, Core3dSystems},
     tonemapping::tonemapping,
 };
@@ -14,24 +14,33 @@ use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use bevy::render::{
-    ExtractSchedule, MainWorld, RenderApp,
+    ExtractSchedule, MainWorld, Render, RenderApp, RenderSystems,
     camera::ExtractedCamera,
+    diagnostic::RecordDiagnostics,
     render_phase::ViewSortedRenderPhases,
-    render_resource::{CachedPipelineState, PipelineCache},
-    renderer::{RenderContext, RenderDevice, ViewQuery},
+    render_resource::{CachedPipelineState, PipelineCache, RenderPassDescriptor, StoreOp},
+    renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
     view::{ExtractedView, ViewDepthStencilTexture, ViewTarget},
 };
 use bevy::solari::{
     SolariPlugins,
-    pathtracer::{Pathtracer, PathtracingPlugin, PathtracingSystems},
-    scene::{RaytracingLight, RaytracingMesh3d, RaytracingSceneBindings, RaytracingScenePlugin},
+    pathtracer::{Pathtracer, PathtracerStatus, PathtracingPlugin, PathtracingSystems},
+    scene::{
+        MAX_RAYTRACING_MEDIA, RaytracingLight, RaytracingMedium, RaytracingMesh3d, RaytracingOrder,
+        RaytracingSceneBindings, RaytracingScenePlugin,
+    },
 };
 use lunco_core::{AppSceneExt, SceneResource};
+use lunco_materials::{ShaderLook, ShaderLookSourceInterface};
 use lunco_render::{
     OfflineImageSampling, RendererSettings, RendererStatus, RenderingBackend, TwinRendererOverride,
 };
 use lunco_settings::AppSettingsExt;
 use std::collections::HashMap;
+
+use crate::traced_media::{
+    MediumAdmission, TracedMedia, admit_medium, extract_traced_media, kept_ranges,
+};
 
 /// Whether the GPU a run selects by default has the ray-query features of the
 /// path tracer. It asks the adapter only: no device and no window is created.
@@ -61,6 +70,8 @@ pub(crate) fn build(app: &mut App) {
     app.register_settings_section::<RendererSettings>()
         .register_type::<Pathtracer>()
         .register_type::<RaytracingLight>()
+        .register_type::<RaytracingMedium>()
+        .register_type::<RaytracingOrder>()
         .register_type::<RaytracingMesh3d>()
         .register_type::<RendererSettings>()
         .register_type::<RendererStatus>()
@@ -74,13 +85,22 @@ pub(crate) fn build(app: &mut App) {
     app.add_plugins((RaytracingScenePlugin, PathtracingPlugin))
         .add_systems(
             PostUpdate,
-            bind_backend
+            (
+                bind_backend,
+                crate::ray_order::order_ray_scene.run_if(path_tracer_requested),
+            )
+                .chain()
                 .in_set(lunco_render::RenderCameraBindingSet)
                 .after(TransformSystems::Propagate),
         );
     app.sub_app_mut(RenderApp)
         .init_resource::<SampleAck>()
-        .add_systems(ExtractSchedule, extract_sample_request)
+        .init_resource::<TracedMedia>()
+        .add_systems(
+            ExtractSchedule,
+            (extract_sample_request, extract_traced_media),
+        )
+        .add_systems(Render, check_finished_image.in_set(RenderSystems::Cleanup))
         .add_systems(
             Core3d,
             composite_path_traced_effects
@@ -90,10 +110,15 @@ pub(crate) fn build(app: &mut App) {
         .add_systems(Core3d, acknowledge_path_sample.after(tonemapping));
 }
 
-/// Composite native sorted transparency onto the traced opaque image. Reuse
-/// Bevy's pass and opaque depth; effects never enter the accumulation texture.
-/// While an image ticket gathers samples, only the frame its owner reads is
-/// composited: the frames before it are seen by no one.
+fn path_tracer_requested(status: Res<RendererStatus>) -> bool {
+    status.requested == RenderingBackend::PathTracer
+}
+
+/// Composite native sorted transparency onto the traced opaque image, with the
+/// targets of Bevy's own transparent pass and the opaque depth; effects never
+/// enter the accumulation texture. A traced medium is in the traced image and
+/// is left out here. While an image ticket gathers samples, only the frame its
+/// owner reads is composited: the frames before it are seen by no one.
 fn composite_path_traced_effects(
     world: &World,
     view: ViewQuery<(
@@ -102,16 +127,51 @@ fn composite_path_traced_effects(
         &ViewTarget,
         &ViewDepthStencilTexture,
         Option<&MainPassResolutionOverride>,
-        Has<OrderIndependentTransparencySettings>,
-        Option<&OitResolvePipelineId>,
     )>,
     transparent_phases: Res<ViewSortedRenderPhases<Transparent3d>>,
-    context: RenderContext,
+    traced_media: Res<TracedMedia>,
+    mut context: RenderContext,
 ) {
-    if world.get::<Pathtracer>(view.entity()).is_none() || !world.resource::<SampleAck>().presents {
+    let entity = view.entity();
+    if world.get::<Pathtracer>(entity).is_none() || !world.resource::<SampleAck>().presents {
         return;
     }
-    main_transparent_pass_3d(world, view, transparent_phases, context);
+    let (camera, extracted, target, depth, resolution_override) = view.into_inner();
+    let Some(phase) = transparent_phases.get(&extracted.retained_view_entity) else {
+        return;
+    };
+    // The items of one batch share a material, so a batch is traced as a whole.
+    let forward = kept_ranges(
+        phase
+            .items
+            .values()
+            .map(|item| traced_media.contains(&item.entity.1)),
+    );
+    if forward.is_empty() {
+        return;
+    }
+    let diagnostics = context.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("path_traced_effects"),
+        color_attachments: &[Some(target.get_color_attachment())],
+        depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    let span = diagnostics.pass_span(&mut pass, "path_traced_effects");
+    if let Some(viewport) =
+        Viewport::from_viewport_and_override(camera.viewport.as_ref(), resolution_override)
+    {
+        pass.set_camera_viewport(&viewport);
+    }
+    for range in forward {
+        if let Err(error) = phase.render_range(&mut pass, world, entity, range) {
+            error!("[renderer] the effects over the traced picture could not be drawn: {error:?}");
+        }
+    }
+    span.end(&mut pass);
 }
 
 fn forward_transparent(mode: AlphaMode) -> bool {
@@ -335,7 +395,7 @@ fn bind_backend(
         Option<&RaytracingMesh3d>,
         Option<&RenderLayers>,
     )>,
-    (subjects, local_lights): (
+    (subjects, parents, local_lights, looks): (
         Query<(
             Option<&lunco_usd_bevy_scene::UsdPrimPath>,
             Option<&Name>,
@@ -343,6 +403,7 @@ fn bind_backend(
             Has<crate::shader_look::ShaderLookSourcePending>,
             Option<&lunco_render::FailedPbrLook>,
         )>,
+        Query<&ChildOf>,
         Query<
             (
                 Entity,
@@ -361,6 +422,16 @@ fn bind_backend(
                 With<RectLight>,
                 With<RaytracingLight>,
             )>,
+        >,
+        Query<
+            (
+                Entity,
+                &GlobalTransform,
+                Option<&ShaderLook>,
+                Option<&ShaderLookSourceInterface>,
+                Option<&RaytracingMedium>,
+            ),
+            Or<(With<ShaderLook>, With<RaytracingMedium>)>,
         >,
     ),
     oit_cameras: Query<
@@ -392,12 +463,17 @@ fn bind_backend(
     mut last_request: Local<Option<u64>>,
     mut commands: Commands,
 ) {
-    // How an error names the object it is about: its prim path, else its
-    // name, else its entity.
-    let named = |entity: Entity| match subjects.get(entity) {
-        Ok((Some(prim), ..)) => format!("`{}`", prim.path),
-        Ok((None, Some(name), ..)) => format!("`{name}` ({entity})"),
-        _ => format!("Entity {entity}"),
+    // How an error names the object it is about: its prim path or that of the
+    // prim whose visual it is, else its name, else its entity.
+    let named = |entity: Entity| {
+        let prim = std::iter::once(entity)
+            .chain(parents.iter_ancestors(entity))
+            .find_map(|entity| subjects.get(entity).ok()?.0);
+        match (prim, subjects.get(entity)) {
+            (Some(prim), _) => format!("`{}`", prim.path),
+            (None, Ok((_, Some(name), ..))) => format!("`{name}` ({entity})"),
+            _ => format!("Entity {entity}"),
+        }
     };
     let mut next = RendererStatus {
         hardware_ray_tracing: device
@@ -439,6 +515,7 @@ fn bind_backend(
                 camera_layers.intersects(&mesh_layers.cloned().unwrap_or_default())
             })
     };
+    let mut media: HashMap<Entity, RaytracingMedium> = HashMap::new();
     if effective.backend == RenderingBackend::PathTracer {
         if !next.hardware_ray_tracing {
             next.error = Some("The selected GPU lacks Bevy's required ray-query features".into());
@@ -478,6 +555,26 @@ fn bind_backend(
                             Some("The custom shader material is not ready".into());
                         break;
                     };
+                    // A look with a medium is traced; the others are drawn over
+                    // the traced picture.
+                    if let Ok((_, transform, Some(look), source, _)) = looks.get(entity) {
+                        match admit_medium(look, source, &surface.values, transform) {
+                            Ok(MediumAdmission::Surface) => {}
+                            Ok(MediumAdmission::Pending) => {
+                                next.pending_reason =
+                                    Some(format!("{} waits for its volume shader", subject()));
+                                break;
+                            }
+                            Ok(MediumAdmission::Medium(medium)) => {
+                                media.insert(entity, medium);
+                                continue;
+                            }
+                            Err(problem) => {
+                                next.error = Some(format!("{} {problem}", subject()));
+                                break;
+                            }
+                        }
+                    }
                     if !forward_transparent(surface.alpha_mode) {
                         next.error = Some(format!(
                             "{} has an opaque or alpha-tested custom shader surface, which the reference path tracer cannot render: hide the prim for the take, or give it a standard (UsdPreviewSurface) material",
@@ -524,6 +621,12 @@ fn bind_backend(
                     ));
                     break;
                 }
+            }
+            let filled = media.values().filter(|medium| !medium.is_empty()).count();
+            if next.error.is_none() && filled > MAX_RAYTRACING_MEDIA {
+                next.error = Some(format!(
+                    "The scene shows {filled} media and the path tracer draws up to {MAX_RAYTRACING_MEDIA}: hide some for the take"
+                ));
             }
         }
     }
@@ -583,6 +686,17 @@ fn bind_backend(
             commands.entity(entity).insert(RaytracingLight);
         } else if !traced && marked {
             commands.entity(entity).remove::<RaytracingLight>();
+        }
+    }
+    for (entity, .., existing) in &looks {
+        match media.get(&entity).filter(|_| trace) {
+            Some(medium) if existing != Some(medium) => {
+                commands.entity(entity).try_insert(*medium);
+            }
+            None if existing.is_some() => {
+                commands.entity(entity).try_remove::<RaytracingMedium>();
+            }
+            _ => {}
         }
     }
     let reset = sampling.requested && *last_request != Some(sampling.revision());
@@ -672,11 +786,47 @@ struct SampleAck {
     samples: u32,
     required: u32,
     submitted: Option<(u64, u32, u32)>,
+    /// The path tracer's counts of a submitted image that has all its samples.
+    status: Option<PathtracerStatus>,
     /// Times the view moved under this ticket and its image began again.
     restarts: u32,
     error: Option<String>,
     /// This frame's image is shown or read: a window's, or a ticket's last.
     presents: bool,
+}
+
+/// Why an image with all its samples is not the scene, if it is not.
+fn image_problem(
+    status: &PathtracerStatus,
+    device: &RenderDevice,
+    queue: &RenderQueue,
+) -> Option<String> {
+    match status.read(device, queue) {
+        Ok(overruns) if overruns.passed_backs == 0 => None,
+        Ok(overruns) => Some(format!(
+            "{} camera rays of the path tracer ended behind more than 64 backs of one-sided surfaces, so the picture lacks their light: make those surfaces doubleSided or hide them",
+            overruns.passed_backs
+        )),
+        Err(error) => Some(format!(
+            "The path tracer's status could not be read: {error}"
+        )),
+    }
+}
+
+/// Withhold the acknowledgement of an image that lacks light. It runs after the
+/// frame's work is submitted, and waits for the GPU once per finished image.
+fn check_finished_image(
+    mut ack: ResMut<SampleAck>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+) {
+    let Some(status) = ack.status.take() else {
+        return;
+    };
+    if let Some(problem) = image_problem(&status, &device, &queue) {
+        ack.submitted = None;
+        ack.error = Some(problem);
+    }
 }
 
 fn extract_sample_request(mut main: ResMut<MainWorld>, mut ack: ResMut<SampleAck>) {
@@ -721,12 +871,12 @@ fn extract_sample_request(mut main: ResMut<MainWorld>, mut ack: ResMut<SampleAck
 /// The upstream pass has run before tonemapping. Waiting pipelines or missing
 /// ray-scene bindings are not samples and must not advance an image ticket.
 fn acknowledge_path_sample(
-    view: ViewQuery<&Pathtracer>,
+    view: ViewQuery<(&Pathtracer, &PathtracerStatus)>,
     pipelines: Res<PipelineCache>,
     bindings: Option<Res<RaytracingSceneBindings>>,
     mut ack: ResMut<SampleAck>,
 ) {
-    let pathtracer = view.into_inner();
+    let (pathtracer, status) = view.into_inner();
     let Some(revision) = ack.revision else {
         return;
     };
@@ -758,6 +908,7 @@ fn acknowledge_path_sample(
     }
     ack.samples = ack.samples.saturating_add(1);
     ack.submitted = Some((revision, ack.samples, ack.required));
+    ack.status = (ack.samples >= ack.required).then(|| status.clone());
 }
 
 #[cfg(test)]

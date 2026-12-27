@@ -649,6 +649,22 @@ light from behind that they stop, as in the table above. A scene with a camera
 inside a cloud sets `lunco:surface:drawOrder` itself. Tests: `entry_glow`,
 `smoke_and_mist`.
 
+### Even media
+
+A material connects either `outputs:surface` or `outputs:volume`; both is an error
+that names the material. `UsdRead::bound_terminal` gives the shader and its
+terminal.
+
+Fog, haze or gas that is even inside a `Sphere`, `Cylinder` or `Cube` connects
+`outputs:volume` to `uniform_medium.wesl`, which both renderers draw: the
+rasterizer with this shader, the path tracer as a traced medium. The gprim gives the
+shader its bound through the engine inputs `bound_shape` and `bound_half_m`
+(`lunco_materials::MediumBound`); an authored input of the same name does not
+replace them. The rasterizer scatters the Sun once and casts no shadow of the medium
+on surfaces. The inputs, limits and refusals are in
+[Offline recording](../offline-recording.md). Tests: `raster_uniform_medium`,
+`path_traced_uniform_medium`, `path_traced_medium_refused`.
+
 ### Sunlight in a volume shader
 
 `sun_direction.wesl` gives a shader the scene's Sun:
@@ -846,7 +862,7 @@ wherever it goes — including the wheel physics/visual split, which moves the l
 onto a synthesized `*_visual` child. A live `SetAttribute` re-projects the prim and
 re-authors the look, so the render follows the edit.
 
-**Precedence: an authored `inputs:` always wins.** `//!@engine` marks a parameter
+**Precedence: an authored `inputs:` wins, except over the bound of a medium.** `//!@engine` marks a parameter
 the engine *can* fill, not one the author is forbidden to set. An explicit
 `inputs:display_color` on the `Shader` prim is already in the parameter map, and the
 engine fill skips the name.

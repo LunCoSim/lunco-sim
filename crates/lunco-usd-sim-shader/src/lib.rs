@@ -34,16 +34,16 @@
 use bevy::prelude::*;
 use lunco_materials::engine_params::prim_color_value;
 use lunco_materials::{
-    AttrRead, EngineSource, ParamValue, ShaderLook, TextureLayer, to_snake_case,
+    AttrRead, EngineSource, MediumBound, ParamValue, ShaderLook, TextureLayer, to_snake_case,
 };
 use lunco_render::{PbrLook, ProceduralSkybox, SurfaceAlpha, SurfaceDrawOrder, VolumeResolution};
-use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneProjected};
+use lunco_usd_bevy_scene::{ShapeDims, UsdPrimPath, UsdSceneProjected, read_shape_dims};
 use lunco_usd_bevy_scene::{UsdSceneProjectionReset, UsdVisualProjectionSet};
 use lunco_usd_bevy_stage::read::get_attribute_as_vec3;
 use lunco_usd_bevy_stage::read::{
     UsdReadObject, read_authored_bool_strict, read_primvar_f32_strict, read_primvar_vec3_strict,
 };
-use lunco_usd_bevy_stage::{UsdStageAsset, canonical::CanonicalStages};
+use lunco_usd_bevy_stage::{MaterialTerminal, UsdStageAsset, canonical::CanonicalStages};
 use lunco_usd_sim_core::UsdSimSet;
 use openusd::sdf::Path as SdfPath;
 use std::collections::BTreeMap;
@@ -233,8 +233,8 @@ fn apply_usd_shader_material_read(
     // `info:mdl:sourceAsset`. So usdview, Blender and Omniverse all see a material
     // where a material is, and a prim bound to a `UsdPreviewSurface` instead keeps its
     // `PbrLook` — it has no `wgsl` source, and that is the whole test.
-    let shader_prim = match reader.bound_shader(sdf_path) {
-        Ok(Some(shader)) => shader,
+    let (shader_prim, medium) = match reader.bound_terminal(sdf_path) {
+        Ok(Some(shader)) => (shader.path, shader.terminal == MaterialTerminal::Volume),
         Ok(None) => return None,
         Err(error) => {
             return Some(reject_shader_material(
@@ -242,7 +242,7 @@ fn apply_usd_shader_material_read(
                 entity,
                 visual_target,
                 prim_path,
-                "surface-terminal",
+                "material-terminal",
                 error,
             ));
         }
@@ -256,6 +256,17 @@ fn apply_usd_shader_material_read(
         twin_roots,
     ) {
         Ok(Some(path)) => path.to_string(),
+        // Without this the geometry would show as a solid body.
+        Ok(None) if medium => {
+            return Some(reject_shader_material(
+                commands,
+                entity,
+                visual_target,
+                prim_path,
+                "medium-source",
+                format!("the volume shader {shader_prim} has no WESL source"),
+            ));
+        }
         Ok(None) => return None,
         Err(error) => {
             return Some(reject_shader_material(
@@ -297,6 +308,25 @@ fn apply_usd_shader_material_read(
             "material-attribute",
             format!("malformed authored material attribute `{attribute}`"),
         ));
+    }
+    if medium {
+        match medium_bound(reader, sdf_path) {
+            Ok(bound) => {
+                for (name, value) in bound.params() {
+                    values.insert(name.to_owned(), value);
+                }
+            }
+            Err(error) => {
+                return Some(reject_shader_material(
+                    commands,
+                    entity,
+                    visual_target,
+                    prim_path,
+                    "medium-bound",
+                    error,
+                ));
+            }
+        }
     }
     // Each texture inherits the contributing USD layer's canonical identifier.
     // Stage preparation admits native addresses before this projection runs.
@@ -517,7 +547,9 @@ fn apply_usd_shader_material_read(
             ));
         }
     };
-    let alpha = if additive {
+    // A medium adds its own light and dims what is behind it, which is the
+    // premultiplied blend of the additive mode.
+    let alpha = if additive || medium {
         SurfaceAlpha::Add
     } else {
         match display_opacity {
@@ -560,12 +592,15 @@ fn apply_usd_shader_material_read(
     look.vertex_shader = vertex_shader;
     look.interface = interface;
     look.textures = textures;
-    look.no_shadow_cast = no_shadow_cast;
+    // The bound of a medium is no body: it casts no solid shadow, and the camera
+    // may be inside it.
+    look.no_shadow_cast = no_shadow_cast || medium;
     look.unshared = unshared;
     look.alpha = alpha;
     look.draw_order = draw_order;
     look.volume_resolution = volume_resolution;
-    look.double_sided = double_sided;
+    look.double_sided = double_sided || medium;
+    look.medium = medium;
     // REMOVE the `PbrLook`, don't just overlay: an entity carrying both intents
     // gets two materials from the two binders and the mesh draws TWICE.
     // ShaderLook is also the owner of the shader-parameter port backend. Publish
@@ -656,6 +691,30 @@ fn fill_prim_engine_params(
         }
     }
     Ok(())
+}
+
+/// The bound of the medium that fills a gprim: a shape whose crossing by a ray
+/// has a closed form.
+fn medium_bound(reader: &dyn UsdReadObject, prim: &SdfPath) -> Result<MediumBound, String> {
+    let kind = reader.type_name(prim).unwrap_or_default();
+    match read_shape_dims(reader, prim, &kind) {
+        Some(ShapeDims::Sphere { radius }) => Ok(MediumBound::Sphere { radius }),
+        Some(ShapeDims::Cylinder { radius, height, .. }) => Ok(MediumBound::Cylinder {
+            radius,
+            half_height: height * 0.5,
+        }),
+        Some(ShapeDims::Cube { size }) => Ok(MediumBound::Cube {
+            half_size: size * 0.5,
+        }),
+        _ => Err(format!(
+            "a volume material fills a Sphere, Cylinder or Cube with a valid size, not this {}",
+            if kind.is_empty() {
+                "prim"
+            } else {
+                kind.as_str()
+            }
+        )),
+    }
 }
 
 /// Reads a `Shader` prim's authored `inputs:*` into the look's parameter map, by
@@ -824,6 +883,52 @@ def Xform "World"
         cs.get_or_build(id, &asset).expect("stage builds");
         cs.drain_all_changes();
         (cs, id)
+    }
+
+    #[test]
+    fn a_medium_takes_its_bound_from_the_gprim() {
+        const FOG: &str = r#"#usda 1.0
+(
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+def Sphere "Ball"
+{
+    double radius = 200
+}
+def Cylinder "Can"
+{
+    double radius = 100
+    double height = 600
+}
+def Cube "Box"
+{
+    double size = 400
+}
+def Cone "Cone" {}
+def Xform "Group" {}
+"#;
+        let mut stages = CanonicalStages::default();
+        let asset = UsdStageAsset::from_recipe(StageRecipe::from_source("fog.usda", FOG)).unwrap();
+        let id: AssetId<UsdStageAsset> = AssetId::default();
+        stages.get_or_build(id, &asset).expect("stage builds");
+        stages.drain_all_changes();
+        let stage = stages.get(id).expect("canonical stage present");
+        let view = stage.view();
+        let bound = |path: &str| medium_bound(&view, &SdfPath::new(path).unwrap());
+
+        assert_eq!(bound("/Ball"), Ok(MediumBound::Sphere { radius: 2.0 }));
+        assert_eq!(
+            bound("/Can"),
+            Ok(MediumBound::Cylinder {
+                radius: 1.0,
+                half_height: 3.0
+            })
+        );
+        assert_eq!(bound("/Box"), Ok(MediumBound::Cube { half_size: 2.0 }));
+        for refused in ["/Cone", "/Group"] {
+            assert!(bound(refused).unwrap_err().contains("Sphere, Cylinder"));
+        }
     }
 
     /// THE REGRESSION. A bare `starts_with("inputs:")` test read the legs' Modelica

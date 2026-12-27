@@ -244,6 +244,12 @@ pub struct ShaderLook {
     /// **Part of [`key`](Self::key), like `alpha`.** Cull mode is pipeline
     /// state, so two looks that differ here cannot share one material.
     pub double_sided: bool,
+    /// The shader draws what fills the geometry, not its boundary: the material
+    /// connects `outputs:volume`. The path tracer traces such a look as a medium.
+    ///
+    /// **Not part of [`key`](Self::key).** It says what the geometry is to a
+    /// renderer; the material is the same.
+    pub medium: bool,
 }
 
 /// Main-world proof that [`ShaderLook`] has been resolved to a concrete mesh

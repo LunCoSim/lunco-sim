@@ -48,7 +48,8 @@ What the path tracer draws of a scene:
 | `UsdPreviewSurface`: colour, roughness, metallic, emission, normal, as values or as `UsdUVTexture` pictures | traced. Roughness and metallic come from one picture, green and blue (the glTF packing); other wiring is refused when the scene loads |
 | `doubleSided` | traced on both sides. A camera ray passes through the back of a one-sided surface, as the rasterizer culls it; any other ray that meets a back is shaded with the normal turned round |
 | `primvars:st` | USD's: `t = 0` is the bottom row of the picture |
-| A see-through WESL surface (`lunco:surface:additive`, opacity) | drawn over the traced picture, stopped by the traced opaque surfaces. Rays do not see it: no reflection, no shadow, no light from it |
+| A `Sphere`, `Cylinder` or `Cube` whose material connects `outputs:volume` to `lunco://shaders/uniform_medium.wesl` | traced as an even medium: `inputs:extinction` (1/m), `inputs:albedo` (0 to 1), `inputs:asymmetry` (-0.95 to 0.95), `inputs:emission` (cd/m2 per metre), in metres of the world. It dims, scatters and emits light, casts a shadow, shows in mirrors, may overlap others and may hold the camera. Refused by prim path: a value out of range, a flattened bound, `extinction` times the longest line inside over 128, another WESL shader on `outputs:volume`, this shader on `outputs:surface`. More than 16 visible media are refused with their number |
+| A see-through WESL surface on `outputs:surface` (`lunco:surface:additive`, opacity): clouds, flames, glows | drawn over the traced picture, stopped by the traced opaque surfaces. Rays do not see it: no reflection, no shadow, no light from it |
 | An opaque or alpha-tested WESL surface, also LunCoSim's own globe | refused with the prim's path and the way out: hide the prim for the take (`visibility = "invisible"`), or give it a standard (`UsdPreviewSurface`) material |
 | `DistantLight`, `DomeLight` with a latlong picture | traced. A WESL surface reads the same directional lights as under the rasterizer |
 | `SphereLight` (with a cone: spot) and `RectLight` | traced, with the power, cone and `lunco:light:range` of the rasterizer: a surface gets the same light from either renderer. Every light casts a shadow, a `DistantLight` too: `inputs:shadow:enable = false` is not honoured. What stands nearer to a point or spot light than the quality profile's `local_shadow_map_near_z` casts none. The lamp itself is not visible to a ray. A `RectLight` texture is not drawn; the light keeps its flat colour and the finding `light-texture-unsupported` names it. A light with a value that is not finite is refused by name |
@@ -67,7 +68,10 @@ request clears the prior per-take failure. CLI zero-image failures exit with an
 error. The next `1/fps` duration is admitted after the image lands. A take locks backend
 and sample settings, and `GetOfflineRecordingStatus` exposes progress and the
 latest saved image's sample count. More samples cost wall time, never physics
-steps. See the [qualification review](reviews/offline-path-tracing-2026-10-23.md)
+steps. Lights and media are ordered by prim path, so two runs of a take have the
+same noise. A picture whose camera rays end behind more than 64 backs of
+one-sided surfaces lacks light: the renderer counts those rays, and a count ends
+the take with that reason. See the [qualification review](reviews/offline-path-tracing-2026-10-23.md)
 for current runtime evidence and film compatibility limits.
 
 Recording off the wall clock drops and duplicates frames: the renderer is at the mercy of

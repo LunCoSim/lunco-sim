@@ -624,6 +624,9 @@ interpolating temperature. Check its generator and the production thermal gate;
 wall cooling continues after delivered thrust reaches zero. Measure actual
 engine close-ups separately from whole-scene FPS.
 
+Fog, haze or gas that is even inside a Sphere, Cylinder or Cube uses `outputs:volume`
+with `uniform_medium.wesl`; one look then holds in both renderers.
+
 When volumes that fill the view cost too much, compare `main_transparent_pass_3d` and
 `reduced_volumes_*` in `--record-profile` with `lunco:surface:volumeResolution` at 1, 0.5
 and 0.25, and look at the edges of the hull before keeping a lower value.
