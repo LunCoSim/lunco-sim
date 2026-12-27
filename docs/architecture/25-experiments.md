@@ -403,6 +403,8 @@ runs change, and a chart asks it for the span it shows.
 
 The optional artifact adapter in `lunco-luncosim-services` admits work from
 `RunCompleted`, `TwinAdded`, and the actual materialized remote Twin manifest.
+A Twin without a results directory has an empty history; one that cannot be read
+is logged as a warning.
 Each operation captures its exact runtime owner, canonical storage root, result
 limits, immutable definition and trajectory. Application runs have no Twin
 artifact destination. Closing that owner retires its queued work and callbacks;

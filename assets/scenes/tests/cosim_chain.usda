@@ -5,10 +5,11 @@
     metersPerUnit = 1
 )
 
-# Cross-language acceptance fixture. USD owns the participants and the wires;
-# the Rhai scenario owns stimulus and the public runtime verdict.
+# Acceptance fixture of a chain of programs. USD owns the participants and the
+# wires; the Rhai scenario owns the public runtime verdict. `python_cosim_chain.usda`
+# references this scene and replaces the amplifier.
 def Xform "CosimChain" (
-    doc = "Modelica oscillator to Python amplifier to Avian rigid body."
+    doc = "Modelica oscillator to Modelica amplifier to Avian rigid body, beside a body without a wire."
 )
 {
     def DistantLight "Sun"
@@ -30,7 +31,7 @@ def Xform "CosimChain" (
     )
     {
         uniform token info:implementationSource = "sourceAsset"
-        uniform asset info:sourceAsset = @lunco://models/Amplifier.py@
+        uniform asset info:sourceAsset = @lunco://models/Amplifier.mo@
         uniform bool lunco:program:realtimeSafe = true
         float inputs:signal.connect = </CosimChain/Oscillator.outputs:signal>
         float outputs:scaled
@@ -47,6 +48,19 @@ def Xform "CosimChain" (
         bool physics:collisionEnabled = true
         float physics:mass = 1.0
         float inputs:force_y.connect = </CosimChain/Amplifier.outputs:scaled>
+    }
+
+    # No wire: it falls as the target would without the amplified force.
+    def Sphere "ControlBody" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        double radius = 0.5
+        double3 xformOp:translate = (5.0, 5.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        bool physics:rigidBodyEnabled = true
+        bool physics:collisionEnabled = true
+        float physics:mass = 1.0
     }
 
     def Scope "Scenario"

@@ -43,7 +43,7 @@ pub use camera::{
 pub use quality::{
     EditorPreviewLight, LightRangeAuthorship, RENDER_DEFAULT_QUALITY_PROFILE_HOOK,
     RENDER_QUALITY_PROFILE_HOOK, RenderQualityProfile, RenderingQuality, RenderingQualityProfiles,
-    RenderingQualitySettings, ShadowFilteringQuality, ShadowRangeAuthorship,
+    RenderingQualitySettings, ShadowFilteringQuality, ShadowRangeAuthorship, UndrawnLightTexture,
     estimate_directional_shadow_bytes, estimate_shadow_allocation_bytes,
 };
 pub use quality_policy::{RenderQualityPolicyPlugin, RenderQualityPolicySet};

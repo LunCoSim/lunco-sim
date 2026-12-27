@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared determinism-reference resolution for repository test scripts.
 # Exact references are per platform: the contract promises bitwise-equal state
-# on one OS and architecture, not across them
+# on one OS and architecture with one C math library, not across them
 # (docs/architecture/62-deterministic-runtime-and-async-boundaries.md).
 # `LUNCOSIM_DETERMINISM_REFERENCE` names a file explicitly; otherwise the host's
 # `deterministic-physics-reference-<os>-<arch>.json` fixture is used. The

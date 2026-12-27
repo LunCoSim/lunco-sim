@@ -378,6 +378,14 @@ the rendered preview and its f32 projection. Use the live pose queries for
 current simulated motion. The `usd_query_api` production gate checks large
 parent translations and fractional child placement through both query forms.
 
+A body's `position_*` ports carry f64. A placement is stored as a grid cell and
+an f32 `Transform`; its owner (USD projection, a live translate edit, transform
+animation, a runtime spawn, `MoveEntity`/`TransformEntity`) also records the f64
+value in `lunco_spatial::ExactTranslation`, and physics seeds `Position` from it
+while the stored pair still is its rounding. Avian's velocities and rotation are
+f32 in this build, so `velocity_*`, `angvel_*` and `quat_*` carry f32 precision.
+The `exact_body_position` gate checks the position ports.
+
 For a selected Editor prim, use `QueryUsdPrim { topology: true }` when the
 question is why a part is visible, collidable, or not attached as expected.
 Inspect `topology.parts` for the visual/collider flags, inherited purpose,

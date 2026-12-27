@@ -109,7 +109,7 @@ Keep a few readable channels for explanation; dense grids are overview views.
 Modelica variables, Avian rigid-body state, simulation events, and any future
 domain (USD, SysML, …) push into one **SignalRegistry**. Visualization kinds
 (line plot, gauge, 3D arrow, trajectory, …) consume signals and render into
-**views** (2D egui panels, the main Bevy 3D viewport, or render-to-texture
+**views** (2D panels, the main Bevy 3D viewport, or render-to-texture
 sub-panels). The three layers — signal / viz / view — are independent and
 compose freely.
 
@@ -119,7 +119,7 @@ compose freely.
 Signal          Viz kind                 View target
 (what)          (how)                    (where)
 
-scalar(f64) ─┐  ┌── LinePlot ───────────→ Panel2D (egui plot)
+scalar(f64) ─┐  ┌── LinePlot ───────────→ Panel2D (HTML chart)
              ├──┼── Gauge ──────────────→ Panel2D
 Vec3 ────────┤  ├── XYScatter ──────────→ Panel2D
              ├──┼── Table ──────────────→ Panel2D
@@ -354,7 +354,7 @@ lunco-modelica-core     lunco-cosim (Avian bridge)      USD projection packages
 
 `lunco-viz` depends only on `lunco-workbench` (for the `Panel` /
 `InstancePanel` traits), `lunco-ui` for the charts and the Signals panel, and
-`bevy_egui` for the tabs that host them. Nothing viz-side knows about Modelica, USD, Avian, or any
+`egui` for the tabs that host them. Nothing viz-side knows about Modelica, USD, Avian, or any
 specific domain.
 
 ## Modelica samples

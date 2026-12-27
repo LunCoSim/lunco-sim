@@ -54,7 +54,7 @@
 
 use bevy::light::GlobalAmbientLight;
 use bevy::prelude::*;
-use lunco_render::LightRangeAuthorship;
+use lunco_render::{LightRangeAuthorship, UndrawnLightTexture};
 use lunco_usd_bevy_stage::read::get_attribute_as_vec3;
 use openusd::sdf::Path as SdfPath;
 use openusd_schemas::lux::tokens as ltok;
@@ -883,6 +883,9 @@ pub fn instantiate_light_prim(
                      the light emits its flat color instead",
                     sdf_path.as_str(),
                 );
+                commands.entity(entity).try_insert(UndrawnLightTexture);
+            } else {
+                commands.entity(entity).try_remove::<UndrawnLightTexture>();
             }
 
             // No `UsdAuthoredLight`: like SphereLight, a rect is a LOCAL light (a

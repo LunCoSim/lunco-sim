@@ -994,37 +994,15 @@ pub fn grid_relative_pose<F: QueryFilter>(
     }
 
     let (cell, transform) = q_spatial.get(entity).ok()?;
-    let mut chain: Vec<(DVec3, Quat)> = Vec::with_capacity(8);
-    let mut current = entity;
-    let mut current_cell = cell.copied();
-    let mut current_transform = *transform;
-
-    for _ in 0..MAX_SPATIAL_HIERARCHY_DEPTH {
-        let parent = q_parents.get(current).ok()?.parent();
-        let local_position = match (current_cell.as_ref(), q_grids.get(parent)) {
-            (Some(cell), Ok(grid)) => grid.grid_position_double(cell, &current_transform),
-            (Some(_), Err(_)) => return None,
-            (None, _) => current_transform.translation.as_dvec3(),
-        };
-        chain.push((local_position, current_transform.rotation));
-
-        if parent == target_grid {
-            let mut position = DVec3::ZERO;
-            let mut rotation = DQuat::IDENTITY;
-            for (offset, local_rotation) in chain.iter().rev() {
-                position += rotation * offset;
-                rotation *= local_rotation.as_dquat();
-            }
-            return Some((position, rotation));
-        }
-
-        current = parent;
-        let (next_cell, next_transform) = q_spatial.get(current).ok()?;
-        current_cell = next_cell.copied();
-        current_transform = *next_transform;
-    }
-
-    None
+    grid_relative_pose_seeded(
+        entity,
+        target_grid,
+        cell,
+        transform,
+        q_parents,
+        q_grids,
+        q_spatial,
+    )
 }
 
 /// Compose an entity's pose in an arbitrary target Grid's coordinates.
@@ -1155,17 +1133,82 @@ pub fn pose_in_grid_seeded<F: QueryFilter>(
 }
 
 /// Seeded counterpart of [`grid_relative_pose`] for a target entity that is
-/// borrowed mutably by the caller (for example Avian's `Position` bridge).
+/// borrowed mutably by the caller.
 ///
-/// The conversion is still performed by each owning BigSpace [`Grid`].  This
-/// is the only variant that accepts the caller's current `(CellCoord,
-/// Transform)` instead of reading a second, disjoint spatial query, so the
-/// frame rule remains identical for bodies and ordinary scene entities.
-pub fn grid_relative_pose_seeded<F: QueryFilter>(
+/// The conversion is still performed by each owning BigSpace [`Grid`]. It
+/// accepts the caller's current `(CellCoord, Transform)` instead of reading a
+/// second, disjoint spatial query, so the frame rule remains identical for
+/// bodies and ordinary scene entities.
+fn grid_relative_pose_seeded<F: QueryFilter>(
     entity: Entity,
     target_grid: Entity,
     initial_cell: Option<&CellCoord>,
     initial_transform: &Transform,
+    q_parents: &Query<&ChildOf>,
+    q_grids: &Query<&Grid>,
+    q_spatial: &Query<(Option<&CellCoord>, &Transform), F>,
+) -> Option<(DVec3, DQuat)> {
+    compose_relative_pose(
+        entity,
+        target_grid,
+        (initial_cell.copied(), *initial_transform),
+        |_| None,
+        q_parents,
+        q_grids,
+        q_spatial,
+    )
+}
+
+/// Pose of a placed entity in `target_grid`, at the precision of its placement.
+///
+/// Every link of the chain whose stored pair still is the rounding of its
+/// [`ExactTranslation`](crate::ExactTranslation) contributes that f64 value;
+/// any other link contributes its pair. Rotations are the stored f32
+/// quaternions. The physics bridge seeds Avian's f64 `Position` through this.
+/// The caller supplies the entity's own pair, as in [`pose_in_grid_seeded`].
+pub fn placed_pose_in_grid_seeded<F: QueryFilter>(
+    entity: Entity,
+    target_grid: Entity,
+    initial_cell: Option<&CellCoord>,
+    initial_transform: &Transform,
+    q_exact: &Query<&crate::ExactTranslation>,
+    q_parents: &Query<&ChildOf>,
+    q_grids: &Query<&Grid>,
+    q_spatial: &Query<(Option<&CellCoord>, &Transform), F>,
+) -> Option<(DVec3, DQuat)> {
+    let exact = |entity: Entity| q_exact.get(entity).ok().copied();
+    let initial = (initial_cell.copied(), *initial_transform);
+    let common = common_grid(entity, target_grid, q_parents, q_grids)?;
+    let (position, rotation) = compose_relative_pose(
+        entity, common, initial, exact, q_parents, q_grids, q_spatial,
+    )?;
+    if common == target_grid {
+        return Some((position, rotation));
+    }
+    let (cell, transform) = q_spatial.get(target_grid).ok()?;
+    let (target_position, target_rotation) = compose_relative_pose(
+        target_grid,
+        common,
+        (cell.copied(), *transform),
+        exact,
+        q_parents,
+        q_grids,
+        q_spatial,
+    )?;
+    let inverse = target_rotation.normalize().inverse();
+    Some((
+        inverse * (position - target_position),
+        (inverse * rotation.normalize()).normalize(),
+    ))
+}
+
+/// Walk from `entity` up to its ancestor `target_grid` and compose the chain.
+/// `exact` names the f64 placement of a link, when it has one.
+fn compose_relative_pose<F: QueryFilter>(
+    entity: Entity,
+    target_grid: Entity,
+    initial: (Option<CellCoord>, Transform),
+    exact: impl Fn(Entity) -> Option<crate::ExactTranslation>,
     q_parents: &Query<&ChildOf>,
     q_grids: &Query<&Grid>,
     q_spatial: &Query<(Option<&CellCoord>, &Transform), F>,
@@ -1176,16 +1219,21 @@ pub fn grid_relative_pose_seeded<F: QueryFilter>(
 
     let mut chain: Vec<(DVec3, Quat)> = Vec::with_capacity(8);
     let mut current = entity;
-    let mut current_cell = initial_cell.copied();
-    let mut current_transform = *initial_transform;
+    let (mut current_cell, mut current_transform) = initial;
 
     for _ in 0..MAX_SPATIAL_HIERARCHY_DEPTH {
         let parent = q_parents.get(current).ok()?.parent();
-        let local_position = match (current_cell.as_ref(), q_grids.get(parent)) {
-            (Some(cell), Ok(grid)) => grid.grid_position_double(cell, &current_transform),
-            (Some(_), Err(_)) => return None,
+        let grid = q_grids.get(parent).ok();
+        let stored = match (current_cell.as_ref(), grid) {
+            (Some(cell), Some(grid)) => grid.grid_position_double(cell, &current_transform),
+            (Some(_), None) => return None,
             (None, _) => current_transform.translation.as_dvec3(),
         };
+        let local_position = exact(current)
+            .and_then(|exact| {
+                exact.of_pair(current_cell.as_ref(), current_transform.translation, grid)
+            })
+            .unwrap_or(stored);
         chain.push((local_position, current_transform.rotation));
 
         if parent == target_grid {
@@ -2851,5 +2899,70 @@ mod render_precision_tests {
             )
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod exact_translation_tests {
+    use super::*;
+    use crate::ExactTranslation;
+    use bevy::ecs::system::SystemState;
+
+    /// `x` of `entity` in `grid`, as physics is seeded with it.
+    fn placed_x(world: &mut World, entity: Entity, grid: Entity) -> f64 {
+        let transform = *world.get::<Transform>(entity).unwrap();
+        let cell = world.get::<CellCoord>(entity).copied();
+        let mut state: SystemState<(
+            Query<&ExactTranslation>,
+            Query<&ChildOf>,
+            Query<&Grid>,
+            Query<(Option<&CellCoord>, &Transform)>,
+        )> = SystemState::new(world);
+        let (exact, parents, grids, spatial) = state.get(world).unwrap();
+        placed_pose_in_grid_seeded(
+            entity,
+            grid,
+            cell.as_ref(),
+            &transform,
+            &exact,
+            &parents,
+            &grids,
+            &spatial,
+        )
+        .unwrap()
+        .0
+        .x
+    }
+
+    #[test]
+    fn a_placement_keeps_its_f64_value_until_the_pair_is_rewritten() {
+        const RACK_X: f64 = 4001.1;
+        const PART_X: f64 = 0.3;
+        let mut world = World::new();
+        let storage = Grid::new(1000.0, 100.0);
+        let (cell, translation) = storage.translation_to_grid(DVec3::X * RACK_X);
+        assert_ne!(cell, CellCoord::ZERO);
+        let grid = world.spawn(storage).id();
+        let rack = world
+            .spawn((
+                cell,
+                Transform::from_translation(translation),
+                ExactTranslation(DVec3::X * RACK_X),
+                ChildOf(grid),
+            ))
+            .id();
+        let part = world
+            .spawn((
+                Transform::from_translation((DVec3::X * PART_X).as_vec3()),
+                ExactTranslation(DVec3::X * PART_X),
+                ChildOf(rack),
+            ))
+            .id();
+        assert_eq!(placed_x(&mut world, rack, grid), RACK_X);
+        assert!((placed_x(&mut world, part, grid) - (RACK_X + PART_X)).abs() < 1.0e-12);
+
+        // Another writer moved the part: its transform is the value now.
+        world.get_mut::<Transform>(part).unwrap().translation.x = 0.5;
+        assert!((placed_x(&mut world, part, grid) - (RACK_X + 0.5)).abs() < 1.0e-12);
     }
 }

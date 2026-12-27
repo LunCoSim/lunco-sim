@@ -75,8 +75,8 @@ use bevy::math::DVec3;
 use bevy::prelude::*;
 use big_space::prelude::{CellCoord, Grid};
 use lunco_spatial::coords::{
-    GridPos, GridRot, SolvedPoseError, grid_relative_pose_seeded, grid_transform_between_grids,
-    pose_in_grid_seeded, solved_body_local_pose,
+    GridPos, GridRot, SolvedPoseError, grid_transform_between_grids, placed_pose_in_grid_seeded,
+    solved_body_local_pose,
 };
 use lunco_usd_bevy_scene::UsdPrimPath;
 
@@ -862,36 +862,25 @@ fn seeded_pose_in_active_frame(
     active_frame: Entity,
     cell: Option<&CellCoord>,
     transform: &Transform,
+    q_exact: &Query<&lunco_spatial::ExactTranslation>,
     q_parents: &Query<&ChildOf>,
     q_grids: &Query<&Grid>,
     q_spatial: &Query<(Option<&CellCoord>, &Transform)>,
 ) -> Result<(GridPos, GridRot), String> {
     validate_physics_render_rotations(entity, Some(transform), q_parents, q_spatial)?;
-    let below_active_frame = is_below_active_frame(entity, active_frame, q_parents);
-    if !below_active_frame {
+    if !is_below_active_frame(entity, active_frame, q_parents) {
         validate_physics_render_rotations(active_frame, None, q_parents, q_spatial)?;
     }
-    let pose = if below_active_frame {
-        grid_relative_pose_seeded(
-            entity,
-            active_frame,
-            cell,
-            transform,
-            q_parents,
-            q_grids,
-            q_spatial,
-        )
-    } else {
-        pose_in_grid_seeded(
-            entity,
-            active_frame,
-            cell,
-            transform,
-            q_parents,
-            q_grids,
-            q_spatial,
-        )
-    };
+    let pose = placed_pose_in_grid_seeded(
+        entity,
+        active_frame,
+        cell,
+        transform,
+        q_exact,
+        q_parents,
+        q_grids,
+        q_spatial,
+    );
     pose.map(|(position, rotation)| (GridPos(position), GridRot(rotation)))
         .ok_or_else(|| format!(
             "physical entity {entity:?} has no valid BigSpace pose in active PhysicsFrame {active_frame:?}"
@@ -1081,6 +1070,7 @@ struct PoseToPositionParams<'w, 's> {
     q_parents: Query<'w, 's, &'static ChildOf>,
     q_grids: Query<'w, 's, &'static Grid>,
     q_spatial: Query<'w, 's, (Option<&'static CellCoord>, &'static Transform)>,
+    q_exact: Query<'w, 's, &'static lunco_spatial::ExactTranslation>,
     q_frame_boundary_changes: Query<'w, 's, (), Or<(Changed<ChildOf>, Changed<CellCoord>)>>,
     active_frame: Res<'w, lunco_spatial::ActivePhysicsFrame>,
     frame_state: ResMut<'w, PhysicsFrameTransportState>,
@@ -1178,6 +1168,7 @@ fn sync_pose_to_position(params: PoseToPositionParams, policy: PoseToPositionPol
         q_parents,
         q_grids,
         q_spatial,
+        q_exact,
         q_frame_boundary_changes,
         active_frame,
         mut frame_state,
@@ -1412,6 +1403,7 @@ fn sync_pose_to_position(params: PoseToPositionParams, policy: PoseToPositionPol
             active_frame,
             cell,
             tf,
+            &q_exact,
             &q_parents,
             &q_grids,
             &q_spatial,
@@ -2696,16 +2688,18 @@ mod tests {
             let transform = *world.get::<Transform>(body).unwrap();
             let cell = world.get::<CellCoord>(body).copied();
             let mut state: SystemState<(
+                Query<&lunco_spatial::ExactTranslation>,
                 Query<&ChildOf>,
                 Query<&Grid>,
                 Query<(Option<&CellCoord>, &Transform)>,
             )> = SystemState::new(world);
-            let (parents, grids, spatial) = state.get(world).unwrap();
+            let (exact, parents, grids, spatial) = state.get(world).unwrap();
             seeded_pose_in_active_frame(
                 body,
                 frame,
                 cell.as_ref(),
                 &transform,
+                &exact,
                 &parents,
                 &grids,
                 &spatial,

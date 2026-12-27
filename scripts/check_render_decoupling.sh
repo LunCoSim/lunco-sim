@@ -31,12 +31,19 @@
 # build-dependencies, where wgpu legitimately appears in visual examples,
 # reporting a regression that is not one.
 #
+# It reads the graph of a SHIPPED binary, through
+# crates/workspace-hack/shipping_cargo.sh. A developer's build on Linux also gets
+# the shared feature list of crates/workspace-hack, which links the graphics
+# stack into every program; `--developer` reads that graph, and must fail there.
+#
 # Usage:
-#   scripts/check_render_decoupling.sh
+#   scripts/check_render_decoupling.sh               # the shipped binary
+#   scripts/check_render_decoupling.sh --developer   # shows that the gate can fail
 #
 # Exit codes:
 #   0  — all headless and core feature-boundary checks pass
 #   1  — a forbidden dependency is linked; the offending chain is printed
+#   2  — unknown argument
 # ============================================================================
 
 set -euo pipefail
@@ -44,6 +51,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_DIR"
+
+case "${1:-}" in
+    "")          CARGO=("$PROJECT_DIR/crates/workspace-hack/shipping_cargo.sh"); GRAPH="shipped binary" ;;
+    --developer) CARGO=(cargo); GRAPH="developer's build" ;;
+    *)           echo "usage: $0 [--developer]" >&2; exit 2 ;;
+esac
 
 # The headless server. Anything reachable from here on normal edges ships in
 # the `--no-ui` binary and in the wasm worker.
@@ -79,55 +92,53 @@ if ! cargo pkgid -p "$CORE_PKG" >/dev/null 2>&1; then
     exit 1
 fi
 
-echo "── render-decoupling: $PKG must link no GPU stack or UI focus ─"
-for crate in "${BANNED[@]}"; do
-    out="$(cargo tree -p "$PKG" -i "$crate" -e normal 2>&1 || true)"
+# check_absent <package> <banned crate>
+#
+# The output is passed on as a here-string, not through `echo |`: `head` and
+# `grep -q` stop reading early, and under `pipefail` the broken pipe of `echo`
+# would end the script at the first linked crate.
+check_absent() {
+    local package="$1" crate="$2" out
+    out="$("${CARGO[@]}" tree -p "$package" -i "$crate" -e normal 2>&1 || true)"
     # TWO distinct shapes of absence, both genuine:
     #
     #   "nothing to print"          — the crate is in the lockfile (some other
     #                                 workspace member pulls it) but nothing
-    #                                 reaches it from $PKG. e.g. wgpu, which
-    #                                 the GUI binary legitimately links.
+    #                                 reaches it from the package. e.g. wgpu,
+    #                                 which the GUI binary legitimately links.
     #   "did not match any packages" — the crate is not in the dependency
-    #                                 graph at all. The strongest result;
-    #                                 egui reports this today.
+    #                                 graph at all. The strongest result.
     #
     # Treating the second as an error would fail the gate at its cleanest
     # possible state. It is safe to accept here ONLY because the `cargo
-    # pkgid` precondition above already proved $PKG resolves — so this string
-    # can no longer be the symptom of a typo'd package under test.
-    if echo "$out" | grep -qi "nothing to print\|did not match any packages"; then
-        printf '  ok    %-20s absent\n' "$crate"
-    elif echo "$out" | grep -qi "^error"; then
+    # pkgid` precondition above already proved the package resolves — so this
+    # string can no longer be the symptom of a typo'd package under test.
+    if grep -qi "nothing to print\|did not match any packages" <<<"$out"; then
+        printf '  ok    %-20s absent from %s\n' "$crate" "$package"
+    elif grep -qi "^error" <<<"$out"; then
         # cargo itself failed — a bad manifest, an unresolvable lockfile, a
         # typo'd package name. Distinguished from "LINKED" deliberately: both
         # abort, but reporting a broken toolchain as an architecture
         # regression sends the reader to the wrong document entirely.
         printf '  ERROR %-20s cargo tree failed (not an architecture verdict)\n' "$crate"
-        echo "$out" | head -5 | sed 's/^/        /'
+        head -5 <<<"$out" | sed 's/^/        /'
         fail=1
     else
-        printf '  FAIL  %-20s LINKED into the headless binary\n' "$crate"
-        echo "$out" | head -20 | sed 's/^/        /'
+        printf '  FAIL  %-20s LINKED into %s\n' "$crate" "$package"
+        head -20 <<<"$out" | sed 's/^/        /'
         fail=1
     fi
+}
+
+echo "── render-decoupling ($GRAPH): $PKG must link no GPU stack or UI focus ─"
+for crate in "${BANNED[@]}"; do
+    check_absent "$PKG" "$crate"
 done
 
 echo
 echo "── workspace core must remain free of host-only Bevy features ──"
 for crate in "${CORE_BANNED[@]}"; do
-    out="$(cargo tree -p "$CORE_PKG" -i "$crate" -e normal 2>&1 || true)"
-    if echo "$out" | grep -qi "nothing to print\|did not match any packages"; then
-        printf '  ok    %-20s absent from %s\n' "$crate" "$CORE_PKG"
-    elif echo "$out" | grep -qi "^error"; then
-        printf '  ERROR %-20s cargo tree failed (not an architecture verdict)\n' "$crate"
-        echo "$out" | head -5 | sed 's/^/        /'
-        fail=1
-    else
-        printf '  FAIL  %-20s linked into %s\n' "$crate" "$CORE_PKG"
-        echo "$out" | head -20 | sed 's/^/        /'
-        fail=1
-    fi
+    check_absent "$CORE_PKG" "$crate"
 done
 
 # The rule that keeps it that way: bevy_pbr is confined to explicit render
@@ -142,13 +153,15 @@ done
 #                        limits while it owns the workbench presentation.
 #   * USD command and document packages — remain render-free; visual examples
 #     belong to an explicit render host rather than the headless command path.
+# `workspace-hack` is generated from the features of all members, the render hosts
+# included, and has no part in a shipped binary; the checks above prove that.
 #
 # Detection is textual on purpose: it fires the moment a NEW crate adds the
 # feature, which is a reviewable event, rather than waiting for the graph to
 # already be poisoned.
 echo
 echo "── bevy_pbr feature is confined to render boundaries ───────"
-ALLOWED_RE='lunco-render-bevy|lunco-render-recovery|luncosim|lunco-workbench'
+ALLOWED_RE='lunco-render-bevy|lunco-render-recovery|luncosim|lunco-workbench|workspace-hack'
 offenders="$(grep -l '^bevy = .*"bevy_pbr"' crates/*/Cargo.toml 2>/dev/null \
     | grep -Ev "crates/($ALLOWED_RE)/Cargo.toml" || true)"
 if [ -n "$offenders" ]; then

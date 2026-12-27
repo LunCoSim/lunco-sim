@@ -15,17 +15,18 @@ publish = false
 
 # Switched on in the application only by members that .config/hakari.toml leaves
 # out. Without them here, a test of one crate compiles every macro and all of
-# Bevy a second time.
-[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+# Bevy a second time. Every table here is off when `lunco_shipping` is set; see
+# shipping_cargo.sh.
+[target.'cfg(all(target_os = "linux", target_env = "gnu", not(lunco_shipping)))'.dependencies]
 bevy = { version = "0.20", default-features = false, features = ["accesskit_unix", "smaa_luts", "wayland", "webgl2", "x11"] }
 strict-num = { version = "0.1" }
 winit = { version = "0.30" }
 
-[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.build-dependencies]
+[target.'cfg(all(target_os = "linux", target_env = "gnu", not(lunco_shipping)))'.build-dependencies]
 syn-7b89eefb6aaa9bf3 = { package = "syn", version = "3", features = ["fold"] }
 
 ### BEGIN HAKARI SECTION
-[target."cfg(target_os = \"linux\")".dependencies]
+[target."cfg(all(target_os = \"linux\", not(lunco_shipping)))".dependencies]
 ahash = { version = "0.8", features = ["compile-time-rng", "no-rng", "serde"] }
 aho-corasick = { version = "1" }
 approx = { version = "0.5" }
@@ -165,7 +166,7 @@ zerofrom = { version = "0.1", default-features = false, features = ["alloc", "de
 zerotrie = { version = "0.2", default-features = false, features = ["alloc", "yoke", "zerofrom"] }
 zerovec = { version = "0.11", default-features = false, features = ["alloc", "derive", "yoke"] }
 
-[target."cfg(target_os = \"linux\")".build-dependencies]
+[target."cfg(all(target_os = \"linux\", not(lunco_shipping)))".build-dependencies]
 ahash = { version = "0.8", features = ["compile-time-rng", "no-rng", "serde"] }
 aho-corasick = { version = "1" }
 approx = { version = "0.5" }
@@ -309,7 +310,7 @@ zerofrom = { version = "0.1", default-features = false, features = ["alloc", "de
 zerotrie = { version = "0.2", default-features = false, features = ["alloc", "yoke", "zerofrom"] }
 zerovec = { version = "0.11", default-features = false, features = ["alloc", "derive", "yoke"] }
 
-[target.x86_64-unknown-linux-gnu.dependencies]
+[target."cfg(all(target_arch = \"x86_64\", target_os = \"linux\", target_env = \"gnu\", not(lunco_shipping)))".dependencies]
 anyhow = { version = "1" }
 arboard = { version = "3" }
 block-buffer = { version = "0.12", default-features = false, features = ["zeroize"] }
@@ -359,7 +360,7 @@ xkbcommon-dl = { version = "0.4", default-features = false, features = ["x11"] }
 zip = { version = "9" }
 zstd-sys = { version = "2", default-features = false, features = ["legacy", "std", "zdict_builder"] }
 
-[target.x86_64-unknown-linux-gnu.build-dependencies]
+[target."cfg(all(target_arch = \"x86_64\", target_os = \"linux\", target_env = \"gnu\", not(lunco_shipping)))".build-dependencies]
 anyhow = { version = "1" }
 arboard = { version = "3" }
 block-buffer = { version = "0.12", default-features = false, features = ["zeroize"] }

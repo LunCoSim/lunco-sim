@@ -231,6 +231,16 @@ JSON. The Windows matrix waits for the GUI-subsystem executable and reads its
 exit code from the process, because the PowerShell call operator does neither.
 Rhai print/log lines remain diagnostics.
 
+To assert on what the process logged, name `LoggedWarnings` in `query_reads` and
+call `query("LoggedWarnings", #{ after: cursor })`. It covers both Worlds,
+headless or windowed; the fields and the `dropped == 0` rule are in
+[`test-via-api`](../test-via-api/SKILL.md#read-the-logged-warnings-and-errors).
+`clean_start_warnings.rhai` is the example.
+
+The Linux reference holds for the C math library of Ubuntu 24.04 (glibc 2.39);
+capture and replay it there. On another glibc one last-bit difference in a
+Modelica value is a difference between computers, not a replay fault.
+
 When refreshing that reference, capture an identified pre-change production
 artifact, then require its uninstrumented authored gate to replay every profile
 before testing the candidate against those same rows. Preserve profile inputs,

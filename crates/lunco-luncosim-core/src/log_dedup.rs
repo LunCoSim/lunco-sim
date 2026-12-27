@@ -55,7 +55,7 @@ const PRUNE_AFTER: Duration = Duration::from_secs(60);
 
 /// Target for the synthetic summary lines. The filter always passes this target,
 /// so its own output is never a dedup candidate (which would re-enter the lock).
-const SUMMARY_TARGET: &str = "lunco::log_dedup";
+pub(crate) const SUMMARY_TARGET: &str = "lunco::log_dedup";
 
 struct Entry {
     /// The message text as first seen, replayed in the summary line.

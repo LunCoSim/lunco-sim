@@ -2536,7 +2536,7 @@ dependencies = [
 [[package]]
 name = "bevy_solari"
 version = "0.20.0"
-source = "git+https://github.com/LunCoSim/bevy?rev=0bc23ea003cee6ad1b11c05165e270aefcfe1d02#0bc23ea003cee6ad1b11c05165e270aefcfe1d02"
+source = "git+https://github.com/LunCoSim/bevy?rev=dcb56737908b63ea3f9e82bac06ca5ee862e555e#dcb56737908b63ea3f9e82bac06ca5ee862e555e"
 dependencies = [
  "bevy_anti_alias",
  "bevy_app",
@@ -11687,6 +11687,7 @@ dependencies = [
  "lunco-assets-core",
  "lunco-core",
  "lunco-render",
+ "lunco-spatial",
  "lunco-usd-bevy-camera",
  "lunco-usd-bevy-core",
  "lunco-usd-bevy-lathe",
@@ -11709,6 +11710,7 @@ dependencies = [
  "big_space",
  "lunco-core",
  "lunco-render",
+ "lunco-spatial",
  "lunco-time",
  "lunco-usd-bevy-core",
  "lunco-usd-bevy-scene",
@@ -12566,7 +12568,6 @@ name = "lunco-viz"
 version = "0.1.0"
 dependencies = [
  "bevy",
- "bevy_egui",
  "egui",
  "lunco-api",
  "lunco-api-core",

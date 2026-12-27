@@ -54,3 +54,6 @@ ownership, lifecycle, and production acceptance.
 - [`open-manipulator-joint-accuracy.md`](open-manipulator-joint-accuracy.md) —
   soft joint servos on articulated arms, the MuJoCo reference benchmark and the
   plan to close the gap.
+- [`open-path-traced-media.md`](open-path-traced-media.md) —
+  flames, smoke, dust and haze are invisible to the path tracer's rays, and
+  they light nothing; the design traces them in four steps.

@@ -198,7 +198,9 @@ package checks after changing skill metadata or packaging.
   generated crate gives every member the same outside-crate features on Linux,
   so `cargo test -p <crate>` reuses the application build. Never edit its
   managed section by hand. A new opt-in feature that must stay off in a normal
-  build is excluded in `.config/hakari.toml`.
+  build is excluded in `.config/hakari.toml`. Build a shipped binary with
+  `crates/workspace-hack/shipping_cargo.sh build --release ...`, which switches
+  the list off; `scripts/build_native.sh --release` does so itself.
 - Edit schema sources and regenerate with `cargo run -p lunco-usd-authoring --example gen_schema -j 4 --`; update
   `docs/crates-index.md` for crate changes. Persist user preferences through
   `lunco-settings`/`lunco-storage`, not new per-feature files. Do not use JSON

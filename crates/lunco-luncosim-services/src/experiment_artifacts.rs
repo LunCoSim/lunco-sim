@@ -170,7 +170,7 @@ async fn process_native(
     let storage = lunco_storage::FileStorage::new();
     match operation {
         ArtifactOperation::Read { path, limits } => {
-            let path = confined_existing(root, &path)?;
+            let path = confined_existing(root, &path)?.ok_or(MISSING_ENTRY)?;
             let bytes = storage
                 .read_bounded(
                     &lunco_storage::StorageHandle::File(path),
@@ -198,7 +198,7 @@ async fn process_native(
                 .ensure_directory(&lunco_storage::StorageHandle::File(parent.to_path_buf()))
                 .await
                 .map_err(|error| error.to_string())?;
-            let parent = confined_existing(root, parent)?;
+            let parent = confined_existing(root, parent)?.ok_or(MISSING_ENTRY)?;
             let relative = path
                 .strip_prefix(root)
                 .map_err(|_| "artifact destination is outside its admitted root")?;
@@ -220,7 +220,13 @@ async fn process_native(
             Ok(ArtifactOutcome::Written)
         }
         ArtifactOperation::List { directory, cap } => {
-            let canonical = confined_existing(root, &directory)?;
+            // A Twin without completed runs has no results directory yet.
+            let Some(canonical) = confined_existing(root, &directory)? else {
+                return Ok(ArtifactOutcome::Listed {
+                    paths: Vec::new(),
+                    truncated: false,
+                });
+            };
             let listing = storage
                 .read_directory_newest_matching_bounded(
                     &lunco_storage::StorageHandle::File(canonical),
@@ -246,13 +252,18 @@ async fn process_native(
     }
 }
 #[cfg(not(target_arch = "wasm32"))]
-fn confined_existing(root: &std::path::Path, path: &std::path::Path) -> Result<PathBuf, String> {
+const MISSING_ENTRY: &str = "optional artifact entry does not exist";
+
+/// The canonical path of an entry inside `root`, or `None` when it is absent.
+#[cfg(not(target_arch = "wasm32"))]
+fn confined_existing(
+    root: &std::path::Path,
+    path: &std::path::Path,
+) -> Result<Option<PathBuf>, String> {
     let relative = path
         .strip_prefix(root)
         .map_err(|_| "artifact path is outside its admitted root")?;
-    lunco_assets_core::existing_path_within_root(root, relative)
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| "optional artifact entry does not exist".into())
+    lunco_assets_core::existing_path_within_root(root, relative).map_err(|error| error.to_string())
 }
 fn runtime_is_current(
     runtime: &DocumentRuntimeOwner,
@@ -621,6 +632,32 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["b-newest.json", "z-recent.json"]
         );
+    }
+
+    #[test]
+    fn a_twin_without_results_has_an_empty_history() {
+        let owner = tempfile::tempdir().expect("owner root");
+        let root = owner.path().canonicalize().expect("canonical owner");
+        let directory = lunco_twin::results_dir(&root);
+        let cancelled = AtomicBool::new(false);
+        let list = || {
+            bevy::tasks::block_on(process_native(
+                ArtifactOperation::List {
+                    directory: directory.clone(),
+                    cap: 2,
+                },
+                &cancelled,
+                &root,
+            ))
+        };
+        assert!(matches!(
+            list(),
+            Ok(ArtifactOutcome::Listed { paths, truncated: false }) if paths.is_empty()
+        ));
+
+        // A results entry that is there but cannot be listed stays a fault.
+        std::fs::write(&directory, b"not a directory").expect("blocking file");
+        assert!(list().is_err());
     }
 
     #[test]

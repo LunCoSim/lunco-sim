@@ -1359,6 +1359,11 @@ pub struct LightRangeAuthorship {
     pub range_uses_graphics_default: bool,
 }
 
+/// A light whose authored texture no renderer draws. The light keeps its flat
+/// colour, and the render binding reports it by name.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct UndrawnLightTexture;
+
 /// Editor-owned preview illumination, independent of USD schema photometry.
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub struct EditorPreviewLight {

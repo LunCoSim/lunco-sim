@@ -65,7 +65,7 @@ pub use world::{
 };
 
 use bevy::prelude::*;
-use big_space::prelude::CellCoord;
+use big_space::prelude::{CellCoord, Grid};
 
 /// The entity rides `mount` at a fixed local `offset` without being its child.
 ///
@@ -77,6 +77,35 @@ pub struct MountFollower {
     pub mount: Entity,
     /// Authored pose in the mount's local axes.
     pub offset: Transform,
+}
+
+/// The f64 parent-local translation an entity was placed at.
+///
+/// A `(CellCoord, Transform)` pair stores a placement rounded to f32. The owner
+/// of the placement (USD projection, transform animation, a pose command)
+/// records its value here, so physics starts the body at that value.
+///
+/// It describes the entity only while the pair still is its rounding: see
+/// [`Self::of_pair`]. Any other writer of the pair therefore supersedes it.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct ExactTranslation(pub bevy::math::DVec3);
+
+impl ExactTranslation {
+    /// The exact value, if the entity's stored pair is its rounding. `grid` is
+    /// the Grid of the entity's parent, when the parent is one.
+    pub fn of_pair(
+        self,
+        cell: Option<&CellCoord>,
+        translation: Vec3,
+        grid: Option<&Grid>,
+    ) -> Option<bevy::math::DVec3> {
+        let is_rounding = match (cell, grid) {
+            (Some(cell), Some(grid)) => grid.translation_to_grid(self.0) == (*cell, translation),
+            (Some(_), None) => false,
+            (None, _) => self.0.as_vec3() == translation,
+        };
+        is_rounding.then_some(self.0)
+    }
 }
 
 /// A spatial entity that moves as a single unit — rover, ball, vessel, avatar,

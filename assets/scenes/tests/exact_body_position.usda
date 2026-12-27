@@ -1,0 +1,49 @@
+#usda 1.0
+(
+    defaultPrim = "ExactBodyPosition"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+# Translations with no exact f32 value: 1.1 rounds to 1.100000023841858.
+def Xform "ExactBodyPosition" (
+    prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
+    kind = "assembly"
+    documentation = "Two held boxes, one placed directly in the scene and one inside a rack. Their positions must read back exactly as authored."
+)
+{
+    def Cube "Direct" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI"]
+    )
+    {
+        double size = 0.5
+        double3 xformOp:translate = (0.0, 1.1, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        bool physics:kinematicEnabled = true
+    }
+    def Xform "Rack"
+    {
+        double3 xformOp:translate = (4.0, 0.7, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Cube "Nested" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI"]
+        )
+        {
+            double size = 0.5
+            double3 xformOp:translate = (0.0, 0.6, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            bool physics:kinematicEnabled = true
+        }
+    }
+    def Scope "Scenario"
+    {
+        custom string lunco:scenario = "exact-body-position"
+        def Scope "Test" (
+            prepend apiSchemas = ["LunCoProgramAPI"]
+        )
+        {
+            uniform token info:implementationSource = "sourceAsset"
+            uniform asset info:sourceAsset = @lunco://scenarios/tests/exact_body_position.rhai@
+        }
+    }
+}

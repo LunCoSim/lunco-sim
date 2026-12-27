@@ -7,7 +7,6 @@
 //! `crate::plot_charts` turns the plot into the chart that is drawn.
 
 use bevy::prelude::*;
-use egui;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -406,7 +405,7 @@ fn configure_plot_binding(
     let color = match request.color.as_deref() {
         None => None,
         Some([]) => Some(None),
-        Some([r, g, b]) => Some(Some(egui::Color32::from_rgb(*r, *g, *b))),
+        Some([r, g, b]) => Some(Some([*r, *g, *b])),
         Some(_) => return Err("binding colour must be empty or three RGB bytes".into()),
     };
     let config = registry
@@ -474,10 +473,7 @@ mod tests {
         let restored: VisualizationConfig = serde_json::from_value(serialized.clone()).unwrap();
         assert_eq!(restored.inputs[0].source, signal);
         assert_eq!(restored.inputs[0].label.as_deref(), Some("Speed [m/s]"));
-        assert_eq!(
-            restored.inputs[0].color,
-            Some(egui::Color32::from_rgb(120, 180, 255))
-        );
+        assert_eq!(restored.inputs[0].color, Some([120, 180, 255]));
         for invalid in [
             ConfigurePlotBinding {
                 signal: "missing".into(),

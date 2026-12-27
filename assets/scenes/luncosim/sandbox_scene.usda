@@ -296,11 +296,25 @@ def Xform "SandboxScene" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
     def "GreenBalloon" (
-        prepend references = @lunco://vessels/balloons/python_balloon.usda@</PythonBalloon>
+        prepend references = @lunco://vessels/balloons/modelica_balloon.usda@</ModelicaBalloon>
     )
     {
         double3 xformOp:translate = (-10.0, 5.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
+        over "Looks"
+        {
+            over "Envelope"
+            {
+                over "Shader"
+                {
+                    color3f inputs:cell_a = (0.20000000298023224, 0.800000011920929, 0.30000001192092896)
+                }
+            }
+        }
+        over "Envelope"
+        {
+            color3f[] primvars:displayColor = [(0.20000000298023224, 0.8999999761581421, 0.20000000298023224)]
+        }
     }
     def Scope "Oscillator" (
         prepend apiSchemas = ["LunCoProgramAPI"]
@@ -315,7 +329,7 @@ def Xform "SandboxScene" (
     )
     {
         uniform token info:implementationSource = "sourceAsset"
-        uniform asset info:sourceAsset = @lunco://models/Amplifier.py@
+        uniform asset info:sourceAsset = @lunco://models/Amplifier.mo@
         uniform bool lunco:program:realtimeSafe = true
         float outputs:scaled
         float inputs:signal

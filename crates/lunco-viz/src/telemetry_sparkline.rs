@@ -128,7 +128,7 @@ fn paint_sparkline(
     let x1 = points.last().map_or(1.0, |point| point[0]);
     let line_color = options
         .line_color
-        .unwrap_or_else(|| crate::signal::color_for_signal(theme, color_key));
+        .unwrap_or_else(|| theme.plot.color_for_path(color_key));
     paint_line(
         ui,
         rect,

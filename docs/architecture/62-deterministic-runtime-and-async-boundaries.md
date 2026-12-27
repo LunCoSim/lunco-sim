@@ -18,7 +18,7 @@ choose which values an authoritative hook or solver sees at a tick boundary.
 
 This is an ordering and admission guarantee. It is not a promise of bitwise
 identical floating-point physics or adaptive Modelica results across different
-architectures, compiler versions, or solver profiles. Those numerical promises
+architectures, compiler versions, C math libraries, or solver profiles. Those numerical promises
 need an explicit deterministic profile and their own cross-platform evidence.
 Rendering and interpolated presentation samples are outside authoritative state.
 
@@ -1719,7 +1719,13 @@ The whole-simulation guarantee remains open because:
    (`<os>-<arch>` as Rust's `std::env::consts` names it). Exact equality is a
    same-platform promise, so each platform keeps its own reference captured by
    `scripts/capture_deterministic_physics_reference.py`, which records the
-   platform in the provenance; a host without one fails the gate. The scene-test
+   platform in the provenance; a host without one fails the gate. The promise
+   includes the C math library: Rust's `f64::sin`, `powf`, `tanh` and the like
+   call the one of the computer, and two builds of it may round the last bit
+   differently. The Linux reference holds for glibc 2.39 as Ubuntu 24.04 builds
+   it, so the nightly scene tests run on that release. The x86-64-v3 build of
+   glibc 2.43 in Ubuntu 26.04 moves a gearbox angle by one unit in the last
+   place at tick 180. The scene-test
    runner decodes that file into typed records at the
    `--determinism-reference PATH` process boundary and exposes one requested
    value through the existing Rhai query bridge. Rhai selects the profile from

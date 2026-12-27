@@ -83,14 +83,18 @@ case "$TARGET" in
         out="target/debug/luncosim-server"
         label="dev"
         rel_flag=""
+        cargo=(cargo)
         if [ "$RELEASE" -eq 1 ]; then
+            # Without the shared feature list of developers' builds, which links
+            # the graphics stack.
+            cargo=("$PROJECT_DIR/crates/workspace-hack/shipping_cargo.sh")
             profile_args=(--release)
             out="target/release/luncosim-server"
             label="release"
             rel_flag=" --release"
         fi
         info "native server build ($label)…"
-        cargo build "${profile_args[@]}" \
+        "${cargo[@]}" build "${profile_args[@]+"${profile_args[@]}"}" \
             --bin luncosim-server -p lunco-luncosim-server \
             "${PASS[@]+"${PASS[@]}"}"
         success "server binary: $PROJECT_DIR/$out"

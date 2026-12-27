@@ -360,6 +360,7 @@ pub fn sample_usd_animation(
             Option<&lunco_time::TimeBinding>,
             Has<UsdPoseExternal>,
             Option<&UsdPoseGeometryBasis>,
+            Option<&mut lunco_spatial::ExactTranslation>,
         ),
         With<UsdAnimated>,
     >,
@@ -380,6 +381,7 @@ pub fn sample_usd_animation(
         binding,
         external_pose,
         geometry_basis,
+        exact_translation,
     ) in &mut q
     {
         let Some(_stage_asset) = stages.get(&prim.stage_handle) else {
@@ -432,6 +434,19 @@ pub fn sample_usd_animation(
                     *cell = next_cell;
                 }
                 next.translation = local_translation;
+            } else if let Some(position) = sampled_transform.grid_translation {
+                next.translation = position.as_vec3();
+            }
+            if let Some(position) = sampled_transform.grid_translation {
+                let exact = lunco_spatial::ExactTranslation(position);
+                match exact_translation {
+                    Some(mut current) => {
+                        current.set_if_neq(exact);
+                    }
+                    None => {
+                        commands.entity(entity).try_insert(exact);
+                    }
+                }
             }
             animation.pose_time_code = time;
             if *transform != next {

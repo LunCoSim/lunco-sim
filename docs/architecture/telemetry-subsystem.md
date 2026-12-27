@@ -861,9 +861,8 @@ The resolution rules are deliberately narrow:
   `lunco-viz` (which links `bevy_egui → bevy_render`), since a `--no-ui` run needs retention just
   as much as a plot does — same split as `lunco-render` / `lunco-render-bevy`. `lunco-viz`
   re-exports it, so all 15 existing `lunco_viz::SignalRegistry` callers are untouched.
-  - **Plot colour now comes from the THEME.** `color_for_signal` had a hardcoded 12-entry Tab10
-    palette — the only colours in the app that ignored the active theme. It is now
-    `Theme.plot: PlotTokens`, palette-derived via `from_palette` like every other token group.
+  - **Plot colour now comes from the THEME.** It is
+    `Theme.plot: PlotTokens` (`color_for_path`), palette-derived via `from_palette` like every other token group.
 - **Phase 3 — DONE.** `ControlTelemetry` (one verb, all-`Option`), `TelemetryFilter.rate_hz`,
   `UnsubscribeTelemetry`, plus the **OpenMCT query surface** (below).
   - Decimation caveat, stated rather than hidden: telemetry is ONE shared stream, not a

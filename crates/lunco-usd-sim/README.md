@@ -170,7 +170,7 @@ sink driven through its backend.
 A wire is a native USD connection — `inputs:x.connect = </Path/To/Prim.outputs:y>` —
 authored on the prim that CONSUMES the value, exactly as `UsdShade` wires a shader
 network. `rewire_usd_connections` derives one `SimConnection` per connection. The same
-form wires values *between* entities (Modelica generator → Python amplifier → Avian
+form wires values *between* entities (Modelica oscillator → Modelica amplifier → Avian
 sphere) as within one: the target path simply names another prim.
 
 ```usda
@@ -230,4 +230,5 @@ Useful for confirming a chain works end-to-end without polling logs.
 
 - [`../lunco-cosim/README.md`](../lunco-cosim/README.md) — engine-agnostic cosim master loop, `SimConnection` semantics
 - [`../../docs/architecture/22-domain-cosim.md`](../../docs/architecture/22-domain-cosim.md) — architecture overview
-- [`../../assets/scenes/tests/cosim_chain.usda`](../../assets/scenes/tests/cosim_chain.usda) — authored Modelica → Python → Avian regression scene
+- [`../../assets/scenes/tests/cosim_chain.usda`](../../assets/scenes/tests/cosim_chain.usda) — authored Modelica → Modelica → Avian regression scene
+- [`../../assets/scenes/tests/python_cosim_chain.usda`](../../assets/scenes/tests/python_cosim_chain.usda) — the same chain with a Python amplifier, for builds with the `python` feature

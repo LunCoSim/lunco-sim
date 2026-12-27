@@ -20,7 +20,9 @@
 #     luncosim    — LunCoSim desktop GUI
 #
 # Options:
-#     --release          Optimized release build (default: dev)
+#     --release          Optimized release build (default: dev); the shared feature
+#                        list of developers' builds is off, see
+#                        crates/workspace-hack/shipping_cargo.sh
 #     --package          Create a .tar.gz (unix) or .zip (windows) archive
 #     --velopack         Create a Velopack release from the staged directory
 #     --pack-only        Repack an existing staged directory without rebuilding
@@ -78,7 +80,7 @@ PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 source "$SCRIPT_DIR/cache_dir.sh"
 
 usage() {
-    sed -n '2,56p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,63p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
@@ -240,7 +242,7 @@ download_cache_for() {
     export LUNCOSIM_CACHE="$cache_dir"
     local target="${binary}-native"
     info "  downloading manifest bundle '$target' …"
-    if cargo run -q -p lunco-assets -- download --bundle "$target"; then
+    if "${CARGO[@]}" run -q -p lunco-assets -- download --bundle "$target"; then
         success "  downloaded manifest bundle '$target'"
     else
         error "  download for manifest bundle '$target' failed"
@@ -375,7 +377,7 @@ verify_windows_asset_bundle() (
     local reference
     reference="$(mktemp -d)"
     trap 'rm -rf "$reference"' EXIT
-    cargo run -q -p lunco-assets -- stage \
+    "${CARGO[@]}" run -q -p lunco-assets -- stage \
         --binary "${BINARY}-native" --cache "$OUT_DIR/assets" \
         --destination "$reference"
     local args=("$reference" "$VELOPACK_OUT")
@@ -618,7 +620,9 @@ fi
 # ── Build ─────────────────────────────────────────────────────────────────
 PROFILE_ARGS=()
 PROFILE_LABEL="dev"
+CARGO=(cargo)
 if [ "$RELEASE" -eq 1 ]; then
+    CARGO=("$PROJECT_DIR/crates/workspace-hack/shipping_cargo.sh")
     PROFILE_ARGS=(--release)
     PROFILE_LABEL="release"
 else
@@ -686,7 +690,7 @@ if [ "$PACK_ONLY" -eq 0 ]; then
 
     LUNCOSIM_ICON_OUTPUT_DIR="$ICON_OUTPUT_DIR" \
         LUNCOSIM_ICON_OUTPUT_STAMP="$ICON_OUTPUT_STAMP" \
-        cargo build "${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"}" "${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"}" -j 4 \
+        "${CARGO[@]}" build "${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"}" "${TARGET_ARGS[@]+"${TARGET_ARGS[@]}"}" -j 4 \
         --bin "$BINARY" -p "$CRATE" \
         "${PACKAGE_FEATURE_ARGS[@]+"${PACKAGE_FEATURE_ARGS[@]}"}" \
         "${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}"
@@ -787,7 +791,7 @@ if [ "$NO_CACHE" -eq 0 ]; then
     CACHE_SRC="$(resolve_cache_dir)"
     if [ -n "$CACHE_SRC" ] && [ -d "$CACHE_SRC" ]; then
         info "Staging manifest-declared bundle files → $ASSET_DESTINATION/"
-        cargo run -q -p lunco-assets -- stage \
+        "${CARGO[@]}" run -q -p lunco-assets -- stage \
             --binary "${BINARY}-native" \
             --cache "$CACHE_SRC" \
             --destination "$ASSET_DESTINATION"

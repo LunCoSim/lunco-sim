@@ -9,6 +9,7 @@ use bevy::core_pipeline::{
     schedule::{Core3d, Core3dSystems},
     tonemapping::tonemapping,
 };
+use bevy::light::{PointLightTexture, RectLight, SpotLightTexture};
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
@@ -23,7 +24,7 @@ use bevy::render::{
 use bevy::solari::{
     SolariPlugins,
     pathtracer::{Pathtracer, PathtracingPlugin, PathtracingSystems},
-    scene::{RaytracingMesh3d, RaytracingSceneBindings, RaytracingScenePlugin},
+    scene::{RaytracingLight, RaytracingMesh3d, RaytracingSceneBindings, RaytracingScenePlugin},
 };
 use lunco_core::{AppSceneExt, SceneResource};
 use lunco_render::{
@@ -59,6 +60,7 @@ pub fn hardware_ray_tracing_available() -> bool {
 pub(crate) fn build(app: &mut App) {
     app.register_settings_section::<RendererSettings>()
         .register_type::<Pathtracer>()
+        .register_type::<RaytracingLight>()
         .register_type::<RaytracingMesh3d>()
         .register_type::<RendererSettings>()
         .register_type::<RendererStatus>()
@@ -246,6 +248,72 @@ fn ray_mesh(source: &Mesh) -> Result<Mesh, String> {
     Ok(mesh)
 }
 
+/// Whether the path tracer can draw a local light. `Ok(false)` is a light
+/// without power, which needs no tracing. An error completes the sentence that
+/// starts with the light's name.
+fn traceable_local_light(
+    transform: &GlobalTransform,
+    point: Option<&PointLight>,
+    spot: Option<&SpotLight>,
+    rect: Option<&RectLight>,
+    textured: bool,
+) -> Result<bool, &'static str> {
+    let (color, intensity, range, sizes) = match (point, spot, rect) {
+        (Some(light), None, None) => (light.color, light.intensity, light.range, [light.radius; 2]),
+        (None, Some(light), None) => {
+            if !light.inner_angle.is_finite() || !light.outer_angle.is_finite() {
+                return Err("has a cone angle that is not a finite number");
+            }
+            (light.color, light.intensity, light.range, [light.radius; 2])
+        }
+        (None, None, Some(light)) => (
+            light.color,
+            light.intensity,
+            light.range,
+            [light.width, light.height],
+        ),
+        (None, None, None) => return Ok(false),
+        _ => return Err("has more than one kind of local light, and the path tracer draws one"),
+    };
+    if intensity == 0.0 {
+        return Ok(false);
+    }
+    if !(intensity.is_finite() && intensity > 0.0) {
+        return Err("has a light power that is negative or not a finite number");
+    }
+    let linear = color.to_linear();
+    if !Vec3::new(linear.red, linear.green, linear.blue).is_finite() {
+        return Err("has a light colour that is not a finite number");
+    }
+    // The renderers divide by the square of the range, which must not be zero.
+    if !(range.is_finite() && range > 0.0 && range * range > 0.0) {
+        return Err("has a light range that is not positive and finite");
+    }
+    if !transform.to_matrix().is_finite() {
+        return Err("has a light transform that is not a finite number");
+    }
+    if !sizes.iter().all(|size| size.is_finite() && *size >= 0.0) {
+        return Err("has a light size that is negative or not a finite number");
+    }
+    if rect.is_some() {
+        let axes = transform.affine().matrix3;
+        let area = sizes[0] * axes.x_axis.length() * (sizes[1] * axes.y_axis.length());
+        if !area.is_normal() {
+            return Err("is a rectangle light without an area");
+        }
+    }
+    if spot.is_some() || rect.is_some() {
+        let backward = Vec3::from(transform.affine().matrix3.z_axis);
+        if backward.try_normalize().is_none() {
+            return Err("is a light without a direction: its scale along Z is zero");
+        }
+    }
+    if textured {
+        return Err("has a light texture, which the path tracer cannot draw");
+    }
+    Ok(true)
+}
+
 /// Native feature checks and compatibility admission are visible. Unsupported
 /// authored content must never disappear silently from a recorded image.
 fn bind_backend(
@@ -277,16 +345,21 @@ fn bind_backend(
         )>,
         Query<
             (
+                Entity,
+                &GlobalTransform,
                 Option<&InheritedVisibility>,
                 Option<&RenderLayers>,
                 Option<&PointLight>,
                 Option<&SpotLight>,
-                Option<&bevy::light::RectLight>,
+                Option<&RectLight>,
+                (Has<PointLightTexture>, Has<SpotLightTexture>),
+                Has<RaytracingLight>,
             ),
             Or<(
                 With<PointLight>,
                 With<SpotLight>,
-                With<bevy::light::RectLight>,
+                With<RectLight>,
+                With<RaytracingLight>,
             )>,
         >,
     ),
@@ -369,16 +442,26 @@ fn bind_backend(
     if effective.backend == RenderingBackend::PathTracer {
         if !next.hardware_ray_tracing {
             next.error = Some("The selected GPU lacks Bevy's required ray-query features".into());
-        } else if local_lights
-            .iter()
-            .any(|(visibility, layers, point, spot, rect)| {
+        } else if let Some((entity, problem)) = local_lights.iter().find_map(
+            |(
+                entity,
+                transform,
+                visibility,
+                layers,
+                point,
+                spot,
+                rect,
+                (point_map, spot_map),
+                _,
+            )| {
+                let textured = point_map || spot_map;
                 visible(visibility, layers)
-                    && (point.is_some_and(|light| light.intensity > 0.0)
-                        || spot.is_some_and(|light| light.intensity > 0.0)
-                        || rect.is_some_and(|light| light.intensity > 0.0))
-            })
-        {
-            next.error = Some("Bevy reference path tracing does not support authored point, spot or rectangle lights; use explicit emissive geometry or a supported lighting backend".into());
+                    .then(|| traceable_local_light(transform, point, spot, rect, textured).err())
+                    .flatten()
+                    .map(|problem| (entity, problem))
+            },
+        ) {
+            next.error = Some(format!("{} {problem}", named(entity)));
         } else if oit_cameras.iter().any(writes_scene_image) {
             next.error = Some("Offline path tracing supports sorted transparency, not order-independent transparency".into());
         } else {
@@ -487,6 +570,19 @@ fn bind_backend(
         };
         if existing.is_none_or(|ray| ray.0 != handle) {
             commands.entity(entity).insert(RaytracingMesh3d(handle));
+        }
+    }
+    for (entity, transform, visibility, layers, point, spot, rect, (point_map, spot_map), marked) in
+        &local_lights
+    {
+        let textured = point_map || spot_map;
+        let traced = trace
+            && visible(visibility, layers)
+            && traceable_local_light(transform, point, spot, rect, textured) == Ok(true);
+        if traced && !marked {
+            commands.entity(entity).insert(RaytracingLight);
+        } else if !traced && marked {
+            commands.entity(entity).remove::<RaytracingLight>();
         }
     }
     let reset = sampling.requested && *last_request != Some(sampling.revision());
@@ -729,5 +825,74 @@ mod ray_mesh_tests {
         mesh.insert_indices(Indices::U32(vec![0, 1, 2]));
         let ray = ray_mesh(&mesh).expect("the mesh is supported");
         assert!((normals(&ray)[0] - Vec3::Y).length() < 1e-5);
+    }
+
+    #[test]
+    fn a_local_light_is_traced_or_refused_with_the_reason() {
+        let still = GlobalTransform::IDENTITY;
+        let point = PointLight::default();
+        let spot = SpotLight::default();
+        let rect = RectLight::default();
+        let admit =
+            |point: Option<&PointLight>, spot: Option<&SpotLight>, rect: Option<&RectLight>| {
+                traceable_local_light(&still, point, spot, rect, false)
+            };
+        assert_eq!(admit(Some(&point), None, None), Ok(true));
+        assert_eq!(admit(None, Some(&spot), None), Ok(true));
+        assert_eq!(admit(None, None, Some(&rect)), Ok(true));
+
+        let unlit = PointLight {
+            intensity: 0.0,
+            ..point
+        };
+        assert_eq!(admit(Some(&unlit), None, None), Ok(false));
+
+        assert!(admit(Some(&point), Some(&spot), None).is_err());
+        assert!(traceable_local_light(&still, Some(&point), None, None, true).is_err());
+        for broken in [
+            PointLight {
+                intensity: f32::NAN,
+                ..point
+            },
+            PointLight {
+                intensity: -1.0,
+                ..point
+            },
+            PointLight {
+                range: 0.0,
+                ..point
+            },
+            PointLight {
+                range: f32::NAN,
+                ..point
+            },
+            PointLight {
+                range: f32::INFINITY,
+                ..point
+            },
+            PointLight {
+                radius: f32::NAN,
+                ..point
+            },
+            PointLight {
+                color: Color::linear_rgb(f32::NAN, 1.0, 1.0),
+                ..point
+            },
+        ] {
+            assert!(admit(Some(&broken), None, None).is_err(), "{broken:?}");
+        }
+
+        let flat = RectLight { width: 0.0, ..rect };
+        assert!(admit(None, None, Some(&flat)).is_err());
+        let squashed = GlobalTransform::from(Transform::from_scale(Vec3::new(1.0, 1.0, 0.0)));
+        assert!(traceable_local_light(&squashed, None, Some(&spot), None, false).is_err());
+        assert!(traceable_local_light(&squashed, None, None, Some(&rect), false).is_err());
+        assert_eq!(
+            traceable_local_light(&squashed, Some(&point), None, None, false),
+            Ok(true),
+            "a point light has no direction"
+        );
+        let lost = GlobalTransform::from(Transform::from_xyz(f32::NAN, 0.0, 0.0));
+        assert!(traceable_local_light(&lost, Some(&point), None, None, false).is_err());
     }
 }

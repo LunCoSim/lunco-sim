@@ -1,6 +1,7 @@
 # Runs every test that needs no graphics chip or window, once a night on main.
 #
-#   source checks  the structural rules in scripts/check_*.sh that read the source
+#   source checks  the structural rules in scripts/check_*.sh that read the source;
+#                  render_decoupling reads the crate graph of a shipped server
 #   lints          clippy over every workspace package, with the ban list of clippy.toml
 #   feature list   whether crates/workspace-hack is up to date
 #   schema plugin  the shipped USD schema plugin, loaded by stock OpenUSD
@@ -174,7 +175,11 @@ jobs:
   scenes:
     name: Scene tests ${{ matrix.part }}/4
     needs: build
-    runs-on: ubuntu-latest
+    # The rover stress gates compare every bit with a reference, and sin, pow or
+    # tanh of another C math library differ in the last one. This release has the
+    # library the reference was captured with. Change it together with
+    # scripts/tests/fixtures/deterministic-physics-reference-linux-x86_64.json.
+    runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
       fail-fast: false

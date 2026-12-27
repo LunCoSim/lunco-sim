@@ -1156,7 +1156,7 @@ fn seat_authored_translate(world: &mut World, entity: Entity, v: bevy::math::DVe
             if let Some(mut tf) = e.get_mut::<Transform>() {
                 tf.translation = local;
             }
-            e.insert(cell);
+            e.insert((cell, lunco_spatial::ExactTranslation(v)));
             // NOTE: a prim that carries a rigid body owns its pose in avian's
             // `Position`, and avian syncs `Position` → `Transform`, not the reverse —
             // so for those prims this seat is overwritten on the next physics tick.
@@ -1166,11 +1166,13 @@ fn seat_authored_translate(world: &mut World, entity: Entity, v: bevy::math::DVe
             // its pose authority beside that mapping.
         }
         None => {
-            if let Some(mut tf) = world.entity_mut(entity).get_mut::<Transform>() {
+            let mut e = world.entity_mut(entity);
+            if let Some(mut tf) = e.get_mut::<Transform>() {
                 // This is the explicit parent-local render boundary. Grid-direct
                 // positions retain f64 until their cell/remainder split above.
                 tf.translation = v.as_vec3();
             }
+            e.insert(lunco_spatial::ExactTranslation(v));
         }
     }
 }
