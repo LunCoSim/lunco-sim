@@ -3,7 +3,8 @@ import bevy_pbr::render::{mesh_functions, forward_io::VertexOutput, mesh_view_bi
 @if((DEPTH_PREPASS))
 import bevy_pbr::render::mesh_view_bindings::depth_prepass_texture;
 @if((DEPTH_PREPASS))
-import bevy_pbr::prepass::utils::prepass_depth;
+import super::volume_resolution::volume_scene_depth;
+import super::volume_resolution::{volume_frag_coord, volume_march_start};
 import bevy_pbr::render::view_transformations::{frag_coord_to_ndc, position_ndc_to_world};
 import super::plume_field::{periodic_noise,centerline_offset,radial_weight,partition_samples,segment_visibility};
 
@@ -15,6 +16,7 @@ import super::plume_field::{periodic_noise,centerline_offset,radial_weight,parti
 //! attenuation keep the emitted field within that estimate.
 //! Luminous radiance (cd/m2) uses the camera exposure, matching Bevy lighting.
 //!@capability lunco.volume-depth.v1
+//!@capability lunco.volume-resolution.v1
 //!@default fuel_color_r 1.0
 //!@default fuel_color_g 1.0
 //!@default fuel_color_b 1.0
@@ -103,7 +105,7 @@ fn fragment(input: VertexOutput,@builtin(front_facing) front: bool,
     @if((!(!DEPTH_PREPASS))) if mat.throttle<=0.0 || mat.plume_length_fraction<=0.0 || mat.profile_length_m<=0.0
         || mat.bound_radius_m<=0.0 || mat.radius_m_0<=0.0 { return vec4<f32>(0.0); }
     @if((!(!DEPTH_PREPASS))) let inverse=mesh_functions::get_local_from_world(input.instance_index);
-    @if((!(!DEPTH_PREPASS))) let ndc=frag_coord_to_ndc(input.position);
+    @if((!(!DEPTH_PREPASS))) let ndc=frag_coord_to_ndc(volume_frag_coord(input.position));
     @if((!(!DEPTH_PREPASS))) let near_world=position_ndc_to_world(vec3<f32>(ndc.xy,1.0));
     @if((!(!DEPTH_PREPASS))) let orthographic=view.clip_from_view[3].w==1.0;
     @if((!(!DEPTH_PREPASS))) let direction=select(near_world-view.world_position,-view.world_from_view[2].xyz,orthographic);
@@ -122,7 +124,7 @@ fn fragment(input: VertexOutput,@builtin(front_facing) front: bool,
     @if((!(!DEPTH_PREPASS))) for(var sample=0u;sample<sample_count;sample+=1u) {
         if (coverage & (1u<<sample))==0u {continue;}
         covered_samples+=1u;
-        let opaque_depth=prepass_depth(input.position,sample);
+        let opaque_depth=volume_scene_depth(input.position,sample);
         var exit=1.0e30;
         // Reverse Z: zero is clear/infinite for perspective views.
         if opaque_depth>0.0 || orthographic {
@@ -145,6 +147,7 @@ fn fragment(input: VertexOutput,@builtin(front_facing) front: bool,
     @if((!(!DEPTH_PREPASS))) let fuel=max(vec3<f32>(mat.fuel_color_r,mat.fuel_color_g,mat.fuel_color_b),vec3<f32>(0.0));
     @if((!(!DEPTH_PREPASS))) let seed=mat.seed;
     @if((!(!DEPTH_PREPASS))) let phase=atan2(mat.flow_phase_sin,mat.flow_phase_cos)*1024.0/6.283185307179586;
+    @if((!(!DEPTH_PREPASS))) let march_start=volume_march_start(input.position,0.5,phase);
     @if((!(!DEPTH_PREPASS))) var radiance=vec3<f32>(0.0);
     @if((!(!DEPTH_PREPASS))) let metres_per_unit=length(ray*vec3<f32>(mat.bound_radius_m,mat.profile_length_m,mat.bound_radius_m));
     @if((!(!DEPTH_PREPASS))) let radiant_to_luminous=mat.luminous_efficacy_lm_w/(4.0*3.14159265359);
@@ -192,7 +195,7 @@ fn fragment(input: VertexOutput,@builtin(front_facing) front: bool,
             }
         }
         visibility/=f32(covered_samples);
-        let p=eye+ray*(segment_start+0.5*step);
+        let p=eye+ray*(segment_start+march_start*step);
         let a=p.y+0.5;
         let f=clamp((a-node0)/(node1-node0),0.0,1.0);
         let radius=mix(radii[station],radii[station+1u],f);

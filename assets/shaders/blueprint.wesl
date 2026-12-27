@@ -4,6 +4,7 @@ import bevy_pbr::render::{
     view_transformations::position_world_to_clip,
     forward_io::VertexOutput,
 };
+import super::site_frame::rotate_by_quaternion;
 @if((!PREPASS_PIPELINE))
 import super::pbr_lit::lit_n_occluded_sun_response;
 import super::lunar_brdf::regolith_factor;
@@ -134,10 +135,10 @@ fn vertex(vertex: GlobeVertex) -> prepass_io::VertexOutput {
 //!@default line_width       2.0
 //!@engine  blueprint_origin
 //!@default blueprint_origin 0,0,0
-//!@engine  blueprint_frame_origin
-//!@default blueprint_frame_origin 0,0,0
-//!@engine  blueprint_frame_rotation
-//!@default blueprint_frame_rotation 0,0,0,1
+//!@engine  site_frame_origin
+//!@default site_frame_origin 0,0,0
+//!@engine  site_frame_rotation
+//!@default site_frame_rotation 0,0,0,1
 //!@engine  terrain_half_extent
 //!@default terrain_half_extent 1.0
 //!@engine  site_blend_widths_m
@@ -186,8 +187,8 @@ struct Material {
     fade_range:         vec2<f32>,
     line_width:         f32,
     blueprint_origin:   vec3<f32>,
-    blueprint_frame_origin: vec3<f32>,
-    blueprint_frame_rotation: vec4<f32>,
+    site_frame_origin: vec3<f32>,
+    site_frame_rotation: vec4<f32>,
     major_grid_spacing: f32,
     minor_grid_spacing: f32,
     major_line_width:   f32,
@@ -360,13 +361,6 @@ var continuation_surface_tex: texture_2d<f32>;
     );
 }
 
-// Rotate by a unit quaternion. The renderer supplies the inverse rotation from
-// the active terrain frame into the floating-origin render frame.
-fn rotate_by_quaternion(v: vec3<f32>, q: vec4<f32>) -> vec3<f32> {
-    let t = 2.0 * cross(q.xyz, v);
-    return v + q.w * t + cross(q.xyz, t);
-}
-
 @if((!PREPASS_PIPELINE))
 fn shade(in: VertexOutput, is_front: bool, globe_direction: vec3<f32>, surface_normal: vec3<f32>, globe_visibility: f32) -> vec4<f32> {
     var base = mat.surface_color;
@@ -404,8 +398,8 @@ fn shade(in: VertexOutput, is_front: bool, globe_direction: vec3<f32>, surface_n
         // remains precise even when the absolute WorldGrid cell is enormous.
         let stable_world = in.world_position.xyz + mat.blueprint_origin;
         let frame_position = rotate_by_quaternion(
-            stable_world - mat.blueprint_frame_origin,
-            mat.blueprint_frame_rotation,
+            stable_world - mat.site_frame_origin,
+            mat.site_frame_rotation,
         );
         let pos = frame_position.xz;
         let world_per_px = abs(fwidth(pos));

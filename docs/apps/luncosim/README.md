@@ -247,6 +247,7 @@ arguments: `--camera Sweep`, not `"--camera Sweep"` (`--camera=Sweep` works too)
 | `--record-size <WxH>` | Set the offscreen render target size. Defaults to 1280x720. A bad value ends the run with exit code 1. |
 | `--record-preset <ultrafast\|veryfast\|medium>` | H.264 preset of a direct video take. Defaults to `ultrafast`. |
 | `--record-at <T1,T2,...>` | Take one picture at each of these simulation times (seconds since the scene's start, ascending), then stop; requires `--record-offline` and excludes `--record-frames`. |
+| `--record-cameras <PRIM,PRIM,...>` | Record several cameras in one run: `out.mp4` becomes `out-CamA.mp4` and `out-CamB.mp4`, a directory gets one directory per camera, and pictures with the same number show the same simulation step. Full prim paths; the first is the camera of the run. Requires `--offscreen` and `--record-offline` and excludes `--camera`. A path without a camera ends the run before the first picture. See [Several cameras in one take](../../offline-recording.md#several-cameras-in-one-take). |
 | `--record-signals <PRIM.PORT,...>` | Write these ports to a CSV beside the film, one row per picture with its number, simulation time and wall time; requires `--record-offline`. A prim or port the scene does not have ends the take with an error. See [Signals beside the film](../../offline-recording.md#signals-beside-the-film). |
 | `--record-allow-sleep` | Let the computer go to sleep during a take. Without it a take keeps the computer awake. |
 | `--record-profile` | Log, when the take ends, where it spent its time. |

@@ -593,6 +593,37 @@ stops its rays there. It works for preview surfaces and WESL materials, does not
 split shared materials, and can be edited in a running scene. The gate
 `surface_draw_order` looks at it level, up and down.
 
+**Volumes at reduced resolution.** The cost of a marched volume grows with the pixels it
+covers. `double lunco:surface:volumeResolution` of `LunCoSurfaceAPI`, on the geometry, draws
+it into a smaller image that is then scaled up:
+
+| Value | Image | Marched pixels |
+|---|---|---|
+| `1` (default) | none: straight into the picture | all |
+| `0.5` | half the width and height | a quarter |
+| `0.25` | a quarter of the width and height | a sixteenth |
+
+Another value refuses the material (`usd-shader-material-attribute`). The scale-up compares
+the depth of the opaque scene at the pixel with the depth each texel was marched to, so
+light does not run over the edge of a hull. Fine detail inside the volume does get softer:
+use it for soft volumes that fill the view, not for a thin jet far away.
+
+`lunco:surface:drawOrder` still sets the order. Neighbours in the drawing order that have one
+resolution share an image; a surface between them, or another resolution, starts a new one.
+
+The shader takes three things from `volume_resolution.wesl` and declares
+`//!@capability lunco.volume-resolution.v1` beside `lunco.volume-depth.v1`:
+
+- `volume_frag_coord(position)`: the place to give to `frag_coord_to_ndc`;
+- `volume_scene_depth(position, sample)`: the opaque depth, in place of `prepass_depth`;
+- `volume_march_start(position, full, moment)`: where in a step the march starts. `full` is
+  used at full resolution. In the small image it is a noise pattern that moves with
+  `moment`, which comes from a model's clock, so recordings repeat.
+
+A resolution below 1 on a shader without the capability, or on an opaque surface, is the
+runtime error `volume-resolution-unsupported`, and the volume is drawn at full resolution.
+`smoke`, `mist`, `entry_glow` and `plume` have it. Test: `volume_resolution`.
+
 `computeFreeJetProfile` owns gas expansion; `computePlumePhotometry` owns
 per-nozzle normalization and optical estimates; `PlumePhotometry` and `RCSJet`
 expose their named outputs. Rhai authors connections once and never animates
@@ -625,14 +656,34 @@ inside a cloud sets `lunco:surface:drawOrder` itself. Tests: `entry_glow`,
 - `scene_sun()`: its direction in render axes, its illuminance in lux and its
   place among the lights;
 - `sun_in_object(sun, local_from_world)`: the direction in the object's axes;
+- `sun_in_site(sun, site_frame_rotation)`: the direction in the site's axes, X east,
+  Y up, Z south; its `y` is the sine of the Sun's elevation;
 - `sun_past_objects(sun, world, frag_coord)`: the share that opaque objects let
   through.
 
 The Sun is the light the engine names in `material_response_light_mask`, so a
 fill light is never taken for it. Without a Sun the direction and the illuminance
-are zero. Render axes do not say which way is up at a site on a turning planet:
-compare the Sun with the object's axes. `site_up_object` in `smoke.wesl` and
-`mist.wesl` is the site's up in the object's axes, +Y unless authored.
+are zero.
+
+Render axes do not say which way is up at a site on a turning planet. `site_frame.wesl`
+does, from engine inputs a shader declares with `//!@engine`:
+
+| Input | Type | `//!@default` | Meaning |
+|---|---|---|---|
+| `site_frame_rotation` | `vec4<f32>` | `0,0,0,1` | rotation from render axes to the site's |
+| `site_frame_origin` | `vec3<f32>` | `0,0,0` | the site's origin in render axes, metres |
+| `site_datum_m` | `vec2<f32>` | `0,0` | that origin's distance from the body's centre, and its height above the mean sphere |
+
+- `site_up_in_object(site_frame_rotation, local_from_world)`: the site's up in the
+  object's axes;
+- `height_above_datum(world, site_frame_origin, site_frame_rotation, site_datum_m)`:
+  height above the body's mean sphere. It does not include terrain.
+
+In a scene without a site, up is the scene's +Y and the height is above its origin. The
+inputs are the same for every object, so they do not split shared materials; what
+differs by object comes from the instance's own matrix. Declare only what the shader
+uses: near a turning planet the origin changes every frame, the rotation slowly.
+Test: `sun_in_object_axes`, `sun_in_object_axes_site`.
 
 ### Dimension or shader parameter
 
@@ -788,7 +839,7 @@ because they differ in *when* the value is known:
 | Variant | When | Examples |
 |---|---|---|
 | `PrimAttr` | per-prim, read from USD at look-authoring time and baked into the `ShaderLook`'s parameter map | `display_color` ← `primvars:displayColor[0]` |
-| `Runtime` | written each frame by the engine system that owns the computation | `sun_vis` (horizon ray-march), the terrain heightfield family |
+| `Runtime` | written each frame by the engine system that owns the computation | `sun_vis` (horizon ray-march), the terrain heightfield family, the site frame (`site_frame_rotation`) |
 
 Because `PrimAttr` values ride in the look's parameter map, they follow the look
 wherever it goes — including the wheel physics/visual split, which moves the look

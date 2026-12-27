@@ -133,6 +133,11 @@ occluders, inside cameras, both projections and MSAA with
 authored bloom restored. This is a render-boundary concern, not Modelica math
 or a per-frame Rhai visibility rule.
 
+Write a new volume with the helpers of `volume_resolution.wesl` and declare
+`//!@capability lunco.volume-resolution.v1`, so a scene can draw it at half or quarter
+resolution. Give `volume_march_start` a moment from a model, never `globals.time`. See
+[Volumes at reduced resolution](../../docs/architecture/50-usd-driven-visuals.md).
+
 ### Aggregate propulsion with multiple nozzles
 
 When a propulsion model publishes cluster-total thrust and flow but the vehicle
@@ -277,7 +282,7 @@ deferral with a known migration path, not the absence of a standard.
   drift.
 - **Don't collide with an `//!@engine` field.** Fields annotated `@engine` are
   filled by Rust every frame (`sun_vis`, `albedo`, `sun_dir_world`,
-  `weight_rough`). A wire pointed at one of those loses the race every frame,
+  `weight_rough`, `site_frame_rotation`). A wire pointed at one of those loses the race every frame,
   silently. Pick a name the engine does not own.
 - **Driven parameters are read-only in the inspector.** An active override in
   `ShaderLook::live()` is engine-owned and its control is disabled — editing it
@@ -321,7 +326,10 @@ Gprim shader ports are for live producers. Check the published runtime material
 port against USD when accepting a per-emitter constant such as `seed`.
 
 For a volume that lights itself with sunlight, import `sun_direction.wesl`: the Sun
-in render and object axes, its illuminance and the shadows of opaque objects. See
+in render, object and site axes, its illuminance and the shadows of opaque
+objects. For the site's up in the object's axes and the height above the body,
+import `site_frame.wesl`. Never take the render world's Y for up: at a site on a
+turning planet it is not. See
 [Sunlight in a volume shader](../../docs/architecture/50-usd-driven-visuals.md#sunlight-in-a-volume-shader).
 
 For a volume on an MSAA camera, avoid a `sample_index` input that duplicates the

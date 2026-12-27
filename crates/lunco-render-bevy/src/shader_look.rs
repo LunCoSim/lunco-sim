@@ -224,6 +224,7 @@ fn shader_material(
         // Same rule as `alpha_mode`: authored `doubleSided` means the same thing
         // on either material path.
         double_sided: look.double_sided,
+        volume_resolution: look.volume_resolution,
         ..Default::default()
     };
     for (layer, image) in &look.textures {
@@ -943,6 +944,7 @@ fn rebind_changed_shader_look(
                 };
                 let structural = existing.shader.id() != want_shader_id
                     || existing.vertex_shader.as_ref().map(Handle::id) != want_vertex_shader_id
+                    || existing.volume_resolution != look.volume_resolution
                     || !textures_match(&existing, look, &rasters, regolith.as_deref());
                 if structural {
                     let handles = match shader_load_handles(look, &asset_server) {

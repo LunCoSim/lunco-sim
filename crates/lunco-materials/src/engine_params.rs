@@ -237,18 +237,27 @@ impl EngineParams {
                     doc: "WorldGrid floating-origin offset for stable Cartesian blueprint lines.",
                 },
                 EngineParam {
-                    name: "blueprint_frame_origin",
+                    name: "site_frame_origin",
                     ty: ParamType::Vec3,
                     source: Runtime,
-                    prop_fillable: false,
-                    doc: "Render-space origin of the active terrain frame for blueprint lines.",
+                    prop_fillable: true,
+                    doc: "Render-space origin of the site, or of the scene without one, metres.",
                 },
                 EngineParam {
-                    name: "blueprint_frame_rotation",
+                    name: "site_frame_rotation",
                     ty: ParamType::Vec4,
                     source: Runtime,
-                    prop_fillable: false,
-                    doc: "Inverse active terrain-frame rotation for blueprint lines.",
+                    prop_fillable: true,
+                    doc: "Rotation from render axes to the site's (east, up, south), or to \
+                          the scene's without one; a unit quaternion.",
+                },
+                EngineParam {
+                    name: "site_datum_m",
+                    ty: ParamType::Vec2,
+                    source: Runtime,
+                    prop_fillable: true,
+                    doc: "Distance of the site's origin from the body's centre and its height \
+                          above the mean sphere, metres; zero without a site.",
                 },
                 EngineParam {
                     name: "sun_tan_radius",
@@ -430,6 +439,19 @@ mod tests {
             !r.prop_fillable(&unknown),
             "an unregistered engine input is not fillable"
         );
+    }
+
+    /// The site is one fact for the whole scene, so any prop may read it.
+    #[test]
+    fn a_prop_shader_may_read_the_site_frame() {
+        let schema = ParamSchema::parse(
+            "//!@engine site_frame_origin\n//!@engine site_frame_rotation\n\
+             //!@engine site_datum_m\n\
+             struct Material { site_frame_origin: vec3<f32>, \
+             site_frame_rotation: vec4<f32>, site_datum_m: vec2<f32> }",
+        )
+        .unwrap();
+        assert!(engine_params().prop_fillable(&schema));
     }
 
     /// Every runtime input a shipped shader declares has an owner that fills it.

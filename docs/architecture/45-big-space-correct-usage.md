@@ -245,7 +245,7 @@ Rasterisation correctly consumes floating-origin `GlobalTransform` values, but
 periodic geometry that is authored in the terrain's Cartesian frame must restore
 the stable authored frame before evaluating its coordinates.
 `lunco-render-bevy` owns this bridge through the `blueprint_origin`,
-`blueprint_frame_origin`, and `blueprint_frame_rotation` engine shader
+`site_frame_origin`, and `site_frame_rotation` engine shader
 parameters. The blueprint shader performs that conversion before computing grid
 coordinates. When a scene has an `ActivePhysicsFrame`, the bridge reads that
 frame's finalized render `GlobalTransform` for both origin and inverse rotation;

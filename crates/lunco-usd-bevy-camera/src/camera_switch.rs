@@ -968,9 +968,7 @@ pub fn cycle_active_camera(
     };
     let mut cams: Vec<(Entity, &str)> = q_cams
         .iter()
-        .filter(|(_, target, _, owner, _, _)| {
-            is_viewport_render_target(target, *owner)
-        })
+        .filter(|(_, target, _, owner, _, _)| is_viewport_render_target(target, *owner))
         .filter(|(entity, _, _, _, _, path)| in_scope(*entity, *path))
         .map(|(e, _, _, _, name, _)| (e, name.as_str()))
         .collect();
@@ -1341,9 +1339,7 @@ pub fn update_camera_selection_status(
 ) {
     let mut cameras: Vec<(Entity, String, bool)> = q_cams
         .iter()
-        .filter(|(_, _, target, _, owner, _)| {
-            is_viewport_render_target(target, *owner)
-        })
+        .filter(|(_, _, target, _, owner, _)| is_viewport_render_target(target, *owner))
         .map(|(entity, name, _, _, _, avatar)| (entity, name.as_str().to_string(), avatar))
         .collect();
     cameras.sort_by(|a, b| a.1.cmp(&b.1));
@@ -2513,7 +2509,7 @@ pub(crate) fn validate_authored_camera_contract(
         Some(Err(message)) => findings.push(camera_contract_finding(
             lunco_core::DiagnosticSeverity::Error,
             "window-presentation",
-            format!("[camera-contract] the camera asked for at launch (--camera): {message}"),
+            format!("[camera-contract] the camera asked for at launch: {message}"),
         )),
         None => {}
     }

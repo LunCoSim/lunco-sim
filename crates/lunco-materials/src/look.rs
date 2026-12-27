@@ -227,6 +227,10 @@ pub struct ShaderLook {
     /// [`PbrLook`](lunco_render::PbrLook). It belongs to the entity and is not
     /// in [`key`](Self::key).
     pub draw_order: lunco_render::SurfaceDrawOrder,
+    /// Size of the image that a marched volume is drawn into.
+    ///
+    /// **Part of [`key`](Self::key):** it selects the render pipeline.
+    pub volume_resolution: lunco_render::VolumeResolution,
     /// Render both faces (authored `doubleSided` on the gprim — the standard
     /// `UsdGeomGprim` attribute, the same one the PBR path maps to
     /// `cull_mode: None`).
@@ -537,6 +541,7 @@ impl ShaderLook {
         }
         .hash(&mut h);
         self.double_sided.hash(&mut h);
+        self.volume_resolution.hash(&mut h);
         ShaderLookKey(h.finish())
     }
 }

@@ -556,14 +556,35 @@ fn wire_non_terrain_sun_uniforms<'a>(
     }
 }
 
+/// Whether a frame input differs from the material's by more than the upload tolerance.
+fn frame_input_moved(current: Option<ParamValue>, next: ParamValue) -> bool {
+    match (current, next) {
+        (Some(ParamValue::Vec2(a)), ParamValue::Vec2(b)) => {
+            Vec2::from_array(a).distance(Vec2::from_array(b)) > SUN_DIR_EPSILON
+        }
+        (Some(ParamValue::Vec3(a)), ParamValue::Vec3(b)) => {
+            Vec3::from_array(a).distance(Vec3::from_array(b)) > SUN_DIR_EPSILON
+        }
+        (Some(ParamValue::Vec4(a)), ParamValue::Vec4(b)) => {
+            Vec4::from_array(a).distance(Vec4::from_array(b)) > SUN_DIR_EPSILON
+        }
+        _ => true,
+    }
+}
+
 #[derive(Resource, Default)]
 struct BlueprintBindingState {
-    applied: Option<(Vec3, Vec3, Vec4)>,
+    applied: Option<(Vec3, Vec3, Vec4, Option<Vec2>)>,
     handles: HashSet<AssetId<ShaderMaterial>>,
 }
 impl SceneResource for BlueprintBindingState {}
 
-/// Keep Cartesian blueprint lines in the authored active terrain frame.
+/// Give materials the scene's site frame: the rotation from render axes to the
+/// site's (east, up, south), its origin, and its height on the body. Blueprint
+/// lines stay in the authored terrain frame with it, and a volume finds which
+/// way is up. Without a site the active frame is the WorldGrid, whose up is +Y,
+/// and the datum is zero. The values are the same for every object, so shared
+/// materials stay shared. Each material gets the inputs its shader declares.
 ///
 /// BigSpace deliberately exposes camera-relative `GlobalTransform` values to
 /// the renderer. That is the right frame for rasterisation, but it is not the
@@ -578,6 +599,8 @@ impl SceneResource for BlueprintBindingState {}
 pub fn wire_blueprint_origin(
     origin: Query<(&CellCoord, &Transform, &Grid), With<lunco_spatial::OriginAnchor>>,
     active_frame: Option<Res<lunco_spatial::ActivePhysicsFrame>>,
+    sites: Query<&lunco_celestial::GeodeticAnchor, With<lunco_celestial::SiteAnchor>>,
+    bodies: Option<Res<lunco_celestial::CelestialBodyRegistry>>,
     frame_render: Query<&GlobalTransform>,
     shader_mats: Option<ResMut<Assets<ShaderMaterial>>>,
     meshes: Query<&MeshMaterial3d<ShaderMaterial>, Without<RenderLayers>>,
@@ -605,6 +628,7 @@ pub fn wire_blueprint_origin(
     let mut blueprint_origin = offset;
     let mut frame_origin = Vec3::ZERO;
     let mut frame_rotation = Vec4::new(0.0, 0.0, 0.0, 1.0);
+    let mut site_datum = Some(Vec2::ZERO);
 
     // A site-mounted surface is authored in the active physics/site grid, not
     // in inertial WorldGrid XZ. Use the exact finalized render projection that
@@ -622,9 +646,25 @@ pub fn wire_blueprint_origin(
         blueprint_origin = Vec3::ZERO;
         frame_origin = render_position;
         frame_rotation = Vec4::from_array(render_rotation.inverse().to_array());
+        if let Ok(anchor) = sites.get(active_frame.0) {
+            // The sum is f64; the uniform is the f32 boundary.
+            site_datum = bodies
+                .as_deref()
+                .and_then(|bodies| bodies.get(anchor.body))
+                .map(|body| {
+                    let height_m = anchor.geodetic.height_m;
+                    Vec2::new((body.radius_m + height_m) as f32, height_m as f32)
+                });
+            if site_datum.is_none() {
+                warn_once!(
+                    "[render] the site is on body {}, which is not in the registry; materials get no `site_datum_m`",
+                    anchor.body
+                );
+            }
+        }
     }
 
-    let next = (blueprint_origin, frame_origin, frame_rotation);
+    let next = (blueprint_origin, frame_origin, frame_rotation, site_datum);
     let layers_removed = removed_layers.read().count() != 0;
     let materials_removed = removed_materials.read().count() != 0;
     let membership_changed = binding.applied.is_none()
@@ -648,40 +688,35 @@ pub fn wire_blueprint_origin(
             ParamValue::Vec3(blueprint_origin.to_array()),
         ),
         (
-            "blueprint_frame_origin",
+            "site_frame_origin",
             ParamValue::Vec3(frame_origin.to_array()),
         ),
         (
-            "blueprint_frame_rotation",
+            "site_frame_rotation",
             ParamValue::Vec4(frame_rotation.to_array()),
         ),
     ];
+    let site_datum = site_datum.map(|datum| ("site_datum_m", ParamValue::Vec2(datum.to_array())));
     // Asset edits may change schema eligibility, but do not require another
     // scene-mesh walk. Re-check only the retained unique material identities.
     for &handle in &binding.handles {
         let Some(material) = shader_mats.get(handle) else {
             continue;
         };
-        if values
+        let moved: Vec<(&str, ParamValue)> = values
             .iter()
-            .any(|(name, _)| material.schema.field(name).is_none())
-        {
-            continue;
-        }
-        let unchanged = material
-            .get_vec3("blueprint_origin")
-            .is_some_and(|current| (current - blueprint_origin).length() <= SUN_DIR_EPSILON)
-            && material
-                .get_vec3("blueprint_frame_origin")
-                .is_some_and(|current| (current - frame_origin).length() <= SUN_DIR_EPSILON)
-            && material
-                .get_vec4("blueprint_frame_rotation")
-                .is_some_and(|current| (current - frame_rotation).length() <= SUN_DIR_EPSILON);
-        if unchanged {
+            .copied()
+            .chain(site_datum)
+            .filter(|(name, value)| {
+                material.schema.field(name).is_some()
+                    && frame_input_moved(material.get(name), *value)
+            })
+            .collect();
+        if moved.is_empty() {
             continue;
         }
         if let Some(mut material) = shader_mats.get_mut(handle) {
-            material.set_many(values.iter().map(|(name, value)| (*name, *value)));
+            material.set_many(moved);
         }
     }
 }
@@ -817,8 +852,8 @@ mod tests {
         let schema = lunco_materials::ParamSchema::parse(
             "struct Material {\n\
                 blueprint_origin: vec3<f32>,\n\
-                blueprint_frame_origin: vec3<f32>,\n\
-                blueprint_frame_rotation: vec4<f32>,\n\
+                site_frame_origin: vec3<f32>,\n\
+                site_frame_rotation: vec4<f32>,\n\
             }",
         )
         .expect("the blueprint engine fields must be reflectable");
@@ -861,7 +896,7 @@ mod tests {
             .world()
             .resource::<Assets<ShaderMaterial>>()
             .get(&material_handle)
-            .and_then(|material| material.get_vec3("blueprint_frame_origin"))
+            .and_then(|material| material.get_vec3("site_frame_origin"))
             .expect("blueprint frame origin must be written");
 
         assert_eq!(actual, expected);
@@ -885,7 +920,7 @@ mod tests {
             .entity_mut(frame)
             .remove::<GlobalTransform>();
         let schema = lunco_materials::ParamSchema::parse(
-            "struct Material { blueprint_origin: vec3<f32>, blueprint_frame_origin: vec3<f32>, blueprint_frame_rotation: vec4<f32>, }",
+            "struct Material { blueprint_origin: vec3<f32>, site_frame_origin: vec3<f32>, site_frame_rotation: vec4<f32>, }",
         ).unwrap();
         let mut material = ShaderMaterial::default();
         material.set_schema(Arc::new(schema));
@@ -910,7 +945,7 @@ mod tests {
                 .resource::<Assets<ShaderMaterial>>()
                 .get(&handle)
                 .unwrap()
-                .get_vec3("blueprint_frame_origin"),
+                .get_vec3("site_frame_origin"),
             Some(Vec3::new(3.0, 2.0, 1.0))
         );
     }
@@ -979,8 +1014,8 @@ mod tests {
         let schema = lunco_materials::ParamSchema::parse(
             "struct Material {\n\
                 blueprint_origin: vec3<f32>,\n\
-                blueprint_frame_origin: vec3<f32>,\n\
-                blueprint_frame_rotation: vec4<f32>,\n\
+                site_frame_origin: vec3<f32>,\n\
+                site_frame_rotation: vec4<f32>,\n\
             }",
         )
         .expect("the blueprint engine fields must be reflectable");
@@ -1010,7 +1045,7 @@ mod tests {
             .world()
             .resource::<Assets<ShaderMaterial>>()
             .get(&material_handle)
-            .and_then(|material| material.get_vec3("blueprint_frame_origin"))
+            .and_then(|material| material.get_vec3("site_frame_origin"))
             .expect("blueprint frame origin must be written");
         let frame_render = app
             .world()
@@ -1026,7 +1061,7 @@ mod tests {
             .world()
             .resource::<Assets<ShaderMaterial>>()
             .get(&material_handle)
-            .and_then(|material| material.get_vec4("blueprint_frame_rotation"))
+            .and_then(|material| material.get_vec4("site_frame_rotation"))
             .expect("blueprint frame rotation must be written");
         let expected_rotation = Vec4::from_array(frame_rotation.inverse().to_array());
 
@@ -1050,7 +1085,7 @@ mod tests {
             .world()
             .resource::<Assets<ShaderMaterial>>()
             .get(&material_handle)
-            .and_then(|material| material.get_vec3("blueprint_frame_origin"))
+            .and_then(|material| material.get_vec3("site_frame_origin"))
             .expect("blueprint frame origin must be refreshed");
         let frame_render = app
             .world()

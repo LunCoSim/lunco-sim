@@ -1,0 +1,34 @@
+#usda 1.0
+(
+    defaultPrim = "SunInObjectAxes"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The balls of sun_in_object_axes.usda at a site on the turning Earth, whose origin is 120 m above the mean sphere. The ephemeris puts the Sun where the plain scene authors it."
+)
+
+def Xform "SunInObjectAxes" (
+    prepend apiSchemas = ["LunCoAnchorAPI"]
+    prepend references = @lunco://scenes/tests/sun_in_object_axes.usda@</SunInObjectAxes>
+)
+{
+    int lunco:anchor:body = 399
+    double lunco:anchor:lat = 0.0
+    double lunco:anchor:lon = -78.5
+    double lunco:anchor:height = 120.0
+    def "SolarSystem" (
+        prepend references = @lunco://celestial/solar_system.usda@</SolarSystem>
+    )
+    {
+    }
+    over "Looks"
+    {
+        over "Height"
+        {
+            over "Shader"
+            {
+                # 120 m, the 2 m of the ball and 3.12 km of a sphere of 6371 km.
+                float inputs:expected_m = 122.7639
+            }
+        }
+    }
+}

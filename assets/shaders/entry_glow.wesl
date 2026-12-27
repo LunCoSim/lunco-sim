@@ -1,7 +1,9 @@
 //!@capability lunco.volume-depth.v1
+//!@capability lunco.volume-resolution.v1
 import bevy_pbr::render::{mesh_functions, forward_io::VertexOutput, mesh_view_bindings::view};
 @if((DEPTH_PREPASS))
-import bevy_pbr::prepass::utils::prepass_depth;
+import super::volume_resolution::volume_scene_depth;
+import super::volume_resolution::{volume_frag_coord, volume_march_start};
 import bevy_pbr::render::view_transformations::{frag_coord_to_ndc, position_ndc_to_world};
 import super::plume_field::periodic_noise;
 import super::blackbody_radiance::blackbody_radiance;
@@ -162,7 +164,7 @@ fn sphere(eye: vec3<f32>, ray: vec3<f32>, radius: f32) -> vec2<f32> {
 fn fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // Without the scene's depth the volume would shine through solid parts.
     @if((!DEPTH_PREPASS)) return vec4<f32>(0.0);
-    @if((DEPTH_PREPASS)) return shade(input, front, prepass_depth(input.position, 0u));
+    @if((DEPTH_PREPASS)) return shade(input, front, volume_scene_depth(input.position, 0u));
 }
 
 fn shade(input: VertexOutput, front: bool, depth: f32) -> vec4<f32> {
@@ -171,7 +173,7 @@ fn shade(input: VertexOutput, front: bool, depth: f32) -> vec4<f32> {
     // Nothing to see: no air stream, or no light in the air and a hull below a dull red.
     if dot(flow, flow) < 0.25 || mat.radius_m <= 0.0 || (!bright && mat.surface_k < 700.0) { return vec4<f32>(0.0); }
     let inverse = mesh_functions::get_local_from_world(input.instance_index);
-    let ndc = frag_coord_to_ndc(input.position);
+    let ndc = frag_coord_to_ndc(volume_frag_coord(input.position));
     let near_world = position_ndc_to_world(vec3<f32>(ndc.xy, 1.0));
     let orthographic = view.clip_from_view[3].w == 1.0;
     let direction = select(near_world - view.world_position, -view.world_from_view[2].xyz, orthographic);
@@ -187,7 +189,7 @@ fn shade(input: VertexOutput, front: bool, depth: f32) -> vec4<f32> {
     let from_m = max(0.0, bound.x); let to_m = min(solid, bound.y);
     if to_m <= from_m { return vec4<f32>(0.0); }
     let f = stream_frame(normalize(flow));
-    let start = jitter(input.position.xy);
+    let start = volume_march_start(input.position, jitter(input.position.xy), phase());
     var light = vec3<f32>(0.0);
     if bright {
         // The layer: long steps far from the hull, short ones close to it.

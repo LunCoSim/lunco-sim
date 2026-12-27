@@ -29,15 +29,16 @@ pub use annotation::{FrameAxesLook, OrbitPathLook};
 pub use appearance::{
     FailedPbrLook, PbrLook, PbrLookKey, PbrTextures, PbrViewColor, PendingPbrLook,
     ProceduralSkybox, ScreenConstantMarker, ScreenConstantMarkerVisibility, SurfaceAlpha,
-    SurfaceDrawOrder, ViewColorChannel,
+    SurfaceDrawOrder, ViewColorChannel, VolumeResolution,
 };
 pub use backend::{
     EnvironmentFiltered, OfflineImageSampling, RendererSettings, RendererStatus, RenderingBackend,
     TwinRendererOverride,
 };
 pub use camera::{
-    BloomLook, CameraLens, CameraRetiring, EditorPreviewCamera, GraphicsCameraDefaults, MsaaLevel, SceneCamera,
-    ToneMap, WorldLabel, scene_camera_look_with_profile, usd_default_perspective_projection,
+    BloomLook, CameraLens, CameraRetiring, EditorPreviewCamera, GraphicsCameraDefaults, MsaaLevel,
+    SceneCamera, ToneMap, WorldLabel, scene_camera_look_with_profile,
+    usd_default_perspective_projection,
 };
 pub use quality::{
     EditorPreviewLight, LightRangeAuthorship, RENDER_DEFAULT_QUALITY_PROFILE_HOOK,

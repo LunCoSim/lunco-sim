@@ -182,6 +182,52 @@ impl CameraFeeds {
         Ok(())
     }
 }
+
+/// A render camera that draws the view of a scene camera into an image of its
+/// own, beside the scene view.
+pub(crate) struct ViewCamera {
+    pub name: String,
+    /// The scene camera whose viewpoint the view shows.
+    pub source: Entity,
+    pub output: lunco_render::camera::SceneViewOutput,
+    pub look: lunco_render::SceneCamera,
+    pub projection: Projection,
+    pub exposure: Exposure,
+    pub layers: Option<RenderLayers>,
+    pub effects: CameraImageEffects,
+    pub image: Handle<Image>,
+}
+
+/// An 8-bit render target that can be read back.
+pub(crate) fn view_image(width: u32, height: u32) -> Image {
+    let mut target = Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
+    target.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    target
+}
+
+/// Spawn the view as a child of its scene camera, so it has the camera's pose.
+pub(crate) fn spawn_view_camera(commands: &mut Commands, view: ViewCamera) -> Entity {
+    let mut camera = commands.spawn((
+        lunco_render::camera::CameraFeedCamera(view.look),
+        lunco_render::camera::SceneViewDemand {
+            source: view.source,
+            output: view.output,
+        },
+        view.projection,
+        view.exposure,
+        RenderTarget::Image(view.image.into()),
+        Transform::IDENTITY,
+        ChildOf(view.source),
+        SceneOwned,
+        Name::new(view.name),
+        view.effects,
+    ));
+    if let Some(layers) = view.layers {
+        camera.insert(layers);
+    }
+    camera.id()
+}
+
 pub struct CameraFeedPlugin;
 impl Plugin for CameraFeedPlugin {
     fn build(&self, app: &mut App) {
@@ -331,29 +377,21 @@ fn set_camera_feed(
     if let Some((source, entity, projection, exposure, layers, mut look)) = selection {
         look.msaa = lunco_render::camera::MsaaLevel::Off;
         look.bloom = None;
-        let mut target =
-            Image::new_target_texture(width, height, TextureFormat::Rgba8UnormSrgb, None);
-        target.texture_descriptor.usage |= TextureUsages::COPY_SRC;
-        let image = images.add(target);
-        let mut render_camera = commands.spawn((
-            lunco_render::camera::CameraFeedCamera(look),
-            lunco_render::camera::SceneViewDemand {
+        let image = images.add(view_image(width, height));
+        let camera = spawn_view_camera(
+            &mut commands,
+            ViewCamera {
+                name: format!("Camera view {id}"),
                 source: entity,
                 output: lunco_render::camera::SceneViewOutput::Observation { id },
+                look,
+                projection,
+                exposure,
+                layers,
+                effects,
+                image: image.clone(),
             },
-            projection,
-            exposure,
-            RenderTarget::Image(image.clone().into()),
-            Transform::IDENTITY,
-            ChildOf(entity),
-            SceneOwned,
-            Name::new(format!("Camera view {id}")),
-            effects,
-        ));
-        if let Some(layers) = layers {
-            render_camera.insert(layers);
-        }
-        let camera = render_camera.id();
+        );
         feed.source = Some(source);
         feed.source_entity = Some(entity);
         feed.image = Some(image);

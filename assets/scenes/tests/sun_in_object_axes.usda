@@ -1,0 +1,268 @@
+#usda 1.0
+(
+    defaultPrim = "SunInObjectAxes"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Balls with one tilt, 3 km from the origin of a scene without a site. Each is white where a shader helper for the site or the Sun gives the value its material authors."
+)
+
+def Xform "SunInObjectAxes" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2460483.0841340744
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/sun_in_object_axes.rhai@
+    }
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 14.5
+    }
+    # The Sun of JPL Horizons for the site and date of sun_in_object_axes_site.usda:
+    # azimuth 60.121969, elevation 37.019706 degrees.
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+        double3 xformOp:rotateXYZ = (-37.019706, 119.878031, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+    def Scope "Looks"
+    {
+        def Material "Up"
+        {
+            token outputs:surface.connect = </SunInObjectAxes/Looks/Up/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/site_frame_probe.wesl@
+                float inputs:kind = 0
+                float3 inputs:expected = (-0.5389855446957562, 0.37626224955679183, -0.7536055348572497)
+                float inputs:expected_m = 0
+                token outputs:surface
+            }
+        }
+        def Material "SunObject"
+        {
+            token outputs:surface.connect = </SunInObjectAxes/Looks/SunObject/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/site_frame_probe.wesl@
+                float inputs:kind = 1
+                float3 inputs:expected = (0.3444225039552247, 0.34405938425655946, -0.8734965820621226)
+                float inputs:expected_m = 0
+                token outputs:surface
+            }
+        }
+        def Material "SunSite"
+        {
+            token outputs:surface.connect = </SunInObjectAxes/Looks/SunSite/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/site_frame_probe.wesl@
+                float inputs:kind = 2
+                float3 inputs:expected = (0.6923076090939404, 0.6020896659226201, -0.39774138404221854)
+                float inputs:expected_m = 0
+                token outputs:surface
+            }
+        }
+        def Material "Height"
+        {
+            token outputs:surface.connect = </SunInObjectAxes/Looks/Height/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/site_frame_probe.wesl@
+                float inputs:kind = 3
+                float3 inputs:expected = (0.0, 0.0, 0.0)
+                float inputs:expected_m = 2
+                token outputs:surface
+            }
+        }
+        def Material "OwnUp"
+        {
+            token outputs:surface.connect = </SunInObjectAxes/Looks/OwnUp/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/site_frame_probe.wesl@
+                float inputs:kind = 0
+                float3 inputs:expected = (0.0, 1.0, 0.0)
+                float inputs:expected_m = 0
+                token outputs:surface
+            }
+        }
+        def Material "RenderUp"
+        {
+            token outputs:surface.connect = </SunInObjectAxes/Looks/RenderUp/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/site_frame_probe.wesl@
+                float inputs:kind = 4
+                float3 inputs:expected = (-0.5389855446957562, 0.37626224955679183, -0.7536055348572497)
+                float inputs:expected_m = 0
+                token outputs:surface
+            }
+        }
+    }
+    def Xform "Up"
+    {
+        double3 xformOp:translate = (3000.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Sphere "Ball" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 1.5
+            double3 xformOp:rotateXYZ = (50.0, 20.0, -35.0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+            bool primvars:doNotCastShadows = true
+            rel material:binding = </SunInObjectAxes/Looks/Up>
+        }
+    }
+    def Xform "SunObject"
+    {
+        double3 xformOp:translate = (3040.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Sphere "Ball" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 1.5
+            double3 xformOp:rotateXYZ = (50.0, 20.0, -35.0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+            bool primvars:doNotCastShadows = true
+            rel material:binding = </SunInObjectAxes/Looks/SunObject>
+        }
+    }
+    def Xform "SunSite"
+    {
+        double3 xformOp:translate = (3080.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Sphere "Ball" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 1.5
+            double3 xformOp:rotateXYZ = (50.0, 20.0, -35.0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+            bool primvars:doNotCastShadows = true
+            rel material:binding = </SunInObjectAxes/Looks/SunSite>
+        }
+    }
+    def Xform "Height"
+    {
+        double3 xformOp:translate = (3120.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Sphere "Ball" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 1.5
+            double3 xformOp:rotateXYZ = (50.0, 20.0, -35.0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+            bool primvars:doNotCastShadows = true
+            rel material:binding = </SunInObjectAxes/Looks/Height>
+        }
+    }
+    def Xform "OwnUp"
+    {
+        double3 xformOp:translate = (3160.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Sphere "Ball" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 1.5
+            double3 xformOp:rotateXYZ = (50.0, 20.0, -35.0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+            bool primvars:doNotCastShadows = true
+            rel material:binding = </SunInObjectAxes/Looks/OwnUp>
+        }
+    }
+    def Xform "RenderUp"
+    {
+        double3 xformOp:translate = (3200.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Sphere "Ball" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 1.5
+            double3 xformOp:rotateXYZ = (50.0, 20.0, -35.0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+            bool primvars:doNotCastShadows = true
+            rel material:binding = </SunInObjectAxes/Looks/RenderUp>
+        }
+    }
+    def Camera "UpView" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (3000.0, 2.0, 5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 10000)
+    }
+    def Camera "SunObjectView" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (3040.0, 2.0, 5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 10000)
+    }
+    def Camera "SunSiteView" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (3080.0, 2.0, 5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 10000)
+    }
+    def Camera "HeightView" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (3120.0, 2.0, 5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 10000)
+    }
+    def Camera "OwnUpView" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (3160.0, 2.0, 5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 10000)
+    }
+    def Camera "RenderUpView" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (3200.0, 2.0, 5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 10000)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "UpView",
+        }
+    }
+}

@@ -159,7 +159,7 @@ fn on_start(me, ctx) {
         cmd("SetShaderSource", #{path: "lunco://shaders/blueprint.WESL", source: "fn helper() {}"}),
         cmd("SetShaderSource", #{path: "lunco://shaders/blueprint.wesl", source: "@fragment fn"}),
     ];
-    this.preflight = preflight::create(["lunco://shaders/blueprint.wesl", "lunco://shaders/solar_panel.wesl", "lunco://shaders/terrain_layered.wesl", "lunco://shaders/terrain_geomorph.wesl", "lunco://shaders/terrain_debug.wesl", "lunco://shaders/regolith.wesl", "lunco://shaders/terrain_shadow.wesl"]);
+    this.preflight = preflight::create(["lunco://shaders/blueprint.wesl", "lunco://shaders/solar_panel.wesl", "lunco://shaders/terrain_layered.wesl", "lunco://shaders/terrain_geomorph.wesl", "lunco://shaders/terrain_debug.wesl", "lunco://shaders/regolith.wesl", "lunco://shaders/terrain_shadow.wesl", "lunco://shaders/smoke.wesl", "lunco://shaders/mist.wesl"]);
 }
 
 fn on_tick(me, ctx) {
@@ -185,8 +185,8 @@ fn on_tick(me, ctx) {
         #{ name: "transition", type: "F32" },
         #{ name: "major_grid_spacing", type: "F32" },
         #{ name: "blueprint_origin", type: "Vec3" },
-        #{ name: "blueprint_frame_origin", type: "Vec3" },
-        #{ name: "blueprint_frame_rotation", type: "Vec4" },
+        #{ name: "site_frame_origin", type: "Vec3" },
+        #{ name: "site_frame_rotation", type: "Vec4" },
         #{ name: "terrain_half_extent", type: "F32" },
         #{ name: "site_blend_widths_m", type: "Vec4" },
         #{ name: "site_weight_albedo", type: "F32" },
@@ -250,6 +250,14 @@ fn on_tick(me, ctx) {
             path + " is missing shadow_cache_on"));
         failures.push(t_true(has_param(report, "horizon_march", "Vec4"),
             path + " is missing horizon_march"));
+    }
+    // The clouds take the Sun's height at the site from the engine.
+    for path in ["lunco://shaders/smoke.wesl", "lunco://shaders/mist.wesl"] {
+        for failure in schema_checks(path, [#{ name: "site_frame_rotation", type: "Vec4" }],
+            this.preflight.reports) { failures.push(failure); }
+        let field = shader_param(shader_report(path, this.preflight.reports), "site_frame_rotation");
+        failures.push(t_true(field != () && field.ui == "Engine",
+            path + " does not mark site_frame_rotation as an engine input"));
     }
     for failure in shader_interface_policy_checks() { failures.push(failure); }
 
