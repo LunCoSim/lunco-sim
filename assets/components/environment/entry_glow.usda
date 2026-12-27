@@ -55,7 +55,7 @@ def Xform "EntryGlow" (
     {
         def Material "Gas"
         {
-            token outputs:surface.connect = </EntryGlow/Looks/Gas/Shader.outputs:surface>
+            token outputs:volume.connect = </EntryGlow/Looks/Gas/Shader.outputs:volume>
             def Shader "Shader"
             {
                 uniform token info:implementationSource = "sourceAsset"
@@ -70,7 +70,7 @@ def Xform "EntryGlow" (
                 float inputs:flow_phase_cos = 1.0
                 float inputs:surface_k = 0.0
                 float inputs:emissivity = 0.88
-                token outputs:surface
+                token outputs:volume
             }
         }
     }
@@ -78,10 +78,7 @@ def Xform "EntryGlow" (
         prepend apiSchemas = ["MaterialBindingAPI", "LunCoSurfaceAPI"]
     )
     {
-        uniform bool doubleSided = true
         uniform token purpose = "render"
-        bool lunco:surface:additive = true
-        bool primvars:doNotCastShadows = true
         rel material:binding = </EntryGlow/Looks/Gas>
         custom double inputs:layer_luminance_cd_m2
         double inputs:layer_luminance_cd_m2.connect = </EntryGlow/Air.outputs:layer_luminance_cd_m2>

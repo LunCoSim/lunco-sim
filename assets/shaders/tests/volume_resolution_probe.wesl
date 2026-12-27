@@ -1,14 +1,10 @@
-//!@capability lunco.volume-depth.v1
-//!@capability lunco.volume-resolution.v1
-import bevy_pbr::render::{mesh_functions, forward_io::VertexOutput, mesh_view_bindings::view};
-import bevy_pbr::render::view_transformations::{frag_coord_to_ndc, position_ndc_to_world};
-import super::super::volume_resolution::{volume_frag_coord, volume_march_start};
-@if((DEPTH_PREPASS))
-import super::super::volume_resolution::volume_scene_depth;
+import super::super::volume::{VolumeLight, VolumeRay, no_light};
+import super::super::volume_resolution::volume_march_start;
 
 //! A ball of even gas for the test of `lunco:surface:volumeResolution`, marched through a
-//! Sphere of radius `bound_m` without scale. Its light does not depend on the exposure.
+//! Sphere of radius `bound_m` without scale.
 
+//! Colours are cd/m2.
 //!@default gas_color       1.0,1.0,1.0
 //!@default small_image_color 0.0,0.0,0.0
 //!@default bound_m         1.0
@@ -24,35 +20,21 @@ struct Material {
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> mat: Material;
 
-@fragment
-fn fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    @if((!DEPTH_PREPASS)) return vec4<f32>(0.0);
-    @if((DEPTH_PREPASS)) return shade(input, front, volume_scene_depth(input.position, 0u));
-}
-
-fn shade(input: VertexOutput, front: bool, depth: f32) -> vec4<f32> {
-    let inverse = mesh_functions::get_local_from_world(input.instance_index);
-    let ndc = frag_coord_to_ndc(volume_frag_coord(input.position));
-    let near_world = position_ndc_to_world(vec3<f32>(ndc.xy, 1.0));
-    let eye = (inverse*vec4<f32>(near_world, 1.0)).xyz;
-    let ray = normalize((inverse*vec4<f32>(near_world - view.world_position, 0.0)).xyz);
-    // One face of the bound draws the volume: the far one while the camera is inside it.
-    if front == (dot(eye, eye) < mat.bound_m*mat.bound_m) { return vec4<f32>(0.0); }
-    var solid = 1.0e30;
-    if depth > 0.0 { solid = dot((inverse*vec4<f32>(position_ndc_to_world(vec3<f32>(ndc.xy, depth)), 1.0)).xyz - eye, ray); }
-    let b = dot(eye, ray); let h = b*b - dot(eye, eye) + mat.bound_m*mat.bound_m;
-    if h <= 0.0 { return vec4<f32>(0.0); }
-    let from_m = max(0.0, -b - sqrt(h)); let to_m = min(solid, -b + sqrt(h));
-    if to_m <= from_m { return vec4<f32>(0.0); }
+fn light_along(ray: VolumeRay) -> VolumeLight {
+    let b = dot(ray.start, ray.direction);
+    let h = b*b - dot(ray.start, ray.start) + mat.bound_m*mat.bound_m;
+    if h <= 0.0 { return no_light(); }
+    let from_m = max(0.0, -b - sqrt(h)); let to_m = min(ray.solid_m, -b + sqrt(h));
+    if to_m <= from_m { return no_light(); }
     let n = clamp(mat.steps, 1.0, 1024.0); let d = (to_m - from_m)/n;
-    var at = from_m + d*volume_march_start(input.position, 0.5, 0.0);
+    var at = from_m + d*volume_march_start(ray.pixel, 0.5, 0.0);
     var clear = 1.0;
     for (var i = 0.0; i < n; i += 1.0) {
-        let p = eye + ray*at;
+        let p = ray.start + ray.direction*at;
         if dot(p, p) < mat.bound_m*mat.bound_m*1.0001 { clear *= exp(-mat.loss_per_m*d); }
         at += d;
     }
     var color = mat.gas_color;
-    @if((VOLUME_BLOCK)) color += mat.small_image_color;
-    return vec4<f32>(color*(1.0 - clear), 1.0 - clear);
+    @if(VOLUME_BLOCK) color += mat.small_image_color;
+    return VolumeLight(color*(1.0 - clear), 1.0 - clear, 0.5*(from_m + to_m));
 }

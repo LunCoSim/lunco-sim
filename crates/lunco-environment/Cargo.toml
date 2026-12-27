@@ -28,6 +28,7 @@ bevy = { workspace = true, features = ["bevy_camera", "bevy_light", "bevy_mesh",
 wgpu-types = "30"
 avian3d = { workspace = true }
 lunco-cosim-core = { path = "../lunco-cosim-core" }
+lunco-celestial = { path = "../lunco-celestial" }
 lunco-core = { path = "../lunco-core" }
 lunco-spatial = { path = "../lunco-spatial" }
 lunco-physics = { path = "../lunco-physics" }

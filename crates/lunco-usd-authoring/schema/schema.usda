@@ -37,7 +37,7 @@ class "LunCoDomeAPI" (
 )
 {
     bool lunco:dome:skybox = true (
-        doc = "Whether a dome with a texture or with LunCoAtmosphereAPI is visible as the camera sky; false keeps its image-based lighting but leaves the sky black."
+        doc = "Whether a dome with a texture is visible as the camera sky; false keeps its image-based lighting but leaves the sky black."
     )
 }
 
@@ -46,47 +46,50 @@ class "LunCoAtmosphereAPI" (
     customData = {
     token apiSchemaType = "singleApply"
 }
-    doc = "The air of a body, on a DomeLight without a texture. The dome shows and lights with the sky of that air for the scene's Sun, site and camera height, in cd/m2. The scene's root prim must apply LunCoAnchorAPI with the same body, and the scene needs one DistantLight Sun, whose intensity is the illuminance outside the air. The defaults describe clear air of the Earth. The coefficients are for 680, 550 and 440 nm (red, green, blue), after Bruneton and Neyret 2008 and 2017 and Hillaire 2020."
+    doc = "What a site states about the air of its body, on the scene's root prim. A site (LunCoAnchorAPI) on a body with air (the Earth) has that air without this schema: its sky, the light of the Sun through it, and the haze before distant ground follow from it. The body's value stands for each attribute that is not authored. The coefficients are for 680, 550 and 440 nm (red, green, blue), after Bruneton and Neyret 2008 and 2017 and Hillaire 2020."
 )
 {
-    int lunco:atmosphere:body = 399 (
-        doc = "NAIF id of the body that has this air. A scene on another body gets no sky."
+    bool lunco:atmosphere:enabled = true (
+        doc = "False for a scene without air at a site whose body has some, such as a studio or a measurement of bare light."
     )
-    double lunco:atmosphere:topHeight = 100000.0 (
-        doc = "Height above the body's datum where the air ends, metres. Positive."
+    int lunco:atmosphere:body (
+        doc = "NAIF id of the body whose air a flat scene has, 399 for the Earth. A flat scene has no LunCoAnchorAPI: its gravity is that of its PhysicsScene, its origin is at the datum and Y is up. A scene with a site has the air of the body that it lies on, and does not author this."
     )
-    double3 lunco:atmosphere:rayleighScattering = (5.802e-6, 13.558e-6, 33.1e-6) (
-        doc = "Scattering coefficient of the gas at the datum, per metre. Positive."
+    double lunco:atmosphere:topHeight (
+        doc = "Height above the body's datum where the air ends, metres. Positive. The Earth has 100000.0."
     )
-    double lunco:atmosphere:rayleighScaleHeight = 8000.0 (
-        doc = "Height over which the gas density falls by the factor e, metres. Positive."
+    double3 lunco:atmosphere:rayleighScattering (
+        doc = "Scattering coefficient of the gas at the datum, per metre. Positive. The Earth has (5.802e-6, 13.558e-6, 33.1e-6)."
     )
-    double lunco:atmosphere:turbidity = 2.0 (
-        doc = "Vertical optical depth of gas and aerosol over that of the gas alone, at 550 nm (Preetham 1999). 1 is air without haze, 2 is clear, 3 and more is hazy. At least 1."
+    double lunco:atmosphere:rayleighScaleHeight (
+        doc = "Height over which the gas density falls by the factor e, metres. Positive. The Earth has 8000.0."
     )
-    double lunco:atmosphere:aerosolAngstromExponent = 1.3 (
-        doc = "Exponent of the aerosol extinction over wavelength (Angstrom 1929): 1.3 for average haze, near 0 for coarse dust."
+    double lunco:atmosphere:turbidity (
+        doc = "Vertical optical depth of gas and aerosol over that of the gas alone, at 550 nm (Preetham 1999). 1 is air without haze, 2 is clear, 3 and more is hazy. At least 1. The Earth has 2.0."
     )
-    double lunco:atmosphere:aerosolSingleScatteringAlbedo = 0.9 (
-        doc = "Part of the light taken by the aerosol that it scatters; it absorbs the rest. 0 to 1."
+    double lunco:atmosphere:aerosolAngstromExponent (
+        doc = "Exponent of the aerosol extinction over wavelength (Angstrom 1929): 1.3 for average haze, near 0 for coarse dust. The Earth has 1.3."
     )
-    double lunco:atmosphere:aerosolScaleHeight = 1200.0 (
-        doc = "Height over which the aerosol density falls by the factor e, metres. Positive."
+    double lunco:atmosphere:aerosolSingleScatteringAlbedo (
+        doc = "Part of the light taken by the aerosol that it scatters; it absorbs the rest. 0 to 1. The Earth has 0.9."
     )
-    double lunco:atmosphere:aerosolAsymmetry = 0.8 (
-        doc = "Mean cosine of the scattering angle of the aerosol. Between -1 and 1; near 1 gives a bright glow around the Sun."
+    double lunco:atmosphere:aerosolScaleHeight (
+        doc = "Height over which the aerosol density falls by the factor e, metres. Positive. The Earth has 1200.0."
     )
-    double3 lunco:atmosphere:ozoneAbsorption = (0.65e-6, 1.881e-6, 0.085e-6) (
-        doc = "Absorption coefficient at the centre of the ozone layer, per metre. Zero or positive."
+    double lunco:atmosphere:aerosolAsymmetry (
+        doc = "Mean cosine of the scattering angle of the aerosol. Between -1 and 1; near 1 gives a bright glow around the Sun. The Earth has 0.8."
     )
-    double lunco:atmosphere:ozoneCentre = 25000.0 (
-        doc = "Height of the centre of the ozone layer, metres."
+    double3 lunco:atmosphere:ozoneAbsorption (
+        doc = "Absorption coefficient at the centre of the ozone layer, per metre. Zero or positive. The Earth has (0.65e-6, 1.881e-6, 0.085e-6)."
     )
-    double lunco:atmosphere:ozoneHalfWidth = 15000.0 (
-        doc = "Distance from the centre of the ozone layer at which its density reaches zero, metres. Positive."
+    double lunco:atmosphere:ozoneCentre (
+        doc = "Height of the centre of the ozone layer, metres. The Earth has 25000.0."
     )
-    double3 lunco:atmosphere:groundAlbedo = (0.3, 0.3, 0.3) (
-        doc = "Reflectance of the ground that the sky shows below the horizon and that lights the air from below. 0 to 1."
+    double lunco:atmosphere:ozoneHalfWidth (
+        doc = "Distance from the centre of the ozone layer at which its density reaches zero, metres. Positive. The Earth has 15000.0."
+    )
+    double3 lunco:atmosphere:groundAlbedo (
+        doc = "Reflectance of the ground that the sky shows below the horizon and that lights the air from below. 0 to 1. The Earth has (0.3, 0.3, 0.3)."
     )
     double lunco:atmosphere:starGain = 1.0 (
         doc = "Factor on the brightness of the stars. 1 is photometric: such stars show only at a night exposure. 0 shows none."
@@ -1455,7 +1458,7 @@ class "LunCoSurfaceAPI" (
         doc = "Place of a see-through surface among the other see-through surfaces.\n        `normal` draws them back to front by the depth of their centres; `behind`\n        draws this one before them, `front` after them. A volume that surrounds\n        the camera or other volumes needs `behind`: its centre says nothing about\n        what is in front of it. Opaque surfaces hide it as usual."
     )
     double lunco:surface:volumeResolution = 1.0 (
-        doc = "Size of the image that a marched volume is drawn into, as a share\n        of the picture's width and height: 1 (full), 0.5 or 0.25. A smaller image\n        costs a quarter or a sixteenth of the marching; it is scaled up along the\n        edges of solid parts. Only for a see-through surface whose shader declares\n        `lunco.volume-resolution.v1`. Another value is an error."
+        doc = "Size of the image that a marched volume is drawn into, as a share\n        of the picture's width and height: 1 (full), 0.5 or 0.25. A smaller image\n        costs a quarter or a sixteenth of the marching; it is scaled up along the\n        edges of solid parts. Only for geometry whose material connects\n        `outputs:volume`. Another value is an error."
     )
 }
 

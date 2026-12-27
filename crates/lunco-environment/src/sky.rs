@@ -1,39 +1,49 @@
 //! What the sky of the scene is now, for readers other than the renderers.
 //!
-//! The dome projection computes the sky from [`crate::air`] and publishes this
+//! The sky projection computes the sky from [`crate::air`] and publishes this
 //! state beside it. It is presentation state: no simulation step reads it.
 
 use bevy::math::DVec3;
 use bevy::prelude::*;
-use lunco_core::SceneResource;
+use lunco_celestial::air::AirError;
+use lunco_core::{DiagnosticSeverity, SceneResource};
 
-/// Why a scene with an atmosphere dome has no sky.
+/// Why a scene on a body with air has no sky.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SkyProblem {
-    /// The scene does not say where on which body it lies.
-    NoSite,
-    /// The site is on another body than the air.
-    OtherBody { site: i32, air: i32 },
     /// The site's body is not in the registry, so it has no radius.
     UnknownBody(i32),
+    /// The scene states its air but lies on no body and names none.
+    NoBody,
+    /// The scene lies on one body and names another, or the same one twice.
+    TwoBodies { site: i32, stated: i32 },
+    /// More than one scene root has air.
+    SeveralSites(usize),
     /// The scene has no usable Sun.
     NoSun(&'static str),
-    /// More than one dome claims to be the scene's air.
-    SeveralAirs(usize),
-    /// The authored parameters describe no air.
-    InvalidAir(crate::air::AirError),
+    /// The parameters of the site describe no air.
+    InvalidAir(AirError),
 }
 
 impl SkyProblem {
     /// Stable diagnostic code.
     pub fn code(&self) -> &'static str {
         match self {
-            Self::NoSite => "sky-without-site",
-            Self::OtherBody { .. } => "sky-of-another-body",
             Self::UnknownBody(_) => "sky-body-unknown",
+            Self::NoBody => "sky-body-missing",
+            Self::TwoBodies { .. } => "sky-body-twice",
+            Self::SeveralSites(_) => "sky-ambiguous",
             Self::NoSun(_) => "sky-without-sun",
-            Self::SeveralAirs(_) => "sky-ambiguous",
             Self::InvalidAir(_) => "sky-air-invalid",
+        }
+    }
+
+    /// Air without a Sun is dark, which a scene may want; the other problems are
+    /// mistakes.
+    pub fn severity(&self) -> DiagnosticSeverity {
+        match self {
+            Self::NoSun(_) => DiagnosticSeverity::Info,
+            _ => DiagnosticSeverity::Warning,
         }
     }
 }
@@ -41,23 +51,22 @@ impl SkyProblem {
 impl core::fmt::Display for SkyProblem {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::NoSite => write!(
-                f,
-                "the scene has no site, so its sky has no height and no vertical; apply \
-                 `LunCoAnchorAPI` to the root prim"
-            ),
-            Self::OtherBody { site, air } => write!(
-                f,
-                "the site is on body {site} and the air belongs to body {air}; the scene gets no \
-                 sky"
-            ),
             Self::UnknownBody(body) => {
                 write!(f, "body {body} is not in the registry of celestial bodies")
             }
-            Self::NoSun(reason) => write!(f, "no Sun lights the air: {reason}"),
-            Self::SeveralAirs(count) => {
-                write!(f, "{count} domes apply `LunCoAtmosphereAPI`; keep one")
+            Self::SeveralSites(count) => {
+                write!(f, "{count} scene roots have air; keep one")
             }
+            Self::NoBody => f.write_str(
+                "the root applies `LunCoAtmosphereAPI`, but the scene lies on no body; \
+                 author `lunco:atmosphere:body`, or give it a site with `LunCoAnchorAPI`",
+            ),
+            Self::TwoBodies { site, stated } => write!(
+                f,
+                "the site is on body {site}, and `lunco:atmosphere:body` names {stated}; \
+                 remove `lunco:atmosphere:body`"
+            ),
+            Self::NoSun(reason) => write!(f, "no Sun lights the air: {reason}"),
             Self::InvalidAir(error) => write!(f, "{error}"),
         }
     }
@@ -86,8 +95,8 @@ pub struct SkyReading {
 /// State of the scene's computed sky.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct SkyState {
-    /// The scene has an atmosphere dome.
-    pub authored: bool,
+    /// The scene's site has air.
+    pub air: bool,
     /// Why there is no sky.
     pub problem: Option<SkyProblem>,
     /// The sky that the cameras show, once one exists.

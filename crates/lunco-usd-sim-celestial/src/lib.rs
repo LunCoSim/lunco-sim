@@ -37,6 +37,7 @@
 //! still has a date and a place: [`SiteSun`] gives its Sun direction.
 
 mod annotation;
+mod site_air;
 
 use bevy::ecs::system::SystemParam;
 use bevy::math::DVec3;
@@ -189,6 +190,13 @@ impl Plugin for CelestialProjectionPlugin {
                 project_celestial_comms_prims
                     .run_if(celestial_projection_due)
                     .run_if(lunco_time::scene_time_ready)
+                    .after(lunco_usd_bevy_scene::UsdSceneSyncSet)
+                    .in_set(CelestialProjectionSet::Projection),
+            )
+            .add_message::<lunco_usd_bevy_scene::UsdSceneChangeBatch>()
+            .add_systems(
+                Update,
+                site_air::refresh_site_air
                     .after(lunco_usd_bevy_scene::UsdSceneSyncSet)
                     .in_set(CelestialProjectionSet::Projection),
             )
@@ -792,7 +800,14 @@ pub fn insert_celestial_comms_components(
     // it from the scene and double-place the surface relative to the rover.
     // The scene root owns placement even when that root is itself terrain.
     let is_terrain = reader.has_api_schema(sdf_path, "LunCoTerrainAPI");
-    match read_anchor_placement(reader, sdf_path, is_scene_root, is_terrain) {
+    let placement = read_anchor_placement(reader, sdf_path, is_scene_root, is_terrain);
+    if is_scene_root {
+        let anchored = matches!(placement, Ok(Some(AnchorPlacement::Body(_))));
+        if let Some(air) = site_air::read_root_air(reader, sdf_path, anchored) {
+            commands.entity(entity).try_insert(air);
+        }
+    }
+    match placement {
         Ok(Some(AnchorPlacement::Ground(anchor))) => {
             commands
                 .entity(entity)

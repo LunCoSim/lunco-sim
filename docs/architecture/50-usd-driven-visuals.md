@@ -244,18 +244,33 @@ the reflected command dispatcher.
 
 ## The sky of a body with air
 
-A `DomeLight` with `LunCoAtmosphereAPI` shows the sky of a body and lights the
-scene with it, in both renderers. One line gives the sky of the Earth:
+Air belongs to a body. The body registry (`lunco_celestial::registry`) says which
+body has air and what it consists of: the Earth has some, the Moon has none. A scene
+whose site is on the Earth (`LunCoAnchorAPI` with body 399 on the root prim) therefore
+has the sky, the haze and the dimmed Sun of its air in both renderers, with nothing
+to add. It needs what such a scene has anyway: the date (`LunCoEpochAPI`) and one
+`DistantLight` Sun, `lunco://lighting/sun.usda`, whose intensity is the illuminance
+outside the air.
+
+A site states only what is different there, on the same root prim:
 
 ```usda
-def DomeLight "Sky" (prepend references = @lunco://lighting/earth_sky.usda@</EarthSky>) {}
+def Xform "Site" (prepend apiSchemas = ["LunCoAnchorAPI", "LunCoAtmosphereAPI"])
+{
+    int lunco:anchor:body = 399
+    double lunco:atmosphere:turbidity = 4.0      # a hazy day
+    # bool lunco:atmosphere:enabled = false      # or no air at all, for a studio
+}
 ```
 
-The scene supplies three facts that it has anyway: the site (`LunCoAnchorAPI` with
-the same body on the root prim), the date (`LunCoEpochAPI`), and one `DistantLight`
-Sun, `lunco://lighting/sun.usda`, whose intensity is the illuminance outside the
-air. No script and no texture are needed. `lunco_environment::air::Air` owns the
-parameters; the body registry owns the radius.
+A flat scene lies on no body: it has no `LunCoAnchorAPI`, its gravity is that of its
+`PhysicsScene`, and its Sun stands where its rotation says. A test track gets the air
+of the Earth by naming it, with `int lunco:atmosphere:body = 399` in the same schema.
+Its origin is at the datum with Y up.
+
+An attribute that is not authored has the body's value. Everything below reads the
+one air that results (`lunco_celestial::air::SiteAir::air_of`), so no part of it can
+be present or missing alone. Edits of these attributes act at once.
 
 - **Follows** the Sun and the height of the active camera. At 100 km the zenith is
   black; from orbit the limb has a blue rim, red where the Sun touches it. The
@@ -263,16 +278,16 @@ parameters; the body registry owns the radius.
 - **The Sun's light** is dimmed and reddened by the same air and ends at the
   horizon. Do not author a sunset colour on the Sun. `SunState`, which feeds
   cosimulation, stays the value outside the air.
-- **Below the horizon** the dome shows lit ground of `groundAlbedo`, so the horizon
+- **Below the horizon** the sky shows lit ground of `groundAlbedo`, so the horizon
   has no gap behind the last terrain.
 - **Haze** is `turbidity`: 1 is pure air, 2 clear, 3 and more hazy. It acts on the
   sky, the Sun and what is far away.
 - **Between the camera and what it sees** lies the same air, in both renderers:
   distant ground is dimmed and gets the light that the air scatters, per colour, and
   fades into the horizon. The background has this light already and gets no more, and
-  the Sun's light on surfaces is dimmed once, for the height of the camera. The dome
+  the Sun's light on surfaces is dimmed once, for the height of the camera. The sky
   publishes `SunlitAir` (`lunco_environment::air`), and `lunco-render-bevy` hands it to
-  the renderer (`planet_air.rs`). A scene without a computed sky has no air and pays
+  the renderer (`planet_air.rs`). A scene without air pays
   nothing for it. The light of lamps is not seen in the air: put a
   `uniform_medium.wesl` volume around them.
 - **The path tracer** also has the air between surfaces: mirrors show it, lamps and
@@ -281,23 +296,25 @@ parameters; the body registry owns the radius.
   camera of the scene, and no shadows in it: the air behind a mountain is as bright as
   beside it. A mirror shows its picture without the air on the way to it, and what is
   seen through a surface with transmission keeps the haze that it had. Preview surfaces, terrain, globes and WESL surfaces that end in
-  `main_pass_post_lighting_processing` have it without more. A WESL shader that returns
-  its own colour, such as a volume, calls
-  `bevy_pbr::air::haze::premultiplied_through_air(colour, position)` last, with the
-  place in the world that the colour comes from. Do not also draw a shell of haze.
+  `main_pass_post_lighting_processing` have it without more. A volume on
+  `outputs:volume` has it too: the engine puts the air before it
+  ([What a volume shader is](#what-a-volume-shader-is)). A see-through or unlit WESL
+  *surface* that returns its own colour calls
+  `bevy_pbr::air::haze::through_air(colour, position, cover)` last. Do not also draw a
+  shell of haze.
 - **Exposure:** luminance is in cd/m². EV100 14 to 15 suits the day. The stars are
   photometric and need a night exposure or `starGain`.
-- **No sky** is named, not hidden: `sky-without-site`, `sky-of-another-body` (a site
-  on the Moon), `sky-body-unknown`, `sky-without-sun`, `sky-ambiguous`,
-  `sky-air-invalid`. The query `ReadSky` reports the same and the numbers of the
-  present sky.
-- The dome's own rotation is not used: the vertical and the Sun orient the sky.
-  A dome with both the schema and `inputs:texture:file` is refused.
+- **A scene with air but no sky** says why: `sky-body-unknown`, `sky-body-missing`,
+  `sky-body-twice`, `sky-ambiguous` (several roots), `sky-without-sun`, `sky-air-invalid`. The query `ReadSky` reports
+  the same, whether the site has air, and the numbers of the present sky.
+- **`DomeLight` is a light, not the sky.** One with `inputs:texture:file` takes the
+  place of the computed picture; the haze and the dimmed Sun stay. One without a
+  picture adds a flat light to that of the sky, which `air-with-flat-light` reports.
 
 A new picture is made off the frame when the height or the Sun moves by a step
-(`crates/lunco-usd-bevy-light/src/air_dome.rs`). A recording waits for it, so each
+(`crates/lunco-usd-bevy-light/src/site_sky.rs`). A recording waits for it, so each
 image has its own sky. Tests: `sky_raster`, `sky_path_traced`, `sky_moon`,
-`sky_lint`, `path_traced_air`, `path_traced_air_no_site`, `path_traced_vacuum`,
+`sky_lint`, `path_traced_air`, `path_traced_air_disabled`, `path_traced_vacuum`,
 `raster_air`, `raster_vacuum`. Model, sources and limits: [`open-daytime-sky`](../reviews/open-daytime-sky.md).
 
 ## Why not gizmos
@@ -610,21 +627,58 @@ existing port adapter performs the explicit f64-to-f32 GPU conversion. One volum
 components partition one radiative estimate. Axial displacement preserves
 cross-section area; bounded noise attenuates the field.
 
-A raymarched volume declares `//!@capability lunco.volume-depth.v1` to request
-native opaque depth and own its sample clipping. The render adapter supplies
-the camera prepass and disables proxy-face depth rejection for that material;
-the shader must stop each ray at the opaque surface. The bound itself neither
-writes depth nor represents the emitting surface. See the plume architecture's
-occlusion contract for camera-inside, orthographic and MSAA handling.
+### What a volume shader is
 
-**What an additive WESL surface returns.** `lunco:surface:additive` blends with
+A shader on `outputs:volume` marches its own medium along a ray and returns physical light. It has
+no `@fragment`. Beside its `struct Material` and its `mat` it declares
+
+```wgsl
+import lunco::shaders::volume::{VolumeLight, VolumeRay, no_light};
+
+fn light_along(ray: VolumeRay) -> VolumeLight
+```
+
+`VolumeRay` (`assets/shaders/volume.wesl`):
+
+| Field | Meaning |
+|---|---|
+| `start`, `direction` | the ray in the geometry's local axes, from the camera's near plane. `t` counts metres of the world: `start + t*direction`. The length of `direction` is 1 where the geometry has no scale |
+| `world_start`, `world_direction` | the same ray in render axes; the direction has length 1 |
+| `solid_m` | metres to the opaque surface behind the pixel, 1e30 where there is none. March no further |
+| `local_from_world` | for `sun_in_object` |
+| `pixel` | for `volume_march_start`, noise and `sun_past_objects` |
+| `coverage` | the samples of the pixel that the geometry covers, for `solid_samples` |
+
+`VolumeLight` is the light in cd/m2 (`luminance`), the share of the light from behind that the volume
+stops (`cover`, 0 to 1) and the distance along the ray that stands for the volume in the air before
+it (`distance_m`; the middle of the marched part will do). `no_light()` is an empty ray.
+
+The engine does the rest, for every volume alike (`volume_stage.wesl`, `volume_stage.rs`): the ray in
+perspective and orthographic cameras, the scene's depth at full and at reduced resolution, one call for each
+pixel also with the camera inside the geometry, the exposure, the air before the volume and the
+blending. A volume shader does not call `premultiplied_through_air`, multiply by `view.exposure`, read
+the depth or look at the face.
+
+`solid_samples(ray)` gives `solid_m` for each covered sample. A thin, bright volume that ends at a solid
+edge takes the mean over them; `plume.wesl` does.
+
+Refused, with prim, file and remedy, as `render-shader-stage`: a shader on `outputs:volume` with its own
+`@fragment` or without `light_along`, a shader with `light_along` on `outputs:surface`, and a shader on
+`outputs:surface` that reads the scene's depth. The rule is `validate_shader_stage` in
+`lunco-materials`. Test: `volume_contract`.
+
+### See-through surfaces
+
+**What an additive WESL surface returns.** This is for surfaces.
+A volume gives its light and `cover`, and the engine blends them.
+`lunco:surface:additive` blends with
 premultiplied alpha: the picture becomes `rgb + behind * (1 - alpha)`. The
 fragment shader chooses what that means:
 
 | Returned | Effect | Use |
 |---|---|---|
 | `vec4(light, 0.0)` | the light is added, everything behind stays | flames, glow, a sky drawn over black space |
-| `vec4(light, 1.0 - clear)` | the light is added and what is behind is dimmed to `clear` | smoke, dust, haze, mist |
+| `vec4(light, 1.0 - clear)` | the light is added and what is behind is dimmed to `clear` | tinted glass |
 | `vec4(colour, 1.0)` | replaces everything drawn behind it and before it | almost never wanted: a far sky sphere that returns 1 hides the Moon and every flame drawn earlier |
 
 Under the path tracer "behind" is the traced picture, so alpha 1 also removes
@@ -646,7 +700,7 @@ Surfaces with the same value keep the depth order among themselves. A volume
 that contains the camera has no special default: it is `normal`, and its centre
 can be on either side of what it contains, so the order changes with the view.
 Author `behind` on it. The setting only orders see-through surfaces: an opaque
-surface still hides what is behind it, and a `lunco.volume-depth.v1` volume still
+surface still hides what is behind it, and a volume still
 stops its rays there. It works for preview surfaces and WESL materials, does not
 split shared materials, and can be edited in a running scene. The gate
 `surface_draw_order` looks at it level, up and down.
@@ -669,18 +723,13 @@ use it for soft volumes that fill the view, not for a thin jet far away.
 `lunco:surface:drawOrder` still sets the order. Neighbours in the drawing order that have one
 resolution share an image; a surface between them, or another resolution, starts a new one.
 
-The shader takes three things from `volume_resolution.wesl` and declares
-`//!@capability lunco.volume-resolution.v1` beside `lunco.volume-depth.v1`:
+Every volume can be drawn small; the engine gives its ray the right pixel and depth. The shader takes
+one thing from `volume_resolution.wesl`: `volume_march_start(ray.pixel, full, moment)`, where in a step
+the march starts. `full` is used at full resolution. In the small image it is a noise pattern that moves
+with `moment`, which comes from a model's clock, so recordings repeat.
 
-- `volume_frag_coord(position)`: the place to give to `frag_coord_to_ndc`;
-- `volume_scene_depth(position, sample)`: the opaque depth, in place of `prepass_depth`;
-- `volume_march_start(position, full, moment)`: where in a step the march starts. `full` is
-  used at full resolution. In the small image it is a noise pattern that moves with
-  `moment`, which comes from a model's clock, so recordings repeat.
-
-A resolution below 1 on a shader without the capability, or on an opaque surface, is the
-runtime error `volume-resolution-unsupported`, and the volume is drawn at full resolution.
-`smoke`, `mist`, `entry_glow` and `plume` have it. Test: `volume_resolution`.
+A resolution below 1 on geometry whose material does not connect `outputs:volume` is the runtime error
+`volume-resolution-unsupported`, and the geometry is drawn at full resolution. Test: `volume_resolution`.
 
 `computeFreeJetProfile` owns gas expansion; `computePlumePhotometry` owns
 per-nozzle normalization and optical estimates; `PlumePhotometry` and `RCSJet`
@@ -698,12 +747,12 @@ independent engine-out state needs one plume model per engine.
 `entry_glow.wesl`, `smoke.wesl` and `mist.wesl` march a ray through a bounding
 Sphere or Cylinder in the prim's own axes. The bound is authored in metres and
 never scaled; its size equals the shader's `bound_m` (and `top_m`, or `wall_m` +
-`below_m`). They are `lunco.volume-depth.v1` volumes and end at opaque geometry.
+`below_m`). They are volumes and end at opaque geometry.
 `LunCo.Effects` models drive them through connections on the bound. No script
 runs per frame, and the patterns move with model outputs, so pause, time scale
-and recording give the same picture. Output is luminance in cd/m2 times the
-camera's exposure. `entry_glow.wesl` returns alpha 0; the other two return the
-light from behind that they stop, as in the table above. A scene with a camera
+and recording give the same picture. `entry_glow.wesl` stops no light; the other two do. The path tracer traces the
+layer and the wake of `entry_glow.wesl`, but not the glow of the hull itself: for that, the hull needs
+a material that emits. A scene with a camera
 inside a cloud sets `lunco:surface:drawOrder` itself. Tests: `entry_glow`,
 `smoke_and_mist`.
 

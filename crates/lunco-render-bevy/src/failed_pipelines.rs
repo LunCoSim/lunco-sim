@@ -7,6 +7,7 @@
 
 use crate::shader_compile::ShaderLibrary;
 use crate::shader_look::ShaderSourceCache;
+use crate::volume_stage::compile_stage;
 use bevy::asset::{AssetId, LoadState};
 use bevy::material::descriptor::PipelineDescriptor;
 use bevy::platform::collections::HashSet;
@@ -108,9 +109,10 @@ pub(crate) fn explain_failed_pipelines(
     for pipeline in &failed.0 {
         // A shader or an import that still loads is not an error yet.
         let open = pipeline.stages.iter().any(|(id, _)| {
-            sources.compile_failed(*id)
+            let id = sources.volume_stages.shader_of(*id).unwrap_or(*id);
+            sources.compile_failed(id)
                 || asset_server
-                    .get_recursive_dependency_load_state(*id)
+                    .get_recursive_dependency_load_state(id)
                     .is_some_and(|state| state.is_loading())
         });
         if open {
@@ -121,12 +123,20 @@ pub(crate) fn explain_failed_pipelines(
         });
         let mut explained = false;
         for (id, definitions) in &pipeline.stages {
-            let detail = match asset_server.get_load_state(*id) {
-                Some(LoadState::Failed(error)) => error.to_string(),
-                _ => match library.compile(*id, definitions) {
-                    Ok(()) => continue,
-                    Err(error) => error.to_string(),
-                },
+            let volume = sources
+                .volume_stages
+                .shader_of(*id)
+                .and_then(|shader| shaders.get(shader));
+            let compiled = match (asset_server.get_load_state(*id), volume) {
+                (Some(LoadState::Failed(error)), _) => Err(error.to_string()),
+                (_, Some(volume)) => compile_stage(library, *id, definitions, volume)
+                    .map_err(|error| error.to_string()),
+                (_, None) => library
+                    .compile(*id, definitions)
+                    .map_err(|error| error.to_string()),
+            };
+            let Err(detail) = compiled else {
+                continue;
             };
             explained = true;
             reject(&mut sources, library, *id, detail);
@@ -146,5 +156,7 @@ fn reject(
     detail: String,
 ) {
     let modules: HashSet<_> = library.closure(id);
+    // The looks know a volume's stage by the shader it was made from.
+    let id = sources.volume_stages.shader_of(id).unwrap_or(id);
     sources.fail_compile(id, detail, modules);
 }

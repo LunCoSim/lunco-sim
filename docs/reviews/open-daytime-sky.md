@@ -1,27 +1,30 @@
 # Open: the sky of a body with air
 
-One sky, authored once in USD, for both renderers. The contract for authors is
+One sky for both renderers, from the air of the body that the scene lies on. The
+contract for authors is
 [The sky of a body with air](../architecture/50-usd-driven-visuals.md#the-sky-of-a-body-with-air).
 This page holds the decision, its reasons and what stays open.
 
 ## Decision
 
-A `DomeLight` with `LunCoAtmosphereAPI` is the sky. `lunco-environment` computes
-it on the CPU from the air's parameters, and it fills the cubemap that a dome
-with an image fills too. Everything after the cubemap exists already: background,
-filtered light, and the environment of the path tracer's rays.
+The body has the air, and the site says where on the body the scene lies, so a scene
+has its air without an object for it. `lunco-environment` computes the sky on the CPU
+from the air's parameters, and it fills a cubemap of the kind that a dome with an
+image fills. Everything after the cubemap exists already: background, filtered light,
+and the environment of the path tracer's rays.
 
 | Question | Answer |
 |---|---|
-| Owner of the air's parameters | `lunco_environment::air::Air`; USD authors them in `lunco:atmosphere:*`. The planet's radius stays in the body registry |
-| Authored USD | the standard `DomeLight`. UsdLux has no air model, so the applied API adds the coefficients. `inputs:intensity`, `inputs:color` and `lunco:dome:skybox` keep their meaning |
+| Owner of the air's parameters | the body registry: `BodyDescriptor::air`, beside the radius. `lunco:atmosphere:*` on the anchored root states what is different at the site (`SiteAir`) |
+| Authored USD | nothing for an ordinary day. UsdLux and UsdGeom have no air model, so the applied API `LunCoAtmosphereAPI` has the coefficients and `enabled` |
+| Who has the sky | one entity that `site_sky.rs` keeps while the site has air. No prim stands for it, so it cannot be left out, doubled or given to the wrong body |
 | Model | single scattering marched per direction, and the isotropic table for the higher orders: Hillaire 2020 |
 | Coefficients | Bruneton and Neyret 2008 and 2017, as Hillaire states them; turbidity after Preetham 1999; wavelength dependence of the aerosol after Ångström 1929 |
-| Units | the `DistantLight` gives lux outside the air; the dome gives cd/m² |
+| Units | the `DistantLight` gives lux outside the air; the sky gives cd/m² |
 | Direct Sun | its colour is multiplied by what the air lets through at the camera, and by the part of the disc above the horizon. Night has no Sun |
 | Update | only when the camera's height changes the dip of the horizon by 0.1 degrees, the Sun moves 0.05 degrees in elevation, or a parameter changes. The vertical and the Sun's azimuth are a rotation and cost nothing |
 | Recording | the steps depend on the present state alone. The status `DOME_SOURCE` is busy until the cameras show the picture of the moment, and the recorder takes no image before |
-| Moon | the site is on another body than the air: no sky, and the diagnostic `sky-of-another-body` |
+| Moon | its entry in the registry has no air, so there is no sky, no haze and no message |
 
 ## Why not Bevy's atmosphere
 
@@ -105,9 +108,7 @@ With 32 steps per ray the luminance is within 2.5 % of 800 steps.
 
 ## Open
 
-1. The cost on the GPU and the time of a picture have not been measured.
-2. The twins still carry their own `earth_sky.wesl`, `sky.wesl` and `haze.wesl`. A twin
-   that takes `LunCoAtmosphereAPI` drops them, or its haze is drawn twice.
+The cost on the GPU and the time of a picture have not been measured.
 
 ## Decisions for the owner
 

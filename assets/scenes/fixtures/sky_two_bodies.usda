@@ -1,0 +1,15 @@
+#usda 1.0
+(
+    defaultPrim = "Site"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "Site" (
+    doc = "Lint fixture: a site on the Earth that names the body of its air a second time."
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoAtmosphereAPI"]
+)
+{
+    int lunco:anchor:body = 399
+    int lunco:atmosphere:body = 399
+}

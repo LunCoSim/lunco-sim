@@ -1,9 +1,10 @@
 // @timing presentation
-// The air between the camera and what it sees, drawn by the rasterizer. Two
+// The air between the camera and what it sees, drawn by the rasterizer. Three
 // scenes run this file, with black boards at 1, 10 and 50 km, smoke, a half
-// see-through board, and black ground seen from 400 km:
-//   raster_air      the Earth site and the sky of path_traced_air
-//   raster_vacuum   negative case: no sky, so no air
+// see-through board, a board of a lit WESL shader, and black ground seen from 400 km:
+//   raster_air      the Earth site of path_traced_air, which has air
+//   raster_air_flat the same air over a flat scene, which names the body
+//   raster_vacuum   negative case: no site, so no air
 //
 // A black board shows the light of the air before it and nothing else. The path
 // tracer draws the same boards in path_traced_air, and both renderers use one
@@ -13,7 +14,7 @@ const TITLE = "RASTER AIR";
 const VERDICT = "RASTER_AIR";
 
 const ROOT = "/AirTest";
-const STEPS = ["Near", "Mid", "Far", "Horizon", "ThroughSmoke", "SeeThrough", "High"];
+const STEPS = ["Near", "Mid", "Far", "Horizon", "ThroughSmoke", "SeeThrough", "Wesl", "High"];
 const TOLERANCE = 0.015;
 const LIT = 0.05;
 const REGION = [780, 480, 40, 40];
@@ -36,8 +37,8 @@ fn on_start(me, ctx) {
     this.advance("settle");
 }
 
-// Mean luma of the same views in path_traced_air.
-fn traced() { #{ Near: 0.236, Mid: 0.530, Far: 0.616, Horizon: 0.636, ThroughSmoke: 0.461 } }
+// Mean luma of the same views in path_traced_air. Wesl is the view Mid with a WESL shader.
+fn traced() { #{ Near: 0.236, Mid: 0.530, Far: 0.616, Horizon: 0.636, ThroughSmoke: 0.461, Wesl: 0.530 } }
 
 fn check(ok, message) { this.checks.push(t_true(ok, message)); }
 
@@ -114,8 +115,8 @@ fn sky_ready() {
     if answer == () { return false; }
     if answer.ok == false { this.finish("the sky cannot be read: " + answer); return false; }
     this.sky = answer;
-    // Without a dome there is no sky to wait for.
-    if this.kind == "vacuum" { !answer.authored } else { answer.authored && answer.settled }
+    // Without air there is no sky to wait for.
+    if this.kind == "air" { answer.air && answer.settled } else { !answer.air }
 }
 
 fn on_tick(me, ctx) {
@@ -134,7 +135,7 @@ fn on_tick(me, ctx) {
         let loaded = this.window_query("loaded", "GetReadiness", #{});
         if loaded == () || loaded.ready != true { this.frames = SETTLE_FRAMES; return; }
         if !this.renderer_ready() { return; }
-        this.kind = if find_path(ROOT + "/Sky") >= 0 { "air" } else { "vacuum" };
+        this.kind = if site_frame() != () || find_path(ROOT + "/InAir") >= 0 { "air" } else { "vacuum" };
         this.advance("look");
         return;
     }

@@ -91,9 +91,9 @@ from the sum; connected or time-varying inputs reject document authoring before
 any edits. Run `scripts/api/test_native_activity.py --port <free-port>` for the
 production Rhai checks on ambient edits, mount scope, prim retyping and activation.
 
-A scene on the Earth references `lunco://lighting/earth_sky.usda` for its sky; do
-not write a sky shader in a Twin. Query `ReadSky` first when it looks wrong: it
-gives the reason for no sky, or height, Sun elevation, luminance and the Sun's
+A scene whose site is on the Earth has its sky and haze from the body; do not write a
+sky or haze shader in a Twin. Query `ReadSky` first when it looks wrong: it says
+whether the site has air, and gives the reason for no sky, or height, Sun elevation, luminance and the Sun's
 remaining light. Then check the exposure (EV100 14 to 15 by day). See
 [the sky of a body with air](../../docs/architecture/50-usd-driven-visuals.md#the-sky-of-a-body-with-air).
 
@@ -632,7 +632,8 @@ engine close-ups separately from whole-scene FPS.
 
 The haze of the Earth's air over distance is part of its computed sky, in both
 renderers. When a surface lacks it, check `ReadSky`, then the `fog_enabled` flag of
-its material, or `premultiplied_through_air` in a volume's shader. The tests
+its material. A volume on `outputs:volume` always has it; look at the `distance_m`
+that its shader returns. The tests
 `raster_air` and `path_traced_air` hold the renderers to the same values.
 
 Fog, haze or gas that is even inside a Sphere, Cylinder or Cube uses `outputs:volume`

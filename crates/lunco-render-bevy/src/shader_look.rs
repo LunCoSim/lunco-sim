@@ -32,8 +32,10 @@
 //! tile replacement
 //! never re-parses an unchanged shader.
 
+use crate::backend::Subjects;
 use crate::look_cache::{CachedLook, LookCache, sweep_look_cache};
 use crate::shader_material::{ShaderMaterial, build_shader_material, wesl_source};
+use crate::volume_stage::VolumeStages;
 use bevy::asset::AssetId;
 use bevy::camera::{
     primitives::{Aabb, MeshAabb},
@@ -163,7 +165,10 @@ impl CachedLook for ShaderLook {
 }
 
 struct ShaderLoadHandles {
+    /// The authored shader of a surface or a volume.
     fragment: Handle<Shader>,
+    /// The fragment stage that the renderer makes for a volume shader.
+    volume_stage: Option<Handle<Shader>>,
     vertex: Option<Handle<Shader>>,
 }
 
@@ -179,16 +184,34 @@ pub(crate) fn load_shader(
 fn shader_load_handles(
     look: &ShaderLook,
     asset_server: &AssetServer,
+    shaders: &Assets<Shader>,
+    cache: &mut ShaderSourceCache,
 ) -> Result<ShaderLoadHandles, (ShaderStage, String)> {
     let fragment =
-        load_shader(&look.shader, asset_server).map_err(|error| (ShaderStage::Fragment, error))?;
+        load_shader(&look.shader, asset_server).map_err(|error| (picture_stage(look), error))?;
     let vertex = look
         .vertex_shader
         .as_deref()
         .map(|path| load_shader(path, asset_server))
         .transpose()
         .map_err(|error| (ShaderStage::Vertex, error))?;
-    Ok(ShaderLoadHandles { fragment, vertex })
+    let volume_stage = look
+        .medium
+        .then(|| cache.volume_stages.stage(fragment.id(), shaders));
+    Ok(ShaderLoadHandles {
+        fragment,
+        volume_stage,
+        vertex,
+    })
+}
+
+/// What the shader of a look has to be for its place on the material.
+fn picture_stage(look: &ShaderLook) -> ShaderStage {
+    if look.medium {
+        ShaderStage::Volume
+    } else {
+        ShaderStage::Fragment
+    }
 }
 
 /// Build the concrete `ShaderMaterial` a look describes.
@@ -202,6 +225,7 @@ fn shader_material(
         // A path, not a handle, in the intent — `bevy::shader` pulls naga, so the
         // domain crate cannot hold `Handle<Shader>`. Reuse the admitted handle.
         vertex_shader: handles.vertex.clone(),
+        volume_stage: handles.volume_stage.clone(),
         // `live` params are real shader params — they are merely absent from the
         // sharing key, so a freshly-built material still has to carry them.
         values: look
@@ -276,6 +300,7 @@ pub(crate) struct ShaderSourceCache {
     logged: HashMap<String, String>,
     /// Logged rejections that Recent Events does not show yet.
     unannounced: Vec<String>,
+    pub(crate) volume_stages: VolumeStages,
 }
 
 struct CompileFailure {
@@ -319,6 +344,13 @@ impl ShaderSourceCache {
             .clone()
     }
 
+    /// Whether the source can draw a surface or a volume.
+    pub(crate) fn draws(&mut self, id: AssetId<Shader>, source: &str) -> bool {
+        [ShaderStage::Fragment, ShaderStage::Volume]
+            .into_iter()
+            .any(|stage| self.failure(id, stage, source).is_none())
+    }
+
     pub(crate) fn schema(&mut self, id: AssetId<Shader>, source: &str) -> Option<Arc<ParamSchema>> {
         self.schemas
             .entry(id)
@@ -337,8 +369,7 @@ impl ShaderSourceCache {
     ) -> ShaderLookSourceInterface {
         if !self.interfaces.contains_key(&id) {
             let source = wesl_source(shader);
-            let source_valid = source
-                .is_some_and(|source| self.failure(id, ShaderStage::Fragment, source).is_none());
+            let source_valid = source.is_some_and(|source| self.draws(id, source));
             let schema = source.and_then(|source| self.schema(id, source));
             self.interfaces.insert(
                 id,
@@ -393,13 +424,20 @@ impl ShaderSourceCache {
     }
 
     /// The message of a rejection, written to the log once until the shader is
-    /// valid again, however many objects use it.
-    fn log_rejection(&mut self, look: &ShaderLook, stage: ShaderStage, detail: &str) -> String {
-        let message = rejection_message(look, stage, detail);
+    /// valid again, however many objects use it. `subject` names this object.
+    fn log_rejection(
+        &mut self,
+        subject: &str,
+        look: &ShaderLook,
+        stage: ShaderStage,
+        detail: &str,
+    ) -> String {
+        let reason = rejection_message(look, stage, detail);
+        let message = format!("{subject}: {reason}");
         let path = stage_path(look, stage);
-        if self.logged.get(path) != Some(&message) {
+        if self.logged.get(path) != Some(&reason) {
             error!("[shader-render] {message}");
-            self.logged.insert(path.to_owned(), message.clone());
+            self.logged.insert(path.to_owned(), reason);
             self.unannounced.push(message.clone());
         }
         message
@@ -430,18 +468,18 @@ impl ShaderSourceCache {
 /// turning asset loading into a polling loop.
 fn loaded_shader_stage_failure(
     look: &ShaderLook,
-    shaders: Option<&Assets<Shader>>,
+    shaders: &Assets<Shader>,
     asset_server: &AssetServer,
     cache: &mut ShaderSourceCache,
 ) -> Option<(ShaderStage, String)> {
-    let shaders = shaders?;
+    let stage = picture_stage(look);
     let fragment_id = match cache.shader_id(&look.shader, asset_server) {
         Ok(id) => id,
-        Err(error) => return Some((ShaderStage::Fragment, error)),
+        Err(error) => return Some((stage, error)),
     };
     if let Some(source) = shaders.get(fragment_id).and_then(wesl_source) {
-        if let Some(detail) = cache.failure(fragment_id, ShaderStage::Fragment, source) {
-            return Some((ShaderStage::Fragment, detail));
+        if let Some(detail) = cache.failure(fragment_id, stage, source) {
+            return Some((stage, detail));
         }
     }
 
@@ -475,13 +513,15 @@ fn clear_shader_render_components(commands: &mut Commands, entity: Entity) {
 /// Colour of a surface whose shader is rejected.
 const REJECTED_SHADER_COLOR: Color = Color::srgb(1.0, 0.0, 1.0);
 
-/// The shader of this object is rejected.
+/// The shader of this object is rejected, for this reason.
 #[derive(Component)]
-struct ShaderLookRejected;
+pub(crate) struct ShaderLookRejected(pub(crate) String);
 
-fn reject_shader_look(commands: &mut Commands, entity: Entity) {
+fn reject_shader_look(commands: &mut Commands, entity: Entity, reason: String) {
     clear_shader_render_components(commands, entity);
-    commands.entity(entity).try_insert(ShaderLookRejected);
+    commands
+        .entity(entity)
+        .try_insert(ShaderLookRejected(reason));
 }
 
 /// Draw rejected surfaces in the error colour, also when their mesh arrives
@@ -529,17 +569,14 @@ fn shader_rejection(entity: Entity, message: String) -> lunco_core::RuntimeDiagn
 
 fn stage_path(look: &ShaderLook, stage: ShaderStage) -> &str {
     match stage {
-        ShaderStage::Fragment => &look.shader,
+        ShaderStage::Fragment | ShaderStage::Volume => &look.shader,
         ShaderStage::Vertex => look.vertex_shader.as_deref().unwrap_or(&look.shader),
     }
 }
 
 fn rejection_message(look: &ShaderLook, stage: ShaderStage, detail: &str) -> String {
     let path = stage_path(look, stage);
-    let stage = match stage {
-        ShaderStage::Fragment => "fragment",
-        ShaderStage::Vertex => "vertex",
-    };
+    let stage = stage.label();
     // A compile error already starts with the file it is in.
     if detail.starts_with(path) {
         format!("{stage} shader is invalid: {detail}")
@@ -553,13 +590,14 @@ fn reject_loaded_shader_look(
     commands: &mut Commands,
     cache: &mut ShaderSourceCache,
     diagnostics: Option<&mut lunco_core::RuntimeDiagnostics>,
+    subjects: &Subjects,
     entity: Entity,
     look: &ShaderLook,
     stage: ShaderStage,
     detail: &str,
 ) {
-    reject_shader_look(commands, entity);
-    let message = cache.log_rejection(look, stage, detail);
+    let message = cache.log_rejection(&subjects.name(entity), look, stage, detail);
+    reject_shader_look(commands, entity, message.clone());
     if let Some(diagnostics) = diagnostics {
         let finding = shader_rejection(entity, message);
         diagnostics.findings.retain(|known| {
@@ -578,6 +616,8 @@ fn material_for(
     asset_server: &AssetServer,
     rasters: &ShaderImageAssets,
     schemas: &crate::ShaderSchemas,
+    shaders: &Assets<Shader>,
+    sources: &mut ShaderSourceCache,
 ) -> Result<Option<Handle<ShaderMaterial>>, (ShaderStage, String)> {
     if look
         .textures
@@ -586,7 +626,7 @@ fn material_for(
     {
         return Ok(None);
     }
-    let handles = shader_load_handles(look, asset_server)?;
+    let handles = shader_load_handles(look, asset_server, shaders, sources)?;
     Ok(Some(cache.resolve(look, materials, |look| {
         shader_material(look, &handles, rasters, schemas)
     })))
@@ -702,7 +742,8 @@ fn bind_shader_look(
     asset_server: Res<AssetServer>,
     rasters: ShaderImageAssets,
     schemas: Res<crate::ShaderSchemas>,
-    shaders: Option<Res<Assets<Shader>>>,
+    shaders: Res<Assets<Shader>>,
+    subjects: Subjects,
     mut shader_cache: ResMut<ShaderSourceCache>,
     mut diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
     mut commands: Commands,
@@ -710,12 +751,13 @@ fn bind_shader_look(
     let e = add.entity;
     let Ok(look) = looks.get(e) else { return };
     if let Some((stage, detail)) =
-        loaded_shader_stage_failure(look, shaders.as_deref(), &asset_server, &mut shader_cache)
+        loaded_shader_stage_failure(look, &shaders, &asset_server, &mut shader_cache)
     {
         reject_loaded_shader_look(
             &mut commands,
             &mut shader_cache,
             diagnostics.as_deref_mut(),
+            &subjects,
             e,
             look,
             stage,
@@ -730,6 +772,8 @@ fn bind_shader_look(
         &asset_server,
         &rasters,
         &schemas,
+        &shaders,
+        &mut shader_cache,
     ) {
         Ok(Some(handle)) => handle,
         Ok(None) => {
@@ -741,6 +785,7 @@ fn bind_shader_look(
                 &mut commands,
                 &mut shader_cache,
                 diagnostics.as_deref_mut(),
+                &subjects,
                 e,
                 look,
                 stage,
@@ -770,7 +815,8 @@ fn bind_added_skybox_shader_look(
     asset_server: Res<AssetServer>,
     rasters: ShaderImageAssets,
     schemas: Res<crate::ShaderSchemas>,
-    shaders: Option<Res<Assets<Shader>>>,
+    shaders: Res<Assets<Shader>>,
+    subjects: Subjects,
     mut shader_cache: ResMut<ShaderSourceCache>,
     mut diagnostics: Option<ResMut<lunco_core::RuntimeDiagnostics>>,
     mut commands: Commands,
@@ -778,12 +824,13 @@ fn bind_added_skybox_shader_look(
     let e = add.entity;
     let Ok(look) = looks.get(e) else { return };
     if let Some((stage, detail)) =
-        loaded_shader_stage_failure(look, shaders.as_deref(), &asset_server, &mut shader_cache)
+        loaded_shader_stage_failure(look, &shaders, &asset_server, &mut shader_cache)
     {
         reject_loaded_shader_look(
             &mut commands,
             &mut shader_cache,
             diagnostics.as_deref_mut(),
+            &subjects,
             e,
             look,
             stage,
@@ -798,6 +845,8 @@ fn bind_added_skybox_shader_look(
         &asset_server,
         &rasters,
         &schemas,
+        &shaders,
+        &mut shader_cache,
     ) {
         Ok(Some(handle)) => handle,
         Ok(None) => {
@@ -809,6 +858,7 @@ fn bind_added_skybox_shader_look(
                 &mut commands,
                 &mut shader_cache,
                 diagnostics.as_deref_mut(),
+                &subjects,
                 e,
                 look,
                 stage,
@@ -862,7 +912,8 @@ fn rebind_changed_shader_look(
     mut materials: ResMut<Assets<ShaderMaterial>>,
     asset_server: Res<AssetServer>,
     rasters: ShaderImageAssets,
-    shaders: Option<Res<Assets<Shader>>>,
+    shaders: Res<Assets<Shader>>,
+    subjects: Subjects,
     images: Option<Res<Assets<Image>>>,
     schemas: Res<crate::ShaderSchemas>,
     regolith: Option<Res<lunco_materials::RegolithDetail>>,
@@ -885,12 +936,13 @@ fn rebind_changed_shader_look(
             continue;
         }
         if let Some((stage, detail)) =
-            loaded_shader_stage_failure(look, shaders.as_deref(), &asset_server, &mut shader_cache)
+            loaded_shader_stage_failure(look, &shaders, &asset_server, &mut shader_cache)
         {
             reject_loaded_shader_look(
                 &mut commands,
                 &mut shader_cache,
                 diagnostics.as_deref_mut(),
+                &subjects,
                 e,
                 look,
                 stage,
@@ -914,9 +966,10 @@ fn rebind_changed_shader_look(
                             &mut commands,
                             &mut shader_cache,
                             diagnostics.as_deref_mut(),
+                            &subjects,
                             e,
                             look,
-                            ShaderStage::Fragment,
+                            picture_stage(look),
                             &detail,
                         );
                         continue;
@@ -934,6 +987,7 @@ fn rebind_changed_shader_look(
                             &mut commands,
                             &mut shader_cache,
                             diagnostics.as_deref_mut(),
+                            &subjects,
                             e,
                             look,
                             ShaderStage::Vertex,
@@ -944,24 +998,28 @@ fn rebind_changed_shader_look(
                 };
                 let structural = existing.shader.id() != want_shader_id
                     || existing.vertex_shader.as_ref().map(Handle::id) != want_vertex_shader_id
+                    || existing.volume_stage.is_some() != look.medium
                     || existing.volume_resolution != look.volume_resolution
                     || !textures_match(&existing, look, &rasters, regolith.as_deref());
                 if structural {
-                    let handles = match shader_load_handles(look, &asset_server) {
-                        Ok(handles) => handles,
-                        Err((stage, detail)) => {
-                            reject_loaded_shader_look(
-                                &mut commands,
-                                &mut shader_cache,
-                                diagnostics.as_deref_mut(),
-                                e,
-                                look,
-                                stage,
-                                &detail,
-                            );
-                            continue;
-                        }
-                    };
+                    let handles =
+                        match shader_load_handles(look, &asset_server, &shaders, &mut shader_cache)
+                        {
+                            Ok(handles) => handles,
+                            Err((stage, detail)) => {
+                                reject_loaded_shader_look(
+                                    &mut commands,
+                                    &mut shader_cache,
+                                    diagnostics.as_deref_mut(),
+                                    &subjects,
+                                    e,
+                                    look,
+                                    stage,
+                                    &detail,
+                                );
+                                continue;
+                            }
+                        };
                     *existing = shader_material(look, &handles, &rasters, &schemas);
                     // The rebuild loaded the shader afresh; make the id cache agree
                     // with the material so the compare above stays quiet next tick.
@@ -1009,6 +1067,8 @@ fn rebind_changed_shader_look(
             &asset_server,
             &rasters,
             &schemas,
+            &shaders,
+            &mut shader_cache,
         ) {
             Ok(Some(handle)) => handle,
             Ok(None) => {
@@ -1020,6 +1080,7 @@ fn rebind_changed_shader_look(
                     &mut commands,
                     &mut shader_cache,
                     diagnostics.as_deref_mut(),
+                    &subjects,
                     e,
                     look,
                     stage,
@@ -1038,13 +1099,19 @@ fn rebind_changed_shader_look(
         // that replacement is already render-ready, otherwise the deferred
         // remove/re-add cycle makes the terrain cover alternate every ECS turn.
         if !same_material && was_ready {
-            let replacement_ready = materials
-                .get(&handle)
-                .zip(shaders.as_deref())
-                .zip(images.as_deref())
-                .is_some_and(|((material, shaders), images)| {
-                    material_is_render_ready(material, shaders, images, &schemas, &mut shader_cache)
-                });
+            let replacement_ready =
+                materials
+                    .get(&handle)
+                    .zip(images.as_deref())
+                    .is_some_and(|(material, images)| {
+                        material_is_render_ready(
+                            material,
+                            &shaders,
+                            images,
+                            &schemas,
+                            &mut shader_cache,
+                        )
+                    });
             if !replacement_ready {
                 commands.entity(e).try_remove::<ShaderLookReady>();
             }
@@ -1077,6 +1144,7 @@ fn validate_shader_assets_on_change(
         Has<ProceduralSkybox>,
     )>,
     shaders: Option<Res<Assets<Shader>>>,
+    subjects: Subjects,
     mut cache: ResMut<ShaderLookCache>,
     mut materials: ResMut<Assets<ShaderMaterial>>,
     asset_server: Res<AssetServer>,
@@ -1114,16 +1182,18 @@ fn validate_shader_assets_on_change(
     let mut rejections = Vec::new();
 
     for (entity, look, current, skybox) in &looks {
-        let handles = match shader_load_handles(look, &asset_server) {
+        let handles = match shader_load_handles(look, &asset_server, &shaders, &mut shader_cache) {
             Ok(handles) => handles,
             Err((stage, detail)) => {
-                let message = shader_cache.log_rejection(look, stage, &detail);
-                findings.push(shader_rejection(entity, message));
-                rejections.push(entity);
+                let message =
+                    shader_cache.log_rejection(&subjects.name(entity), look, stage, &detail);
+                findings.push(shader_rejection(entity, message.clone()));
+                rejections.push((entity, message));
                 continue;
             }
         };
         let fragment = handles.fragment;
+        let picture = picture_stage(look);
         let vertex = handles.vertex;
         let fragment_changed = changed.contains(&fragment.id());
         let vertex_changed = vertex
@@ -1140,12 +1210,12 @@ fn validate_shader_assets_on_change(
         let mut failure = fragment_source
             .and_then(|source| {
                 shader_cache
-                    .failure(fragment.id(), ShaderStage::Fragment, source)
-                    .map(|error| (ShaderStage::Fragment, error))
+                    .failure(fragment.id(), picture, source)
+                    .map(|error| (picture, error))
             })
             .or_else(|| {
                 removed.contains(&fragment.id()).then_some((
-                    ShaderStage::Fragment,
+                    picture,
                     "shader asset was removed before a valid stage was available".to_string(),
                 ))
             });
@@ -1175,10 +1245,10 @@ fn validate_shader_assets_on_change(
         }
 
         if let Some((stage, detail)) = failure {
-            let message = shader_cache.log_rejection(look, stage, &detail);
-            findings.push(shader_rejection(entity, message));
+            let message = shader_cache.log_rejection(&subjects.name(entity), look, stage, &detail);
+            findings.push(shader_rejection(entity, message.clone()));
             if affected {
-                rejections.push(entity);
+                rejections.push((entity, message));
             }
             continue;
         }
@@ -1193,8 +1263,8 @@ fn validate_shader_assets_on_change(
         }
     }
 
-    for entity in rejections {
-        reject_shader_look(&mut commands, entity);
+    for (entity, message) in rejections {
+        reject_shader_look(&mut commands, entity, message);
     }
     for (entity, skybox) in repairs {
         let Ok((_, look, _, _)) = looks.get(entity) else {
@@ -1207,6 +1277,8 @@ fn validate_shader_assets_on_change(
             &asset_server,
             &rasters,
             &schemas,
+            &shaders,
+            &mut shader_cache,
         ) {
             Ok(Some(handle)) => handle,
             Ok(None) => {
@@ -1214,9 +1286,10 @@ fn validate_shader_assets_on_change(
                 continue;
             }
             Err((stage, detail)) => {
-                reject_shader_look(&mut commands, entity);
-                let message = shader_cache.log_rejection(look, stage, &detail);
-                findings.push(shader_rejection(entity, message));
+                let message =
+                    shader_cache.log_rejection(&subjects.name(entity), look, stage, &detail);
+                findings.push(shader_rejection(entity, message.clone()));
+                reject_shader_look(&mut commands, entity, message);
                 continue;
             }
         };
@@ -1290,6 +1363,7 @@ pub(crate) fn build(app: &mut App) {
                 refresh_prepared_shader_looks.before(rebind_changed_shader_look),
                 rebind_changed_shader_look.in_set(lunco_materials::ShaderLookApplySet),
                 invalidate_shader_look_ready,
+                crate::volume_stage::write_volume_stages.before(mark_shader_look_ready),
                 crate::failed_pipelines::explain_failed_pipelines
                     .before(validate_shader_assets_on_change),
                 mark_shader_look_ready
@@ -1600,10 +1674,12 @@ fn material_is_render_ready(
     let Some(source) = wesl_source(shader) else {
         return false;
     };
-    if cache
-        .failure(material.shader.id(), ShaderStage::Fragment, source)
-        .is_some()
-    {
+    let stage = match &material.volume_stage {
+        Some(stage) if !shaders.contains(stage) => return false,
+        Some(_) => ShaderStage::Volume,
+        None => ShaderStage::Fragment,
+    };
+    if cache.failure(material.shader.id(), stage, source).is_some() {
         return false;
     }
     let schema_ready = if let Some(reflected) = schemas.get(material.shader.id()) {

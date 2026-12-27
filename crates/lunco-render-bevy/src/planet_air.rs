@@ -8,7 +8,7 @@
 //!
 //! The path tracer sends its rays through this air. The rasterizer shows it on
 //! each camera with [`AirHaze`]: on every surface, opaque or see-through, that is
-//! shaded by the lit functions, and on volumes that call `premultiplied_through_air`.
+//! shaded by the lit functions, and on volumes.
 //! See-through surfaces over a traced picture are drawn by the rasterizer, so
 //! cameras have it with either renderer.
 //!

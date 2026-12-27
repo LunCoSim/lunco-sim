@@ -266,17 +266,14 @@ against the depth buffer does not stop a ray from integrating behind a leg
 inside the bound. Conversely, testing an inside-camera exit face can reject
 foreground gas because that face lies behind a solid object.
 
-`plume.wesl` declares `//!@capability lunco.volume-depth.v1`. The render adapter
-enables Bevy's native `DepthPrepass` on 3D views while a bound mesh consumes that
-capability, including preview and alternate cameras. It retires only prepasses
-it supplied; existing explicit prepasses remain owned by their caller. Source,
-material-presence and camera lifecycle events invalidate that decision. Live
-uniform writes do not rescan the scene.
+`plume.wesl` is a volume shader ([What a volume shader is](50-usd-driven-visuals.md#what-a-volume-shader-is)).
+The renderer enables Bevy's native `DepthPrepass` on 3D views while a volume is drawn, including preview
+and alternate cameras. It retires only prepasses it supplied; explicit prepasses stay with their
+caller. Live uniform writes do not rescan the scene.
 
-The volume pipeline leaves depth writes off and lets the fragment shader own
-occlusion. It uses one centre ray per fragment. Each covered MSAA sample's
-opaque depth is reconstructed through the current view matrix and converted
-to that ray's local coordinate. Station intervals stop at the farthest covered
+The pipeline draws the far side of the bound, without depth test or depth writes. The shader uses one
+centre ray for each fragment. `solid_samples` gives the distance to the solid part for each covered MSAA
+sample. Station intervals stop at the farthest covered
 exit. Within each integration segment, the shader averages the exact visible
 length fractions over covered samples; the rasterizer still applies the
 proxy's coverage. The material field is evaluated once, with visibility in
@@ -289,8 +286,8 @@ output ([WGSL built-in contract](https://www.w3.org/TR/WGSL/#sample-index-builti
 single-bit invocation mask; the performance gain is backend-dependent. The
 fixed array covers Bevy's supported 1/2/4/8 sample modes. Reverse-Z clear depth
 does not invent an opaque surface. Perspective and orthographic rays use their
-native projections. Before the required depth pass is available, the shader
-emits nothing.
+native projections. Before the depth pass is available, the engine draws no
+volume.
 
 This clips against opaque and alpha-masked geometry in the native prepass. It does not implement
 transparent-surface extinction or ordered refractive volumes. Lens bloom can

@@ -8,9 +8,15 @@
 //! pipeline, and `luncosim --validate` to check a shader without a GPU.
 
 use crate::traced_functions::check_traced_functions;
+use crate::volume_stage::{VOLUME_STAGE_SHADER, compile_stage, volume_stage};
 use bevy::asset::AssetId;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::shader::{Shader, ShaderDefVal, ShaderImport, ShaderResolver, Source};
+use lunco_materials::dyn_params::shader_capabilities;
+use lunco_materials::{
+    FIELD_MEDIUM_CAPABILITY, ShaderStage, UNIFORM_MEDIUM_CAPABILITY, declares_volume,
+    validate_shader_stage,
+};
 use std::collections::BTreeMap;
 use std::fmt;
 use wesl::sourcemap::SourceMap;
@@ -292,6 +298,7 @@ pub fn mesh_shader_definitions() -> Vec<ShaderDefVal> {
         "MULTIPLE_LIGHTMAPS_IN_ARRAY",
         "IRRADIANCE_VOLUMES_ARE_USABLE",
         "PLANET_AIR",
+        "DEPTH_PREPASS",
     ]
     .into_iter()
     .map(ShaderDefVal::from)
@@ -324,6 +331,7 @@ pub fn check_shaders(
     );
     let mut ids = HashMap::<String, AssetId<Shader>>::default();
     let mut open = shaders.to_vec();
+    open.push(VOLUME_STAGE_SHADER.to_owned());
     while let Some(path) = open.pop() {
         if ids.contains_key(&path) {
             continue;
@@ -342,21 +350,48 @@ pub fn check_shaders(
     shaders
         .iter()
         .filter_map(|path| {
-            let error = match ids.get(path) {
-                Some(id) => library
-                    .compile(*id, &definitions)
-                    .map_err(|error| error.to_string())
-                    .and_then(|()| match assets.get(*id) {
+            let checked = match ids.get(path).and_then(|id| Some((*id, assets.get(*id)?))) {
+                Some((id, shader)) => {
+                    let shader = shader.clone();
+                    compile_picture(&mut library, &mut assets, id, &shader, &definitions)
                         // No pipeline of the scene compiles these functions.
-                        Some(shader) => check_traced_functions(&mut library, shader),
-                        None => Ok(()),
-                    })
-                    .err()?,
-                None => format!("{path}: the shader file cannot be read"),
+                        .and_then(|()| check_traced_functions(&mut library, &shader))
+                }
+                None => Err(format!("{path}: the shader file cannot be read")),
             };
+            let error = checked.err()?;
             Some((path.clone(), error))
         })
         .collect()
+}
+
+/// Compile what the pipeline of a shader's prim runs: for a volume shader, the
+/// stage that the renderer makes from it.
+fn compile_picture(
+    library: &mut ShaderLibrary,
+    assets: &mut bevy::asset::Assets<Shader>,
+    id: AssetId<Shader>,
+    shader: &Shader,
+    definitions: &[ShaderDefVal],
+) -> Result<(), String> {
+    let source = shader.source.as_str();
+    // A medium shader without the function is a volume that lacks it.
+    let is_volume = declares_volume(source)
+        || shader_capabilities(source)
+            .iter()
+            .any(|name| [UNIFORM_MEDIUM_CAPABILITY, FIELD_MEDIUM_CAPABILITY].contains(&&**name));
+    let compiled = if is_volume {
+        validate_shader_stage(source, ShaderStage::Volume)
+            .map_err(|error| format!("{}: {error}", shader.path))?;
+        let stage = volume_stage(shader)
+            .ok_or_else(|| format!("{}: a volume shader is a .wesl file", shader.path))?;
+        let stage_id = assets.add(stage.clone()).id();
+        library.insert(stage_id, stage);
+        compile_stage(library, stage_id, definitions, shader)
+    } else {
+        library.compile(id, definitions)
+    };
+    compiled.map_err(|error| error.to_string())
 }
 
 /// The file a module or item import may name.
@@ -699,16 +734,21 @@ struct At {{ extinction: f32, asymmetry: f32, albedo: vec3<f32>, emission: vec3<
 struct Material {{ density: f32 }}
 fn medium_at(p: vec3<f32>, m: Material) -> At {{ return At(m.density, 0.0, p, p); }}
 fn medium_majorant(m: Material) -> f32 {{ return {majorant}; }}
-@fragment
-fn fragment() -> @location(0) vec4<f32> {{ return vec4(1.0); }}
+fn light_along(ray: f32) -> f32 {{ return ray; }}
 "
             )
         };
+        // Stands for the engine's own module.
+        let engine = "import bevy_pbr::render::forward_io::VertexOutput;
+fn volume_ray(input: VertexOutput, coverage: u32) -> f32 { return input.position.x; }
+fn volume_picture(ray: f32, light: f32) -> vec4<f32> { return vec4<f32>(light); }
+";
         let failures = check_shaders(
             &["test://good.wesl".into(), "test://bad.wesl".into()],
             &|path| match path {
                 "test://good.wesl" => Some(source("m.density")),
                 "test://bad.wesl" => Some(source("m.thickness")),
+                VOLUME_STAGE_SHADER => Some(engine.to_owned()),
                 _ => None,
             },
         );

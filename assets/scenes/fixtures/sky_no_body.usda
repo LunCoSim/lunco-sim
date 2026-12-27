@@ -1,0 +1,18 @@
+#usda 1.0
+(
+    defaultPrim = "Track"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "Track" (
+    doc = "Lint fixture: a flat scene that states its air but not the body. It has no air, so the flat light is not reported."
+    prepend apiSchemas = ["LunCoAtmosphereAPI"]
+)
+{
+    double lunco:atmosphere:turbidity = 3.0
+    def DomeLight "Fill"
+    {
+        float inputs:intensity = 1.0
+    }
+}

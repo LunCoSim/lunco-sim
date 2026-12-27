@@ -2,7 +2,7 @@
 //!
 //! A volume whose look asks for a half or quarter resolution has a pipeline that
 //! writes only the small image: one sample, no depth attachment, and
-//! [`VOLUME_BLOCK`] in its definitions. Its shader takes the scene's depth from
+//! [`VOLUME_BLOCK`] in its definitions. Its stage takes the scene's depth from
 //! the opaque prepass through `volume_resolution.wesl`.
 //!
 //! The volume keeps its place in Bevy's sorted transparent phase. Neighbours in
@@ -41,8 +41,7 @@ use bevy::render::{
     view::{ExtractedView, ViewTarget},
 };
 use bevy::shader::ShaderDefVal;
-use lunco_materials::dyn_params::{VOLUME_DEPTH_CAPABILITY, VOLUME_RESOLUTION_CAPABILITY};
-use lunco_materials::{ShaderLook, ShaderLookSourceInterface};
+use lunco_materials::ShaderLook;
 use lunco_render::{SurfaceAlpha, VolumeResolution};
 
 /// Side in pixels of the block that one texel of the small image stands for. The
@@ -110,28 +109,20 @@ fn begin_frame(mut volumes: ResMut<ReducedVolumes>) {
     volumes.0.clear();
 }
 
-/// A setting that the shader or the surface cannot follow is an error of the
-/// scene; the volume is then drawn at full resolution.
+/// A setting that the geometry cannot follow is an error of the scene; it is then
+/// drawn at full resolution.
 fn report_unsupported(
-    looks: Query<
-        (Entity, &ShaderLook, &ShaderLookSourceInterface),
-        Or<(Changed<ShaderLook>, Changed<ShaderLookSourceInterface>)>,
-    >,
+    looks: Query<(Entity, &ShaderLook), Changed<ShaderLook>>,
     mut reported: Local<EntityHashSet>,
     mut commands: Commands,
 ) {
-    for (entity, look, source) in &looks {
-        let problem = if look.volume_resolution == VolumeResolution::Full || !source.source_valid {
+    for (entity, look) in &looks {
+        let problem = if look.volume_resolution == VolumeResolution::Full {
             None
-        } else if ![VOLUME_DEPTH_CAPABILITY, VOLUME_RESOLUTION_CAPABILITY]
-            .iter()
-            .all(|capability| source.capabilities.contains(*capability))
-        {
-            Some(format!(
-                "the shader does not declare `{VOLUME_DEPTH_CAPABILITY}` and `{VOLUME_RESOLUTION_CAPABILITY}`"
-            ))
+        } else if !look.medium {
+            Some("its material does not connect outputs:volume")
         } else if !matches!(look.alpha, SurfaceAlpha::Blend | SurfaceAlpha::Add) {
-            Some("the surface is not see-through".to_owned())
+            Some("it is not see-through")
         } else {
             None
         };

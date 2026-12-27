@@ -1,14 +1,8 @@
 //!@capability lunco.shadow-receiver.surface.v1
-import bevy_pbr::air::haze::premultiplied_through_air;
-import bevy_pbr::render::{mesh_functions, forward_io::VertexOutput, mesh_view_bindings::view};
-@if((DEPTH_PREPASS))
-import bevy_pbr::render::mesh_view_bindings::depth_prepass_texture;
-@if((DEPTH_PREPASS))
-import super::volume_resolution::volume_scene_depth;
-import super::volume_resolution::{volume_frag_coord, volume_march_start};
-import bevy_pbr::render::view_transformations::{frag_coord_to_ndc, position_ndc_to_world};
 import super::medium::MediumSample;
 import super::plume_field::{Plume,PlumeSpan,plume_emission,plume_node,partition_samples,segment_visibility};
+import super::volume::{VolumeLight,VolumeRay,no_light,solid_samples};
+import super::volume_resolution::volume_march_start;
 
 //! Optically thin, energy-bounded combustion emission. Modelica supplies five
 //! radius/temperature/emissivity stations and transported distance. Interpolate
@@ -16,11 +10,8 @@ import super::plume_field::{Plume,PlumeSpan,plume_emission,plume_node,partition_
 //! One Cylinder bounds both normalized optical components. The core fraction
 //! partitions one radiative estimate. Area-preserving axial warp and bounded
 //! attenuation keep the emitted field within that estimate.
-//! Luminous radiance (cd/m2) uses the camera exposure, matching Bevy lighting.
 //! The path tracer reads the same emission through `medium_at`.
-//!@capability lunco.volume-depth.v1
 //!@capability lunco.medium.v1
-//!@capability lunco.volume-resolution.v1
 //!@default fuel_color_r 1.0
 //!@default fuel_color_g 1.0
 //!@default fuel_color_b 1.0
@@ -134,64 +125,34 @@ fn emission_at(p: vec3<f32>, m: Material) -> vec3<f32> {
 fn safe_direction(d: vec3<f32>) -> vec3<f32> {
     return select(vec3<f32>(-1.0),vec3<f32>(1.0),d>=vec3<f32>(0.0))*max(abs(d),vec3<f32>(0.00001));
 }
-@fragment
-fn fragment(input: VertexOutput,@builtin(front_facing) front: bool,
-    @if((MULTISAMPLED)) @builtin(sample_mask) coverage: u32,
-) -> @location(0) vec4<f32> {
-    // The declared scene-depth requirement is pending native camera admission.
-    // Never submit unoccluded volume emission before that texture exists.
-    @if((!DEPTH_PREPASS)) return vec4<f32>(0.0);
-    @if((!(!DEPTH_PREPASS)) && (!MULTISAMPLED)) let coverage=1u;
-    @if((!(!DEPTH_PREPASS))) if !is_lit(mat) { return vec4<f32>(0.0); }
-    @if((!(!DEPTH_PREPASS))) let inverse=mesh_functions::get_local_from_world(input.instance_index);
-    @if((!(!DEPTH_PREPASS))) let ndc=frag_coord_to_ndc(volume_frag_coord(input.position));
-    @if((!(!DEPTH_PREPASS))) let near_world=position_ndc_to_world(vec3<f32>(ndc.xy,1.0));
-    @if((!(!DEPTH_PREPASS))) let orthographic=view.clip_from_view[3].w==1.0;
-    @if((!(!DEPTH_PREPASS))) let direction=select(near_world-view.world_position,-view.world_from_view[2].xyz,orthographic);
-    // Start at this pixel's near plane, including when it clips the proxy.
-    // Orthographic rays remain parallel instead of converging at the camera.
-    @if((!(!DEPTH_PREPASS))) let eye=(inverse*vec4<f32>(near_world,1.0)).xyz;
-    @if((!(!DEPTH_PREPASS))) let ray=normalize((inverse*vec4<f32>(direction,0.0)).xyz);
-    // sample_index forces a full expensive shader invocation per MSAA sample.
-    // Shade one centre ray and retain each covered sample's opaque exit. The
-    // rasterizer still applies proxy coverage when it writes this additive RGB.
-    @if((!(!DEPTH_PREPASS)) && MULTISAMPLED) let sample_count=textureNumSamples(depth_prepass_texture);
-    @if((!(!DEPTH_PREPASS)) && !MULTISAMPLED) let sample_count=1u;
-    @if((!(!DEPTH_PREPASS))) var opaque_exits: array<f32,8>;
-    @if((!(!DEPTH_PREPASS))) var scene_exit=0.0;
-    @if((!(!DEPTH_PREPASS))) var covered_samples=0u;
-    @if((!(!DEPTH_PREPASS))) for(var sample=0u;sample<sample_count;sample+=1u) {
-        if (coverage & (1u<<sample))==0u {continue;}
-        covered_samples+=1u;
-        let opaque_depth=volume_scene_depth(input.position,sample);
-        var exit=1.0e30;
-        // Reverse Z: zero is clear/infinite for perspective views.
-        if opaque_depth>0.0 || orthographic {
-            let opaque_world=position_ndc_to_world(vec3<f32>(ndc.xy,opaque_depth));
-            let opaque_local=(inverse*vec4<f32>(opaque_world,1.0)).xyz;
-            exit=dot(opaque_local-eye,ray);
-        }
-        opaque_exits[sample]=exit;
-        scene_exit=max(scene_exit,exit);
-    }
-    @if((!(!DEPTH_PREPASS))) if covered_samples==0u {return vec4<f32>(0.0);}
-    @if((!(!DEPTH_PREPASS))) let inside=abs(eye.y)<0.5 && length(eye.xz)<1.0;
-    @if((!(!DEPTH_PREPASS))) if front==inside {return vec4<f32>(0.0);}
-    @if((!(!DEPTH_PREPASS))) let inv=1.0/safe_direction(ray);
-    @if((!(!DEPTH_PREPASS))) let maximum_samples=u32(clamp(mat.steps,16.0,512.0));
-    @if((!(!DEPTH_PREPASS))) let radii=array<f32,5>(mat.radius_m_0,mat.radius_m_1,mat.radius_m_2,mat.radius_m_3,mat.radius_m_4);
-    @if((!(!DEPTH_PREPASS))) let temps=array<f32,5>(mat.temperature_k_0,mat.temperature_k_1,mat.temperature_k_2,mat.temperature_k_3,mat.temperature_k_4);
-    @if((!(!DEPTH_PREPASS))) let emissivity=array<f32,5>(mat.emission_w_m3_0,mat.emission_w_m3_1,mat.emission_w_m3_2,mat.emission_w_m3_3,mat.emission_w_m3_4);
-    @if((!(!DEPTH_PREPASS))) let plume=plume_of(mat);
-    @if((!(!DEPTH_PREPASS))) let march_start=volume_march_start(input.position,0.5,plume.phase);
-    @if((!(!DEPTH_PREPASS))) var radiance=vec3<f32>(0.0);
-    @if((!(!DEPTH_PREPASS))) let metres_per_unit=length(ray*vec3<f32>(mat.bound_radius_m,mat.profile_length_m,mat.bound_radius_m));
-    @if((!(!DEPTH_PREPASS))) var entries: array<f32,4>;
-    @if((!(!DEPTH_PREPASS))) var exits: array<f32,4>;
-    @if((!(!DEPTH_PREPASS))) var demands: array<f32,4>;
-    @if((!(!DEPTH_PREPASS))) var demand=0.0;
-    @if((!(!DEPTH_PREPASS))) var interval_count=0u;
-    @if((!(!DEPTH_PREPASS))) for(var station=0u;station<4u;station+=1u) {
+
+/// Along the way the plume counts in lengths of its unit cylinder.
+fn light_along(ray: VolumeRay) -> VolumeLight {
+    if !is_lit(mat) { return no_light(); }
+    let eye=ray.start;
+    let units_per_metre=length(ray.direction);
+    let toward=ray.direction/units_per_metre;
+    // One ray through the pixel's middle serves all of its samples, and each
+    // covered sample keeps its own opaque exit.
+    let solids=solid_samples(ray);
+    if solids.count==0u {return no_light();}
+    let scene_exit=solids.farthest_m*units_per_metre;
+    let inv=1.0/safe_direction(toward);
+    let maximum_samples=u32(clamp(mat.steps,16.0,512.0));
+    let radii=array<f32,5>(mat.radius_m_0,mat.radius_m_1,mat.radius_m_2,mat.radius_m_3,mat.radius_m_4);
+    let temps=array<f32,5>(mat.temperature_k_0,mat.temperature_k_1,mat.temperature_k_2,mat.temperature_k_3,mat.temperature_k_4);
+    let emissivity=array<f32,5>(mat.emission_w_m3_0,mat.emission_w_m3_1,mat.emission_w_m3_2,mat.emission_w_m3_3,mat.emission_w_m3_4);
+    let plume=plume_of(mat);
+    let march_start=volume_march_start(ray.pixel,0.5,plume.phase);
+    var radiance=vec3<f32>(0.0);
+    let metres_per_unit=length(toward*vec3<f32>(mat.bound_radius_m,mat.profile_length_m,mat.bound_radius_m));
+    var entries: array<f32,4>;
+    var exits: array<f32,4>;
+    var demands: array<f32,4>;
+    var demand=0.0;
+    var interval_count=0u;
+    var first=1.0e30;var last=0.0;
+    for(var station=0u;station<4u;station+=1u) {
         if emissivity[station]<=0.0 || emissivity[station+1u]<=0.0 {continue;}
         let node0=plume_node(station);
         let node1=plume_node(station+1u);
@@ -203,14 +164,15 @@ fn fragment(input: VertexOutput,@builtin(front_facing) front: bool,
         let exit=min(scene_exit,min(far.x,min(far.y,far.z)));
         if exit<=entry {continue;}
         entries[station]=entry;exits[station]=exit;
+        first=min(first,entry);last=max(last,exit);
         let target_step=max(0.00001,radii[station]*plume.core_width*0.08);
         demands[station]=max(1.0,ceil((exit-entry)*metres_per_unit/target_step));
         demand+=demands[station];interval_count+=1u;
     }
-    @if((!(!DEPTH_PREPASS))) if interval_count==0u {return vec4<f32>(0.0);}
-    @if((!(!DEPTH_PREPASS))) let budget=min(maximum_samples,u32(demand));
-    @if((!(!DEPTH_PREPASS))) var cumulative=0.0;
-    @if((!(!DEPTH_PREPASS))) for(var station=0u;station<4u;station+=1u) {
+    if interval_count==0u {return no_light();}
+    let budget=min(maximum_samples,u32(demand));
+    var cumulative=0.0;
+    for(var station=0u;station<4u;station+=1u) {
         if demands[station]==0.0 {continue;}
         let previous=cumulative;
         cumulative+=demands[station];
@@ -220,17 +182,15 @@ fn fragment(input: VertexOutput,@builtin(front_facing) front: bool,
         let span=PlumeSpan(plume_node(station),plume_node(station+1u),radii[station],radii[station+1u],
             temps[station],temps[station+1u],log(emissivity[station]),log(emissivity[station+1u]));
         for(var i=0u;i<count;i+=1u) {
-        let segment_start=entry+f32(i)*step;
-        var visibility=0.0;
-        for(var sample=0u;sample<sample_count;sample+=1u) {
-            if (coverage & (1u<<sample))!=0u {
-                visibility+=segment_visibility(segment_start,step,opaque_exits[sample]);
+            let segment_start=entry+f32(i)*step;
+            var visibility=0.0;
+            for(var sample=0u;sample<solids.count;sample+=1u) {
+                visibility+=segment_visibility(segment_start,step,solids.distance_m[sample]*units_per_metre);
             }
+            visibility/=f32(solids.count);
+            let p=eye+toward*(segment_start+march_start*step);
+            radiance+=plume_emission(p,plume,span)*ds*visibility;
         }
-        visibility/=f32(covered_samples);
-        let p=eye+ray*(segment_start+march_start*step);
-        radiance+=plume_emission(p,plume,span)*ds*visibility;
     }
-    }
-    @if((!(!DEPTH_PREPASS))) return premultiplied_through_air(vec4<f32>(radiance*view.exposure,0.0),input.world_position.xyz);
+    return VolumeLight(radiance,0.0,0.5*(first+last)/units_per_metre);
 }

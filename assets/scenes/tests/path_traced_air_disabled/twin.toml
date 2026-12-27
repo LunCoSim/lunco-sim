@@ -1,4 +1,4 @@
-name = "path_traced_air_no_site"
+name = "path_traced_air_disabled"
 version = "0.1.0"
 
 [settings]

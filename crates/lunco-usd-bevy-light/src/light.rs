@@ -115,7 +115,7 @@ pub fn untextured_dome_intensity_sum(
 ) -> Result<f64, LightReadError> {
     let mut total = 0.0;
     for path in domes {
-        if exclude == Some(&path) || reader.has_api_schema(&path, crate::air_dome::ATMOSPHERE_API) {
+        if exclude == Some(&path) {
             continue;
         }
         for name in [
@@ -586,15 +586,13 @@ pub fn instantiate_light_prim(
             true
         }
         Some(ltok::DOME_LIGHT) => {
-            // Three domes in one prim type, and USD says which by whether the
-            // author supplied an image or applied the air of a body:
+            // Two domes in one prim type, and USD says which by whether the
+            // author supplied an image:
             //
             //  * `inputs:texture:file` authored → a real HDRI environment.
             //    Image-based lighting + (optionally) a visible sky. See
             //    `dome.rs`.
-            //  * `LunCoAtmosphereAPI` applied → a sky computed from the air. See
-            //    `air_dome.rs`.
-            //  * neither → the historical meaning: a flat ambient term.
+            //  * no image → a flat ambient term.
             //    UsdLux has no "ambient light" concept, and a bare dome is the
             //    standard way to spell one.
             //

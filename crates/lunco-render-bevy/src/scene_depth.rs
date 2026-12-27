@@ -1,13 +1,13 @@
-//! Native opaque-depth lifetime for source-declared shader consumers.
+//! Native opaque-depth lifetime for the volumes of a scene.
 //!
-//! Source/material/camera topology invalidates this owner. A live mesh shader's
-//! capability enables Bevy's existing prepass on 3D views, including previews.
+//! Look/material/camera topology invalidates this owner. A drawn volume
+//! enables Bevy's existing prepass on 3D views, including previews.
 //! Only automatically supplied components are retired with the last consumer.
 
 use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::pbr::MeshMaterial3d;
 use bevy::prelude::*;
-use lunco_materials::ShaderLookSourceInterface;
+use lunco_materials::ShaderLook;
 
 use crate::ShaderMaterial;
 
@@ -31,8 +31,8 @@ fn removed<T: Component>(_event: On<Remove<T>>, mut invalidation: ResMut<SceneDe
 
 pub(crate) fn build(app: &mut App) {
     app.init_resource::<SceneDepthInvalidation>()
-        .add_observer(inserted::<ShaderLookSourceInterface>)
-        .add_observer(removed::<ShaderLookSourceInterface>)
+        .add_observer(inserted::<ShaderLook>)
+        .add_observer(removed::<ShaderLook>)
         // Rebinding the same material's live parameters is not topology.
         .add_observer(added::<MeshMaterial3d<ShaderMaterial>>)
         .add_observer(removed::<MeshMaterial3d<ShaderMaterial>>)
@@ -51,10 +51,7 @@ pub(crate) fn build(app: &mut App) {
 }
 
 fn reconcile(
-    consumers: Query<
-        &ShaderLookSourceInterface,
-        (With<Mesh3d>, With<MeshMaterial3d<ShaderMaterial>>),
-    >,
+    consumers: Query<&ShaderLook, (With<Mesh3d>, With<MeshMaterial3d<ShaderMaterial>>)>,
     cameras: Query<
         (
             Entity,
@@ -67,12 +64,7 @@ fn reconcile(
     retired_cameras: Query<Entity, (With<AutomaticSceneDepth>, Without<Camera3d>)>,
     mut commands: Commands,
 ) {
-    let required = consumers.iter().any(|source| {
-        source.source_valid
-            && source
-                .capabilities
-                .contains(lunco_materials::dyn_params::VOLUME_DEPTH_CAPABILITY)
-    });
+    let required = consumers.iter().any(|look| look.medium);
     for (camera, has_depth, automatic, effect) in &cameras {
         let needed = required || effect.is_some_and(|effect| effect.enabled());
         if needed && !has_depth {
@@ -105,17 +97,14 @@ mod tests {
             .world_mut()
             .spawn((Camera3d::default(), DepthPrepass))
             .id();
-        let source = ShaderLookSourceInterface {
-            source_valid: true,
-            capabilities: [lunco_materials::dyn_params::VOLUME_DEPTH_CAPABILITY.to_string()].into(),
-            ..default()
-        };
+        let mut volume = ShaderLook::new("fog.wesl");
+        volume.medium = true;
         let consumer = app
             .world_mut()
             .spawn((
                 Mesh3d::default(),
                 MeshMaterial3d::<ShaderMaterial>(Handle::default()),
-                source.clone(),
+                volume.clone(),
             ))
             .id();
         app.update();
@@ -140,8 +129,8 @@ mod tests {
         app.update();
         assert!(app.world().get::<DepthPrepass>(automatic).is_some());
 
-        // Removing the draw leaves its independent source facts alive. They
-        // must not keep camera resources after the last real consumer retires.
+        // Removing the draw leaves its look alive. It must not keep camera
+        // resources after the last real consumer retires.
         app.world_mut()
             .entity_mut(consumer)
             .remove::<MeshMaterial3d<ShaderMaterial>>();
@@ -157,13 +146,10 @@ mod tests {
         assert!(app.world().get::<DepthPrepass>(automatic).is_some());
         app.world_mut()
             .entity_mut(consumer)
-            .insert(ShaderLookSourceInterface {
-                source_valid: false,
-                ..source.clone()
-            });
+            .insert(ShaderLook::new("paint.wesl"));
         app.update();
         assert!(app.world().get::<DepthPrepass>(automatic).is_none());
-        app.world_mut().entity_mut(consumer).insert(source);
+        app.world_mut().entity_mut(consumer).insert(volume);
         app.update();
         assert!(app.world().get::<DepthPrepass>(automatic).is_some());
         app.world_mut().despawn(consumer);

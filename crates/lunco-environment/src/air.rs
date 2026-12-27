@@ -1,10 +1,9 @@
-//! The air of a body: its parameters, and the light that it scatters.
+//! The light that the air of a body scatters.
 //!
-//! [`Air`] is the one owner of the parameters of an atmosphere: scale heights,
-//! molecular (Rayleigh), aerosol (Mie) and ozone coefficients, and the height
-//! where the air ends. The sky reads them here, and so does the haze between the
-//! camera and what it sees, through [`SunlitAir`]. USD authors them on a `DomeLight` with
-//! `LunCoAtmosphereAPI`; the radius of the planet belongs to the body registry.
+//! `lunco_celestial::air` owns the parameters: the body registry has the [`Air`] of
+//! each body, and a site states what is different there. The sky reads the light that
+//! is computed here, and so does the haze between the camera and what it sees, through
+//! [`SunlitAir`].
 //!
 //! # Model
 //!
@@ -28,10 +27,8 @@
 use bevy::math::{DVec3, UVec2};
 use bevy::prelude::{Component, Vec3};
 use core::f64::consts::{PI, TAU};
+use lunco_celestial::air::{Air, AirError};
 use std::sync::Arc;
-
-/// Wavelengths of the red, green and blue channel, nm.
-const WAVELENGTHS_NM: DVec3 = DVec3::new(680.0, 550.0, 440.0);
 
 /// Grid of the transmittance table: distance to the top, and height.
 const TRANSMITTANCE_DISTANCES: usize = 256;
@@ -47,51 +44,6 @@ const GROUND_SUNS: usize = 32;
 /// error stays below 2.5 %.
 const RAY_STEPS: usize = 32;
 
-/// Parameters of a body's air. Lengths are metres, coefficients are per metre at
-/// the datum.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Air {
-    /// Height above the datum where the air ends.
-    pub top_height_m: f64,
-    /// Scattering coefficient of the gas.
-    pub rayleigh_scattering_per_m: DVec3,
-    pub rayleigh_scale_height_m: f64,
-    /// Vertical optical depth of gas and aerosol over that of the gas alone, at
-    /// 550 nm. 1 is air without aerosol.
-    pub turbidity: f64,
-    /// Ångström exponent of the aerosol extinction.
-    pub aerosol_angstrom_exponent: f64,
-    /// Scattered fraction of the light that the aerosol takes from a ray.
-    pub aerosol_single_scattering_albedo: f64,
-    pub aerosol_scale_height_m: f64,
-    /// Mean cosine of the scattering angle of the aerosol.
-    pub aerosol_asymmetry: f64,
-    /// Absorption coefficient at the centre of the ozone layer.
-    pub ozone_absorption_per_m: DVec3,
-    pub ozone_centre_m: f64,
-    /// Distance from the centre at which the ozone density reaches zero.
-    pub ozone_half_width_m: f64,
-    /// Diffuse reflectance of the ground below the air.
-    pub ground_albedo: DVec3,
-}
-
-/// An [`Air`] parameter outside its range.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct AirError {
-    pub parameter: &'static str,
-    pub expected: &'static str,
-}
-
-impl core::fmt::Display for AirError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(
-            f,
-            "air parameter `{}` must be {}",
-            self.parameter, self.expected
-        )
-    }
-}
-
 /// Densities at a height, relative to those that the coefficients refer to.
 #[derive(Clone, Copy, Debug)]
 struct Density {
@@ -100,98 +52,12 @@ struct Density {
     ozone: f64,
 }
 
-impl Air {
-    /// Refuse parameters that describe no air.
-    pub fn validate(&self) -> Result<(), AirError> {
-        let checks = [
-            ("topHeight", "positive", self.top_height_m > 0.0),
-            (
-                "rayleighScattering",
-                "positive in every channel",
-                self.rayleigh_scattering_per_m.min_element() > 0.0,
-            ),
-            (
-                "rayleighScaleHeight",
-                "positive",
-                self.rayleigh_scale_height_m > 0.0,
-            ),
-            ("turbidity", "at least 1", self.turbidity >= 1.0),
-            (
-                "aerosolAngstromExponent",
-                "finite",
-                self.aerosol_angstrom_exponent.is_finite(),
-            ),
-            (
-                "aerosolSingleScatteringAlbedo",
-                "between 0 and 1",
-                (0.0..=1.0).contains(&self.aerosol_single_scattering_albedo),
-            ),
-            (
-                "aerosolScaleHeight",
-                "positive",
-                self.aerosol_scale_height_m > 0.0,
-            ),
-            (
-                "aerosolAsymmetry",
-                "greater than -1 and less than 1",
-                self.aerosol_asymmetry.abs() < 1.0,
-            ),
-            (
-                "ozoneAbsorption",
-                "zero or positive",
-                self.ozone_absorption_per_m.min_element() >= 0.0,
-            ),
-            ("ozoneCentre", "finite", self.ozone_centre_m.is_finite()),
-            ("ozoneHalfWidth", "positive", self.ozone_half_width_m > 0.0),
-            (
-                "groundAlbedo",
-                "between 0 and 1 in every channel",
-                self.ground_albedo.min_element() >= 0.0 && self.ground_albedo.max_element() <= 1.0,
-            ),
-        ];
-        let finite = self.top_height_m.is_finite()
-            && self.rayleigh_scattering_per_m.is_finite()
-            && self.rayleigh_scale_height_m.is_finite()
-            && self.turbidity.is_finite()
-            && self.aerosol_scale_height_m.is_finite()
-            && self.ozone_absorption_per_m.is_finite()
-            && self.ozone_half_width_m.is_finite();
-        if !finite {
-            return Err(AirError {
-                parameter: "*",
-                expected: "finite",
-            });
-        }
-        match checks.into_iter().find(|(_, _, ok)| !ok) {
-            Some((parameter, expected, _)) => Err(AirError {
-                parameter,
-                expected,
-            }),
-            None => Ok(()),
-        }
-    }
-
-    /// Extinction coefficient of the aerosol at the datum. The turbidity gives
-    /// its vertical optical depth at 550 nm.
-    pub fn aerosol_extinction_per_m(&self) -> DVec3 {
-        let gas_depth = self.rayleigh_scattering_per_m.y * self.rayleigh_scale_height_m;
-        let at_550 = (self.turbidity - 1.0) * gas_depth / self.aerosol_scale_height_m;
-        let ratio = WAVELENGTHS_NM / 550.0;
-        at_550
-            * DVec3::new(
-                ratio.x.powf(-self.aerosol_angstrom_exponent),
-                ratio.y.powf(-self.aerosol_angstrom_exponent),
-                ratio.z.powf(-self.aerosol_angstrom_exponent),
-            )
-    }
-
-    fn density(&self, height_m: f64) -> Density {
-        let height = height_m.max(0.0);
-        Density {
-            gas: (-height / self.rayleigh_scale_height_m).exp(),
-            aerosol: (-height / self.aerosol_scale_height_m).exp(),
-            ozone: (1.0 - (height - self.ozone_centre_m).abs() / self.ozone_half_width_m).max(0.0),
-        }
+fn density(air: &Air, height_m: f64) -> Density {
+    let height = height_m.max(0.0);
+    Density {
+        gas: (-height / air.rayleigh_scale_height_m).exp(),
+        aerosol: (-height / air.aerosol_scale_height_m).exp(),
+        ozone: (1.0 - (height - air.ozone_centre_m).abs() / air.ozone_half_width_m).max(0.0),
     }
 }
 
@@ -400,7 +266,7 @@ impl AirTables {
                 if let Some(span) = self.span(radius, cosine, false) {
                     Self::steps(radius, cosine, span, TRANSMITTANCE_STEPS, |t, dt| {
                         let r = (radius * radius + t * t + 2.0 * radius * cosine * t).sqrt();
-                        depth += self.extinction(self.air.density(r - ground)) * dt;
+                        depth += self.extinction(density(&self.air, r - ground)) * dt;
                     });
                 }
                 table.push(exp3(-depth));
@@ -629,7 +495,7 @@ impl AirTables {
         Self::steps(radius, cosine, span, steps, |t, dt| {
             let r = (radius * radius + t * t + 2.0 * radius * cosine * t).sqrt();
             let local_sun = ((radius * sun + t * toward_sun) / r).clamp(-1.0, 1.0);
-            let density = self.air.density(r - self.ground_radius_m);
+            let density = density(&self.air, r - self.ground_radius_m);
             let extinction = self.extinction(density);
             let gas = density.gas * self.air.rayleigh_scattering_per_m;
             let aerosol = density.aerosol
@@ -812,25 +678,8 @@ mod tests {
     const EARTH_RADIUS_M: f64 = 6.371e6;
     const SUN_LUX: f64 = 128_000.0;
 
-    fn clear_air() -> Air {
-        Air {
-            top_height_m: 100_000.0,
-            rayleigh_scattering_per_m: DVec3::new(5.802e-6, 13.558e-6, 33.1e-6),
-            rayleigh_scale_height_m: 8_000.0,
-            turbidity: 2.0,
-            aerosol_angstrom_exponent: 1.3,
-            aerosol_single_scattering_albedo: 0.9,
-            aerosol_scale_height_m: 1_200.0,
-            aerosol_asymmetry: 0.8,
-            ozone_absorption_per_m: DVec3::new(0.65e-6, 1.881e-6, 0.085e-6),
-            ozone_centre_m: 25_000.0,
-            ozone_half_width_m: 15_000.0,
-            ground_albedo: DVec3::splat(0.3),
-        }
-    }
-
     fn tables() -> AirTables {
-        AirTables::new(clear_air(), EARTH_RADIUS_M, (0.53f64 / 2.0).to_radians()).unwrap()
+        AirTables::new(Air::EARTH, EARTH_RADIUS_M, (0.53f64 / 2.0).to_radians()).unwrap()
     }
 
     fn luminance(v: DVec3) -> f64 {
@@ -841,7 +690,7 @@ mod tests {
     /// ozone triangle has the area of its half width.
     #[test]
     fn vertical_transmittance_has_its_closed_form() {
-        let air = clear_air();
+        let air = Air::EARTH;
         let depth = air.rayleigh_scattering_per_m * air.rayleigh_scale_height_m
             + air.aerosol_extinction_per_m() * air.aerosol_scale_height_m
             + air.ozone_absorption_per_m * air.ozone_half_width_m;
@@ -952,15 +801,15 @@ mod tests {
 
     #[test]
     fn parameters_that_describe_no_air_are_named() {
-        let mut air = clear_air();
+        let mut air = Air::EARTH;
         air.turbidity = 0.5;
         assert_eq!(air.validate().unwrap_err().parameter, "turbidity");
-        air = clear_air();
+        air = Air::EARTH;
         air.aerosol_scale_height_m = 0.0;
         assert_eq!(air.validate().unwrap_err().parameter, "aerosolScaleHeight");
-        air = clear_air();
+        air = Air::EARTH;
         air.ozone_centre_m = f64::NAN;
         assert_eq!(air.validate().unwrap_err().parameter, "ozoneCentre");
-        assert!(AirTables::new(clear_air(), 0.0, 0.004).is_err());
+        assert!(AirTables::new(Air::EARTH, 0.0, 0.004).is_err());
     }
 }

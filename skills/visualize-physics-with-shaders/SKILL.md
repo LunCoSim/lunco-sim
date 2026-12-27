@@ -135,20 +135,14 @@ Rhai authors connections and test stimuli. Read the
 this contract. The observation horizon is not a physical vacuum plume length,
 and optical defaults are not calibrated Griffin data.
 
-Raymarched volumes also need scene occlusion. Declare the generic
-`//!@capability lunco.volume-depth.v1` and clip each ray against native opaque
-depth. The renderer owns prepass lifetime and proxy pipeline state; shader code
-owns integration up to the surface. A cylinder depth test alone does not clip
-gas behind a leg inside the bound. Verify foreground/embedded/background
-occluders, inside cameras, both projections and MSAA with
-`scripts/api/test_plume_depth.py`; inspect actual vehicle views with their
-authored bloom restored. This is a render-boundary concern, not Modelica math
-or a per-frame Rhai visibility rule.
-
-Write a new volume with the helpers of `volume_resolution.wesl` and declare
-`//!@capability lunco.volume-resolution.v1`, so a scene can draw it at half or quarter
-resolution. Give `volume_march_start` a moment from a model, never `globals.time`. See
-[Volumes at reduced resolution](../../docs/architecture/50-usd-driven-visuals.md).
+A raymarched volume connects `outputs:volume` and declares `light_along(ray) -> VolumeLight` of
+`lunco://shaders/volume.wesl`, with no `@fragment`. Return cd/m2 and the share of the light behind that is
+stopped; end the march at `ray.solid_m`. The engine owns depth, exposure, haze, faces and projections. Verify
+foreground/embedded/background occluders, inside cameras, both projections and MSAA with
+`scripts/api/test_plume_depth.py`; inspect actual vehicle views with their authored bloom restored. Take
+the start of the march from `volume_march_start(ray.pixel, full, moment)`, with a moment from a model,
+never `globals.time`. See
+[What a volume shader is](../../docs/architecture/50-usd-driven-visuals.md#what-a-volume-shader-is).
 
 ### Aggregate propulsion with multiple nozzles
 

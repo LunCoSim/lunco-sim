@@ -17,6 +17,7 @@
 use bevy::math::DVec3;
 use bevy::prelude::*;
 
+use crate::air::Air;
 use crate::components::CelestialBody;
 use crate::iau::IauRotation;
 use crate::kepler::{CentralGravity, ZonalJ2};
@@ -180,6 +181,8 @@ pub struct BodyDescriptor {
     /// non-rotating frames (the Sun's spin is irrelevant here; the EMB is a
     /// barycenter, not a body).
     pub iau: Option<IauRotation>,
+    /// The air at an ordinary site of the body. `None` for a body without air.
+    pub air: Option<Air>,
 }
 
 impl BodyDescriptor {
@@ -273,6 +276,7 @@ impl CelestialBodyRegistry {
                     soi_radius_m: None,
                     parent_id: None,
                     iau: None,
+                    air: None,
                 },
                 BodyDescriptor {
                     name: "Earth-Moon Barycenter".to_string(),
@@ -284,6 +288,7 @@ impl CelestialBodyRegistry {
                     soi_radius_m: None,
                     parent_id: Some(ephemeris_id::SUN),
                     iau: None,
+                    air: None,
                 },
                 BodyDescriptor {
                     name: "Earth".to_string(),
@@ -307,6 +312,7 @@ impl CelestialBodyRegistry {
                     // station sat ~90-190° of longitude off and DSN visibility
                     // windows were wrong by ~12.7 h.
                     iau: Some(earth_iau),
+                    air: Some(Air::EARTH),
                 },
                 BodyDescriptor {
                     name: "Moon".to_string(),
@@ -328,6 +334,7 @@ impl CelestialBodyRegistry {
                     // "mean-of-2026 snapshot": it falls out of the WGCCRE E1
                     // terms at whatever epoch is asked for.
                     iau: Some(moon_iau),
+                    air: None,
                 },
             ],
         }

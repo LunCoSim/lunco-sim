@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    defaultPrim = "Site"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "Site" (
+    doc = "Lint fixture: a site on the Earth without air, lit by a flat light. Nothing is wrong."
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoAtmosphereAPI"]
+)
+{
+    int lunco:anchor:body = 399
+    bool lunco:atmosphere:enabled = false
+    def DomeLight "Fill"
+    {
+        float inputs:intensity = 1.0
+    }
+}

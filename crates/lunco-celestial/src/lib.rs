@@ -6,6 +6,7 @@
 //! frame conversion. The sibling `lunco-celestial-spatial` package owns the
 //! scene/runtime projection.
 
+pub mod air;
 pub mod components;
 pub mod coords;
 pub mod ephemeris;

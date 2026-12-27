@@ -1,5 +1,6 @@
 //!@capability lunco.medium.v1
 import lunco::shaders::medium::MediumSample;
+import lunco::shaders::volume::{VolumeLight, VolumeRay, no_light};
 
 //! TEST-ONLY. The picture of the rasterizer compiles, and the function for the path tracer does not.
 
@@ -7,7 +8,6 @@ import lunco::shaders::medium::MediumSample;
 struct Material {
     extinction: f32,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> mat: Material;
 
 fn medium_at(position: vec3<f32>, m: Material) -> MediumSample {
     let extinction: f32 = position;
@@ -18,7 +18,6 @@ fn medium_majorant(m: Material) -> f32 {
     return m.extinction;
 }
 
-@fragment
-fn fragment() -> @location(0) vec4<f32> {
-    return vec4<f32>(0.0*mat.extinction);
+fn light_along(ray: VolumeRay) -> VolumeLight {
+    return no_light();
 }

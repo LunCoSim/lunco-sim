@@ -142,10 +142,13 @@
 //       every prim with `VolumeLightAPI`. `volume` as above, of the prim itself.
 //       `authored_inputs` holds the names of its own `inputs:` that are authored.
 //
-//   facts.atmospheres[] #{ path, type, body_id, textured }
-//       every prim with `LunCoAtmosphereAPI`; `body_id` is () when malformed.
+//   facts.atmospheres[] #{ path, enabled, body_id, body_has_air }
+//       every prim with `LunCoAtmosphereAPI`; `body_id` is () when not authored.
 //
-//   facts.site_gravity_anchors[] #{ path, body_id, body_valid }
+//   facts.flat_domes[] path
+//       every `DomeLight` without a picture.
+//
+//   facts.site_gravity_anchors[] #{ path, body_id, body_valid, body_has_air }
 //       explicit root site anchors; an omitted body ID uses the runtime Moon
 //       default. facts.celestial_bodies[] #{ path, body_id, body_id_valid }
 //       composed prims applying LunCoCelestialBodyAPI.
@@ -187,6 +190,11 @@
 //       connections on `inputs:*` of a Shader prim from outside its material
 //       network. One material shares one value, so the projection reads such a
 //       wire on the geometry that draws with the shader, never here.
+//
+//   facts.shader_stage_errors[] #{ geometry, shader_path, error }
+//       drawn geometry whose WESL shader the renderer refuses for the terminal
+//       that its material connects. File and Twin validation read the WESL file
+//       for this; live lint supplies an empty array.
 //
 //   facts.shader_parameter_wires[] #{ geometry, input, source, shader,
 //                                      shader_path, parameter, declared, scalar,
@@ -441,6 +449,18 @@ fn shader_interface_contract(facts) {
     out
 }
 
+/// The renderer refuses a shader that does not fit the terminal of its material, such
+/// as a volume that draws its own final colour. Its reason names the remedy.
+fn shader_stage_refused(facts) {
+    let out = [];
+    if facts.shader_stage_errors == () { return out; }
+    for shader in facts.shader_stage_errors {
+        out.push(finding("shader-stage-refused", "error", shader.geometry,
+            shader.shader_path + " cannot draw this geometry: " + shader.error));
+    }
+    out
+}
+
 /// A wire on a Shader prim is valid USD, but nothing reads it.
 fn shader_prim_wire_unread(facts) {
     let out = [];
@@ -500,6 +520,7 @@ fn lint_usd(facts) {
     for f in shader_interface_contract(facts) { out.push(f); }
     for f in shader_prim_wire_unread(facts) { out.push(f); }
     for f in shader_parameter_wire_undeclared(facts) { out.push(f); }
+    for f in shader_stage_refused(facts) { out.push(f); }
     for f in control_binding_contract(facts) { out.push(f); }
     for f in stage_meters_per_unit_missing(facts) { out.push(f); }
     for f in epoch_api_requires_authored_time(facts) { out.push(f); }
@@ -1235,39 +1256,43 @@ fn volume_light_contract(facts) {
     out
 }
 
-/// `LunCoAtmosphereAPI` makes a DomeLight the sky of a body. The sky needs the
-/// scene's site for its height and vertical, and the site must be on that body.
-/// A sky asset that is the root prim itself waits for the scene that uses it.
+/// The air belongs to the body that the scene lies on, or to the one that a flat
+/// scene names; `LunCoAtmosphereAPI` on the root states what is different there. The
+/// sky lights a scene with air, so a flat light over it counts the same light twice.
 fn atmosphere_contract(facts) {
     let out = [];
     let root = if facts.stage.default_prim == () { "" } else { "/" + facts.stage.default_prim };
-    let domes = facts.atmospheres.filter(|air| air.type == "DomeLight");
+    let site = if facts.site_gravity_anchors.len() == 0 { () } else { facts.site_gravity_anchors[0] };
+    let has_air = site != () && site.body_has_air;
     for air in facts.atmospheres {
-        if air.type != "DomeLight" {
-            out.push(finding("sky-not-a-dome", "error", air.path,
-                "`LunCoAtmosphereAPI` is applied to a prim that is no DomeLight, so nothing shows the sky. Apply it to a DomeLight."));
+        if air.path != root {
+            out.push(finding("air-not-on-root", "error", air.path,
+                "`LunCoAtmosphereAPI` is applied to a prim that is not the root of the scene, so nothing reads it. Apply it to the root prim."));
             continue;
         }
-        if air.textured {
-            out.push(finding("sky-with-texture", "error", air.path,
-                "the dome has both `LunCoAtmosphereAPI` and `inputs:texture:file`. A sky is an image or computed air: remove one."));
-        }
-        if air.path == root { continue; }
-        if facts.site_gravity_anchors.len() == 0 {
-            out.push(finding("sky-without-site", "warn", air.path,
-                "the scene does not say where it lies, so it gets no sky. Apply `LunCoAnchorAPI` to the root prim and author its body, latitude and longitude."));
+        if !air.enabled { has_air = false; continue; }
+        if site != () && air.body_id != () {
+            out.push(finding("air-body-twice", "error", air.path,
+                "the scene has a site and `lunco:atmosphere:body` too, so it gets no sky. A site has the air of the body it lies on: remove `lunco:atmosphere:body`."));
+            has_air = false;
             continue;
         }
-        let site = facts.site_gravity_anchors[0];
-        if site.body_id != air.body_id {
-            out.push(finding("sky-of-another-body", "warn", air.path,
-                "the site is on body " + site.body_id.to_string() + " and the air belongs to body " + air.body_id.to_string()
-                + ", so the scene gets no sky. Remove the dome, or correct `lunco:anchor:body`."));
+        if site == () && air.body_id == () {
+            out.push(finding("air-without-body", "error", air.path,
+                "the scene has no site and names no body, so it has no air. Author `lunco:atmosphere:body` (399 for the Earth), or give the scene a site with `LunCoAnchorAPI`."));
+            continue;
+        }
+        let body = if site == () { air.body_id } else { site.body_id };
+        if site == () { has_air = air.body_has_air; }
+        if !has_air {
+            out.push(finding("air-on-airless-body", "warn", air.path,
+                "body " + body.to_string() + " has no air, so `LunCoAtmosphereAPI` does nothing. Remove it, or correct the body."));
         }
     }
-    if domes.len() > 1 {
-        out.push(finding("sky-ambiguous", "warn", domes[1].path,
-            "more than one dome applies `LunCoAtmosphereAPI`, so the scene gets no sky. Keep one."));
+    if !has_air { return out; }
+    for path in facts.flat_domes {
+        out.push(finding("air-with-flat-light", "warn", path,
+            "the scene has the sky of its air, and this DomeLight without a picture adds a flat light to it. Remove the DomeLight, or author `lunco:atmosphere:enabled = false` on the root prim for a scene without air."));
     }
     out
 }

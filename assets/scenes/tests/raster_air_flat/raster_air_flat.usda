@@ -1,0 +1,23 @@
+#usda 1.0
+(
+    defaultPrim = "AirTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The scene of raster_vacuum as a flat scene in the air of the Earth: it has no site and names the body. Its Sun is authored where the ephemeris puts the Sun of raster_air."
+)
+
+def Xform "AirTest" (
+    prepend apiSchemas = ["LunCoAtmosphereAPI"]
+    prepend references = @lunco://scenes/tests/raster_vacuum/raster_vacuum.usda@</AirTest>
+)
+{
+    int lunco:atmosphere:body = 399
+    over "Sun"
+    {
+        float inputs:intensity = 123900
+        double3 xformOp:rotateXYZ = (-37.07, 119.897, 0.0)
+    }
+    def Xform "InAir"
+    {
+    }
+}

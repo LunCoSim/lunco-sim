@@ -1000,7 +1000,7 @@ async fn prepare(
                 recipe,
                 companions,
             );
-            crate::shader_wires::read_parameters(&mut report, |shader| {
+            crate::shader_wires::read_shaders(&mut report, |shader| {
                 registered_read(&server, shader, Some(path.clone()), roots.clone(), limit)
             })
             .await;
@@ -1147,7 +1147,7 @@ async fn prepare(
                 companions,
             );
             #[cfg(not(target_arch = "wasm32"))]
-            crate::shader_wires::read_parameters(&mut report, |shader| {
+            crate::shader_wires::read_shaders(&mut report, |shader| {
                 native_read(
                     admission.clone(),
                     shader,
@@ -1158,7 +1158,7 @@ async fn prepare(
             .await;
             #[cfg(target_arch = "wasm32")]
             if let Some(server) = &wire_server {
-                crate::shader_wires::read_parameters(&mut report, |shader| {
+                crate::shader_wires::read_shaders(&mut report, |shader| {
                     registered_read(server, shader, origin.clone(), roots.clone(), limit)
                 })
                 .await;
@@ -1473,7 +1473,7 @@ async fn prepare_twin_sources(
                         }
                     }
                     if let Some(scene) = &mut scene {
-                        crate::shader_wires::read_parameters(scene, |shader| {
+                        crate::shader_wires::read_shaders(scene, |shader| {
                             #[cfg(not(target_arch = "wasm32"))]
                             if origin.is_none()
                                 && let Some(admission) = admission.clone()

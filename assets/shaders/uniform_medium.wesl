@@ -1,12 +1,7 @@
-//!@capability lunco.volume-depth.v1
 //!@capability lunco.medium.uniform.v1
-import bevy_pbr::air::haze::premultiplied_through_air;
-import bevy_pbr::render::{mesh_functions, forward_io::VertexOutput, mesh_view_bindings::view};
-@if((DEPTH_PREPASS))
-import bevy_pbr::prepass::utils::prepass_depth;
-import bevy_pbr::render::view_transformations::{frag_coord_to_ndc, position_ndc_to_world};
 import super::cloud_light::phase_function;
 import super::sun_direction::{scene_sun, sun_past_objects};
+import super::volume::{VolumeLight, VolumeRay, no_light};
 
 //! Fog, haze or gas that is the same everywhere in a Sphere, Cylinder or Cube. The
 //! material connects it to `outputs:volume`; the geometry gives the bound its shape and size.
@@ -16,8 +11,7 @@ import super::sun_direction::{scene_sun, sun_past_objects};
 //! emits are exact, and it scatters the light of the Sun once. The Sun's light is dimmed by
 //! this medium and by opaque objects on its way, not by other media.
 //!
-//! Lengths are metres in the world. Output is luminance in cd/m2 times the camera's
-//! exposure, with the light from behind that the medium stops in alpha.
+//! Lengths are metres in the world.
 
 //!@ui      extinction 0 10 "Light lost to scattering and absorption, per metre"
 //!@default extinction      0.1
@@ -48,30 +42,13 @@ struct Material {
 
 const SUN_STEPS = 24u;
 
-@fragment
-fn fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    // Without the scene's depth the medium would cover what stands in front of it.
-    @if((!DEPTH_PREPASS)) return vec4<f32>(0.0);
-    @if((DEPTH_PREPASS)) return shade(input, front, prepass_depth(input.position, 0u));
-}
-
-fn shade(input: VertexOutput, front: bool, depth: f32) -> vec4<f32> {
-    let inverse = mesh_functions::get_local_from_world(input.instance_index);
-    let ndc = frag_coord_to_ndc(input.position);
-    let near_world = position_ndc_to_world(vec3<f32>(ndc.xy, 1.0));
-    let orthographic = view.clip_from_view[3].w == 1.0;
-    let direction = normalize(select(near_world - view.world_position, -view.world_from_view[2].xyz, orthographic));
-    // In the space of the unit shape the direction keeps its length, so distances stay metres.
-    let eye = (inverse*vec4<f32>(near_world, 1.0)).xyz/mat.bound_half_m;
-    let ray = (inverse*vec4<f32>(direction, 0.0)).xyz/mat.bound_half_m;
-    // One face of the bound draws the medium: the far one while the camera is inside it.
-    if front == is_inside(eye) { return vec4<f32>(0.0); }
-    // Reverse Z: zero is clear sky.
-    var solid = 1.0e30;
-    if depth > 0.0 { solid = dot(position_ndc_to_world(vec3<f32>(ndc.xy, depth)) - near_world, direction); }
-    let inside = crossing(eye, ray, solid);
+fn light_along(ray: VolumeRay) -> VolumeLight {
+    // In the space of the unit shape a distance along the ray still counts metres of the world.
+    let eye = ray.start/mat.bound_half_m;
+    let toward = ray.direction/mat.bound_half_m;
+    let inside = crossing(eye, toward, ray.solid_m);
     let length_m = inside.y - inside.x;
-    if !(length_m > 0.0) { return vec4<f32>(0.0); }
+    if !(length_m > 0.0) { return no_light(); }
 
     let optical_depth = mat.extinction*length_m;
     let stopped = 1.0 - exp(-optical_depth);
@@ -82,26 +59,18 @@ fn shade(input: VertexOutput, front: bool, depth: f32) -> vec4<f32> {
 
     let sun = scene_sun();
     if optical_depth > 1.0e-6 && any(sun.illuminance > vec3<f32>(0.0)) {
-        let to_sun = (inverse*vec4<f32>(sun.direction, 0.0)).xyz/mat.bound_half_m;
+        let to_sun = (ray.local_from_world*vec4<f32>(sun.direction, 0.0)).xyz/mat.bound_half_m;
         // Each step stands for the same share of the light that the medium stops.
         var sunlit = 0.0;
         for (var i = 0u; i < SUN_STEPS; i += 1u) {
             let share = (f32(i) + 0.5)/f32(SUN_STEPS);
             let at = inside.x - log(1.0 - share*stopped)/mat.extinction;
-            let past = crossing(eye + ray*at, to_sun, 1.0e30);
-            sunlit += exp(-mat.extinction*(past.y - past.x))*sun_past_objects(sun, near_world + direction*at, input.position.xy);
+            let past = crossing(eye + toward*at, to_sun, 1.0e30);
+            sunlit += exp(-mat.extinction*(past.y - past.x))*sun_past_objects(sun, ray.world_start + ray.world_direction*at, ray.pixel);
         }
-        light += mat.albedo*sun.illuminance*phase_function(clamp(mat.asymmetry, -0.95, 0.95), dot(direction, sun.direction))*stopped*sunlit/f32(SUN_STEPS);
+        light += mat.albedo*sun.illuminance*phase_function(clamp(mat.asymmetry, -0.95, 0.95), dot(ray.world_direction, sun.direction))*stopped*sunlit/f32(SUN_STEPS);
     }
-    // The middle of the part in the medium stands for all of it in the air before it.
-    let middle = near_world + 0.5*(inside.x + inside.y)*direction;
-    return premultiplied_through_air(vec4<f32>(light*view.exposure, stopped), middle);
-}
-
-fn is_inside(p: vec3<f32>) -> bool {
-    if mat.bound_shape < 0.5 { return dot(p, p) < 1.0; }
-    if mat.bound_shape < 1.5 { return dot(p.xz, p.xz) < 1.0 && abs(p.y) < 1.0; }
-    return all(abs(p) < vec3<f32>(1.0));
+    return VolumeLight(light, stopped, 0.5*(inside.x + inside.y));
 }
 
 /// The part of a ray from 0 to `end` in the unit shape, or two equal numbers.

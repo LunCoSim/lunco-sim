@@ -102,7 +102,7 @@ that `ParamSchema` reflects into one 512-byte block
 |---|---|---|---|
 | `smoke.wesl` | `cloud` in `smoke_field.wesl`, at most `thickness * shrink * level` | `sheet_glow`: the flame on the ground | Cylinder |
 | `mist.wesl` | `fog` in `mist_field.wesl`, at most `fog_per_m` | none | Cylinder |
-| `entry_glow.wesl` | 0 | `layer` 119-129 and `wake` 134-154, cd/m2 per metre; a glow of the hull at the opaque hit 234-242 | Sphere |
+| `entry_glow.wesl` | 0 | `layer` and `wake`, cd/m2 per metre | Sphere |
 | `plume.wesl` | 0 | five stations, W/m3 times efficacy / 4 pi (153, 236) | Cylinder, unit size |
 
 Extinction and emission are already physical quantities. Lighting is not
@@ -147,8 +147,8 @@ module, so the tracking is not generated. WESL keeps the declarations of two mod
 also when both are named `Material`, and `ShaderCache` recompiles the dependents of a
 replaced module.
 
-The hull glow of `entry_glow.wesl` is no medium: it belongs to the hull's emission, and needs a
-decision when the shader is split.
+The hull glow of `entry_glow.wesl` is no medium: it belongs to the hull, whose material
+has to emit it. The path tracer does not show it.
 
 ## Brightness of clouds
 
@@ -311,9 +311,6 @@ readback of the last sample of an image.
 
 The mechanism is done. What remains is one commit for each kind of medium:
 
-- **Entry glow:** split the shader into a pure field module and the fragment that marches it,
-  declare `lunco.medium.v1`, and move the asset from `outputs:surface` with
-  `lunco:surface:additive` to `outputs:volume` with the document tools.
 - **Test:** `entry_glow` stays green in raster. Flames (`path_traced_flame_mirror`), fog and smoke
   (`path_traced_mist`, `path_traced_smoke` and their raster Twins) are done;
   the two `MULTIPLE_SCATTERING` values are measured: 0.04 for fog and 1.0 for smoke.
@@ -355,8 +352,8 @@ lit without light samples and all of it with them.
   so rays from surfaces to the Sun are dimmed by media only. The light that the air
   scatters starts from the illuminance outside the air and is dimmed for the height
   of each point.
-- **Owner:** `lunco_environment::air::Air`, authored by `LunCoAtmosphereAPI` on the
-  sky's `DomeLight` ([the sky](open-daytime-sky.md)). The dome publishes the parameters,
+- **Owner:** `lunco_celestial::air::Air` of the site's body, with what the site states in
+  `LunCoAtmosphereAPI` ([the sky](open-daytime-sky.md)). The sky publishes the parameters,
   the tables and the Sun of the sky that it shows (`SunlitAir`);
   `crates/lunco-render-bevy/src/planet_air.rs` narrows them to `f32` for the graphics card.
 - **Method:** eight steps to each side of the lowest point of a ray, one for rays
@@ -371,9 +368,9 @@ lit without light samples and all of it with them.
 - **Tests:** `path_traced_air`: black boards at 1, 10 and 50 km get brighter with
   distance and stay below the sky; a mirror shows the same; smoke before a board dims
   the haze behind it; a white lamp 10 km away is reddish.
-- **Negative:** `path_traced_vacuum`, the same scene without a sky, and
-  `path_traced_air_no_site`, a sky without a site, which `ReadSky` names: black boards
-  and a white lamp.
+- **Negative:** `path_traced_vacuum`, the same scene without a site, and
+  `path_traced_air_disabled`, whose site states that it has no air: black boards and a
+  white lamp.
 - **Limits:** the light of lamps and flames is not scattered by the air. Flames are dimmed
   as if all of a flame were at its near side. Surfaces far above or below the camera, and
   far away along the ground, get the Sun and the sky of the camera.

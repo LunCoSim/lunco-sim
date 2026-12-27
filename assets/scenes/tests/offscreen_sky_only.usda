@@ -23,11 +23,6 @@ def Xform "OffscreenSkyOnly" (
     )
     {
     }
-    def DomeLight "Sky" (
-        prepend references = @lunco://lighting/earth_sky.usda@</EarthSky>
-    )
-    {
-    }
     def Cube "Block"
     {
         double size = 1.0

@@ -1,5 +1,6 @@
 //!@capability lunco.medium.v1
 import lunco::shaders::medium::MediumSample;
+import lunco::shaders::volume::{VolumeLight, VolumeRay, no_light};
 
 //! TEST-ONLY. An even medium given as a function, so its picture is known from
 //! uniform_medium.wesl. Only the path tracer draws it.
@@ -17,7 +18,6 @@ struct Material {
     albedo: vec3<f32>,
     emission: vec3<f32>,
 }
-@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> mat: Material;
 
 fn medium_at(position: vec3<f32>, m: Material) -> MediumSample {
     return MediumSample(m.extinction, m.asymmetry, m.albedo, m.emission);
@@ -27,7 +27,6 @@ fn medium_majorant(m: Material) -> f32 {
     return m.extinction*m.majorant;
 }
 
-@fragment
-fn fragment() -> @location(0) vec4<f32> {
-    return vec4<f32>(mat.emission*0.0, 0.0);
+fn light_along(ray: VolumeRay) -> VolumeLight {
+    return no_light();
 }

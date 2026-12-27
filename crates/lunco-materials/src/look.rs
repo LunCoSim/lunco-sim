@@ -245,15 +245,16 @@ pub struct ShaderLook {
     /// state, so two looks that differ here cannot share one material.
     pub double_sided: bool,
     /// The shader draws what fills the geometry, not its boundary: the material
-    /// connects `outputs:volume`. The path tracer traces such a look as a medium.
+    /// connects `outputs:volume`. The path tracer traces such a look as a medium,
+    /// and the rasterizer draws it through the shader's `light_along`.
     ///
-    /// **Not part of [`key`](Self::key).** It says what the geometry is to a
-    /// renderer; the material is the same.
+    /// **Part of [`key`](Self::key):** it selects the render pipeline.
     pub medium: bool,
     /// The medium is a light (`UsdLuxVolumeLightAPI`): the path tracer sends rays
     /// toward it for its emission. Only a [`medium`](Self::medium) can be one.
     ///
-    /// **Not part of [`key`](Self::key)**, for the same reason.
+    /// **Not part of [`key`](Self::key).** It says what the geometry is to the
+    /// path tracer; the material is the same.
     pub volume_light: bool,
 }
 
@@ -288,7 +289,7 @@ pub struct ShaderLookSourceInterface {
     pub shader: String,
     /// Shader interface declared by `//!@interface`, if present.
     pub identifier: Option<String>,
-    /// Whether the loaded source passes the fragment-stage validator.
+    /// Whether the loaded source can draw a surface or a volume.
     pub source_valid: bool,
     /// Optional shader capabilities declared by //!@capability annotations.
     pub capabilities: BTreeSet<String>,
@@ -553,6 +554,7 @@ impl ShaderLook {
         .hash(&mut h);
         self.double_sided.hash(&mut h);
         self.volume_resolution.hash(&mut h);
+        self.medium.hash(&mut h);
         ShaderLookKey(h.finish())
     }
 }

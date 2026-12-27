@@ -127,7 +127,7 @@ lights add, and one light's presence must never delete another's contribution.
 
 Two consequences that are not obvious:
 
-- **A *textured* dome, or one with `LunCoAtmosphereAPI`, contributes nothing to that sum.** Its texture becomes IBL instead —
+- **A *textured* dome contributes nothing to that sum.** Its texture becomes IBL instead —
   the strictly better version of the same quantity. So adding a starfield sky will not
   darken an authored fill, but replacing a fill dome's texture with one will remove it from
   the sum entirely.

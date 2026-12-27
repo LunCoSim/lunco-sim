@@ -1,0 +1,18 @@
+#usda 1.0
+(
+    defaultPrim = "AirTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The scene of path_traced_air, on the Earth, whose site states that it has no air."
+)
+
+def Xform "AirTest" (
+    prepend apiSchemas = ["LunCoAtmosphereAPI"]
+    prepend references = @lunco://scenes/tests/path_traced_air/path_traced_air.usda@</AirTest>
+)
+{
+    bool lunco:atmosphere:enabled = false
+    def Xform "WithoutAir"
+    {
+    }
+}

@@ -1193,37 +1193,31 @@ fn report_scene_spawn_status(
     }
 }
 
-/// Mirror the asynchronous projection of DomeLight pictures into the workbench
-/// status bus. A missing source image remains pending here and therefore causes
-/// the recorder to hit its loud readiness timeout instead of accepting a black
-/// environment as a valid render. A computed sky is pending whenever the cameras
-/// do not show the one of the present moment, so each recorded picture has its
-/// own.
+/// Mirror the making of the scene's sky into the workbench status bus: the picture
+/// of a DomeLight, or the computed sky of the site. A missing source image remains
+/// pending here and therefore causes the recorder to hit its loud readiness timeout
+/// instead of accepting a black environment as a valid render. The sky of a site is
+/// pending whenever the cameras do not show the one of the present moment, so each
+/// recorded picture has its own.
 fn report_dome_environment_status(
-    domes: Query<(
-        &lunco_usd_bevy_light::dome::UsdDomeEnvironment,
-        Option<&lunco_usd_bevy_light::dome::DomeCubemap>,
-        Option<&lunco_usd_bevy_light::dome::DomeProjection>,
-        Option<&lunco_usd_bevy_light::air_dome::SkyProjection>,
-    )>,
+    domes: Query<
+        (
+            Option<&lunco_usd_bevy_light::dome::DomeCubemap>,
+            Option<&lunco_usd_bevy_light::dome::DomeProjection>,
+        ),
+        With<lunco_usd_bevy_light::dome::UsdDomeEnvironment>,
+    >,
+    sky: Option<Res<lunco_environment::sky::SkyState>>,
     bus: Option<ResMut<lunco_status_core::status_bus::StatusBus>>,
 ) {
     let Some(mut bus) = bus else { return };
     const SOURCE: &str = lunco_status_core::status_bus::DOME_SOURCE;
-    let pending = domes
-        .iter()
-        .any(|(dome, cubemap, projection, sky)| match dome.picture {
-            lunco_usd_bevy_light::dome::DomePicture::Air(_) => {
-                sky.is_none_or(|sky| !sky.is_settled())
-            }
-            lunco_usd_bevy_light::dome::DomePicture::Image { .. } => {
-                projection.is_some()
-                    || cubemap.is_none()
-                    || cubemap.is_some_and(|cubemap| cubemap.0 == Handle::default())
-            }
+    let pending = sky.is_some_and(|sky| sky.air && !sky.settled)
+        || domes.iter().any(|(cubemap, projection)| {
+            projection.is_some() || cubemap.is_none_or(|cubemap| cubemap.0 == Handle::default())
         });
     if pending {
-        bus.set_progress(SOURCE, "making the picture of the DomeLight", 0, 0);
+        bus.set_progress(SOURCE, "making the picture of the sky", 0, 0);
     } else {
         bus.remove_progress(SOURCE);
     }

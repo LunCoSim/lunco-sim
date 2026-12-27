@@ -284,13 +284,13 @@ impl ApiQueryProvider for ReadSkyProvider {
         ApiQuerySchema {
             name: self.name().to_owned(),
             description: Some(
-                "Read the sky that a DomeLight with LunCoAtmosphereAPI gives the scene: the height and Sun elevation it was computed for, its luminance at the zenith and one degree above the horizon at a right angle to the Sun, its illuminance on a level surface, and the fraction of the Sun's light that the air lets through. Values are per red, green and blue channel. `problem` names why a scene with such a dome has no sky."
+                "Read the sky of the air at the scene's site: the height and Sun elevation it was computed for, its luminance at the zenith and one degree above the horizon at a right angle to the Sun, its illuminance on a level surface, and the fraction of the Sun's light that the air lets through. Values are per red, green and blue channel. `air` is false when the site's body has no air, the scene has no site, or the site states that it has none. `problem` names why a scene with air has no sky."
                     .to_owned(),
             ),
             parameters: None,
             exactly_one_of: Vec::new(),
             response: Some(
-                "{ authored: bool, settled: bool, problem: { code: string, message: string } | (), sky: { body: int, height_m: f64, sun_elevation_deg: f64, sun_fraction: [f64; 3], zenith_cd_m2: [f64; 3], horizon_cd_m2: [f64; 3], sky_illuminance_lux: [f64; 3], stars: bool } | () }. `settled` is true when the cameras show the sky of the present moment."
+                "{ air: bool, settled: bool, problem: { code: string, message: string } | (), sky: { body: int, height_m: f64, sun_elevation_deg: f64, sun_fraction: [f64; 3], zenith_cd_m2: [f64; 3], horizon_cd_m2: [f64; 3], sky_illuminance_lux: [f64; 3], stars: bool } | () }. `settled` is true when the cameras show the sky of the present moment."
                     .to_owned(),
             ),
         }
@@ -302,7 +302,7 @@ impl ApiQueryProvider for ReadSkyProvider {
             .ok_or_else(|| {
                 ApiQueryError::new(
                     ApiErrorCode::InternalError,
-                    "ReadSky: this host projects no dome",
+                    "ReadSky: this host shows no sky",
                 )
             })?;
         let problem = state.problem.as_ref().map_or(ApiValue::Unit, |problem| {
@@ -321,7 +321,7 @@ impl ApiQueryProvider for ReadSkyProvider {
             })
         });
         Ok(Some(api_value!({
-            "authored": state.authored,
+            "air": state.air,
             "settled": state.settled,
             "problem": problem,
             "sky": sky,

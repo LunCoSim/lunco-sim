@@ -1,9 +1,9 @@
 // @timing presentation
 // The air between the camera and what it sees, path traced. Three scenes run
 // this file. All have black boards at 1, 10 and 50 km:
-//   path_traced_air           an Earth site with its sky
-//   path_traced_vacuum        negative case: no sky, so no air
-//   path_traced_air_no_site   negative case: a sky without a site
+//   path_traced_air            a site on the Earth, which has air
+//   path_traced_vacuum         negative case: no site, so no air
+//   path_traced_air_disabled   negative case: the Earth site states that it has no air
 //
 // A black board shows the light of the air before it and nothing else. It gets
 // brighter with distance and comes near to the sky at the horizon, which is the
@@ -85,9 +85,6 @@ fn judge() {
         return;
     }
     this.check(this.sky.sky == (), "the scene has no sky: " + this.sky.sky);
-    if this.kind == "no site" {
-        this.check(this.sky.problem != () && this.sky.problem.code == "sky-without-site", "the reason is named: " + this.sky.problem);
-    }
     this.judge_vacuum();
 }
 
@@ -124,8 +121,8 @@ fn sky_ready() {
     if answer == () { return false; }
     if answer.ok == false { this.finish("the sky cannot be read: " + answer); return false; }
     this.sky = answer;
-    // Without a dome there is no sky to wait for.
-    if this.kind == "vacuum" { !answer.authored } else { answer.authored && answer.settled }
+    // Without air there is no sky to wait for.
+    if this.kind == "air" { answer.air && answer.settled } else { !answer.air }
 }
 
 fn on_tick(me, ctx) {
@@ -144,8 +141,8 @@ fn on_tick(me, ctx) {
         let loaded = this.window_query("loaded", "GetReadiness", #{});
         if loaded == () || loaded.ready != true { this.frames = SETTLE_FRAMES; return; }
         if !this.renderer_ready() { return; }
-        this.kind = if find_path(ROOT + "/WithoutSite") >= 0 { "no site" }
-            else if find_path(ROOT + "/Sky") >= 0 { "air" }
+        this.kind = if find_path(ROOT + "/WithoutAir") >= 0 { "disabled" }
+            else if site_frame() != () { "air" }
             else { "vacuum" };
         this.advance("look");
         return;

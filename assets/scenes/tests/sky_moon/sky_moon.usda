@@ -3,7 +3,7 @@
     defaultPrim = "SkyTest"
     upAxis = "Y"
     metersPerUnit = 1.0
-    doc = "Negative case of sky_raster: the site is on the Moon, which has no air, so the dome gives no sky."
+    doc = "Negative case of sky_raster: the site is on the Moon, which has no air, so the scene has no sky."
 )
 
 def Xform "SkyTest" (

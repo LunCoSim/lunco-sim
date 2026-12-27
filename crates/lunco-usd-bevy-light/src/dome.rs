@@ -40,11 +40,10 @@
 //! an author drops a `.hdr` next to their `.usda` and it lights — no tooling
 //! step, no `.ktx2` conversion, nothing to check in.
 //!
-//! # Computed air
+//! # The sky of a site with air
 //!
-//! A dome that applies `LunCoAtmosphereAPI` has no image: its cubemap is computed
-//! from the body's air, the height of the camera and the scene's Sun. See
-//! [`crate::air_dome`]. From the cubemap on, both kinds go the same way.
+//! Its cubemap is computed instead of loaded, see [`crate::site_sky`]. From the
+//! cubemap on, both go the same way. A dome with an image comes first.
 //!
 //! # Ambient interplay
 //!
@@ -54,7 +53,7 @@
 //! strictly better version of the same thing, and summing both would
 //! double-count the sky.
 
-use crate::air_dome::{AirPicture, SkyProjection};
+use crate::site_sky::SkyProjection;
 use bevy::asset::{AssetPath, RenderAssetUsages};
 use bevy::image::Image;
 use bevy::light::{EnvironmentMapLight, GeneratedEnvironmentMapLight, Skybox};
@@ -85,34 +84,15 @@ pub enum DomeFormat {
     Cube,
 }
 
-/// Where the picture of a dome comes from.
-#[derive(Clone, Debug, PartialEq)]
-pub enum DomePicture {
-    /// `inputs:texture:file`: the authored HDRI.
-    Image {
-        texture: AssetPath<'static>,
-        format: DomeFormat,
-    },
-    /// `LunCoAtmosphereAPI`: the sky of a body with air.
-    Air(AirPicture),
-}
-
-impl DomePicture {
-    fn texture(&self) -> Option<&AssetPath<'static>> {
-        match self {
-            Self::Image { texture, .. } => Some(texture),
-            Self::Air(_) => None,
-        }
-    }
-}
-
 /// A `DomeLight` that has a picture: the render-free *intent*, stamped on the
 /// dome prim's entity by `light.rs`. It names an image and does not load it: only
-/// a host with [`DomePresentationPlugin`] can decode one or compute a sky, and
-/// makes the [`DomeCubemap`] there.
+/// a host with [`DomePresentationPlugin`] can decode one and makes the
+/// [`DomeCubemap`] there.
 #[derive(Component, Clone)]
 pub struct UsdDomeEnvironment {
-    pub picture: DomePicture,
+    /// `inputs:texture:file`: the authored HDRI.
+    pub texture: AssetPath<'static>,
+    pub format: DomeFormat,
     /// `inputs:intensity` × 2^`inputs:exposure`.
     pub intensity: f32,
     /// `inputs:color` (× the blackbody colour when
@@ -190,8 +170,8 @@ pub struct DomeBoundCamera;
 /// Keeps the authored state of every dome up to date, in every host.
 pub struct DomePlugin;
 
-/// Presentation-host capability: loads the image of a dome or computes its sky,
-/// projects it and lights the cameras with it. A host without image loaders omits it and keeps
+/// Presentation-host capability: loads the image of a dome or computes the sky of
+/// the scene's site, and lights the cameras with it. A host without image loaders omits it and keeps
 /// the authored intent.
 pub struct DomePresentationPlugin;
 
@@ -210,7 +190,7 @@ impl Plugin for DomePlugin {
     }
 }
 
-/// The system that keeps a computed sky up to date, in `PostUpdate`. After it,
+/// The system that keeps the sky of the site up to date, in `PostUpdate`. After it,
 /// [`SkyProjection::is_settled`] holds for the frame.
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SkyPresentationSet;
@@ -220,7 +200,7 @@ impl Plugin for DomePresentationPlugin {
         app.init_scene_resource::<lunco_environment::sky::SkyState>()
             .add_systems(
                 PostUpdate,
-                crate::air_dome::project_air_domes
+                crate::site_sky::project_site_sky
                     .in_set(SkyPresentationSet)
                     .after(lunco_environment::finalize_sun_render_state),
             );
@@ -356,9 +336,7 @@ fn apply_graphics_dome_quality(
     for (entity, mut dome) in &mut environments {
         if dome.face_size != profile.dome_cubemap_face_size {
             dome.face_size = profile.dome_cubemap_face_size;
-            if dome.picture.texture().is_some() {
-                commands.entity(entity).try_insert(DomeDirty);
-            }
+            commands.entity(entity).try_insert(DomeDirty);
         }
     }
 }
@@ -379,21 +357,18 @@ fn load_dome_textures(
     domes: Query<(Entity, &UsdDomeEnvironment, Option<&DomeSource>), Changed<UsdDomeEnvironment>>,
 ) {
     for (entity, dome, source) in &domes {
-        let Some(texture) = dome.picture.texture() else {
-            continue;
-        };
-        if source.is_some_and(|source| source.path == *texture) {
+        if source.is_some_and(|source| source.path == dome.texture) {
             continue;
         }
         commands.entity(entity).try_insert(DomeSource {
-            path: texture.clone(),
-            image: asset_server.load::<Image>(texture.clone()),
+            path: dome.texture.clone(),
+            image: asset_server.load::<Image>(dome.texture.clone()),
         });
     }
 }
 
-/// Read a `DomeLight` prim's picture: its HDRI or its air. `Ok(None)` when the
-/// prim has neither — that dome is a plain scalar ambient (`light.rs`).
+/// Read a `DomeLight` prim's picture, its HDRI. `Ok(None)` when the prim has
+/// none — that dome is a plain scalar ambient (`light.rs`).
 /// `Err` means an authored value was malformed and the existing live state must
 /// remain untouched.
 ///
@@ -448,23 +423,8 @@ pub fn read_dome_environment(
             );
             crate::light::LightReadError
         })?;
-    let air = crate::air_dome::read_air_picture(reader, sdf_path)?;
-    let picture = match (texture_path, air) {
-        (Some(_), Some(_)) => {
-            error!(
-                "[usd-bevy] {} has both inputs:texture:file and {}; a sky is an image or \
-                 computed air",
-                sdf_path.as_str(),
-                crate::air_dome::ATMOSPHERE_API
-            );
-            return Err(crate::light::LightReadError);
-        }
-        (Some(texture), None) => DomePicture::Image {
-            texture,
-            format: DomeFormat::LatLong,
-        },
-        (None, Some(air)) => DomePicture::Air(air),
-        (None, None) => return Ok(None),
+    let Some(texture) = texture_path else {
+        return Ok(None);
     };
 
     // `automatic` (USD's default) means "infer from the file". We infer from the
@@ -475,7 +435,8 @@ pub fn read_dome_environment(
 
     let intensity = crate::light::read_intensity_with_exposure(reader, sdf_path)?;
     Ok(Some(UsdDomeEnvironment {
-        picture,
+        texture,
+        format: DomeFormat::LatLong,
         intensity,
         tint: {
             let c = crate::light::read_light_color(reader, sdf_path)?;
@@ -488,17 +449,14 @@ pub fn read_dome_environment(
 }
 
 impl UsdDomeEnvironment {
-    /// Whether swapping to `next` invalidates the projected cubemap. A computed
-    /// sky judges its own inputs.
+    /// Whether swapping to `next` invalidates the projected cubemap.
     ///
     /// The tint and face size are **baked into** the cubemap, so changing either
     /// means re-projecting. Intensity and the skybox flag are applied per-frame
     /// at the camera, so they are free — and that distinction is what keeps a
     /// brightness slider from re-running a 300 ms projection on every drag.
     pub fn needs_reprojection(&self, next: &Self) -> bool {
-        self.picture.texture() != next.picture.texture()
-            || self.face_size != next.face_size
-            || self.tint != next.tint
+        self.texture != next.texture || self.face_size != next.face_size || self.tint != next.tint
     }
 }
 
@@ -535,10 +493,7 @@ fn project_dome_textures(
                 .remove::<DomeDirty>();
             continue;
         }
-        let DomePicture::Image { texture, format } = &dome.picture else {
-            continue;
-        };
-        if *format == DomeFormat::Cube {
+        if dome.format == DomeFormat::Cube {
             warn!(
                 "[usd-bevy] dome texture declares a cubemap format but decoded to \
                  {} layer(s) — projecting it as equirectangular instead",
@@ -570,7 +525,7 @@ fn project_dome_textures(
             .entity(entity)
             .try_insert(DomeProjection {
                 task,
-                texture: texture.clone(),
+                texture: dome.texture.clone(),
                 face_size,
                 tint,
             })
@@ -581,7 +536,7 @@ fn project_dome_textures(
         let Some(cube) = block_on(future::poll_once(&mut proj.task)) else {
             continue;
         };
-        let stale = dome.picture.texture() != Some(&proj.texture)
+        let stale = dome.texture != proj.texture
             || proj.face_size != dome.face_size
             || proj.tint != dome.tint;
         if stale {
@@ -640,26 +595,10 @@ pub fn refresh_dome_entity(
             let stale = e
                 .get::<UsdDomeEnvironment>()
                 .is_none_or(|cur| cur.needs_reprojection(&next));
-            let is_air = matches!(next.picture, DomePicture::Air(_));
-            let stale = stale
-                && !(is_air
-                    && e.get::<UsdDomeEnvironment>()
-                        .is_some_and(|cur| matches!(cur.picture, DomePicture::Air(_))));
             e.insert(next);
             e.remove::<UsdDomeAmbient>();
-            match (is_air, stale) {
-                (true, _) => {
-                    e.remove::<(DomeSource, DomeProjection, DomeDirty)>();
-                    if stale {
-                        e.remove::<DomeCubemap>();
-                        e.insert(SkyProjection::default());
-                    }
-                }
-                (false, true) => {
-                    e.remove::<SkyProjection>();
-                    e.insert(DomeDirty);
-                }
-                (false, false) => {}
+            if stale {
+                e.insert(DomeDirty);
             }
         }
         None => {
@@ -671,7 +610,6 @@ pub fn refresh_dome_entity(
             e.remove::<DomeCubemap>();
             e.remove::<DomeProjection>();
             e.remove::<DomeDirty>();
-            e.remove::<SkyProjection>();
             e.insert(UsdDomeAmbient { value: ambient });
         }
     }
@@ -703,14 +641,15 @@ pub fn refresh_dome_entity(
 /// A generated environment on every camera would be filtered and stored once
 /// per camera, about 0.5 GB of card memory each at 2048² faces, so a scene with
 /// fifteen authored cameras would not fit an 8 GB card.
+///
+/// The picture of an authored dome comes before the sky of the scene's site.
 fn bind_dome_to_cameras(
     mut commands: Commands,
     domes: Query<(
         Entity,
-        &UsdDomeEnvironment,
+        AnyOf<(&UsdDomeEnvironment, &SkyProjection)>,
         &DomeCubemap,
         Option<&GlobalTransform>,
-        Option<&SkyProjection>,
         Option<&GeneratedEnvironmentMapLight>,
         Option<&EnvironmentMapLight>,
         Option<&lunco_render::EnvironmentFiltered>,
@@ -739,19 +678,24 @@ fn bind_dome_to_cameras(
     // One sky. A second textured dome is a scene-authoring error, not a feature
     // to blend. Bevy exposes one environment-map view per camera, so choosing
     // one by ECS iteration order would make the result depend on spawn order.
-    let mut dome_iter = domes.iter();
-    let Some((dome_entity, dome, cube, xform, sky, source, filtered, done)) = dome_iter.next()
-    else {
-        unbind(&mut commands);
-        return;
-    };
-    if dome_iter.next().is_some() {
+    let authored = domes
+        .iter()
+        .filter(|(_, (dome, _), ..)| dome.is_some())
+        .count();
+    if authored > 1 {
         warn_once!(
             "[usd-bevy] scene authors more than one DomeLight with a picture; refusing ambiguous environment binding"
         );
         unbind(&mut commands);
         return;
     }
+    let Some((dome_entity, (dome, sky), cube, xform, source, filtered, done)) = domes
+        .iter()
+        .find(|(_, (dome, _), ..)| dome.is_some() || authored == 0)
+    else {
+        unbind(&mut commands);
+        return;
+    };
     if cube.0 == Handle::default() {
         return;
     }
@@ -760,16 +704,15 @@ fn bind_dome_to_cameras(
     // instantiation path, which is exactly how a USD author spins an
     // environment. Feed it to both components so the lighting and the visible
     // sky rotate together.
-    // The vertical and the Sun orient a computed sky.
-    let (rotation, intensity) = match sky {
-        Some(sky) => (
-            sky.rotation(),
-            dome.intensity * crate::air_dome::TEXEL_LUMINANCE,
-        ),
-        None => (
+    // The vertical and the Sun orient the sky of a site.
+    let (rotation, intensity, skybox) = match (dome, sky) {
+        (Some(dome), _) => (
             xform.map(|t| t.rotation()).unwrap_or(Quat::IDENTITY),
             dome.intensity,
+            dome.skybox,
         ),
+        (None, Some(sky)) => (sky.rotation(), crate::site_sky::TEXEL_LUMINANCE, true),
+        (None, None) => return,
     };
 
     // A new cubemap may have another face size, and Bevy sizes the filtered
@@ -805,7 +748,7 @@ fn bind_dome_to_cameras(
             rotation,
             ..filtered.clone()
         });
-    let sky = dome.skybox.then(|| Skybox {
+    let sky = skybox.then(|| Skybox {
         image: Some(cube.0.clone()),
         brightness: intensity,
         rotation,
@@ -1217,10 +1160,8 @@ def DomeLight "Dome"
             .resource_mut::<Assets<Image>>()
             .add(Image::default());
         let dome = || UsdDomeEnvironment {
-            picture: DomePicture::Image {
-                texture: "textures/sky.exr".into(),
-                format: DomeFormat::LatLong,
-            },
+            texture: "textures/sky.exr".into(),
+            format: DomeFormat::LatLong,
             intensity: 1.0,
             tint: LinearRgba::WHITE,
             face_size: 1,
@@ -1261,10 +1202,8 @@ def DomeLight "Dome"
             .world_mut()
             .spawn((
                 UsdDomeEnvironment {
-                    picture: DomePicture::Image {
-                        texture: "textures/sky.exr".into(),
-                        format: DomeFormat::LatLong,
-                    },
+                    texture: "textures/sky.exr".into(),
+                    format: DomeFormat::LatLong,
                     intensity: 3.0,
                     tint: LinearRgba::WHITE,
                     face_size: 1,
@@ -1391,10 +1330,8 @@ def DomeLight "Dome"
         let default_dome = app
             .world_mut()
             .spawn(UsdDomeEnvironment {
-                picture: DomePicture::Image {
-                    texture: "textures/sky.exr".into(),
-                    format: DomeFormat::LatLong,
-                },
+                texture: "textures/sky.exr".into(),
+                format: DomeFormat::LatLong,
                 intensity: 2_000.0,
                 tint: LinearRgba::WHITE,
                 face_size: 1024,
@@ -1404,10 +1341,8 @@ def DomeLight "Dome"
         let authored_dome = app
             .world_mut()
             .spawn(UsdDomeEnvironment {
-                picture: DomePicture::Image {
-                    texture: "textures/sky.exr".into(),
-                    format: DomeFormat::LatLong,
-                },
+                texture: "textures/sky.exr".into(),
+                format: DomeFormat::LatLong,
                 intensity: 23.0,
                 tint: LinearRgba::WHITE,
                 face_size: 1024,

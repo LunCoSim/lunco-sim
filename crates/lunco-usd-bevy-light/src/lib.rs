@@ -5,10 +5,10 @@
 //! substrate and is installed by `lunco-usd-bevy`; mesh, material, and stage
 //! projection code does not live here.
 
-pub mod air_dome;
 mod distant;
 pub mod dome;
 pub mod light;
+pub mod site_sky;
 
 use bevy::prelude::*;
 

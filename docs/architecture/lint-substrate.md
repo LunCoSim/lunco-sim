@@ -523,11 +523,12 @@ merely **wrong** — `error` severities join `errors`, everything else joins
 | `light-stands-for-ambiguous` | error | `lunco:light:standsFor` names more than one prim |
 | `volume-light-not-a-volume` | error | `VolumeLightAPI` is on a prim whose material has no shader on `outputs:volume`. Test: `scenes/tests/volume_light_lint.usda`, for the next rule too |
 | `volume-light-input-unread` | warn | a volume light authors a light input such as `inputs:intensity`; the emission of its material is the light |
-| `sky-not-a-dome` | error | `LunCoAtmosphereAPI` is on a prim that is no `DomeLight`. Test: `scenes/tests/sky_lint.usda`, for the next four rules too, except `sky-ambiguous` |
-| `sky-with-texture` | error | a dome has both `LunCoAtmosphereAPI` and `inputs:texture:file` |
-| `sky-without-site` | warn | a scene with a computed sky has no `LunCoAnchorAPI` on its root, so it gets no sky. A sky asset that is itself the root is not reported |
-| `sky-of-another-body` | warn | the site's body is not the body of the air |
-| `sky-ambiguous` | warn | more than one dome applies `LunCoAtmosphereAPI` |
+| `shader-stage-refused` | error | the WESL shader does not fit the terminal of its material: a volume with its own `@fragment` or without `light_along`, or a surface that reads the scene's depth. The renderer refuses the same shaders. Test: `scenes/tests/shader_stage_lint.usda` |
+| `air-not-on-root` | error | `LunCoAtmosphereAPI` is on a prim that is not the root of the scene, so nothing reads it. Test: `scenes/tests/sky_lint.usda`, for the next four rules too |
+| `air-without-body` | error | a scene without a site applies `LunCoAtmosphereAPI` and names no body |
+| `air-body-twice` | error | a scene with a site authors `lunco:atmosphere:body` too |
+| `air-on-airless-body` | warn | `LunCoAtmosphereAPI` states air on a body that has none |
+| `air-with-flat-light` | warn | a scene with air has a `DomeLight` without a picture, a flat light over that of the sky |
 | `kind-outside-model-hierarchy` | warn | a prim that is not a group or an assembly holds component, group or assembly prims, so USD does not treat them as models (`UsdPrim::IsModel`). Reported once, on the prim that breaks the chain. Test: `scenes/tests/kind_outside_model_hierarchy_lint.usda` |
 | `lunco-property-undeclared` | warn | an authored `lunco:` property that no registered schema declares. `lunco:param:`, `lunco:factor:` and `lunco:offset:` are exempt: their last name is the author's. Test: `scenes/tests/lunco_property_undeclared_lint.usda` |
 | `axle-inertia-too-small` | warn when unstable, info when it only rings | a driven wheel's `physxVehicleWheel:moi` is too small for the motor behind it; the message states the minimum. The [formula](../../skills/build-vehicle/SKILL.md#wheel-physics-one-parameter-set-two-realizations) is in the vehicle skill. Not judged: a drivetrain the stage does not state in full, or a network with an authored `lunco:program:communicationPeriod`. Test: `scenes/tests/axle_inertia_too_small_lint.usda` |

@@ -1,22 +1,26 @@
 #usda 1.0
 (
     defaultPrim = "Site"
-    metersPerUnit = 1
     upAxis = "Y"
+    metersPerUnit = 1.0
 )
 
 def Xform "Site" (
-    doc = "Lint fixture: a sky on its own body, and the schema on a prim that is no dome."
-    prepend apiSchemas = ["LunCoAnchorAPI"]
+    doc = "Lint fixture: a hazy site on the Earth, a flat light over its sky, and the schema on a prim that is no site."
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoAtmosphereAPI"]
 )
 {
     int lunco:anchor:body = 399
-    def DomeLight "Sky" (
-        prepend references = @lunco://lighting/earth_sky.usda@</EarthSky>
-    )
+    double lunco:atmosphere:turbidity = 3.0
+    def DomeLight "Fill"
     {
+        float inputs:intensity = 1.0
     }
-    def Xform "NoDome" (
+    def DomeLight "Picture"
+    {
+        asset inputs:texture:file = @lunco://textures/tests/white_sky.png@
+    }
+    def Xform "Elsewhere" (
         prepend apiSchemas = ["LunCoAtmosphereAPI"]
     )
     {

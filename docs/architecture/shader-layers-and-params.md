@@ -209,8 +209,10 @@ pipeline fails, `failed_pipelines` compiles its shader again through
 recording ends with that error.
 
 Stage selection is a positive contract, not a blacklist. A source asset used as
-`sourceAsset` must declare a callable `@fragment` entry point; an optional
-`vertexAsset` must declare a callable `@vertex` entry point. One WESL module may
+`sourceAsset` must declare a callable `@fragment` entry point. On `outputs:volume` it must declare the function `light_along` and
+no `@fragment`; the renderer makes the fragment, and `--validate` compiles that fragment with the shader's
+text. A shader that reads the scene's depth, or declares `light_along`, is refused on `outputs:surface`.
+An optional `vertexAsset` must declare a callable `@vertex` entry point. One WESL module may
 declare both stages and is valid for either role. The render binder validates
 the requested stage after the asset is loaded. If
 the contract is invalid, the owning material is rejected and a structured

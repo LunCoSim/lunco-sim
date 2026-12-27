@@ -14,9 +14,4 @@ def Xform "AirTest" (
     int lunco:anchor:body = 399
     double lunco:anchor:lat = 0.0
     double lunco:anchor:lon = -78.5
-    def DomeLight "Sky" (
-        prepend references = @lunco://lighting/earth_sky.usda@</EarthSky>
-    )
-    {
-    }
 }

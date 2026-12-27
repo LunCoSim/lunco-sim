@@ -81,7 +81,7 @@ use std::sync::{Arc, OnceLock};
 use lunco_materials::dyn_params::{self, ParamSchema, ParamValue};
 use lunco_materials::{
     ATTRIBUTE_GLOBE_DIRECTION, ATTRIBUTE_MORPH_EDGE, ATTRIBUTE_MORPH_NORMAL,
-    ATTRIBUTE_MORPH_TARGET, ShaderCatalog, ShaderStage, to_snake_case,
+    ATTRIBUTE_MORPH_TARGET, ShaderCatalog, to_snake_case,
 };
 
 /// A general custom-shader material whose parameters are **dynamic**: each
@@ -160,6 +160,10 @@ pub struct ShaderMaterial {
     /// pipeline specialization (see [`ShaderMaterial::specialize`]) and is kept
     /// as a strong handle so the asset stays loaded.
     pub shader: Handle<Shader>,
+    /// The fragment stage made from [`shader`](Self::shader) when it is a volume
+    /// shader (`volume_stage`). It drives the pipeline; the schema and the
+    /// parameters stay those of `shader`.
+    pub volume_stage: Option<Handle<Shader>>,
     /// Optional per-instance **vertex** shader (e.g. the CDLOD geomorph). Like
     /// [`shader`](Self::shader) it drives pipeline specialization, not the bind
     /// group. When `Some`, [`specialize`](Self::specialize) swaps
@@ -191,8 +195,8 @@ pub struct ShaderMaterial {
     /// backgrounds use the fullscreen pass and have no mesh faces to cull.
     pub double_sided: bool,
     /// Size of the image a marched volume is drawn into. Not a bind-group
-    /// resource: [`ShaderKey`] carries it to the pipeline when the shader and the
-    /// blend mode allow it (see `volume_resolution`).
+    /// resource: [`ShaderKey`] carries it to the pipeline of a see-through volume
+    /// (see `volume_resolution`).
     pub volume_resolution: lunco_render::VolumeResolution,
 }
 
@@ -230,6 +234,7 @@ impl Default for ShaderMaterial {
             regional_albedo_map: None,
             terrain_relief_map: None,
             shader: Handle::default(),
+            volume_stage: None,
             vertex_shader: None,
             schema: empty_schema_arc(),
             values: BTreeMap::new(),
@@ -330,13 +335,13 @@ impl ShaderMaterial {
 /// Pipeline key carrying the per-instance shader handles into `specialize`.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct ShaderKey {
-    shader: Handle<Shader>,
+    /// The stage that the pipeline runs: a volume's own, or the authored shader.
+    fragment: Handle<Shader>,
     /// `Some` → swap the vertex stage too + bind the morph-target attribute.
     vertex_shader: Option<Handle<Shader>>,
     /// `true` → `cull_mode: None` (authored `doubleSided`).
     double_sided: bool,
-    /// The shader clips integrated samples against native opaque depth.
-    scene_depth: bool,
+    volume: bool,
     /// The volume is drawn into a small image, one texel for a block of pixels
     /// with this side.
     volume_block: Option<u32>,
@@ -344,24 +349,17 @@ pub struct ShaderKey {
 
 impl From<&ShaderMaterial> for ShaderKey {
     fn from(m: &ShaderMaterial) -> Self {
-        let scene_depth = m
-            .schema
-            .capabilities
-            .contains(dyn_params::VOLUME_DEPTH_CAPABILITY);
         // Only the sorted transparent phase has a place for the small image.
-        let reducible = scene_depth
-            && m.schema
-                .capabilities
-                .contains(dyn_params::VOLUME_RESOLUTION_CAPABILITY)
+        let reducible = m.volume_stage.is_some()
             && matches!(
                 m.alpha_mode,
                 AlphaMode::Blend | AlphaMode::Premultiplied | AlphaMode::Add
             );
         Self {
-            shader: m.shader.clone(),
+            fragment: m.volume_stage.as_ref().unwrap_or(&m.shader).clone(),
             vertex_shader: m.vertex_shader.clone(),
             double_sided: m.double_sided,
-            scene_depth,
+            volume: m.volume_stage.is_some(),
             volume_block: m.volume_resolution.block().filter(|_| reducible),
         }
     }
@@ -621,10 +619,12 @@ impl Material for ShaderMaterial {
             descriptor.primitive.cull_mode = None;
         }
         if !is_prepass {
-            if key.bind_group_data.scene_depth {
-                // A volume bound is not its visible surface. In particular an
-                // inside-camera exit face can lie behind opaque geometry while
-                // foreground gas remains visible. The shader owns depth clipping.
+            if key.bind_group_data.volume {
+                // The far side of the geometry draws the volume, once for each
+                // pixel, also with the camera inside. It can lie behind a solid
+                // part that the volume is in front of, so the ray ends at the
+                // scene's depth and the depth test does not decide.
+                descriptor.primitive.cull_mode = Some(bevy::render::render_resource::Face::Front);
                 if let Some(depth) = descriptor.depth_stencil.as_mut() {
                     depth.depth_compare =
                         Some(bevy::render::render_resource::CompareFunction::Always);
@@ -632,7 +632,7 @@ impl Material for ShaderMaterial {
                 }
             }
             if let Some(fragment) = descriptor.fragment.as_mut() {
-                fragment.shader = key.bind_group_data.shader.clone();
+                fragment.shader = key.bind_group_data.fragment.clone();
                 if let Some(block) = key.bind_group_data.volume_block {
                     fragment.shader_defs.push(ShaderDefVal::UInt(
                         crate::volume_resolution::VOLUME_BLOCK.into(),
@@ -851,13 +851,10 @@ pub(crate) fn reflect_shader_schemas(
         }
         if let AssetEvent::Added { id } | AssetEvent::Modified { id } = e {
             if let Some(src) = shaders.get(*id).and_then(wesl_source) {
-                // Reflection is a fragment-material operation. A vertex-only
-                // companion is a valid Shader asset, but it must not populate
-                // the fragment schema cache or be submitted as a material.
-                if source_cache
-                    .failure(*id, ShaderStage::Fragment, src)
-                    .is_some()
-                {
+                // Only a shader that draws a surface or a volume has the
+                // parameters of a material. A vertex-only companion is a valid
+                // Shader asset without them.
+                if !source_cache.draws(*id, src) {
                     cache.map.remove(id);
                     cache_changed = true;
                     continue;

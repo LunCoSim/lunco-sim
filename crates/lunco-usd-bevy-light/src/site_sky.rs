@@ -1,10 +1,16 @@
-//! `DomeLight` with `LunCoAtmosphereAPI`: a sky computed from the body's air.
+//! The sky of a site with air.
 //!
-//! The dome has no texture. Its cubemap comes from [`lunco_environment::air`]
-//! for the height of the active camera and the elevation of the scene's Sun, and
-//! goes the same way as the cubemap of an image dome: background, filtered
-//! light and the environment that the path tracer samples. Both renderers
-//! therefore show and use one picture.
+//! The scene's site names a body, the body registry gives its air, and the site may
+//! state what is different there (`lunco_celestial::air::SiteAir`). A flat scene, which
+//! lies on no body, names the one whose air it has. A scene with air
+//! has this sky without any light or volume of its own. The projection keeps one
+//! entity for it, whose cubemap comes from [`lunco_environment::air`] for the height
+//! of the active camera and the elevation of the scene's Sun, and goes the same way
+//! as the cubemap of an image dome: background, filtered light and the environment
+//! that the path tracer samples. Both renderers therefore show and use one picture.
+//!
+//! A `DomeLight` with a texture takes the place of the picture. The air stays: it
+//! dims the Sun and lies between the camera and what it sees.
 //!
 //! # Axes
 //!
@@ -23,37 +29,33 @@
 //!
 //! # Haze
 //!
-//! The dome carries the [`SunlitAir`] of the picture that the cameras show. A
+//! The sky's entity carries the [`SunlitAir`] of the present picture. A
 //! renderer that draws the air in front of distant objects reads it, so its haze
 //! and the sky have one light.
 //!
 //! # Units
 //!
-//! The Sun's `DistantLight` states the illuminance outside the air. The dome
+//! The Sun's `DistantLight` states the illuminance outside the air. The sky
 //! gives luminance in cd/m² from it, and the light of the Sun itself is dimmed
 //! and reddened by the same air. The drawn disc of the Sun is limited to
 //! [`SUN_DISC_LUMINANCE`]: the `DistantLight` is the light of the disc.
 
-use crate::dome::{DomeBoundCamera, DomeCubemap, DomePicture, UsdDomeEnvironment};
-use crate::light::LightReadError;
+use crate::dome::{DomeBoundCamera, DomeCubemap, UsdDomeEnvironment};
 use bevy::ecs::{lifecycle::HookContext, system::SystemParam, world::DeferredWorld};
 use bevy::image::Image;
 use bevy::light::{EnvironmentMapLight, GeneratedEnvironmentMapLight, Skybox};
-use bevy::math::{DMat3, DVec3};
+use bevy::math::{DMat3, DQuat, DVec3};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
-use lunco_celestial::{CelestialBodyRegistry, GeodeticAnchor, SiteAnchor};
-use lunco_core::{RuntimeDiagnostic, RuntimeDiagnostics, SunAngularDiameter};
-use lunco_environment::air::{Air, AirError, AirTables, SkyView, SunlitAir, sky_direction};
+use lunco_celestial::air::{Air, AirError, SiteAir};
+use lunco_celestial::{BodyDescriptor, CelestialBodyRegistry, Geodetic, GeodeticAnchor};
+use lunco_core::{RuntimeDiagnostic, RuntimeDiagnostics, SceneOwned, SunAngularDiameter};
+use lunco_environment::air::{AirTables, SkyView, SunlitAir, sky_direction};
 use lunco_environment::sky::{SkyProblem, SkyReading, SkyState};
 use lunco_environment::{SunRenderState, solar::MountedDirectionalLights};
-use lunco_render::{EnvironmentFiltered, SceneCamera};
+use lunco_render::{EnvironmentFiltered, RenderingQualitySettings, SceneCamera};
 use lunco_usd_bevy_scene::UsdPrimPath;
-use openusd::sdf::Path as SdfPath;
 use std::sync::Arc;
-
-/// The applied schema that makes a dome the air of a body.
-pub const ATMOSPHERE_API: &str = "LunCoAtmosphereAPI";
 
 /// Largest cubemap face. The air has no finer detail than a tenth of a degree,
 /// and a picture is uploaded each time the Sun or the height moves a step.
@@ -76,77 +78,6 @@ const GROUND_EYE_HEIGHT_M: f64 = 2.0;
 /// Step of the components of the star axes: a tenth of a degree.
 const STAR_AXIS_STEP: f64 = 0.1 * core::f64::consts::PI / 180.0;
 
-/// Air authored on a dome.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct AirPicture {
-    /// NAIF id of the body that has this air.
-    pub body: i32,
-    pub air: Air,
-    /// Factor on the photometric brightness of the stars.
-    pub star_gain: f64,
-}
-
-/// Read the air of a dome; `Ok(None)` when it does not apply the schema. The
-/// schema supplies the value of an attribute that is not authored.
-pub(crate) fn read_air_picture(
-    reader: &impl lunco_usd_bevy_stage::UsdRead,
-    path: &SdfPath,
-) -> Result<Option<AirPicture>, LightReadError> {
-    if !reader.has_api_schema(path, ATMOSPHERE_API) {
-        return Ok(None);
-    }
-    let refuse = |name: &str| {
-        error!(
-            "[usd-bevy] {} has a missing or malformed lunco:atmosphere:{name}",
-            path.as_str()
-        );
-        LightReadError
-    };
-    let real = |name: &str| {
-        reader
-            .real(path, &format!("lunco:atmosphere:{name}"))
-            .ok_or_else(|| refuse(name))
-    };
-    let vector = |name: &str| {
-        reader
-            .vec3_f64(path, &format!("lunco:atmosphere:{name}"))
-            .map(DVec3::from_array)
-            .ok_or_else(|| refuse(name))
-    };
-    let picture = AirPicture {
-        body: reader
-            .scalar::<i32>(path, "lunco:atmosphere:body")
-            .ok_or_else(|| refuse("body"))?,
-        air: Air {
-            top_height_m: real("topHeight")?,
-            rayleigh_scattering_per_m: vector("rayleighScattering")?,
-            rayleigh_scale_height_m: real("rayleighScaleHeight")?,
-            turbidity: real("turbidity")?,
-            aerosol_angstrom_exponent: real("aerosolAngstromExponent")?,
-            aerosol_single_scattering_albedo: real("aerosolSingleScatteringAlbedo")?,
-            aerosol_scale_height_m: real("aerosolScaleHeight")?,
-            aerosol_asymmetry: real("aerosolAsymmetry")?,
-            ozone_absorption_per_m: vector("ozoneAbsorption")?,
-            ozone_centre_m: real("ozoneCentre")?,
-            ozone_half_width_m: real("ozoneHalfWidth")?,
-            ground_albedo: vector("groundAlbedo")?,
-        },
-        star_gain: real("starGain")?,
-    };
-    if let Err(error) = picture.air.validate() {
-        error!("[usd-bevy] {}: {error}", path.as_str());
-        return Err(LightReadError);
-    }
-    if !(picture.star_gain.is_finite() && picture.star_gain >= 0.0) {
-        error!(
-            "[usd-bevy] {}: air parameter `starGain` must be zero or positive",
-            path.as_str()
-        );
-        return Err(LightReadError);
-    }
-    Ok(Some(picture))
-}
-
 /// Everything that a picture of the sky depends on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SkyInputs {
@@ -156,7 +87,7 @@ struct SkyInputs {
     sun_angular_radius_rad: f64,
     height_m: f64,
     sun_elevation_rad: f64,
-    /// Illuminance of the Sun outside the air, times the tint of the dome.
+    /// Illuminance of the Sun outside the air.
     illuminance: DVec3,
     face_size: u32,
     stars: Option<StarAxes>,
@@ -222,8 +153,8 @@ fn stepped(value: f64, step: f64) -> f64 {
     (value / step).round() * step
 }
 
-/// The sky that a dome shows and the one that it is making. Its [`SunlitAir`]
-/// goes with it.
+/// The sky of the scene's site: the one that the cameras show and the one that is
+/// being made. Its [`SunlitAir`] goes with it.
 #[derive(Component, Default)]
 #[component(on_remove = retire_sunlit_air)]
 pub struct SkyProjection {
@@ -256,13 +187,13 @@ impl SkyProjection {
     }
 
     /// The air of the picture that the cameras show, around the camera of now.
-    fn sunlit_air(&self, seen: &Observation, intensity: f64) -> Option<SunlitAir> {
+    fn sunlit_air(&self, seen: &Observation) -> Option<SunlitAir> {
         let held = self.held?;
         let tables = self.tables.as_ref().filter(|tables| held.fits(tables))?;
         let zenith_angle = core::f64::consts::FRAC_PI_2 - held.sun_elevation_rad;
         Some(SunlitAir {
             tables: tables.clone(),
-            solar_illuminance: held.illuminance * intensity,
+            solar_illuminance: held.illuminance,
             eye: seen.eye,
             eye_height_m: seen.eye_height_m,
             up: self.rotation * Vec3::Y,
@@ -531,7 +462,16 @@ fn star_texels(
 /// Facts of the scene that decide its sky.
 #[derive(SystemParam)]
 pub struct SkyScene<'w, 's> {
-    sites: Query<'w, 's, (&'static GeodeticAnchor, &'static GlobalTransform), With<SiteAnchor>>,
+    sites: Query<
+        'w,
+        's,
+        (
+            &'static SiteAir,
+            Option<&'static GeodeticAnchor>,
+            &'static GlobalTransform,
+            Option<&'static UsdPrimPath>,
+        ),
+    >,
     bodies: Option<Res<'w, CelestialBodyRegistry>>,
     cameras: Query<
         'w,
@@ -542,6 +482,62 @@ pub struct SkyScene<'w, 's> {
     lights: MountedDirectionalLights<'w, 's>,
     sun: Option<Res<'w, SunRenderState>>,
     time: Option<Res<'w, lunco_time::CelestialTime>>,
+    quality: Option<Res<'w, RenderingQualitySettings>>,
+}
+
+/// The place of the scene on a body with air.
+struct Site<'a> {
+    /// `None` for a flat scene, whose origin is at the datum with Y up.
+    geodetic: Option<&'a Geodetic>,
+    frame: &'a GlobalTransform,
+    body: &'a BodyDescriptor,
+    air: Air,
+    star_gain: f64,
+}
+
+impl SkyScene<'_, '_> {
+    /// `Ok(None)` when the scene has no air.
+    fn site(&self) -> Result<Option<Site<'_>>, SkyProblem> {
+        let mut sites = self.sites.iter();
+        let Some((stated, anchor, frame, _)) = sites.next() else {
+            return Ok(None);
+        };
+        let others = sites.count();
+        if others > 0 {
+            return Err(SkyProblem::SeveralSites(others + 1));
+        }
+        if !stated.enabled {
+            return Ok(None);
+        }
+        let id = match (anchor.map(|anchor| anchor.body), stated.body) {
+            (Some(id), None) | (None, Some(id)) => id,
+            (Some(site), Some(stated)) => return Err(SkyProblem::TwoBodies { site, stated }),
+            (None, None) => return Err(SkyProblem::NoBody),
+        };
+        let body = self
+            .bodies
+            .as_deref()
+            .and_then(|bodies| bodies.get(id))
+            .ok_or(SkyProblem::UnknownBody(id))?;
+        Ok(stated
+            .air_of(body.air.as_ref())
+            .map_err(SkyProblem::InvalidAir)?
+            .map(|air| Site {
+                geodetic: anchor.map(|anchor| &anchor.geodetic),
+                frame,
+                body,
+                air,
+                star_gain: stated.star_gain,
+            }))
+    }
+
+    /// The prim that a problem of the sky is about.
+    fn subject(&self) -> String {
+        self.sites
+            .iter()
+            .find_map(|(.., prim)| prim.map(|prim| prim.path.clone()))
+            .unwrap_or_default()
+    }
 }
 
 /// The Sun's light as its `DistantLight` states it.
@@ -576,27 +572,20 @@ struct Observation {
     sun_light_elevation_rad: f64,
 }
 
-/// Judge the scene. `Ok(None)` means that no camera shows it yet.
+/// Judge the scene. `Ok(None)` means that no camera shows it yet, or that the
+/// Graphics settings are not known yet.
 fn observe(
     scene: &SkyScene,
     suns: &SunQuery,
-    picture: &AirPicture,
-    dome: &UsdDomeEnvironment,
+    site: &Site,
     tables: Option<&AirTables>,
 ) -> Result<Option<Observation>, SkyProblem> {
-    let (anchor, frame) = scene.sites.single().map_err(|_| SkyProblem::NoSite)?;
-    if anchor.body != picture.body {
-        return Err(SkyProblem::OtherBody {
-            site: anchor.body,
-            air: picture.body,
-        });
-    }
-    let body = scene
-        .bodies
-        .as_deref()
-        .and_then(|bodies| bodies.get(anchor.body))
-        .ok_or(SkyProblem::UnknownBody(anchor.body))?;
-
+    let Site {
+        geodetic,
+        frame,
+        body,
+        ..
+    } = *site;
     let sun_entity = scene.lights.sun().map_err(SkyProblem::NoSun)?;
     let (_, light, diameter, through) = suns
         .get(sun_entity)
@@ -626,12 +615,21 @@ fn observe(
     else {
         return Ok(None);
     };
+    let Some(quality) = scene
+        .quality
+        .as_deref()
+        .filter(|settings| settings.is_profile_initialized())
+        .and_then(|settings| settings.validated_profile().ok())
+    else {
+        return Ok(None);
+    };
 
     // Render transforms are relative to the camera's cell, so their `f32` error
     // is far below a step of the sky. The body's radius enters in `f64`.
     let to_site = frame.rotation().as_dquat().normalize().inverse();
     let from_origin = to_site * (camera.translation() - frame.translation()).as_dvec3();
-    let from_centre = from_origin + DVec3::Y * (body.radius_m + anchor.geodetic.height_m);
+    let from_centre =
+        from_origin + DVec3::Y * (body.radius_m + geodetic.map_or(0.0, |site| site.height_m));
     let height = from_centre.length() - body.radius_m;
     let up = from_centre.normalize();
     let sun_direction = (to_site * toward_sun.as_dvec3()).normalize();
@@ -647,17 +645,16 @@ fn observe(
     } else {
         0.0
     };
-    let tint = DVec3::from_array(dome.tint.to_f32_array_no_alpha().map(f64::from));
     let colour = DVec3::from_array(sun.colour.to_f32_array_no_alpha().map(f64::from));
     let mut inputs = SkyInputs {
-        air: picture.air,
-        body: anchor.body,
+        air: site.air,
+        body: body.ephemeris_id,
         ground_radius_m: body.radius_m,
         sun_angular_radius_rad: sun.angular_radius_rad,
         height_m: stepped_height(height, body.radius_m, DIP_STEP_DEG),
         sun_elevation_rad: stepped(elevation, ELEVATION_STEP_DEG).to_radians(),
-        illuminance: illuminance * colour * tint,
-        face_size: dome.face_size.min(MAX_FACE_SIZE),
+        illuminance: illuminance * colour,
+        face_size: quality.dome_cubemap_face_size.min(MAX_FACE_SIZE),
         stars: None,
     };
     // A sky a hundred times brighter than the brightest star hides all of them.
@@ -665,16 +662,19 @@ fn observe(
         let zenith = (tables.zenith_radiance(inputs.height_m, inputs.sun_elevation_rad)
             * inputs.illuminance)
             .max_element();
-        zenith < 100.0 * picture.star_gain * brightest_star_luminance(inputs.face_size)
+        zenith < 100.0 * site.star_gain * brightest_star_luminance(inputs.face_size)
     });
     if let Some(time) = scene.time.as_deref().filter(|_| dark) {
-        let to_stars = lunco_celestial::geo::body_rotation(body, time.epoch_jd)
-            * lunco_celestial::geo::LocalTangentFrame::body_fixed(&anchor.geodetic, body.radius_m)
-                .scene_to_frame_rotation();
+        // The stars of a flat scene stand still over it.
+        let to_stars = geodetic.map_or(DQuat::IDENTITY, |site| {
+            lunco_celestial::geo::body_rotation(body, time.epoch_jd)
+                * lunco_celestial::geo::LocalTangentFrame::body_fixed(site, body.radius_m)
+                    .scene_to_frame_rotation()
+        });
         inputs.stars = Some(StarAxes::new(
             to_stars * x,
             to_stars * up,
-            picture.star_gain * tint,
+            DVec3::splat(site.star_gain),
         ));
     }
     let to_world = frame.rotation().as_dquat().normalize();
@@ -695,28 +695,27 @@ fn observe(
     }))
 }
 
-type SkyDomes<'w, 's> = Query<
+type Skies<'w, 's> = Query<
     'w,
     's,
     (
         Entity,
-        &'static UsdDomeEnvironment,
-        Option<&'static UsdPrimPath>,
-        Option<&'static mut SkyProjection>,
+        &'static mut SkyProjection,
         Option<&'static EnvironmentFiltered>,
         Option<&'static SunlitAir>,
     ),
 >;
 
-/// Keep the scene's computed sky up to date: judge the scene, make the picture
-/// that it needs, turn the cameras' sky and light the scene with the Sun that
-/// the air lets through.
-pub(crate) fn project_air_domes(
+/// Keep the sky of the scene's site up to date: judge the scene, make the picture
+/// that it needs, turn the cameras' sky and light the scene with the Sun that the
+/// air lets through.
+pub(crate) fn project_site_sky(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     scene: SkyScene,
     mut suns: SunQuery,
-    mut domes: SkyDomes,
+    mut skies: Skies,
+    pictures: Query<(), With<UsdDomeEnvironment>>,
     mut views: Query<
         (Option<&mut Skybox>, Option<&mut EnvironmentMapLight>),
         With<DomeBoundCamera>,
@@ -724,28 +723,33 @@ pub(crate) fn project_air_domes(
     mut state: ResMut<SkyState>,
     mut diagnostics: Option<ResMut<RuntimeDiagnostics>>,
 ) {
-    let count = domes
-        .iter()
-        .filter(|(_, dome, ..)| matches!(dome.picture, DomePicture::Air(_)))
-        .count();
+    let site = scene.site();
     let mut next = SkyState {
-        authored: count > 0,
+        air: !matches!(site, Ok(None)),
+        settled: matches!(site, Ok(None)),
         ..default()
     };
     let mut lit = None;
-    let mut subject = String::new();
-    for (entity, dome, prim, projection, filtered, sunlit) in &mut domes {
-        let DomePicture::Air(picture) = &dome.picture else {
-            continue;
-        };
-        let Some(mut sky) = projection else {
-            commands.entity(entity).try_insert(SkyProjection::default());
-            continue;
-        };
-        let seen = if count > 1 {
-            Err(SkyProblem::SeveralAirs(count))
-        } else {
-            observe(&scene, &suns, picture, dome, sky.tables.as_deref())
+    // Without air there is no sky; a scene with air gets the entity for it.
+    if !next.air {
+        for (entity, ..) in &skies {
+            commands.entity(entity).try_despawn();
+        }
+    } else if skies.is_empty() {
+        commands.spawn((
+            Name::new("Sky of the site"),
+            SkyProjection::default(),
+            SceneOwned,
+        ));
+    }
+    // The cameras show the picture of a dome instead, and it needs no light of its own.
+    let shown = pictures.is_empty();
+    let has_air = next.air;
+    for (entity, mut sky, filtered, sunlit) in skies.iter_mut().filter(|_| has_air) {
+        let seen = match &site {
+            Ok(Some(site)) => observe(&scene, &suns, site, sky.tables.as_deref()),
+            Ok(None) => Ok(None),
+            Err(problem) => Err(problem.clone()),
         }
         .and_then(|seen| match (seen, sky.refused) {
             (Some(seen), Some((inputs, error))) if seen.inputs == inputs => {
@@ -771,7 +775,6 @@ pub(crate) fn project_air_domes(
                 sky.wanted = None;
                 next.settled = true;
                 next.problem = Some(problem);
-                subject = prim.map(|prim| prim.path.clone()).unwrap_or_default();
                 continue;
             }
         };
@@ -798,7 +801,7 @@ pub(crate) fn project_air_domes(
                 Err(error) => sky.refused = Some((inputs, error)),
             }
         }
-        sky.filtered = sky.cube.is_some() && filtered.map(|done| done.0) == sky.cube;
+        sky.filtered = sky.cube.is_some() && (!shown || filtered.map(|done| done.0) == sky.cube);
         // The next picture waits for the light of the present one, so a Sun that
         // moves all the time still gets complete pictures.
         if sky.task.is_none() && sky.wanted != sky.held && (sky.cube.is_none() || sky.filtered) {
@@ -807,14 +810,14 @@ pub(crate) fn project_air_domes(
                 AsyncComputeTaskPool::get().spawn(bake(seen.inputs, sky.tables.clone())),
             ));
         }
-        let next_sunlit = sky.sunlit_air(&seen, f64::from(dome.intensity));
+        let next_sunlit = sky.sunlit_air(&seen);
         if next_sunlit.as_ref() != sunlit {
             match next_sunlit {
                 Some(air) => commands.entity(entity).try_insert(air),
                 None => commands.entity(entity).try_remove::<SunlitAir>(),
             };
         }
-        for (skybox, light) in &mut views {
+        for (skybox, light) in views.iter_mut().filter(|_| shown) {
             if let Some(mut skybox) = skybox
                 && skybox.rotation != sky.rotation
             {
@@ -843,15 +846,7 @@ pub(crate) fn project_air_domes(
             ));
         }
         next.settled = sky.is_settled();
-        next.reading = sky.reading.map(|reading| {
-            let intensity = f64::from(dome.intensity);
-            SkyReading {
-                zenith: reading.zenith * intensity,
-                horizon: reading.horizon * intensity,
-                sky_illuminance: reading.sky_illuminance * intensity,
-                ..reading
-            }
-        });
+        next.reading = sky.reading;
     }
     light_suns(&mut commands, &mut suns, lit);
 
@@ -863,9 +858,9 @@ pub(crate) fn project_air_domes(
             PRODUCER,
             next.problem.as_ref().map(|problem| RuntimeDiagnostic {
                 code: problem.code().to_owned(),
-                severity: lunco_core::DiagnosticSeverity::Warning,
+                severity: problem.severity(),
                 producer: PRODUCER.to_owned(),
-                subject,
+                subject: scene.subject(),
                 message: problem.to_string(),
             }),
         );
@@ -873,9 +868,9 @@ pub(crate) fn project_air_domes(
     state.set_if_neq(next);
 }
 
-/// Take the sky of a dome away from the renderers.
-fn withdraw(commands: &mut Commands, dome: Entity) {
-    commands.entity(dome).try_remove::<(
+/// Take the sky away from the renderers.
+fn withdraw(commands: &mut Commands, sky: Entity) {
+    commands.entity(sky).try_remove::<(
         DomeCubemap,
         GeneratedEnvironmentMapLight,
         EnvironmentMapLight,
@@ -923,30 +918,6 @@ mod tests {
     use super::*;
 
     const EARTH_RADIUS_M: f64 = 6.371e6;
-
-    fn read(attributes: &str) -> Result<Option<AirPicture>, LightReadError> {
-        let recipe = lunco_usd_compose::recipe::StageRecipe::from_source(
-            "dome.usda",
-            &format!(
-                "#usda 1.0\ndef DomeLight \"Dome\" (prepend apiSchemas = \
-                 [\"LunCoAtmosphereAPI\"])\n{{\n{attributes}\n}}\n"
-            ),
-        );
-        let stage = lunco_usd_bevy_stage::canonical::CanonicalStage::from_recipe(&recipe)
-            .expect("build dome");
-        read_air_picture(&stage.view(), &SdfPath::new("/Dome").unwrap())
-    }
-
-    #[test]
-    fn the_schema_supplies_the_air_of_the_earth() {
-        let picture = read("").ok().flatten().expect("the schema has defaults");
-        assert_eq!(picture.body, 399);
-        assert_eq!(picture.star_gain, 1.0);
-        assert_eq!(picture.air.turbidity, 2.0);
-        assert_eq!(picture.air.rayleigh_scattering_per_m.y, 13.558e-6);
-        assert!(read("double lunco:atmosphere:turbidity = 0.5").is_err());
-        assert!(read("double lunco:atmosphere:starGain = -1.0").is_err());
-    }
 
     #[test]
     fn height_steps_follow_the_dip_of_the_horizon() {

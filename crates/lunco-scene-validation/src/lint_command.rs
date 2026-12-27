@@ -109,15 +109,15 @@ fn on_usd_document_changed(
 }
 
 /// Build the complete USD lint facts, the structured control-binding
-/// projection used by `ValidateAsset`'s JSON report, and the wires whose shader
-/// file a validation must still read (see [`crate::shader_wires`]).
+/// projection used by `ValidateAsset`'s JSON report, and the shaders whose
+/// files a validation must still read (see [`crate::shader_wires`]).
 pub(crate) fn usd_physics_facts_with_control_info(
     view: &StageView<'_>,
 ) -> Result<
     (
         H,
         Vec<serde_json::Value>,
-        Vec<lunco_usd_sim_shader::wires::UndeclaredWire>,
+        lunco_usd_sim_shader::wires::StageShaderWires,
     ),
     String,
 > {
@@ -126,7 +126,7 @@ pub(crate) fn usd_physics_facts_with_control_info(
     lunco_usd_sim_authoring::append_gear_drive_facts(view, &mut facts);
     lunco_usd_sim_authoring::append_wheel_attachment_facts(view, &mut facts);
     let (bindings, info) = control_binding_facts(view);
-    let wires = lunco_usd_sim_shader::wires::stage_shader_wires(view, &view.prim_paths())?;
+    let mut wires = lunco_usd_sim_shader::wires::stage_shader_wires(view, &view.prim_paths())?;
     if let H::Map(entries) = &mut facts {
         entries.push(("runtime_connections".to_string(), H::Array(Vec::new())));
         entries.push(("runtime_joints".to_string(), H::Array(Vec::new())));
@@ -135,14 +135,18 @@ pub(crate) fn usd_physics_facts_with_control_info(
         entries.push(("shader_interfaces".to_string(), H::Array(Vec::new())));
         entries.push((
             "shader_prim_wires".to_string(),
-            crate::shader_wires::shader_prim_facts(wires.shader_prims),
+            crate::shader_wires::shader_prim_facts(std::mem::take(&mut wires.shader_prims)),
         ));
         entries.push((
             crate::shader_wires::PARAMETER_WIRES.to_string(),
             H::Array(Vec::new()),
         ));
+        entries.push((
+            crate::shader_wires::STAGE_ERRORS.to_string(),
+            H::Array(Vec::new()),
+        ));
     }
-    Ok((facts, info, wires.undeclared))
+    Ok((facts, info, wires))
 }
 
 /// Add the domain owner selected by the same composed-USD classifier used by

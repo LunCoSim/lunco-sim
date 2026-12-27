@@ -44,7 +44,8 @@
 //!                connected_attributes[], connections[], reals, epoch_jd } ],
 //!   stand_in_lights: [ #{ path, targets: [ #{ path, exists, volume } ] } ],
 //!   volume_lights: [ #{ path, volume, authored_inputs[] } ],
-//!   atmospheres: [ #{ path, type, body_id, textured } ],
+//!   atmospheres: [ #{ path, enabled, body_id, body_has_air } ],
+//!   flat_domes: [ path ],
 //!   site_gravity_anchors: [ #{ path, body_id, body_valid } ],
 //!   celestial_bodies: [ #{ path, body_id, body_id_valid } ],
 //!   mass_inertia: [ #{ path, diagonal_inertia_authored, principal_axes_authored } ],
@@ -651,6 +652,13 @@ fn armature_facts(reader: &StageView<'_>, joint_paths: &[SdfPath]) -> Vec<H> {
         .collect()
 }
 
+/// Whether the registry gives a body air.
+fn has_air(body: i32) -> bool {
+    lunco_celestial::CelestialBodyRegistry::default_system()
+        .get(body)
+        .is_some_and(|body| body.air.is_some())
+}
+
 /// The site anchor selects body-surface gravity, so lint needs to compare its
 /// body identity with the composed celestial declarations. Keep value
 /// extraction beside the other composed-stage facts; the Rhai policy owns the
@@ -678,6 +686,7 @@ fn site_gravity_facts(reader: &StageView<'_>, paths: &[SdfPath]) -> (Vec<H>, Vec
                     body_id.map(|id| H::Int(i64::from(id))).unwrap_or(H::Unit),
                 ),
                 ("body_valid", H::Bool(body_id.is_some_and(|id| id != 0))),
+                ("body_has_air", H::Bool(body_id.is_some_and(has_air))),
             ])]
         })
         .unwrap_or_default();
@@ -1129,6 +1138,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
     let mut stand_in_lights: Vec<H> = Vec::new();
     let mut volume_lights: Vec<H> = Vec::new();
     let mut atmospheres: Vec<H> = Vec::new();
+    let mut flat_domes: Vec<H> = Vec::new();
     let is_volume = |prim: &SdfPath| {
         matches!(
             reader.bound_terminal(prim),
@@ -1151,20 +1161,25 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
             ]));
         }
         if reader.has_api_schema(p, "LunCoAtmosphereAPI") {
+            let body_id = reader.value::<i32>(p, "lunco:atmosphere:body");
             atmospheres.push(H::map([
                 ("path", H::str(p.to_string())),
-                ("type", H::str(reader.type_name(p).unwrap_or_default())),
                 (
-                    "body_id",
-                    reader
-                        .value::<i32>(p, "lunco:atmosphere:body")
-                        .map_or(H::Unit, |id| H::Int(i64::from(id))),
+                    "enabled",
+                    H::Bool(
+                        reader
+                            .boolean(p, "lunco:atmosphere:enabled")
+                            .unwrap_or(true),
+                    ),
                 ),
-                (
-                    "textured",
-                    H::Bool(reader.has_authored_attribute(p, "inputs:texture:file")),
-                ),
+                ("body_id", body_id.map_or(H::Unit, |id| H::Int(id.into()))),
+                ("body_has_air", H::Bool(body_id.is_some_and(has_air))),
             ]));
+        }
+        if reader.type_name(p).as_deref() == Some("DomeLight")
+            && !reader.has_authored_attribute(p, "inputs:texture:file")
+        {
+            flat_domes.push(H::str(p.to_string()));
         }
         let stands_for = reader.rel_targets(p, "lunco:light:standsFor");
         if !stands_for.is_empty() {
@@ -1759,6 +1774,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
         ("stand_in_lights", H::Array(stand_in_lights)),
         ("volume_lights", H::Array(volume_lights)),
         ("atmospheres", H::Array(atmospheres)),
+        ("flat_domes", H::Array(flat_domes)),
         ("site_gravity_anchors", H::Array(site_gravity_anchors)),
         ("celestial_bodies", H::Array(celestial_bodies)),
         ("vehicle_parts", H::Array(vehicle_parts)),

@@ -23,11 +23,6 @@ def Xform "SkyTest" (
     )
     {
     }
-    def DomeLight "Sky" (
-        prepend references = @lunco://lighting/earth_sky.usda@</EarthSky>
-    )
-    {
-    }
     def Scope "Looks"
     {
         def Material "Mirror"

@@ -1,16 +1,10 @@
-//!@capability lunco.volume-depth.v1
-//!@capability lunco.volume-resolution.v1
 //!@capability lunco.medium.v1
-import bevy_pbr::air::haze::premultiplied_through_air;
-import bevy_pbr::render::{mesh_functions, forward_io::VertexOutput, mesh_view_bindings::view};
-@if((DEPTH_PREPASS))
-import super::volume_resolution::volume_scene_depth;
-import super::volume_resolution::{volume_frag_coord, volume_march_start};
-import bevy_pbr::render::view_transformations::{frag_coord_to_ndc, position_ndc_to_world};
 import super::cloud_light::{MULTIPLE_SCATTERING_SMOKE, even_phase, phase_function, scattered_light};
 import super::medium::MediumSample;
 import super::smoke_field::{CLOCK_S, Smoke, SmokePoint, cloud, is_there, reach_now, sheet_glow, sheet_height, shrink, swelling, thickest};
 import super::sun_direction::{scene_sun, sun_in_object, sun_in_site, sun_past_objects};
+import super::volume::{VolumeLight, VolumeRay, no_light};
+import super::volume_resolution::volume_march_start;
 
 //! Dust, steam or vapour that swells out of one place on a surface, drawn by marching
 //! each pixel's ray through a Cylinder on Y of radius `bound_m` and height `top_m`, in
@@ -29,12 +23,11 @@ import super::sun_direction::{scene_sun, sun_in_object, sun_in_site, sun_past_ob
 //! deep cloud scatters light many times, so this small loss makes it brown.
 //!
 //! The path tracer reads the cloud and the sheet of flame on the ground through `medium_at`,
-//! and lights the cloud with that flame and with the lights and the sky of the scene. The
-//! fragment is the raster picture of the same cloud, lit as `cloud_light.wesl` says: by the
+//! and lights the cloud with that flame and with the lights and the sky of the scene.
+//! `light_along` is the raster picture of the same cloud, lit as `cloud_light.wesl` says: by the
 //! scene's Sun, less what the cloud, the surface and opaque objects take of it, and by the
 //! sky, as `sky_share` of the Sun while it is up at the site. The flame's light in the cloud
-//! is `fire_luminance_cd_m2` as far as the flame reaches. Output is luminance in cd/m2 times
-//! the camera's exposure, with the light from behind that the cloud stops in alpha.
+//! is `fire_luminance_cd_m2` as far as the flame reaches.
 
 //!@ui      level 0 1 "Amount of cloud (driven)"
 //!@default level           0.0
@@ -114,53 +107,33 @@ fn medium_at(position: vec3<f32>, m: Material) -> MediumSample {
 
 fn medium_majorant(m: Material) -> f32 { return thickest(smoke_of(m)); }
 
-@fragment
-fn fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    // Without the scene's depth the cloud would cover what stands in front of it.
-    @if((!DEPTH_PREPASS)) return vec4<f32>(0.0);
-    @if((DEPTH_PREPASS)) return shade(input, front, volume_scene_depth(input.position, 0u));
-}
-
-fn shade(input: VertexOutput, front: bool, depth: f32) -> vec4<f32> {
+fn light_along(ray: VolumeRay) -> VolumeLight {
     let smoke = smoke_of(mat);
-    if !is_there(smoke) { return vec4<f32>(0.0); }
-    let inverse = mesh_functions::get_local_from_world(input.instance_index);
-    let ndc = frag_coord_to_ndc(volume_frag_coord(input.position));
-    let near_world = position_ndc_to_world(vec3<f32>(ndc.xy, 1.0));
-    let orthographic = view.clip_from_view[3].w == 1.0;
-    let direction = normalize(select(near_world - view.world_position, -view.world_from_view[2].xyz, orthographic));
+    if !is_there(smoke) { return no_light(); }
     // Heights are counted from the Cylinder's lower face.
-    let raise = vec3<f32>(0.0, 0.5*mat.top_m, 0.0);
-    let eye = (inverse*vec4<f32>(near_world, 1.0)).xyz + raise;
-    let ray = normalize((inverse*vec4<f32>(direction, 0.0)).xyz);
-    // Reverse Z: zero is clear sky.
-    var solid = 1.0e30;
-    if depth > 0.0 { solid = dot((inverse*vec4<f32>(position_ndc_to_world(vec3<f32>(ndc.xy, depth)), 1.0)).xyz + raise - eye, ray); }
-    // One face of the bound draws the volume: the far one while the camera is inside it.
-    let within = dot(eye.xz, eye.xz) < mat.bound_m*mat.bound_m && eye.y > 0.0 && eye.y < mat.top_m;
-    if front == within { return vec4<f32>(0.0); }
+    let eye = ray.start + vec3<f32>(0.0, 0.5*mat.top_m, 0.0); let toward = ray.direction;
     // The samples are spent on the cylinder that holds the cloud as it is now.
     let reach = reach_now(smoke); let top = min(mat.top_m, 140.0*swelling(smoke));
     let start = eye.xz - vec2<f32>(mat.drift_x_m, mat.drift_z_m);
-    let a = max(dot(ray.xz, ray.xz), 1.0e-9); let b = dot(start, ray.xz); let c = dot(start, start) - reach*reach;
+    let a = max(dot(toward.xz, toward.xz), 1.0e-9); let b = dot(start, toward.xz); let c = dot(start, start) - reach*reach;
     let h = b*b - a*c;
-    if h <= 0.0 { return vec4<f32>(0.0); }
-    let y = select(-1.0, 1.0, ray.y >= 0.0)*max(abs(ray.y), 1.0e-6);
+    if h <= 0.0 { return no_light(); }
+    let y = select(-1.0, 1.0, toward.y >= 0.0)*max(abs(toward.y), 1.0e-6);
     let y0 = -eye.y/y; let y1 = (top - eye.y)/y;
     let from_m = max(0.0, max((-b - sqrt(h))/a, min(y0, y1)));
-    let to_m = min(solid, min((-b + sqrt(h))/a, max(y0, y1)));
-    if to_m <= from_m { return vec4<f32>(0.0); }
+    let to_m = min(ray.solid_m, min((-b + sqrt(h))/a, max(y0, y1)));
+    if to_m <= from_m { return no_light(); }
 
-    let sun = scene_sun(); let to_sun = sun_in_object(sun, inverse);
+    let sun = scene_sun(); let to_sun = sun_in_object(sun, ray.local_from_world);
     // The surface under the cloud stops the Sun once it is behind it.
     let open = smoothstep(-0.02, 0.05, to_sun.y);
     let sky = sun.illuminance*mat.sky_color*mat.sky_share*clamp(3.0*sun_in_site(sun, mat.site_frame_rotation).y + 0.25, 0.0, 1.0);
     let fire = mat.fire_color*mat.fire_luminance_cd_m2;
-    let onward = dot(direction, sun.direction);
+    let onward = dot(ray.world_direction, sun.direction);
     let n = clamp(mat.steps, 8.0, 128.0); let d = (to_m - from_m)/n;
-    var at = from_m + d*volume_march_start(input.position, jitter(input.position.xy), smoke.turns*CLOCK_S); var light = vec3<f32>(0.0); var clear = 1.0;
+    var at = from_m + d*volume_march_start(ray.pixel, jitter(ray.pixel), smoke.turns*CLOCK_S); var light = vec3<f32>(0.0); var clear = 1.0;
     for (var i = 0.0; i < n; i += 1.0) {
-        let p = eye + ray*at; let g = cloud(p, smoke);
+        let p = eye + toward*at; let g = cloud(p, smoke);
         if g.extinction > 0.0 {
             // Cloud between the point and the Sun, over three looks, each twice as long as the
             // one before: one look alone gives shade with hard, straight edges. Deep in the
@@ -169,7 +142,7 @@ fn shade(input: VertexOutput, front: bool, depth: f32) -> vec4<f32> {
             if clear > 0.2 && open > 0.0 {
                 var shaded = 0.0; var away = 0.0; var stretch = 8.0/shrink(smoke);
                 for (var j = 0; j < 3; j += 1) { away += stretch; shaded += cloud(p + to_sun*away, smoke).extinction*stretch; stretch *= 2.0; }
-                direct = open*exp(-shaded)*sun_past_objects(sun, near_world + direction*at, input.position.xy);
+                direct = open*exp(-shaded)*sun_past_objects(sun, ray.world_start + ray.world_direction*at, ray.pixel);
             }
             let far = dust(g, mat); let albedo = mix(mat.near_albedo, mat.far_albedo, far);
             let spread = clamp(mix(mat.near_asymmetry, mat.far_asymmetry, far), -0.95, 0.95);
@@ -185,13 +158,11 @@ fn shade(input: VertexOutput, front: bool, depth: f32) -> vec4<f32> {
         at += d;
     }
     // The sheet of flame on the ground, seen through what cloud lies in front of it.
-    if mat.splash_m > 1.0 && ray.y < -0.01 && clear > 0.03 {
-        let to_ground = (0.6 - eye.y)/ray.y; let ground = eye + ray*to_ground;
-        if to_ground > 0.0 && solid > to_ground - 4.0 {
-            light += sheet_glow(ground.xz, smoke)*sheet_height(length(ground.xz))/max(-ray.y, 0.25)*clear;
+    if mat.splash_m > 1.0 && toward.y < -0.01 && clear > 0.03 {
+        let to_ground = (0.6 - eye.y)/toward.y; let ground = eye + toward*to_ground;
+        if to_ground > 0.0 && ray.solid_m > to_ground - 4.0 {
+            light += sheet_glow(ground.xz, smoke)*sheet_height(length(ground.xz))/max(-toward.y, 0.25)*clear;
         }
     }
-    // The middle of the marched part stands for all of it in the air before it.
-    let middle = near_world + 0.5*(from_m + to_m)*direction;
-    return premultiplied_through_air(vec4<f32>(light*view.exposure, 1.0 - clear), middle);
+    return VolumeLight(light, 1.0 - clear, 0.5*(from_m + to_m));
 }

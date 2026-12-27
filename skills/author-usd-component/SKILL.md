@@ -437,9 +437,8 @@ Read: `diffuseColor`, `emissiveColor`, `metallic`, `roughness`, `normal`,
   `inputs:emissiveColor`; for one that must not emit light, keep that input black.
   `lunco:surface:additive` is reserved for authored additive glow surfaces and
   is not a substitute for unlit presentation.
-- The air of a body comes from its sky (`LunCoAtmosphereAPI`). A WESL volume calls
-  `premultiplied_through_air` of `bevy_pbr::air::haze` on its result, as
-  `mist.wesl` does, to stand in that air like a mesh.
+- The air of a body comes from its sky (`LunCoAtmosphereAPI`). A volume on
+  `outputs:volume` stands in that air without more.
 - Another see-through volume round the camera or other volumes needs
   `token lunco:surface:drawOrder = "behind"`; otherwise it can cover the flames
   inside it. See

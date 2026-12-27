@@ -142,7 +142,7 @@ crates. Project declarations are generated from the schema source by
 | **`lunco-usd-bevy`** | Bevy USD adapter: `UsdProjectionPlugin` projects USD hierarchy, identities, transforms and material intent into Bevy entities/components in every host; the presentation-only `UsdVisualPlugin` adds meshes. Both build on `lunco-usd-bevy-stage` and the focused runtime projection mechanisms. Owns async projection orchestration while consuming mesh geometry from `lunco-usd-bevy-mesh` and installing the independent camera and light adapters. |
 | **`lunco-usd-bevy-mesh`** | Render-free USD visual mesh projection for built-in primitives, native `UsdGeomMesh`, `BasisCurves`/`NurbsCurves`, and `NurbsPatch`, including shared analytic primitive preparation with weak mesh lifetime, path-scoped quality invalidation and transient curve-view ownership. |
 | **`lunco-usd-bevy-animation`** | Render-free animation adapter (`UsdAnimationPlugin`): binds projected USD prims to the shared time domains, plans authored `timeSamples` topology, and samples transform/visibility/material intent using canonical-stage retained native transform queries. It depends on the core reader and visual scene contract, not on mesh projection. |
-| **`lunco-usd-bevy-light`** | UsdLux light and dome projection: authored light components, the computed sky of a body with air (`air_dome`), ambient-dome semantics, HDRI equirectangular-to-cubemap conversion, environment-camera binding, and light-owned live refresh from the generic scene info-change boundary. It is independent from the visual mesh projector. |
+| **`lunco-usd-bevy-light`** | UsdLux light and dome projection: authored light components, the computed sky of a body with air (`site_sky`), ambient-dome semantics, HDRI equirectangular-to-cubemap conversion, environment-camera binding, and light-owned live refresh from the generic scene info-change boundary. It is independent from the visual mesh projector. |
 | **`lunco-usd-bevy-diagnostics`** | Optional visual USD asset-failure and placeholder diagnostics: glTF fallback hiding, load-time replacement stubs, and labeled failure geometry. Installed by `lunco-usd-bevy-runtime`; kept separate from the visual projector. |
 | **`lunco-usd-avian-filters`** | Render-free USD/Avian collision-filter boundary: interprets standard `PhysicsFilteredPairsAPI` and `PhysicsCollisionGroup`, resolves body and exact source-collider endpoints through the shared contracts, owns transient joint-pair suppression, and installs the single Avian collision/contact hook. |
 | **`lunco-usd-avian-contracts`** | Shared USD/Avian ECS carriers, normalized joint-drive contract, and generic physics-projection lifecycle seam used by physics projection, runtime live edits, readiness, queries, and co-simulation; contains no stage traversal or projection systems. |
@@ -1021,7 +1021,7 @@ consumers do not compile animation systems unless they need them.
 Production UsdLux adapter for `DistantLight`, `DomeLight`, `SphereLight`, and
 `RectLight`. It owns the authored-light marker, ambient-dome aggregation, the
 CPU HDRI projection used by skybox/environment-map components, the computed sky
-(`air_dome`, from the parameters and light of `lunco_environment::air`), and live dome
+(`site_sky`, from `lunco_celestial::air` and `lunco_environment::air`), and live dome
 refresh after consuming the generic scene info-change boundary. The package
 depends on the composed USD reader, the authoring owner's native schema registry
 for area calibration, and render intent, but not on the visual

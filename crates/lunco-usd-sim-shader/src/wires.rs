@@ -7,6 +7,7 @@
 //! reader.
 
 use lunco_materials::to_snake_case;
+use lunco_usd_bevy_stage::MaterialTerminal;
 use lunco_usd_bevy_stage::read::UsdReadObject;
 use openusd::sdf::Path as SdfPath;
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,11 +45,24 @@ pub struct UndeclaredWire {
     pub program: bool,
 }
 
-/// The wires of a stage that drive no shader parameter.
+/// Geometry drawn with a WESL shader. Only the shader file can say whether it
+/// fits the terminal that the material connects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DrawnShader {
+    pub geometry: String,
+    /// Identifier of the shader's `info:wesl:sourceAsset`.
+    pub source_asset: String,
+    /// The material connects `outputs:volume`.
+    pub volume: bool,
+}
+
+/// What a stage says of its WESL shaders that needs a reader: the wires that
+/// drive no shader parameter, and the shaders that geometry is drawn with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StageShaderWires {
     pub shader_prims: Vec<ShaderPrimWire>,
     pub undeclared: Vec<UndeclaredWire>,
+    pub drawn: Vec<DrawnShader>,
 }
 
 /// The parameters that a `Shader` prim declares, by their canonical name.
@@ -133,7 +147,7 @@ fn wesl_source(reader: &dyn UsdReadObject, shader: &SdfPath) -> Result<Option<St
         .filter(|source| !source.is_empty()))
 }
 
-/// Every wire of the stage that no shader reads.
+/// Every wire of the stage that no shader reads, and every shader in use.
 pub fn stage_shader_wires(
     reader: &dyn UsdReadObject,
     prims: &[SdfPath],
@@ -141,9 +155,6 @@ pub fn stage_shader_wires(
     let mut wires = StageShaderWires::default();
     for prim in prims {
         let connected = connected_inputs(reader, prim);
-        if connected.is_empty() {
-            continue;
-        }
         if reader.type_name(prim).as_deref() == Some("Shader") {
             let wesl = wesl_source(reader, prim)?.is_some();
             for (input, source) in connected {
@@ -165,12 +176,18 @@ pub fn stage_shader_wires(
             continue;
         }
         // A malformed binding is the projection's own diagnostic.
-        let Ok(Some(shader)) = reader.bound_shader(prim) else {
+        let Ok(Some(bound)) = reader.bound_terminal(prim) else {
             continue;
         };
+        let shader = bound.path;
         let Some(source_asset) = wesl_source(reader, &shader)? else {
             continue;
         };
+        wires.drawn.push(DrawnShader {
+            geometry: prim.to_string(),
+            source_asset: source_asset.clone(),
+            volume: bound.terminal == MaterialTerminal::Volume,
+        });
         let declared = declared_parameters(reader, &shader);
         let program = reader.has_api_schema(prim, "LunCoProgramAPI");
         for (input, source) in connected {

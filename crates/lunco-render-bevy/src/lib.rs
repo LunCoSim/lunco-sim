@@ -49,6 +49,7 @@ mod traced_functions;
 mod traced_media;
 mod traced_surfaces;
 mod volume_resolution;
+mod volume_stage;
 
 mod world_label;
 

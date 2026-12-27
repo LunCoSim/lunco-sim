@@ -1,16 +1,10 @@
-//!@capability lunco.volume-depth.v1
-//!@capability lunco.volume-resolution.v1
 //!@capability lunco.medium.v1
-import bevy_pbr::air::haze::premultiplied_through_air;
-import bevy_pbr::render::{mesh_functions, forward_io::VertexOutput, mesh_view_bindings::view};
-@if((DEPTH_PREPASS))
-import super::volume_resolution::volume_scene_depth;
-import super::volume_resolution::{volume_frag_coord, volume_march_start};
-import bevy_pbr::render::view_transformations::{frag_coord_to_ndc, position_ndc_to_world};
 import super::cloud_light::{MULTIPLE_SCATTERING_FOG, even_phase, phase_function, scattered_light};
 import super::medium::MediumSample;
 import super::mist_field::{Mist, fog, fog_reach};
 import super::sun_direction::{scene_sun, sun_in_object, sun_in_site, sun_past_objects};
+import super::volume::{VolumeLight, VolumeRay, no_light};
+import super::volume_resolution::volume_march_start;
 
 //! Fog off a hull with cold propellant behind its wall, drawn by marching each pixel's ray
 //! through a Cylinder on Y round the hull, in metres and without scale: radius `bound_m`,
@@ -27,11 +21,9 @@ import super::sun_direction::{scene_sun, sun_in_object, sun_in_site, sun_past_ob
 //! of visible light, so `albedo` is 1, and scatter it mostly onward: `asymmetry` 0.85.
 //!
 //! The path tracer reads the fog through `medium_at` and lights it with the lights and the
-//! sky of the scene. The fragment is the raster picture of the same fog, lit as
+//! sky of the scene. `light_along` is the raster picture of the same fog, lit as
 //! `cloud_light.wesl` says: by the scene's Sun, less what opaque objects take of it, and by
-//! the sky, whose light is `sky_share` of the Sun's while the Sun is up at the site. Output
-//! is luminance in cd/m2 times the camera's exposure, with the light from behind that the
-//! fog stops in alpha.
+//! the sky, whose light is `sky_share` of the Sun's while the Sun is up at the site.
 
 //!@ui      fog_per_m 0 2 "Light lost in each metre (driven)"
 //!@default fog_per_m       0.0
@@ -105,56 +97,36 @@ fn medium_at(position: vec3<f32>, m: Material) -> MediumSample {
 
 fn medium_majorant(m: Material) -> f32 { return max(m.fog_per_m, 0.0); }
 
-@fragment
-fn fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    // Without the scene's depth the fog would cover what stands in front of it.
-    @if((!DEPTH_PREPASS)) return vec4<f32>(0.0);
-    @if((DEPTH_PREPASS)) return shade(input, front, volume_scene_depth(input.position, 0u));
-}
-
-fn shade(input: VertexOutput, front: bool, depth: f32) -> vec4<f32> {
-    if mat.fog_per_m < 0.003 || mat.layer_m <= 0.0 { return vec4<f32>(0.0); }
-    let inverse = mesh_functions::get_local_from_world(input.instance_index);
-    let ndc = frag_coord_to_ndc(volume_frag_coord(input.position));
-    let near_world = position_ndc_to_world(vec3<f32>(ndc.xy, 1.0));
-    let orthographic = view.clip_from_view[3].w == 1.0;
-    let direction = normalize(select(near_world - view.world_position, -view.world_from_view[2].xyz, orthographic));
+fn light_along(ray: VolumeRay) -> VolumeLight {
+    if mat.fog_per_m < 0.003 || mat.layer_m <= 0.0 { return no_light(); }
     // Heights are counted from the lower end of the wall.
-    let up_to_wall = raise(mat); let mist = mist_of(mat);
-    let eye = (inverse*vec4<f32>(near_world, 1.0)).xyz + up_to_wall;
-    let ray = normalize((inverse*vec4<f32>(direction, 0.0)).xyz);
-    // Reverse Z: zero is clear sky.
-    var solid = 1.0e30;
-    if depth > 0.0 { solid = dot((inverse*vec4<f32>(position_ndc_to_world(vec3<f32>(ndc.xy, depth)), 1.0)).xyz + up_to_wall - eye, ray); }
-    // One face of the bound draws the volume: the far one while the camera is inside it.
-    let within = dot(eye.xz, eye.xz) < mat.bound_m*mat.bound_m && eye.y > -mat.below_m && eye.y < mat.wall_m;
-    if front == within { return vec4<f32>(0.0); }
+    let mist = mist_of(mat); let eye = ray.start + raise(mat); let toward = ray.direction;
     // The samples are spent where there can be fog.
     let outer = min(mat.bound_m, fog_reach(mist));
-    let a = max(dot(ray.xz, ray.xz), 1.0e-9); let b = dot(eye.xz, ray.xz); let c = dot(eye.xz, eye.xz) - outer*outer;
+    let a = max(dot(toward.xz, toward.xz), 1.0e-9); let b = dot(eye.xz, toward.xz); let c = dot(eye.xz, eye.xz) - outer*outer;
     let h = b*b - a*c;
-    if h <= 0.0 { return vec4<f32>(0.0); }
-    let y = select(-1.0, 1.0, ray.y >= 0.0)*max(abs(ray.y), 1.0e-6);
+    if h <= 0.0 { return no_light(); }
+    let y = select(-1.0, 1.0, toward.y >= 0.0)*max(abs(toward.y), 1.0e-6);
     let y0 = (-mat.below_m - eye.y)/y; let y1 = (mat.wall_m - eye.y)/y;
     let from_m = max(0.0, max((-b - sqrt(h))/a, min(y0, y1)));
-    let to_m = min(solid, min((-b + sqrt(h))/a, max(y0, y1)));
-    if to_m <= from_m { return vec4<f32>(0.0); }
+    let to_m = min(ray.solid_m, min((-b + sqrt(h))/a, max(y0, y1)));
+    if to_m <= from_m { return no_light(); }
 
-    let sun = scene_sun(); let to_sun = sun_in_object(sun, inverse);
+    let sun = scene_sun(); let to_sun = sun_in_object(sun, ray.local_from_world);
     let up = clamp(3.0*sun_in_site(sun, mat.site_frame_rotation).y + 0.25, 0.0, 1.0);
     let spread = clamp(mat.asymmetry, -0.95, 0.95);
-    let phase = phase_function(spread, dot(direction, sun.direction));
+    let phase = phase_function(spread, dot(ray.world_direction, sun.direction));
     let sky = scattered_light(mat.albedo, spread, sun.illuminance*mat.sky_color*mat.sky_share*up, even_phase(), MULTIPLE_SCATTERING_FOG);
     let sunlight = scattered_light(mat.albedo, spread, sun.illuminance*up, phase, MULTIPLE_SCATTERING_FOG);
     let n = clamp(mat.steps, 8.0, 128.0); let d = (to_m - from_m)/n;
-    var at = from_m + d*volume_march_start(input.position, jitter(input.position.xy),
+    var at = from_m + d*volume_march_start(ray.pixel, jitter(ray.pixel),
         mist.fallen_m); var light = vec3<f32>(0.0); var clear = 1.0;
     for (var i = 0.0; i < n; i += 1.0) {
-        let p = eye + ray*at; let g = fog(p, mist);
+        let p = eye + toward*at; let g = fog(p, mist);
         if g > 0.0 {
             // Brighter on the side that faces the Sun: the fog shades itself.
             let side = dot(vec3<f32>(p.x, 0.0, p.z)/max(length(p.xz), 1.0e-3), to_sun);
-            let direct = (0.5 + 0.5*smoothstep(-0.5, 0.6, side))*sun_past_objects(sun, near_world + direction*at, input.position.xy);
+            let direct = (0.5 + 0.5*smoothstep(-0.5, 0.6, side))*sun_past_objects(sun, ray.world_start + ray.world_direction*at, ray.pixel);
             let part = 1.0 - exp(-g*d);
             light += (sunlight*direct + sky)*part*clear;
             clear *= 1.0 - part;
@@ -162,7 +134,5 @@ fn shade(input: VertexOutput, front: bool, depth: f32) -> vec4<f32> {
         }
         at += d;
     }
-    // The middle of the marched part stands for all of it in the air before it.
-    let middle = near_world + 0.5*(from_m + to_m)*direction;
-    return premultiplied_through_air(vec4<f32>(light*view.exposure, 1.0 - clear), middle);
+    return VolumeLight(light, 1.0 - clear, 0.5*(from_m + to_m));
 }

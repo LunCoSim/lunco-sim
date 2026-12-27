@@ -41,6 +41,7 @@ fn body(name: &str, ephemeris_id: i32, radius_m: f64) -> lunco_celestial::regist
         soi_radius_m: None,
         parent_id: None,
         iau: None,
+        air: None,
     }
 }
 

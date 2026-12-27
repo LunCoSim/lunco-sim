@@ -12,6 +12,16 @@ def Xform "AirTest" (
 {
     over "Looks"
     {
+        def Material "WeslBlack"
+        {
+            token outputs:surface.connect = </AirTest/Looks/WeslBlack/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/lit_black.wesl@
+                token outputs:surface
+            }
+        }
         def Material "HalfBlack"
         {
             token outputs:surface
@@ -39,6 +49,17 @@ def Xform "AirTest" (
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         rel material:binding = </AirTest/Looks/HalfBlack>
     }
+    def Cube "WeslBoard" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Board10 again for the camera Wesl, 20 km aside, drawn by a lit WESL shader."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (-20000.0, 2.0, -10000.0)
+        float3 xformOp:scale = (520.0, 520.0, 100.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </AirTest/Looks/WeslBlack>
+    }
     def Cube "Ground" (
         prepend apiSchemas = ["MaterialBindingAPI"]
         doc = "40 km wide, behind the other cameras. The middle of its upper face is on the datum, which lies 392 m under the horizontal plane there."
@@ -57,6 +78,16 @@ def Xform "AirTest" (
         double3 xformOp:translate = (0.0, 2.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         double3 lunco:cameraLookAt = (12.2785, 2.0, -100.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.1, 200000.0)
+    }
+    def Camera "Wesl" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (-20000.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (-20000.0, 2.0, -100.0)
         float focalLength = 35.0
         float2 clippingRange = (0.1, 200000.0)
     }

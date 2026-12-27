@@ -392,9 +392,6 @@
      "/SurfaceTest/Looks/GlowBall/Shader.info:wesl:sourceAsset",
      "/SurfaceTest/Looks/Holed/Shader.info:wesl:sourceAsset"
     ],
-    "assets/scenes/tests/path_traced_vacuum/path_traced_vacuum.usda": [
-     "/AirTest/Looks/Smoke/Shader.info:wesl:sourceAsset"
-    ],
     "assets/scenes/tests/path_traced_surface_refused/path_traced_surface_refused.usda": [
      "/SurfaceRefused/Looks/BlockReader/Shader.info:wesl:sourceAsset",
      "/SurfaceRefused/Looks/Fine/Shader.info:wesl:sourceAsset",
@@ -410,6 +407,9 @@
      "/UniformMedium/Looks/HazeBack/Shader.info:wesl:sourceAsset",
      "/UniformMedium/Looks/Nothing/Shader.info:wesl:sourceAsset"
     ],
+    "assets/scenes/tests/path_traced_vacuum/path_traced_vacuum.usda": [
+     "/AirTest/Looks/Smoke/Shader.info:wesl:sourceAsset"
+    ],
     "assets/scenes/tests/plume_depth_occlusion.usda": [
      "/Engine/Exhaust/Looks/Flame_Mat/Surface.info:wesl:sourceAsset",
      "/Engine/Opaque/Surface.info:wesl:sourceAsset"
@@ -421,6 +421,9 @@
      "/SurfaceTest/Looks/Cells/Shader.info:wesl:sourceAsset",
      "/SurfaceTest/Looks/Function/Shader.info:wesl:sourceAsset",
      "/SurfaceTest/Looks/Glow/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/scenes/tests/raster_vacuum/raster_vacuum.usda": [
+     "/AirTest/Looks/WeslBlack/Shader.info:wesl:sourceAsset"
     ],
     "assets/scenes/tests/regolith_detail_edges.usda": [
      "/RegolithDetailEdges/Looks/Detail/Shader.info:wesl:sourceAsset"
@@ -485,6 +488,13 @@
     "assets/scenes/tests/vertex_shadow_alignment.usda": [
      "/VertexShadowAlignment/Looks/Caster/Shader.info:wesl:sourceAsset",
      "/VertexShadowAlignment/Looks/Receiver/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/scenes/tests/volume_contract.usda": [
+     "/VolumeContract/Looks/Fine/Shader.info:wesl:sourceAsset",
+     "/VolumeContract/Looks/NoFunction/Shader.info:wesl:sourceAsset",
+     "/VolumeContract/Looks/OnSurface/Shader.info:wesl:sourceAsset",
+     "/VolumeContract/Looks/OwnFragment/Shader.info:wesl:sourceAsset",
+     "/VolumeContract/Looks/ReadsDepth/Shader.info:wesl:sourceAsset"
     ],
     "assets/scenes/tests/volume_resolution.usda": [
      "/VolumeResolution/Looks/Air/Shader.info:wesl:sourceAsset",

@@ -60,7 +60,8 @@ pub use regolith_detail::RegolithDetail;
 pub const SHADER_DIAGNOSTIC_PRODUCER: &str = "shader-render";
 
 pub use shader_stage::{
-    ShaderStage, ShaderStageError, source_line, validate_shader_stage, validate_shader_syntax,
+    ShaderStage, ShaderStageError, VOLUME_FUNCTION, declares_volume, source_line,
+    validate_shader_stage, validate_shader_syntax,
 };
 pub use surface::SURFACE_FUNCTION_CAPABILITY;
 pub use vertex::{

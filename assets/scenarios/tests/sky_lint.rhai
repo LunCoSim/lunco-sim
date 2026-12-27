@@ -1,12 +1,14 @@
 import "lunco://scripting/tools/asset_preflight" as preflight;
 
-// A computed sky needs a site on the body that has the air. The dome of the first
-// fixture and the sky asset itself are correct and are not reported.
+// A scene states its air on its root, and a flat scene names the body there. The dome with a picture in the first
+// fixture is correct, and so are the flat lights of the scenes without air.
 const EXPECTED = #{
-    "lunco://scenes/fixtures/sky_on_earth.usda": ["/Site/NoDome sky-not-a-dome error"],
-    "lunco://scenes/fixtures/sky_on_moon.usda": ["/Site/Sky sky-of-another-body warning", "/Site/Sky sky-with-texture error"],
-    "lunco://scenes/fixtures/sky_without_site.usda": ["/Site/Sky sky-without-site warning"],
-    "lunco://lighting/earth_sky.usda": [],
+    "lunco://scenes/fixtures/sky_on_earth.usda": ["/Site/Elsewhere air-not-on-root error", "/Site/Fill air-with-flat-light warning"],
+    "lunco://scenes/fixtures/sky_on_moon.usda": ["/Site air-on-airless-body warning"],
+    "lunco://scenes/fixtures/sky_disabled.usda": [],
+    "lunco://scenes/fixtures/sky_flat.usda": ["/Track/Fill air-with-flat-light warning"],
+    "lunco://scenes/fixtures/sky_no_body.usda": ["/Track air-without-body error"],
+    "lunco://scenes/fixtures/sky_two_bodies.usda": ["/Site air-body-twice error"],
 };
 
 // The query prepares off the simulation thread. A headless run is not paced to
@@ -39,7 +41,7 @@ fn on_tick(me, ctx) {
     this.done = true;
     let checks = [];
     for path in EXPECTED.keys() {
-        let found = this.preflight.reports[path].findings.filter(|f| f.rule.starts_with("sky-"))
+        let found = this.preflight.reports[path].findings.filter(|f| f.rule.starts_with("air-"))
             .map(|f| f.subject + " " + f.rule + " " + f.severity);
         found.sort();
         checks.push(t_true(found == EXPECTED[path], path + ": " + found + ", expected " + EXPECTED[path]));

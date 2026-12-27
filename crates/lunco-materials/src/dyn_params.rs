@@ -327,13 +327,6 @@ impl ParamSchema {
     }
 }
 
-/// A mesh shader integrates a volume against the native opaque scene depth.
-pub const VOLUME_DEPTH_CAPABILITY: &str = "lunco.volume-depth.v1";
-
-/// A volume shader takes its pixel, depth and march start from
-/// `volume_resolution.wesl`, so it can be drawn into a smaller image.
-pub const VOLUME_RESOLUTION_CAPABILITY: &str = "lunco.volume-resolution.v1";
-
 /// Read optional shader features without assuming an asset path or one interface.
 pub fn shader_capabilities(wgsl: &str) -> std::collections::BTreeSet<String> {
     wgsl.lines()

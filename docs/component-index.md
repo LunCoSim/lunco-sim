@@ -155,8 +155,8 @@ so it does not contain scene geometry or provide ambient lighting. Its shader
 inputs are intentionally un-authored: WESL defaults are shared with
 `sandbox_scene.usda`.
 
-`lunco://lighting/earth_sky.usda` is the sky of the Earth: a `DomeLight` with
-`LunCoAtmosphereAPI` that both renderers show and light the scene with. See
+The sky and the haze of the Earth are no component: a scene whose site is on the Earth
+has them. See
 [the sky of a body with air](architecture/50-usd-driven-visuals.md#the-sky-of-a-body-with-air).
 
 `power_bus.usda` is a passive USD bus/membership node. `descent_guidance.usda` is the shipped powered-descent

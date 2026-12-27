@@ -1,0 +1,18 @@
+#usda 1.0
+(
+    defaultPrim = "Track"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+)
+
+def Xform "Track" (
+    doc = "Lint fixture: a flat scene in the air of the Earth, with a flat light over its sky."
+    prepend apiSchemas = ["LunCoAtmosphereAPI"]
+)
+{
+    int lunco:atmosphere:body = 399
+    def DomeLight "Fill"
+    {
+        float inputs:intensity = 1.0
+    }
+}

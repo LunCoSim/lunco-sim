@@ -189,12 +189,13 @@ runtime prim or caching an entity id.
   pass, so there is no radius, culling volume, collision surface, or mesh
   vertex shader to maintain. Use `UsdLuxDomeLight` for a textured environment
   light; it is a separate lighting contract.
-- **A site on the Earth gets its sky by one reference:** `def DomeLight "Sky"
-  (prepend references = @lunco://lighting/earth_sky.usda@</EarthSky>)`. It needs
-  `LunCoAnchorAPI` with body 399 on the root and the shared Sun, follows both and
-  the camera's height, and lights the scene in both renderers. Distant ground
-  fades into this sky without a haze shell; `lunco:atmosphere:turbidity` sets how
-  soon. Do not add a haze volume of your own, or the air is drawn twice.
+- **A site on the Earth has its sky and haze already.** Give the root `LunCoAnchorAPI`
+  with body 399 and use the shared Sun; add no sky, haze volume or fill light. For a
+  hazy day apply `LunCoAtmosphereAPI` to the same root and author
+  `lunco:atmosphere:turbidity`; for a studio without air author
+  `lunco:atmosphere:enabled = false`. A flat scene (no `LunCoAnchorAPI`, gravity from
+  its `PhysicsScene`), such as a test track, applies `LunCoAtmosphereAPI` to its root
+  and authors `lunco:atmosphere:body = 399`; its Sun stands where its rotation says.
 - For a fixed catalogue backdrop, prepare `engine/celestial/stars` in Data &
   libraries and reference `lunco://components/environment/catalogue_sky.usda`.
   Check the sky across the +Z meridian and with the camera translated.

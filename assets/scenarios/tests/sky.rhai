@@ -2,7 +2,7 @@
 // The sky of the Earth, computed from its air. Three scenes run this file:
 //   sky_raster         an Earth site, drawn by the rasterizer
 //   sky_path_traced    the same scene, path traced
-//   sky_moon           negative case: the same dome at a site on the Moon
+//   sky_moon           negative case: the same scene at a site on the Moon, which has no air
 //
 // The Sun's elevation comes from the date and the place. JPL Horizons gives
 // 37.02 degrees at the authored epoch (see sun_from_site_epoch.rhai). The other
@@ -75,9 +75,9 @@ fn judge(step, picture) {
     print("sky " + this.backend + " " + step.name + ": picture " + picture.mean_rgb + " lit " + picture.lit_fraction + ", " + answer);
     let rgb = picture.mean_rgb;
     if step.name == "moon" {
-        this.check(answer.authored, "the scene has the dome");
+        this.check(!answer.air, "a site on the Moon has no air");
         this.check(answer.sky == (), "a site on the Moon has no sky: " + answer.sky);
-        this.check(answer.problem != () && answer.problem.code == "sky-of-another-body", "the reason is named: " + answer.problem);
+        this.check(answer.problem == (), "a body without air is no problem: " + answer.problem);
         this.check(picture.mean_luma < 0.01, "the Moon's sky is black: " + picture.mean_luma);
         return;
     }

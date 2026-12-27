@@ -1,0 +1,136 @@
+#usda 1.0
+(
+    defaultPrim = "VolumeContract"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Four spheres whose shaders are not made for their output of the material, and one fog that is."
+)
+
+def Xform "VolumeContract" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/volume_contract.rhai@
+    }
+    def Scope "Looks"
+    {
+        def Material "OwnFragment"
+        {
+            token outputs:volume.connect = </VolumeContract/Looks/OwnFragment/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/volume_with_fragment.wesl@
+                token outputs:volume
+            }
+        }
+        def Material "NoFunction"
+        {
+            token outputs:volume.connect = </VolumeContract/Looks/NoFunction/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/volume_without_function.wesl@
+                token outputs:volume
+            }
+        }
+        def Material "OnSurface"
+        {
+            token outputs:surface.connect = </VolumeContract/Looks/OnSurface/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                token outputs:surface
+            }
+        }
+        def Material "ReadsDepth"
+        {
+            token outputs:surface.connect = </VolumeContract/Looks/ReadsDepth/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/surface_reads_depth.wesl@
+                token outputs:surface
+            }
+        }
+        def Material "Fine"
+        {
+            token outputs:volume.connect = </VolumeContract/Looks/Fine/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                token outputs:volume
+            }
+        }
+    }
+    def Sphere "OwnFragment" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1.0
+        double3 xformOp:translate = (-6.0, 0.0, -12.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </VolumeContract/Looks/OwnFragment>
+    }
+    def Sphere "NoFunction" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1.0
+        double3 xformOp:translate = (-3.0, 0.0, -12.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </VolumeContract/Looks/NoFunction>
+    }
+    def Sphere "OnSurface" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1.0
+        double3 xformOp:translate = (0.0, 0.0, -12.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </VolumeContract/Looks/OnSurface>
+    }
+    def Sphere "ReadsDepth" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1.0
+        double3 xformOp:translate = (3.0, 0.0, -12.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </VolumeContract/Looks/ReadsDepth>
+    }
+    def Sphere "Fine" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1.0
+        double3 xformOp:translate = (6.0, 0.0, -12.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </VolumeContract/Looks/Fine>
+    }
+    def Camera "View" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 lunco:cameraLookAt = (0.0, 0.0, -5.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 1000)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "View",
+        }
+    }
+}

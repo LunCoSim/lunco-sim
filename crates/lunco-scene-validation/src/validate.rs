@@ -63,9 +63,9 @@ pub struct ValidationReport {
     #[serde(skip)]
     pub(crate) scripts: Vec<String>,
     /// Wires that need their shader file before the lint policy runs (see
-    /// [`crate::shader_wires::read_parameters`]).
+    /// [`crate::shader_wires::read_shaders`]).
     #[serde(skip)]
-    pub(crate) undeclared_shader_wires: Vec<lunco_usd_sim_shader::wires::UndeclaredWire>,
+    pub(crate) shader_wires: lunco_usd_sim_shader::wires::StageShaderWires,
 }
 
 impl ValidationReport {
@@ -83,7 +83,7 @@ impl ValidationReport {
             sysml_analysis: None,
             shaders: Vec::new(),
             scripts: Vec::new(),
-            undeclared_shader_wires: Vec::new(),
+            shader_wires: Default::default(),
         }
     }
 
@@ -212,7 +212,7 @@ fn validate_asset_with_policy(
     let (mut report, text) = validate_prepared_bytes(reference, &path, bytes, recipe, companions);
     if let Some(hooks) = authored_policy {
         let root = twin_root.map(|scope| scope.root().to_path_buf());
-        bevy::tasks::futures_lite::future::block_on(crate::shader_wires::read_parameters(
+        bevy::tasks::futures_lite::future::block_on(crate::shader_wires::read_shaders(
             &mut report,
             |shader| {
                 let file = native_asset_file(&shader, root.as_deref());
@@ -777,13 +777,13 @@ fn validate_usd_stage(mut report: ValidationReport, stage: &CanonicalStage) -> V
     // The physics projection the `lint.usd` rules read — the SAME complete facts
     // the live lint command hands them, including USD-sim gear drives, so a rule
     // cannot pass here and fire at load, or the reverse.
-    let (lint_facts, control_binding_info, undeclared_shader_wires) =
+    let (lint_facts, control_binding_info, shader_wires) =
         match crate::lint_command::usd_physics_facts_with_control_info(&view) {
             Ok(facts) => facts,
             Err(error) => return report.error(format!("native USD read failed: {error}")),
         };
     report.lint_facts = Some(lint_facts);
-    report.undeclared_shader_wires = undeclared_shader_wires;
+    report.shader_wires = shader_wires;
     #[cfg(not(target_arch = "wasm32"))]
     match crate::shader_check::stage_shaders(&view) {
         Ok(shaders) => report.shaders = shaders,

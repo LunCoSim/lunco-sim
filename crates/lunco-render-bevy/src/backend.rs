@@ -362,6 +362,28 @@ fn subject_name(prim: Option<&str>, name: Option<&Name>, entity: Entity) -> Stri
     }
 }
 
+/// `subject_name` for the systems that report about an entity. A part of a prim
+/// has the name of the prim.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct Subjects<'w, 's> {
+    prims: Query<'w, 's, &'static lunco_usd_bevy_scene::UsdPrimPath>,
+    names: Query<'w, 's, &'static Name>,
+    parents: Query<'w, 's, &'static ChildOf>,
+}
+
+impl Subjects<'_, '_> {
+    pub(crate) fn name(&self, entity: Entity) -> String {
+        let prim = std::iter::once(entity)
+            .chain(self.parents.iter_ancestors(entity))
+            .find_map(|entity| self.prims.get(entity).ok());
+        subject_name(
+            prim.map(|prim| prim.path.as_str()),
+            self.names.get(entity).ok(),
+            entity,
+        )
+    }
+}
+
 /// `subject_name` in the main World, for an entity of a render acknowledgement.
 /// A picture's camera is named by the authored camera whose view it takes.
 fn subject_in(world: &World, entity: Entity) -> String {
@@ -564,7 +586,7 @@ fn bind_backend(
         parents,
         local_lights,
         looks,
-        (media_functions, surface_functions, tracer_waits),
+        (media_functions, surface_functions, tracer_waits, rejected),
         (provenance, global_ids, instance_roots),
     ): (
         Query<(
@@ -614,6 +636,7 @@ fn bind_backend(
             Res<TracedFunctions<Media>>,
             Res<TracedFunctions<Surfaces>>,
             Res<TracerWaits>,
+            Query<&crate::shader_look::ShaderLookRejected>,
         ),
         (
             Query<&lunco_core::Provenance>,
@@ -746,6 +769,11 @@ fn bind_backend(
                 // An error that does not say which object it is about cannot
                 // be acted on in a scene of hundreds of meshes.
                 let subject = || named(entity);
+                // The error colour is no part of the scene.
+                if let Ok(rejected) = rejected.get(entity) {
+                    next.error = Some(rejected.0.clone());
+                    break;
+                }
                 let alpha = if let Some(custom) = custom {
                     let Some(surface) = custom_materials.get(&custom.0) else {
                         next.pending_reason =
