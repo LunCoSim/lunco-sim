@@ -24,6 +24,12 @@
 //! therefore has the height of one line in the stylesheet's `table-row` and
 //! `table-cell`, and cuts a text that is wider than its cell.
 //!
+//! A table with thousands of rows whose values keep changing names a second
+//! data source as `live`. The owner publishes the rows once, and to `live`
+//! only the fields that changed of the rows [`RuntimeUiTableViews`] lists as
+//! mounted, each under its row's `key`. A field given there replaces the
+//! row's own.
+//!
 //! Focus and selection belong to a row's key, so they stay with it through
 //! scrolling and republication until the row is gone. Every row is a control:
 //! it takes focus from Tab, the pointer and the View → HUD controls menu; Up,
@@ -103,8 +109,39 @@ struct TableParts {
     scrolled: f32,
     /// What only a tree has.
     tree: tree::TreeState,
+    /// The publication of `live` the places below come from.
+    live_revision: Option<u64>,
+    /// The place in `live` of each row it has values for, by key.
+    live: HashMap<String, usize>,
     /// The mounted rows no longer show the state above.
     stale: bool,
+}
+
+/// The keys of the rows each table has mounted, for an owner that publishes
+/// `live` values.
+#[derive(Resource, Default)]
+pub struct RuntimeUiTableViews(HashMap<(String, String), Vec<String>>);
+
+impl RuntimeUiTableViews {
+    /// The rows the table `table` of the surface with `namespace` has mounted.
+    pub fn keys(&self, namespace: &str, table: &str) -> &[String] {
+        self.0
+            .get(&(namespace.to_owned(), table.to_owned()))
+            .map_or(&[], Vec::as_slice)
+    }
+}
+
+/// A table that is gone has no rows in view.
+fn forget_table_view(
+    removed: On<Remove<TableParts>>,
+    tables: Query<&TableParts>,
+    mut views: ResMut<RuntimeUiTableViews>,
+) {
+    if let Ok(parts) = tables.get(removed.entity)
+        && let Some(table) = &parts.built_for
+    {
+        views.0.remove(&(parts.namespace.clone(), table.id.clone()));
+    }
 }
 
 struct MountedRow {
@@ -231,20 +268,22 @@ pub(super) fn validate_tables(surface: &RuntimeUiSurfaceDefinition) -> Result<()
         {
             return Err(format!("{at}: `row_action` must not be empty"));
         }
-        if let Some(tree) = &table.tree {
-            if table.row_action.is_none() {
-                return Err(format!("{at}: a tree needs a `row_action`"));
-            }
-            for name in std::iter::once(&tree.selected).chain(&tree.menus) {
-                if !surface
-                    .data_sources
-                    .iter()
-                    .any(|source| source.source == *name)
-                {
-                    return Err(format!(
-                        "{at}: `{name}` is not one of the surface's data_sources"
-                    ));
-                }
+        if table.tree.is_some() && table.row_action.is_none() {
+            return Err(format!("{at}: a tree needs a `row_action`"));
+        }
+        let tree = table.tree.iter();
+        let named = tree
+            .flat_map(|tree| std::iter::once(&tree.selected).chain(&tree.menus))
+            .chain(&table.live);
+        for name in named {
+            if !surface
+                .data_sources
+                .iter()
+                .any(|source| source.source == *name)
+            {
+                return Err(format!(
+                    "{at}: `{name}` is not one of the surface's data_sources"
+                ));
             }
         }
     }
@@ -360,14 +399,16 @@ fn row_classes(place: usize, selected: bool, class: &str) -> String {
 
 /// The shown text of one field of a published row.
 fn field_text(row: &ExposureValue, field: &str) -> String {
+    field_value(row, field).unwrap_or_default()
+}
+
+/// The shown text of one field of a published row that has the field.
+fn field_value(row: &ExposureValue, field: &str) -> Option<String> {
     let ExposureValue::Map(fields) = row else {
-        return String::new();
+        return None;
     };
-    fields
-        .iter()
-        .find(|(name, _)| name == field)
-        .and_then(|(_, value)| value.scalar_render())
-        .unwrap_or_default()
+    let (_, value) = fields.iter().find(|(name, _)| name == field)?;
+    value.scalar_render()
 }
 
 /// The places to mount: the rows in view with a margin, and the kept rows.
@@ -500,6 +541,8 @@ fn attach_tables(
             reveal_next: None,
             scrolled: 0.0,
             tree: tree::TreeState::default(),
+            live_revision: None,
+            live: HashMap::new(),
             stale: false,
         });
     }
@@ -582,6 +625,7 @@ fn read_tables(
                 parts.namespace = surface.namespace.clone();
                 parts.key_field = key_field;
                 parts.revision = None;
+                parts.live_revision = None;
                 parts.built_for = Some(table.clone());
             }
         }
@@ -604,6 +648,23 @@ fn read_tables(
             let revision = sources.revision(&parts.namespace, &chosen);
             let rows = sources.get(&parts.namespace, &chosen);
             parts.stale |= parts.tree.read_chosen(revision, rows);
+        }
+        let live = parts
+            .built_for
+            .as_ref()
+            .and_then(|table| table.live.clone());
+        if let Some(live) = live {
+            let revision = sources.revision(&parts.namespace, &live);
+            if parts.live_revision != Some(revision) {
+                parts.live_revision = Some(revision);
+                let rows = sources.get(&parts.namespace, &live).unwrap_or_default();
+                parts.live = rows
+                    .iter()
+                    .enumerate()
+                    .map(|(place, row)| (field_text(row, &parts.key_field), place))
+                    .collect();
+                parts.stale = true;
+            }
         }
         let revision = sources.revision(&parts.namespace, &source);
         if parts.revision == Some(revision) {
@@ -666,6 +727,7 @@ fn mount_rows(
     mut texts: Query<&mut Text>,
     mut focus: ResMut<InputFocus>,
     mut focus_visible: ResMut<InputFocusVisible>,
+    mut views: ResMut<RuntimeUiTableViews>,
 ) {
     let focus_moved = focus.is_changed();
     for (entity, mut parts) in &mut tables {
@@ -786,6 +848,11 @@ fn mount_rows(
         }
         let published = sources
             .get(&parts.namespace, &table.source)
+            .unwrap_or_default();
+        let live = table
+            .live
+            .as_ref()
+            .and_then(|live| sources.get(&parts.namespace, live))
             .unwrap_or_default();
         let before: Vec<Entity> = parts.rows.iter().map(|row| row.entity).collect();
         let mut kept: HashMap<String, MountedRow> = HashMap::new();
@@ -910,10 +977,11 @@ fn mount_rows(
                     });
                 }
             }
+            let live_row = parts.live.get(&row.key).and_then(|at| live.get(*at));
             for (cell, column) in row.cells.iter().zip(&table.columns) {
-                let shown = published
-                    .get(place)
-                    .map(|row| field_text(row, &column.field))
+                let shown = live_row
+                    .and_then(|row| field_value(row, &column.field))
+                    .or_else(|| field_value(published.get(place)?, &column.field))
                     .unwrap_or_default();
                 match texts.get_mut(*cell) {
                     Ok(mut text) => {
@@ -944,6 +1012,16 @@ fn mount_rows(
         }
         parts.rows = rows;
         parts.stale = false;
+        let view = (parts.namespace.clone(), table.id.clone());
+        let mounted = parts.rows.iter().map(|row| &row.key);
+        if !views
+            .0
+            .get(&view)
+            .is_some_and(|keys| keys.iter().eq(mounted))
+        {
+            let keys = parts.rows.iter().map(|row| row.key.clone()).collect();
+            views.0.insert(view, keys);
+        }
     }
 }
 
@@ -1236,7 +1314,9 @@ pub(super) fn install(app: &mut App) {
                 TableElement,
             ));
         });
-    app.add_observer(step_table_rows)
+    app.init_resource::<RuntimeUiTableViews>()
+        .add_observer(forget_table_view)
+        .add_observer(step_table_rows)
         .add_observer(drive_table)
         .add_observer(select_row)
         .add_systems(

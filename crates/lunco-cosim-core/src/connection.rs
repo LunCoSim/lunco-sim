@@ -286,6 +286,16 @@ impl PortHolds {
             .expect("the proposed write supplies one hold layer")
     }
 
+    /// Whether this endpoint holds a controller level larger in magnitude than
+    /// `threshold`.
+    pub fn holds_control_above(&self, entity: Entity, threshold: f64) -> bool {
+        self.holds.get(&entity).is_some_and(|ports| {
+            ports
+                .values()
+                .any(|hold| hold.control.is_some_and(|value| value.abs() > threshold))
+        })
+    }
+
     /// Controller levels owned by this endpoint, ordered by port name.
     pub fn control_levels(&self, entity: Entity) -> Vec<(String, f64)> {
         let mut levels = self
@@ -449,6 +459,25 @@ impl PortHolds {
 mod tests {
     use super::{PortHolds, SimConnection};
     use bevy::prelude::World;
+
+    #[test]
+    fn a_held_controller_level_is_reported_above_the_threshold_only() {
+        let mut world = World::new();
+        let entity = world.spawn_empty().id();
+        let other = world.spawn_empty().id();
+        let mut holds = PortHolds::default();
+        assert!(!holds.holds_control_above(entity, 1e-3));
+
+        holds.hold(entity, "steer", 0.0);
+        holds.hold_program(entity, "throttle", 1.0);
+        assert!(
+            !holds.holds_control_above(entity, 1e-3),
+            "a zero controller level and a program level are not held controller input"
+        );
+        holds.hold(entity, "throttle", -0.5);
+        assert!(holds.holds_control_above(entity, 1e-3));
+        assert!(!holds.holds_control_above(other, 1e-3));
+    }
 
     #[test]
     fn hold_revision_tracks_only_effective_intent_changes() {

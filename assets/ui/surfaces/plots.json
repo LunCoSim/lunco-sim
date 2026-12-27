@@ -12,6 +12,7 @@
       "interactive": true,
       "data_sources": [
         { "source": "rows", "key": "key" },
+        { "source": "notes", "key": "key" },
         { "source": "selected", "key": "key" },
         { "source": "menus", "key": "key" },
         { "source": "display", "key": "key" }
@@ -20,6 +21,7 @@
         {
           "id": "tree",
           "source": "rows",
+          "live": "notes",
           "tree": { "selected": "selected", "menus": "menus" },
           "row_class": "class",
           "columns": [

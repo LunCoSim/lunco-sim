@@ -131,7 +131,7 @@ pub use surface::*;
 pub use surface_instances::{RuntimeUiInstances, instance_surface};
 pub use system_layer::SystemLayerAction;
 use system_layer::emit_action;
-pub use table::RenameRuntimeUiRow;
+pub use table::{RenameRuntimeUiRow, RuntimeUiTableViews};
 use text_input::*;
 pub use tree_panel::{
     ActOnTreeRow, TreeAct, TreeHandler, TreeMenuItem, TreePanelSet, TreePanels, TreeRow, TreeText,

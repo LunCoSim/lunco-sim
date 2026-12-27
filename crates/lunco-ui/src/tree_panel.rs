@@ -4,7 +4,8 @@
 //! a branch before what it holds, and one function that is told what the user
 //! does to a row. Folding, searching, scrolling to the selection and the
 //! publication to `ui/tree_panel.html` happen here, so a panel only knows its own
-//! data. [`ActOnTreeRow`] does what the pointer and the keyboard do.
+//! data. A tree whose notes keep changing gives its rows without them and, with
+//! [`TreePanels::set_notes`], the notes of the rows its table has mounted. [`ActOnTreeRow`] does what the pointer and the keyboard do.
 
 use super::*;
 use lunco_core::{Command, on_command};
@@ -144,6 +145,9 @@ struct TreePanel {
     /// The branches around the last selected row are yet to be opened.
     reveal: bool,
     stale: bool,
+    /// Key and note of the rows in view, of a tree that gives them apart.
+    notes: Option<Vec<(String, String)>>,
+    notes_stale: bool,
 }
 
 /// The tree panels by panel id, which is also the exposure namespace, the form id
@@ -184,6 +188,29 @@ impl TreePanels {
             tree.rows = Some(rows);
             tree.text = text;
             tree.stale = true;
+        }
+    }
+
+    /// Say what the panel says besides its rows.
+    pub fn set_text(&mut self, panel: &str, text: TreeText) {
+        if let Some(tree) = self.0.get_mut(panel)
+            && tree.text != text
+        {
+            tree.text = text;
+            tree.stale = true;
+        }
+    }
+
+    /// Give the notes of the rows in view, each with its row's key, as the data
+    /// source `notes`. The table of the panel names it as `live`, and
+    /// [`RuntimeUiTableViews`] lists the rows in view.
+    pub fn set_notes(&mut self, panel: &str, notes: Vec<(String, String)>) {
+        if let Some(tree) = self.0.get_mut(panel)
+            && tree.shown
+            && tree.notes.as_ref() != Some(&notes)
+        {
+            tree.notes = Some(notes);
+            tree.notes_stale = true;
         }
     }
 
@@ -293,7 +320,19 @@ fn publish_tree_panels(
                 }
             } else {
                 tree.rows = None;
+                tree.notes = None;
             }
+        }
+        if std::mem::take(&mut tree.notes_stale)
+            && let Some(notes) = &tree.notes
+        {
+            let notes = notes
+                .iter()
+                .map(|(key, note)| ExposureValue::row(key, &[("note", note)]))
+                .collect();
+            exposures
+                .writer(panel)
+                .property("notes", ExposureValue::Array(notes));
         }
         let search = forms.application_value(panel, "search").unwrap_or_default();
         if tree.search != search {
@@ -460,6 +499,8 @@ pub fn add_tree_panel(
                 search: String::new(),
                 reveal: false,
                 stale: false,
+                notes: None,
+                notes_stale: false,
             },
         );
 }

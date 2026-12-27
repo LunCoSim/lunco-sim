@@ -349,7 +349,8 @@ pub(super) fn buffer_network_action(
 }
 
 /// Commit exactly one authenticated network action through the same atomic
-/// backend/hold owner used by local control commands.
+/// backend/hold owner used by local control commands. A committed action
+/// enters the session-input capture; a refused one does not.
 pub fn apply_network_control_frame(
     world: &mut World,
     target: Entity,
@@ -366,7 +367,72 @@ pub fn apply_network_control_frame(
         .resource::<lunco_port_core::ports::PortRegistry>()
         .clone();
     let prepared = prepare_action(world, &registry, target, &frame.action)?;
-    commit_action(world, &registry, target, prepared, false)
+    commit_action(world, &registry, target, prepared, false)?;
+    capture_network_action(world, gid, frame);
+    Ok(())
+}
+
+/// Append one committed network action to a recording session-input capture,
+/// at the fixed tick that consumed it and in the order every producer of that
+/// tick shares. Its sequence in the producer's stream is its correlation id.
+fn capture_network_action(world: &mut World, target: GlobalEntityId, frame: &InputFrame) {
+    use lunco_core_session::{SessionInputPayload, SessionInputProducer, SessionInputRecord};
+    if !world
+        .get_resource::<lunco_core_session::SessionInputStream>()
+        .is_some_and(lunco_core_session::SessionInputStream::is_recording)
+    {
+        return;
+    }
+    let correlation_id = u64::from(frame.seq);
+    let payload = match &frame.action {
+        PortControlAction::Writes(writes) => SessionInputPayload::PortInputWrites {
+            writes: writes.clone(),
+            correlation_id,
+        },
+        PortControlAction::ReleasePort(name) => SessionInputPayload::PortInputRelease {
+            name: name.clone(),
+            correlation_id,
+        },
+        PortControlAction::ReleaseControl => {
+            SessionInputPayload::ControlInputRelease { correlation_id }
+        }
+    };
+    let record = (|| {
+        let scene_generation = world
+            .get_resource::<lunco_core::SceneTransitionCoordinator>()
+            .and_then(lunco_core::SceneTransitionCoordinator::completed_generation)
+            .ok_or("a committed network action has no committed scene generation")?;
+        let effective_tick = world
+            .get_resource::<lunco_core_runtime::SimTick>()
+            .ok_or("a committed network action has no SimTick")?
+            .0;
+        let order = world
+            .get_resource_mut::<lunco_control_core::SimulationInputOrderAllocator>()
+            .ok_or("a committed network action has no shared input-order allocator")?
+            .assign_order(scene_generation, effective_tick)?;
+        Ok::<_, String>(SessionInputRecord {
+            producer: SessionInputProducer::Network {
+                session_id: frame.producer,
+            },
+            target,
+            scene_generation,
+            effective_tick,
+            sequence: order.sequence,
+            payload,
+        })
+    })();
+    let appended = record.and_then(|record| {
+        world
+            .resource_mut::<lunco_core_session::SessionInputStream>()
+            .append(record)
+    });
+    if let Err(message) = appended {
+        super::fail_session_input_capture(world, message.clone());
+        world.trigger(lunco_core::RuntimeError {
+            name: "session-input-recording".to_owned(),
+            message,
+        });
+    }
 }
 
 /// Restore a recorded controller snapshot atomically before replaying its action.

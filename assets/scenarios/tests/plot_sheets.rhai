@@ -222,8 +222,11 @@ fn on_tick(me, ctx) {
             let found = panel.rows.filter(|row| row.key.ends_with(":position.y"));
             let others = panel.rows.filter(|row| row.key.ends_with(":linear_speed"));
             if found.is_empty() || !others.is_empty() { return; }
+            // The values of the rows in view are published apart from the rows.
+            let values = panel.notes.filter(|note| note.key == found[0].key);
+            if values.is_empty() { return; }
             this.channel = found[0];
-            this.check(found[0].note.contains(" m"), `a search leaves the matching channels, each with its value and unit (${found[0].label}: ${found[0].note})`);
+            this.check(values[0].note.contains(" m"), `a search leaves the matching channels, each with its value and unit (${found[0].label}: ${values[0].note})`);
             this.next();
         }
         24 => { if this.accepted("ActOnTreeRow", #{ tree: SIGNALS, row: this.channel.key, act: "press", value: "" }) != () { this.next(); } }

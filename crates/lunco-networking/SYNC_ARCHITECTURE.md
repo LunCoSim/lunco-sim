@@ -58,7 +58,7 @@ late spawns and manifests for the same mount. A despawn cancels only matching
 owner work. Reliable journal and ownership envelopes may wait for their matching
 root under the codec's bounded byte budget; budget exhaustion disconnects visibly.
 The version handshake is admitted before any traffic is consumed on a connection.
-The positional codec and ordered-control contract is version 8; peers must match it exactly. Run status carries the producer's
+The positional codec and ordered-control contract is version 10; peers must match it exactly. Run status carries the producer's
 immutable scope alongside its experiment UUID. Its consumer requires the exact
 admitted run origin, transport, and live mount before changing a row.
 
@@ -260,8 +260,11 @@ League model). Canonical as-built summary: README → *Client-Side Prediction*.
 Shape:
 
 - **Membership (which bodies predict locally).** Three disjoint sets, all client-only:
-  - *Owned, actively driven* (`OwnedLocally`, computability rule + drive-grace):
-    input-replay predicted, reconciled against the acked input seq.
+  - *Owned, actively driven* (`OwnedLocally`): the whole vehicle this client
+    drives (root and every jointed link) runs local physics, and each snapshot
+    is compared with the state the client predicted for the same instant: the
+    snapshot carries the acknowledged input seq and the number of host steps
+    that have integrated it.
   - *Predicted props & all remote rovers* (`PredictedDynamic`): run local avian
     `Dynamic`, **state**-reconciled per snapshot (no input seq). Remote rovers are
     predicted so they **yield** to a local push (mutual push), not just push.
@@ -289,11 +292,32 @@ Shape:
 
 The input queue consumes sequenced writes and named/all releases exactly once.
 Arrival does not install a hold, and acknowledgement follows successful owner
-commit. Releases use the reliable command channel and fence delayed older writes.
+commit. The control stream is unordered and the client sends its newest action
+again until it is acknowledged, so the queue expects frames it must drop: a
+repeat of a committed or waiting sequence, a frame of an earlier possession, a
+frame outside the window. It drops them without a log line or a notice to the
+client; the client learns what was applied from the acknowledged sequence. An
+action the owner cannot commit (an unknown port, for example) ends that
+vessel's stream with a `network-control-frame` runtime error on the host and
+releases its controller holds; other vessels keep their streams. Releases use the reliable command channel and fence delayed older writes.
 Rollback consumes captured control channels and holds through that same owner;
 it does not restore unrelated pose or velocity inputs. Unsupported history with
 a different control surface rejects before mutation. Tick-delay scheduling
 remains separate transport design work.
+
+Each action the host commits for a remote controller is appended to a recording
+session-input capture as a `network` producer record: the write or release, the
+controller's session, the target and the fixed tick that consumed it, in the
+order every producer of that tick shares. The action's sequence in its stream
+is the record's correlation id. A refused action is not recorded, so the
+capture alone reproduces what remote controllers did to the endpoint.
+
+The opt-in replay (`replay_input_frames`) runs one solver step per physical
+tick of the recorded frames and borrows the live clocks for it: the generic,
+physics and substep clocks read the same afterwards, whether the replay
+completes or stops. It stops at the first frame the endpoint refuses and at the
+first terminal fault of the replayed exchange, before the solver integrates
+that tick, and it does not start in a faulted simulation.
 
 ### Live session delivery
 
@@ -318,8 +342,8 @@ remains separate transport design work.
   vessel's waiting actions, fences its producer's earlier sequences, releases its
   controller holds, and emits a `network-control-frame` `RuntimeError`. Other
   vessels and the simulation continue. The producer's next action starts a new
-  stream. Only the client's own opt-in rollback replay holds physics on a
-  rejected frame, and only on that client.
+  stream. Only the client's own opt-in rollback replay holds physics when it
+  stops part-way, and only on that client.
 - **Unchanged poses are refreshed.** The per-peer snapshot diff sends a body when
   its pose or acknowledgement changed, and again when
   `NetworkConfig::snapshot_refresh_secs` (spread up to half longer per body) has
@@ -328,6 +352,19 @@ remains separate transport design work.
   host also runs the diff at the interest rate while it gathers no new
   generation, so a peer that joins a paused host receives its baseline. Interest
   sets are recomputed on real time for the same reason.
+- **A body at rest is sent as at rest.** A sleeping body keeps its last
+  velocity in its components, and the solver does not integrate it. Its snapshot
+  carries zero velocity, and the change key (`pose_digest`) includes whether the
+  body is at rest, so a body that falls asleep at an unchanged pose is sent once
+  more. A client extrapolates the newest sample of a body by that sample's
+  velocity; without this it would show a parked rover a few millimetres off and
+  step back on every refresh.
+- **A stopped client seats proxies on the newest pose.** While the transport is
+  paused no fixed tick drives the proxies, so the client writes each proxy's
+  newest sample directly. This includes a client that joined a paused host and
+  has not run a tick yet. A scene that is still being prepared
+  (`SimulationProgress::is_held`) keeps its authored poses until preparation
+  ends: its coupled initialization samples them.
 - **One transport for the session.** The host's `TimeTransport` (play, pause,
   rate) is the session's. The host sends `SyncEnvelope::TimeTransport` to a
   joining peer and on every change. A client holds

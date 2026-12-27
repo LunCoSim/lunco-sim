@@ -63,6 +63,45 @@ pub struct PendingForces {
 /// command, speed, battery state, motor name, or fixed torque-speed curve.
 /// All couplings validate their unique authored physical order keys before
 /// any feedback, brake state, or shared-body torque changes.
+/// The bodies this peer's solver integrates, and so the only ones that take a
+/// locally derived force. A host or a standalone process integrates every body.
+/// A client integrates the bodies it simulates by the rule of
+/// [`crate::systems::propagate::peer_simulates`]; every other body there is a
+/// rendered proxy of the host's solver. A vehicle link follows its vehicle: an
+/// unreplicated wheel of a proxy vehicle is placed from its chassis, so a link
+/// is integrated only while its vehicle is owned.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct LocallySimulatedBodies<'w, 's> {
+    role: Option<Res<'w, lunco_core_session::NetworkRole>>,
+    markers: Query<
+        'w,
+        's,
+        (
+            Has<lunco_core_session::OwnedLocally>,
+            Has<lunco_core_session::PredictedDynamic>,
+            Has<lunco_core_session::NetReplicate>,
+            Has<lunco_core_session::ArticulatedLink>,
+        ),
+    >,
+}
+
+impl LocallySimulatedBodies<'_, '_> {
+    fn contains(&self, body: Entity) -> bool {
+        if !matches!(
+            self.role.as_deref(),
+            Some(lunco_core_session::NetworkRole::Client)
+        ) {
+            return true;
+        }
+        self.markers
+            .get(body)
+            .is_ok_and(|(owned, predicted, replicated, link)| {
+                crate::systems::propagate::client_simulates(owned, predicted, replicated)
+                    && (owned || !link)
+            })
+    }
+}
+
 pub fn apply_joint_torque_actuators(
     mut physics_time: ResMut<Time<Physics>>,
     virtual_time: Res<Time<Virtual>>,
@@ -101,6 +140,7 @@ pub fn apply_joint_torque_actuators(
     mut pending: Local<Vec<lunco_physics::BodyForce>>,
     mut admission: Local<lunco_physics::ForceBatchScratch>,
     q_names: Query<&Name>,
+    locally_simulated: LocallySimulatedBodies,
 ) {
     if !lunco_physics::physics_is_live_state(&physics_time, &virtual_time, faults.as_deref()) {
         return;
@@ -132,6 +172,11 @@ pub fn apply_joint_torque_actuators(
         let (entity, actuator, joint, joint_forces, disabled, _) = q_actuators
             .get_mut(entity)
             .expect("ordered joint effort entity remains live during this system");
+        if joint.as_deref().is_some_and(|joint| {
+            !(locally_simulated.contains(joint.body1) || locally_simulated.contains(joint.body2))
+        }) {
+            continue;
+        }
         let torque_contracts = q_contracts.get(actuator.torque_endpoint()).ok();
         let speed_contracts = q_contracts.get(actuator.speed_endpoint()).ok();
         if let Err(detail) = validate_joint_effort_contract(
@@ -1821,6 +1866,7 @@ pub fn apply_pending_forces(
     q_poses: Query<(Entity, &Position, &Rotation), lunco_physics::Integrable>,
     q_names: Query<&Name>,
     q_body_owners: Query<(&RigidBody, Has<RigidBodyDisabled>)>,
+    locally_simulated: LocallySimulatedBodies,
 ) {
     let physics_live =
         lunco_physics::physics_is_live_state(&physics_time, &virtual_time, faults.as_deref());
@@ -2026,6 +2072,9 @@ pub fn apply_pending_forces(
         }
     }
     let scratch = &mut *scratch;
+    scratch
+        .batch
+        .retain(|force| locally_simulated.contains(force.body));
     let result =
         lunco_physics::prepare_force_batch(&forces.p0(), &scratch.batch, &mut scratch.admission)
             .and_then(|()| lunco_physics::apply_force_batch(&mut forces.p1(), &scratch.batch));

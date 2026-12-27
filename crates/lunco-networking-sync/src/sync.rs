@@ -100,13 +100,31 @@ pub struct SnapshotEntry {
     /// reconcile ack for the owning client.
     #[serde(default)]
     pub last_input_seq: u32,
+    /// How many physics steps, including this snapshot's, have integrated
+    /// `last_input_seq` (0 = none). It places the snapshot on the owning
+    /// client's own prediction timeline.
+    #[serde(default)]
+    pub input_steps: u32,
 }
 
 /// The per-body pose fingerprint used for change detection and per-peer send
-/// diffing: `(position_bits, rot_packed, last_input_seq)`. One alias so
-/// `gather_snapshot`'s change key and [`diff_peer_batch`]'s digest cannot
-/// drift apart (a field missing from one of them = silently unsent updates).
-pub type PoseDigest = ([u64; 3], u32, u32);
+/// diffing: `(position_bits, rot_packed, last_input_seq, at_rest)`. One
+/// constructor, [`pose_digest`], so `gather_snapshot`'s change key and
+/// [`diff_peer_batch`]'s digest cannot drift apart (a field missing from one of
+/// them = silently unsent updates).
+pub type PoseDigest = ([u64; 3], u32, u32, bool);
+
+/// The fingerprint of one snapshot entry. Of the velocity it keeps only whether
+/// the body is at rest: a body that comes to rest is sent once more, so no peer
+/// keeps extrapolating its last moving sample.
+pub fn pose_digest(entry: &SnapshotEntry) -> PoseDigest {
+    (
+        entry.position_m.map(f64::to_bits),
+        entry.rot_packed,
+        entry.last_input_seq,
+        entry.lv == [0.0; 3] && entry.av == [0.0; 3],
+    )
+}
 
 /// One body's last send to one peer: its pose fingerprint and the host's real
 /// time, in seconds, when it left.
@@ -180,6 +198,7 @@ fn snapshot_entry_in_frame(
     linear_velocity: DVec3,
     angular_velocity: DVec3,
     last_input_seq: u32,
+    input_steps: u32,
     transform: lunco_spatial::coords::GridFrameTransform,
 ) -> SnapshotEntry {
     SnapshotEntry {
@@ -189,6 +208,7 @@ fn snapshot_entry_in_frame(
         lv: transform.transform_vector(linear_velocity).to_array(),
         av: transform.transform_vector(angular_velocity).to_array(),
         last_input_seq,
+        input_steps,
     }
 }
 
@@ -211,6 +231,7 @@ fn snapshot_sample_in_active_frame(
             .transform_vector(DVec3::from_array(entry.av))
             .to_array(),
         last_input_seq: entry.last_input_seq,
+        input_steps: entry.input_steps,
         pos: position.to_array(),
     }
 }
@@ -240,7 +261,7 @@ pub struct DespawnReplicationMsg {
 /// Current positional codec and ordered-control contract.
 /// Bump for wire shape or semantics changes, including command input ordering.
 /// Only this exact version may enter a session.
-pub const WIRE_VERSION: u32 = 8;
+pub const WIRE_VERSION: u32 = 10;
 
 fn validate_wire_version(version: u32) -> Result<(), String> {
     if version != WIRE_VERSION {
@@ -644,6 +665,19 @@ pub enum SyncEnvelope {
     },
     /// Host → clients: the session's live transport.
     TimeTransport(TimeTransportMsg),
+    /// Host → one client: the host did not apply a command that client sent.
+    CommandRefused(CommandRefusedMsg),
+}
+
+/// Host → the client that sent a command: the host did not apply it, and why.
+/// A client applies its own commands optimistically, so this is how it learns
+/// that the authority decided otherwise.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CommandRefusedMsg {
+    pub op_id: OpId,
+    /// Short type name of the refused command.
+    pub command: String,
+    pub reason: String,
 }
 
 /// Host → clients: whether the session's simulation is playing and at what
@@ -687,6 +721,11 @@ fn bind_transport_authority(
 /// stays empty when no adapter runs (single-player no-op).
 #[derive(Resource, Default)]
 pub struct SyncOutbox(pub Vec<(SyncChannel, SyncEnvelope)>);
+
+/// Host: outgoing envelopes for one session each. Drained by `lunco-networking`
+/// beside [`SyncOutbox`]; an entry for a session that has left is dropped.
+#[derive(Resource, Default)]
+pub struct SyncDirectOutbox(pub Vec<(SessionId, SyncChannel, SyncEnvelope)>);
 
 /// Incoming envelopes from the wire, each tagged with the sender's session
 /// (host uses this to attribute authority). Filled by `lunco-networking`.
@@ -749,6 +788,11 @@ pub struct NetworkConfig {
     /// its interest regardless of the enter/exit test. Owned bodies are force-included
     /// separately (for their owner) via the ownership table.
     pub predict_radius: f32,
+    /// Host: seconds without a packet from a client after which the host
+    /// releases the controls that client holds. Shorter than the transport's
+    /// connection timeout, so a vehicle does not drive on with the last input
+    /// of a client that has gone silent.
+    pub control_silence_secs: f32,
 }
 
 impl Default for NetworkConfig {
@@ -764,8 +808,38 @@ impl Default for NetworkConfig {
             aoi_radius: 1000.0,
             aoi_exit_radius: 1500.0,
             predict_radius: 1500.0,
+            control_silence_secs: 1.5,
         }
     }
+}
+
+/// Which run of [`gather_snapshot`] this is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GatherPass {
+    /// After a physics step, at the replication rate.
+    Step,
+    /// Once after the simulation stopped, for the steps since the last gather.
+    Stopped,
+}
+
+/// State [`gather_snapshot`] keeps across its runs.
+#[derive(Resource, Default)]
+pub struct SnapshotGather {
+    /// Simulation time since the last gather.
+    acc: f32,
+    /// Pose and input ack last gathered per gid.
+    last_sent: HashMap<u64, PoseDigest>,
+    /// Gids now emitting a non-finite pose; warned once each, cleared on recovery.
+    nonfinite_warned: HashSet<u64>,
+    /// A physics step has run since the last gather.
+    ungathered: bool,
+}
+
+fn stopped_with_ungathered_steps(
+    state: Res<SnapshotGather>,
+    time: Option<Res<Time<Virtual>>>,
+) -> bool {
+    state.ungathered && !lunco_time::simulation_is_running(time)
 }
 
 /// Host-side persistent replication state, populated by [`gather_snapshot`] and
@@ -1243,6 +1317,7 @@ pub fn apply_sync_command(
     channels: Res<SyncChannelRegistry>,
     role: Res<NetworkRole>,
     mut dedup: ResMut<SyncDedup>,
+    mut direct: ResMut<SyncDirectOutbox>,
 ) {
     let ev = trigger.event();
     // The channel registry is the authoritative wire surface. A forged type
@@ -1255,6 +1330,12 @@ pub fn apply_sync_command(
             "[sync] rejected undeclared/local wire command '{}' from {}",
             ev.type_name, ev.origin
         );
+        direct.0.push(command_refusal(
+            ev.origin,
+            ev.op_id,
+            &ev.type_name,
+            "this command does not travel between peers".to_owned(),
+        ));
         return;
     }
     // Host authorizes against ownership; a client trusts the host. The dedupe
@@ -1277,6 +1358,12 @@ pub fn apply_sync_command(
                                 "[sync] rejected malformed authorization target for '{}': {error}",
                                 ev.type_name
                             );
+                            direct.0.push(command_refusal(
+                                ev.origin,
+                                ev.op_id,
+                                &ev.type_name,
+                                format!("malformed authorization target: {error}"),
+                            ));
                             return;
                         }
                     }
@@ -1328,6 +1415,12 @@ pub fn apply_sync_command(
                 owners,
                 session_registry.snapshot(),
             );
+            direct.0.push(command_refusal(
+                ev.origin,
+                ev.op_id,
+                &ev.type_name,
+                reject.to_string(),
+            ));
             return;
         }
     }
@@ -1335,61 +1428,127 @@ pub fn apply_sync_command(
         return; // duplicate (Reject::Duplicate, silently absorbed)
     }
 
-    let mut params = ev.params.clone();
-    let type_name = ev.type_name.clone();
-    let origin = ev.origin;
+    let SyncCommandEvent {
+        type_name,
+        params,
+        op_id,
+        origin,
+    } = ev.clone();
 
     commands.queue(move |world: &mut World| {
-        let registry = world.resource::<AppTypeRegistry>().clone();
-        let type_reg = registry.read();
-        let Some(registration) = type_reg.get_with_short_type_path(&type_name) else {
-            warn!("[sync] unknown command type '{type_name}'");
+        let Err(reason) = trigger_wire_command(world, &type_name, params, origin) else {
             return;
         };
-        let Some(reflect_event) = registration.data::<ReflectEvent>() else {
-            warn!("[sync] command '{type_name}' has no ReflectEvent");
-            return;
-        };
-        // Wire gids → local Entity bits, driven by the command's schema (needs
-        // `registration`, hence inside the queued closure). Mirrors the capture
-        // side's `globalize_command_ids`.
-        {
-            let entity_registry = world.resource::<ApiEntityRegistry>();
-            if let Err(error) = resolve_peer_command_ids_value(
-                &mut params,
-                registration.type_id(),
-                &type_reg,
-                entity_registry,
-            ) {
-                warn!("[sync] resolve entity identities for '{type_name}' failed: {error}");
-                return;
+        warn!("[sync] command '{type_name}' from {origin} was not applied: {reason}");
+        // A client applies what the host relays and answers nobody.
+        if world.resource::<NetworkRole>().is_host() {
+            world
+                .resource_mut::<SyncDirectOutbox>()
+                .0
+                .push(command_refusal(origin, op_id, &type_name, reason));
+        }
+    });
+}
+
+/// Client: tell this peer's user that the host did not apply their command.
+fn report_refused_command(
+    trigger: On<lunco_core_session::CommandRefusedByHost>,
+    mut refused: ResMut<lunco_core_session::RefusedCommands>,
+    mut commands: Commands,
+) {
+    let refusal = trigger.event();
+    warn!(
+        "[sync] the host refused {}: {}",
+        refusal.command, refusal.reason
+    );
+    refused.record(refusal);
+    commands.trigger(lunco_notifications_core::ShowNotification {
+        text: format!("The host refused {}: {}", refusal.command, refusal.reason),
+        kind: "warn".to_owned(),
+        secs: 0.0,
+    });
+}
+
+/// The host's answer to the session whose command it did not apply.
+fn command_refusal(
+    origin: SessionId,
+    op_id: OpId,
+    command: &str,
+    reason: String,
+) -> (SessionId, SyncChannel, SyncEnvelope) {
+    (
+        origin,
+        SyncChannel::CommandBus,
+        SyncEnvelope::CommandRefused(CommandRefusedMsg {
+            op_id,
+            command: command.to_owned(),
+            reason,
+        }),
+    )
+}
+
+/// Trigger one admitted wire command through the reflect path of a local
+/// command, under the network origin. `Err` says why it was not applied: it
+/// could not be built, or its handler rejected or failed it.
+fn trigger_wire_command(
+    world: &mut World,
+    type_name: &str,
+    mut params: ApiValue,
+    origin: SessionId,
+) -> Result<(), String> {
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let type_reg = registry.read();
+    let registration = type_reg
+        .get_with_short_type_path(type_name)
+        .ok_or("unknown command type")?;
+    let reflect_event = registration
+        .data::<ReflectEvent>()
+        .ok_or("the command type has no ReflectEvent")?;
+    // Wire gids → local Entity bits, driven by the command's schema. Mirrors
+    // the capture side's `globalize_command_ids`.
+    resolve_peer_command_ids_value(
+        &mut params,
+        registration.type_id(),
+        &type_reg,
+        world.resource::<ApiEntityRegistry>(),
+    )
+    .map_err(|error| format!("entity identities do not resolve: {error}"))?;
+    let reflected = lunco_api::deserialize_command_params_value(params, registration, &type_reg)
+        .map_err(|error| format!("invalid parameters: {error}"))?;
+    let command_id = world
+        .get_resource_or_init::<lunco_api::executor::ApiIdCounter>()
+        .next_id();
+    // Guard set → the capture observer for this command suppresses the echo,
+    // and possession skips local camera-bind for a remote origin. Nothing
+    // between set and clear returns early.
+    let previous_command = world.resource::<lunco_core::ActiveCommandId>().clone();
+    world
+        .resource_mut::<lunco_core::ActiveCommandId>()
+        .set_with_origin(
+            command_id,
+            Some(lunco_core::CommandOrigin::Network { session_id: origin }),
+        );
+    world.resource_mut::<SyncApplyGuard>().0 = Some(origin);
+    reflect_event.trigger(world, reflected.as_ref(), &type_reg);
+    world.resource_mut::<SyncApplyGuard>().0 = None;
+    *world.resource_mut::<lunco_core::ActiveCommandId>() = previous_command;
+    // The handler's outcome is read here and nowhere else. A pending outcome
+    // stays with the executor that settles it.
+    let mut results = world.resource_mut::<lunco_core::CommandResults>();
+    match results.get(command_id) {
+        Some(lunco_core::CommandOutcome::Rejected(_) | lunco_core::CommandOutcome::Failed(_)) => {
+            match results.take(command_id) {
+                Some(lunco_core::CommandOutcome::Rejected(reject)) => Err(reject.to_string()),
+                Some(lunco_core::CommandOutcome::Failed(message)) => Err(message),
+                _ => Ok(()),
             }
         }
-        let reflected =
-            match lunco_api::deserialize_command_params_value(params, registration, &type_reg) {
-                Ok(reflected) => reflected,
-                Err(error) => {
-                    warn!("[sync] invalid command '{type_name}': {error}");
-                    return;
-                }
-            };
-        // Guard set → the capture observer for this command suppresses the echo,
-        // and possession skips local camera-bind for a remote origin. Set/clear is
-        // balanced without RAII: every early `return` above happens *before* the set,
-        // and the only step between set and clear is `trigger` itself — whose sole
-        // panic source (`FromReflect`) is pre-checked above, and any panic in Bevy's
-        // command queue aborts the process anyway, so a stuck guard can't outlive it.
-        let previous_command = world.resource::<lunco_core::ActiveCommandId>().clone();
-        world
-            .resource_mut::<lunco_core::ActiveCommandId>()
-            .set_origin(Some(lunco_core::CommandOrigin::Network {
-                session_id: origin,
-            }));
-        world.resource_mut::<SyncApplyGuard>().0 = Some(origin);
-        reflect_event.trigger(world, reflected.as_ref(), &type_reg);
-        world.resource_mut::<SyncApplyGuard>().0 = None;
-        *world.resource_mut::<lunco_core::ActiveCommandId>() = previous_command;
-    });
+        Some(lunco_core::CommandOutcome::Succeeded(_)) => {
+            results.take(command_id);
+            Ok(())
+        }
+        Some(lunco_core::CommandOutcome::Pending) | None => Ok(()),
+    }
 }
 
 // ── Inbox drain (commands / snapshots / spawns / handshake) ───────────────────
@@ -1757,6 +1916,16 @@ pub fn drain_sync_inbox(
                 }
             }
             SyncEnvelope::Ack(_) => { /* MVP is optimistic; acks unused */ }
+            SyncEnvelope::CommandRefused(refused) => {
+                // Authority: only the host decides what is applied.
+                if role.is_host() {
+                    continue;
+                }
+                commands.trigger(lunco_core_session::CommandRefusedByHost {
+                    command: refused.command,
+                    reason: refused.reason,
+                });
+            }
             SyncEnvelope::TimeTransport(report) => {
                 // Authority: only the host reports the session transport.
                 if role.is_host() {
@@ -2288,14 +2457,12 @@ pub struct HostReplicationFacts<'w, 's> {
 
 /// Host: at the configured HZ, emit a snapshot of changed networked transforms.
 pub fn gather_snapshot(
+    In(pass): In<GatherPass>,
     owner: HostReplicationFacts,
     config: Res<NetworkConfig>,
     time: Res<Time>,
     tick: Res<SimTick>,
-    mut acc: Local<f32>,
-    mut last_sent: Local<HashMap<u64, PoseDigest>>,
-    // gids currently emitting a non-finite pose; warn once per gid, clear on recovery.
-    mut nonfinite_warned: Local<HashSet<u64>>,
+    mut state: ResMut<SnapshotGather>,
     // `ResMut` for the prune at the bottom: the ack watermarks are keyed by gid and
     // gids are never reused, so without it the map grows by one slot per despawned
     // vessel forever on a long-lived host (review N1, failure C).
@@ -2313,6 +2480,7 @@ pub fn gather_snapshot(
             Option<&AngularVelocity>,
             Option<&Position>,
             Option<&Rotation>,
+            Has<avian3d::prelude::Sleeping>,
         ),
         With<NetReplicate>,
     >,
@@ -2324,8 +2492,15 @@ pub fn gather_snapshot(
     if !owner.role.is_host() {
         return;
     }
+    let SnapshotGather {
+        acc,
+        last_sent,
+        nonfinite_warned,
+        ungathered,
+    } = &mut *state;
     let Some(scope) = owner.scope.host_scene_scope() else {
         repl.scope = None;
+        *ungathered = false;
         return;
     };
     if repl.scope != Some(scope) {
@@ -2335,12 +2510,19 @@ pub fn gather_snapshot(
         last_sent.clear();
         repl.scope = Some(scope);
     }
-    *acc += time.delta_secs();
-    let interval = 1.0 / config.replication_hz.max(1.0);
-    if *acc < interval {
-        return;
+    if pass == GatherPass::Step {
+        // This pass runs after the physics step of every fixed tick, so an
+        // input recorded since the previous tick was first integrated by this
+        // step.
+        applied.stamp_integrated(tick.0);
+        *acc += time.delta_secs();
+        *ungathered = true;
+        if *acc < 1.0 / config.replication_hz.max(1.0) {
+            return;
+        }
     }
     *acc = 0.0;
+    *ungathered = false;
 
     let Some(frame) = lunco_celestial::inherited_reference_frame(
         active_physics_frame.0,
@@ -2386,7 +2568,7 @@ pub fn gather_snapshot(
     repl.tick = tick.0;
 
     let mut live: HashSet<u64> = HashSet::with_capacity(last_sent.len());
-    for (gid, lin, ang, position, rotation) in q.iter() {
+    for (gid, lin, ang, position, rotation, sleeping) in q.iter() {
         let key = gid.get();
         live.insert(key);
         let (Some(position), Some(rotation)) = (position, rotation) else {
@@ -2404,8 +2586,13 @@ pub fn gather_snapshot(
         // client dead-reckoning (`pos += lv*dt` → ±inf), so drop the whole sample.
         // Check all four and drop the entry so the proxy latches its last good pose.
         // Warn once per gid (cleared on recovery) to avoid per-tick spam.
-        let lv = frame_transform.transform_vector(lin.map_or(DVec3::ZERO, |v| v.0.as_dvec3()));
-        let av = frame_transform.transform_vector(ang.map_or(DVec3::ZERO, |v| v.0.as_dvec3()));
+        // A sleeping body is at rest: the solver does not integrate the velocity
+        // its components retain, so a peer must not extrapolate with it.
+        let awake = |velocity: DVec3| if sleeping { DVec3::ZERO } else { velocity };
+        let linear = awake(lin.map_or(DVec3::ZERO, |v| v.0.as_dvec3()));
+        let angular = awake(ang.map_or(DVec3::ZERO, |v| v.0.as_dvec3()));
+        let lv = frame_transform.transform_vector(linear);
+        let av = frame_transform.transform_vector(angular);
         if !pos.is_finite() || !rot.is_finite() || !lv.is_finite() || !av.is_finite() {
             if nonfinite_warned.insert(key) {
                 warn!(
@@ -2415,9 +2602,6 @@ pub fn gather_snapshot(
             continue;
         }
         nonfinite_warned.remove(&key);
-        let position_m = pos.to_array();
-        let position_bits = position_m.map(f64::to_bits);
-        let rot_packed = encode_quat(rot);
         // Fold the reconcile ack into the change key. An owned body that is
         // quantize-stationary (pushing an obstacle, brake+throttle, steering in
         // place) keeps advancing its applied input seq host-side, but the client's
@@ -2430,20 +2614,19 @@ pub fn gather_snapshot(
             key,
             position.0,
             rotation.0.as_dquat(),
-            lin.map_or(DVec3::ZERO, |v| v.0.as_dvec3()),
-            ang.map_or(DVec3::ZERO, |v| v.0.as_dvec3()),
+            linear,
+            angular,
             last_input_seq,
+            applied.input_steps(key, tick.0),
             frame_transform,
         );
         // Did this entity change since its last *sent* state? (the existing
         // `only_if_changed` diff). Computed before we move `entry` into the
         // persistent store below.
-        let changed = !config.only_if_changed
-            || last_sent.get(&key).is_none_or(|&(lp, lr, ls)| {
-                lp != position_bits || lr != rot_packed || ls != last_input_seq
-            });
+        let digest = pose_digest(&entry);
+        let changed = !config.only_if_changed || last_sent.get(&key) != Some(&digest);
         if changed {
-            last_sent.insert(key, (position_bits, rot_packed, last_input_seq));
+            last_sent.insert(key, digest);
             repl.changed_this_tick.insert(key);
         }
         // Persist the latest entry for EVERY live gid (not just changed ones), so the
@@ -2572,12 +2755,12 @@ pub(crate) fn compute_interest_sets(
 /// Pure per-peer snapshot diff — the send decision of `assemble_and_send_snapshots`,
 /// extracted for testability (no `ServerMultiMessageSender`). Given a peer's interest
 /// `set`, the latest `entries`, and that peer's `digest` of last-sent
-/// `(position_bits, rot_packed, last_input_seq)` per gid, returns the batch to send and
+/// [`PoseDigest`] per gid, returns the batch to send and
 /// updates `digest` in place. A body is sent if the peer lacks it (soft-enter
 /// baseline), holds a stale pose/ack, or was last sent its unchanged pose a refresh
 /// period before `now_secs`; out-of-interest gids are evicted so a later re-entry
-/// re-baselines (soft exit). Velocity is intentionally excluded from the key
-/// (matches `gather_snapshot`'s change test).
+/// re-baselines (soft exit). Of the velocity the key holds only whether the body
+/// is at rest (see [`pose_digest`]).
 pub fn diff_peer_batch(
     set: &HashSet<u64>,
     entries: &HashMap<u64, SnapshotEntry>,
@@ -2590,11 +2773,7 @@ pub fn diff_peer_batch(
         let Some(entry) = entries.get(&gid) else {
             continue;
         };
-        let key = (
-            entry.position_m.map(f64::to_bits),
-            entry.rot_packed,
-            entry.last_input_seq,
-        );
+        let key = pose_digest(entry);
         let current = digest.get(&gid).is_some_and(|&(sent, sent_at)| {
             sent == key && now_secs - sent_at < snapshot_refresh_period(gid, refresh_secs)
         });
@@ -3997,6 +4176,8 @@ impl Plugin for SyncPlugin {
         app.init_resource::<lunco_core::ActiveCommandId>();
         app.add_observer(capture_port_control);
         app.init_resource::<SyncOutbox>()
+            .init_resource::<SyncDirectOutbox>()
+            .init_resource::<SnapshotGather>()
             .init_resource::<SyncInbox>()
             .init_resource::<SyncDedup>()
             .init_resource::<UnackedControl>()
@@ -4060,6 +4241,7 @@ impl Plugin for SyncPlugin {
             .register_settings_section::<TutorialSettings>()
             .init_resource::<SyncChannelRegistry>()
             .add_observer(apply_sync_command)
+            .add_observer(report_refused_command)
             .add_observer(on_update_profile_rbac)
             .add_observer(crate::scenario_sync::on_twin_closed_client)
             .add_observer(crate::journal_plane::on_replication_owner_retired)
@@ -4192,7 +4374,18 @@ impl Plugin for SyncPlugin {
             // which also records after writeback in `FixedPostUpdate`.
             .add_systems(
                 FixedPostUpdate,
-                gather_snapshot.after(PhysicsSystems::Writeback),
+                (|| GatherPass::Step)
+                    .pipe(gather_snapshot)
+                    .after(PhysicsSystems::Writeback),
+            )
+            // A stopped simulation takes no further step, so the steps since the
+            // last gather would never be sent: peers would hold a pose up to one
+            // replication interval old for as long as the pause lasts.
+            .add_systems(
+                Update,
+                (|| GatherPass::Stopped)
+                    .pipe(gather_snapshot)
+                    .run_if(stopped_with_ungathered_steps),
             );
         register_all_commands(app);
         // Scenario-distribution commands (PromoteScenario) — its own
@@ -4227,6 +4420,7 @@ mod codec_roundtrip {
                 lv: [0.1, 0.0, -0.2],
                 av: [0.0, 0.5, 0.0],
                 last_input_seq: 99,
+                input_steps: 4,
             }],
         });
         let bytes = serialize_env(&env).expect("serialize");
@@ -4262,6 +4456,7 @@ mod codec_roundtrip {
                 lv: [0.0; 3],
                 av: [0.0; 3],
                 last_input_seq: 0,
+                input_steps: 4,
             }],
         });
         let back = deserialize_env(&serialize_env(&env).unwrap()).unwrap();
@@ -4295,6 +4490,7 @@ mod codec_roundtrip {
             host_lv,
             host_av,
             91,
+            7,
             host_to_semantic,
         );
         let sample = snapshot_sample_in_active_frame(entry, 123, semantic_to_client);
@@ -4319,6 +4515,7 @@ mod codec_roundtrip {
         assert!((DVec3::from_array(sample.lv) - expected_lv).length() < 1.0e-12);
         assert!((DVec3::from_array(sample.av) - expected_av).length() < 1.0e-12);
         assert_eq!(sample.last_input_seq, 91);
+        assert_eq!(sample.input_steps, 7);
         assert_eq!(sample.tick, 123);
     }
 
@@ -4331,6 +4528,7 @@ mod codec_roundtrip {
             lv: [f64::MAX; 3],
             av: [f64::MAX; 3],
             last_input_seq: u32::MAX,
+            input_steps: 4,
         };
         let bytes = serialize_env(&SyncEnvelope::Snapshot(SnapshotMsg {
             scope: crate::scope::WireSceneScope::Application,
@@ -4515,6 +4713,27 @@ mod codec_roundtrip {
         let bytes = serialize_env(env).expect("serialize");
         assert!(!bytes.is_empty(), "empty envelope encoding");
         bytes[0]
+    }
+
+    #[test]
+    fn command_refusal_roundtrips_as_the_last_variant() {
+        let refused = CommandRefusedMsg {
+            op_id: OpId::new(),
+            command: "AcquireControl".into(),
+            reason: "held by another session".into(),
+        };
+        let env = SyncEnvelope::CommandRefused(refused.clone());
+        let bytes = serialize_env(&env).expect("serialize");
+        match deserialize_env(&bytes).expect("deserialize") {
+            SyncEnvelope::CommandRefused(decoded) => assert_eq!(decoded, refused),
+            other => panic!("decoded {other:?}"),
+        }
+        // Appended after `TimeTransport`, so no earlier discriminant moved.
+        let transport = SyncEnvelope::TimeTransport(TimeTransportMsg {
+            playing: true,
+            rate: 1.0,
+        });
+        assert_eq!(discriminant_of(&env), discriminant_of(&transport) + 1);
     }
 
     #[test]
@@ -5086,6 +5305,7 @@ mod aoi {
             lv: [0.0; 3],
             av: [0.0; 3],
             last_input_seq: seq,
+            input_steps: 4,
         }
     }
 
@@ -5123,6 +5343,35 @@ mod aoi {
         );
 
         // Stable again → quiet.
+        assert!(diff_peer_batch(&set, &entries, &mut digest, 0.0, 2.0).is_empty());
+    }
+
+    #[test]
+    fn diff_resends_a_body_that_comes_to_rest_at_an_unchanged_pose() {
+        let moving = SnapshotEntry {
+            lv: [0.0, 0.04, 0.0],
+            ..entry(1, 10, 0)
+        };
+        let mut entries = HashMap::from([(1u64, moving.clone())]);
+        let set = HashSet::from([1u64]);
+        let mut digest = HashMap::new();
+        let _ = diff_peer_batch(&set, &entries, &mut digest, 0.0, 2.0); // prime
+
+        // Another velocity at the same pose is not a change.
+        entries.insert(
+            1,
+            SnapshotEntry {
+                lv: [0.0, 0.02, 0.0],
+                ..moving
+            },
+        );
+        assert!(diff_peer_batch(&set, &entries, &mut digest, 0.0, 2.0).is_empty());
+
+        // Coming to rest is: the peer would extrapolate the moving sample.
+        entries.insert(1, entry(1, 10, 0));
+        let batch = diff_peer_batch(&set, &entries, &mut digest, 0.0, 2.0);
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].lv, [0.0; 3]);
         assert!(diff_peer_batch(&set, &entries, &mut digest, 0.0, 2.0).is_empty());
     }
 

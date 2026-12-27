@@ -217,6 +217,19 @@ transition and broadcasts the resulting ownership snapshot. `AcquireControl`
 adds avatar `ControlLink` and camera composition on top of that generic
 transition.
 
+A client applies its own commands at once and the host decides. When the host
+does not apply a client's command (authorization, a refused claim, a handler
+error), it answers that client with `CommandRefused`. The client logs a
+warning, shows a notification and lists the refusal in `NetworkStatus`
+(`refused`, `refused_total`).
+
+A session's control ends with the session. A client that leaves or exits closes
+its connection first, so the host frees its endpoints at once. A client the host
+has not heard from for `NetworkConfig::control_silence_secs` (1.5 s) loses its
+control while its connection stays open: its vehicle stops and does not drive
+on with the last input until the transport times the connection out (5 s). When
+that client returns it sees the ownership change and has to ask again.
+
 Ownership/authority is mechanism **M3** (totally-ordered-from-authority) in
 [SYNC_ARCHITECTURE.md](./SYNC_ARCHITECTURE.md). Note: *ownership ≠ predictability* — owning
 a cosim-driven entity still makes it interpolated (opaque), not predicted.
@@ -230,11 +243,20 @@ Client-side prediction is implemented. The mechanism context is
 canonical summary of the shipped shape:
 
 - **Predict-all-vehicles membership** — three disjoint, client-only sets:
-  - *Owned, actively driven* (`OwnedLocally`): locally predicted with acknowledged-input reconciliation. The body records
-    its post-step pose each tick keyed by input `seq`; on a snapshot that acks a `seq` it
-    compares *prediction-at-seq* vs *authority-at-seq* (apples-to-apples, so the latency lead
-    cancels) and corrects **only on genuine divergence**. The pure decision is
-    `lunco_networking_core::reconcile_decision`. Bounded assembly replay is
+  - *Owned, actively driven* (`OwnedLocally`): the vehicle this client drives is simulated
+    locally as a whole — its root and every jointed link (suspension, knuckles, wheels), with
+    the real joints, drive torques and tire contact — so it answers the driver at once instead
+    of after the round trip. It stays in this set while a control level is held and the
+    vehicle moves faster than 0.1 m/s or 0.1 rad/s, and for four seconds after the last level
+    is released or the vehicle slows below that. A parked vehicle therefore follows the host
+    again and rests exactly where the host has it. With a control still held it is predicted
+    again once the host moves it faster than 0.3 m/s or 0.3 rad/s. Each snapshot carries the input `seq` the host
+    last applied and the number of host steps that have integrated it; the client compares
+    the snapshot with the state it predicted the same number of steps after it integrated that
+    `seq` (the same instant on both timelines, so the latency lead cancels and a held input
+    is checked on every snapshot). Inside a 3 cm / 1.1° dead-zone nothing is corrected; a
+    larger error is applied to the present pose and velocity and to the recorded history. The
+    pure decision is `lunco_networking_core::reconcile_decision`. Bounded assembly replay is
     explicitly enabled by `LUNCO_ROLLBACK=1`; ordinary reconciliation is the default.
   - *Predicted props + all remote rovers* (`PredictedDynamic`): run local avian `Dynamic`,
     **state**-reconciled per snapshot. Remote rovers predict so they **yield** to a local
@@ -248,6 +270,13 @@ canonical summary of the shipped shape:
   the host clock, and the worst lateness of the recent arrivals is added to the 0.18 s
   baseline delay (0.5 s at most). A late or early snapshot changes the delay through a
   correction of at most 5 % of real time, so jitter never shows as a speed change.
+  The render instant never goes back in time except across a clock snap.
+- **Stopped simulation.** The host gathers one more snapshot when its simulation
+  stops, so peers hold its final poses. A stopped client takes no fixed tick, so
+  `settle_proxies_while_stopped` seats each kinematic proxy on the newest sample
+  and moves the render instant there. After a resume the instant waits until the
+  playback clock reaches it; a proxy rests for the playback delay and does not
+  step back.
 - **Correction is physics-space, never render-space.** A diverging reconciler does not touch
   `Transform`; it parks the delta in `PendingCorrection` and `drain_pending_corrections`
   (FixedUpdate, pre-solve) bleeds it into avian `Position`/`Rotation` at a hard cap
@@ -430,8 +459,8 @@ Current shipped-versus-planned capability status:
 
 ## Known gaps (open)
 
-TODO: the open control-correctness items (SC45, the prediction replay clocks)
-and the two-peer acceptance cases still to add are tracked in
+TODO: the open differences between a client's predicted rover and the host's,
+and the session timing settings, are tracked in
 [network control correctness](../../docs/reviews/open-network-control-correctness.md).
 
 The current model uses authoritative state replication and local prediction.

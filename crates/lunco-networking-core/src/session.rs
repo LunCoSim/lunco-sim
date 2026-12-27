@@ -61,6 +61,9 @@ pub struct SnapshotSample {
     /// The highest input `seq` the host has applied for this gid (0 = none). The
     /// owning client uses it to drop acked inputs and replay the rest.
     pub last_input_seq: u32,
+    /// How many of the host's physics steps, including this snapshot's, have
+    /// integrated `last_input_seq` (0 = none).
+    pub input_steps: u32,
     /// Authoritative f64 position after automatic conversion into this peer's
     /// `ActivePhysicsFrame`. `t` is only the terminal f32 render projection;
     /// `pos` is the physics truth seated into Avian.

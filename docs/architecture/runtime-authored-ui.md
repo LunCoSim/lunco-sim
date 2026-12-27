@@ -1388,6 +1388,15 @@ field, for example to colour errors. `"follow_end": true` is for logs: while the
 last row is in view, new rows keep it in view; after the user scrolls up, the
 table stays where it is.
 
+`"live": "notes"` is for a long table whose values keep changing. It names a
+second data source of the surface. The owner publishes the rows once, and to the
+live source only rows with a `key` and the column fields that changed; a field
+given there replaces the row's own. An engine owner reads
+`RuntimeUiTableViews::keys(namespace, table)` for the rows the table has mounted
+and publishes values for those only, so the work per update follows what is on
+screen and not the length of the list. A script reads the same rows as
+`mounted_rows` of `InspectRuntimeUiTables`.
+
 The stylesheet lays out the table (`flex-direction: column` and
 a size, or `flex-grow` with `min-height: 0px`) and styles `table-header`,
 `table-heading`, `table-body`, `table-row`, `table-row-odd`,
@@ -1448,7 +1457,11 @@ An application panel that is one tree uses `lunco_ui::add_tree_panel(app, panel,
 menus, handler)`, `ui/tree_panel.html` and the manifest entry of `entity_list`.
 Its owner hands all rows to `TreePanels::show` when they change or
 `wants_rows` says that the panel appeared, and the selection to
-`TreePanels::select`, both before `TreePanelSet`. Folding, searching, opening
+`TreePanels::select`, both before `TreePanelSet`. A tree whose notes keep
+changing gives its rows without notes, declares `"live": "notes"` on its table
+and hands the notes of the mounted rows to `TreePanels::set_notes`; text beside
+the rows that changes without them goes to `TreePanels::set_text`. The Signals
+panel does so. Folding, searching, opening
 the branches around a new selection and dropping the rows of a hidden panel
 happen there. `handler` is told what the user did (`TreeAct`), and
 `ActOnTreeRow {tree, row, act, value}` does the same from a script; a row, act or
@@ -2032,7 +2045,10 @@ with their stylesheets. `scenes/tests/engine_panels.usda` and
    `scenes/tests/interface_cost/runner.usda`. Its `surface <id>` rows give
    the time of each projection of new values into that surface and, as
    `count`, how often its values changed: a count that grows while nothing on
-   screen changes is a publisher without a gate.
+   screen changes is a publisher without a gate. A row `surface <id> (<cause>)`
+   is a projection that something else asked for (`visibility`, `placement`,
+   `dock layout`, `gates`, `window layouts`, `workspace` or `theme`); such a
+   row on every frame is a resource that is marked changed without changing.
 
 The window World has no simulation components. A panel that asks "can this be
 controlled" or "is this moving" reads the mirrored role, snapshot or port
@@ -2239,7 +2255,8 @@ does not declare, and a `{name}` the template uses without declaring it (see
   revision before looking at rendering code.
 - A frame got slower: `ResetInterfaceTimings`, wait, then `InterfaceTimings`
   and read the `surface <id>` rows to see which surface took new values, how
-  often and for how long.
+  often and for how long, and the `surface <id> (<cause>)` rows for projections
+  that no new value asked for.
 
 ## Script-driven HUD cards
 

@@ -15,6 +15,7 @@ lunco-api = { path = "../lunco-api" }
 lunco-core = { path = "../lunco-core" }
 lunco-core-session = { path = "../lunco-core-session" }
 lunco-port-core = { path = "../lunco-port-core" }
+lunco-time = { path = "../lunco-time" }
 lunco-spatial = { path = "../lunco-spatial" }
 lunco-physics = { path = "../lunco-physics" }
 workspace-hack = { version = "0.1", path = "../workspace-hack" }

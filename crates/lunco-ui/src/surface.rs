@@ -759,10 +759,31 @@ pub(crate) fn apply_runtime_ui_exposures(
             continue;
         };
 
-        // `InterfaceTimings` reports each projection as `surface <id>`.
-        let _projection =
-            bevy::log::info_span!("workbench_surface_apply", surface = %surface.layout_id)
-                .entered();
+        // `InterfaceTimings` reports each projection as `surface <id>`, and
+        // names what asked for it when that was not a newly published value.
+        let cause = if surface.applied_revision != revision {
+            "values"
+        } else if visibility_changed {
+            "visibility"
+        } else if placement_changed {
+            "placement"
+        } else if layout_changed {
+            "dock layout"
+        } else if gates_changed {
+            "gates"
+        } else if surface_layouts_changed {
+            "window layouts"
+        } else if workspace_changed {
+            "workspace"
+        } else {
+            "theme"
+        };
+        let _projection = bevy::log::info_span!(
+            "workbench_surface_apply",
+            surface = %surface.layout_id,
+            cause
+        )
+        .entered();
         let mut properties_changed = false;
         let mut style = existing_style.as_deref().cloned().unwrap_or_default();
         let mut style_changed = false;

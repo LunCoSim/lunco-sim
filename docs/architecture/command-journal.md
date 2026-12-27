@@ -149,7 +149,10 @@ appends a `SessionInputRecord` containing sorted canonical intent ids and that
 admission stamp to `SessionInputStream`; the controller-local frame object is
 discarded after translation. `StartSessionInputCapture`,
 `StopSessionInputCapture`, and `ClearSessionInputCapture` control the bounded
-in-memory stream. Stop refuses while admitted inputs await their fixed-tick
+in-memory stream. On a network host, every action it commits for a remote
+controller (port writes, a named release, a release of all levels) is appended
+as a `network` producer record at the fixed tick that consumed it; an action the
+host refuses is not recorded. Stop refuses while admitted inputs await their fixed-tick
 commit, so an acknowledged input cannot be omitted by closing the capture early;
 `ReadSessionInputStream` returns its state and typed records. Before retention,
 the session owner validates canonical payload names, stable stamps,

@@ -711,13 +711,17 @@ fn update_runtime_ui_gates(
         viewport.as_deref(),
         placeholder.as_deref(),
     );
-    gates.set("interactive_scene_view", scene_visible);
+    // The inputs change far more often than the gates do, and every surface is
+    // projected again when the gates change.
+    let mut next = gates.clone();
+    next.set("interactive_scene_view", scene_visible);
     let overlay_enabled = overlays.is_some_and(|value| value.view_switcher.unwrap_or(false));
     let recording = recording.is_some_and(|value| value.active);
-    gates.set(
+    next.set(
         "view_switcher",
         scene_visible && overlay_enabled && !recording,
     );
+    gates.set_if_neq(next);
 }
 
 fn recording_offline(

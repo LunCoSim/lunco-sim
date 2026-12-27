@@ -455,19 +455,13 @@ impl Plugin for CoSimPlugin {
                 // must keep propagating into the bodies it locally predicts, or the
                 // predicted rover's command never reaches its actuators.
                 //
-                // The role gate rides the force accumulator alone: a pure client
-                // renders host snapshots for replicated bodies, and adding
-                // locally-derived forces to them fights the snapshot stream.
+                // Both consumers apply force only to the bodies this peer's
+                // solver integrates (`avian::LocallySimulatedBodies`): on a
+                // client those are the bodies it simulates ahead of the host.
                 avian::apply_joint_torque_actuators
                     .in_set(lunco_cosim_core::schedule::CosimApplySet::ApplyForces)
                     .before(avian::apply_pending_forces)
-                    .run_if(resource_exists::<Time<avian3d::prelude::Physics>>)
-                    .run_if(|role: Option<Res<lunco_core_session::NetworkRole>>| {
-                        !matches!(
-                            role.as_deref(),
-                            Some(lunco_core_session::NetworkRole::Client)
-                        )
-                    }),
+                    .run_if(resource_exists::<Time<avian3d::prelude::Physics>>),
                 avian::apply_pending_forces
                     .in_set(lunco_cosim_core::schedule::CosimApplySet::ApplyForces)
                     // `resource_exists` FIRST, for the same reason the sensors
@@ -479,15 +473,7 @@ impl Plugin for CoSimPlugin {
                     // hold: `apply_pending_forces` drains commands without
                     // applying them while the clock is stopped, so a command
                     // sampled during loading cannot become a later impulse.
-                    .run_if(resource_exists::<Time<avian3d::prelude::Physics>>)
-                    .run_if(|role: Option<Res<lunco_core_session::NetworkRole>>| {
-                        // Absent role (single-player, headless tests) → run.
-                        // Only a present `Client` role gates it off.
-                        !matches!(
-                            role.as_deref(),
-                            Some(lunco_core_session::NetworkRole::Client)
-                        )
-                    }),
+                    .run_if(resource_exists::<Time<avian3d::prelude::Physics>>),
             ),
         );
 
@@ -2903,6 +2889,203 @@ mod control_intent_tests {
         );
         assert_eq!(holds.get(target, "program_active"), Some(1.0));
         assert!(app.world().resource::<ControlRuntimeErrors>().0.is_empty());
+    }
+
+    /// What a controller left on one endpoint: its input values and held levels.
+    fn control_state(app: &App, target: Entity) -> (f64, f64, Vec<(String, f64)>) {
+        let inputs = app
+            .world()
+            .get::<lunco_port_core::InputPorts>(target)
+            .unwrap();
+        (
+            inputs.cmd("throttle"),
+            inputs.cmd("steer"),
+            app.world().resource::<PortHolds>().control_levels(target),
+        )
+    }
+
+    fn network_capture_app(recording: bool) -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(CoSimPlugin)
+            .init_resource::<lunco_core_session::SessionRegistry>()
+            .init_resource::<ControlRuntimeErrors>()
+            .add_observer(record_control_runtime_error);
+        install_session_input_state(&mut app, true, recording);
+        let target = app
+            .world_mut()
+            .spawn((
+                GlobalEntityId::from_raw(42),
+                lunco_port_core::InputPorts::with_defaults([
+                    ("throttle".to_owned(), 0.0),
+                    ("steer".to_owned(), 0.0),
+                ]),
+            ))
+            .id();
+        (app, target)
+    }
+
+    #[test]
+    fn committed_network_actions_enter_the_capture_and_replay_to_the_same_inputs() {
+        use lunco_core_session::{
+            InputFrame, PortControlAction, SessionInputPayload, SessionInputProducer,
+        };
+        let driver = lunco_command_contracts::SessionId(7);
+        let (mut host, target) = network_capture_app(true);
+        host.world_mut()
+            .resource_mut::<lunco_core_session::SessionRegistry>()
+            .claim(driver, 42)
+            .unwrap();
+        let frame = |seq, producer, action| InputFrame {
+            seq,
+            tick: 900 + u64::from(seq),
+            producer,
+            action,
+            control_levels: Vec::new(),
+            input_values: Vec::new(),
+        };
+        let write = |name: &str, value: f64| PortControlAction::Writes(vec![(name.into(), value)]);
+        // (host tick, frame, whether the host commits it)
+        let actions = [
+            (40, frame(1, driver, write("throttle", 0.6)), true),
+            (40, frame(2, driver, write("steer", -0.3)), true),
+            (
+                41,
+                frame(
+                    3,
+                    driver,
+                    PortControlAction::Writes(vec![
+                        ("throttle".into(), 0.9),
+                        ("missing".into(), 1.0),
+                    ]),
+                ),
+                false,
+            ),
+            (
+                41,
+                frame(
+                    4,
+                    lunco_command_contracts::SessionId(8),
+                    write("throttle", 1.0),
+                ),
+                false,
+            ),
+            (
+                41,
+                frame(5, driver, PortControlAction::ReleasePort("steer".into())),
+                true,
+            ),
+            (
+                42,
+                frame(6, driver, PortControlAction::ReleaseControl),
+                true,
+            ),
+        ];
+        let mut committed_states = Vec::new();
+        for (tick, frame, commits) in &actions {
+            host.world_mut()
+                .resource_mut::<lunco_core_runtime::SimTick>()
+                .0 = *tick;
+            let before = control_state(&host, target);
+            let result = apply_network_control_frame(host.world_mut(), target, frame);
+            assert_eq!(result.is_ok(), *commits, "frame {}: {result:?}", frame.seq);
+            if *commits {
+                committed_states.push((*tick, control_state(&host, target)));
+            } else {
+                assert_eq!(control_state(&host, target), before);
+            }
+        }
+
+        let records = host
+            .world()
+            .resource::<lunco_core_session::SessionInputStream>()
+            .records()
+            .to_vec();
+        assert_eq!(
+            records
+                .iter()
+                .map(|record| (record.effective_tick, record.sequence))
+                .collect::<Vec<_>>(),
+            [(40, 1), (40, 2), (41, 1), (42, 1)],
+            "only committed actions are recorded, in the host's tick order"
+        );
+        assert!(records.iter().all(|record| {
+            record.target == GlobalEntityId::from_raw(42)
+                && record.producer == SessionInputProducer::Network { session_id: driver }
+        }));
+        assert_eq!(
+            records
+                .iter()
+                .map(|record| record.payload.clone())
+                .collect::<Vec<_>>(),
+            [
+                SessionInputPayload::PortInputWrites {
+                    writes: vec![("throttle".into(), 0.6)],
+                    correlation_id: 1,
+                },
+                SessionInputPayload::PortInputWrites {
+                    writes: vec![("steer".into(), -0.3)],
+                    correlation_id: 2,
+                },
+                SessionInputPayload::PortInputRelease {
+                    name: "steer".into(),
+                    correlation_id: 5,
+                },
+                SessionInputPayload::ControlInputRelease { correlation_id: 6 },
+            ]
+        );
+        assert!(host.world().resource::<ControlRuntimeErrors>().0.is_empty());
+
+        // The records alone, consumed by the session-input commit of another
+        // world, leave the endpoint as the remote driver left it on the host.
+        let (mut replay, replay_target) = network_capture_app(false);
+        for tick in [40, 41, 42] {
+            for record in records
+                .iter()
+                .filter(|record| record.effective_tick == tick)
+            {
+                replay.world_mut().resource_scope(
+                    |world, mut pending: Mut<lunco_core_session::PendingSessionInputs>| {
+                        let mut order = world
+                            .resource_mut::<lunco_control_core::SimulationInputOrderAllocator>();
+                        pending
+                            .admit(
+                                &mut order,
+                                record.producer,
+                                record.target,
+                                record.scene_generation,
+                                record.effective_tick,
+                                record.payload.clone(),
+                                None,
+                            )
+                            .expect("a captured record is admissible");
+                    },
+                );
+            }
+            replay
+                .world_mut()
+                .resource_mut::<lunco_core_runtime::SimTick>()
+                .0 = tick;
+            lunco_core_session::commit_due_session_inputs(replay.world_mut());
+            let on_host = committed_states
+                .iter()
+                .rev()
+                .find(|(committed, _)| *committed == tick)
+                .map(|(_, state)| state)
+                .unwrap();
+            assert_eq!(
+                &control_state(&replay, replay_target),
+                on_host,
+                "tick {tick}"
+            );
+        }
+        assert!(
+            replay
+                .world()
+                .resource::<ControlRuntimeErrors>()
+                .0
+                .is_empty()
+        );
     }
 
     #[test]

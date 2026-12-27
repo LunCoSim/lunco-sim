@@ -270,8 +270,11 @@ fn spawn_rover(index) {
             this.polls += 1;
             if this.polls > 1200 { throw "the rover spawn never finished: " + this.spawn_cmd + " " + result; }
             // The simulation lists the catalog on its own and may know the
-            // entry later than the window, which the test asked.
+            // entry later than the window, which the test asked. The window
+            // has the entry, so the request is repeated until the simulation
+            // has it too; the polls count one request.
             if result.status == "rejected" && result.error.contains("unknown entry") {
+                this.polls = 0;
                 this.spawn_cmd = cmd("SpawnEntity", #{ entry_id: this.entry, position: [index * 6.0, 1.0, 0.0], intent: "Persistent" });
                 return false;
             }

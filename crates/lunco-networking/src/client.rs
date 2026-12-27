@@ -57,6 +57,8 @@ pub(crate) fn register_client_systems(app: &mut App) {
             .run_if(lunco_networking_sync::wire_is_live),
     );
     app.add_observer(on_net_disconnect_request);
+    app.init_resource::<HeldExit>()
+        .add_systems(Last, close_connection_before_exit);
     register_all_commands(app);
 
     // Native deep-link plumbing. A clicked `luncosim://connect?…` link is always
@@ -218,6 +220,7 @@ fn on_join_server(
         })?;
     let address = prepared.io.endpoint.address().to_owned();
     for e in &existing {
+        close_connection(&mut commands, e);
         commands.entity(e).try_despawn();
     }
     let entity = spawn_client(&mut commands, prepared);
@@ -259,6 +262,7 @@ fn on_leave_server(
     journal: Option<Res<lunco_doc_bevy::JournalResource>>,
 ) {
     for e in &existing {
+        close_connection(&mut commands, e);
         commands.entity(e).try_despawn();
     }
     // Back to single-player: `Standalone` is authoritative again, so the local
@@ -278,6 +282,55 @@ fn on_leave_server(
 }
 
 lunco_core::register_commands!(on_join_server, on_leave_server);
+
+/// Close a client's connection on this peer's own decision. The netcode
+/// disconnect and the transport close tell the host, which frees the session at
+/// once and does not wait for the connection to time out. The attempt marker
+/// goes first: this is not a lost host, so [`on_client_disconnected`] stays out.
+fn close_connection(commands: &mut Commands, client: Entity) {
+    commands.entity(client).remove::<ClientConnectionAttempt>();
+    commands.trigger(Disconnect { entity: client });
+}
+
+/// Real seconds a client keeps running after it closed its connection for an
+/// exit, so that the transport's own thread sends the close.
+const GOODBYE_SECS: f64 = 0.25;
+
+/// Exit requests held back while the client closes its connection.
+#[derive(Resource, Default)]
+struct HeldExit {
+    exits: Vec<AppExit>,
+    /// Real time at which the connection was closed.
+    closed_at: Option<f64>,
+}
+
+/// A connected client closes its connection before the process exits: the exit
+/// request is held for [`GOODBYE_SECS`] and then passed on.
+fn close_connection_before_exit(
+    mut exits: ResMut<Messages<AppExit>>,
+    mut held: ResMut<HeldExit>,
+    real: Res<Time<Real>>,
+    clients: Query<Entity, (With<Client>, With<Connected>)>,
+    mut commands: Commands,
+) {
+    let now = real.elapsed_secs_f64();
+    let Some(closed_at) = held.closed_at else {
+        if exits.is_empty() || clients.is_empty() {
+            return;
+        }
+        held.exits.extend(exits.drain());
+        held.closed_at = Some(now);
+        for client in &clients {
+            close_connection(&mut commands, client);
+        }
+        info!("[net] closing the connection to the host before exit");
+        return;
+    };
+    held.exits.extend(exits.drain());
+    if now - closed_at >= GOODBYE_SECS {
+        exits.write_batch(std::mem::take(&mut held.exits));
+    }
+}
 
 /// Translate the always-on application disconnect request into the adapter's
 /// typed command. The sync runtime uses the same request when a peer fails a

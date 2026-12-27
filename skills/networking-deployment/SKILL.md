@@ -41,14 +41,27 @@ replication runtime; the deployment guide owns service and TLS facts.
   ports, verifies process ownership, and verifies release when both peers exit.
   It covers shared-client batch rejection, undeclared wire-batch refusal, ordered writes and reliable release,
   delayed/invalid packet refusal, and replay preservation of authoritative state.
+  The host records a session-input capture for the whole run and must reproduce
+  the driven rover's position from its records alone. The run also covers two
+  partial writes of one tick, an endpoint deleted with input queued for it
+  while another rover keeps being driven, a host takeover without an avatar
+  link, a late packet of the client's earlier possession, a host that ticks at
+  a third of its client's rate, a final write whose first send is dropped, and
+  the prediction replay (completed, refused and faulted) with
+  `LUNCO_ROLLBACK=1` on the client. The client logs `[test] RESULT: PASS` and
+  the host `[test] HOST RESULT: PASS`.
   The harness commits an empty scene through the shared Clear lifecycle before
   creating runtime fixtures, so session inputs have a real scene generation.
 - [`scripts/api/test_network_session.py`](../../scripts/api/test_network_session.py)
   is the real-scene gate for the headless server: a host and a client process
   share the bundled Twin, and the gate checks scene download and admission,
-  fault-free readiness, host-driven and client-driven rovers ending at one
-  position on both peers, refused takeover, pause and resume, release on leave,
-  and that a client with another netcode key is not admitted. Build
+  fault-free readiness, undriven rovers resting where the host has them,
+  host-driven and client-driven rovers ending at one position on both peers,
+  the host capture of the client's writes, refused takeover and the client's
+  notice of a refusal, pause, resume and rate changes from either peer with the
+  paused pose, release of a silent client's rover and of an exited client's
+  rover, a client that joins a paused host, and that a client with another
+  netcode key is not admitted. Build
   `lunco-luncosim-server` first; `--port` chooses the four ports it uses.
 - Start a headless host with its Twin: `luncosim-server --twin DIR --host PORT
   --api PORT`. Without `--twin` or `--scene` the server has no scene and
@@ -59,8 +72,12 @@ replication runtime; the deployment guide owns service and TLS facts.
   published scene read-only without a workspace Twin, so its embedded scripts
   are owned by the scene alone.
 - Read either peer with the `NetworkStatus` query: role, endpoint, peers,
-  `last_error`, `scene_admitted`, the sessions with their authority, and which
-  session controls which endpoint.
+  `last_error`, `scene_admitted`, the sessions with their authority, which
+  session controls which endpoint, and on a client the commands the host
+  refused (`refused`, `refused_total`).
+- The host frees a client's endpoints at once when the client leaves or exits,
+  and after `NetworkConfig::control_silence_secs` (1.5 s) without a packet from
+  it. The transport drops a silent connection after 5 s.
 - Scene files reach a client over the host's HTTP asset listener
   (`LUNCO_ASSET_PORT`, default 5889), which every `networking` build with
   `transport-http` starts. The in-session chunk path serves only a host that
@@ -71,10 +88,17 @@ replication runtime; the deployment guide owns service and TLS facts.
   lateness of the link's snapshots (`ProxyPlaybackClock`). To judge smoothness,
   record one moving body on both peers with wall-clock stamps and compare how
   the client's delay behind the host changes, not the raw distance.
+- A client simulates the vehicle it drives itself, root and every jointed
+  link, so it answers at once; each snapshot is compared with what the client
+  predicted for the same instant and an error above 3 cm is drained in small
+  steps. The two-process gate fails when the client's copy of the rover it
+  drives trails the host's. To judge it over a real link, record the driven
+  rover on both peers: the client's copy stays within a few centimetres of the
+  host's path and never steps backward.
 - A client takes the host's simulation tick at the handshake and from later
   snapshots; Modelica and FMI participants stay frozen across that move
   (`SimulationTimeline::adopt_tick`).
-- The current wire handshake is version 8 and the session-input archive is
+- The current wire handshake is version 10 and the session-input archive is
   version 9; mismatched versions reject. Writes and releases use one per-vessel sequence.
   Incoming packets only buffer; the fixed co-simulation owner commits the earliest
   action once and acknowledges after success. Prediction and wire capture consume

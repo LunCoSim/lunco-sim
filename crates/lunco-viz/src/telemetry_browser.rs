@@ -46,8 +46,8 @@ use lunco_exposure_core::{EngineExposures, ExposureValue};
 use lunco_settings::SettingsSection;
 use lunco_ui::{
     RuntimeUiCapabilities, RuntimeUiChartDefinition, RuntimeUiChartSeriesDefinition,
-    RuntimeUiCharts, RuntimeUiFolds, RuntimeUiForms, RuntimeUiHeldSignal, ToggleRuntimeUiRow,
-    TreeAct, TreeMenuItem, TreePanels, TreeRow, TreeText,
+    RuntimeUiCharts, RuntimeUiFolds, RuntimeUiForms, RuntimeUiHeldSignal, RuntimeUiTableViews,
+    ToggleRuntimeUiRow, TreeAct, TreeMenuItem, TreePanels, TreeRow, TreeText,
 };
 use lunco_usd_bevy_scene::UsdPrimPath;
 use lunco_workbench_core::PanelCtx;
@@ -1610,6 +1610,10 @@ struct Listing {
     key: ListingKey,
     rows: Vec<TreeRow>,
     channels: Vec<Option<Arc<Row>>>,
+    /// The channel of each row that has one, by the row's key.
+    by_key: HashMap<String, Arc<Row>>,
+    /// The panel has these rows.
+    given: bool,
     /// Channels left out because [`MOST_LISTED`] were listed.
     left_out: usize,
 }
@@ -1750,7 +1754,7 @@ fn list_node(node: &TreeNode, parent: &str, depth: usize, shown: &Shown, listing
             focused,
         )
     }) {
-        if listing.channels.iter().flatten().count() >= MOST_LISTED {
+        if listing.by_key.len() >= MOST_LISTED {
             listing.left_out += 1;
             continue;
         }
@@ -1778,6 +1782,9 @@ fn list_node(node: &TreeNode, parent: &str, depth: usize, shown: &Shown, listing
             )
         });
         listing.channels.push(Some(Arc::clone(row)));
+        listing
+            .by_key
+            .insert(channel_key(&row.sig), Arc::clone(row));
     }
 }
 
@@ -1864,8 +1871,32 @@ impl TelemetryBrowserState {
         let details = self.details(world, &settings);
         let selected = self.selected.as_ref().map(channel_key);
 
+        // The values go to the rows in view only; the rows themselves are given
+        // again when the list changes.
+        let notes = match &self.listing {
+            Some(listing) => {
+                let registry = world.resource::<SignalRegistry>();
+                let views = world.resource::<RuntimeUiTableViews>();
+                let in_view = views.keys(SIGNALS, "tree").iter();
+                in_view
+                    .filter_map(|key| {
+                        let channel = listing.by_key.get(key)?;
+                        let latest = registry.scalar_history(&channel.sig);
+                        let latest = latest
+                            .and_then(ScalarHistory::back)
+                            .map(|sample| sample.value);
+                        Some((key.clone(), value_text(channel, latest, &settings)))
+                    })
+                    .collect()
+            }
+            None => Vec::new(),
+        };
         let mut trees = world.resource_mut::<TreePanels>();
-        trees.show(SIGNALS, rows, head.text);
+        match rows {
+            Some(rows) => trees.show(SIGNALS, rows, head.text),
+            None => trees.set_text(SIGNALS, head.text),
+        }
+        trees.set_notes(SIGNALS, notes);
         trees.select(SIGNALS, selected.into_iter().collect());
 
         let preview = match &self.selected {
@@ -1906,7 +1937,8 @@ impl TelemetryBrowserState {
         surface.property("can_hud", details.can_hud);
     }
 
-    /// The rows of the tree as far as it is open, with the values of now.
+    /// The rows of the tree as far as it is open, when the panel does not have
+    /// them yet.
     fn rows(
         &mut self,
         world: &mut World,
@@ -1915,7 +1947,7 @@ impl TelemetryBrowserState {
         internal: bool,
         settings: &TelemetryDisplaySettings,
         head: &mut Head,
-    ) -> Vec<TreeRow> {
+    ) -> Option<Vec<TreeRow>> {
         // ── Selection scope ──────────────────────────────────────
         // The focus resource is written by whichever app owns selection; a host
         // without one leaves it empty.
@@ -1931,7 +1963,7 @@ impl TelemetryBrowserState {
             let Some(owner) = owner else {
                 head.text.problem = "The source the view is pinned to is not in the scene.".into();
                 self.listing = None;
-                return Vec::new();
+                return Some(Vec::new());
             };
             source_roots = vec![owner];
             let name = world
@@ -1991,7 +2023,7 @@ impl TelemetryBrowserState {
                     "Run the simulation; channels appear as the scene publishes values.".into();
             }
             self.listing = None;
-            return Vec::new();
+            return Some(Vec::new());
         }
 
         // Scoping is applied when the rows are listed, not when the catalog is
@@ -2041,7 +2073,7 @@ impl TelemetryBrowserState {
                 "Start its simulation, or untick Selected only to see the rest of the scene."
                     .into();
             self.listing = None;
-            return Vec::new();
+            return Some(Vec::new());
         }
         if visible == 0 {
             head.text.empty_title = "No channels match".into();
@@ -2051,7 +2083,7 @@ impl TelemetryBrowserState {
                 "Change the search.".into()
             };
             self.listing = None;
-            return Vec::new();
+            return Some(Vec::new());
         }
 
         if let Some(signal) = &reveal {
@@ -2091,6 +2123,8 @@ impl TelemetryBrowserState {
                 key: listing_key,
                 rows: Vec::new(),
                 channels: Vec::new(),
+                by_key: HashMap::new(),
+                given: false,
                 left_out: 0,
             };
             let shown = Shown {
@@ -2113,16 +2147,8 @@ impl TelemetryBrowserState {
             }
             self.listing = Some(listing);
         }
+        let wanted = world.resource::<TreePanels>().wants_rows(SIGNALS);
         let listing = self.listing.as_mut().expect("the rows were just listed");
-        for (row, channel) in listing.rows.iter_mut().zip(&listing.channels) {
-            if let Some(channel) = channel {
-                let latest = registry.scalar_history(&channel.sig);
-                let latest = latest
-                    .and_then(ScalarHistory::back)
-                    .map(|sample| sample.value);
-                row.note = value_text(channel, latest, settings);
-            }
-        }
         let hidden = visibility.root.complete.saturating_sub(visible);
         let channels = if visible == 1 { "channel" } else { "channels" };
         head.text.note = if listing.left_out > 0 {
@@ -2134,7 +2160,9 @@ impl TelemetryBrowserState {
         } else {
             format!("{visible} {channels}")
         };
-        listing.rows.clone()
+        let give = wanted || !listing.given;
+        listing.given = true;
+        give.then(|| listing.rows.clone())
     }
 
     /// What the panel says about the chosen channel.
@@ -2398,9 +2426,13 @@ pub(crate) fn install(app: &mut App) {
             Update,
             publish_signals
                 .run_if(signals_shown)
-                .run_if(bevy::time::common_conditions::on_real_timer(
-                    std::time::Duration::from_secs_f32(SAMPLE_PERIOD),
-                ))
+                // Rows that come into view get their values at once.
+                .run_if(
+                    bevy::time::common_conditions::on_real_timer(
+                        std::time::Duration::from_secs_f32(SAMPLE_PERIOD),
+                    )
+                    .or_eager(resource_changed::<RuntimeUiTableViews>),
+                )
                 .before(lunco_ui::TreePanelSet),
         );
     lunco_ui::add_tree_panel(app, SIGNALS, MENUS, act_on_signal);
