@@ -7,6 +7,7 @@
 //! simulator core remains independent of this capture machinery.
 
 use bevy::prelude::*;
+use std::any::TypeId;
 
 /// The GPU-backed windowless recording mode (`--offscreen`) uses the same
 /// simulator plugins as a windowed run, but renders into an image target. The
@@ -157,13 +158,11 @@ fn report_offscreen_render_view(
         let Some(view) = view.filter(|_| is_capture_view) else {
             continue;
         };
-        let visible_entities = visible.map_or(0, |visible| {
-            visible
-                .classes
-                .values()
-                .map(|class| class.entities_cpu_culling.len() + class.entities_gpu_culling.len())
-                .sum()
-        });
+        let visible_meshes = visible
+            .and_then(|visible| visible.classes.get(&TypeId::of::<bevy::mesh::Mesh3d>()))
+            .map_or(0, |class| {
+                class.entities_cpu_culling.len() + class.entities_gpu_culling.len()
+            });
         let phase = phases.readiness(view);
         let (opaque_items, alpha_mask_items, transparent_items, transmissive_items) = (
             phase.opaque,
@@ -171,11 +170,14 @@ fn report_offscreen_render_view(
             phase.transparent,
             phase.transmissive,
         );
-        let pipelines_ready = phase.items() > 0 && phase.pipelines_ready;
+        // A view of the sky alone has no item. The pipeline of its background
+        // is then the one to wait for.
+        let pipelines_ready =
+            phase.pipelines_ready && (phase.items() > 0 || !phases.any_pipeline_waits());
         *readiness = lunco_capture::screenshot::OfflineRenderReadiness {
             camera: Some(view.retained_view_entity.main_entity.id()),
             target: Some(target),
-            visible_entities,
+            visible_meshes,
             opaque_items,
             alpha_mask_items,
             transparent_items,
@@ -184,7 +186,7 @@ fn report_offscreen_render_view(
         };
         if !*ready_reported && pipelines_ready {
             info!(
-                "[offscreen] capture view pipelines ready: main={:?} visible={visible_entities} opaque={opaque_items} masked={alpha_mask_items} transparent={transparent_items} transmissive={transmissive_items}",
+                "[offscreen] capture view pipelines ready: main={:?} visible={visible_meshes} opaque={opaque_items} masked={alpha_mask_items} transparent={transparent_items} transmissive={transmissive_items}",
                 view.retained_view_entity.main_entity
             );
             *ready_reported = true;

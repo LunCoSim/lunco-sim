@@ -612,6 +612,13 @@ opt-level = 3
 [profile.dev.package.lunco-luncosim-simulation]
 opt-level = 3
 
+# The sky of a body with air: tables and a cubemap on the CPU.
+[profile.dev.package.lunco-environment]
+opt-level = 3
+
+[profile.dev.package.lunco-usd-bevy-light]
+opt-level = 3
+
 # Fixed-cycle scheduling and its workspace-owned numerical/input consumers.
 # The dependency wildcard excludes these callers and their monomorphizations.
 [profile.dev.package.lunco-time]

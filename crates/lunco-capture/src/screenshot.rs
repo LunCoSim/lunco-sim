@@ -91,8 +91,9 @@ pub struct CaptureScreenshot {
 ///
 /// The frame is read back from the GPU after this command returns. The result
 /// arrives as the event `viewport.image.measured` with `request`, `width`,
-/// `height`, `mean_luma`, `max_luma`, `lit_count`, `lit_fraction` and, when
-/// any pixel is lit, `lit_bbox` (`[x, y, w, h]` within the region). A failed
+/// `height`, `mean_luma`, `mean_rgb` (`[r, g, b]` of the sRGB-encoded
+/// channels), `max_luma`, `lit_count`, `lit_fraction` and, when any pixel is
+/// lit, `lit_bbox` (`[x, y, w, h]` within the region). A failed
 /// measurement publishes `viewport.image.failed` with `request` and `error`.
 /// Luma is display-referred Rec. 709 of the sRGB-encoded pixels, in `0..=1`.
 /// One capture of the window runs at a time; a request made while another is
@@ -201,6 +202,7 @@ fn publish_measure(
             data.insert("width".into(), int(m.width.into()));
             data.insert("height".into(), int(m.height.into()));
             data.insert("mean_luma".into(), V::F64(m.mean_luma));
+            data.insert("mean_rgb".into(), V::Array(m.mean_rgb.map(V::F64).into()));
             data.insert("max_luma".into(), V::F64(m.max_luma));
             data.insert("lit_count".into(), int(m.lit_count));
             data.insert("lit_fraction".into(), V::F64(m.lit_fraction));
@@ -2323,8 +2325,8 @@ pub struct OfflineRenderReadiness {
     pub camera: Option<Entity>,
     /// Exact captured image target of the render receipt.
     pub target: Option<AssetId<Image>>,
-    /// Number of entities admitted to the view's visibility pass.
-    pub visible_entities: usize,
+    /// Number of meshes admitted to the view's visibility pass.
+    pub visible_meshes: usize,
     /// Number of submitted opaque phase items.
     pub opaque_items: usize,
     /// Number of submitted alpha-masked phase items.
@@ -2932,16 +2934,17 @@ fn scene_visuals_ready(
         if !readiness.pipelines_ready {
             return Some("offscreen render pipelines are still compiling".into());
         }
-        if readiness.visible_entities == 0
-            || readiness.opaque_items
+        // A camera that sees no mesh draws the background alone.
+        if readiness.visible_meshes > 0
+            && readiness.opaque_items
                 + readiness.alpha_mask_items
                 + readiness.transmissive_items
                 + readiness.transparent_items
                 == 0
         {
             return Some(format!(
-                "offscreen scene camera has no submitted mesh phase items (visible={}, opaque={}, masked={}, transmissive={}, transparent={})",
-                readiness.visible_entities,
+                "offscreen scene camera has not submitted its visible meshes (visible={}, opaque={}, masked={}, transmissive={}, transparent={})",
+                readiness.visible_meshes,
                 readiness.opaque_items,
                 readiness.alpha_mask_items,
                 readiness.transmissive_items,

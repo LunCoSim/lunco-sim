@@ -127,7 +127,7 @@ lights add, and one light's presence must never delete another's contribution.
 
 Two consequences that are not obvious:
 
-- **A *textured* dome contributes nothing to that sum.** Its texture becomes IBL instead —
+- **A *textured* dome, or one with `LunCoAtmosphereAPI`, contributes nothing to that sum.** Its texture becomes IBL instead —
   the strictly better version of the same quantity. So adding a starfield sky will not
   darken an authored fill, but replacing a fill dome's texture with one will remove it from
   the sum entirely.
@@ -224,7 +224,9 @@ owner publishes the smaller of this and its own sample as `sun_visibility` or
 The body is its mean sphere for a probe in orbit. Within `surface_depth_m` of the
 mean surface the sphere shrinks with the probe, down to the deepest ground, so
 the terrain keeps the local horizon and the body adds only night. Refraction and
-the dimming of light through an atmosphere are not modelled. The probe origin
+the dimming of light through an atmosphere are not part of the probe signals;
+the [computed sky](50-usd-driven-visuals.md#the-sky-of-a-body-with-air) dims only
+the rendered Sun. The probe origin
 stands for all its sampling points. `sun_irradiance_w_m2` stays the unobstructed
 value; consumers multiply it by `sun_visibility`.
 
@@ -368,7 +370,10 @@ in ECS:
   `sync_local_gravity_to_avian` (the Avian acceleration projection) all live in
   `lunco-environment`. Replaces the previous standalone `gravity_system`
   in `lunco-celestial`.
-- **Atmosphere, radiation, magnetic field, thermal ambient:** scaffolded
+- **Light of the atmosphere:** implemented. `lunco_environment::air` owns the
+  parameters of a body's air and computes its sky and the sunlight below it.
+- **Density and pressure of the atmosphere, radiation, magnetic field, thermal
+  ambient:** scaffolded
   in the crate README as templates for future work; no implementations yet.
 
 ## Integration with co-simulation

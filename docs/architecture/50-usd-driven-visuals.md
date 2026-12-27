@@ -242,6 +242,45 @@ Inspector's row edits become typed Bevy events that update only the fields that
 changed. A row reports a drag once, at its end, so pointer motion stays out of
 the reflected command dispatcher.
 
+## The sky of a body with air
+
+A `DomeLight` with `LunCoAtmosphereAPI` shows the sky of a body and lights the
+scene with it, in both renderers. One line gives the sky of the Earth:
+
+```usda
+def DomeLight "Sky" (prepend references = @lunco://lighting/earth_sky.usda@</EarthSky>) {}
+```
+
+The scene supplies three facts that it has anyway: the site (`LunCoAnchorAPI` with
+the same body on the root prim), the date (`LunCoEpochAPI`), and one `DistantLight`
+Sun, `lunco://lighting/sun.usda`, whose intensity is the illuminance outside the
+air. No script and no texture are needed. `lunco_environment::air::Air` owns the
+parameters; the body registry owns the radius.
+
+- **Follows** the Sun and the height of the active camera. At 100 km the zenith is
+  black; from orbit the limb has a blue rim, red where the Sun touches it. The
+  light on objects fades with height and at night.
+- **The Sun's light** is dimmed and reddened by the same air and ends at the
+  horizon. Do not author a sunset colour on the Sun. `SunState`, which feeds
+  cosimulation, stays the value outside the air.
+- **Below the horizon** the dome shows lit ground of `groundAlbedo`, so the horizon
+  has no gap behind the last terrain.
+- **Haze** is `turbidity`: 1 is pure air, 2 clear, 3 and more hazy. It acts on the
+  sky and the Sun, not on ground at a distance.
+- **Exposure:** luminance is in cd/m². EV100 14 to 15 suits the day. The stars are
+  photometric and need a night exposure or `starGain`.
+- **No sky** is named, not hidden: `sky-without-site`, `sky-of-another-body` (a site
+  on the Moon), `sky-body-unknown`, `sky-without-sun`, `sky-ambiguous`,
+  `sky-air-invalid`. The query `ReadSky` reports the same and the numbers of the
+  present sky.
+- The dome's own rotation is not used: the vertical and the Sun orient the sky.
+  A dome with both the schema and `inputs:texture:file` is refused.
+
+A new picture is made off the frame when the height or the Sun moves by a step
+(`crates/lunco-usd-bevy-light/src/air_dome.rs`). A recording waits for it, so each
+image has its own sky. Tests: `sky_raster`, `sky_path_traced`, `sky_moon`,
+`sky_lint`. Model, sources and limits: [`open-daytime-sky`](../reviews/open-daytime-sky.md).
+
 ## Why not gizmos
 
 A gizmo line has no depth, a fixed screen-space width, and bypasses tonemapping. It draws

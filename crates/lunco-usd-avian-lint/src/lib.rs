@@ -44,6 +44,7 @@
 //!                connected_attributes[], connections[], reals, epoch_jd } ],
 //!   stand_in_lights: [ #{ path, targets: [ #{ path, exists, volume } ] } ],
 //!   volume_lights: [ #{ path, volume, authored_inputs[] } ],
+//!   atmospheres: [ #{ path, type, body_id, textured } ],
 //!   site_gravity_anchors: [ #{ path, body_id, body_valid } ],
 //!   celestial_bodies: [ #{ path, body_id, body_id_valid } ],
 //!   mass_inertia: [ #{ path, diagonal_inertia_authored, principal_axes_authored } ],
@@ -1127,6 +1128,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
     let mut connector_programs: Vec<H> = Vec::new();
     let mut stand_in_lights: Vec<H> = Vec::new();
     let mut volume_lights: Vec<H> = Vec::new();
+    let mut atmospheres: Vec<H> = Vec::new();
     let is_volume = |prim: &SdfPath| {
         matches!(
             reader.bound_terminal(prim),
@@ -1146,6 +1148,22 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
                 ("path", H::str(p.to_string())),
                 ("volume", H::Bool(is_volume(p))),
                 ("authored_inputs", H::Array(authored_inputs)),
+            ]));
+        }
+        if reader.has_api_schema(p, "LunCoAtmosphereAPI") {
+            atmospheres.push(H::map([
+                ("path", H::str(p.to_string())),
+                ("type", H::str(reader.type_name(p).unwrap_or_default())),
+                (
+                    "body_id",
+                    reader
+                        .value::<i32>(p, "lunco:atmosphere:body")
+                        .map_or(H::Unit, |id| H::Int(i64::from(id))),
+                ),
+                (
+                    "textured",
+                    H::Bool(reader.has_authored_attribute(p, "inputs:texture:file")),
+                ),
             ]));
         }
         let stands_for = reader.rel_targets(p, "lunco:light:standsFor");
@@ -1740,6 +1758,7 @@ pub fn physics_facts(reader: &StageView<'_>) -> Result<H, String> {
         ("prims", H::Array(prims)),
         ("stand_in_lights", H::Array(stand_in_lights)),
         ("volume_lights", H::Array(volume_lights)),
+        ("atmospheres", H::Array(atmospheres)),
         ("site_gravity_anchors", H::Array(site_gravity_anchors)),
         ("celestial_bodies", H::Array(celestial_bodies)),
         ("vehicle_parts", H::Array(vehicle_parts)),

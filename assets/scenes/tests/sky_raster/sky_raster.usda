@@ -1,0 +1,146 @@
+#usda 1.0
+(
+    defaultPrim = "SkyTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The sky of the Earth over a mirror and a grey floor, at a site and dates with a known Sun. Cameras stand on the ground, at 100 km and at 400 km. The site has the height 0, so a camera's Y is its height."
+)
+
+def Xform "SkyTest" (
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoEpochAPI"]
+)
+{
+    int lunco:anchor:body = 399
+    double lunco:anchor:lat = 0.0
+    double lunco:anchor:lon = -78.5
+    double lunco:time:epochJd = 2460483.0841340744
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 14.0
+    }
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def DomeLight "Sky" (
+        prepend references = @lunco://lighting/earth_sky.usda@</EarthSky>
+    )
+    {
+    }
+    def Scope "Looks"
+    {
+        def Material "Mirror"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SkyTest/Looks/Mirror/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.9, 0.9, 0.9)
+                float inputs:metallic = 1.0
+                float inputs:roughness = 0.0
+                token outputs:surface
+            }
+        }
+        def Material "Grey"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </SkyTest/Looks/Grey/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.3, 0.3, 0.3)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                token outputs:surface
+            }
+        }
+    }
+    def Cube "Floor" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, -0.5, 0.0)
+        float3 xformOp:scale = (40.0, 1.0, 40.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SkyTest/Looks/Grey>
+    }
+    def Cube "Mirror" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 0.05, -4.0)
+        float3 xformOp:scale = (3.0, 0.1, 3.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </SkyTest/Looks/Mirror>
+    }
+    def Camera "Up" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 100.0, -5.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 10000.0)
+    }
+    def Camera "Horizon" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 7.0, 100.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 10000.0)
+    }
+    def Camera "Reflection" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 5.0, -2.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.1, -4.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 10000.0)
+    }
+    def Camera "Space" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 100000.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 100100.0, -5.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 10000.0)
+    }
+    def Camera "Orbit" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 400000.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 364012.4, -100000.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 10000.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Up",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/sky.rhai@
+    }
+}

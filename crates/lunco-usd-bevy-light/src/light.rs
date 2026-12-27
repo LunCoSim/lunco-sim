@@ -115,7 +115,7 @@ pub fn untextured_dome_intensity_sum(
 ) -> Result<f64, LightReadError> {
     let mut total = 0.0;
     for path in domes {
-        if exclude == Some(&path) {
+        if exclude == Some(&path) || reader.has_api_schema(&path, crate::air_dome::ATMOSPHERE_API) {
             continue;
         }
         for name in [
@@ -586,17 +586,19 @@ pub fn instantiate_light_prim(
             true
         }
         Some(ltok::DOME_LIGHT) => {
-            // Two domes in one prim type, and USD says which by whether the
-            // author supplied an image:
+            // Three domes in one prim type, and USD says which by whether the
+            // author supplied an image or applied the air of a body:
             //
             //  * `inputs:texture:file` authored → a real HDRI environment.
             //    Image-based lighting + (optionally) a visible sky. See
             //    `dome.rs`.
-            //  * no texture → the historical meaning: a flat ambient term.
+            //  * `LunCoAtmosphereAPI` applied → a sky computed from the air. See
+            //    `air_dome.rs`.
+            //  * neither → the historical meaning: a flat ambient term.
             //    UsdLux has no "ambient light" concept, and a bare dome is the
             //    standard way to spell one.
             //
-            // A textured dome deliberately contributes NO `UsdDomeAmbient`. The
+            // A dome with a picture deliberately contributes NO `UsdDomeAmbient`. The
             // IBL is a strictly better version of the same quantity; summing
             // both would count the sky twice and wash out every shadow.
             let env = match dome::read_dome_environment(
@@ -626,7 +628,7 @@ pub fn instantiate_light_prim(
             };
 
             debug!(
-                "[usd-bevy] {} DomeLight HDRI intensity={} skybox={}",
+                "[usd-bevy] {} DomeLight picture intensity={} skybox={}",
                 sdf_path.as_str(),
                 env.intensity,
                 env.skybox,

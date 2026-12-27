@@ -565,13 +565,20 @@ fn bind_backend(
                 Option<&RasterCameraState>,
                 Option<&RenderLayers>,
                 Option<&lunco_render::camera::SceneViewDemand>,
+                (
+                    Option<&GeneratedEnvironmentMapLight>,
+                    Option<&EnvironmentMapLight>,
+                ),
             ),
             (With<Camera3d>, Without<lunco_render::EditorPreviewCamera>),
         >,
         Query<&lunco_render::CameraLens>,
     ),
     sampling: Res<OfflineImageSampling>,
-    mut last_request: Local<Option<u64>>,
+    (mut last_request, mut last_environment): (
+        Local<Option<u64>>,
+        Local<Option<(AssetId<Image>, f32)>>,
+    ),
     mut commands: Commands,
 ) {
     // The prim that an entity draws: its own, or that of the nearest ancestor.
@@ -620,7 +627,7 @@ fn bind_backend(
     let layers = cameras
         .iter()
         .find(|(_, camera, ..)| writes_scene_image(camera))
-        .map(|(_, _, _, _, _, _, _, layers, _)| layers.cloned().unwrap_or_default());
+        .map(|(_, _, _, _, _, _, _, layers, ..)| layers.cloned().unwrap_or_default());
     let visible = |visibility: Option<&InheritedVisibility>, mesh_layers: Option<&RenderLayers>| {
         visibility.is_none_or(|v| v.get())
             && layers.as_ref().is_some_and(|camera_layers| {
@@ -898,7 +905,9 @@ fn bind_backend(
     if sampling.requested {
         *last_request = Some(sampling.revision());
     }
-    for (entity, camera, pathtracer, msaa, usages, hdr, raster, _, demand) in &mut cameras {
+    for (entity, camera, pathtracer, msaa, usages, hdr, raster, _, demand, environment) in
+        &mut cameras
+    {
         if trace && camera.is_active && next.error.is_none() {
             // `CameraOutputMode::Skip` still runs Bevy's prepasses, and the
             // cameras of one render target share its texture key: they must
@@ -935,11 +944,20 @@ fn bind_backend(
                     .map_or((0.0, 0.0), |lens| {
                         (lens.aperture_radius(), lens.focus_distance)
                     });
+                // The picture that `extract_raytracing_environment_map_light`
+                // reads. It turns with the sky, which is no other picture.
+                let environment = match environment {
+                    (Some(light), _) => Some((light.environment_map.id(), light.intensity)),
+                    (None, Some(light)) => Some((light.specular_map.id(), light.intensity)),
+                    (None, None) => None,
+                };
+                let environment_changed = *last_environment != environment;
+                *last_environment = environment;
                 if let Some(mut pathtracer) = pathtracer {
                     // Samples taken through another lens are another picture.
                     let lens_changed = pathtracer.aperture_radius != aperture_radius
                         || pathtracer.focus_distance != focus_distance;
-                    pathtracer.reset = reset || lens_changed;
+                    pathtracer.reset = reset || lens_changed || environment_changed;
                     if lens_changed {
                         pathtracer.aperture_radius = aperture_radius;
                         pathtracer.focus_distance = focus_distance;

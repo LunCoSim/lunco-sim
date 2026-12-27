@@ -1,0 +1,55 @@
+#usda 1.0
+(
+    defaultPrim = "OffscreenSkyOnly"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A camera that sees the sky of the Earth and no mesh. The block stands behind it."
+)
+
+def Xform "OffscreenSkyOnly" (
+    prepend apiSchemas = ["LunCoAnchorAPI", "LunCoEpochAPI"]
+)
+{
+    int lunco:anchor:body = 399
+    double lunco:anchor:lat = 0.0
+    double lunco:anchor:lon = -78.5
+    double lunco:time:epochJd = 2460483.0841340744
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 14.0
+    }
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def DomeLight "Sky" (
+        prepend references = @lunco://lighting/earth_sky.usda@</EarthSky>
+    )
+    {
+    }
+    def Cube "Block"
+    {
+        double size = 1.0
+        color3f[] primvars:displayColor = [(0.8, 0.8, 0.8)]
+        double3 xformOp:translate = (0.0, 0.5, -10.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Camera "Camera" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 7.0, 100.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 10000.0)
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/offscreen_sky_only.rhai@
+    }
+}

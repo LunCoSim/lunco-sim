@@ -6,7 +6,8 @@
 //! environment domains (atmosphere, radiation, magnetic field, etc.).
 //!
 //! Currently implements gravity, solar-direction inputs, lunar lighting, and
-//! horizon self-shadowing. See the README for ownership and extension guidance.
+//! horizon self-shadowing, and it owns the parameters and the light of a body's
+//! air ([`air`]). See the README for ownership and extension guidance.
 
 use avian3d::prelude::{ConstantLinearAcceleration, Position, RigidBody, Rotation};
 use bevy::camera::Exposure;
@@ -53,6 +54,11 @@ pub use solar::{
     SunRenderState, SunState, finalize_sun_render_state, project_environment_sun_to_light,
     tracked_sun_light_projection,
 };
+
+/// The parameters of a body's air and the light that it scatters.
+pub mod air;
+/// What the computed sky of the scene is now.
+pub mod sky;
 
 /// Direction sources, and the relationship-targeted sight lines that publish
 /// them to co-simulation.

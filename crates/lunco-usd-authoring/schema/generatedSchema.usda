@@ -11,6 +11,24 @@ class "LunCoDomeAPI"
     bool lunco:dome:skybox = true
 }
 
+class "LunCoAtmosphereAPI"
+{
+    int lunco:atmosphere:body = 399
+    double lunco:atmosphere:topHeight = 100000.0
+    double3 lunco:atmosphere:rayleighScattering = (0.000005802, 0.000013558, 0.0000331)
+    double lunco:atmosphere:rayleighScaleHeight = 8000.0
+    double lunco:atmosphere:turbidity = 2.0
+    double lunco:atmosphere:aerosolAngstromExponent = 1.3
+    double lunco:atmosphere:aerosolSingleScatteringAlbedo = 0.9
+    double lunco:atmosphere:aerosolScaleHeight = 1200.0
+    double lunco:atmosphere:aerosolAsymmetry = 0.8
+    double3 lunco:atmosphere:ozoneAbsorption = (0.00000065, 0.000001881, 0.000000085)
+    double lunco:atmosphere:ozoneCentre = 25000.0
+    double lunco:atmosphere:ozoneHalfWidth = 15000.0
+    double3 lunco:atmosphere:groundAlbedo = (0.3, 0.3, 0.3)
+    double lunco:atmosphere:starGain = 1.0
+}
+
 class "LunCoProceduralSkyAPI"
 {
 }

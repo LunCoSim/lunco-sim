@@ -1,0 +1,13 @@
+#usda 1.0
+(
+    defaultPrim = "SkyTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The scene of sky_raster, path traced: its Twin selects the backend."
+)
+
+def Xform "SkyTest" (
+    prepend references = @lunco://scenes/tests/sky_raster/sky_raster.usda@</SkyTest>
+)
+{
+}

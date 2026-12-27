@@ -350,13 +350,10 @@ lit without light samples and all of it with them.
 - **Risk:** a dome picture or `sky_view.wesl` already holds the scattered light
   of the whole atmosphere. A ray that misses all geometry must not add the air's
   light a second time: it takes the sky only.
-- **Owner:** decision 1.
+- **Owner:** `lunco_environment::air::Air`, authored by `LunCoAtmosphereAPI` on the
+  sky's `DomeLight` ([the sky](open-daytime-sky.md)). It has a gas, an aerosol and an
+  ozone layer, each with its own height profile.
 
 Grids (`OpenVDBAsset`) are a sixth step after these. A field module samples a 3D
 texture and the majorant is the grid's largest value. It needs a pure-Rust
 reader, found and approved under the dependency rule.
-
-## Decisions for the owner
-
-1. **Owner of the air.** Which prim describes the atmosphere for both renderers?
-   No schema for it was settled here. Decide before step 5.

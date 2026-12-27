@@ -35,6 +35,7 @@ system count changes. `RenderInventory` (owner `lunco-render-api`, windowed
 hosts only) reports entity and mesh counts with current view visibility and
 shadow participation, lights by kind with shadow maps, every camera, and the
 scene parts contributing the most mesh entities (`group_depth`, `group_limit`).
+`ReadSky` (same owner) reports the computed sky of a scene on a body with air.
 Together with `CosimStatus` participant sizes they describe what each frame is
 asked to do, separately from how long it takes.
 

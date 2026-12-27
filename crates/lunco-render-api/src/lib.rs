@@ -8,6 +8,8 @@
 //!
 //! This adapter keeps API serialization out of the render crates; windowed
 //! hosts install [`RenderApiQueriesPlugin`], headless hosts never do.
+//!
+//! [`ReadSkyProvider`] reports the computed sky of a scene on a body with air.
 
 use std::collections::BTreeMap;
 
@@ -26,7 +28,7 @@ const DEFAULT_GROUP_DEPTH: u64 = 2;
 /// Largest accepted ancestor depth.
 const MAX_GROUP_DEPTH: u64 = 16;
 
-/// Registers the render inventory query.
+/// Registers the render inventory and sky queries.
 pub struct RenderApiQueriesPlugin;
 
 impl Plugin for RenderApiQueriesPlugin {
@@ -35,6 +37,9 @@ impl Plugin for RenderApiQueriesPlugin {
         app.world_mut()
             .resource_mut::<ApiQueryRegistry>()
             .register(RenderInventoryProvider);
+        app.world_mut()
+            .resource_mut::<ApiQueryRegistry>()
+            .register(ReadSkyProvider);
     }
 }
 
@@ -255,6 +260,71 @@ impl ApiQueryProvider for RenderInventoryProvider {
                     "shadow_casters": group.shadow_casters,
                 }))
                 .collect::<Vec<_>>(),
+        })))
+    }
+}
+
+/// `ReadSky`: the light of the scene's computed sky.
+pub struct ReadSkyProvider;
+
+fn channels(light: bevy::math::DVec3) -> ApiValue {
+    api_value!([light.x, light.y, light.z])
+}
+
+impl ApiQueryProvider for ReadSkyProvider {
+    fn owner(&self) -> lunco_api::WorldOwner {
+        lunco_api::WorldOwner::Window
+    }
+
+    fn name(&self) -> &'static str {
+        "ReadSky"
+    }
+
+    fn schema(&self) -> ApiQuerySchema {
+        ApiQuerySchema {
+            name: self.name().to_owned(),
+            description: Some(
+                "Read the sky that a DomeLight with LunCoAtmosphereAPI gives the scene: the height and Sun elevation it was computed for, its luminance at the zenith and one degree above the horizon at a right angle to the Sun, its illuminance on a level surface, and the fraction of the Sun's light that the air lets through. Values are per red, green and blue channel. `problem` names why a scene with such a dome has no sky."
+                    .to_owned(),
+            ),
+            parameters: None,
+            exactly_one_of: Vec::new(),
+            response: Some(
+                "{ authored: bool, settled: bool, problem: { code: string, message: string } | (), sky: { body: int, height_m: f64, sun_elevation_deg: f64, sun_fraction: [f64; 3], zenith_cd_m2: [f64; 3], horizon_cd_m2: [f64; 3], sky_illuminance_lux: [f64; 3], stars: bool } | () }. `settled` is true when the cameras show the sky of the present moment."
+                    .to_owned(),
+            ),
+        }
+    }
+
+    fn execute(&self, world: &World, _params: &ApiValue) -> ApiQueryResult {
+        let state = world
+            .get_resource::<lunco_environment::sky::SkyState>()
+            .ok_or_else(|| {
+                ApiQueryError::new(
+                    ApiErrorCode::InternalError,
+                    "ReadSky: this host projects no dome",
+                )
+            })?;
+        let problem = state.problem.as_ref().map_or(ApiValue::Unit, |problem| {
+            api_value!({ "code": problem.code().to_owned(), "message": problem.to_string() })
+        });
+        let sky = state.reading.map_or(ApiValue::Unit, |sky| {
+            api_value!({
+                "body": sky.body,
+                "height_m": sky.height_m,
+                "sun_elevation_deg": sky.sun_elevation_deg,
+                "sun_fraction": channels(sky.sun_fraction),
+                "zenith_cd_m2": channels(sky.zenith),
+                "horizon_cd_m2": channels(sky.horizon),
+                "sky_illuminance_lux": channels(sky.sky_illuminance),
+                "stars": sky.stars,
+            })
+        });
+        Ok(Some(api_value!({
+            "authored": state.authored,
+            "settled": state.settled,
+            "problem": problem,
+            "sky": sky,
         })))
     }
 }

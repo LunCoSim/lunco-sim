@@ -63,6 +63,10 @@ pub(crate) struct ViewPhases<'w> {
 }
 
 impl ViewPhases<'_> {
+    pub(crate) fn any_pipeline_waits(&self) -> bool {
+        self.cache.waiting_pipelines().next().is_some()
+    }
+
     /// Phase items of one view; a view with no item has no pipeline to wait on.
     pub(crate) fn readiness(&self, view: &bevy::render::view::ExtractedView) -> ViewPhaseReadiness {
         let key = &view.retained_view_entity;

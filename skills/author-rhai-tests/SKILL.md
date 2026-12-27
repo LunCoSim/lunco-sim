@@ -442,7 +442,7 @@ held and skips the rest, so the verdict arrives at once.
 When a contract is about what a camera shows, measure the rendered window
 instead of trusting entity poses. `cmd("MeasureScreenshot", #{ threshold,
 region, request })` reads back the next frame and publishes
-`viewport.image.measured` (`width`, `height`, `mean_luma`, `max_luma`,
+`viewport.image.measured` (`width`, `height`, `mean_luma`, `mean_rgb`, `max_luma`,
 `lit_count`, `lit_fraction`, `lit_bbox`) or `viewport.image.failed` with the
 same `request`; handle them in `on_event`. Luma is display-referred Rec. 709
 in `0..=1`. Compare two measurements that differ only in the subject, for

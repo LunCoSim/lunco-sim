@@ -1,0 +1,19 @@
+#usda 1.0
+(
+    defaultPrim = "SkyLint"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "SkyLint" (
+    doc = "Runner of the lint gate for computed skies."
+)
+{
+    def Scope "Test" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/sky_lint.rhai@
+    }
+}

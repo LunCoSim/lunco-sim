@@ -44,6 +44,7 @@ pub(crate) fn register(app: &mut App) {
     app.add_systems(
         PostUpdate,
         report_dome_environment_status
+            .after(lunco_usd_bevy_light::dome::SkyPresentationSet)
             .run_if(resource_exists::<lunco_status_core::status_bus::StatusBus>),
     );
     app.add_systems(
@@ -1192,27 +1193,37 @@ fn report_scene_spawn_status(
     }
 }
 
-/// Mirror the asynchronous textured-DomeLight projection into the workbench
+/// Mirror the asynchronous projection of DomeLight pictures into the workbench
 /// status bus. A missing source image remains pending here and therefore causes
 /// the recorder to hit its loud readiness timeout instead of accepting a black
-/// environment as a valid render.
+/// environment as a valid render. A computed sky is pending whenever the cameras
+/// do not show the one of the present moment, so each recorded picture has its
+/// own.
 fn report_dome_environment_status(
     domes: Query<(
         &lunco_usd_bevy_light::dome::UsdDomeEnvironment,
         Option<&lunco_usd_bevy_light::dome::DomeCubemap>,
         Option<&lunco_usd_bevy_light::dome::DomeProjection>,
+        Option<&lunco_usd_bevy_light::air_dome::SkyProjection>,
     )>,
     bus: Option<ResMut<lunco_status_core::status_bus::StatusBus>>,
 ) {
     let Some(mut bus) = bus else { return };
     const SOURCE: &str = lunco_status_core::status_bus::DOME_SOURCE;
-    let pending = domes.iter().any(|(_, cubemap, projection)| {
-        projection.is_some()
-            || cubemap.is_none()
-            || cubemap.is_some_and(|cubemap| cubemap.0 == Handle::default())
-    });
+    let pending = domes
+        .iter()
+        .any(|(dome, cubemap, projection, sky)| match dome.picture {
+            lunco_usd_bevy_light::dome::DomePicture::Air(_) => {
+                sky.is_none_or(|sky| !sky.is_settled())
+            }
+            lunco_usd_bevy_light::dome::DomePicture::Image { .. } => {
+                projection.is_some()
+                    || cubemap.is_none()
+                    || cubemap.is_some_and(|cubemap| cubemap.0 == Handle::default())
+            }
+        });
     if pending {
-        bus.set_progress(SOURCE, "projecting textured DomeLight", 0, 0);
+        bus.set_progress(SOURCE, "making the picture of the DomeLight", 0, 0);
     } else {
         bus.remove_progress(SOURCE);
     }

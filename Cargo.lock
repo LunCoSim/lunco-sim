@@ -10472,6 +10472,7 @@ dependencies = [
  "bevy",
  "lunco-api",
  "lunco-api-core",
+ "lunco-environment",
  "workspace-hack",
 ]
 
@@ -10482,7 +10483,6 @@ dependencies = [
  "bevy",
  "big_space",
  "lunco-assets-core",
- "lunco-assets-runtime",
  "lunco-celestial",
  "lunco-celestial-spatial-core",
  "lunco-core",
@@ -11820,10 +11820,12 @@ dependencies = [
  "bevy",
  "half",
  "lunco-assets-core",
+ "lunco-celestial",
  "lunco-core",
  "lunco-environment",
  "lunco-port-core",
  "lunco-render",
+ "lunco-time",
  "lunco-usd-authoring",
  "lunco-usd-bevy-core",
  "lunco-usd-bevy-scene",

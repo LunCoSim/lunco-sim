@@ -19,6 +19,8 @@ ownership, lifecycle, and production acceptance.
 
 - [Live USD interaction coverage](open-live-usd-interactions.md) records the Twin inventory, production checks and sources with outstanding namespace diagnostics.
 
+- [`open-daytime-sky.md`](open-daytime-sky.md) — the computed sky of a body with
+  air: the decision, its limits and open choices.
 - [`open-model-authoring-ux-gaps.md`](open-model-authoring-ux-gaps.md) —
   current generic UX and runtime-evidence backlog derived from vehicle modeling
   and live simulation; it does not propose vehicle-specific core APIs.
