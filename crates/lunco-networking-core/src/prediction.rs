@@ -1283,6 +1283,36 @@ fn advanced_pose(sample: &InterpSample, com: Vec3, secs: f64) -> (DVec3, Quat) {
     )
 }
 
+/// Seconds between a body's two newest snapshots up to which the change of
+/// its velocity counts as its present acceleration (three snapshot periods at
+/// the default rate).
+const SEAT_ACCELERATION_WINDOW: f64 = 0.15;
+
+/// Acceleration (m/s²) above which a velocity change between two snapshots is
+/// an impact and not a motion that continues.
+const SEAT_STEADY_ACCELERATION_MAX: f64 = 10.0;
+
+/// A body's acceleration along its direction of travel, from its two newest
+/// snapshots. The other components are the suspension's bounce and are left
+/// out. Zero without two snapshots inside [`SEAT_ACCELERATION_WINDOW`] and
+/// above [`SEAT_STEADY_ACCELERATION_MAX`].
+fn travel_acceleration(buffer: &VecDeque<InterpSample>) -> DVec3 {
+    let mut newest = buffer.iter().rev();
+    let (Some(new), Some(old)) = (newest.next(), newest.next()) else {
+        return DVec3::ZERO;
+    };
+    let between = new.gen_t - old.gen_t;
+    if !(between > 0.0 && between <= SEAT_ACCELERATION_WINDOW) {
+        return DVec3::ZERO;
+    }
+    let along = new.lv.normalize_or_zero();
+    let rate = (new.lv - old.lv).dot(along) / between;
+    if rate.abs() > SEAT_STEADY_ACCELERATION_MAX {
+        return DVec3::ZERO;
+    }
+    along * rate
+}
+
 /// Seat a vehicle this client starts to simulate, its root and every link, on
 /// the state the host will have when it takes the input that `first_step`
 /// integrates here.
@@ -1292,7 +1322,9 @@ fn advanced_pose(sample: &InterpSample, com: Vec3, secs: f64) -> (DVec3, Quat) {
 /// snapshot's age plus the measured [`InputLead`], at most
 /// [`INTERP_MAX_EXTRAPOLATION`]. A vehicle at rest is seated where it is. One
 /// that rolls would otherwise start behind the host by its speed times that
-/// time. Before the first measurement a body takes its snapshot as sent. A
+/// time. Every body also takes the root's [`travel_acceleration`] over that
+/// time, so a vehicle that speeds up or slows down starts at the host's speed.
+/// Before the first measurement a body takes its snapshot as sent. A
 /// link the host does not replicate (a vehicle wheel) keeps its place on the
 /// nearest body above it that was seated, moves with it, and keeps the angular
 /// velocity it had relative to it. The vehicle then starts its local
@@ -1348,6 +1380,11 @@ fn seat_on_newest_snapshot(
             .seconds_at(first_step)
             + lead
     });
+    // The vehicle speeds up or slows down as one body.
+    let acceleration = world
+        .get::<lunco_core::GlobalEntityId>(root)
+        .and_then(|gid| world.resource::<InterpBuffers>().0.get(&gid.get()))
+        .map_or(DVec3::ZERO, travel_acceleration);
     let mut seated: HashMap<Entity, Seat> = HashMap::new();
     for (_, body) in bodies {
         let (Some(position), Some(rotation), Some(com), Some(from_av)) = (
@@ -1369,11 +1406,12 @@ fn seat_on_newest_snapshot(
             let advance = starts_from.map_or(0.0, |starts_from| {
                 (starts_from - sample.gen_t).clamp(0.0, INTERP_MAX_EXTRAPOLATION)
             });
+            let (to, turned) = advanced_pose(&sample, com, advance);
             Seat {
                 from: (position, rotation),
                 from_av,
-                to: advanced_pose(&sample, com, advance),
-                lv: sample.lv,
+                to: (to + acceleration * (0.5 * advance * advance), turned),
+                lv: sample.lv + acceleration * advance,
                 av: sample.av,
             }
         } else {
@@ -4212,39 +4250,36 @@ mod pose_write_tests {
 
     /// A vehicle taken over while it moves starts where the host will have it
     /// when it takes the input: the snapshot advanced by its age and the
-    /// measured input lead, the body turning about its centre of mass. The
-    /// advance is limited, and a body at rest stays on its snapshot.
+    /// measured input lead, the body turning about its centre of mass and
+    /// keeping its acceleration along its travel. The advance is limited, and
+    /// a body at rest stays on its snapshot.
     #[test]
     fn a_takeover_of_a_moving_vehicle_starts_where_the_host_takes_the_input() {
         let timeline = lunco_core_runtime::SimulationTimeline::default();
         let tick = lunco_core_runtime::SimTick(60);
         let now = timeline.seconds_at(tick);
-        let seat = |sample_age: f64, lead: f64, lv: DVec3, av: DVec3| {
-            let mut world = World::new();
-            world.init_resource::<InterpBuffers>();
-            world.init_resource::<lunco_core_runtime::SimulationTimeline>();
-            let mut measured = InputLead::default();
-            measured.observe(lead);
-            world.insert_resource(measured);
-            world.init_resource::<PredictedStateLog>();
-            let chassis = world
-                .spawn((
-                    Position(DVec3::ZERO),
-                    Rotation::default(),
-                    LinearVelocity::default(),
-                    AngularVelocity::default(),
-                    ComputedCenterOfMass(Vec3::X),
-                    lunco_core::GlobalEntityId::from_raw(1),
-                    lunco_core_session::ArticulatedVehicle,
-                ))
-                .id();
-            world
-                .resource_mut::<InterpBuffers>()
-                .0
-                .entry(1)
-                .or_default()
-                .push_back(InterpSample {
-                    gen_t: now - sample_age,
+        let seat_after =
+            |earlier: Option<(f64, DVec3)>, sample_age: f64, lead: f64, lv: DVec3, av: DVec3| {
+                let mut world = World::new();
+                world.init_resource::<InterpBuffers>();
+                world.init_resource::<lunco_core_runtime::SimulationTimeline>();
+                let mut measured = InputLead::default();
+                measured.observe(lead);
+                world.insert_resource(measured);
+                world.init_resource::<PredictedStateLog>();
+                let chassis = world
+                    .spawn((
+                        Position(DVec3::ZERO),
+                        Rotation::default(),
+                        LinearVelocity::default(),
+                        AngularVelocity::default(),
+                        ComputedCenterOfMass(Vec3::X),
+                        lunco_core::GlobalEntityId::from_raw(1),
+                        lunco_core_session::ArticulatedVehicle,
+                    ))
+                    .id();
+                let sample = |gen_t: f64, lv: DVec3| InterpSample {
+                    gen_t,
                     pos: Vec3::ZERO,
                     rot: Quat::IDENTITY,
                     pos_world: GridPos(DVec3::new(2.0, 1.0, 0.0)),
@@ -4252,14 +4287,23 @@ mod pose_write_tests {
                     av,
                     last_input_seq: 0,
                     input_steps: 0,
-                });
-            seat_on_newest_snapshot(&mut world, chassis, tick);
-            let chassis = world.entity(chassis);
-            (
-                chassis.get::<Position>().unwrap().0,
-                chassis.get::<Rotation>().unwrap().0,
-                chassis.get::<LinearVelocity>().unwrap().0,
-            )
+                };
+                let mut buffers = world.resource_mut::<InterpBuffers>();
+                let buffer = buffers.0.entry(1).or_default();
+                if let Some((before, earlier_lv)) = earlier {
+                    buffer.push_back(sample(now - sample_age - before, earlier_lv));
+                }
+                buffer.push_back(sample(now - sample_age, lv));
+                seat_on_newest_snapshot(&mut world, chassis, tick);
+                let chassis = world.entity(chassis);
+                (
+                    chassis.get::<Position>().unwrap().0,
+                    chassis.get::<Rotation>().unwrap().0,
+                    chassis.get::<LinearVelocity>().unwrap().0,
+                )
+            };
+        let seat = |sample_age: f64, lead: f64, lv: DVec3, av: DVec3| {
+            seat_after(None, sample_age, lead, lv, av)
         };
 
         // 0.05 s old and 0.05 s of lead at 3 m/s: 0.3 m on, velocity kept.
@@ -4291,6 +4335,30 @@ mod pose_write_tests {
         // At rest it stays on its snapshot.
         let (position, _, _) = seat(0.05, 0.05, DVec3::ZERO, DVec3::ZERO);
         assert_eq!(position, DVec3::new(2.0, 1.0, 0.0));
+
+        // It gained 0.1 m/s along its travel in the 0.05 s before the snapshot,
+        // and bounced upwards: 2 m/s² along the travel for the 0.1 s.
+        let (position, _, velocity) = seat_after(
+            Some((0.05, DVec3::new(2.9, 0.4, 0.0))),
+            0.05,
+            0.05,
+            DVec3::X * 3.0,
+            DVec3::ZERO,
+        );
+        assert!(
+            (position - DVec3::new(2.31, 1.0, 0.0)).length() < 1e-9,
+            "{position}"
+        );
+        assert!((velocity - Vec3::X * 3.2).length() < 1e-6, "{velocity}");
+
+        // A snapshot from long before says nothing about the acceleration now,
+        // and a change that fast is an impact.
+        for earlier in [(0.5, DVec3::X * 2.0), (0.05, DVec3::X * 2.0)] {
+            let (position, _, velocity) =
+                seat_after(Some(earlier), 0.05, 0.05, DVec3::X * 3.0, DVec3::ZERO);
+            assert!((position.x - 2.3).abs() < 1e-9, "{position}");
+            assert_eq!(velocity, Vec3::X * 3.0);
+        }
     }
 
     /// The first acknowledgement of an input frame measures how far ahead the
