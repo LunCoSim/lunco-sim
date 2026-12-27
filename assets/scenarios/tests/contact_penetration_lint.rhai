@@ -30,6 +30,7 @@ fn on_tick(me,ctx) {
         t_true(reports(m,"Relaxed")==0,"a relaxed object limit admits the same contact"),
         t_true(reports(m,"Group/Inherited")==0,"a parent limit covers its children"),
         t_true(reports(m,"Group/Override")==1,"an object limit overrides its parent"),
+        t_true(reports(m,"Kinematic")==0,"a kinematic body in a static one is not judged"),
         t_true(m.len()==3 && this.warnings,"only the three violations are reported, as warnings"),
         t_true(m.len()==3 && m.filter(|x| x.contains("default limit is 5")).len()==1
             && m.filter(|x| x.contains("authored limit is 2")).len()==2,

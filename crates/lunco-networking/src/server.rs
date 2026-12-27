@@ -1198,7 +1198,7 @@ fn release_silent_controllers(
 /// the client freezes its proxy at the last pose, and a later re-entry resends a
 /// fresh baseline.
 ///
-/// The `(position_bits, rot_packed, last_input_seq)` key matches `gather_snapshot`'s own
+/// The `(position_bits, rotation_bits, last_input_seq)` key matches `gather_snapshot`'s own
 /// change test (velocity is intentionally excluded, so a body isn't re-sent for
 /// sub-quantum velocity wobble). Runs on the `Update` ferry and diffs once per
 /// gather generation, or at the interest rate while the generation stands still.
@@ -1219,7 +1219,7 @@ fn assemble_and_send_snapshots(
     mut last_assembled: Local<f64>,
     mut last_scope: Local<Option<lunco_core_session::ReplicationScope>>,
     // Per-session record of the last pose ([`lunco_networking_sync::sync::SentPose`] —
-    // `(position_bits, rot_packed, last_input_seq)` and its send time) SENT to that
+    // `(position_bits, rotation_bits, last_input_seq)` and its send time) SENT to that
     // peer per gid. Diffed each assemble to decide what to send; out-of-interest
     // gids are evicted so a re-entry re-baselines.
     mut sent_last: Local<

@@ -13,7 +13,8 @@ The gate checks, through each peer's own API:
   across a refresh of their pose;
 - every body of a rover the client follows (chassis, suspension, knuckles and
   wheels) is where the host has it and is not moved by the client's solver,
-  before a drive, after the host drove it and after the client parked it;
+  before a drive, after the host drove it and after the client parked it, and
+  before a drive its chassis is turned exactly as the host's;
 - a rover driven by the host and a rover driven by the client end at the same
   position on both peers;
 - the client simulates the rover it drives itself, so its copy does not trail
@@ -83,10 +84,20 @@ RESTING_WATCH_S = 5.0
 # to 30 mm from the host's and moves at 0.5 m/s.
 LINK_POSE_TOLERANCE_M = 0.002
 LINK_REST_SPEED_MPS = 0.05
+# A followed chassis at rest is turned as the host's is, because a takeover
+# starts the client's own simulation from that rotation: 0.00 mrad is measured.
+# A rotation quantized on the wire is up to 2 mrad off, which turns a 9 m drive
+# 40 mm to the side. A rover that still settles after a stop is shown about one
+# snapshot period late and is up to 0.3 mrad off meanwhile.
+RESTING_CHASSIS_ROTATION_TOLERANCE_RAD = 1.0e-4
 # The host frees a silent client's rover after the `control_silence_secs` of its
 # settings file, set here to another value than the default 1.5 s, and an exited
 # client's rover at once. Its transport gives a connection up after 5 s.
 HOST_CONTROL_SILENCE_S = 2.5
+# The host counts the silence from the client's last frame. A client that holds
+# an input resends it every `control_resend_secs`, 0.1 s by default, so its last
+# frame is up to that old when the gate freezes the client.
+CLIENT_CONTROL_RESEND_S = 0.1
 SILENCE_RELEASE_LIMIT_S = 4.0
 EXIT_RELEASE_LIMIT_S = 2.0
 OTHER_NETCODE_KEY = "5a" * 32
@@ -130,6 +141,20 @@ def rover_id(session: ProductionSession, name: str) -> int:
 
 def position(session: ProductionSession, entity: int) -> list[float]:
     return execute(session, "QueryEntity", id=entity)["position"]
+
+
+def rotation_between(first: list[float], second: list[float]) -> float:
+    """Angle in radians between two unit quaternions `(x, y, z, w)`."""
+    ax, ay, az, aw = first
+    bx, by, bz, bw = second
+    # The vector part of the relative rotation is the sine of half the angle,
+    # which keeps its precision for an angle near zero.
+    vector = (
+        aw * bx - ax * bw - ay * bz + az * by,
+        aw * by + ax * bz - ay * bw - az * bx,
+        aw * bz - ax * by + ay * bx - az * bw,
+    )
+    return 2.0 * math.asin(min(1.0, math.hypot(*vector)))
 
 
 def drive(driver: ProductionSession, rover: int, producer: int, throttle: float, brake: float) -> None:
@@ -253,9 +278,17 @@ def rover_bodies(session: ProductionSession, rover: int) -> dict[str, int]:
 
 
 def check_followed_bodies(
-    host: ProductionSession, client: ProductionSession, bodies: dict[str, int], label: str,
+    host: ProductionSession,
+    client: ProductionSession,
+    bodies: dict[str, int],
+    label: str,
+    resting: bool = False,
 ) -> None:
-    """Every body of a rover the client follows is where the host has it."""
+    """Every body of a rover the client follows is where the host has it.
+
+    `resting` says the rover has not moved since the session began, so its
+    chassis must also be turned exactly as the host's.
+    """
     apart, speed = {}, {}
     for path, body in bodies.items():
         state = execute(client, "QueryPhysicsState", id=body)
@@ -264,10 +297,19 @@ def check_followed_bodies(
         apart[path] = math.dist(position(host, body), position(client, body))
         speed[path] = math.hypot(*state["linear_velocity_mps"])
     furthest, fastest = max(apart, key=apart.get), max(speed, key=speed.get)
+    chassis = bodies[min(bodies, key=len)]
+    turned = rotation_between(
+        execute(host, "QueryEntity", id=chassis)["rotation"],
+        execute(client, "QueryEntity", id=chassis)["rotation"],
+    )
     print(
         f"  {label}: {len(bodies)} bodies at most {apart[furthest] * 1000:.1f} mm from the host's, "
-        f"moving at most {speed[fastest] * 1000:.1f} mm/s"
+        f"moving at most {speed[fastest] * 1000:.1f} mm/s, the chassis turned {turned * 1000:.2f} mrad"
     )
+    if resting and turned > RESTING_CHASSIS_ROTATION_TOLERANCE_RAD:
+        raise RuntimeError(
+            f"{label}: the chassis is turned {turned * 1000:.2f} mrad from the host's"
+        )
     if apart[furthest] > LINK_POSE_TOLERANCE_M:
         raise RuntimeError(
             f"{label}: {furthest} is {apart[furthest] * 1000:.1f} mm from where the host has it"
@@ -380,8 +422,8 @@ def main() -> None:
             )
             print(f"rest: undriven rovers stay within {gaps[-1] * 1000:.1f} mm of the host's for {RESTING_WATCH_S:g} s")
             scout_bodies, comet_bodies = rover_bodies(host, scout), rover_bodies(host, comet)
-            check_followed_bodies(host, client, scout_bodies, HOST_ROVER)
-            check_followed_bodies(host, client, comet_bodies, CLIENT_ROVER)
+            check_followed_bodies(host, client, scout_bodies, HOST_ROVER, resting=True)
+            check_followed_bodies(host, client, comet_bodies, CLIENT_ROVER, resting=True)
 
             print("drive:")
             execute(host, "AcquireControl", target=scout, bind_camera=False)
@@ -466,7 +508,7 @@ def main() -> None:
                 silent = time.monotonic() - frozen
                 print(f"  rover released {silent:.1f} s after the client fell silent "
                       f"(the host's setting is {HOST_CONTROL_SILENCE_S:g} s)")
-                if silent < HOST_CONTROL_SILENCE_S:
+                if silent < HOST_CONTROL_SILENCE_S - CLIENT_CONTROL_RESEND_S:
                     raise RuntimeError(
                         f"the rover was released after {silent:.2f} s, before the "
                         f"{HOST_CONTROL_SILENCE_S:g} s of the host's settings file"

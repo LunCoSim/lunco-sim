@@ -8,6 +8,11 @@
 //! applies, so one limit on a scene root covers a Twin and a limit on a body or
 //! assembly overrides it. When both bodies of a contact have a limit, the stricter
 //! one applies. Without any authored limit the default applies.
+//!
+//! Only a contact the solver resolves is measured: one of its bodies is dynamic.
+//! A kinematic body is placed by its owner (an animation, or the host of a
+//! networked session for a body this peer follows), so its depth in a static or
+//! kinematic body is not a solver result.
 
 use std::collections::BTreeMap;
 
@@ -129,13 +134,16 @@ fn observe_contacts(
         if !(depth > 0.0) || sensors.contains(pair.collider1) || sensors.contains(pair.collider2) {
             continue;
         }
+        let moving = |body: Entity| bodies.get(body).is_ok_and(RigidBody::is_dynamic);
+        if !moving(a) && !moving(b) {
+            continue;
+        }
         let authored = [a, b]
             .into_iter()
             .filter_map(|body| limit_of(body, &limits, &parents))
             .reduce(f64::min);
         let limit = authored.unwrap_or(DEFAULT_CONTACT_PENETRATION_LIMIT_M);
         // Name the moving body first: it is the one an author looks for.
-        let moving = |body: Entity| bodies.get(body).is_ok_and(RigidBody::is_dynamic);
         let key = if !moving(a) && moving(b) {
             [b, a]
         } else {

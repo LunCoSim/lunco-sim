@@ -466,7 +466,7 @@ that sinks 50 mm at 7 m/s is still a warning.
 | Twin or scene | author the same API on the scene root; the nearest authored ancestor applies |
 | Rules, severity, silencing | replace `lint.physics` in the Twin's policy manifest |
 | Nothing authored | `DEFAULT_CONTACT_PENETRATION_LIMIT_M`, 5 mm |
-| Applies to | touching pairs of rigid bodies, and of a body with a collider that has none (static) |
+| Applies to | touching pairs with a dynamic body: two rigid bodies, or a body and a collider that has none (static). A pair of kinematic and static bodies is not measured, because the solver does not resolve it |
 
 When both bodies have an authored limit, the stricter one applies. A missing,
 non-positive or non-finite value is an error and installs no limit. Each new finding

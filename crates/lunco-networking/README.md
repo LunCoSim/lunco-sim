@@ -409,8 +409,9 @@ the intended mechanism.
 - **Compression stack.** Three layers — semantic (position quantization `DVec3`→`u16×3`,
   smallest-three quaternions, delta encoding, dead reckoning, bit-packed bools, varint ids,
   command dictionary; ~5–10x), protocol-level (~2–3x), and LZ4/Zstd with per-channel threshold
-  policy (~1.5x). Today snapshots carry absolute f64 dynamics in an explicit semantic
-  reference frame, with **no** position/velocity quantization or LZ4.
+  policy (~1.5x). Today snapshots carry absolute f64 position and velocity and the solver's
+  f32 rotation in an explicit semantic reference frame, with **no** quantization or LZ4: a
+  client that takes a body over starts its own simulation from these values.
 - **Interest management.** Distance/possession-tiered subscription (HIGH ±500 m full @60 Hz,
   MEDIUM state-only @10 Hz, LOW aggregates only) to avoid the 1000-entity state explosion.
   Targeted ~33x bandwidth reduction (≈1.5 KB/s per client, ≈15 KB/s server egress for 10

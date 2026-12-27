@@ -82,14 +82,15 @@ pub struct SyncCommand {
 /// Position and velocities are authoritative f64 Avian state expressed in the
 /// semantic frame on the enclosing [`SnapshotMsg`]. A sender's private BigSpace
 /// cell/local split and active precision grid never cross the wire. Rotation
-/// remains the compact 32-bit smallest-three representation.
+/// crosses at the solver's own precision, an f32 unit quaternion.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SnapshotEntry {
     pub gid: u64,
     pub position_m: [f64; 3],
-    /// World-space rotation, smallest-three packed ([`encode_quat`] /
-    /// [`decode_quat`]).
-    pub rot_packed: u32,
+    /// Rotation in the batch frame: the solver's f32 unit quaternion
+    /// `(x, y, z, w)`. A peer that takes a body over starts from this value, so
+    /// it is not quantized.
+    pub rotation: [f32; 4],
     /// Authoritative linear velocity (Avian f64) in the batch frame.
     #[serde(default)]
     pub lv: [f64; 3],
@@ -108,11 +109,11 @@ pub struct SnapshotEntry {
 }
 
 /// The per-body pose fingerprint used for change detection and per-peer send
-/// diffing: `(position_bits, rot_packed, last_input_seq, at_rest)`. One
+/// diffing: `(position_bits, rotation_bits, last_input_seq, at_rest)`. One
 /// constructor, [`pose_digest`], so `gather_snapshot`'s change key and
 /// [`diff_peer_batch`]'s digest cannot drift apart (a field missing from one of
 /// them = silently unsent updates).
-pub type PoseDigest = ([u64; 3], u32, u32, bool);
+pub type PoseDigest = ([u64; 3], [u32; 4], u32, bool);
 
 /// The fingerprint of one snapshot entry. Of the velocity it keeps only whether
 /// the body is at rest: a body that comes to rest is sent once more, so no peer
@@ -120,7 +121,7 @@ pub type PoseDigest = ([u64; 3], u32, u32, bool);
 pub fn pose_digest(entry: &SnapshotEntry) -> PoseDigest {
     (
         entry.position_m.map(f64::to_bits),
-        entry.rot_packed,
+        entry.rotation.map(f32::to_bits),
         entry.last_input_seq,
         entry.lv == [0.0; 3] && entry.av == [0.0; 3],
     )
@@ -129,56 +130,6 @@ pub fn pose_digest(entry: &SnapshotEntry) -> PoseDigest {
 /// One body's last send to one peer: its pose fingerprint and the host's real
 /// time, in seconds, when it left.
 pub type SentPose = (PoseDigest, f64);
-
-/// Pack a unit quaternion into 32 bits (smallest-three): a 2-bit largest-component
-/// index + three 10-bit components over ±1/√2. `q` and `−q` encode identically
-/// (the dropped largest component is reconstructed non-negative). Max component
-/// error ≈ 1.4e-3 ⇒ well under the reconcile rotation tolerance.
-pub fn encode_quat(q: Quat) -> u32 {
-    const INV_SQRT2: f32 = std::f32::consts::FRAC_1_SQRT_2;
-    let q = q.normalize();
-    let a = [q.x, q.y, q.z, q.w];
-    let mut m = 0usize;
-    for i in 1..4 {
-        if a[i].abs() > a[m].abs() {
-            m = i;
-        }
-    }
-    let sign = if a[m] < 0.0 { -1.0 } else { 1.0 };
-    let mut packed = (m as u32) << 30;
-    let mut shift = 20i32;
-    for (i, &c) in a.iter().enumerate() {
-        if i == m {
-            continue;
-        }
-        let cs = c * sign; // ∈ [-1/√2, 1/√2]
-        let u = ((cs / INV_SQRT2) * 0.5 + 0.5).clamp(0.0, 1.0);
-        packed |= ((u * 1023.0).round() as u32) << shift;
-        shift -= 10;
-    }
-    packed
-}
-
-/// Inverse of [`encode_quat`].
-pub fn decode_quat(packed: u32) -> Quat {
-    const INV_SQRT2: f32 = std::f32::consts::FRAC_1_SQRT_2;
-    let m = ((packed >> 30) & 0x3) as usize;
-    let mut comps = [0.0f32; 4];
-    let mut shift = 20i32;
-    let mut sum_sq = 0.0f32;
-    for (i, comp) in comps.iter_mut().enumerate() {
-        if i == m {
-            continue;
-        }
-        let q10 = (packed >> shift) & 0x3FF;
-        let c = (q10 as f32 / 1023.0 * 2.0 - 1.0) * INV_SQRT2;
-        *comp = c;
-        sum_sq += c * c;
-        shift -= 10;
-    }
-    comps[m] = (1.0 - sum_sq).max(0.0).sqrt();
-    Quat::from_xyzw(comps[0], comps[1], comps[2], comps[3]).normalize()
-}
 
 /// A batch of changed transforms at a given sim tick (M2 state replication).
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -204,7 +155,7 @@ fn snapshot_entry_in_frame(
     SnapshotEntry {
         gid,
         position_m: transform.transform_position(position).to_array(),
-        rot_packed: encode_quat(transform.transform_rotation(rotation).as_quat()),
+        rotation: transform.transform_rotation(rotation).as_quat().to_array(),
         lv: transform.transform_vector(linear_velocity).to_array(),
         av: transform.transform_vector(angular_velocity).to_array(),
         last_input_seq,
@@ -212,14 +163,32 @@ fn snapshot_entry_in_frame(
     }
 }
 
+/// Largest deviation of a received rotation's squared length from one. A
+/// sender's normalized f32 quaternion is within 1e-6.
+const SNAPSHOT_ROTATION_UNIT_TOLERANCE: f32 = 1.0e-4;
+
+/// Convert a received entry into this peer's active physics frame. `None` for
+/// an entry that must not reach the solver: a value that is not finite, or a
+/// rotation that is not a unit quaternion.
 fn snapshot_sample_in_active_frame(
     entry: SnapshotEntry,
     tick: u64,
     transform: lunco_spatial::coords::GridFrameTransform,
-) -> SnapshotSample {
+) -> Option<SnapshotSample> {
+    let wire_rotation = Quat::from_array(entry.rotation);
+    let finite = wire_rotation.is_finite()
+        && [entry.position_m, entry.lv, entry.av]
+            .iter()
+            .flatten()
+            .all(|value| value.is_finite());
+    if !finite || (wire_rotation.length_squared() - 1.0).abs() > SNAPSHOT_ROTATION_UNIT_TOLERANCE {
+        return None;
+    }
     let position = transform.transform_position(DVec3::from_array(entry.position_m));
-    let rotation = transform.transform_rotation(decode_quat(entry.rot_packed).as_dquat());
-    SnapshotSample {
+    let rotation = transform
+        .transform_rotation(wire_rotation.as_dquat())
+        .normalize();
+    Some(SnapshotSample {
         gid: entry.gid,
         tick,
         t: position.as_vec3().to_array(),
@@ -233,7 +202,7 @@ fn snapshot_sample_in_active_frame(
         last_input_seq: entry.last_input_seq,
         input_steps: entry.input_steps,
         pos: position.to_array(),
-    }
+    })
 }
 
 /// Host → clients: instantiate this catalog entry locally pinned to the
@@ -261,7 +230,7 @@ pub struct DespawnReplicationMsg {
 /// Current positional codec and ordered-control contract.
 /// Bump for wire shape or semantics changes, including command input ordering.
 /// Only this exact version may enter a session.
-pub const WIRE_VERSION: u32 = 10;
+pub const WIRE_VERSION: u32 = 11;
 
 fn validate_wire_version(version: u32) -> Result<(), String> {
     if version != WIRE_VERSION {
@@ -1854,16 +1823,17 @@ pub fn drain_sync_inbox(
                     continue;
                 };
                 for entry in s.entries {
-                    ctx.unacked_control
-                        .acknowledge(entry.gid, entry.last_input_seq);
-                    ctx.scenario
-                        .snapshots
-                        .0
-                        .push(snapshot_sample_in_active_frame(
-                            entry,
-                            s.tick,
-                            frame_transform,
-                        ));
+                    let (gid, acked) = (entry.gid, entry.last_input_seq);
+                    let Some(sample) =
+                        snapshot_sample_in_active_frame(entry, s.tick, frame_transform)
+                    else {
+                        error_once!(
+                            "snapshot entry for gid {gid} is not finite or its rotation is not a unit quaternion; dropping entry"
+                        );
+                        continue;
+                    };
+                    ctx.unacked_control.acknowledge(gid, acked);
+                    ctx.scenario.snapshots.0.push(sample);
                 }
             }
             SyncEnvelope::Spawn(spawn) => {
@@ -2722,15 +2692,15 @@ pub fn gather_snapshot(
 
 /// Max `SnapshotEntry`s per `SnapshotMsg`. L2: cap so each serialized message fits in
 /// ONE lightyear fragment ([`SNAPSHOT_FRAGMENT_PAYLOAD_BYTES`]). The f64 frame position
-/// makes a worst-case entry about 91 B; 12 leaves headroom for the enum tag,
-/// semantic frame, tick, and Vec length prefix. The
+/// and velocities and the f32 rotation make a worst-case entry about 103 B; 11
+/// leaves headroom for the enum tag, semantic frame, tick, and Vec length prefix. The
 /// `SnapChannel` is `UnorderedUnreliable` with NO fragment retransmit, so a
 /// multi-fragment message is lost wholesale if any single fragment drops (delivery
 /// ≈ (1 − p_loss)^num_fragments — it gets WORSE as the scene grows). One lost datagram
-/// then costs ≤12 entities for one tick (interp hides it), not every body's update.
+/// then costs ≤11 entities for one tick (interp hides it), not every body's update.
 /// The per-peer assembler (`assemble_and_send_snapshots`) chunks each peer's batch at
 /// this bound.
-pub const MAX_SNAPSHOT_ENTRIES: usize = 12;
+pub const MAX_SNAPSHOT_ENTRIES: usize = 11;
 /// Lightyear's configured single-fragment payload ceiling for this channel.
 pub const SNAPSHOT_FRAGMENT_PAYLOAD_BYTES: usize = 1180;
 
@@ -4475,7 +4445,7 @@ mod codec_roundtrip {
     #[test]
     fn snapshot_envelope_roundtrips_through_bincode() {
         let position_m = [384_400_000.125, -12_345.5, 3.0];
-        let rot_packed = encode_quat(Quat::IDENTITY);
+        let rotation = Quat::from_rotation_y(0.7).to_array();
         let env = SyncEnvelope::Snapshot(SnapshotMsg {
             scope: crate::scope::WireSceneScope::Application,
             tick: 42,
@@ -4485,7 +4455,7 @@ mod codec_roundtrip {
             entries: vec![SnapshotEntry {
                 gid: 7,
                 position_m,
-                rot_packed,
+                rotation,
                 lv: [0.1, 0.0, -0.2],
                 av: [0.0, 0.5, 0.0],
                 last_input_seq: 99,
@@ -4501,7 +4471,7 @@ mod codec_roundtrip {
                 assert_eq!(s.entries[0].gid, 7);
                 assert_eq!(s.entries[0].last_input_seq, 99);
                 assert_eq!(s.entries[0].position_m, position_m);
-                assert_eq!(s.entries[0].rot_packed, rot_packed);
+                assert_eq!(s.entries[0].rotation, rotation);
             }
             _ => panic!("wrong variant after round-trip"),
         }
@@ -4521,7 +4491,7 @@ mod codec_roundtrip {
             entries: vec![SnapshotEntry {
                 gid: 1,
                 position_m: world.to_array(),
-                rot_packed: encode_quat(Quat::IDENTITY),
+                rotation: Quat::IDENTITY.to_array(),
                 lv: [0.0; 3],
                 av: [0.0; 3],
                 last_input_seq: 0,
@@ -4562,7 +4532,7 @@ mod codec_roundtrip {
             7,
             host_to_semantic,
         );
-        let sample = snapshot_sample_in_active_frame(entry, 123, semantic_to_client);
+        let sample = snapshot_sample_in_active_frame(entry, 123, semantic_to_client).unwrap();
 
         let expected_position = semantic_to_client
             .transform_position(host_to_semantic.transform_position(host_position));
@@ -4574,12 +4544,12 @@ mod codec_roundtrip {
             semantic_to_client.transform_vector(host_to_semantic.transform_vector(host_av));
 
         assert!((DVec3::from_array(sample.pos) - expected_position).length() < 1.0e-8);
+        // The vector part of the relative rotation is half the angle between
+        // the two; `angle_between` cannot resolve an angle this small.
+        let relative = expected_rotation.inverse() * Quat::from_array(sample.r).as_dquat();
         assert!(
-            Quat::from_array(sample.r)
-                .as_dquat()
-                .angle_between(expected_rotation)
-                < 4.0e-3,
-            "only the documented 32-bit quaternion packing error is permitted"
+            2.0 * relative.xyz().length() < 1.0e-6,
+            "the rotation crosses at f32 precision: {relative:?}"
         );
         assert!((DVec3::from_array(sample.lv) - expected_lv).length() < 1.0e-12);
         assert!((DVec3::from_array(sample.av) - expected_av).length() < 1.0e-12);
@@ -4588,12 +4558,51 @@ mod codec_roundtrip {
         assert_eq!(sample.tick, 123);
     }
 
+    /// A received entry whose rotation is not a unit quaternion, or that holds
+    /// a value that is not finite, does not become a sample.
+    #[test]
+    fn a_malformed_snapshot_entry_is_refused() {
+        let identity = lunco_spatial::coords::GridFrameTransform {
+            translation: DVec3::ZERO,
+            rotation: DQuat::IDENTITY,
+        };
+        let entry = SnapshotEntry {
+            gid: 3,
+            position_m: [1.0, 2.0, 3.0],
+            rotation: Quat::from_rotation_x(0.3).to_array(),
+            lv: [0.0; 3],
+            av: [0.0; 3],
+            last_input_seq: 0,
+            input_steps: 0,
+        };
+        let sample =
+            |entry: &SnapshotEntry| snapshot_sample_in_active_frame(entry.clone(), 1, identity);
+        assert_eq!(sample(&entry).unwrap().r, entry.rotation);
+        for rotation in [[0.0; 4], [0.0, 0.0, 0.0, 2.0], [f32::NAN, 0.0, 0.0, 1.0]] {
+            assert!(
+                sample(&SnapshotEntry {
+                    rotation,
+                    ..entry.clone()
+                })
+                .is_none(),
+                "{rotation:?}"
+            );
+        }
+        assert!(
+            sample(&SnapshotEntry {
+                lv: [f64::INFINITY, 0.0, 0.0],
+                ..entry.clone()
+            })
+            .is_none()
+        );
+    }
+
     #[test]
     fn max_snapshot_batch_fits_one_transport_fragment() {
         let entry = SnapshotEntry {
             gid: u64::MAX,
             position_m: [f64::MAX; 3],
-            rot_packed: u32::MAX,
+            rotation: [f32::MAX; 4],
             lv: [f64::MAX; 3],
             av: [f64::MAX; 3],
             last_input_seq: u32::MAX,
@@ -5370,7 +5379,7 @@ mod aoi {
         SnapshotEntry {
             gid,
             position_m: [f64::from(x), 0.0, 0.0],
-            rot_packed: 0,
+            rotation: Quat::IDENTITY.to_array(),
             lv: [0.0; 3],
             av: [0.0; 3],
             last_input_seq: seq,

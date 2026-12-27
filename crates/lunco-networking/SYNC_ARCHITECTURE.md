@@ -376,6 +376,15 @@ that tick, and it does not start in a faulted simulation.
   host also runs the diff at the interest rate while it gathers no new
   generation, so a peer that joins a paused host receives its baseline. Interest
   sets are recomputed on real time for the same reason.
+- **A snapshot carries state at the solver's precision.** Position and
+  velocities are f64 and the rotation is the solver's f32 unit quaternion, in
+  the batch's semantic frame. Nothing is quantized, because a client that takes
+  a vehicle over starts its own simulation from these values: a rotation that
+  is 2 mrad off tilts the vehicle on its wheels and turns a 9 m drive 40 mm to
+  the side. A received entry that is not finite, or whose rotation is not a
+  unit quaternion, is dropped with an error and does not reach the solver. A
+  batch holds at most `MAX_SNAPSHOT_ENTRIES` entries so that it fits one
+  transport fragment.
 - **A body at rest is sent as at rest.** A sleeping body keeps its last
   velocity in its components, and the solver does not integrate it. Its snapshot
   carries zero velocity, and the change key (`pose_digest`) includes whether the
