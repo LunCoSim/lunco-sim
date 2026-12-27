@@ -392,7 +392,15 @@ fn mark_clean_presented(
 /// A feed that explicitly requires geometry must not acknowledge a clear-only
 /// image while its material pipelines are still being prepared.
 fn mark_scene_presented(
-    views: Query<(&bevy::render::view::ExtractedView, &ImagePresentation), With<ViewTarget>>,
+    views: Query<
+        (
+            Entity,
+            &bevy::render::view::ExtractedView,
+            &ImagePresentation,
+        ),
+        With<ViewTarget>,
+    >,
+    volumes: Res<crate::volume_resolution::ReducedVolumes>,
     opaque: Res<
         bevy::render::render_phase::ViewBinnedRenderPhases<bevy::core_pipeline::core_3d::Opaque3d>,
     >,
@@ -408,7 +416,7 @@ fn mark_scene_presented(
     >,
     pipelines: Res<PipelineCache>,
 ) {
-    for (view, receipt) in &views {
+    for (entity, view, receipt) in &views {
         let opaque_items = ready_scene_bins(
             opaque.0.get(&view.retained_view_entity),
             &pipelines,
@@ -419,17 +427,17 @@ fn mark_scene_presented(
             &pipelines,
             |key| key.pipeline,
         );
-        let transparent_items =
-            transparent
-                .0
-                .get(&view.retained_view_entity)
-                .map_or(Some(0), |phase| {
-                    phase
-                        .items
-                        .values()
-                        .all(|item| pipelines.get_render_pipeline(item.pipeline).is_some())
-                        .then_some(phase.items.len())
-                });
+        let transparent_items = transparent
+            .0
+            .get(&view.retained_view_entity)
+            .map_or(Some(0), |phase| {
+                phase
+                    .items
+                    .values()
+                    .all(|item| pipelines.get_render_pipeline(item.pipeline).is_some())
+                    .then_some(phase.items.len())
+            })
+            .filter(|_| volumes.ready(entity, &pipelines));
         let ready = opaque_items
             .zip(masked_items)
             .zip(transparent_items)

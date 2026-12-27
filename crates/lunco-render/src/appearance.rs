@@ -86,6 +86,47 @@ impl SurfaceDrawOrder {
     }
 }
 
+/// Size of the image that a marched volume is drawn into, as a share of the
+/// picture's width and height. A smaller image is scaled up along the edges of
+/// solid parts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Reflect)]
+pub enum VolumeResolution {
+    /// Straight into the picture.
+    #[default]
+    Full,
+    Half,
+    Quarter,
+}
+
+impl VolumeResolution {
+    /// The USD property of `LunCoSurfaceAPI` that authors the share.
+    pub const PROPERTY: &str = "lunco:surface:volumeResolution";
+
+    /// The resolution of an authored share. A texel stands for a whole block of
+    /// pixels, so only these three exist.
+    pub fn from_value(share: f64) -> Option<Self> {
+        if share == 1.0 {
+            Some(Self::Full)
+        } else if share == 0.5 {
+            Some(Self::Half)
+        } else if share == 0.25 {
+            Some(Self::Quarter)
+        } else {
+            None
+        }
+    }
+
+    /// Side in pixels of the block that one texel stands for, if the volume has
+    /// an image of its own.
+    pub fn block(self) -> Option<u32> {
+        match self {
+            Self::Full => None,
+            Self::Half => Some(2),
+            Self::Quarter => Some(4),
+        }
+    }
+}
+
 /// Marks a scene entity as the procedural camera background.
 ///
 /// This is render intent rather than a shader-material concern. The render

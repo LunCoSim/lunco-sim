@@ -190,6 +190,10 @@ pub struct ShaderMaterial {
     /// [`ShaderKey`]. It applies only to authored gprims; procedural camera
     /// backgrounds use the fullscreen pass and have no mesh faces to cull.
     pub double_sided: bool,
+    /// Size of the image a marched volume is drawn into. Not a bind-group
+    /// resource: [`ShaderKey`] carries it to the pipeline when the shader and the
+    /// blend mode allow it (see `volume_resolution`).
+    pub volume_resolution: lunco_render::VolumeResolution,
 }
 
 /// The shared empty schema (created once). A fresh material carries this until
@@ -231,6 +235,7 @@ impl Default for ShaderMaterial {
             values: BTreeMap::new(),
             alpha_mode: AlphaMode::Opaque,
             double_sided: false,
+            volume_resolution: lunco_render::VolumeResolution::Full,
         }
     }
 }
@@ -332,18 +337,32 @@ pub struct ShaderKey {
     double_sided: bool,
     /// The shader clips integrated samples against native opaque depth.
     scene_depth: bool,
+    /// The volume is drawn into a small image, one texel for a block of pixels
+    /// with this side.
+    volume_block: Option<u32>,
 }
 
 impl From<&ShaderMaterial> for ShaderKey {
     fn from(m: &ShaderMaterial) -> Self {
+        let scene_depth = m
+            .schema
+            .capabilities
+            .contains(dyn_params::VOLUME_DEPTH_CAPABILITY);
+        // Only the sorted transparent phase has a place for the small image.
+        let reducible = scene_depth
+            && m.schema
+                .capabilities
+                .contains(dyn_params::VOLUME_RESOLUTION_CAPABILITY)
+            && matches!(
+                m.alpha_mode,
+                AlphaMode::Blend | AlphaMode::Premultiplied | AlphaMode::Add
+            );
         Self {
             shader: m.shader.clone(),
             vertex_shader: m.vertex_shader.clone(),
             double_sided: m.double_sided,
-            scene_depth: m
-                .schema
-                .capabilities
-                .contains(lunco_materials::dyn_params::VOLUME_DEPTH_CAPABILITY),
+            scene_depth,
+            volume_block: m.volume_resolution.block().filter(|_| reducible),
         }
     }
 }
@@ -614,6 +633,20 @@ impl Material for ShaderMaterial {
             }
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 fragment.shader = key.bind_group_data.shader.clone();
+                if let Some(block) = key.bind_group_data.volume_block {
+                    fragment.shader_defs.push(ShaderDefVal::UInt(
+                        crate::volume_resolution::VOLUME_BLOCK.into(),
+                        block,
+                    ));
+                    for target in fragment.targets.iter_mut().flatten() {
+                        target.format = crate::volume_resolution::VOLUME_FORMAT;
+                    }
+                }
+            }
+            if key.bind_group_data.volume_block.is_some() {
+                // The small image has one sample and no depth attachment.
+                descriptor.depth_stencil = None;
+                descriptor.multisample.count = 1;
             }
         }
         // Authored vertex deformation applies to color, depth, normal, and shadow

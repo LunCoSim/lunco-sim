@@ -36,7 +36,7 @@ use lunco_materials::engine_params::prim_color_value;
 use lunco_materials::{
     AttrRead, EngineSource, ParamValue, ShaderLook, TextureLayer, to_snake_case,
 };
-use lunco_render::{PbrLook, ProceduralSkybox, SurfaceAlpha, SurfaceDrawOrder};
+use lunco_render::{PbrLook, ProceduralSkybox, SurfaceAlpha, SurfaceDrawOrder, VolumeResolution};
 use lunco_usd_bevy_scene::{UsdPrimPath, UsdSceneProjected};
 use lunco_usd_bevy_scene::{UsdSceneProjectionReset, UsdVisualProjectionSet};
 use lunco_usd_bevy_stage::read::get_attribute_as_vec3;
@@ -484,6 +484,24 @@ fn apply_usd_shader_material_read(
             ),
         ));
     };
+    let volume_resolution = match reader.attr_value(sdf_path, VolumeResolution::PROPERTY) {
+        None => Some(VolumeResolution::Full),
+        Some(openusd::sdf::Value::Double(share)) => VolumeResolution::from_value(share),
+        Some(_) => None,
+    };
+    let Some(volume_resolution) = volume_resolution else {
+        return Some(reject_shader_material(
+            commands,
+            entity,
+            visual_target,
+            prim_path,
+            "material-attribute",
+            format!(
+                "authored material attribute `{}` must be the double 1, 0.5 or 0.25",
+                VolumeResolution::PROPERTY
+            ),
+        ));
+    };
     let display_opacity = match read_primvar_f32_strict(reader, sdf_path, "primvars:displayOpacity")
     {
         Ok(Some(value)) if (0.0..=1.0).contains(&value) => Some(value),
@@ -546,6 +564,7 @@ fn apply_usd_shader_material_read(
     look.unshared = unshared;
     look.alpha = alpha;
     look.draw_order = draw_order;
+    look.volume_resolution = volume_resolution;
     look.double_sided = double_sided;
     // REMOVE the `PbrLook`, don't just overlay: an entity carrying both intents
     // gets two materials from the two binders and the mesh draws TWICE.

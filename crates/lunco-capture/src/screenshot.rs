@@ -63,6 +63,7 @@ use lunco_render::SceneCamera;
 use lunco_tools_bevy::{ToolResult, register_closure_tool};
 use lunco_viewport_core::SceneViewport;
 
+use crate::record_cameras::{RecordCameras, RecordViews, take_outputs};
 use crate::signals::{RecordSignalSample, RecordSignals, SignalLog};
 
 /// **The one screenshot command.**
@@ -266,7 +267,21 @@ impl Plugin for ScreenshotPlugin {
             // so the shot begins on the same frame it was cleared to begin.
             .add_systems(
                 Update,
-                start_recording_when_scene_ready.in_set(OfflineRecordingReadinessSet),
+                (
+                    crate::record_cameras::prepare_record_views.run_if(
+                        resource_exists::<RecordCameras>
+                            .and_then(resource_exists::<PendingShotStart>),
+                    ),
+                    start_recording_when_scene_ready,
+                )
+                    .chain()
+                    .in_set(OfflineRecordingReadinessSet),
+            )
+            .add_systems(
+                PostUpdate,
+                crate::record_cameras::follow_record_cameras
+                    .before(bevy::camera::CameraUpdateSystems)
+                    .run_if(resource_exists::<RecordViews>),
             )
             .add_systems(Startup, arm_cli_recording)
             // One-shot contracts: `--record-frames <n>` bounds the take, and
@@ -283,6 +298,8 @@ impl Plugin for ScreenshotPlugin {
                     abort_recording_on_terminal_failure,
                     dispatch_pending_texture_readbacks,
                     fail_captures_of_a_stopped_renderer,
+                    crate::record_cameras::check_record_views
+                        .run_if(resource_exists::<RecordViews>),
                     drive_offline_clock,
                     admit_capture_views,
                     report_recording_progress,
@@ -1302,7 +1319,7 @@ fn forward_texture_readback(
     let Ok(Readback::Texture(handle)) = readbacks.get(event.entity) else {
         return;
     };
-    let numbered = recording.active && recording.pending_frames.contains(&event.entity);
+    let numbered = numbered_frame(&recording, event.entity).is_some();
     // ReadbackComplete is shared by unrelated GPU consumers. Only the exact
     // API capture receipt or the current numbered lease belongs to this plugin.
     if !numbered && requests.get(event.entity).is_err() {
@@ -1462,7 +1479,7 @@ fn numbered_frame(recording: &OfflineRecordingState, request: Entity) -> Option<
     let waiting = recording
         .pending_frames
         .iter()
-        .position(|pending| *pending == request)?;
+        .position(|picture| picture.images.iter().any(|(asked, _)| *asked == request))?;
     Some(recording.frame_index + waiting as u64)
 }
 
@@ -2095,6 +2112,38 @@ fn safe_screenshot_path(requested: &std::path::Path) -> Result<String, String> {
 // Wall-clock rate and output frame rate are therefore fully decoupled: rendering
 // faster changes only how long a capture takes, never what the video looks like.
 
+/// One numbered picture that was asked for: a read-back for each output of the
+/// take, all of the frame that drew the picture, and the images that arrived.
+#[derive(Debug)]
+struct PendingPicture {
+    images: Vec<(Entity, Option<Image>)>,
+}
+
+impl PendingPicture {
+    fn new(requests: impl IntoIterator<Item = Entity>) -> Self {
+        Self {
+            images: requests
+                .into_iter()
+                .map(|request| (request, None))
+                .collect(),
+        }
+    }
+
+    /// Keep an image of this picture. False when `request` is not one of its
+    /// read-backs.
+    fn deliver(&mut self, request: Entity, image: &Image) -> bool {
+        let Some((_, slot)) = self.images.iter_mut().find(|(asked, _)| *asked == request) else {
+            return false;
+        };
+        *slot = Some(image.clone());
+        true
+    }
+
+    fn is_complete(&self) -> bool {
+        self.images.iter().all(|(_, image)| image.is_some())
+    }
+}
+
 /// State for the lock-step offline frame recording.
 #[derive(Resource, Default)]
 pub struct OfflineRecordingState {
@@ -2107,16 +2156,15 @@ pub struct OfflineRecordingState {
     pub last_capture_sim_tick: Option<u64>,
     /// Render submissions accumulated for the latest requested output image.
     pub last_capture_samples: Option<u32>,
-    /// Destination directory.
-    pub output_dir: std::path::PathBuf,
+    /// Destination of each camera's pictures: a directory or a video file.
+    pub outputs: Vec<std::path::PathBuf>,
     /// Video target FPS (determines input duration per frame).
     pub fps: u32,
     /// Pictures requested in this take; also the index of the next request.
     pub requested: u64,
-    /// The numbered image requests that have not been delivered, oldest first.
-    pending_frames: std::collections::VecDeque<Entity>,
-    /// Pictures read back before an older one: kept until their turn.
-    early_frames: Vec<(Entity, Image)>,
+    /// The numbered pictures that have not been written, oldest first. An image
+    /// read back early is kept with its picture until that picture's turn.
+    pending_frames: std::collections::VecDeque<PendingPicture>,
     /// One sampling ticket per output image, after the fixed-cycle barriers.
     pub sampling_started: bool,
     /// Primary window present mode as it was before recording uncapped it,
@@ -2328,51 +2376,36 @@ fn ffmpeg_available() -> bool {
     false
 }
 
-/// The live `ffmpeg` a video-mode recording is streaming into. `sink` is `None`
-/// until the first frame delivers (the encoder needs the real capture
-/// dimensions, which are only known then). SYNCHRONOUS by design: frames are
-/// piped to `ffmpeg` inline from [`deliver_offline_frame`], exactly where the
-/// PNG path writes its file — deliveries arrive strictly in order, one at a
-/// time, so there is no writer thread, no channel and no reorder buffer. A slow
+/// The live `ffmpeg` of each output a video-mode recording is streaming into, in
+/// the order of the outputs. Empty until the first picture is written (the
+/// encoder needs the real capture dimensions, which are only known then).
+/// SYNCHRONOUS by design: frames are piped to `ffmpeg` inline from
+/// [`deliver_offline_frame`], exactly where the PNG path writes its file, and
+/// in picture order, so there is no writer thread and no channel. A slow
 /// encoder back-pressures the pipe write, which holds the lock-step clock the
 /// same way a slow PNG save does.
 #[derive(Resource, Default)]
 pub struct OfflineVideoSink {
     #[cfg(not(target_arch = "wasm32"))]
-    sink: Option<VideoSink>,
+    sinks: Vec<VideoSink>,
 }
 
 impl OfflineVideoSink {
-    /// Close the encoder's stdin (EOF ends the raw stream) and WAIT for
-    /// `ffmpeg` to write the container trailer — when this returns, the file
-    /// is complete on disk. No-op when no sink is live (PNG mode).
+    /// Finish every encoder, also after one has failed, and report the first
+    /// failure. No-op when no sink is live (PNG mode).
     fn finalize(&mut self, frames: u64) -> Result<(), String> {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(sink) = self.sink.take() {
-            drop(sink.stdin);
-            let mut child = sink.child;
-            match child.wait() {
-                Ok(status) if status.success() => info!(
-                    "[offline-record] video finalized: {frames} frames encoded into {}",
-                    sink.path.display()
-                ),
-                Ok(status) => {
-                    return Err(format!(
-                        "ffmpeg exited with {status} — {} may be incomplete",
-                        sink.path.display()
-                    ));
-                }
-                Err(e) => {
-                    return Err(format!(
-                        "waiting for ffmpeg failed: {e} — {} may be incomplete",
-                        sink.path.display()
-                    ));
-                }
-            }
+        {
+            self.sinks
+                .drain(..)
+                .map(|sink| sink.finish(frames))
+                .fold(Ok(()), Result::and)
         }
         #[cfg(target_arch = "wasm32")]
-        let _ = frames;
-        Ok(())
+        {
+            let _ = frames;
+            Ok(())
+        }
     }
 }
 
@@ -2432,6 +2465,36 @@ impl VideoSink {
             height,
         })
     }
+
+    /// Close the encoder's stdin (EOF ends the raw stream) and WAIT for
+    /// `ffmpeg` to write the container trailer — when this returns, the file
+    /// is complete on disk.
+    fn finish(self, frames: u64) -> Result<(), String> {
+        let Self {
+            mut child,
+            stdin,
+            path,
+            ..
+        } = self;
+        drop(stdin);
+        match child.wait() {
+            Ok(status) if status.success() => {
+                info!(
+                    "[offline-record] video finalized: {frames} frames encoded into {}",
+                    path.display()
+                );
+                Ok(())
+            }
+            Ok(status) => Err(format!(
+                "ffmpeg exited with {status} — {} may be incomplete",
+                path.display()
+            )),
+            Err(e) => Err(format!(
+                "waiting for ffmpeg failed: {e} — {} may be incomplete",
+                path.display()
+            )),
+        }
+    }
 }
 
 /// Validate and arm a request, saving its native clock source before any hold.
@@ -2443,6 +2506,7 @@ fn on_start_offline_recording(
     state: Res<OfflineRecordingState>,
     pending: Option<Res<PendingShotStart>>,
     startup: Option<Res<OfflineRecordingRequest>>,
+    cameras: Option<Res<RecordCameras>>,
     mut commands: Commands,
 ) -> Result<Ack, Reject> {
     let cmd = trigger.event();
@@ -2474,14 +2538,18 @@ fn on_start_offline_recording(
     // caller's mistake and should be reported at the point of the request.
     // A video destination (`out.mp4`) needs its PARENT to exist — creating the
     // path itself would plant a directory where ffmpeg wants a file.
-    let dir_to_create = if output_is_video(&dir) {
-        dir.parent()
-            .map(std::path::Path::to_path_buf)
-            .unwrap_or_default()
-    } else {
-        dir.clone()
-    };
-    if !dir_to_create.as_os_str().is_empty() {
+    for output in take_outputs(cameras.as_deref(), &dir) {
+        let dir_to_create = if output_is_video(&output) {
+            output
+                .parent()
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_default()
+        } else {
+            output
+        };
+        if dir_to_create.as_os_str().is_empty() {
+            continue;
+        }
         if let Err(e) = lunco_storage::ensure_directory_sync(&dir_to_create) {
             return Err(reject(format!(
                 "failed to create output directory {}: {e}",
@@ -2526,23 +2594,22 @@ fn lens_effects(lens: Option<&lunco_render::CameraLens>) -> String {
 /// ready path cannot drift apart.
 fn activate_recording(
     pending: &PendingShotStart,
+    outputs: Vec<std::path::PathBuf>,
     state: &mut OfflineRecordingState,
     pacing_demand: &mut lunco_core_runtime::FramePacingDemand,
     windows: &mut Query<&mut Window, With<bevy::window::PrimaryWindow>>,
     lens_effects: &str,
     commands: &mut Commands,
 ) {
-    let dir = pending.output_dir.clone();
     state.active = true;
     state.frame_index = 0;
     state.last_capture_sim_tick = None;
     state.last_capture_samples = None;
-    state.video = output_is_video(&dir);
-    state.output_dir = dir;
+    state.video = output_is_video(&pending.output_dir);
+    state.outputs = outputs;
     state.fps = pending.fps;
     state.requested = 0;
     state.pending_frames.clear();
-    state.early_frames.clear();
     // The presentation gate has already acknowledged a rendered UI frame. The
     // first picture is of that state; each later one follows a grant of time.
     state.sought_picture = None;
@@ -2581,7 +2648,12 @@ fn activate_recording(
     info!(
         "[offline-record] started recording to {} at {} FPS on the held recording clock \
          (waited {:.2}s for scene visuals; last blocker: {}); lens effects: {lens_effects}",
-        state.output_dir.display(),
+        state
+            .outputs
+            .iter()
+            .map(|output| output.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", "),
         state.fps,
         pending.requested_at.elapsed().as_secs_f32(),
         pending
@@ -2604,10 +2676,11 @@ fn teardown_recording(
     commands: &mut Commands,
 ) {
     state.active = false;
-    for entity in state.pending_frames.drain(..) {
-        retire_request(commands, entity);
+    for picture in state.pending_frames.drain(..) {
+        for (request, _) in picture.images {
+            retire_request(commands, request);
+        }
     }
-    state.early_frames.clear();
     commands.queue(|world: &mut World| {
         if let Some(mut sampling) = world.get_resource_mut::<lunco_render::OfflineImageSampling>() {
             sampling.end_capture();
@@ -2684,6 +2757,7 @@ fn on_stop_offline_recording(
     // still waiting must not leave a `PendingShotStart` behind to fire into the
     // *next* shot's directory.
     commands.remove_resource::<PendingShotStart>();
+    commands.queue(crate::record_cameras::release_record_views);
 
     if state.active {
         teardown_recording(
@@ -2981,10 +3055,17 @@ fn start_recording_when_scene_ready(
     ui_presentation: Option<Res<crate::presentation::CaptureUiPresentation>>,
     renderer: Option<Res<lunco_render::RendererStatus>>,
     mut sampling: ResMut<lunco_render::OfflineImageSampling>,
-    (signals, signal_sample, clock): (
-        Option<Res<RecordSignals>>,
-        Option<Res<RecordSignalSample>>,
-        Option<Res<lunco_time::RecordingClockState>>,
+    ((signals, signal_sample, clock), (record_cameras, record_views, view_receipts)): (
+        (
+            Option<Res<RecordSignals>>,
+            Option<Res<RecordSignalSample>>,
+            Option<Res<lunco_time::RecordingClockState>>,
+        ),
+        (
+            Option<Res<RecordCameras>>,
+            Option<Res<RecordViews>>,
+            Query<&lunco_render::camera_image::CameraImagePresentation>,
+        ),
     ),
     mut commands: Commands,
 ) {
@@ -3040,6 +3121,15 @@ fn start_recording_when_scene_ready(
         matches!(signal_values, Some(None))
             .then(|| "the recorded signals have not been read yet".to_string())
     });
+    // As with a signal: a camera that a complete scene does not have is a
+    // wrong name.
+    let blocker = blocker.or_else(|| {
+        record_cameras.as_ref()?;
+        match &record_views {
+            Some(views) => views.blocker(&view_receipts),
+            None => Some("the first recorded camera is not the scene view's camera yet".into()),
+        }
+    });
     if let Some(reason) = blocker {
         if pending.last_blocker.as_deref() != Some(reason.as_str()) {
             pending.last_blocker = Some(reason.clone());
@@ -3050,6 +3140,10 @@ fn start_recording_when_scene_ready(
 
     if let Some(Some(Err(message))) = signal_values {
         fail_recording(&mut commands, format!("cannot record signal {message}"));
+        return;
+    }
+    if let Some(message) = record_views.as_ref().and_then(|views| views.error()) {
+        fail_recording(&mut commands, format!("cannot record camera {message}"));
         return;
     }
 
@@ -3079,12 +3173,20 @@ fn start_recording_when_scene_ready(
                 .map_or(camera, |demand| demand.source)
         })
         .and_then(|camera| lenses.get(camera).ok());
+    let mut lens_line = lens_effects(lens);
+    if let (Some(cameras), Some(views)) = (&record_cameras, &record_views) {
+        lens_line = format!("{}: {lens_line}", cameras.first_name());
+        for (name, source) in views.sources() {
+            lens_line += &format!("; {name}: {}", lens_effects(lenses.get(source).ok()));
+        }
+    }
     activate_recording(
         &pending,
+        take_outputs(record_cameras.as_deref(), &pending.output_dir),
         &mut state,
         &mut pacing_demand,
         &mut windows,
-        &lens_effects(lens),
+        &lens_line,
         &mut commands,
     );
     if let Some(signals) = signals {
@@ -3123,6 +3225,7 @@ struct CaptureViewAdmission {
 fn admit_capture_views(
     state: Res<OfflineRecordingState>,
     capture_target: Option<Res<OfflineCaptureTarget>>,
+    record_views: Option<Res<RecordViews>>,
     renderer: Option<Res<lunco_render::RendererStatus>>,
     mut held: ResMut<CaptureViewAdmission>,
     cameras: Query<(Entity, &bevy::camera::Camera, &bevy::camera::RenderTarget)>,
@@ -3151,6 +3254,13 @@ fn admit_capture_views(
                         if image.handle == target.0 =>
                     {
                         "the capture image"
+                    }
+                    (bevy::camera::RenderTarget::Image(image), _)
+                        if record_views.as_ref().is_some_and(|views| {
+                            views.images().any(|own| *own == image.handle)
+                        }) =>
+                    {
+                        "its own image of the take"
                     }
                     (bevy::camera::RenderTarget::Image(_), _) => "another image",
                     (bevy::camera::RenderTarget::Window(_), _) => "a window",
@@ -3192,15 +3302,21 @@ fn extract_admitted_views(
         && !main
             .get_resource::<CaptureViewAdmission>()
             .is_some_and(|admission| admission.drawing);
-    let target = main
-        .get_resource::<OfflineCaptureTarget>()
-        .map(|target| target.0.id())
-        .filter(|_| draws_nothing);
+    let mut targets: Vec<AssetId<Image>> = Vec::new();
+    if draws_nothing {
+        targets.extend(
+            main.get_resource::<OfflineCaptureTarget>()
+                .map(|target| target.0.id()),
+        );
+        if let Some(views) = main.get_resource::<RecordViews>() {
+            targets.extend(views.images().map(Handle::id));
+        }
+    }
     let mut held = Vec::new();
-    if let Some(target) = target {
+    if !targets.is_empty() {
         for (entity, mut camera, render_target) in cameras.iter_mut(main) {
             if camera.is_active
-                && matches!(render_target, bevy::camera::RenderTarget::Image(image) if image.handle.id() == target)
+                && matches!(render_target, bevy::camera::RenderTarget::Image(image) if targets.contains(&image.handle.id()))
             {
                 camera.bypass_change_detection().is_active = false;
                 held.push(entity);
@@ -3240,8 +3356,9 @@ fn drive_offline_clock(
     // The readiness gate does not advance or freeze the clock.
     pending: Option<Res<PendingShotStart>>,
     // `--offscreen` mode: capture the offscreen render target, not the
-    // (nonexistent) primary window.
-    capture_target: Option<Res<OfflineCaptureTarget>>,
+    // (nonexistent) primary window. A take of several cameras has an image for
+    // each camera beside the first.
+    (capture_target, record_views): (Option<Res<OfflineCaptureTarget>>, Option<Res<RecordViews>>),
     cameras: Query<(&bevy::camera::Camera, &bevy::camera::RenderTarget)>,
     // What the held clock applied and whether its last grant settled: every
     // admitted fixed cycle run and every causal participant released.
@@ -3370,7 +3487,9 @@ fn drive_offline_clock(
     }
     // This World presents the settled tick: in a presentation World, the
     // snapshot of that tick has been taken.
-    if presented_tick.as_ref().map(|tick| tick.0) != Some(clock.tick) {
+    if presented_tick.as_ref().map(|tick| tick.0) != Some(clock.tick)
+        || record_views.as_ref().is_some_and(|views| !views.in_step())
+    {
         did(&profile, DID_AWAIT_PRESENTED);
         return;
     }
@@ -3421,12 +3540,19 @@ fn drive_offline_clock(
     } else {
         1
     });
-    let request = if let Some(target) = &capture_target {
-        commands.spawn(Readback::texture(target.0.clone())).id()
+    // The images of all cameras are read back from the one frame that draws
+    // the picture.
+    let picture = if let Some(target) = &capture_target {
+        let others = record_views.iter().flat_map(|views| views.images());
+        PendingPicture::new(
+            std::iter::once(&target.0)
+                .chain(others)
+                .map(|image| commands.spawn(Readback::texture(image.clone())).id()),
+        )
     } else {
-        commands.spawn(Screenshot::primary_window()).id()
+        PendingPicture::new([commands.spawn(Screenshot::primary_window()).id()])
     };
-    state.pending_frames.push_back(request);
+    state.pending_frames.push_back(picture);
     state.requested += 1;
     if let (Some(log), Some((sim_s, values))) = (&mut signal_log, signal_values) {
         log.picture_asked(sim_s, values);
@@ -3503,12 +3629,13 @@ fn insert_recording_failure(world: &mut World, message: String) {
     }
 }
 
-fn fail_recording(commands: &mut Commands, message: String) {
+pub(crate) fn fail_recording(commands: &mut Commands, message: String) {
     publish_recording_failure(commands, message);
     commands.trigger(StopOfflineRecording {});
 }
 
-/// Deliver the exact outstanding image, then allow one logical frame advance.
+/// Keep the exact outstanding image, and write each picture whose images are all
+/// there: in the order the pictures were asked for, one image to each output.
 fn deliver_offline_frame(
     trigger: On<ScreenshotCaptured>,
     mut state: ResMut<OfflineRecordingState>,
@@ -3519,23 +3646,32 @@ fn deliver_offline_frame(
     mut commands: Commands,
 ) {
     let event = trigger.event();
-    if !state.active || !state.pending_frames.contains(&event.entity) {
+    if !state.active
+        || !state
+            .pending_frames
+            .iter_mut()
+            .any(|picture| picture.deliver(event.entity, &event.image))
+    {
         return;
     }
-    // Pictures are written in the order they were asked for. One that is read
-    // back before an older one waits for it.
-    if state.pending_frames.front() != Some(&event.entity) {
-        state.early_frames.push((event.entity, event.image.clone()));
-        return;
-    }
-    let mut image = Some(event.image.clone());
-    while let Some(picture) = image.take() {
-        state.pending_frames.pop_front();
-        if let Err(message) =
-            write_numbered_frame(&state, &mut video_sink, &video_settings, picture)
-        {
-            fail_recording(&mut commands, message);
-            return;
+    while state
+        .pending_frames
+        .front()
+        .is_some_and(PendingPicture::is_complete)
+    {
+        let images = state
+            .pending_frames
+            .pop_front()
+            .into_iter()
+            .flat_map(|picture| picture.images)
+            .filter_map(|(_, image)| image);
+        for (output, image) in images.enumerate() {
+            if let Err(message) =
+                write_numbered_frame(&state, output, &mut video_sink, &video_settings, image)
+            {
+                fail_recording(&mut commands, message);
+                return;
+            }
         }
         trace!("[offline-record] delivered frame {}", state.frame_index);
         state.frame_index += 1;
@@ -3545,20 +3681,13 @@ fn deliver_offline_frame(
         if let Some(log) = signal_log.as_mut() {
             log.picture_written();
         }
-        let next = state.pending_frames.front().copied();
-        if let Some(early) = state
-            .early_frames
-            .iter()
-            .position(|(entity, _)| Some(*entity) == next)
-        {
-            image = Some(state.early_frames.swap_remove(early).1);
-        }
     }
 }
 
-/// Hand one numbered picture to the take's sink.
+/// Hand one camera's image of a numbered picture to the sink of its output.
 fn write_numbered_frame(
     state: &OfflineRecordingState,
+    output: usize,
     video_sink: &mut OfflineVideoSink,
     video_settings: &OfflineVideoSettings,
     image: Image,
@@ -3573,7 +3702,7 @@ fn write_numbered_frame(
     let result = if state.video {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            write_video_frame(state, video_sink, video_settings, &dyn_img)
+            write_video_frame(state, output, video_sink, video_settings, &dyn_img)
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -3581,9 +3710,7 @@ fn write_numbered_frame(
             Err("video encoding is unavailable on this host".into())
         }
     } else {
-        let path = state
-            .output_dir
-            .join(format!("frame_{:06}.png", state.frame_index));
+        let path = state.outputs[output].join(format!("frame_{:06}.png", state.frame_index));
         save_png(&path, &dyn_img)
     };
     result.map_err(|message| {
@@ -3597,6 +3724,7 @@ fn write_numbered_frame(
 #[cfg(not(target_arch = "wasm32"))]
 fn write_video_frame(
     state: &OfflineRecordingState,
+    output: usize,
     video_sink: &mut OfflineVideoSink,
     video_settings: &OfflineVideoSettings,
     image: &image::DynamicImage,
@@ -3604,24 +3732,20 @@ fn write_video_frame(
     use std::io::Write;
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
-    if video_sink.sink.is_none() {
-        let sink = VideoSink::spawn(
-            &state.output_dir,
-            width,
-            height,
-            state.fps,
-            video_settings.preset,
-        )
-        .map_err(|error| format!("cannot start ffmpeg: {error}"))?;
+    // The first picture opens the encoders, in the order of the outputs.
+    if video_sink.sinks.len() == output {
+        let path = &state.outputs[output];
+        let sink = VideoSink::spawn(path, width, height, state.fps, video_settings.preset)
+            .map_err(|error| format!("cannot start ffmpeg: {error}"))?;
         info!(
             "[offline-record] streaming {width}x{height} @ {} FPS into {} via ffmpeg (preset {})",
             state.fps,
-            state.output_dir.display(),
+            path.display(),
             video_settings.preset.ffmpeg_name()
         );
-        video_sink.sink = Some(sink);
+        video_sink.sinks.push(sink);
     }
-    let sink = video_sink.sink.as_mut().expect("initialized above");
+    let sink = &mut video_sink.sinks[output];
     if (width, height) != (sink.width, sink.height) {
         return Err(format!(
             "capture size changed from {}x{} to {width}x{height}",
@@ -3783,9 +3907,15 @@ impl lunco_api::queries::ApiQueryProvider for GetOfflineRecordingStatusProvider 
             .map(|event| format!("{}: {}", event.source, event.message))
             .collect();
         visual_pending_reasons.sort();
+        let outputs: Vec<String> = state
+            .outputs
+            .iter()
+            .map(|output| output.display().to_string())
+            .collect();
         Ok(Some(lunco_api_core::api_value!({
             "active": state.active,
             "frame_index": state.frame_index,
+            "outputs": outputs,
             "last_capture_sim_tick": state.last_capture_sim_tick,
             "last_capture_samples": state.last_capture_samples,
             "is_waiting_for_frame": !state.pending_frames.is_empty(),
@@ -3837,6 +3967,14 @@ mod recording_readiness_tests {
             tick,
             waits_for: None,
         }
+    }
+
+    /// Pictures of one image each, asked for in this order.
+    fn asked<const N: usize>(requests: [Entity; N]) -> std::collections::VecDeque<PendingPicture> {
+        requests
+            .into_iter()
+            .map(|request| PendingPicture::new([request]))
+            .collect()
     }
 
     fn image_requested(world: &World) -> bool {
@@ -4056,6 +4194,76 @@ mod recording_readiness_tests {
         assert_eq!(pictures_in_flight(&world), 0);
     }
 
+    /// A 2x2 image of one shade of grey.
+    fn picture(shade: u8) -> Image {
+        Image::new_fill(
+            Extent3d {
+                width: 2,
+                height: 2,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            &[shade, shade, shade, 255],
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        )
+    }
+
+    #[test]
+    fn a_picture_is_written_once_the_images_of_all_its_cameras_are_there() {
+        let mut world = World::new();
+        let [first_a, first_b, second_a, second_b] =
+            std::array::from_fn(|_| world.spawn_empty().id());
+        let directory =
+            std::env::temp_dir().join(format!("lunco-capture-cameras-{}", std::process::id()));
+        let cameras = RecordCameras::parse("/World/CamA,/World/CamB").unwrap();
+        let outputs = take_outputs(Some(&cameras), &directory);
+        for output in &outputs {
+            std::fs::create_dir_all(output).unwrap();
+        }
+        world.insert_resource(OfflineRecordingState {
+            active: true,
+            outputs,
+            requested: 2,
+            pending_frames: [
+                PendingPicture::new([first_a, first_b]),
+                PendingPicture::new([second_a, second_b]),
+            ]
+            .into(),
+            ..Default::default()
+        });
+        world.init_resource::<OfflineVideoSink>();
+        world.init_resource::<OfflineVideoSettings>();
+        world.add_observer(deliver_offline_frame);
+        // The read-backs arrive in another order than they were asked for.
+        for (request, shade, written) in [
+            (second_b, 210, 0),
+            (first_a, 100, 0),
+            (second_a, 200, 0),
+            (first_b, 110, 2),
+        ] {
+            world.trigger(ScreenshotCaptured {
+                entity: request,
+                image: picture(shade),
+            });
+            world.flush();
+            assert_eq!(
+                world.resource::<OfflineRecordingState>().frame_index,
+                written
+            );
+        }
+        let shade = |camera: &str, index: u32| {
+            image::open(directory.join(format!("{camera}/frame_{index:06}.png")))
+                .unwrap()
+                .to_rgba8()
+                .get_pixel(0, 0)
+                .0[0]
+        };
+        assert_eq!((shade("CamA", 0), shade("CamB", 0)), (100, 110));
+        assert_eq!((shade("CamA", 1), shade("CamB", 1)), (200, 210));
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
     #[test]
     fn pictures_are_written_in_the_order_they_were_asked_for() {
         let mut world = World::new();
@@ -4066,27 +4274,14 @@ mod recording_readiness_tests {
         std::fs::create_dir_all(&directory).unwrap();
         world.insert_resource(OfflineRecordingState {
             active: true,
-            output_dir: directory.clone(),
+            outputs: vec![directory.clone()],
             requested: 2,
-            pending_frames: [first, second].into(),
+            pending_frames: asked([first, second]),
             ..Default::default()
         });
         world.init_resource::<OfflineVideoSink>();
         world.init_resource::<OfflineVideoSettings>();
         world.add_observer(deliver_offline_frame);
-        let picture = |shade: u8| {
-            Image::new_fill(
-                bevy::render::render_resource::Extent3d {
-                    width: 2,
-                    height: 2,
-                    depth_or_array_layers: 1,
-                },
-                bevy::render::render_resource::TextureDimension::D2,
-                &[shade, shade, shade, 255],
-                bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-                bevy::asset::RenderAssetUsages::default(),
-            )
-        };
         world.trigger(ScreenshotCaptured {
             entity: second,
             image: picture(200),
@@ -4106,7 +4301,7 @@ mod recording_readiness_tests {
         world.flush();
         let state = world.resource::<OfflineRecordingState>();
         assert_eq!(state.frame_index, 2);
-        assert!(state.pending_frames.is_empty() && state.early_frames.is_empty());
+        assert!(state.pending_frames.is_empty());
         let shade = |index: u32| {
             image::open(directory.join(format!("frame_{index:06}.png")))
                 .unwrap()
@@ -4154,7 +4349,7 @@ mod recording_readiness_tests {
         let current = world.spawn_empty().id();
         world.insert_resource(OfflineRecordingState {
             active: true,
-            pending_frames: [current].into(),
+            pending_frames: asked([current]),
             ..Default::default()
         });
         world.init_resource::<lunco_core_runtime::SimulationExecutionMode>();
@@ -4167,7 +4362,7 @@ mod recording_readiness_tests {
             image: Image::default(),
         });
         let state = world.resource::<OfflineRecordingState>();
-        assert_eq!(state.pending_frames, [current]);
+        assert_eq!(numbered_frame(state, current), Some(0));
         assert_eq!(state.frame_index, 0);
     }
 
@@ -4178,7 +4373,7 @@ mod recording_readiness_tests {
         let request = world.spawn(Readback::texture(Handle::default())).id();
         world.insert_resource(OfflineRecordingState {
             active: true,
-            pending_frames: [request].into(),
+            pending_frames: asked([request]),
             ..Default::default()
         });
         world.add_observer(forward_texture_readback);
@@ -4250,7 +4445,7 @@ mod recording_readiness_tests {
             world.insert_resource(OfflineRecordingState {
                 active: true,
                 frame_index: 4,
-                pending_frames: [earlier, request].into(),
+                pending_frames: asked([earlier, request]),
                 ..Default::default()
             });
             world.add_observer(fail_texture_readback);

@@ -1,11 +1,13 @@
 //!@capability lunco.volume-depth.v1
+//!@capability lunco.volume-resolution.v1
 import bevy_pbr::render::{mesh_functions, forward_io::VertexOutput, mesh_view_bindings::view};
 @if((DEPTH_PREPASS))
-import bevy_pbr::prepass::utils::prepass_depth;
+import super::volume_resolution::volume_scene_depth;
+import super::volume_resolution::{volume_frag_coord, volume_march_start};
 import bevy_pbr::render::view_transformations::{frag_coord_to_ndc, position_ndc_to_world};
 import super::lunco_noise::vnoise;
 import super::plume_field::periodic_noise;
-import super::sun_direction::{scene_sun, sun_in_object, sun_past_objects};
+import super::sun_direction::{scene_sun, sun_in_object, sun_in_site, sun_past_objects};
 
 //! Dust, steam or vapour that swells out of one place on a surface, drawn by marching
 //! each pixel's ray through a Cylinder on Y of radius `bound_m` and height `top_m`, in
@@ -49,7 +51,8 @@ import super::sun_direction::{scene_sun, sun_in_object, sun_past_objects};
 //!@default sky_color       0.5,0.58,0.72
 //!@ui      fire_color color "Light of the flame"
 //!@default fire_color      1.0,0.5,0.17
-//!@default site_up_object  0.0,1.0,0.0
+//!@engine  site_frame_rotation
+//!@default site_frame_rotation 0,0,0,1
 struct Material {
     level: f32,
     bound_m: f32,
@@ -69,8 +72,8 @@ struct Material {
     far_color: vec3<f32>,
     sky_color: vec3<f32>,
     fire_color: vec3<f32>,
-    /// The site's up in the Cylinder's axes: its own Y where it stands on level ground.
-    site_up_object: vec3<f32>,
+    /// The rotation from render axes to the site's, for the height of the Sun.
+    site_frame_rotation: vec4<f32>,
 }
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> mat: Material;
 
@@ -139,13 +142,13 @@ fn cloud(p: vec3<f32>) -> vec3<f32> {
 fn fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // Without the scene's depth the cloud would cover what stands in front of it.
     @if((!DEPTH_PREPASS)) return vec4<f32>(0.0);
-    @if((DEPTH_PREPASS)) return shade(input, front, prepass_depth(input.position, 0u));
+    @if((DEPTH_PREPASS)) return shade(input, front, volume_scene_depth(input.position, 0u));
 }
 
 fn shade(input: VertexOutput, front: bool, depth: f32) -> vec4<f32> {
     if mat.level < 0.01 || mat.bound_m <= 0.0 { return vec4<f32>(0.0); }
     let inverse = mesh_functions::get_local_from_world(input.instance_index);
-    let ndc = frag_coord_to_ndc(input.position);
+    let ndc = frag_coord_to_ndc(volume_frag_coord(input.position));
     let near_world = position_ndc_to_world(vec3<f32>(ndc.xy, 1.0));
     let orthographic = view.clip_from_view[3].w == 1.0;
     let direction = normalize(select(near_world - view.world_position, -view.world_from_view[2].xyz, orthographic));
@@ -176,10 +179,10 @@ fn shade(input: VertexOutput, front: bool, depth: f32) -> vec4<f32> {
     // surface under the cloud stops the Sun once it is behind it.
     let sunlight = sun.illuminance/3.14159265359;
     let open = smoothstep(-0.02, 0.05, to_sun.y);
-    let sky = sunlight*mat.sky_color*mat.sky_share*clamp(3.0*dot(to_sun, mat.site_up_object) + 0.25, 0.0, 1.0);
+    let sky = sunlight*mat.sky_color*mat.sky_share*clamp(3.0*sun_in_site(sun, mat.site_frame_rotation).y + 0.25, 0.0, 1.0);
     let fire = mat.fire_color*mat.fire_luminance_cd_m2;
     let n = clamp(mat.steps, 8.0, 128.0); let d = (to_m - from_m)/n;
-    var at = from_m + d*jitter(input.position.xy); var light = vec3<f32>(0.0); var clear = 1.0;
+    var at = from_m + d*volume_march_start(input.position, jitter(input.position.xy), turns()*CLOCK_S); var light = vec3<f32>(0.0); var clear = 1.0;
     for (var i = 0.0; i < n; i += 1.0) {
         let p = eye + ray*at; let g = cloud(p);
         if g.x > 0.0 {

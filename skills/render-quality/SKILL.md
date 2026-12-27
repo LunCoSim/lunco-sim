@@ -624,6 +624,10 @@ interpolating temperature. Check its generator and the production thermal gate;
 wall cooling continues after delivered thrust reaches zero. Measure actual
 engine close-ups separately from whole-scene FPS.
 
+When volumes that fill the view cost too much, compare `main_transparent_pass_3d` and
+`reduced_volumes_*` in `--record-profile` with `lunco:surface:volumeResolution` at 1, 0.5
+and 0.25, and look at the edges of the hull before keeping a lower value.
+
 ## Camera navigation near the surface
 
 Use the typed terrain sphere-sweep result from the full composed source for camera

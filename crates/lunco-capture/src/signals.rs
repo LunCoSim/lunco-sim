@@ -104,17 +104,22 @@ fn sample_signals(world: &mut World) {
     }
 }
 
-fn read_signal(world: &World, signal: &RecordSignal) -> Result<Option<f64>, String> {
+/// The live entity of a prim of the mounted scene.
+pub(crate) fn scene_prim(world: &World, path: &str) -> Result<Entity, String> {
     let root = world
         .get_resource::<lunco_core::SceneMountState>()
         .and_then(|mount| mount.active_root())
         .ok_or("no scene is mounted")?;
     let scope = MountedUsdScope::from_source(world, root)?;
-    let entity = world
+    world
         .get_resource::<UsdPrimIndex>()
         .ok_or("the USD prim index is not installed")?
-        .unique_live_prim(world, scope.stage(), Some(scope.root()), &signal.prim)?
-        .ok_or("the scene has no such prim")?;
+        .unique_live_prim(world, scope.stage(), Some(scope.root()), path)?
+        .ok_or_else(|| "the scene has no such prim".to_owned())
+}
+
+fn read_signal(world: &World, signal: &RecordSignal) -> Result<Option<f64>, String> {
+    let entity = scene_prim(world, &signal.prim)?;
     let infos = world
         .get_resource::<PortRegistry>()
         .ok_or("the port registry is not installed")?
@@ -225,7 +230,8 @@ impl SignalLog {
 }
 
 /// `take.mp4` has its signals in `take.csv`; a directory of pictures holds
-/// them in `signals.csv`.
+/// them in `signals.csv`. A take of several cameras has one such file, because
+/// their pictures of one number show one step.
 fn signals_path(output: &Path) -> PathBuf {
     if crate::screenshot::output_is_video(output) {
         output.with_extension("csv")

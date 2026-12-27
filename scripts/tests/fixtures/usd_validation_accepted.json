@@ -1087,8 +1087,20 @@
     "assets/components/environment/catalogue_sky.usda": [
      "/CatalogueSky/Looks/Stars/Shader.info:wesl:sourceAsset"
     ],
+    "assets/components/environment/entry_glow.usda": [
+     "/EntryGlow/Looks/Gas/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/components/environment/ground_cloud.usda": [
+     "/GroundCloud/Looks/Gas/Shader.info:wesl:sourceAsset"
+    ],
     "assets/components/environment/starfield_sky.usda": [
      "/StarfieldSky/Looks/Starfield/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/components/environment/tank_fog.usda": [
+     "/TankFog/Looks/Gas/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/components/environment/vent_puff.usda": [
+     "/VentPuff/Looks/Gas/Shader.info:wesl:sourceAsset"
     ],
     "assets/components/mobility/chassis/box_chassis.usda": [
      "/Chassis/HullLook/Shader.info:wesl:sourceAsset"
@@ -1121,6 +1133,9 @@
     ],
     "assets/scenes/tests/editor/referenced_part_edit/panel.usda": [
      "/SolarPanel/Looks/SolarPanel/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/scenes/tests/entry_glow.usda": [
+     "/EntryGlowTest/Looks/Black/Shader.info:wesl:sourceAsset"
     ],
     "assets/scenes/tests/first_picture_complete.usda": [
      "/FirstPicture/Looks/Strut/Shader.info:wesl:sourceAsset"
@@ -1163,6 +1178,9 @@
     "assets/scenes/tests/shared_shadow_allocation.usda": [
      "/World/Looks/Caster/Shader.info:wesl:sourceAsset",
      "/World/Looks/Receiver/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/scenes/tests/smoke_and_mist.usda": [
+     "/SmokeAndMistTest/Looks/Black/Shader.info:wesl:sourceAsset"
     ],
     "assets/scenes/tests/sun_disc_occlusion.usda": [
      "/World/Looks/Blue/Shader.info:wesl:sourceAsset",

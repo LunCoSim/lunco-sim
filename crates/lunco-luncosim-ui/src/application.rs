@@ -236,6 +236,32 @@ fn parse_record_signals(
     Ok(signals)
 }
 
+/// `--record-cameras <prim,prim,...>`: the cameras a take records side by side.
+/// The first is the camera of the run, so `--camera` has no place beside it.
+fn parse_record_cameras(
+    args: &[String],
+) -> Result<Option<lunco_capture::record_cameras::RecordCameras>, String> {
+    let mut cameras = None;
+    let mut index = 0;
+    while index < args.len() {
+        let value = if args[index] == "--record-cameras" {
+            index += 1;
+            Some(args.get(index).map(String::as_str).unwrap_or_default())
+        } else {
+            args[index].strip_prefix("--record-cameras=")
+        };
+        if let Some(value) = value {
+            let parsed = lunco_capture::record_cameras::RecordCameras::parse(value)
+                .map_err(|error| format!("`--record-cameras`: {error}"))?;
+            if cameras.replace(parsed).is_some() {
+                return Err("`--record-cameras` may only be specified once".to_string());
+            }
+        }
+        index += 1;
+    }
+    Ok(cameras)
+}
+
 /// `--camera <name>`: the camera this run shows and records, by its full USD
 /// prim path or its leaf name.
 fn parse_launch_camera(args: &[String]) -> Result<Option<String>, String> {
@@ -278,15 +304,15 @@ fn end_run_without_launch_camera(
         return;
     }
     if let Some(error) = launch.error() {
-        eprintln!("luncosim: --camera {}: {error}", launch.name());
-        error!("[camera] --camera {}: {error}", launch.name());
+        eprintln!("luncosim: camera {}: {error}", launch.name());
+        error!("[camera] camera {}: {error}", launch.name());
         exit.write(AppExit::error());
     }
 }
 
 fn install_launch_camera(camera: Option<String>, app: &mut App) {
     if let Some(camera) = camera {
-        info!("[camera] --camera {camera}: selected when the scene's cameras are known");
+        info!("[camera] camera {camera}: selected when the scene's cameras are known");
         app.insert_resource(lunco_usd_bevy_camera::camera_switch::LaunchCamera::new(
             camera,
         ))
@@ -511,6 +537,92 @@ mod render_profile_tests {
     }
 
     #[test]
+    fn recorded_cameras_need_an_offscreen_take_and_choose_the_runs_camera() {
+        let parse = |list: &[&str]| {
+            GuiOptions::parse(
+                &list
+                    .iter()
+                    .map(|arg| (*arg).to_string())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        for good in [
+            vec![
+                "luncosim",
+                "--offscreen",
+                "--record-offline=take",
+                "--record-cameras=/A/Near,/A/Far",
+            ],
+            vec![
+                "luncosim",
+                "--offscreen",
+                "--record-offline=take",
+                "--record-cameras",
+                "/A/Near,/A/Far",
+            ],
+        ] {
+            let options = parse(&good).unwrap();
+            assert!(options.record_cameras.is_some(), "{good:?}");
+            assert_eq!(options.launch_camera.as_deref(), Some("/A/Near"));
+        }
+        for (missing, bad) in [
+            (
+                "--record-offline",
+                vec!["luncosim", "--offscreen", "--record-cameras=/A/Near"],
+            ),
+            (
+                "--offscreen",
+                vec![
+                    "luncosim",
+                    "--record-offline=take",
+                    "--record-cameras=/A/Near",
+                ],
+            ),
+            (
+                "--camera",
+                vec![
+                    "luncosim",
+                    "--offscreen",
+                    "--record-offline=take",
+                    "--record-cameras=/A/Near",
+                    "--camera=Far",
+                ],
+            ),
+            (
+                "only be specified once",
+                vec![
+                    "luncosim",
+                    "--offscreen",
+                    "--record-offline=take",
+                    "--record-cameras=/A/Near",
+                    "--record-cameras=/A/Far",
+                ],
+            ),
+            (
+                "the same file",
+                vec![
+                    "luncosim",
+                    "--offscreen",
+                    "--record-offline=take",
+                    "--record-cameras=/A/Cam,/B/Cam",
+                ],
+            ),
+            (
+                "full prim path",
+                vec![
+                    "luncosim",
+                    "--offscreen",
+                    "--record-offline=take",
+                    "--record-cameras",
+                ],
+            ),
+        ] {
+            let error = parse(&bad).err().expect("refused");
+            assert!(error.contains(missing), "{bad:?}: {error}");
+        }
+    }
+
+    #[test]
     fn recording_limits_require_an_output_and_positive_values() {
         assert!(
             parse_recording_args(&[
@@ -618,8 +730,11 @@ struct GuiOptions {
     record_limit: Option<lunco_capture::screenshot::OfflineRecordLimit>,
     /// `--record-signals`: the ports a take writes beside its film.
     record_signals: Option<lunco_capture::signals::RecordSignals>,
+    /// `--record-cameras`: the cameras a take records side by side.
+    record_cameras: Option<lunco_capture::record_cameras::RecordCameras>,
     startup_scene: Option<String>,
-    /// `--camera`: the camera the operator chose for this run.
+    /// The camera the operator chose for this run: `--camera`, or the first of
+    /// `--record-cameras`.
     launch_camera: Option<String>,
 }
 
@@ -629,6 +744,25 @@ impl GuiOptions {
         let record_signals = parse_record_signals(args)?;
         if record_signals.is_some() && recording.is_none() {
             return Err("`--record-signals` requires `--record-offline`".to_string());
+        }
+        let record_cameras = parse_record_cameras(args)?;
+        let mut launch_camera = parse_launch_camera(args)?;
+        if let Some(cameras) = &record_cameras {
+            if recording.is_none() {
+                return Err("`--record-cameras` requires `--record-offline`".to_string());
+            }
+            if !args.iter().any(|arg| arg == "--offscreen") {
+                return Err(
+                    "`--record-cameras` requires `--offscreen`: a window shows one camera"
+                        .to_string(),
+                );
+            }
+            if launch_camera.replace(cameras.first().to_string()).is_some() {
+                return Err(
+                    "`--record-cameras` and `--camera` exclude each other: name every camera in `--record-cameras`; the first one is the camera of the run"
+                        .to_string(),
+                );
+            }
         }
         Ok(Self {
             scene_loading: lunco_workspace::scene_settings::parse_scene_loading_cli(args)?,
@@ -640,8 +774,9 @@ impl GuiOptions {
             recording,
             record_limit,
             record_signals,
+            record_cameras,
             startup_scene: lunco_luncosim_runtime::startup_scene_arg(args)?,
-            launch_camera: parse_launch_camera(args)?,
+            launch_camera,
         })
         .and_then(|options| {
             // `--set` is applied where the startup scene is opened; a wrong
@@ -761,6 +896,7 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
         recording,
         record_limit,
         record_signals,
+        record_cameras,
         startup_scene,
         launch_camera,
     } = options;
@@ -802,6 +938,9 @@ fn run_single_world(offscreen: bool, options: GuiOptions) -> AppExit {
     if let Some(signals) = record_signals {
         app.insert_resource(signals);
         app.add_plugins(lunco_capture::signals::RecordSignalsPlugin);
+    }
+    if let Some(cameras) = record_cameras {
+        app.insert_resource(cameras);
     }
     install_launch_camera(launch_camera, &mut app);
 
@@ -893,6 +1032,8 @@ fn run_split_gui(options: GuiOptions, deeplink_inbox: DeepLinkInbox) -> AppExit 
         recording,
         record_limit,
         record_signals,
+        // Admitted with `--offscreen` only, which runs in one World.
+        record_cameras: _,
         startup_scene,
         launch_camera,
     } = options;

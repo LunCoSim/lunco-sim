@@ -1,0 +1,192 @@
+#usda 1.0
+(
+    defaultPrim = "VolumeResolution"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A black bar before a bright ball of gas that fills the picture; 1 km aside, a ball that shines only when it is drawn into a small image; 2 km aside, a glowing cube inside dark air whose centre is 30 m down. The test changes the resolution of the three balls."
+)
+
+def Xform "VolumeResolution" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/volume_resolution.rhai@
+    }
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 0
+    }
+    def Scope "Looks"
+    {
+        def Material "Black"
+        {
+            token outputs:surface.connect = </VolumeResolution/Looks/Black/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/opaque_depth_probe.wesl@
+                color4f inputs:color = (0.0, 0.0, 0.0, 1.0)
+                token outputs:surface
+            }
+        }
+        def Material "Flame"
+        {
+            token outputs:surface.connect = </VolumeResolution/Looks/Flame/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/opaque_depth_probe.wesl@
+                color3f inputs:color = (2.0, 2.0, 2.0)
+                token outputs:surface
+            }
+        }
+        def Material "Gas"
+        {
+            token outputs:surface.connect = </VolumeResolution/Looks/Gas/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/volume_resolution_probe.wesl@
+                color3f inputs:gas_color = (2.0, 2.0, 2.0)
+                float inputs:steps = 16.0
+                float inputs:bound_m = 20.0
+                float inputs:loss_per_m = 0.2
+                token outputs:surface
+            }
+        }
+        def Material "Witness"
+        {
+            token outputs:surface.connect = </VolumeResolution/Looks/Witness/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/volume_resolution_probe.wesl@
+                color3f inputs:gas_color = (0.0, 0.0, 0.0)
+                color3f inputs:small_image_color = (2.0, 2.0, 2.0)
+                float inputs:bound_m = 20.0
+                float inputs:loss_per_m = 0.2
+                token outputs:surface
+            }
+        }
+        def Material "Air"
+        {
+            token outputs:surface.connect = </VolumeResolution/Looks/Air/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/tests/volume_resolution_probe.wesl@
+                color3f inputs:gas_color = (0.0, 0.0, 0.0)
+                float inputs:bound_m = 100.0
+                float inputs:loss_per_m = 0.05
+                token outputs:surface
+            }
+        }
+    }
+    def Cube "Bar" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 0.0, -5.0)
+        double3 xformOp:scale = (0.2, 10.0, 0.2)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        bool primvars:doNotCastShadows = true
+        rel material:binding = </VolumeResolution/Looks/Black>
+    }
+    def Sphere "Gas" (
+        prepend apiSchemas = ["MaterialBindingAPI", "LunCoSurfaceAPI"]
+    )
+    {
+        double radius = 20.0
+        double3 xformOp:translate = (0.0, 0.0, -30.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform bool doubleSided = true
+        bool lunco:surface:additive = true
+        double lunco:surface:volumeResolution = 1.0
+        bool primvars:doNotCastShadows = true
+        rel material:binding = </VolumeResolution/Looks/Gas>
+    }
+    def Sphere "Witness" (
+        prepend apiSchemas = ["MaterialBindingAPI", "LunCoSurfaceAPI"]
+    )
+    {
+        double radius = 20.0
+        double3 xformOp:translate = (1000.0, 0.0, -30.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform bool doubleSided = true
+        bool lunco:surface:additive = true
+        double lunco:surface:volumeResolution = 1.0
+        bool primvars:doNotCastShadows = true
+        rel material:binding = </VolumeResolution/Looks/Witness>
+    }
+    def Sphere "Air" (
+        prepend apiSchemas = ["MaterialBindingAPI", "LunCoSurfaceAPI"]
+    )
+    {
+        double radius = 100.0
+        double3 xformOp:translate = (2000.0, -30.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform bool doubleSided = true
+        bool lunco:surface:additive = true
+        token lunco:surface:drawOrder = "behind"
+        double lunco:surface:volumeResolution = 1.0
+        bool primvars:doNotCastShadows = true
+        rel material:binding = </VolumeResolution/Looks/Air>
+    }
+    def Cube "Flame" (
+        prepend apiSchemas = ["MaterialBindingAPI", "LunCoSurfaceAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (2000.0, 0.0, -5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        bool lunco:surface:additive = true
+        bool primvars:doNotCastShadows = true
+        rel material:binding = </VolumeResolution/Looks/Flame>
+    }
+    def Camera "Edges" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, -5.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 1000)
+    }
+    def Camera "Small" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (1000.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (1000.0, 0.0, -5.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 1000)
+    }
+    def Camera "Order" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (2000.0, 0.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (2000.0, 0.0, -5.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 1000)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Edges",
+        }
+    }
+}

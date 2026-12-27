@@ -1398,6 +1398,9 @@ class "LunCoSurfaceAPI" (
         allowedTokens = ["behind", "normal", "front"]
         doc = "Place of a see-through surface among the other see-through surfaces.\n        `normal` draws them back to front by the depth of their centres; `behind`\n        draws this one before them, `front` after them. A volume that surrounds\n        the camera or other volumes needs `behind`: its centre says nothing about\n        what is in front of it. Opaque surfaces hide it as usual."
     )
+    double lunco:surface:volumeResolution = 1.0 (
+        doc = "Size of the image that a marched volume is drawn into, as a share\n        of the picture's width and height: 1 (full), 0.5 or 0.25. A smaller image\n        costs a quarter or a sixteenth of the marching; it is scaled up along the\n        edges of solid parts. Only for a see-through surface whose shader declares\n        `lunco.volume-resolution.v1`. Another value is an error."
+    )
 }
 
 class "LunCoDomainSynthesisAPI" (

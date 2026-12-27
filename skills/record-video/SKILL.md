@@ -81,8 +81,22 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
   ascending, then stops. Nothing is drawn in between, and picture `n` shows the
   last completed step at or before time `n`. A time that cannot be met is a
   failure: the take ends with an error if the first time has already passed
-  when the scene is ready. One `--camera` applies to every picture of the run.
-- **One scene, a take for each camera: `--camera NAME`.** A camera's leaf name
+  when the scene is ready. The camera, or the list of `--record-cameras`,
+  applies to every picture of the run.
+- **One event from several cameras: `--record-cameras /World/CamA,/World/CamB`**
+  (with `--offscreen` and `--record-offline`, without `--camera`). One run
+  writes `take-CamA.mp4` and `take-CamB.mp4`, or `take/CamA/` and `take/CamB/`
+  for pictures. Pictures with the same number show the same simulation step, so
+  the edit can cut between the files at any picture. Use it in place of one run
+  for each camera. It works with `--record-frames`, `--record-at` and
+  `--record-signals` (one CSV for the take). Give full prim paths. A path
+  without a camera ends the run before the first picture, and two cameras with
+  one leaf name are refused. Put the camera that shows the HUD, or that is
+  nearest to a planet's surface, first: only the first camera's picture has the
+  HUD, and the globe's detail follows it. The path tracer records one camera a
+  run. Details:
+  [Several cameras in one take](../../docs/offline-recording.md#several-cameras-in-one-take).
+- **Another camera for the whole take: `--camera NAME`.** A camera's leaf name
   or its full prim path (`--camera Chase`, `--camera /World/Rig/Chase`). It is
   the operator's choice, as a pick in the Camera menu is, so the scene's script
   (`SetActiveCamera`) and its camera track do not take the view back. A name the

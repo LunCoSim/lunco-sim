@@ -125,6 +125,7 @@ luncosim --api 4101 --offscreen --render-quality high \
 | `--record-frames N` | Stop automatically after N frames. |
 | `--record-profile` | Log at the end where the take spent its time (§3, "Where a take spends its time"). |
 | `--record-at T1,T2,...` | Take one picture at each of these simulation times instead of one every `1/fps`, then stop. Seconds since the scene's mission start, the `world_sim_s` a script reads; ascending. Nothing is drawn in between, so ten pictures of a ten-minute flight cost ten pictures. Picture `n` shows the last completed step at or before time `n`. The take fails if the first time has already passed when the scene is ready, or if a model compresses time inside itself: the engine sees scene seconds only. |
+| `--record-cameras PRIM,PRIM,...` | Record these cameras in one run, one output for each (§3, "Several cameras in one take"). Needs `--offscreen`; not together with `--camera`. |
 | `--record-signals PRIM.PORT,...` | Write these ports to a CSV beside the film, one row per picture (§3, "Signals beside the film"). |
 | `--fresh-session` | Start without the Twin's saved session (open documents, layout, views, runtime edits) and leave the saved one unchanged, so a take does not depend on how the Twin was last used. |
 | `--record-allow-sleep` | Let the computer go to sleep during the take. Without it a take holds the system's sleep inhibitor (`systemd-inhibit` on Linux, `caffeinate` on macOS), because a computer that sleeps loses the graphics device and with it the take. |
@@ -331,6 +332,51 @@ is 33 ms a picture.
 Do not pace a take from outside (a CPU quota, a sleep) and do not record
 lead-in pictures to cut off afterwards: neither is needed.
 
+### Several cameras in one take
+
+`--record-cameras /World/CamA,/World/CamB` records every listed camera from one
+run of the scene:
+
+```sh
+luncosim --offscreen --scene scene.usda --record-offline out.mp4 \
+  --record-frames 300 --record-cameras /World/CamA,/World/CamB
+```
+
+| `--record-offline` | Written |
+|---|---|
+| `out.mp4` | `out-CamA.mp4`, `out-CamB.mp4` |
+| `out` | `out/CamA/frame_000000.png` ..., `out/CamB/frame_000000.png` ... |
+
+- **One take, one clock.** A picture is asked for once, and the images of all
+  cameras are read back from the frame that draws it. Pictures with the same
+  number therefore show the same simulation step, and the outputs have equal
+  picture counts: a picture is written when the images of all its cameras have
+  arrived. `--record-frames` and `--record-at` count pictures of the take.
+- `--record-signals` writes one file for the take, `out.csv` or
+  `out/signals.csv`, with one row per picture number.
+- **The first camera is the scene's selected camera**, chosen as `--camera`
+  chooses it, and draws the capture image. Each other camera has a render camera
+  on the same viewpoint with an image of the same size
+  (`lunco_capture::record_cameras`), with the camera's own projection, exposure,
+  lens and image effects, and its own terrain detail. Each further camera costs
+  its render targets, its images on the way to the disk and its draw; the scene
+  is loaded and simulated once.
+- **What follows the first camera only:** the HUD (runtime UI surfaces are drawn
+  into its picture and no other), the level of detail of a planet's globe, the
+  planet's shadow edge and the orbit marks. The render origin follows it too, so
+  a camera very far from it is drawn with less position precision. The shadow
+  maps' range is fitted to what all cameras of the take see. Put the camera that
+  needs these first.
+- **Refused before anything runs** (exit code 1): the list without
+  `--record-offline` or `--offscreen`, together with `--camera`, a name that is
+  not a full prim path, and two cameras with the same leaf name, also when only
+  the case differs, because their files would collide.
+- **Refused before the first picture** (exit code 1): a path the scene has no
+  camera at, with the path and the scene's cameras in the message, and more than
+  one camera with the path tracer, which gathers the samples of one camera.
+- The take ends with an error if one of the cameras leaves the scene, or if a
+  script's `SetUserCamera` takes the view away from the first camera.
+
 ### Signals beside the film
 
 `--record-signals /World/Rover.speed,/World/Engine.thrust` writes the values of
@@ -432,7 +478,7 @@ the models and scripts of the scene, or its materials.
 else is a directory receiving a `frame_%06d.png` sequence. `ffmpeg` is probed before
 arming a video take; if unavailable the request is rejected. Choose a PNG directory
 explicitly to record a frame sequence. The recorder writes each delivered frame synchronously to
-the selected sink, so ffmpeg pipe back-pressure holds the deterministic clock just
+the selected sink (each camera's output has its own), so ffmpeg pipe back-pressure holds the deterministic clock just
 like a slow PNG write; no writer thread or reorder buffer can change frame order.
 
 ---

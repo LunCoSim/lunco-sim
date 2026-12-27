@@ -2,6 +2,7 @@ import bevy_pbr::render::mesh_view_bindings::lights;
 import bevy_pbr::render::mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT;
 import bevy_pbr::render::shadows::fetch_directional_shadow;
 import bevy_pbr::render::view_transformations::position_world_to_view;
+import super::site_frame::rotate_by_quaternion;
 
 // The scene's Sun for shaders that light a volume, via WESL import. The engine
 // names the Sun among the directional lights, so a fill light is never taken for it.
@@ -30,6 +31,13 @@ fn scene_sun() -> SceneSun {
 fn sun_in_object(sun: SceneSun, local_from_world: mat4x4<f32>) -> vec3<f32> {
     let local = (local_from_world*vec4<f32>(sun.direction, 0.0)).xyz;
     return local/max(length(local), 1.0e-9);
+}
+
+/// Unit vector to the Sun in the site's axes, X east, Y up, Z south, so `y` is the sine of
+/// its elevation. `site_frame_rotation` is the engine input of that name; see
+/// `site_frame.wesl`.
+fn sun_in_site(sun: SceneSun, site_frame_rotation: vec4<f32>) -> vec3<f32> {
+    return rotate_by_quaternion(sun.direction, site_frame_rotation);
 }
 
 /// Share of the sunlight that opaque objects let through to a point in render axes.

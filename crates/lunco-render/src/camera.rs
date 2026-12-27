@@ -162,7 +162,9 @@ impl CameraLens {
 
     /// Whether the lens blurs anything: it has an opening and a focus.
     pub fn has_depth_of_field(&self) -> bool {
-        self.focus_distance > 0.0 && self.aperture_radius() > 0.0 && self.aperture_radius().is_finite()
+        self.focus_distance > 0.0
+            && self.aperture_radius() > 0.0
+            && self.aperture_radius().is_finite()
     }
 }
 

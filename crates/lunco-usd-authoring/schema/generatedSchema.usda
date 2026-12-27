@@ -540,6 +540,7 @@ class "LunCoSurfaceAPI"
     token lunco:surface:drawOrder = "normal" (
         allowedTokens = ["behind", "normal", "front"]
     )
+    double lunco:surface:volumeResolution = 1.0
 }
 
 class "LunCoDomainSynthesisAPI"

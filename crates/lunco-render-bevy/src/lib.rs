@@ -41,6 +41,7 @@ pub mod shader_material;
 mod shadow_range_fit;
 mod shadow_receiver_crop;
 mod shadow_view_schedule;
+mod volume_resolution;
 
 mod world_label;
 
@@ -235,6 +236,7 @@ impl Plugin for LuncoRenderPlugin {
         data_texture::build(app);
         horizon_cache::build(app);
         draw_order::build(app);
+        volume_resolution::build(app);
         light_transform_safety::build(app);
         local_light_shadow_relevance::build(app);
         shadow_view_schedule::build(app);

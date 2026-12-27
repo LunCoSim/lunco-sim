@@ -499,6 +499,19 @@ pub static LAUNCH_OPTIONS: &[LaunchOption] = &[
                between.",
     },
     LaunchOption {
+        names: &["--record-cameras"],
+        arity: Arity::Value("PRIM,PRIM,..."),
+        equals: true,
+        hosts: OFFSCREEN,
+        needs: Some(Feature::Offscreen),
+        section: Section::Recording,
+        help: "Record several cameras in one run, by their full prim\n\
+               paths: /World/CamA,/World/CamB writes OUT-CamA.mp4 and\n\
+               OUT-CamB.mp4, or a directory for each camera. Pictures\n\
+               of one number show one simulation step. Needs\n\
+               --offscreen and --record-offline; not with --camera.",
+    },
+    LaunchOption {
         names: &["--record-signals"],
         arity: Arity::Value("PRIM.PORT,..."),
         equals: true,
@@ -1235,6 +1248,8 @@ mod tests {
                 "out",
                 "--record-at",
                 "0,14,72.5",
+                "--record-cameras",
+                "/World/CamA,/World/CamB",
                 "--twin",
                 "twin",
                 "--scene",
