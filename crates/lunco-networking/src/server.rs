@@ -20,9 +20,9 @@ use lunco_networking_scenario::{
 };
 use lunco_networking_sync::scenario_sync::ScenarioManifestResource;
 use lunco_networking_sync::sync::{
-    HandshakeMsg, MAX_SNAPSHOT_ENTRIES, NetworkConfig, OwnershipMsg, PeerInterest, ProfilesMsg,
-    ReplicationState, SnapshotMsg, SyncEnvelope, SyncInbox, SyncOutbox, TimeTransportMsg,
-    ViewCenters,
+    HandshakeMsg, MAX_SNAPSHOT_ENTRIES, NetworkConfig, NetworkTimingSettings, OwnershipMsg,
+    PeerInterest, ProfilesMsg, ReplicationState, SnapshotMsg, SyncEnvelope, SyncInbox, SyncOutbox,
+    TimeTransportMsg, ViewCenters,
 };
 use lunco_workspace::{Twin, TwinAdded, WorkspaceResource};
 
@@ -1139,7 +1139,7 @@ fn host_send_direct(
 }
 
 /// Release the controls of a client the host has not heard from for
-/// [`NetworkConfig::control_silence_secs`], so its vehicle does not drive on
+/// [`NetworkTimingSettings::control_silence_secs`], so its vehicle does not drive on
 /// with the last input until the transport gives the connection up. A live
 /// client sends keep-alive packets many times a second whatever it is doing;
 /// the transport's own keep-alive runs on another thread and so does not show
@@ -1149,7 +1149,7 @@ fn host_send_direct(
 /// this frame are still in the link buffer.
 fn release_silent_controllers(
     real: Res<Time<Real>>,
-    config: Res<NetworkConfig>,
+    timing: Res<NetworkTimingSettings>,
     links: Query<(Entity, &Link, &RemoteId), With<ClientOf>>,
     assigned: Res<AssignedSessions>,
     mut heard: Local<std::collections::HashMap<Entity, f64>>,
@@ -1165,7 +1165,7 @@ fn release_silent_controllers(
             continue;
         }
         let silent = now - *last;
-        if silent < f64::from(config.control_silence_secs) {
+        if silent < timing.control_silence_secs {
             continue;
         }
         let Some(session) = assigned.get(peer_to_session(remote.0).0) else {
@@ -1202,14 +1202,14 @@ fn release_silent_controllers(
 /// change test (velocity is intentionally excluded, so a body isn't re-sent for
 /// sub-quantum velocity wobble). Runs on the `Update` ferry and diffs once per
 /// gather generation, or at the interest rate while the generation stands still.
-/// A body's unchanged pose is sent again after `NetworkConfig::snapshot_refresh_secs`,
+/// A body's unchanged pose is sent again after `NetworkTimingSettings::snapshot_refresh_secs`,
 /// because the snapshot channel does not retransmit.
 /// Per-peer batches are chunked at `MAX_SNAPSHOT_ENTRIES` (single-fragment, L2).
 fn assemble_and_send_snapshots(
     facts: lunco_networking_sync::scope::SceneScopeFacts,
     repl: Res<ReplicationState>,
     interest: Res<PeerInterest>,
-    config: Res<NetworkConfig>,
+    (config, timing): (Res<NetworkConfig>, Res<NetworkTimingSettings>),
     assigned: Res<AssignedSessions>,
     q_client: Query<&RemoteId, With<ClientOf>>,
     server: Single<&Endpoint, With<Server>>,
@@ -1303,7 +1303,7 @@ fn assemble_and_send_snapshots(
             &repl.entries,
             digest,
             now,
-            f64::from(config.snapshot_refresh_secs),
+            timing.snapshot_refresh_secs,
         );
 
         if batch.is_empty() {

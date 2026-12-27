@@ -76,8 +76,15 @@ replication runtime; the deployment guide owns service and TLS facts.
   session controls which endpoint, and on a client the commands the host
   refused (`refused`, `refused_total`).
 - The host frees a client's endpoints at once when the client leaves or exits,
-  and after `NetworkConfig::control_silence_secs` (1.5 s) without a packet from
+  and after `control_silence_secs` (1.5 s) without a packet from
   it. The transport drops a silent connection after 5 s.
+- Session timing is the `network_timing` section of `settings.json` in the
+  configuration directory (`LUNCOSIM_CONFIG`), read at startup:
+  `control_silence_secs`, `control_resend_secs`, `control_resend_window_secs`,
+  `snapshot_refresh_secs`. The ranges are in
+  [`crates/lunco-networking/README.md`](../../crates/lunco-networking/README.md);
+  a section with a value outside its range is refused with a warning and the
+  defaults apply.
 - Scene files reach a client over the host's HTTP asset listener
   (`LUNCO_ASSET_PORT`, default 5889), which every `networking` build with
   `transport-http` starts. The in-session chunk path serves only a host that

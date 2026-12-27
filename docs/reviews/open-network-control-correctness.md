@@ -21,6 +21,3 @@ Still open:
 - [ ] **The opt-in replay (`LUNCO_ROLLBACK=1`) diverges in a full scene.** A
   driven rover ended 0.36 m from the host's, and the client reported other
   rovers' wheels 0.4 m inside the ground during the replays.
-- [ ] **The timing of the session is fixed in code.** `NetworkConfig`
-  (`control_silence_secs`, `control_resend_secs`, `snapshot_refresh_secs`) has
-  no entry in the settings file, so a host on a slow link cannot widen them.

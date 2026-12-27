@@ -225,10 +225,24 @@ warning, shows a notification and lists the refusal in `NetworkStatus`
 
 A session's control ends with the session. A client that leaves or exits closes
 its connection first, so the host frees its endpoints at once. A client the host
-has not heard from for `NetworkConfig::control_silence_secs` (1.5 s) loses its
+has not heard from for `control_silence_secs` (1.5 s) loses its
 control while its connection stays open: its vehicle stops and does not drive
 on with the last input until the transport times the connection out (5 s). When
 that client returns it sees the ownership change and has to ask again.
+
+The timing of a session is the `network_timing` section of the settings file
+(`settings.json` in the configuration directory, `LUNCOSIM_CONFIG`), read at
+startup. A host or client on a slow link widens it there:
+
+| Setting | Default | Range | Read by | Meaning |
+|---|---|---|---|---|
+| `control_silence_secs` | 1.5 | 0.5–4.5 | host | Silence after which a client loses the controls it holds. |
+| `control_resend_secs` | 0.1 | 0.02–2 | client | Interval at which the newest unacknowledged control action is sent again. |
+| `control_resend_window_secs` | 5 | 1–60 | client | Time after which the resend stops and is reported. Longer than the interval. |
+| `snapshot_refresh_secs` | 2 | 0.2–60 | host | Time after which a body's unchanged pose is sent again. |
+
+A section with a value outside its range is refused with a warning, removed
+from the file, and the defaults apply.
 
 Ownership/authority is mechanism **M3** (totally-ordered-from-authority) in
 [SYNC_ARCHITECTURE.md](./SYNC_ARCHITECTURE.md). Note: *ownership ≠ predictability* — owning
@@ -461,7 +475,7 @@ Current shipped-versus-planned capability status:
 ## Known gaps (open)
 
 TODO: the open differences between a client's predicted rover and the host's,
-the opt-in replay, and the session timing settings are tracked in
+and the opt-in replay are tracked in
 [network control correctness](../../docs/reviews/open-network-control-correctness.md).
 
 The current model uses authoritative state replication and local prediction.

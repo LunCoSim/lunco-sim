@@ -754,18 +754,6 @@ pub struct NetworkConfig {
     pub only_if_changed: bool,
     /// Which channel snapshots ride (default best-effort `ControlStream`).
     pub snapshot_channel: SyncChannel,
-    /// Seconds after which a body's unchanged pose is sent to a peer again. The
-    /// snapshot channel does not retransmit, so this is what delivers a resting
-    /// body to a peer that lost its last sample or was not ready for it. Each
-    /// body's period is spread up to half longer so a scene at rest does not
-    /// refresh in one burst.
-    pub snapshot_refresh_secs: f32,
-    /// Seconds between a client's resends of its newest control action for an
-    /// endpoint while the host has not acknowledged it.
-    pub control_resend_secs: f32,
-    /// Seconds after which a client stops resending an unacknowledged control
-    /// action and reports it.
-    pub control_resend_window_secs: f32,
     /// Area-of-interest recompute rate (Hz). Interest changes slowly vs pose, so
     /// this runs far below `replication_hz`.
     pub interest_hz: f32,
@@ -788,11 +776,6 @@ pub struct NetworkConfig {
     /// its interest regardless of the enter/exit test. Owned bodies are force-included
     /// separately (for their owner) via the ownership table.
     pub predict_radius: f32,
-    /// Host: seconds without a packet from a client after which the host
-    /// releases the controls that client holds. Shorter than the transport's
-    /// connection timeout, so a vehicle does not drive on with the last input
-    /// of a client that has gone silent.
-    pub control_silence_secs: f32,
 }
 
 impl Default for NetworkConfig {
@@ -801,15 +784,100 @@ impl Default for NetworkConfig {
             replication_hz: 20.0,
             only_if_changed: true,
             snapshot_channel: SyncChannel::ControlStream,
-            snapshot_refresh_secs: 2.0,
-            control_resend_secs: 0.1,
-            control_resend_window_secs: 5.0,
             interest_hz: 5.0,
             aoi_radius: 1000.0,
             aoi_exit_radius: 1500.0,
             predict_radius: 1500.0,
-            control_silence_secs: 1.5,
         }
+    }
+}
+
+/// The timing of a session, which depends on the link between its peers. Stored
+/// as the `network_timing` section of the settings file and read at startup.
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NetworkTimingSettings {
+    /// Host: seconds without a packet from a client after which the host
+    /// releases the controls that client holds. Shorter than the transport's
+    /// connection timeout, so a vehicle does not drive on with the last input
+    /// of a client that has gone silent.
+    pub control_silence_secs: f64,
+    /// Client: seconds between resends of its newest control action for an
+    /// endpoint while the host has not acknowledged it.
+    pub control_resend_secs: f64,
+    /// Client: seconds after which it stops resending an unacknowledged control
+    /// action and reports it.
+    pub control_resend_window_secs: f64,
+    /// Host: seconds after which a body's unchanged pose is sent to a peer
+    /// again. The snapshot channel does not retransmit, so this is what
+    /// delivers a resting body to a peer that lost its last sample or was not
+    /// ready for it. Each body's period is spread up to half longer so a scene
+    /// at rest does not refresh in one burst.
+    pub snapshot_refresh_secs: f64,
+}
+
+impl Default for NetworkTimingSettings {
+    fn default() -> Self {
+        Self {
+            control_silence_secs: 1.5,
+            control_resend_secs: 0.1,
+            control_resend_window_secs: 5.0,
+            snapshot_refresh_secs: 2.0,
+        }
+    }
+}
+
+impl NetworkTimingSettings {
+    /// Seconds each timing may take. The transport drops a connection it has
+    /// not heard from for 5 s, so a longer silence limit would never apply.
+    pub const CONTROL_SILENCE_RANGE: std::ops::RangeInclusive<f64> = 0.5..=4.5;
+    pub const CONTROL_RESEND_RANGE: std::ops::RangeInclusive<f64> = 0.02..=2.0;
+    pub const CONTROL_RESEND_WINDOW_RANGE: std::ops::RangeInclusive<f64> = 1.0..=60.0;
+    pub const SNAPSHOT_REFRESH_RANGE: std::ops::RangeInclusive<f64> = 0.2..=60.0;
+}
+
+impl SettingsSection for NetworkTimingSettings {
+    const KEY: &'static str = "network_timing";
+
+    fn validate_section(&self) -> Result<(), String> {
+        let within = |name: &str, value: f64, range: &std::ops::RangeInclusive<f64>| {
+            if range.contains(&value) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{name} is {value}; it must be between {} and {} seconds",
+                    range.start(),
+                    range.end()
+                ))
+            }
+        };
+        within(
+            "control_silence_secs",
+            self.control_silence_secs,
+            &Self::CONTROL_SILENCE_RANGE,
+        )?;
+        within(
+            "control_resend_secs",
+            self.control_resend_secs,
+            &Self::CONTROL_RESEND_RANGE,
+        )?;
+        within(
+            "control_resend_window_secs",
+            self.control_resend_window_secs,
+            &Self::CONTROL_RESEND_WINDOW_RANGE,
+        )?;
+        within(
+            "snapshot_refresh_secs",
+            self.snapshot_refresh_secs,
+            &Self::SNAPSHOT_REFRESH_RANGE,
+        )?;
+        if self.control_resend_window_secs <= self.control_resend_secs {
+            return Err(format!(
+                "control_resend_window_secs ({}) must be longer than control_resend_secs ({})",
+                self.control_resend_window_secs, self.control_resend_secs
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -1080,7 +1148,7 @@ impl UnackedControl {
 fn resend_unacked_control(
     role: Res<NetworkRole>,
     connection: Res<lunco_core_session::ClientConnection>,
-    config: Res<NetworkConfig>,
+    timing: Res<NetworkTimingSettings>,
     real: Res<Time<Real>>,
     local: Res<LocalSession>,
     registry: Res<SessionRegistry>,
@@ -1096,15 +1164,15 @@ fn resend_unacked_control(
     }
     let (resend, expired) = unacked.due(
         real.elapsed_secs_f64(),
-        f64::from(config.control_resend_secs),
-        f64::from(config.control_resend_window_secs),
+        timing.control_resend_secs,
+        timing.control_resend_window_secs,
         |gid| registry.owns(local.0, gid),
     );
     outbox.0.extend(resend);
     for (gid, seq) in expired {
         warn!(
             "[sync] host did not acknowledge control action {seq} for {gid} within {} s; resend stopped",
-            config.control_resend_window_secs
+            timing.control_resend_window_secs
         );
     }
 }
@@ -4239,6 +4307,7 @@ impl Plugin for SyncPlugin {
             .init_resource::<crate::journal_plane::JournalIngressOrigins>()
             .register_settings_section::<CursorSettings>()
             .register_settings_section::<TutorialSettings>()
+            .register_settings_section::<NetworkTimingSettings>()
             .init_resource::<SyncChannelRegistry>()
             .add_observer(apply_sync_command)
             .add_observer(report_refused_command)
@@ -5344,6 +5413,46 @@ mod aoi {
 
         // Stable again → quiet.
         assert!(diff_peer_batch(&set, &entries, &mut digest, 0.0, 2.0).is_empty());
+    }
+
+    #[test]
+    fn network_timing_outside_its_range_is_refused() {
+        use lunco_settings::SettingsSection;
+        let defaults = NetworkTimingSettings::default();
+        assert_eq!(defaults.validate_section(), Ok(()));
+        // A partial section keeps the other timings at their defaults.
+        let widened: NetworkTimingSettings =
+            serde_json::from_str(r#"{"control_silence_secs": 4.0}"#).unwrap();
+        assert_eq!(defaults.control_silence_secs, 1.5);
+        assert_eq!(widened.validate_section(), Ok(()));
+        assert_eq!(
+            widened,
+            NetworkTimingSettings {
+                control_silence_secs: 4.0,
+                ..defaults.clone()
+            }
+        );
+        for refused in [
+            NetworkTimingSettings {
+                control_silence_secs: 10.0,
+                ..defaults.clone()
+            },
+            NetworkTimingSettings {
+                control_resend_secs: 0.0,
+                ..defaults.clone()
+            },
+            NetworkTimingSettings {
+                snapshot_refresh_secs: f64::NAN,
+                ..defaults.clone()
+            },
+            NetworkTimingSettings {
+                control_resend_secs: 2.0,
+                control_resend_window_secs: 1.5,
+                ..defaults.clone()
+            },
+        ] {
+            assert!(refused.validate_section().is_err(), "{refused:?}");
+        }
     }
 
     #[test]
