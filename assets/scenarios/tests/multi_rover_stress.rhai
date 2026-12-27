@@ -88,7 +88,9 @@ fn modelica_state_fields(variables) {
     let names = variables.keys();
     names.sort();
     let fields = [];
-    for name in names { fields.push(name + "=" + state_scalar(variables[name])); }
+    // Every value is a number. A script function call for each one would use up
+    // the operation budget of a tick with twenty rovers.
+    for name in names { fields.push(name + "=" + variables[name].to_string()); }
     fields
 }
 
@@ -443,15 +445,19 @@ fn modelica_reference_failure(profile, kind, tick, identity, actual_fields) {
     let fields = [];
     for row in actual_fields { fields.push(row.split("=")[0]); }
     if fields.len() != expected_fields.len() {
-        let expected_names = [];
-        for row in expected_fields { expected_names.push(row.split("=")[0]); }
+        // Maps, because a search of one list for each name of the other exceeds
+        // the script operation budget.
+        let expected_names = #{};
+        for row in expected_fields { expected_names[row.split("=")[0]] = true; }
+        let actual_names = #{};
+        for field in fields { actual_names[field] = true; }
         let added = [];
         let removed = [];
         for field in fields {
-            if !expected_names.contains(field) { added.push(field); }
+            if !(field in expected_names) { added.push(field); }
         }
-        for field in expected_names {
-            if !fields.contains(field) { removed.push(field); }
+        for field in expected_names.keys() {
+            if !(field in actual_names) { removed.push(field); }
         }
         return "Modelica variable count differs for tick " + tick.to_string()
             + " identity " + identity + ": expected "
