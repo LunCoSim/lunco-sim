@@ -28,8 +28,7 @@ Two of the asks pull in opposite directions:
   **not bit-reproducible across machines**.
 - **"Multiplayer."** The client-prediction architecture (the one the steering-jitter
   work hardened — see the steering jitter and determinism designs) needs **fixed-step
-  deterministic** integration: identical inputs ⇒ identical outputs on every peer,
-  replayable for rollback. An adaptive solver in the prediction loop produces a
+  deterministic** integration: identical inputs ⇒ identical outputs on every peer. An adaptive solver in the prediction loop produces a
   *different* answer on the client than the server every tick ⇒ permanent
   reconciliation ⇒ the exact disease we just cured.
 
@@ -52,12 +51,12 @@ uniform bool lunco:program:realtimeSafe = true
 |---|---|---|
 | Examples | chassis, contacts, joints, wheels, a lander's flight-control law — anything the player feels frame-to-frame | thermal, power/battery, chemistry, ECLSS, aero, orbital, a supervisory script, a cosmetic effect |
 | Solver requirement | **must be fixed-step deterministic** (explicit / semi-implicit, bounded step = sim tick) | an adaptive "proper" solver is **fine** |
-| Networking | client-predicted + rollback: both peers run the same stepper | server computes; **outputs replicated as wires**, clients never predict them (or purely local, and nothing crosses the wire) |
+| Networking | client-predicted + reconciled: both peers run the same stepper | server computes; **outputs replicated as wires**, clients never predict them (or purely local, and nothing crosses the wire) |
 | Modelica fit | LunCoSim installs Rumoca's fixed RK4 Model Exchange integrator for predicted models; Rumoca owns component diagnostics | **sweet spot** — adaptive solvers belong here; precedent already exists (gravity Shape A, [`22-domain-cosim.md`](22-domain-cosim.md)) |
 
 Most "custom physics" a user wants to author never touches a predicted body — and that
 is exactly where adaptive Modelica solvers are *safe*, because clients **receive**
-state, they do not **predict** it. No determinism contract, no rollback, no
+state, they do not **predict** it. No determinism contract, no
 reconciliation. Such a program leaves `realtimeSafe` alone; it is not a quality rating,
 and there is nothing to disclaim.
 
@@ -334,7 +333,7 @@ That is the practical "control vehicle physics at runtime" path available now.
 **Structural** vehicle change (swap the whole friction/suspension *model*, e.g. to
 a Modelica-described one) is the hot-swap on a predicted body: Rumoca must accept
 the replacement, and the change applies at a quiesced tick boundary across all
-peers — never mid-rollback.
+peers — never mid-step.
 
 ## 7. The realtime Modelica profile (how the promise gets kept)
 

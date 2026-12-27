@@ -309,38 +309,6 @@ impl Plugin for LunCoMobilityPlugin {
                 .after(WheelRaycastResultsSet)
                 .run_if(any_with_component::<WheelRaycast>),
         );
-
-        // ── Rollback replay ──────────────────────────────────────────────────
-        // Mirror the FULL actuation chain into `RollbackReplay` with the SAME
-        // relative order as `FixedUpdate`, so re-simulating a recorded input
-        // reproduces the host's forces exactly. No `Time<Virtual>` pause guard here:
-        // a replay step is an instantaneous re-simulation, not a wall-clock tick, so
-        // it must run regardless of the pause/speed state of the virtual clock.
-        app.add_systems(
-            lunco_core_runtime::RollbackReplay,
-            (sync_input_ports, apply_vehicle_brake)
-                .chain()
-                .before(lunco_core_runtime::ControlDacSet),
-        );
-        app.add_systems(
-            lunco_core_runtime::RollbackReplay,
-            (
-                refresh_dynamically_fixed_bodies,
-                apply_wheel_suspension,
-                update_raycast_support_state,
-                // HEADING, then SOLVE THE TIRE, then APPLY IT. Heading first so the
-                // contact basis is this tick's heading; the spin solve produces the
-                // patch force; `apply_wheel_drive` only hands it to the body. The
-                // previous ordering (drive → heading → spin) meant the chassis
-                // force was built from last tick's heading and from a spin it could not
-                // see, which is what forced the two independent force fudges.
-                apply_wheel_heading,
-                update_wheel_spin,
-                apply_wheel_drive,
-            )
-                .chain()
-                .after(lunco_core_runtime::ControlDacSet),
-        );
     }
 }
 

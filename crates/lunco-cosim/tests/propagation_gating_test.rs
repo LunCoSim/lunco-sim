@@ -1,22 +1,16 @@
 //! Propagation SCHEDULING + per-target network gating.
 //!
-//! These tests exist because both properties they cover are invisible to
+//! These tests exist because the property they cover is invisible to
 //! `cargo check` and to the single-process parity scenes (which are headless,
-//! single-threaded, and have no client/server split). Both are also exactly what
+//! single-threaded, and have no client/server split). It is also exactly what
 //! a role-gated, `FixedUpdate`-only propagation gets wrong:
 //!
-//! 1. **A client must still propagate into what it simulates.** Propagation is
-//!    the control DAC — a rover's `SetPorts` command reaches its actuators only
-//!    by being carried across `SimConnection`s into the wheel's `drive`/`heading`
-//!    `Port`s. Gate that off for the whole process on `NetworkRole::Client` and
-//!    a predicted rover silently stops driving on clients while working
-//!    perfectly on the host.
-//! 2. **Rollback replay must re-derive port values.** Replay re-runs the
-//!    actuation chain (`lunco_core_runtime::RollbackReplay`) per unacked input. If
-//!    propagation is not in that schedule, the replayed actuators read whatever
-//!    the ports happened to hold, the replay's forces differ from the host's, and
-//!    prediction diverges on the one body rollback exists to keep in sync.
-//!
+//! **A client must still propagate into what it simulates.** Propagation is
+//! the control DAC — a rover's `SetPorts` command reaches its actuators only
+//! by being carried across `SimConnection`s into the wheel's `drive`/`heading`
+//! `Port`s. Gate that off for the whole process on `NetworkRole::Client` and
+//! a predicted rover silently stops driving on clients while working
+//! perfectly on the host.
 //! Everything here drives REAL schedules (`app.update()` / `run_schedule`) — the
 //! scheduling is the thing under test, so calling the system as a bare function
 //! would assert nothing.
@@ -188,49 +182,4 @@ fn host_propagates_into_replicated_target() {
     app.update();
 
     assert_eq!(value_of(&app, target), 7.0);
-}
-
-/// **Failure mode 2.** Rollback replay re-runs the actuation chain for each
-/// unacked input; propagation is part of that chain and must be registered in
-/// `lunco_core_runtime::RollbackReplay`. Running that schedule alone (exactly how
-/// `run_rollback_replay` drives it — no `FixedUpdate`, no `app.update()`) must
-/// still carry the source value into the target. With propagation absent from
-/// the schedule this asserts 0.0 and fails.
-#[test]
-fn rollback_replay_propagates_while_simulation_is_paused() {
-    let mut app = app_with_role(None);
-    let target = wire_ports(&mut app, ());
-
-    // Admit the authored topology through the normal binding transaction, then
-    // clear the value so only the replay schedule can satisfy the assertion.
-    app.update();
-    app.world_mut().get_mut::<Port>(target).unwrap().value = 0.0;
-    app.world_mut().resource_mut::<Time<Virtual>>().pause();
-    assert!(app.world().resource::<Time<Virtual>>().is_paused());
-
-    // Replay runs this schedule and `PhysicsSchedule` only after admission.
-    app.world_mut()
-        .run_schedule(lunco_core_runtime::RollbackReplay);
-
-    assert_eq!(
-        value_of(&app, target),
-        7.0,
-        "replay must re-derive port values before the replayed actuators read \
-         them, or the client's re-simulated forces differ from the host's"
-    );
-}
-
-/// Replay's gating is the same per-target rule as the live tick: a client
-/// replays only what it simulates, and a snapshot proxy is not that.
-#[test]
-fn rollback_replay_skips_replicated_only_target() {
-    let mut app = app_with_role(Some(lunco_core_session::NetworkRole::Client));
-    let target = wire_ports(&mut app, lunco_core_session::NetReplicate);
-
-    app.update();
-    app.world_mut().get_mut::<Port>(target).unwrap().value = 0.0;
-    app.world_mut()
-        .run_schedule(lunco_core_runtime::RollbackReplay);
-
-    assert_eq!(value_of(&app, target), 0.0);
 }

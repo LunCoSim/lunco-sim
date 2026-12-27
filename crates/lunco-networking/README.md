@@ -10,7 +10,7 @@ sync format, authority, and protocol translation silently.
 > **Multiplayer Status:** Multiplayer uses **Lightyear 0.31** for transport and messaging
 > over **WebTransport** (native host + dedicated server + wasm client), provenance-derived
 > entity identity, server-authoritative state replication, client prediction +
-> input-replay reconciliation + physics-space smoothing, RBAC command/relay gating, and
+> input-matched reconciliation + physics-space smoothing, RBAC command/relay gating, and
 > a headless server (`target/debug/luncosim-server`). Snapshot replication and
 > physics reconciliation are owned by LunCoSim rather than Lightyear ECS plugins. The
 > [Implementation status](#implementation-status) table is the source of truth for
@@ -271,8 +271,7 @@ canonical summary of the shipped shape:
     is checked on every snapshot). Inside a dead-zone nothing is corrected: 3 mm at rest plus
     10 mm for each m/s of the host's speed, and 1.1°. A larger error is applied to the present
     pose and velocity and to the recorded history, and the vehicle's links move with it. The
-    pure decision is `lunco_networking_core::reconcile_decision`. Bounded assembly replay is
-    explicitly enabled by `LUNCO_ROLLBACK=1`; ordinary reconciliation is the default.
+    pure decision is `lunco_networking_core::reconcile_decision`.
   - *Loose props and single-body remote rovers near a body this client drives*
     (`PredictedDynamic`): run local avian `Dynamic`, so they **yield** to a push in the step
     it happens. Each snapshot is compared with the state predicted for the same instant, by
@@ -305,12 +304,11 @@ canonical summary of the shipped shape:
   that body's easing → client-only jitter. All correction goes through
   `Position`/`Rotation`/velocity. (This is the single most important client-side sync
   invariant.)
-- Replay uses committed control frames from the co-simulation input owner. Writes
+- Control frames come from the co-simulation input owner once committed. Writes
   and named/all releases share a per-vessel sequence; ingress only buffers, and
   the host commits one earliest action per fixed tick, at the producer's
   spacing from the action before it. Acknowledged prefixes may
-  be retired without losing the sequence high watermark. Replay requires the
-  same enrolled control surface and preserves unrelated authoritative state.
+  be retired without losing the sequence high watermark.
 - Atomic `SetPortsBatch` is available to authoritative simulation hosts and
   batches consisting exclusively of existing local embodiments. Shared client
   targets reject before mutation, and authenticated peer batches are not a wire
@@ -465,7 +463,7 @@ Current shipped-versus-planned capability status:
 | **1. Foundation** (transport, replication, auth, identity) | ✅ **SHIPPED** — lightyear WebTransport + provenance identity + RBAC (not replicon/renet2) |
 | **2. Collaborative Editing** (EditLog, Lamport, replay) | ❌ **PLANNED** — op-log substrate exists (`Mutation<P>`/`OpId`); EditLog/checkpoint not built |
 | **3. Networked Undo** | ❌ **PLANNED** — not built |
-| **4. Client-Side Prediction** | ✅ **SHIPPED** — predict-all-vehicles + input-replay reconciliation + physics-space smoothing (see [Client-Side Prediction](#client-side-prediction-as-built)) |
+| **4. Client-Side Prediction** | ✅ **SHIPPED** — predict-all-vehicles + input-matched reconciliation + physics-space smoothing (see [Client-Side Prediction](#client-side-prediction-as-built)) |
 | **5. Compression** (quantization, delta, dead-reckoning, LZ4) | ❌ **PLANNED** — snapshot carries named-frame f64 position/velocities; no position quantization/LZ4/dead-reckoning |
 | **6. Interest Management** | ❌ **PLANNED** — not built (all clients get all entities) |
 | **7. Yjs for Modelica Collaboration** | ❌ **PLANNED** — no `yrs` dependency |
@@ -478,12 +476,8 @@ Current shipped-versus-planned capability status:
 
 ## Known gaps (open)
 
-TODO: the open differences between a client's predicted rover and the host's,
-and the opt-in replay are tracked in
-[network control correctness](../../docs/reviews/open-network-control-correctness.md).
-
 The current model uses authoritative state replication and local prediction.
-Bounded assembly replay is opt-in; this is not a whole-session rollback contract.
+No peer re-simulates past steps.
 
 - **Per-client BigSpace projection — DONE.** Snapshot batches identify a semantic frame and
   carry f64 Avian position, linear velocity, and angular velocity in that frame. Capture

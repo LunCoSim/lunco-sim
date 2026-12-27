@@ -3,7 +3,7 @@
 //! Stable contracts and data components live in [`lunco_core`]. This package
 //! owns the resources and schedules that make those contracts live inside a
 //! Bevy application: pacing, subsystem toggles, gate instrumentation, fixed
-//! simulation ticks, and rollback/netcode schedule anchors. Scene-lifecycle
+//! simulation ticks, and netcode schedule anchors. Scene-lifecycle
 //! and diagnostic contracts remain in `lunco_core` because shared domains use
 //! them without requiring this runtime plugin.
 
@@ -119,19 +119,6 @@ impl SimTick {
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ControlDacSet;
 
-/// Schedule used to replay one deterministic actuation tick.
-#[derive(ScheduleLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct RollbackReplay;
-
-/// True only while the client is re-simulating an owned entity.
-#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RollbackInProgress(pub bool);
-
-/// Run condition for systems that must not execute during rollback replay.
-pub fn not_rolling_back(rb: Option<Res<RollbackInProgress>>) -> bool {
-    !rb.is_some_and(|r| r.0)
-}
-
 /// Ordering anchor for the client-netcode update pipeline.
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NetcodeSet {
@@ -216,7 +203,6 @@ impl Plugin for LunCoCoreRuntimePlugin {
             )
                 .chain(),
         );
-        app.init_resource::<RollbackInProgress>();
     }
 }
 
@@ -295,11 +281,9 @@ fn release_scene_progress_hold(
 }
 
 fn reset_core_scene_state(
-    mut rollback: ResMut<RollbackInProgress>,
     mut faults: ResMut<lunco_core::RuntimeFaults>,
     mut presentation_faults: ResMut<lunco_core::PresentationFaults>,
 ) {
-    rollback.0 = false;
     faults.clear();
     presentation_faults.clear();
 }

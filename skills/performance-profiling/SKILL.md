@@ -1022,8 +1022,8 @@ replay evidence; capture a separate baseline and preserve the tracked reference.
 For articulated mass facts, separate `refresh_dynamic_joint_island_masses`
 from its `dynamic_joint_island_mass_rebuild` span. The physics owner retains
 lifecycle invalidation through pauses; native change detection handles mutable
-effective masses and joint endpoints. Normal and rollback exchange read the
-same derived resource at their existing boundaries. Verify live mass edits,
+effective masses and joint endpoints. The exchange reads the
+derived resource at its existing boundary. Verify live mass edits,
 rejected negative writes and island splitting through `joint_island_mass.rhai`,
 plus exact replay against the unchanged artifact. Quiet steps must not rebuild
 islands; marker removal, body removal and paused lifecycle edits must still
@@ -2342,7 +2342,7 @@ new components in query order. Preserve the sample's change provenance:
 consumer-motion updates bypass the external-force change notification, including
 the final motion sample on a newly sleeping body; changed source fields retain
 native wake notifications. External pose edits use native pose wake detection.
-Every path retains the exact vector consumed by live integration and rollback.
+Every path retains the exact vector consumed by integration.
 Provider-pose reuse compares actual active-frame poses,
 not prescribed-sample timestamps. Its retained samples belong to the registered
 scene cache and clear at teardown. Measure the insertion `system_commands` flush

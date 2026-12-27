@@ -464,25 +464,17 @@ mod tests {
     fn quiet_refresh_retains_the_resource_until_a_mutable_input_changes() {
         let mut app = App::new();
         app.add_plugins(DynamicJointIslandMassPlugin)
-            .add_systems(Update, refresh_dynamic_joint_island_masses)
-            .add_systems(
-                lunco_core_runtime::RollbackReplay,
-                refresh_dynamic_joint_island_masses,
-            );
+            .add_systems(Update, refresh_dynamic_joint_island_masses);
         let body = app
             .world_mut()
             .spawn((RigidBody::Dynamic, ComputedMass::new(3.0)))
             .id();
         app.update();
-        app.world_mut()
-            .run_schedule(lunco_core_runtime::RollbackReplay);
         let settled = app
             .world()
             .resource_ref::<DynamicJointIslandMasses>()
             .last_changed();
         app.update();
-        app.world_mut()
-            .run_schedule(lunco_core_runtime::RollbackReplay);
         assert_eq!(
             app.world()
                 .resource_ref::<DynamicJointIslandMasses>()

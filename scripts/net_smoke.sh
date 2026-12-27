@@ -10,8 +10,7 @@
 #   - ownership-table sync to the client,
 #   - the possess → drive → snapshot round-trip,
 #   - the host's session-input capture of the client's controls,
-#   - two partial writes of one tick, on the host and through the prediction
-#     replay (the client runs with LUNCO_ROLLBACK=1),
+#   - two partial writes of one tick,
 #   - an endpoint deleted with input queued for it,
 #   - a host takeover without an avatar link, and a late packet of the client's
 #     earlier possession.
@@ -65,7 +64,7 @@ trap cleanup EXIT
 sleep 2
 
 echo "==> launching client -> 127.0.0.1:$PORT"
-LUNCO_ROLLBACK=1 LUNCO_PEER_ID="smoke-client-$PORT" ./target/debug/net_smoke --connect "127.0.0.1:$PORT" --api "$CLIENT_API" >"$CLIENT_LOG" 2>&1 &
+LUNCO_PEER_ID="smoke-client-$PORT" ./target/debug/net_smoke --connect "127.0.0.1:$PORT" --api "$CLIENT_API" >"$CLIENT_LOG" 2>&1 &
 CLIENT_PID=$!
 python3 - "$HOST_PID" "$CLIENT_PID" "$HOST_API" "$CLIENT_API" "$OUTPUT" <<'PY' || exit 2
 from pathlib import Path
@@ -93,7 +92,7 @@ HOST_EXIT=$?
 trap - EXIT
 
 echo "----- client verdict -----"
-grep -E "RESULT|checks:|CASES|REPLAY" "$CLIENT_LOG" || true
+grep -E "RESULT|checks:|CASES" "$CLIENT_LOG" || true
 echo "----- host verdict -----"
 grep -E "HOST RESULT|CAPTURE|ENDPOINTS" "$HOST_LOG" || true
 echo "----- host arbitration -----"

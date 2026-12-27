@@ -102,7 +102,7 @@ traffic requires the actual journal binding to match the active Twin root.
 Application journal identity is captured at resource admission in a scene-free
 world; closing a Twin cannot reclassify its retained journal as Application.
 Stable journal identity alone cannot admit work from a previous mount. Prediction owns the
-interpolation, rollback, assembly, playback, visual-lead, and divergence buffers;
+interpolation, prediction, playback, visual-lead, and divergence buffers;
 `PredictionStateLifecycle` clears these on scene teardown and remote owner
 retirement while preserving configuration.
 `ReplicationOwnerRetired` is emitted by the owning mount, handshake connection,
@@ -235,7 +235,7 @@ world stays coherent. Everything is stamped in **M6** sim-ticks, never wall-cloc
 **Client tick T (running ~RTT/2 + jitter ahead, per M6):**
 1. **M6** sync clock to server, adjust local rate.
 2. **M4** admit local input atomically; committed receipts retain the sequence and control snapshot for prediction and wire capture.
-3. **M2** on snapshot: reconcile predicted state, or replay the owned assembly when rollback is explicitly enabled; push interpolated snapshots into their buffer.
+3. **M2** on snapshot: reconcile predicted state; push interpolated snapshots into their buffer.
 4. **M3** apply received commands in `OpId` order (idempotent via `OpId` dedupe); **M5** apply CRDT updates (any time, commutative).
 5. **M1** content is loaded at join / on content-edit — *never* per tick.
 6. **Render** (decoupled): interpolate **M2-Interpolated** at `now − interp_delay`; draw **M2-Predicted** at `now`; the Avian/BigSpace bridge projects the f64 physics pose into this client's grid/cell/local representation.
@@ -378,10 +378,7 @@ client; the client learns what was applied from the acknowledged sequence. An
 action the owner cannot commit (an unknown port, for example) ends that
 vessel's stream with a `network-control-frame` runtime error on the host and
 releases its controller holds; other vessels keep their streams. Releases use the reliable command channel and fence delayed older writes.
-Rollback consumes captured control channels and holds through that same owner;
-it does not restore unrelated pose or velocity inputs. Unsupported history with
-a different control surface rejects before mutation. Tick-delay scheduling
-remains separate transport design work.
+Tick-delay scheduling remains separate transport design work.
 
 Each action the host commits for a remote controller is appended to a recording
 session-input capture as a `network` producer record: the write or release, the
@@ -389,13 +386,6 @@ controller's session, the target and the fixed tick that consumed it, in the
 order every producer of that tick shares. The action's sequence in its stream
 is the record's correlation id. A refused action is not recorded, so the
 capture alone reproduces what remote controllers did to the endpoint.
-
-The opt-in replay (`replay_input_frames`) runs one solver step per physical
-tick of the recorded frames and borrows the live clocks for it: the generic,
-physics and substep clocks read the same afterwards, whether the replay
-completes or stops. It stops at the first frame the endpoint refuses and at the
-first terminal fault of the replayed exchange, before the solver integrates
-that tick, and it does not start in a faulted simulation.
 
 ### Live session delivery
 
@@ -432,8 +422,7 @@ that tick, and it does not start in a faulted simulation.
   vessel's waiting actions, fences its producer's earlier sequences, releases its
   controller holds, and emits a `network-control-frame` `RuntimeError`. Other
   vessels and the simulation continue. The producer's next action starts a new
-  stream. Only the client's own opt-in rollback replay holds physics when it
-  stops part-way, and only on that client.
+  stream.
 - **Unchanged poses are refreshed.** The per-peer snapshot diff sends a body when
   its pose or acknowledgement changed, and again when
   `NetworkTimingSettings::snapshot_refresh_secs` (spread up to half longer per body) has

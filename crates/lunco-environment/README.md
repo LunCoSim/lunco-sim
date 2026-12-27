@@ -122,8 +122,8 @@ The Avian projection updates the persistent `ConstantLinearAcceleration` vector
 exactly. A position-derived update bypasses the external-force change notification,
 including the final movement sample when a body falls asleep. Changed source
 fields retain normal wake notifications. External pose edits use native
-position/rotation wake detection. Native sleep thresholds, timers, integration,
-and rollback use their standard contracts.
+position/rotation wake detection. Native sleep thresholds, timers and integration
+use their standard contracts.
 The source is this crate's
 [`Gravity`](src/gravity_types.rs) resource:
 

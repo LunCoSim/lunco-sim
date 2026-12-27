@@ -551,7 +551,7 @@ pub struct PredictedDynamic;
 /// `SimComponent`-forced prop). Such a body must be excluded from *every*
 /// predicted set even if it is owned or in contact with something predicted, and
 /// always falls back to the interpolated proxy path. The discriminator is
-/// computability, not ownership (Gap C): predicting a cosim body would replay
+/// computability, not ownership (Gap C): predicting a cosim body would run
 /// physics the client can't reproduce, so it would diverge and rubber-band every
 /// snapshot. Stamped at the cosim takeover site (where a `SimComponent` is
 /// attached to a physics body, in `lunco-usd-sim`'s cosim install) and respected
@@ -729,7 +729,7 @@ impl PendingReplicatedSpawns {
     }
 }
 
-/// One ordered input action shared by live control and prediction replay.
+/// One ordered input action shared by live control and prediction.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PortControlAction {
     /// Atomically replace the named persistent controller levels.
@@ -741,8 +741,7 @@ pub enum PortControlAction {
 }
 
 /// One successfully applied vessel action and its complete controller levels.
-/// The snapshot lets replay remove levels established by a later frame before
-/// applying an earlier frame; authored-program layers retain their own owner.
+/// Authored-program layers retain their own owner.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InputFrame {
     pub seq: u32,
@@ -750,8 +749,6 @@ pub struct InputFrame {
     pub producer: SessionId,
     pub action: PortControlAction,
     pub control_levels: Vec<(String, f64)>,
-    /// Declared/enrolled control input values, including their unheld baselines.
-    pub input_values: Vec<(String, f64)>,
 }
 
 /// A co-simulation owner has committed one client control action. Network
@@ -793,7 +790,7 @@ pub struct VesselInputLog {
 
 /// Client-side unacked input logs keyed by [`lunco_core::GlobalEntityId`] raw `u64`.
 /// Populated only for vessels this peer owns + predicts (`OwnedLocally`); the
-/// reconcile drops acked frames and replays the rest over the owned avian body.
+/// reconcile drops acked frames.
 /// Empty on host/standalone.
 #[derive(Resource, Default)]
 pub struct OwnedInputLog(pub HashMap<u64, VesselInputLog>);
@@ -801,7 +798,7 @@ pub struct OwnedInputLog(pub HashMap<u64, VesselInputLog>);
 /// Semantic input admitted at a fixed-step boundary for whole-session capture.
 ///
 /// This stream has a different lifetime and record shape from
-/// [`OwnedInputLog`], which exists only for per-vessel prediction rollback.
+/// [`OwnedInputLog`], which exists only for per-vessel prediction.
 /// Session records retain stable identities and semantic names rather than ECS
 /// entity bits or controller-local masks.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1928,7 +1925,7 @@ pub enum SessionInputStreamState {
 /// Bounded append-only capture of admitted whole-session input records.
 ///
 /// This is separate from [`OwnedInputLog`]: the latter is a rolling network
-/// rollback buffer of resolved vessel port writes, while this stream retains
+/// buffer of unacknowledged vessel port writes, while this stream retains
 /// semantic inputs for recording and replay.
 #[derive(Resource, Debug, Default)]
 pub struct SessionInputStream {
@@ -2157,9 +2154,9 @@ pub fn admit_input_sequence(highest: u32, seq: u32) -> Result<(), String> {
 }
 
 /// Number of leading frames that belong to one physical tick. The producer runs
-/// all actions of a tick before one physics step, so the host and the prediction
-/// replay do the same. A frame without a tick (`0`) stands alone.
-pub fn physical_tick_len<'a>(frames: impl IntoIterator<Item = &'a InputFrame>) -> usize {
+/// all actions of a tick before one physics step, so the host
+/// does the same. A frame without a tick (`0`) stands alone.
+fn physical_tick_len<'a>(frames: impl IntoIterator<Item = &'a InputFrame>) -> usize {
     let mut frames = frames.into_iter();
     let Some(first) = frames.next() else {
         return 0;
@@ -2996,7 +2993,6 @@ mod tests {
             tick: u64::from(seq),
             producer: A,
             action: super::PortControlAction::Writes(writes.clone()),
-            input_values: writes.clone(),
             control_levels: writes,
         }
     }
@@ -3585,7 +3581,6 @@ mod tests {
                 producer: A,
                 action: super::PortControlAction::ReleasePort("force_x".into()),
                 control_levels: Vec::new(),
-                input_values: Vec::new(),
             },
         )
         .unwrap();

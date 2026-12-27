@@ -40,15 +40,14 @@ replication runtime; the deployment guide owns service and TLS facts.
   The bounded smoke harness reserves its QUIC port and the following two API
   ports, verifies process ownership, and verifies release when both peers exit.
   It covers shared-client batch rejection, undeclared wire-batch refusal, ordered writes and reliable release,
-  delayed/invalid packet refusal, and replay preservation of authoritative state.
+  and delayed/invalid packet refusal.
   The host records a session-input capture for the whole run and must reproduce
   the driven rover's position from its records alone. The run also covers two
   partial writes of one tick, an endpoint deleted with input queued for it
   while another rover keeps being driven, a host takeover without an avatar
   link, a late packet of the client's earlier possession, a host that ticks at
-  a third of its client's rate, a final write whose first send is dropped, and
-  the prediction replay (completed, refused and faulted) with
-  `LUNCO_ROLLBACK=1` on the client. The client logs `[test] RESULT: PASS` and
+  a third of its client's rate, and a final write whose first send is dropped.
+  The client logs `[test] RESULT: PASS` and
   the host `[test] HOST RESULT: PASS`.
   The harness commits an empty scene through the shared Clear lifecycle before
   creating runtime fixtures, so session inputs have a real scene generation.

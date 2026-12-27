@@ -399,15 +399,15 @@ pub fn compute_local_gravity(
 
 /// Projects the cached [`LocalGravity`] vector onto Avian's standard
 /// [`ConstantLinearAcceleration`] component. The component is consumed by
-/// Avian's own integrator, so gravity is applied in live physics and rollback
-/// alike without force-accumulator bookkeeping or a per-tick wake-up.
+/// Avian's own integrator, so gravity is applied
+/// without force-accumulator bookkeeping or a per-tick wake-up.
 ///
 /// Every consumer reads the shared `LocalGravity` sample. A moving body
 /// samples its position-dependent field without publishing an external-force
 /// change to Avian's wake observer, including the final motion sample when a body
 /// falls asleep. Source changes retain the standard notification. External pose
 /// changes have their own native wake detection. The exact acceleration is always
-/// available to the native integrator, including rollback.
+/// available to the native integrator.
 pub fn sync_local_gravity_to_avian(
     mut commands: Commands,
     mut changed: Query<

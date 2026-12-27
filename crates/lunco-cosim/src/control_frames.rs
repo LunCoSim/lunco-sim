@@ -4,26 +4,19 @@ use super::*;
 use lunco_command_contracts::SessionId;
 use lunco_core_session::{InputFrame, PortControlAction, PortControlCommitted};
 
+/// The entity of every stable identity; `None` for one that several entities carry.
 #[derive(Resource, Default)]
-pub(super) struct FrameInputCache {
-    entries: std::collections::HashMap<
-        Entity,
-        (
-            u64,
-            u64,
-            Vec<(String, lunco_port_core::ports::ResolvedPort)>,
-        ),
-    >,
-    identities_valid: bool,
+pub(super) struct ControlTargetIdentities {
+    valid: bool,
     identities: std::collections::HashMap<GlobalEntityId, Option<Entity>>,
 }
-impl lunco_core::SceneResource for FrameInputCache {}
+impl lunco_core::SceneResource for ControlTargetIdentities {}
 
-pub(super) fn invalidate_frame_identities<E: bevy::ecs::event::EventPattern>(
+pub(super) fn invalidate_control_targets<E: bevy::ecs::event::EventPattern>(
     _trigger: On<E>,
-    mut cache: ResMut<FrameInputCache>,
+    mut cache: ResMut<ControlTargetIdentities>,
 ) {
-    cache.identities_valid = false;
+    cache.valid = false;
 }
 
 fn stable_target_id(
@@ -31,8 +24,8 @@ fn stable_target_id(
     target: Entity,
     operation: &str,
 ) -> Result<GlobalEntityId, String> {
-    world.resource_scope(|world, mut cache: Mut<FrameInputCache>| {
-        if !cache.identities_valid {
+    world.resource_scope(|world, mut cache: Mut<ControlTargetIdentities>| {
+        if !cache.valid {
             cache.identities.clear();
             for entity in world.iter_entities() {
                 if let Some(&gid) = entity.get::<GlobalEntityId>() {
@@ -43,7 +36,7 @@ fn stable_target_id(
                         .or_insert(Some(entity.id()));
                 }
             }
-            cache.identities_valid = true;
+            cache.valid = true;
         }
         let gid = world
             .get::<GlobalEntityId>(target)
@@ -56,99 +49,6 @@ fn stable_target_id(
             ));
         }
         Ok(gid)
-    })
-}
-
-pub(super) fn retire_frame_inputs(world: &mut bevy::ecs::world::DeferredWorld, entity: Entity) {
-    if let Some(mut cache) = world.get_resource_mut::<FrameInputCache>() {
-        cache.entries.remove(&entity);
-    }
-}
-
-pub(super) fn retire_frame_identity(
-    trigger: On<Remove<GlobalEntityId>>,
-    mut cache: ResMut<FrameInputCache>,
-) {
-    cache.identities_valid = false;
-    cache.entries.remove(&trigger.entity);
-}
-
-/// Resolve only the declared control vocabulary and explicitly controlled ports.
-/// The native backend's unrelated writable state is not a replay baseline.
-/// Name enumeration follows topology/hold membership or a new action endpoint;
-/// continuous capture samples the cached readable control slots.
-fn input_values(
-    world: &mut World,
-    registry: &lunco_port_core::ports::PortRegistry,
-    target: Entity,
-    action: &PortControlAction,
-) -> Result<Vec<(String, f64)>, String> {
-    let revision = world
-        .resource::<lunco_port_core::ports::PortTopologyRevision>()
-        .0;
-    let membership = world.resource::<PortHolds>().membership_revision();
-    let requested = match action {
-        PortControlAction::Writes(writes) => writes.as_slice(),
-        _ => &[],
-    };
-    world.resource_scope(|world, mut cache: Mut<FrameInputCache>| {
-        let rebuild = cache
-            .entries
-            .get(&target)
-            .is_none_or(|(observed, held, inputs)| {
-                *observed != revision
-                    || *held != membership
-                    || requested.iter().any(|(name, _)| {
-                        inputs
-                            .binary_search_by(|(known, _)| known.cmp(name))
-                            .is_err()
-                    })
-            });
-        if rebuild {
-            let mut names = cache
-                .entries
-                .get(&target)
-                .into_iter()
-                .flat_map(|(_, _, inputs)| inputs.iter().map(|(name, _)| name.clone()))
-                .collect::<Vec<_>>();
-            if let Some(inputs) = world.get::<lunco_port_core::InputPorts>(target) {
-                names.extend(inputs.values.keys().map(str::to_owned));
-            }
-            if let Some(binding) = world.get::<lunco_control_core::ControlBinding>(target) {
-                names.extend(binding.ports().map(str::to_owned));
-            }
-            names.extend(
-                world
-                    .resource::<PortHolds>()
-                    .control_levels(target)
-                    .into_iter()
-                    .map(|(name, _)| name),
-            );
-            names.extend(requested.iter().map(|(name, _)| name.clone()));
-            names.sort();
-            names.dedup();
-            let mut inputs = Vec::with_capacity(names.len());
-            for name in names {
-                let resolved = registry
-                    .resolve_input_read(world, target, &name)
-                    .ok_or_else(|| {
-                        format!("prediction requires a readable control input owner for '{name}'")
-                    })?;
-                inputs.push((name, resolved));
-            }
-            cache.entries.insert(target, (revision, membership, inputs));
-        }
-        cache.entries[&target]
-            .2
-            .iter()
-            .map(|(name, resolved)| {
-                let value = registry
-                    .read_resolved(world, target, resolved)
-                    .filter(|value| value.is_finite())
-                    .ok_or_else(|| format!("prediction input '{name}' has no finite sample"))?;
-                Ok((name.clone(), value))
-            })
-            .collect()
     })
 }
 
@@ -264,30 +164,18 @@ pub(super) fn commit_local_action(
         } else {
             tick
         };
-        let mut values = input_values(world, registry, target, &action)?;
-        if let PortControlAction::Writes(writes) = &action {
-            for (name, value) in writes {
-                let index = values
-                    .binary_search_by(|(known, _)| known.cmp(name))
-                    .map_err(|_| {
-                        format!("control input '{name}' is absent from its prepared capture")
-                    })?;
-                values[index].1 = *value;
-            }
-        }
-        Some((gid.get(), producer, seq, tick, values))
+        Some((gid.get(), producer, seq, tick))
     } else {
         None
     };
     commit_action(world, registry, target, prepared_action, program)?;
-    if let Some((gid, producer, seq, tick, input_values)) = prepared_frame {
+    if let Some((gid, producer, seq, tick)) = prepared_frame {
         let frame = InputFrame {
             seq,
             tick,
             producer,
             action,
             control_levels: world.resource::<PortHolds>().control_levels(target),
-            input_values,
         };
         let mut log = world.resource_mut::<lunco_core_session::OwnedInputLog>();
         let entry = log.0.entry(gid).or_default();
@@ -343,7 +231,6 @@ pub(super) fn buffer_network_action(
                 producer,
                 action,
                 control_levels: Vec::new(),
-                input_values: Vec::new(),
             },
         )
 }
@@ -435,60 +322,6 @@ fn capture_network_action(world: &mut World, target: GlobalEntityId, frame: &Inp
     }
 }
 
-/// Restore a recorded controller snapshot atomically before replaying its action.
-/// Future controller levels are removed; authored-program holds are preserved
-/// except where the recorded explicit release addresses them.
-pub fn replay_control_frame(
-    world: &mut World,
-    target: Entity,
-    frame: &InputFrame,
-) -> Result<(), String> {
-    let gid = stable_target_id(world, target, "replayed control frame")?;
-    if !world
-        .resource::<lunco_core_session::SessionRegistry>()
-        .owns(frame.producer, gid.get())
-    {
-        return Err("replayed input producer no longer controls this endpoint".into());
-    }
-    let registry = world
-        .resource::<lunco_port_core::ports::PortRegistry>()
-        .clone();
-    super::validate_port_input_target_state(world, target).map_err(|(message, _)| message)?;
-    let current_inputs = input_values(world, &registry, target, &frame.action)?;
-    if current_inputs
-        .iter()
-        .map(|(name, _)| name)
-        .ne(frame.input_values.iter().map(|(name, _)| name))
-    {
-        return Err("replayed control frame belongs to a different input surface".into());
-    }
-    // Validate the complete snapshot and held intents before changing either.
-    if !frame.control_levels.is_empty() {
-        super::validate_port_input_writes(world, &registry, target, &frame.control_levels)?;
-    }
-    let prepared = if frame.input_values.is_empty() {
-        Vec::new()
-    } else {
-        super::validate_port_input_writes(world, &registry, target, &frame.input_values)?
-    };
-    super::commit_prepared_port_input_writes(
-        world,
-        &registry,
-        prepared,
-        false,
-        Some((target, &frame.control_levels)),
-    )
-    .map_err(|(message, _)| message)?;
-    match &frame.action {
-        PortControlAction::ReleasePort(name) => {
-            world.resource_mut::<PortHolds>().release(target, name);
-        }
-        PortControlAction::ReleaseControl => world.resource_mut::<PortHolds>().clear_entity(target),
-        PortControlAction::Writes(_) => {}
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,7 +331,7 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<PortHolds>();
         world.init_resource::<CosimDiagnostics>();
-        world.init_resource::<FrameInputCache>();
+        world.init_resource::<ControlTargetIdentities>();
         world.init_resource::<lunco_port_core::ports::PortTopologyRevision>();
         world.init_resource::<lunco_core_session::OwnedInputLog>();
         world.init_resource::<lunco_core_session::SessionRegistry>();
@@ -584,7 +417,7 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<PortHolds>();
         world.init_resource::<CosimDiagnostics>();
-        world.init_resource::<FrameInputCache>();
+        world.init_resource::<ControlTargetIdentities>();
         world.init_resource::<lunco_port_core::ports::PortTopologyRevision>();
         world.init_resource::<lunco_core_session::OwnedInputLog>();
         world.init_resource::<lunco_core_session::SessionRegistry>();
@@ -670,85 +503,6 @@ mod tests {
         assert_eq!(
             frames.iter().map(|frame| frame.seq).collect::<Vec<_>>(),
             [1, 2, 3]
-        );
-        let authoritative_position = bevy::math::DVec3::new(70.0, 80.0, 90.0);
-        let authoritative_velocity = Vec3::new(9.0, 8.0, 7.0);
-        world
-            .get_mut::<avian3d::prelude::Position>(target)
-            .unwrap()
-            .0 = authoritative_position;
-        world
-            .get_mut::<avian3d::prelude::LinearVelocity>(target)
-            .unwrap()
-            .0 = authoritative_velocity;
-        assert_eq!(
-            frames[0]
-                .input_values
-                .iter()
-                .map(|(name, _)| name.as_str())
-                .collect::<Vec<_>>(),
-            ["steer", "throttle"]
-        );
-        replay_control_frame(&mut world, target, &frames[0]).unwrap();
-        assert_eq!(
-            world.get::<avian3d::prelude::Position>(target).unwrap().0,
-            authoritative_position,
-            "control replay must not replace authoritative pose"
-        );
-        assert_eq!(
-            world
-                .get::<avian3d::prelude::LinearVelocity>(target)
-                .unwrap()
-                .0,
-            authoritative_velocity,
-            "control replay must not replace authoritative velocity"
-        );
-        assert_eq!(
-            world
-                .get::<lunco_port_core::InputPorts>(target)
-                .unwrap()
-                .cmd("steer"),
-            0.0,
-            "a future partial input cannot leak into replay"
-        );
-        assert_eq!(world.resource::<PortHolds>().get(target, "steer"), None);
-        assert_eq!(
-            world.resource::<PortHolds>().get(target, "throttle"),
-            Some(0.25)
-        );
-        replay_control_frame(&mut world, target, &frames[1]).unwrap();
-        assert_eq!(
-            world
-                .get::<lunco_port_core::InputPorts>(target)
-                .unwrap()
-                .cmd("steer"),
-            0.5
-        );
-        replay_control_frame(&mut world, target, &frames[2]).unwrap();
-        assert_eq!(world.resource::<PortHolds>().get(target, "throttle"), None);
-        assert_eq!(
-            world.resource::<PortHolds>().get(target, "steer"),
-            Some(0.5)
-        );
-        assert_eq!(
-            world
-                .get::<lunco_port_core::InputPorts>(target)
-                .unwrap()
-                .cmd("throttle"),
-            0.25,
-            "release preserves the endpoint until propagation"
-        );
-        let before = world.resource::<PortHolds>().snapshot();
-        let mut invalid = frames[0].clone();
-        invalid.input_values.push(("missing".into(), 1.0));
-        assert!(replay_control_frame(&mut world, target, &invalid).is_err());
-        assert_eq!(world.resource::<PortHolds>().snapshot(), before);
-        assert_eq!(
-            world
-                .get::<lunco_port_core::InputPorts>(target)
-                .unwrap()
-                .cmd("steer"),
-            0.5
         );
     }
 }

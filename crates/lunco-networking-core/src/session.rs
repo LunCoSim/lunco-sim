@@ -34,7 +34,7 @@ use std::collections::HashMap;
 /// they used to promote outright — cosim/opaque ([`lunco_core_session::NotPredictable`]),
 /// articulated ([`lunco_core_session::ArticulatedVehicle`], which flips if made Dynamic),
 /// owned, and static bodies are all excluded there. Removed when this peer
-/// possesses the body (the input-replay [`lunco_core_session::OwnedLocally`] path takes
+/// possesses the body (the input-matched [`lunco_core_session::OwnedLocally`] path takes
 /// over). Client-only; stamped and read only by this crate's prediction systems.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct ContactPredictable;

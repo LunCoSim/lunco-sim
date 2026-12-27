@@ -1,4 +1,4 @@
-//! Pure predict-own reconciliation decision (D2, input-replay model).
+//! Pure predict-own reconciliation decision (D2, input-matched model).
 //!
 //! The owned, locally-predicted body records its post-step pose each tick keyed
 //! by the input `seq` it applied. When a server snapshot acks a `seq`, we compare
