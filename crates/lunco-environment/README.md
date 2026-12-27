@@ -12,7 +12,10 @@ f64 gravity values and publish demanded unit direction triplets through ordinary
 co-simulation outputs. `SunState` retains direct-normal physical irradiance
 separately from render lux. The terrain-surface owner publishes demanded sampled
 visibility and irradiance; see the [physical illumination contract](../../docs/architecture/terrain-layered-rendering.md).
-**Designed to grow into:** atmosphere, celestial eclipse geometry,
+**Light of the air:** `air` owns the parameters of a body's atmosphere and computes
+its sky and the sunlight below it; `sky` holds what the scene shows now.
+
+**Designed to grow into:** air density and pressure, celestial eclipse geometry,
 magnetic field, ambient temperature — anything else that varies with position
 and body.
 

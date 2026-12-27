@@ -1,0 +1,5 @@
+name = "sky_path_traced"
+version = "0.1.0"
+
+[settings]
+"render.backend" = "path_tracer"

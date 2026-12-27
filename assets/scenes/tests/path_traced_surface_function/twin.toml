@@ -1,0 +1,5 @@
+name = "path_traced_surface_function"
+version = "0.1.0"
+
+[settings]
+"render.backend" = "path_tracer"

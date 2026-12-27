@@ -91,6 +91,12 @@ from the sum; connected or time-varying inputs reject document authoring before
 any edits. Run `scripts/api/test_native_activity.py --port <free-port>` for the
 production Rhai checks on ambient edits, mount scope, prim retyping and activation.
 
+A scene on the Earth references `lunco://lighting/earth_sky.usda` for its sky; do
+not write a sky shader in a Twin. Query `ReadSky` first when it looks wrong: it
+gives the reason for no sky, or height, Sun elevation, luminance and the Sun's
+remaining light. Then check the exposure (EV100 14 to 15 by day). See
+[the sky of a body with air](../../docs/architecture/50-usd-driven-visuals.md#the-sky-of-a-body-with-air).
+
 Use native WESL (`.wesl`) imports and conditional attributes. Check a shader, or
 every shader of a scene, with `luncosim --validate <path>`: it compiles them and
 names file, line and reason. The live `ValidateAsset` query checks syntax only.

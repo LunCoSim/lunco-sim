@@ -2462,6 +2462,7 @@ fn status_progress_visible_for_scene_lifecycle(
                 lunco_status_core::status_bus::TERRAIN_SOURCE,
                 lunco_status_core::status_bus::TERRAIN_DERIVED_SOURCE,
                 lunco_status_core::status_bus::SCENE_VISUAL_SOURCE,
+                lunco_status_core::status_bus::DOME_SOURCE,
             ]
             .contains(&event.source))
 }

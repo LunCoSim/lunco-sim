@@ -382,6 +382,22 @@
     "assets/scenes/tests/path_traced_smoke/path_traced_smoke.usda": [
      "/SmokeTest/Looks/Gas/Shader.info:wesl:sourceAsset"
     ],
+    "assets/scenes/tests/path_traced_surface_function/path_traced_surface_function.usda": [
+     "/SurfaceTest/Looks/Cells/Shader.info:wesl:sourceAsset",
+     "/SurfaceTest/Looks/Function/Shader.info:wesl:sourceAsset",
+     "/SurfaceTest/Looks/Glow/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/scenes/tests/path_traced_surface_rays/path_traced_surface_rays.usda": [
+     "/SurfaceTest/Looks/Glow/Shader.info:wesl:sourceAsset",
+     "/SurfaceTest/Looks/GlowBall/Shader.info:wesl:sourceAsset",
+     "/SurfaceTest/Looks/Holed/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/scenes/tests/path_traced_surface_refused/path_traced_surface_refused.usda": [
+     "/SurfaceRefused/Looks/BlockReader/Shader.info:wesl:sourceAsset",
+     "/SurfaceRefused/Looks/Fine/Shader.info:wesl:sourceAsset",
+     "/SurfaceRefused/Looks/PixelWidth/Shader.info:wesl:sourceAsset",
+     "/SurfaceRefused/Looks/Undeclared/Shader.info:wesl:sourceAsset"
+    ],
     "assets/scenes/tests/path_traced_uniform_medium/path_traced_uniform_medium.usda": [
      "/UniformMedium/Looks/Absorb1/Shader.info:wesl:sourceAsset",
      "/UniformMedium/Looks/Absorb2/Shader.info:wesl:sourceAsset",
@@ -397,6 +413,11 @@
     ],
     "assets/scenes/tests/plume_field_contract.usda": [
      "/PlumeFieldContract/Looks/Noise/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/scenes/tests/raster_surface_function/raster_surface_function.usda": [
+     "/SurfaceTest/Looks/Cells/Shader.info:wesl:sourceAsset",
+     "/SurfaceTest/Looks/Function/Shader.info:wesl:sourceAsset",
+     "/SurfaceTest/Looks/Glow/Shader.info:wesl:sourceAsset"
     ],
     "assets/scenes/tests/regolith_detail_edges.usda": [
      "/RegolithDetailEdges/Looks/Detail/Shader.info:wesl:sourceAsset"

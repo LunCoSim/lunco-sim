@@ -7,7 +7,7 @@
 //! statement that caused it. The renderer uses it to explain a failed
 //! pipeline, and `luncosim --validate` to check a shader without a GPU.
 
-use crate::medium_fields::check_medium_functions;
+use crate::traced_functions::check_traced_functions;
 use bevy::asset::AssetId;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::shader::{Shader, ShaderDefVal, ShaderImport, ShaderResolver, Source};
@@ -93,14 +93,18 @@ impl ShaderLibrary {
         self.compile_checked(id, definitions, |_| Ok(()))
     }
 
-    /// [`compile`](Self::compile), and refuse a shader whose functions read a
-    /// buffer, texture or other resource.
-    pub(crate) fn compile_without_resources(
+    /// [`compile`](Self::compile), and refuse a shader whose functions a ray
+    /// cannot call: they read a buffer, texture or other resource, or compare
+    /// neighbouring pixels.
+    pub(crate) fn compile_for_ray(
         &self,
         id: AssetId<Shader>,
         definitions: &[ShaderDefVal],
     ) -> Result<(), ShaderCompileError> {
-        self.compile_checked(id, definitions, refuse_resources)
+        self.compile_checked(id, definitions, |module| {
+            refuse_resources(module)?;
+            refuse_derivatives(module)
+        })
     }
 
     fn compile_checked(
@@ -155,7 +159,7 @@ impl ShaderLibrary {
         let composed = wesl::compile(&main, &options, &resolver)
             .map_err(|error| self.compose_error(shader, &modules, error))?;
         let text = composed.to_string();
-        let Err((offset, reason)) = check_wgsl(&text).and_then(|module| accept(&module)) else {
+        let Err((offset, reason)) = check_wgsl(&text, accept) else {
             return Ok(());
         };
         let (file, line) = offset
@@ -343,7 +347,7 @@ pub fn check_shaders(
                     .map_err(|error| error.to_string())
                     .and_then(|()| match assets.get(*id) {
                         // No pipeline of the scene compiles these functions.
-                        Some(shader) => check_medium_functions(&mut library, shader),
+                        Some(shader) => check_traced_functions(&mut library, shader),
                         None => Ok(()),
                     })
                     .err()?,
@@ -495,8 +499,30 @@ fn refuse_resources(module: &naga::Module) -> Result<(), WgslError> {
     ))
 }
 
-/// Parse and validate WGSL.
-fn check_wgsl(text: &str) -> Result<naga::Module, WgslError> {
+/// Naga refuses a derivative outside a fragment stage without its place.
+fn refuse_derivatives(module: &naga::Module) -> Result<(), WgslError> {
+    let entry_points = module.entry_points.iter().map(|entry| &entry.function);
+    let functions = module.functions.iter().map(|(_, function)| function);
+    let Some(span) = functions.chain(entry_points).find_map(|function| {
+        let mut expressions = function.expressions.iter();
+        let (derivative, _) = expressions
+            .find(|(_, expression)| matches!(expression, naga::Expression::Derivative { .. }))?;
+        Some(function.expressions.get_span(derivative))
+    }) else {
+        return Ok(());
+    };
+    Err((
+        span.to_range().map(|range| range.start),
+        "a ray has no neighbouring pixels, so the function may not use dpdx, dpdy or fwidth; a surface reads `footprint_m` and `uv_footprint` of its SurfacePoint".to_owned(),
+    ))
+}
+
+/// Parse and validate WGSL. `accept` sees the module before the validation,
+/// whose reasons are more general.
+fn check_wgsl(
+    text: &str,
+    accept: impl Fn(&naga::Module) -> Result<(), WgslError>,
+) -> Result<(), WgslError> {
     let module = naga::front::wgsl::parse_str(text).map_err(|error| {
         let offset = error
             .labels()
@@ -504,6 +530,7 @@ fn check_wgsl(text: &str) -> Result<naga::Module, WgslError> {
             .map(|range| range.start);
         (offset, error.message().to_owned())
     })?;
+    accept(&module)?;
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::all(),
@@ -525,7 +552,7 @@ fn check_wgsl(text: &str) -> Result<naga::Module, WgslError> {
         }
         (offset, reason)
     })?;
-    Ok(module)
+    Ok(())
 }
 
 /// The error without the diagnostics that wrap it.

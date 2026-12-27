@@ -142,6 +142,9 @@
 //       every prim with `VolumeLightAPI`. `volume` as above, of the prim itself.
 //       `authored_inputs` holds the names of its own `inputs:` that are authored.
 //
+//   facts.atmospheres[] #{ path, type, body_id, textured }
+//       every prim with `LunCoAtmosphereAPI`; `body_id` is () when malformed.
+//
 //   facts.site_gravity_anchors[] #{ path, body_id, body_valid }
 //       explicit root site anchors; an omitted body ID uses the runtime Moon
 //       default. facts.celestial_bodies[] #{ path, body_id, body_id_valid }
@@ -506,6 +509,7 @@ fn lint_usd(facts) {
     for f in sight_line_contract(facts) { out.push(f); }
     for f in stand_in_light_contract(facts) { out.push(f); }
     for f in volume_light_contract(facts) { out.push(f); }
+    for f in atmosphere_contract(facts) { out.push(f); }
     for f in direction_consumer_contract(facts) { out.push(f); }
     for f in connection_contract(facts) { out.push(f); }
     for f in runtime_connection_contract(facts) { out.push(f); }
@@ -1227,6 +1231,43 @@ fn volume_light_contract(facts) {
             out.push(finding("volume-light-input-unread", "warn", light.path,
                 "a volume light authors `" + name + "`, which no renderer reads: the emission of its material is the light. Set the emission there."));
         }
+    }
+    out
+}
+
+/// `LunCoAtmosphereAPI` makes a DomeLight the sky of a body. The sky needs the
+/// scene's site for its height and vertical, and the site must be on that body.
+/// A sky asset that is the root prim itself waits for the scene that uses it.
+fn atmosphere_contract(facts) {
+    let out = [];
+    let root = if facts.stage.default_prim == () { "" } else { "/" + facts.stage.default_prim };
+    let domes = facts.atmospheres.filter(|air| air.type == "DomeLight");
+    for air in facts.atmospheres {
+        if air.type != "DomeLight" {
+            out.push(finding("sky-not-a-dome", "error", air.path,
+                "`LunCoAtmosphereAPI` is applied to a prim that is no DomeLight, so nothing shows the sky. Apply it to a DomeLight."));
+            continue;
+        }
+        if air.textured {
+            out.push(finding("sky-with-texture", "error", air.path,
+                "the dome has both `LunCoAtmosphereAPI` and `inputs:texture:file`. A sky is an image or computed air: remove one."));
+        }
+        if air.path == root { continue; }
+        if facts.site_gravity_anchors.len() == 0 {
+            out.push(finding("sky-without-site", "warn", air.path,
+                "the scene does not say where it lies, so it gets no sky. Apply `LunCoAnchorAPI` to the root prim and author its body, latitude and longitude."));
+            continue;
+        }
+        let site = facts.site_gravity_anchors[0];
+        if site.body_id != air.body_id {
+            out.push(finding("sky-of-another-body", "warn", air.path,
+                "the site is on body " + site.body_id.to_string() + " and the air belongs to body " + air.body_id.to_string()
+                + ", so the scene gets no sky. Remove the dome, or correct `lunco:anchor:body`."));
+        }
+    }
+    if domes.len() > 1 {
+        out.push(finding("sky-ambiguous", "warn", domes[1].path,
+            "more than one dome applies `LunCoAtmosphereAPI`, so the scene gets no sky. Keep one."));
     }
     out
 }

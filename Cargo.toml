@@ -612,6 +612,13 @@ opt-level = 3
 [profile.dev.package.lunco-luncosim-simulation]
 opt-level = 3
 
+# The sky of a body with air: tables and a cubemap on the CPU.
+[profile.dev.package.lunco-environment]
+opt-level = 3
+
+[profile.dev.package.lunco-usd-bevy-light]
+opt-level = 3
+
 # Fixed-cycle scheduling and its workspace-owned numerical/input consumers.
 # The dependency wildcard excludes these callers and their monomorphizations.
 [profile.dev.package.lunco-time]
@@ -739,7 +746,7 @@ bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "b29550ff050b7355
 bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "994611cd8cf2d286958a14daa1047622fafa436f" }
 bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "4cea221a4792adb3922abffd522b5c779b5b5c0f" }
 # Native forward composition and demand-driven raytracing acceleration structures.
-bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "b15da23a692725d8f8d40f9cd844f485c77a8218" }
+bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "f4f987c86a3b56ecadfec8f3c13859fa33d54298" }
 # Orders the Flair style recalculation set after Bevy UI propagation; mixed-unit
 # `calc()`, `min()`, `max()` and `clamp()` lengths parse to `Val::Calc`.
 bevy_flair_style = { git = "https://github.com/LunCoSim/bevy_flair", rev = "9e8601ecbbee28b7b965400c2b7067a59aa87f57" }

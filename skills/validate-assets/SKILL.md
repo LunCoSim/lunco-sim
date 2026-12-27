@@ -411,8 +411,10 @@ The USD rules include:
   `joint-drive-negative-damping`, `joint-armature-invalid`,
   `invalid-gear-drive`, `invalid-network-synthesizer`,
   `light-stands-for-missing`, `light-stands-for-not-a-volume`,
-  `light-stands-for-ambiguous`, `volume-light-not-a-volume`;
-- **warn**: `volume-light-input-unread`, `dynamic-body-no-collider`, `mass-outside-any-body`,
+  `light-stands-for-ambiguous`, `volume-light-not-a-volume`,
+  `sky-not-a-dome`, `sky-with-texture`;
+- **warn**: `sky-without-site`, `sky-of-another-body`, `sky-ambiguous`,
+  `volume-light-input-unread`, `dynamic-body-no-collider`, `mass-outside-any-body`,
   `inertia-principal-axes-unpaired`, `shape-under-shape`,
   `kind-outside-model-hierarchy`, `lunco-property-undeclared`,
   `axle-inertia-too-small` (info when the axle only rings).

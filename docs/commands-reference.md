@@ -3172,8 +3172,8 @@ actually call, with the fields the deserializer actually accepts. See the
 
  The frame is read back from the GPU after this command returns. The result
  arrives as the event `viewport.image.measured` with `request`, `width`,
- `height`, `mean_luma`, `max_luma`, `lit_count`, `lit_fraction` and, when
- any pixel is lit, `lit_bbox` (`[x, y, w, h]` within the region). A failed
+ `height`, `mean_luma`, `mean_rgb` (`[r, g, b]` of the sRGB-encoded
+ channels), `max_luma`, `lit_count`, `lit_fraction` and, when any pixel is lit, `lit_bbox` (`[x, y, w, h]` within the region). A failed
  measurement publishes `viewport.image.failed` with `request` and `error`.
  Luma is display-referred Rec. 709 of the sRGB-encoded pixels, in `0..=1`.
  One capture of the window runs at a time; a request made while another is

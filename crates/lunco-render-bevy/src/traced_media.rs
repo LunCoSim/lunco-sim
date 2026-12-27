@@ -20,7 +20,7 @@ use lunco_materials::{
 use std::ops::Range;
 
 use crate::ShaderMaterial;
-use crate::medium_fields::MediumField;
+use crate::traced_functions::TracedFunction;
 
 /// The largest optical depth along the longest line through one even medium.
 /// Light that scatters in a thicker one mostly ends at the path tracer's limit
@@ -52,7 +52,7 @@ pub(crate) fn admit_medium(
     look: &ShaderLook,
     source: Option<&ShaderLookSourceInterface>,
     material: &ShaderMaterial,
-    field: MediumField,
+    field: TracedFunction,
     transform: &GlobalTransform,
 ) -> Result<MediumAdmission, String> {
     let declares =
@@ -73,7 +73,7 @@ pub(crate) fn admit_medium(
         return Ok(MediumAdmission::Pending);
     };
     // Its error names the line, so it comes before the general one.
-    if function && let MediumField::Broken(problem) = field {
+    if function && let TracedFunction::Broken(problem) = field {
         return Err(problem);
     }
     if !source.source_valid {
@@ -103,7 +103,7 @@ pub(crate) fn admit_medium(
     let bound = MediumBound::from_params(scalar(BOUND_SHAPE_PARAM)?, vector(BOUND_HALF_PARAM)?)
         .ok_or_else(|| missing(BOUND_SHAPE_PARAM))?;
     let content = if function {
-        let MediumField::Ready(kind) = field else {
+        let TracedFunction::Ready(kind) = field else {
             return Ok(MediumAdmission::Pending);
         };
         if transform.affine().matrix3.determinant() == 0.0 {
@@ -243,6 +243,12 @@ pub(crate) fn overrun_problem(
         };
         return Some(format!("{} {problem}", name(index)));
     }
+    if overruns.cut_outs > 0 {
+        return Some(format!(
+            "{} paths of the path tracer met more than 64 holes of surface shaders on one ray, so the picture lacks their light: hide some of those surfaces",
+            overruns.cut_outs
+        ));
+    }
     (overruns.field_evaluations > 0).then(|| {
         format!(
             "{} paths of the path tracer ended after 4096 calls of medium shaders, so the picture lacks their light: lower the extinction of the media, or return a closer medium_majorant",
@@ -321,7 +327,7 @@ mod tests {
             &volume(),
             Some(&source()),
             &material(values(bound, extinction)),
-            MediumField::Pending,
+            TracedFunction::Pending,
             &transform.into(),
         )
     }
@@ -339,7 +345,7 @@ mod tests {
                 &volume(),
                 Some(&source()),
                 &material,
-                MediumField::Pending,
+                TracedFunction::Pending,
                 &still
             ),
             Ok(MediumAdmission::Medium(RaytracingMedium {
@@ -359,7 +365,7 @@ mod tests {
             &light,
             Some(&source()),
             &material,
-            MediumField::Pending,
+            TracedFunction::Pending,
             &still,
         );
         assert!(
@@ -367,7 +373,7 @@ mod tests {
             "{admitted:?}"
         );
         assert_eq!(
-            admit_medium(&volume(), None, &material, MediumField::Pending, &still),
+            admit_medium(&volume(), None, &material, TracedFunction::Pending, &still),
             Ok(MediumAdmission::Pending)
         );
     }
@@ -380,11 +386,11 @@ mod tests {
         };
         let mut material = material(values(BALL, 0.25));
         material.raw[1] = Vec4::new(1.0, 2.0, 3.0, f32::from_bits(7));
-        let admit = |look: &ShaderLook, field: MediumField, scale: Vec3| {
+        let admit = |look: &ShaderLook, field: TracedFunction, scale: Vec3| {
             let transform = GlobalTransform::from_scale(scale);
             admit_medium(look, Some(&source), &material, field, &transform)
         };
-        let ready = MediumField::Ready(3);
+        let ready = TracedFunction::Ready(3);
 
         let Ok(MediumAdmission::Medium(medium)) = admit(&volume(), ready.clone(), Vec3::ONE) else {
             panic!("the medium is traced");
@@ -397,13 +403,13 @@ mod tests {
         assert_eq!(parameters[1].w, 7, "an integer keeps its bits");
 
         assert_eq!(
-            admit(&volume(), MediumField::Pending, Vec3::ONE),
+            admit(&volume(), TracedFunction::Pending, Vec3::ONE),
             Ok(MediumAdmission::Pending)
         );
         assert_eq!(
             admit(
                 &volume(),
-                MediumField::Broken("is broken".into()),
+                TracedFunction::Broken("is broken".into()),
                 Vec3::ONE
             ),
             Err("is broken".into())
@@ -422,6 +428,13 @@ mod tests {
         let name = |index: usize| format!("`/Smoke{index}`");
         let mut overruns = PathtracerOverruns::default();
         assert_eq!(overrun_problem(&overruns, name), None);
+        overruns.cut_outs = 4;
+        let holes = overrun_problem(&overruns, name).unwrap();
+        assert!(
+            holes.starts_with("4 paths") && holes.contains("64 holes"),
+            "{holes}"
+        );
+        overruns.cut_outs = 0;
         overruns.field_evaluations = 5;
         let spent = overrun_problem(&overruns, name).unwrap();
         assert!(
@@ -481,13 +494,20 @@ mod tests {
                 &surface,
                 Some(&plain),
                 &material,
-                MediumField::Pending,
+                TracedFunction::Pending,
                 &still
             ),
             Ok(MediumAdmission::Surface)
         );
         let refused = |look: &ShaderLook, source: &ShaderLookSourceInterface| {
-            admit_medium(look, Some(source), &material, MediumField::Pending, &still).unwrap_err()
+            admit_medium(
+                look,
+                Some(source),
+                &material,
+                TracedFunction::Pending,
+                &still,
+            )
+            .unwrap_err()
         };
         assert!(refused(&surface, &source()).contains("on outputs:surface"));
         assert!(refused(&volume(), &plain).contains(UNIFORM_MEDIUM_CAPABILITY));
@@ -506,7 +526,7 @@ mod tests {
             &volume(),
             Some(&source()),
             &material(values),
-            MediumField::Pending,
+            TracedFunction::Pending,
             &GlobalTransform::IDENTITY,
         )
         .unwrap_err();

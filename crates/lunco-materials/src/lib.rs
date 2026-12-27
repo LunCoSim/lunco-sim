@@ -37,6 +37,7 @@ pub mod medium;
 pub mod naming;
 pub mod regolith_detail;
 pub mod shader_stage;
+pub mod surface;
 pub mod vertex;
 
 pub use catalog::{
@@ -61,6 +62,7 @@ pub const SHADER_DIAGNOSTIC_PRODUCER: &str = "shader-render";
 pub use shader_stage::{
     ShaderStage, ShaderStageError, source_line, validate_shader_stage, validate_shader_syntax,
 };
+pub use surface::SURFACE_FUNCTION_CAPABILITY;
 pub use vertex::{
     ATTRIBUTE_GLOBE_DIRECTION, ATTRIBUTE_MORPH_EDGE, ATTRIBUTE_MORPH_NORMAL, ATTRIBUTE_MORPH_TARGET,
 };

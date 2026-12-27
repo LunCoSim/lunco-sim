@@ -242,6 +242,45 @@ Inspector's row edits become typed Bevy events that update only the fields that
 changed. A row reports a drag once, at its end, so pointer motion stays out of
 the reflected command dispatcher.
 
+## The sky of a body with air
+
+A `DomeLight` with `LunCoAtmosphereAPI` shows the sky of a body and lights the
+scene with it, in both renderers. One line gives the sky of the Earth:
+
+```usda
+def DomeLight "Sky" (prepend references = @lunco://lighting/earth_sky.usda@</EarthSky>) {}
+```
+
+The scene supplies three facts that it has anyway: the site (`LunCoAnchorAPI` with
+the same body on the root prim), the date (`LunCoEpochAPI`), and one `DistantLight`
+Sun, `lunco://lighting/sun.usda`, whose intensity is the illuminance outside the
+air. No script and no texture are needed. `lunco_environment::air::Air` owns the
+parameters; the body registry owns the radius.
+
+- **Follows** the Sun and the height of the active camera. At 100 km the zenith is
+  black; from orbit the limb has a blue rim, red where the Sun touches it. The
+  light on objects fades with height and at night.
+- **The Sun's light** is dimmed and reddened by the same air and ends at the
+  horizon. Do not author a sunset colour on the Sun. `SunState`, which feeds
+  cosimulation, stays the value outside the air.
+- **Below the horizon** the dome shows lit ground of `groundAlbedo`, so the horizon
+  has no gap behind the last terrain.
+- **Haze** is `turbidity`: 1 is pure air, 2 clear, 3 and more hazy. It acts on the
+  sky and the Sun, not on ground at a distance.
+- **Exposure:** luminance is in cd/m². EV100 14 to 15 suits the day. The stars are
+  photometric and need a night exposure or `starGain`.
+- **No sky** is named, not hidden: `sky-without-site`, `sky-of-another-body` (a site
+  on the Moon), `sky-body-unknown`, `sky-without-sun`, `sky-ambiguous`,
+  `sky-air-invalid`. The query `ReadSky` reports the same and the numbers of the
+  present sky.
+- The dome's own rotation is not used: the vertical and the Sun orient the sky.
+  A dome with both the schema and `inputs:texture:file` is refused.
+
+A new picture is made off the frame when the height or the Sun moves by a step
+(`crates/lunco-usd-bevy-light/src/air_dome.rs`). A recording waits for it, so each
+image has its own sky. Tests: `sky_raster`, `sky_path_traced`, `sky_moon`,
+`sky_lint`. Model, sources and limits: [`open-daytime-sky`](../reviews/open-daytime-sky.md).
+
 ## Why not gizmos
 
 A gizmo line has no depth, a fixed screen-space width, and bypasses tonemapping. It draws
@@ -699,7 +738,7 @@ rasterizer draws the shader's own `fragment`, which should march the same functi
 path tracer calls them alone. The terminal is `outputs:volume`; on `outputs:surface` the
 path tracer refuses the prim.
 
-`medium_fields.rs` in `lunco-render-bevy` compiles the functions of every volume shader
+`traced_functions.rs` in `lunco-render-bevy` compiles the functions of every volume shader
 in the scene on the CPU, and writes the module that selects them by number. It replaces
 the source of `media_fields.wesl` in the Bevy fork, and the pipeline of the path tracer
 recompiles. The shaders are ordered by asset path, so equal scenes give equal source. A new
@@ -731,6 +770,46 @@ material is bound to. Its emission is the whole light; `inputs:intensity` and th
 read. Every light takes a share of the light samples, so apply it to flames that light
 something, not to a cloud that only scatters. Tests: `path_traced_flame_light`,
 `volume_light_lint`.
+
+### Surfaces given as functions
+
+The rasterizer runs a fragment stage for each pixel. A ray that meets a surface has no pixel,
+so a shader that both renderers draw gives its surface as a function of the point. It declares
+`//!@capability lunco.surface.v1` and, beside its `struct Material`, the function of
+`assets/shaders/surface.wesl`:
+
+- `surface_at(at, m) -> SurfaceSample`: whether there is a hole, base colour, roughness,
+  metallic, reflectance, normal and emission (cd/m2). `at` has the position in the world and
+  in the axes of the geometry, those axes and their scale, the normal and `uv`.
+
+Its fragment stage lights the same function:
+`lit_surface(in, is_front, surface_at(surface_point(in), mat))`, from `pbr_lit.wesl`. So there
+is one description of the surface.
+
+- **No derivatives.** `dpdx`, `dpdy` and `fwidth` compare neighbouring pixels, which a ray does
+  not have. A pattern that must be averaged over a pixel reads `at.footprint_m` or
+  `at.uv_footprint`. They are zero for a ray, because many rays average the pattern.
+- **No textures and no buffers**: the function reads only its arguments.
+- **No clock and no tangent.** What changes with time is an input, which a signal may drive. Most
+  meshes have no tangents, so directions along the surface come from `at.rotation`.
+- **No vertex stage**: the path tracer traces the mesh as it is.
+- `at.world_position` is in render axes, whose origin moves with the camera. A pattern that
+  stays on the object reads `at.position`, times `at.scale` for metres.
+- The rasterizer leaves a hole in the colour picture only. Its shadow maps, and a depth prepass
+  when an effect asks for one, still have the whole mesh.
+
+The mechanism is that of [media](#media-given-as-functions): `traced_functions.rs` compiles each
+function on the CPU and replaces the source of `surface_functions.wesl` in the Bevy fork, the limits
+on path names and parameter size are the same, and `luncosim --validate` checks the function too.
+`traced_surfaces.rs` gives the prim its `RaytracingSurface`: the number of the function, and the
+parameter block that the rasterizer reads.
+
+What the function emits is known on the graphics card only, so such a surface is no light source
+of the path tracer. Scattered rays find its light: the mean is right, with more noise than a lamp.
+
+Tests: `raster_surface_function`, `path_traced_surface_function`, `path_traced_surface_rays`,
+`path_traced_surface_refused`. What is not done yet:
+[open review](../reviews/open-path-traced-surfaces.md).
 
 ### Sunlight in a volume shader
 

@@ -16,6 +16,8 @@ pub struct ImageMeasure {
     pub height: u32,
     /// Mean luma over every pixel.
     pub mean_luma: f64,
+    /// Mean of the sRGB-encoded red, green and blue channels, each `0..=1`.
+    pub mean_rgb: [f64; 3],
     /// Brightest pixel's luma.
     pub max_luma: f64,
     /// Pixels whose luma exceeds the threshold.
@@ -40,6 +42,7 @@ pub fn measure_luma(image: &RgbaImage, threshold: f64) -> Result<ImageMeasure, S
         return Err("the image has no pixels".into());
     }
     let mut sum = 0.0;
+    let mut channels = [0u64; 3];
     let mut max_luma: f64 = 0.0;
     let mut lit_count = 0u64;
     let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
@@ -47,6 +50,9 @@ pub fn measure_luma(image: &RgbaImage, threshold: f64) -> Result<ImageMeasure, S
         let [r, g, b, _] = pixel.0;
         let luma = (0.2126 * f64::from(r) + 0.7152 * f64::from(g) + 0.0722 * f64::from(b)) / 255.0;
         sum += luma;
+        for (total, channel) in channels.iter_mut().zip([r, g, b]) {
+            *total += u64::from(channel);
+        }
         max_luma = max_luma.max(luma);
         if luma > threshold {
             lit_count += 1;
@@ -60,6 +66,7 @@ pub fn measure_luma(image: &RgbaImage, threshold: f64) -> Result<ImageMeasure, S
         width,
         height,
         mean_luma: sum / pixels as f64,
+        mean_rgb: channels.map(|total| total as f64 / 255.0 / pixels as f64),
         max_luma,
         lit_count,
         lit_fraction: lit_count as f64 / pixels as f64,
@@ -86,6 +93,14 @@ mod tests {
         assert!((m.lit_fraction - 6.0 / 80.0).abs() < 1e-12);
         assert!((m.max_luma - 1.0).abs() < 1e-12);
         assert!((m.mean_luma - 6.0 / 80.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_mean_colour_is_per_channel() {
+        let mut image = RgbaImage::from_pixel(2, 1, Rgba([255, 0, 51, 255]));
+        image.put_pixel(1, 0, Rgba([0, 0, 153, 255]));
+        let [r, g, b] = measure_luma(&image, 0.5).unwrap().mean_rgb;
+        assert!((r - 0.5).abs() < 1e-12 && g == 0.0 && (b - 0.4).abs() < 1e-12);
     }
 
     #[test]

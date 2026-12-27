@@ -1,6 +1,8 @@
+import super::surface::{SurfacePoint, SurfaceSample};
 import super::terrain_surface::terrain_set_sun_response;
 import bevy_pbr::render::{
     forward_io::VertexOutput,
+    mesh_functions,
     pbr_types,
     pbr_functions,
     mesh_bindings::mesh,
@@ -27,6 +29,9 @@ import bevy_pbr::render::{
 // with `lit_n`. For shaders that need to modify the colour *between* lighting
 // and post-processing (e.g. the terrain ray-marched shadow), keep doing that
 // inline — this module is the common all-in-one path.
+//
+// A shader that the path tracer draws too gives its surface as a function
+// (`surface.wesl`) and lights it with `surface_point` and `lit_surface`.
 
 
 
@@ -112,4 +117,34 @@ fn lit_n_occluded_sun_response(
     terrain_set_sun_response(&pbr_input, sun_dir_world, sun_factor, 1.0, 0.0);
     let color = pbr_functions::apply_pbr_lighting(pbr_input);
     return pbr_functions::main_pass_post_lighting_processing(pbr_input, color);
+}
+
+/// Where this fragment is on its geometry. It takes screen-space derivatives,
+/// so it is called outside every branch.
+fn surface_point(in: VertexOutput) -> SurfacePoint {
+    let world_from_local = mesh_functions::get_world_from_local(in.instance_index);
+    let axes = mat3x3(world_from_local[0].xyz, world_from_local[1].xyz, world_from_local[2].xyz);
+    let scale = vec3(length(axes[0]), length(axes[1]), length(axes[2]));
+    let position = mesh_functions::get_local_from_world(in.instance_index) * in.world_position;
+    let world = in.world_position.xyz;
+    var uv = vec2<f32>(0.0);
+    @if(VERTEX_UVS_A) uv = in.uv;
+    return SurfacePoint(
+        world,
+        position.xyz,
+        mat3x3(axes[0] / scale.x, axes[1] / scale.y, axes[2] / scale.z),
+        scale,
+        normalize(in.world_normal),
+        uv,
+        max(length(dpdx(world)), length(dpdy(world))),
+        fwidth(uv),
+    );
+}
+
+/// Full PBR lighting of a surface that is given as a function.
+fn lit_surface(in: VertexOutput, is_front: bool, surface: SurfaceSample) -> vec4<f32> {
+    if surface.cut { discard; }
+    return lit_n_occluded_sun_response(in, is_front, normalize(surface.normal), surface.base_color,
+        surface.roughness, surface.metallic, surface.emission, vec3(1.0),
+        vec3(0.0), 1.0, surface.reflectance);
 }

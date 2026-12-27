@@ -1,17 +1,18 @@
 //! OpenUSD light and environment projection for Bevy.
 //!
 //! This package owns the UsdLux light readers, authored-light markers, and
-//! textured dome projection. It depends on the render-free composed USD
+//! dome projection: an image, or the computed air of a body. It depends on the render-free composed USD
 //! substrate and is installed by `lunco-usd-bevy`; mesh, material, and stage
 //! projection code does not live here.
 
+pub mod air_dome;
 mod distant;
 pub mod dome;
 pub mod light;
 
 use bevy::prelude::*;
 
-/// Installs USD light projection and textured dome environment systems.
+/// Installs USD light projection and dome environment systems.
 pub struct UsdLightPlugin;
 
 impl Plugin for UsdLightPlugin {

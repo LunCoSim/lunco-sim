@@ -1,0 +1,14 @@
+#usda 1.0
+(
+    defaultPrim = "SkyTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Negative case of sky_raster: the site is on the Moon, which has no air, so the dome gives no sky."
+)
+
+def Xform "SkyTest" (
+    prepend references = @lunco://scenes/tests/sky_raster/sky_raster.usda@</SkyTest>
+)
+{
+    int lunco:anchor:body = 301
+}

@@ -1,0 +1,97 @@
+# Open: the sky of a body with air
+
+One sky, authored once in USD, for both renderers. The contract for authors is
+[The sky of a body with air](../architecture/50-usd-driven-visuals.md#the-sky-of-a-body-with-air).
+This page holds the decision, its reasons and what stays open.
+
+## Decision
+
+A `DomeLight` with `LunCoAtmosphereAPI` is the sky. `lunco-environment` computes
+it on the CPU from the air's parameters, and it fills the cubemap that a dome
+with an image fills too. Everything after the cubemap exists already: background,
+filtered light, and the environment of the path tracer's rays.
+
+| Question | Answer |
+|---|---|
+| Owner of the air's parameters | `lunco_environment::air::Air`; USD authors them in `lunco:atmosphere:*`. The planet's radius stays in the body registry |
+| Authored USD | the standard `DomeLight`. UsdLux has no air model, so the applied API adds the coefficients. `inputs:intensity`, `inputs:color` and `lunco:dome:skybox` keep their meaning |
+| Model | single scattering marched per direction, and the isotropic table for the higher orders: Hillaire 2020 |
+| Coefficients | Bruneton and Neyret 2008 and 2017, as Hillaire states them; turbidity after Preetham 1999; wavelength dependence of the aerosol after Ångström 1929 |
+| Units | the `DistantLight` gives lux outside the air; the dome gives cd/m² |
+| Direct Sun | its colour is multiplied by what the air lets through at the camera, and by the part of the disc above the horizon. Night has no Sun |
+| Update | only when the camera's height changes the dip of the horizon by 0.1 degrees, the Sun moves 0.05 degrees in elevation, or a parameter changes. The vertical and the Sun's azimuth are a rotation and cost nothing |
+| Recording | the steps depend on the present state alone. The status `DOME_SOURCE` is busy until the cameras show the picture of the moment, and the recorder takes no image before |
+| Moon | the site is on another body than the air: no sky, and the diagnostic `sky-of-another-body` |
+
+## Why not Bevy's atmosphere
+
+It uses the same model. These points rule out its code, not its physics:
+
+- Its tables, its environment picture and the filtering of that picture run in
+  every frame and per camera. A dome is filtered once per picture.
+- The path tracer does not see its visible sky, which is a raster pass, and the
+  environment probe comes from other tables than that pass. The renderers would
+  show two skies.
+- The probe reads the tables of whichever view was prepared last, so it is not
+  defined with several cameras.
+- Its view table is documented as less accurate from space.
+- Its Earth medium assigns 3.996e-6 per metre to the absorption of the aerosol and
+  0.444e-6 to its scattering. Bruneton's 2017 implementation has a scattering of
+  3.996e-6 and a single scattering albedo of 0.9, which is the other way round.
+
+Hosek-Wilkie and Preetham fits hold on the ground only, with the Sun above the
+horizon. A picture from a dataset holds one date and one place. Nothing was
+copied from other code: the papers' equations are implemented in `air.rs`.
+
+## Numbers
+
+From a Python port of the same equations, turbidity 2, Sun of 128 klx. They are
+not measurements of the running application.
+
+| Sun | Zenith, cd/m² | Horizon at 90° azimuth, cd/m² | Light of the sky, lx | With the Sun, lx |
+|---|---|---|---|---|
+| 60° | 4359 | 7902 | 18 400 | 103 700 |
+| 30° | 1738 | 5073 | 13 900 | 54 800 |
+| 2° | 308 | 372 | 1 920 | 1 980 |
+| -6° | 1.2 | 1.8 | 7.1 | 7.1 |
+| -12° | 0.0056 | 0.0030 | 0.026 | 0.026 |
+
+Published values for comparison: about 100 klx of total and 10 to 20 klx of
+diffuse light under a high Sun, 3.4 lx at -6 degrees and 0.008 lx at -12. Preetham's
+fit gives a zenith of 5.9 and 3.5 kcd/m² at 60 and 30 degrees; it is known to be
+bright for clear air. The twilight of the model is two to three times too bright.
+With 32 steps per ray the luminance is within 2.5 % of 800 steps.
+
+## Limits
+
+- **No haze on distant ground.** The dome shows the light of the air behind the
+  scene, not between the camera and a hill. Haze in the raster picture alone would
+  make the renderers differ. It is step 5 of
+  [media under the path tracer](open-path-traced-media.md#step-5-aerial-perspective),
+  which reads its parameters from `Air`.
+- One sky for all cameras of a scene: that of the active camera drawn first.
+- One Sun for the scene, dimmed for that camera. Objects at another height get the
+  same light.
+- Solar panels and other consumers of `SunState` read the Sun outside the air.
+- The stars have the brightness distribution of the real sky but not its
+  constellations. They are photometric, so a daylight exposure shows none.
+- Heights below the datum show the sky of the datum. Refraction, airglow,
+  moonlight and clouds are not part of the model.
+- A picture of 1024² faces is 48 MB, uploaded for each step. A fast ascent or an
+  orbit makes one after another, and the window shows each as it is ready.
+
+## Open
+
+1. The cost on the GPU and the time of a picture have not been measured.
+2. The twins still carry their own `earth_sky.wesl`, `sky.wesl` and `haze.wesl`.
+
+## Decisions for the owner
+
+1. **Real stars.** Recommended: keep the synthetic field until a scene needs
+   constellations, then bake the bright stars of a public catalogue through the
+   asset pipeline.
+2. **Star brightness.** Recommended: keep `starGain` 1. A night shot sets its
+   exposure; a picture with a lit planet and stars together authors a larger gain
+   and is then not photometric.
+3. **Sunlight for power models.** Recommended: publish the air's transmittance to
+   cosimulation as its own signal, when a twin needs solar power on the Earth.

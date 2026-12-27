@@ -19,6 +19,8 @@ ownership, lifecycle, and production acceptance.
 
 - [Live USD interaction coverage](open-live-usd-interactions.md) records the Twin inventory, production checks and sources with outstanding namespace diagnostics.
 
+- [`open-daytime-sky.md`](open-daytime-sky.md) — the computed sky of a body with
+  air: the decision, its limits and open choices.
 - [`open-model-authoring-ux-gaps.md`](open-model-authoring-ux-gaps.md) —
   current generic UX and runtime-evidence backlog derived from vehicle modeling
   and live simulation; it does not propose vehicle-specific core APIs.
@@ -54,6 +56,9 @@ ownership, lifecycle, and production acceptance.
 - [`open-manipulator-joint-accuracy.md`](open-manipulator-joint-accuracy.md) —
   soft joint servos on articulated arms, the MuJoCo reference benchmark and the
   plan to close the gap.
+- [`open-path-traced-surfaces.md`](open-path-traced-surfaces.md) —
+  the path tracer draws WESL surfaces that are given as functions; textures and the
+  globe are not possible yet.
 - [`open-path-traced-media.md`](open-path-traced-media.md) —
   flames, smoke and dust are invisible to the path tracer's rays, and they
   light nothing; the design traces them in three more steps.

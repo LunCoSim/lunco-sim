@@ -1,0 +1,20 @@
+#usda 1.0
+(
+    defaultPrim = "Site"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "Site" (
+    doc = "Lint fixture: the sky of the Earth at a site on the Moon, with a texture too."
+    prepend apiSchemas = ["LunCoAnchorAPI"]
+)
+{
+    int lunco:anchor:body = 301
+    def DomeLight "Sky" (
+        prepend references = @lunco://lighting/earth_sky.usda@</EarthSky>
+    )
+    {
+        asset inputs:texture:file = @lunco://textures/tests/white_sky.png@
+    }
+}

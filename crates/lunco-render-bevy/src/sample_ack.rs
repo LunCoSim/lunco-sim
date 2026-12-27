@@ -39,6 +39,11 @@ pub(crate) enum ImageProblem {
     Missing(Missing),
     /// The camera moved while the step was held, and the image began again too often.
     CameraMoves(Entity),
+    /// The function of this surface gave values that are not allowed, on `paths`.
+    WrongSurface {
+        entity: Option<Entity>,
+        paths: u32,
+    },
     Other(String),
 }
 
@@ -76,6 +81,10 @@ impl ImageProblem {
             Self::CameraMoves(camera) => format!(
                 "{} moves while the step is held, and the picture began again {MAX_RESTARTS} times: stop what moves it for the take",
                 name(*camera)
+            ),
+            Self::WrongSurface { entity, paths } => format!(
+                "{} has a surface shader that returned a value that is not a number or not allowed, on {paths} paths: base_color, roughness, metallic, reflectance and emission are zero or more, and the normal has a length",
+                entity.map_or_else(|| "A surface".to_owned(), name)
             ),
             Self::Other(problem) => problem.clone(),
         }
@@ -266,6 +275,22 @@ mod tests {
             }
             assert_eq!(ack.problem.is_some(), ends, "{missing:?}");
         }
+    }
+
+    #[test]
+    fn a_wrong_value_names_the_surface() {
+        let text = ImageProblem::WrongSurface {
+            entity: Some(entity(7)),
+            paths: 12,
+        }
+        .describe(|named| {
+            assert_eq!(named, entity(7));
+            "`/World/Tank`".into()
+        });
+        assert!(
+            text.starts_with("`/World/Tank` ") && text.contains("12 paths"),
+            "{text}"
+        );
     }
 
     #[test]

@@ -31,10 +31,11 @@ raw pictures; fps and a sample counter alone do not prove visual acceptance.
 An unsupported scene must report `failure`, end with `active:false` and
 `pending:false`, and produce no images. A CLI take exits with an error even if
 no image was saved. `renderer_pending_reason` instead identifies temporary
-material preparation. A refusal for an opaque or alpha-tested WESL surface
-names the prim and the way out: hide the prim for the take
-(`visibility = "invisible"`), or give it a standard (`UsdPreviewSurface`)
-material. Keep
+material preparation. An opaque WESL surface is traced if its shader declares
+`lunco.surface.v1`. A refusal names the prim and the way out: give the shader
+the function `surface_at` of `lunco://shaders/surface.wesl`, hide the prim for
+the take (`visibility = "invisible"`), or give it a standard
+(`UsdPreviewSurface`) material. Keep
 renderer settings fixed throughout a take. The current compatibility boundary
 is documented in [Offline Recording](../../docs/offline-recording.md).
 
