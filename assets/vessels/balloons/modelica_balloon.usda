@@ -34,7 +34,7 @@ def Xform "ModelicaBalloon" (
         float inputs:velocity
         float inputs:velocity.connect = </ModelicaBalloon.outputs:velocity_y>
         double inputs:gravity
-        float inputs:gravity.connect = </ModelicaBalloon/Environment.outputs:gravity_accel>
+        double inputs:gravity.connect = </ModelicaBalloon/Environment.outputs:gravity_accel>
     }
     def Scope "Looks"
     {

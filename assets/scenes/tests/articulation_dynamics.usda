@@ -24,6 +24,7 @@ def Xform "World"
         float physics:mass = 3.0
         point3f physics:centerOfMass = (0.0, 0.0, 0.0)
         float3 physics:diagonalInertia = (0.30000001192092896, 0.30000001192092896, 0.30000001192092896)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def Xform "Lower" (
         prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
@@ -34,6 +35,7 @@ def Xform "World"
         float physics:mass = 2.0
         point3f physics:centerOfMass = (0.0, 0.0, 0.0)
         float3 physics:diagonalInertia = (0.30000001192092896, 0.30000001192092896, 0.30000001192092896)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def Xform "Carriage" (
         prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
@@ -44,6 +46,7 @@ def Xform "World"
         float physics:mass = 2.0
         point3f physics:centerOfMass = (0.0, 0.0, 0.0)
         float3 physics:diagonalInertia = (0.30000001192092896, 0.30000001192092896, 0.30000001192092896)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def Xform "Free" (
         prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
@@ -54,6 +57,7 @@ def Xform "World"
         float physics:mass = 1.0
         point3f physics:centerOfMass = (0.0, 0.0, 0.0)
         float3 physics:diagonalInertia = (0.30000001192092896, 0.30000001192092896, 0.30000001192092896)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def Xform "LoopA" (
         prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
@@ -64,6 +68,7 @@ def Xform "World"
         float physics:mass = 1.0
         point3f physics:centerOfMass = (0.0, 0.0, 0.0)
         float3 physics:diagonalInertia = (0.30000001192092896, 0.30000001192092896, 0.30000001192092896)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def Xform "LoopB" (
         prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
@@ -74,6 +79,7 @@ def Xform "World"
         float physics:mass = 1.0
         point3f physics:centerOfMass = (0.0, 0.0, 0.0)
         float3 physics:diagonalInertia = (0.30000001192092896, 0.30000001192092896, 0.30000001192092896)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def PhysicsRevoluteJoint "Shoulder"
     {

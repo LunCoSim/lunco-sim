@@ -76,7 +76,7 @@ def Xform "LanderTest" (
     {
         double3 xformOp:translate = (0.0, 60.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        double3 physics:velocity = (-5.0, 0.0, -5.0)
+        vector3f physics:velocity = (-5.0, 0.0, -5.0)
         float inputs:guidance_throttle (
             doc = "The mission owns the command boundary: the reusable GNC publishes commands and this composed lander chooses to consume them."
         )
@@ -201,7 +201,7 @@ def Xform "LanderTest" (
     {
         double3 xformOp:translate = (0.0, 58.35, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        double3 physics:velocity = (-5.0, 0.0, -5.0)
+        vector3f physics:velocity = (-5.0, 0.0, -5.0)
         custom rel programs = </LanderTest/Route/Program>
     }
     def PhysicsFixedJoint "LanderRoverJoint" (

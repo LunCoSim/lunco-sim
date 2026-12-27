@@ -7,9 +7,9 @@
 //! value comes from** — so adding a new engine input is one entry in
 //! [`EngineParams::builtin`], never a new branch in a binder.
 //!
-//! ## Two provider shapes, deliberately explicit
+//! ## Provider shapes, deliberately explicit
 //!
-//! An engine input's value comes from one of exactly two places, and the two
+//! An engine input's value comes from one of three places, and they
 //! genuinely differ in *when* they are known — so they are modelled as separate
 //! variants of [`EngineSource`] rather than reconciled behind one call site:
 //!
@@ -21,6 +21,9 @@
 //!   goes — including the wheel physics/visual split, which MOVES the look onto
 //!   a synthesized `*_visual` child. A live `SetAttribute` edit re-projects the
 //!   prim and re-authors the look, so the rendered colour follows the edit.
+//!
+//! * [`EngineSource::PrimBound`] — **per-prim, the size of the gprim that a
+//!   medium fills**, baked at the same moment by the same crate.
 //!
 //! * [`EngineSource::Runtime`] — **written by the engine system that owns the
 //!   computation.** The terrain family comes from the terrain heightfield
@@ -62,6 +65,10 @@ pub enum EngineSource {
         /// How to interpret it.
         read: AttrRead,
     },
+    /// The shape and size of the shaded gprim, at look-authoring time, for a
+    /// material that fills it through `outputs:volume`. The gprim is their only
+    /// author: a shader input of the same name does not replace them.
+    PrimBound,
     /// Written by an engine system each frame / on change.
     Runtime,
 }
@@ -121,6 +128,21 @@ impl EngineParams {
                     doc: "The prim's authored displayColor — the ONE place a prim's \
                           colour is authored, whether it renders through plain PBR \
                           or through a shader that consumes this input.",
+                },
+                EngineParam {
+                    name: crate::medium::BOUND_SHAPE_PARAM,
+                    ty: ParamType::F32,
+                    source: PrimBound,
+                    prop_fillable: false,
+                    doc: "Shape of the bound that a medium fills: 0 sphere, 1 cylinder \
+                          along Y, 2 cube.",
+                },
+                EngineParam {
+                    name: crate::medium::BOUND_HALF_PARAM,
+                    ty: ParamType::Vec3,
+                    source: PrimBound,
+                    prop_fillable: false,
+                    doc: "Half size of the bound that a medium fills, metres in the mesh's axes.",
                 },
                 // ---- runtime, written by the system that computes them ----
                 EngineParam {

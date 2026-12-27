@@ -9,7 +9,7 @@ def Xform "SandboxScene" (
     prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
     kind = "assembly"
     documentation = "A platform that slides up and down a vertical rail. Checks that a motorized slider can move to a chosen height and hold there against gravity."
-    prepend apiSchemas = "LunCoCatalogAPI"
+    prepend apiSchemas = ["LunCoCatalogAPI"]
 )
 {
     uniform bool lunco:spawnable = false
@@ -58,7 +58,7 @@ def Xform "SandboxScene" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         float physics:mass = 50.0
         def Cube "Shape" (
-            prepend apiSchemas = "PhysicsCollisionAPI"
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
         )
         {
             double size = 0.5
@@ -68,7 +68,7 @@ def Xform "SandboxScene" (
         }
     }
     def PhysicsPrismaticJoint "Lift" (
-        prepend apiSchemas = "PhysicsDriveAPI:linear"
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
     )
     {
         rel physics:body0 = </SandboxScene/Base>
@@ -87,7 +87,7 @@ def Xform "SandboxScene" (
     {
         custom string lunco:scenario = "prismatic-drive"
         def Scope "Test" (
-            prepend apiSchemas = "LunCoProgramAPI"
+            prepend apiSchemas = ["LunCoProgramAPI"]
         )
         {
             uniform token info:implementationSource = "sourceAsset"

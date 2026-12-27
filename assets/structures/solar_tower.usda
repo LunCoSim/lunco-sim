@@ -71,6 +71,7 @@ def Xform "SolarTower" (
         color3f[] primvars:displayColor = [(0.44999998807907104, 0.44999998807907104, 0.47999998927116394)]
         float physics:mass = 20.0
         float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         bool physics:collisionEnabled = true
         def Cube "Panel" (
             prepend apiSchemas = ["MaterialBindingAPI"]

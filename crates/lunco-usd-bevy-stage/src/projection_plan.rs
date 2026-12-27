@@ -18,7 +18,7 @@ use openusd::sdf::{Path as SdfPath, Value};
 use openusd::usd::{MembershipQuery, Stage};
 use openusd_schemas::geom::{Imageable, ImageableExt, PurposeInfo};
 
-use crate::{MaterialPurpose, StageView, UsdRead, UsdReadPrimFacts};
+use crate::{BoundShader, MaterialPurpose, StageView, UsdRead, UsdReadPrimFacts};
 use lunco_usd_compose::recipe::StageRecipe;
 use lunco_usd_data::metadata::AttrUiHint;
 
@@ -60,7 +60,7 @@ pub struct UsdPrimProjectionPlan {
     effective_visibility: openusd_schemas::geom::PurposeVisibility,
     pub(crate) hidden_visibility: Option<Box<crate::visibility::HiddenVisibility>>,
     bound_materials: HashMap<MaterialPurpose, String>,
-    bound_shader: Option<SdfPath>,
+    bound_shader: Option<BoundShader>,
 }
 
 impl UsdPrimProjectionPlan {
@@ -217,8 +217,8 @@ impl UsdStageProjectionPlan {
         let mut collection_reuses = 0;
         let mut collection_expansion_count = 0;
         // The stage and universal render context are fixed for this snapshot.
-        let mut material_surface_shaders = HashMap::<String, Option<SdfPath>>::new();
-        let mut surface_terminal_requests = 0;
+        let mut material_shaders = HashMap::<String, Option<BoundShader>>::new();
+        let mut material_terminal_requests = 0;
         // Native purpose info is valid only within this immutable stage. Reuse
         // its inheritable state through the existing prim index during traversal.
         let mut purpose_infos = Vec::<PurposeInfo>::new();
@@ -372,18 +372,17 @@ impl UsdStageProjectionPlan {
             }
             let bound_shader = if let Some(material) = bound_materials.get(&MaterialPurpose::Render)
             {
-                surface_terminal_requests += 1;
-                if let Some(shader) = material_surface_shaders.get(material) {
+                material_terminal_requests += 1;
+                if let Some(shader) = material_shaders.get(material) {
                     shader.clone()
                 } else {
-                    let _span = bevy::log::debug_span!("usd_projection_surface_terminal").entered();
+                    let _span =
+                        bevy::log::debug_span!("usd_projection_material_terminal").entered();
                     let material_path = SdfPath::new(material)?;
-                    let shader = crate::material_binding::resolve_material_surface_shader(
-                        &reader,
-                        &material_path,
-                    )
-                    .map_err(|error| anyhow!(error))?;
-                    material_surface_shaders.insert(material.clone(), shader.clone());
+                    let shader =
+                        crate::material_binding::resolve_material_shader(&reader, &material_path)
+                            .map_err(|error| anyhow!(error))?;
+                    material_shaders.insert(material.clone(), shader.clone());
                     shader
                 }
             } else {
@@ -555,8 +554,8 @@ impl UsdStageProjectionPlan {
             collection_requests,
             collection_reuses,
             collection_expansion_count,
-            surface_terminal_requests,
-            surface_terminal_resolutions = material_surface_shaders.len(),
+            material_terminal_requests,
+            material_terminal_resolutions = material_shaders.len(),
             "prepared native memberships and surface terminals"
         );
         for diagnostic in stage.composition_errors() {
@@ -976,7 +975,7 @@ impl UsdRead for UsdStageProjectionPlan {
             .ok_or_else(|| format!("{prim}: prim is absent from the prepared stage"))
     }
 
-    fn bound_shader(&self, prim: &SdfPath) -> Result<Option<SdfPath>, String> {
+    fn bound_terminal(&self, prim: &SdfPath) -> Result<Option<BoundShader>, String> {
         self.prim(prim)
             .map(|prim| prim.bound_shader.clone())
             .ok_or_else(|| format!("{prim}: prim is absent from the prepared stage"))
@@ -1445,6 +1444,55 @@ def Xform "Model" (active = false) {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn a_volume_terminal_names_its_shader_in_both_readers() {
+        let source = r#"#usda 1.0
+def Sphere "Fog" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+    rel material:binding = </Mat>
+}
+def Material "Mat" {
+    token outputs:volume.connect = </Mat/Medium.outputs:volume>
+    def Shader "Medium" {
+        uniform token info:implementationSource = "sourceAsset"
+        token outputs:volume
+        token outputs:surface
+    }
+}
+"#;
+        let build = |source: &str| {
+            crate::compose::build_stage_with_resolver(&StageRecipe::from_source(
+                "scene.usda",
+                source,
+            ))
+            .unwrap()
+            .0
+        };
+        let stage = build(source);
+        let live = StageView::new(&stage);
+        let plan = UsdStageProjectionPlan::from_stage(&stage).unwrap();
+        let fog = SdfPath::new("/Fog").unwrap();
+        let expected = crate::BoundShader {
+            path: SdfPath::new("/Mat/Medium").unwrap(),
+            terminal: crate::MaterialTerminal::Volume,
+        };
+        for reader in [&live as &dyn crate::UsdReadObject, &plan] {
+            assert_eq!(reader.bound_terminal(&fog).unwrap(), Some(expected.clone()));
+            assert_eq!(
+                reader.bound_shader(&fog).unwrap(),
+                Some(expected.path.clone())
+            );
+        }
+
+        // One geometry cannot show both its boundary and its filling.
+        let both = build(&source.replace(
+            "    token outputs:volume.connect",
+            "    token outputs:surface.connect = </Mat/Medium.outputs:surface>\n    token outputs:volume.connect",
+        ));
+        let error = StageView::new(&both).bound_terminal(&fog).unwrap_err();
+        assert!(error.contains("both connected"), "{error}");
+        assert!(UsdStageProjectionPlan::from_stage(&both).is_err());
     }
 
     #[test]

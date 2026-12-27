@@ -29,7 +29,7 @@ def Xform "World" (
         float physics:restitution = 0.0
     }
     def Cube "Ground" (
-        prepend apiSchemas = ["PhysicsCollisionAPI"]
+        prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
     )
     {
         double size = 1.0
@@ -40,7 +40,7 @@ def Xform "World" (
         custom rel material:binding:physics = </World/Material>
     }
     def Cube "Load" (
-        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "MaterialBindingAPI"]
     )
     {
         double size = 0.5
@@ -49,11 +49,12 @@ def Xform "World" (
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
         float physics:mass = 4000.0
         float3 physics:diagonalInertia = (166.6666717529297, 166.6666717529297, 166.6666717529297)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         custom rel material:binding:physics = </World/Material>
         custom bool physics:collisionEnabled = false
     }
     def Cube "Foot" (
-        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI"]
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI", "MaterialBindingAPI"]
     )
     {
         double size = 1.0
@@ -63,10 +64,11 @@ def Xform "World" (
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
         float physics:mass = 180.0
         float3 physics:diagonalInertia = (15.149999618530273, 30.0, 15.149999618530273)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         custom rel material:binding:physics = </World/Material>
     }
     def Cube "Control" (
-        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI"]
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "PhysicsCollisionAPI", "MaterialBindingAPI"]
     )
     {
         double size = 1.0
@@ -76,6 +78,7 @@ def Xform "World" (
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
         float physics:mass = 180.0
         float3 physics:diagonalInertia = (15.149999618530273, 30.0, 15.149999618530273)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         custom rel material:binding:physics = </World/Material>
     }
     def PhysicsPrismaticJoint "Slider" (

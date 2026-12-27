@@ -28,6 +28,7 @@ def Xform "AssemblyPhysicsBuilderTest" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         float physics:mass = 10.0
         float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         bool physics:kinematicEnabled = true
 
         def Cube "Shape" (

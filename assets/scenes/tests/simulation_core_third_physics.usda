@@ -23,6 +23,7 @@ def Xform "World"
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
         float physics:mass = 100.0
         float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         bool physics:kinematicEnabled = true
         custom double3 xformOp:scale = (2.0, 2.0, 2.0)
         def Xform "Socket"
@@ -40,6 +41,7 @@ def Xform "World"
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
         float physics:mass = 100.0
         float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         custom double3 xformOp:rotateXYZ = (0.0, 0.0, 90.0)
     }
     def PhysicsFixedJoint "SocketJoint"
@@ -56,6 +58,7 @@ def Xform "World"
         uniform token[] xformOpOrder = ["xformOp:translate"]
         float physics:mass = 100.0
         float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def PhysicsFixedJoint "WorldJoint"
     {
@@ -69,6 +72,7 @@ def Xform "World"
         uniform token[] xformOpOrder = ["xformOp:translate"]
         float physics:mass = 100.0
         float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def PhysicsFixedJoint "DefaultJoint"
     {
@@ -83,6 +87,7 @@ def Xform "World"
         uniform token[] xformOpOrder = ["xformOp:translate"]
         float physics:mass = 100.0
         float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         bool physics:kinematicEnabled = true
         custom token lunco:steeringGeometry = "differential"
         custom float physxVehicle:minActiveLongitudinalSlipDenominator = 20.0

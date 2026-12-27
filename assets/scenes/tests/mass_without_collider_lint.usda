@@ -73,6 +73,7 @@ def Xform "MassWithoutColliderLint" (
         {
             float physics:mass = 3.0
             float3 physics:diagonalInertia = (0.10000000149011612, 0.10000000149011612, 0.10000000149011612)
+            quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
             point3f physics:centerOfMass = (0.0, 0.0, 0.0)
             double3 xformOp:translate = (0.0, 0.0, 1.0)
             uniform token[] xformOpOrder = ["xformOp:translate"]

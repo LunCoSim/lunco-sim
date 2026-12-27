@@ -15,6 +15,7 @@ def Xform "Ship" (
 {
     float physics:mass = 10.0
     float3 physics:diagonalInertia = (4.0, 4.0, 4.0)
+    quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     point3f physics:centerOfMass = (0.0, 0.0, 0.0)
     custom float physxRigidBody:linearDamping = 0.0
     custom float physxRigidBody:angularDamping = 0.0

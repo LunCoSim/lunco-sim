@@ -55,37 +55,37 @@ def Xform "RockerBogieArticulationCourse" (kind = "component")
         bool physics:collisionEnabled = true
     }
 
-    def Cylinder "RoundLow01" (prepend references = </RockerBogieArticulationCourse/Round05cm>) { double3 xformOp:translate = (0, 0.025, 28); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cylinder "RoundLow02" (prepend references = </RockerBogieArticulationCourse/Round05cm>) { double3 xformOp:translate = (0, 0.025, 26.9); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cylinder "RoundLow03" (prepend references = </RockerBogieArticulationCourse/Round05cm>) { double3 xformOp:translate = (0, 0.025, 25.8); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cylinder "RoundLow04" (prepend references = </RockerBogieArticulationCourse/Round05cm>) { double3 xformOp:translate = (0, 0.025, 24.7); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cylinder "RoundLow05" (prepend references = </RockerBogieArticulationCourse/Round05cm>) { double3 xformOp:translate = (0, 0.025, 23.6); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cylinder "RoundMedium01" (prepend references = </RockerBogieArticulationCourse/Round15cm>) { double3 xformOp:translate = (0, 0.075, 21.8); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cylinder "RoundMedium02" (prepend references = </RockerBogieArticulationCourse/Round15cm>) { double3 xformOp:translate = (0, 0.075, 20.7); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cylinder "RoundMedium03" (prepend references = </RockerBogieArticulationCourse/Round15cm>) { double3 xformOp:translate = (0, 0.075, 19.6); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cylinder "RoundMedium04" (prepend references = </RockerBogieArticulationCourse/Round15cm>) { double3 xformOp:translate = (0, 0.075, 18.5); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cylinder "RoundMedium05" (prepend references = </RockerBogieArticulationCourse/Round15cm>) { double3 xformOp:translate = (0, 0.075, 17.4); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cylinder "RoundHigh01" (prepend references = </RockerBogieArticulationCourse/Round25cm>) { double3 xformOp:translate = (0, 0.125, 15.6); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cylinder "RoundHigh02" (prepend references = </RockerBogieArticulationCourse/Round25cm>) { double3 xformOp:translate = (0, 0.125, 14.5); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cylinder "RoundHigh03" (prepend references = </RockerBogieArticulationCourse/Round25cm>) { double3 xformOp:translate = (0, 0.125, 13.4); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cylinder "RoundHigh04" (prepend references = </RockerBogieArticulationCourse/Round25cm>) { double3 xformOp:translate = (0, 0.125, 12.3); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cylinder "RoundHigh05" (prepend references = </RockerBogieArticulationCourse/Round25cm>) { double3 xformOp:translate = (0, 0.125, 11.2); uniform token[] xformOpOrder = ["xformOp:translate"] }
+    def Cylinder "RoundLow01" (prepend references = </RockerBogieArticulationCourse/Round05cm>) { double3 xformOp:translate = (0, 0.025, 28); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cylinder "RoundLow02" (prepend references = </RockerBogieArticulationCourse/Round05cm>) { double3 xformOp:translate = (0, 0.025, 26.9); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cylinder "RoundLow03" (prepend references = </RockerBogieArticulationCourse/Round05cm>) { double3 xformOp:translate = (0, 0.025, 25.8); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cylinder "RoundLow04" (prepend references = </RockerBogieArticulationCourse/Round05cm>) { double3 xformOp:translate = (0, 0.025, 24.7); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cylinder "RoundLow05" (prepend references = </RockerBogieArticulationCourse/Round05cm>) { double3 xformOp:translate = (0, 0.025, 23.6); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cylinder "RoundMedium01" (prepend references = </RockerBogieArticulationCourse/Round15cm>) { double3 xformOp:translate = (0, 0.075, 21.8); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cylinder "RoundMedium02" (prepend references = </RockerBogieArticulationCourse/Round15cm>) { double3 xformOp:translate = (0, 0.075, 20.7); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cylinder "RoundMedium03" (prepend references = </RockerBogieArticulationCourse/Round15cm>) { double3 xformOp:translate = (0, 0.075, 19.6); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cylinder "RoundMedium04" (prepend references = </RockerBogieArticulationCourse/Round15cm>) { double3 xformOp:translate = (0, 0.075, 18.5); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cylinder "RoundMedium05" (prepend references = </RockerBogieArticulationCourse/Round15cm>) { double3 xformOp:translate = (0, 0.075, 17.4); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cylinder "RoundHigh01" (prepend references = </RockerBogieArticulationCourse/Round25cm>) { double3 xformOp:translate = (0, 0.125, 15.6); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cylinder "RoundHigh02" (prepend references = </RockerBogieArticulationCourse/Round25cm>) { double3 xformOp:translate = (0, 0.125, 14.5); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cylinder "RoundHigh03" (prepend references = </RockerBogieArticulationCourse/Round25cm>) { double3 xformOp:translate = (0, 0.125, 13.4); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cylinder "RoundHigh04" (prepend references = </RockerBogieArticulationCourse/Round25cm>) { double3 xformOp:translate = (0, 0.125, 12.3); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cylinder "RoundHigh05" (prepend references = </RockerBogieArticulationCourse/Round25cm>) { double3 xformOp:translate = (0, 0.125, 11.2); uniform token[] xformOpOrder = ["xformOp:translate"]; }
 
-    def Cube "SquareLow01" (prepend references = </RockerBogieArticulationCourse/Square05cm>) { double3 xformOp:translate = (0, 0.025, 8.8); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cube "SquareLow02" (prepend references = </RockerBogieArticulationCourse/Square05cm>) { double3 xformOp:translate = (0, 0.025, 7.7); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cube "SquareLow03" (prepend references = </RockerBogieArticulationCourse/Square05cm>) { double3 xformOp:translate = (0, 0.025, 6.6); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cube "SquareLow04" (prepend references = </RockerBogieArticulationCourse/Square05cm>) { double3 xformOp:translate = (0, 0.025, 5.5); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cube "SquareLow05" (prepend references = </RockerBogieArticulationCourse/Square05cm>) { double3 xformOp:translate = (0, 0.025, 4.4); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cube "SquareMedium01" (prepend references = </RockerBogieArticulationCourse/Square15cm>) { double3 xformOp:translate = (0, 0.075, 2.6); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cube "SquareMedium02" (prepend references = </RockerBogieArticulationCourse/Square15cm>) { double3 xformOp:translate = (0, 0.075, 1.5); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cube "SquareMedium03" (prepend references = </RockerBogieArticulationCourse/Square15cm>) { double3 xformOp:translate = (0, 0.075, 0.4); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cube "SquareMedium04" (prepend references = </RockerBogieArticulationCourse/Square15cm>) { double3 xformOp:translate = (0, 0.075, -0.7); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cube "SquareMedium05" (prepend references = </RockerBogieArticulationCourse/Square15cm>) { double3 xformOp:translate = (0, 0.075, -1.8); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cube "SquareHigh01" (prepend references = </RockerBogieArticulationCourse/Square25cm>) { double3 xformOp:translate = (0, 0.125, -3.6); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cube "SquareHigh02" (prepend references = </RockerBogieArticulationCourse/Square25cm>) { double3 xformOp:translate = (0, 0.125, -4.7); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cube "SquareHigh03" (prepend references = </RockerBogieArticulationCourse/Square25cm>) { double3 xformOp:translate = (0, 0.125, -5.8); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cube "SquareHigh04" (prepend references = </RockerBogieArticulationCourse/Square25cm>) { double3 xformOp:translate = (0, 0.125, -6.9); uniform token[] xformOpOrder = ["xformOp:translate"] }
-    def Cube "SquareHigh05" (prepend references = </RockerBogieArticulationCourse/Square25cm>) { double3 xformOp:translate = (0, 0.125, -8); uniform token[] xformOpOrder = ["xformOp:translate"] }
+    def Cube "SquareLow01" (prepend references = </RockerBogieArticulationCourse/Square05cm>) { double3 xformOp:translate = (0, 0.025, 8.8); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cube "SquareLow02" (prepend references = </RockerBogieArticulationCourse/Square05cm>) { double3 xformOp:translate = (0, 0.025, 7.7); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cube "SquareLow03" (prepend references = </RockerBogieArticulationCourse/Square05cm>) { double3 xformOp:translate = (0, 0.025, 6.6); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cube "SquareLow04" (prepend references = </RockerBogieArticulationCourse/Square05cm>) { double3 xformOp:translate = (0, 0.025, 5.5); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cube "SquareLow05" (prepend references = </RockerBogieArticulationCourse/Square05cm>) { double3 xformOp:translate = (0, 0.025, 4.4); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cube "SquareMedium01" (prepend references = </RockerBogieArticulationCourse/Square15cm>) { double3 xformOp:translate = (0, 0.075, 2.6); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cube "SquareMedium02" (prepend references = </RockerBogieArticulationCourse/Square15cm>) { double3 xformOp:translate = (0, 0.075, 1.5); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cube "SquareMedium03" (prepend references = </RockerBogieArticulationCourse/Square15cm>) { double3 xformOp:translate = (0, 0.075, 0.4); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cube "SquareMedium04" (prepend references = </RockerBogieArticulationCourse/Square15cm>) { double3 xformOp:translate = (0, 0.075, -0.7); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cube "SquareMedium05" (prepend references = </RockerBogieArticulationCourse/Square15cm>) { double3 xformOp:translate = (0, 0.075, -1.8); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cube "SquareHigh01" (prepend references = </RockerBogieArticulationCourse/Square25cm>) { double3 xformOp:translate = (0, 0.125, -3.6); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cube "SquareHigh02" (prepend references = </RockerBogieArticulationCourse/Square25cm>) { double3 xformOp:translate = (0, 0.125, -4.7); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cube "SquareHigh03" (prepend references = </RockerBogieArticulationCourse/Square25cm>) { double3 xformOp:translate = (0, 0.125, -5.8); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cube "SquareHigh04" (prepend references = </RockerBogieArticulationCourse/Square25cm>) { double3 xformOp:translate = (0, 0.125, -6.9); uniform token[] xformOpOrder = ["xformOp:translate"]; }
+    def Cube "SquareHigh05" (prepend references = </RockerBogieArticulationCourse/Square25cm>) { double3 xformOp:translate = (0, 0.125, -8); uniform token[] xformOpOrder = ["xformOp:translate"]; }
 
     # A single collision surface, 3 m per 5-degree station, lifted 1 cm above
     # the ground to prevent coplanar render depth fighting. It returns at 40 deg.

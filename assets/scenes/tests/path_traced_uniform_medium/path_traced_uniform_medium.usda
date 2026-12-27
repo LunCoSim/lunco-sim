@@ -1,0 +1,435 @@
+#usda 1.0
+(
+    defaultPrim = "UniformMedium"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Uniform media before cards, walls and nothing. Every row of the scenario must show the 159.155 cd/m2 of the first card."
+)
+
+def Xform "UniformMedium" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 9.0
+    }
+    def Scope "Looks"
+    {
+        # 500 / pi cd/m2, the luminance that every row must show.
+        def Material "Card"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </UniformMedium/Looks/Card/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0, 0, 0)
+                color3f inputs:emissiveColor = (159.1549, 159.1549, 159.1549)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        # e times the first card.
+        def Material "CardE"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </UniformMedium/Looks/CardE/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0, 0, 0)
+                color3f inputs:emissiveColor = (432.628, 432.628, 432.628)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        # e^2 times the first card.
+        def Material "CardE2"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </UniformMedium/Looks/CardE2/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0, 0, 0)
+                color3f inputs:emissiveColor = (1176.005, 1176.005, 1176.005)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        # Under the Sun as bright as the first card: 500 lx / pi.
+        def Material "Wall"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </UniformMedium/Looks/Wall/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.004120999, 0.004120999, 0.004120999)
+                color3f inputs:emissiveColor = (0, 0, 0)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        # e times the first wall.
+        def Material "WallE"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </UniformMedium/Looks/WallE/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.01120204, 0.01120204, 0.01120204)
+                color3f inputs:emissiveColor = (0, 0, 0)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        # e^2 times the first wall.
+        def Material "WallE2"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </UniformMedium/Looks/WallE2/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.0304503, 0.0304503, 0.0304503)
+                color3f inputs:emissiveColor = (0, 0, 0)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        def Material "Absorb2"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </UniformMedium/Looks/Absorb2/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                float inputs:extinction = 2
+                float inputs:asymmetry = 0
+                color3f inputs:albedo = (0, 0, 0)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:volume
+            }
+        }
+        def Material "Absorb1"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </UniformMedium/Looks/Absorb1/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                float inputs:extinction = 1
+                float inputs:asymmetry = 0
+                color3f inputs:albedo = (0, 0, 0)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:volume
+            }
+        }
+        def Material "AbsorbHalf"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </UniformMedium/Looks/AbsorbHalf/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                float inputs:extinction = 0.5
+                float inputs:asymmetry = 0
+                color3f inputs:albedo = (0, 0, 0)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:volume
+            }
+        }
+        def Material "Nothing"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </UniformMedium/Looks/Nothing/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                float inputs:extinction = 0
+                float inputs:asymmetry = 0
+                color3f inputs:albedo = (1, 1, 1)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:volume
+            }
+        }
+        def Material "Haze"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </UniformMedium/Looks/Haze/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                float inputs:extinction = 0.1
+                float inputs:asymmetry = 0
+                color3f inputs:albedo = (0.1, 0.1, 0.1)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:volume
+            }
+        }
+        def Material "HazeBack"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </UniformMedium/Looks/HazeBack/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                float inputs:extinction = 0.1
+                float inputs:asymmetry = -0.5
+                color3f inputs:albedo = (0.01666667, 0.01666667, 0.01666667)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:volume
+            }
+        }
+        def Material "Glow"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </UniformMedium/Looks/Glow/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                float inputs:extinction = 0
+                float inputs:asymmetry = 0
+                color3f inputs:albedo = (0, 0, 0)
+                color3f inputs:emission = (79.57747, 79.57747, 79.57747)
+                token outputs:volume
+            }
+        }
+    }
+    def DistantLight "Sun" (
+        prepend apiSchemas = ["ShadowAPI"]
+        doc = "Shines along -Z, the way the front cameras look. 4000 lx / 0.1 / (1 - e^-0.4)."
+    )
+    {
+        float inputs:intensity = 121329.8
+        float inputs:angle = 0.53
+        bool inputs:normalize = true
+        color3f inputs:color = (1.0, 1.0, 1.0)
+        double3 xformOp:translate = (0.0, 0.0, 10.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cube "Card" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, -0.005)
+        float3 xformOp:scale = (2, 2, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </UniformMedium/Looks/Card>
+    }
+    def Cube "CardE" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, -0.005)
+        float3 xformOp:scale = (2, 2, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </UniformMedium/Looks/CardE>
+    }
+    def Cube "CardE2" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, -0.005)
+        float3 xformOp:scale = (2, 2, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </UniformMedium/Looks/CardE2>
+    }
+    def Cube "Wall" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, -0.005)
+        float3 xformOp:scale = (2, 2, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </UniformMedium/Looks/Wall>
+    }
+    def Cube "WallE" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, -0.005)
+        float3 xformOp:scale = (2, 2, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </UniformMedium/Looks/WallE>
+    }
+    def Cube "WallE2" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, -0.005)
+        float3 xformOp:scale = (2, 2, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </UniformMedium/Looks/WallE2>
+    }
+    def Cube "Slab" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "0.5 m at 2 per metre: optical depth 1."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, 1.2)
+        float3 xformOp:scale = (4, 4, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </UniformMedium/Looks/Absorb2>
+    }
+    def Cylinder "Disc" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "1 m at 1 per metre, and the slab lies partly in it."
+    )
+    {
+        uniform token axis = "Z"
+        double radius = 2.0
+        double height = 1.0
+        double3 xformOp:translate = (0, 0, 1)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </UniformMedium/Looks/Absorb1>
+    }
+    def Sphere "Around" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "The front cameras stand in its middle: 2 m at 0.5 per metre."
+    )
+    {
+        double radius = 2.0
+        double3 xformOp:translate = (0, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </UniformMedium/Looks/AbsorbHalf>
+    }
+    def Cube "Empty" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "No density."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, 1.2)
+        float3 xformOp:scale = (4, 4, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </UniformMedium/Looks/Nothing>
+    }
+    def Sphere "Haze" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "2 m at 0.1 per metre. A tenth of the lost light is scattered evenly."
+    )
+    {
+        double radius = 1.0
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </UniformMedium/Looks/Haze>
+    }
+    def Sphere "HazeBack" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Sends light back 6 times as strongly as even scattering, with a sixth of the albedo."
+    )
+    {
+        double radius = 1.0
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </UniformMedium/Looks/HazeBack>
+    }
+    def Sphere "Glow" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "2 m that emit half of the reference luminance in each metre."
+    )
+    {
+        double radius = 1.0
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </UniformMedium/Looks/Glow>
+    }
+    def Cube "Shade" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Between the Sun and the wall, beside the view of the side cameras."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0, 0, 1.5)
+        float3 xformOp:scale = (1, 1, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </UniformMedium/Looks/Absorb2>
+    }
+    def Camera "Near" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Camera "Back" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.02, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Camera "Side" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (4, 0, 3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Camera "SideBack" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (4, 0.02, 3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Back",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/uniform_medium.rhai@
+    }
+}

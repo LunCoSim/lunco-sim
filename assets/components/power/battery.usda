@@ -47,9 +47,9 @@ def Xform "Battery" (
     {
         bool lunco:telemetry = true
         string ui:displayName = "SOC"
-        token lunco:telemetry:port = "soc_percent"
-        token lunco:telemetry:name = "power.battery_soc"
-        token lunco:telemetry:unit = "%"
+        string lunco:telemetry:port = "soc_percent"
+        string lunco:telemetry:name = "power.battery_soc"
+        string lunco:telemetry:unit = "%"
         string lunco:telemetry:description = "Live battery state of charge in percent."
         rel lunco:telemetry:target = </Battery>
     }
@@ -59,9 +59,9 @@ def Xform "Battery" (
     {
         bool lunco:telemetry = true
         string ui:displayName = "Net"
-        token lunco:telemetry:port = "net_power_w"
-        token lunco:telemetry:name = "power.battery_net"
-        token lunco:telemetry:unit = "W"
+        string lunco:telemetry:port = "net_power_w"
+        string lunco:telemetry:name = "power.battery_net"
+        string lunco:telemetry:unit = "W"
         string lunco:telemetry:description = "Solved net power into the battery; positive charges and negative discharges."
         rel lunco:telemetry:target = </Battery>
     }
@@ -71,9 +71,9 @@ def Xform "Battery" (
     {
         bool lunco:telemetry = true
         string ui:displayName = "Charging"
-        token lunco:telemetry:port = "charge_power_w"
-        token lunco:telemetry:name = "power.battery_charge"
-        token lunco:telemetry:unit = "W"
+        string lunco:telemetry:port = "charge_power_w"
+        string lunco:telemetry:name = "power.battery_charge"
+        string lunco:telemetry:unit = "W"
         string lunco:telemetry:description = "Solved power currently stored in the battery."
         rel lunco:telemetry:target = </Battery>
     }
@@ -83,9 +83,9 @@ def Xform "Battery" (
     {
         bool lunco:telemetry = true
         string ui:displayName = "Used"
-        token lunco:telemetry:port = "discharge_power_w"
-        token lunco:telemetry:name = "power.battery_discharge"
-        token lunco:telemetry:unit = "W"
+        string lunco:telemetry:port = "discharge_power_w"
+        string lunco:telemetry:name = "power.battery_discharge"
+        string lunco:telemetry:unit = "W"
         string lunco:telemetry:description = "Solved power currently supplied by the battery to the vehicle."
         rel lunco:telemetry:target = </Battery>
     }

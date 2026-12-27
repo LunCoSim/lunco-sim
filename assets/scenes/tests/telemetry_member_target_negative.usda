@@ -8,15 +8,15 @@
 def Xform "World"
 {
     def Scope "UnboundTelemetry" (
-        prepend apiSchemas = "LunCoTelemetryAPI"
+        prepend apiSchemas = ["LunCoTelemetryAPI"]
     )
     {
         bool lunco:telemetry = true
-        token lunco:telemetry:port = "missing"
-        token lunco:telemetry:name = "unbound_probe"
+        string lunco:telemetry:port = "missing"
+        string lunco:telemetry:name = "unbound_probe"
     }
     def Scope "Test" (
-        prepend apiSchemas = "LunCoProgramAPI"
+        prepend apiSchemas = ["LunCoProgramAPI"]
     )
     {
         uniform token info:implementationSource = "sourceAsset"

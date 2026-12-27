@@ -49,7 +49,8 @@ under that child; it inherits the wheel frame and receives the measured roll
 about the authored axle in both physical and raycast realizations. Do not
 encode the axle in a mesh orientation or display both proxy and render mesh.
 `wheel-visual-contract` reports overlap, multiple roots, off-center roots and
-reset transform stacks. `wheel_render_root` exercises binding, roll and
+reset transform stacks. To replace the render child of a referenced wheel, set it
+`active = false` and add your own. `wheel_render_root` exercises binding, roll and
 negative document-lint fixtures through the production API.
 Reload the full scene after changing render-root topology; parameter edits
 resynchronize the admitted binding and its authored rest basis in place.

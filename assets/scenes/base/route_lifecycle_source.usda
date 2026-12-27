@@ -14,7 +14,7 @@ def Xform "RouteLifecycleSource" (
         float intensity = 1.0
     }
     def Cube "Ground" (
-        prepend apiSchemas = "PhysicsCollisionAPI"
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
     )
     {
         double size = 1.0
@@ -43,7 +43,7 @@ def Xform "RouteLifecycleSource" (
     def Scope "AlternateRoute"
     {
         def Scope "Program" (
-            prepend apiSchemas = "LunCoProgramAPI"
+            prepend apiSchemas = ["LunCoProgramAPI"]
         )
         {
             uniform token info:implementationSource = "sourceAsset"
@@ -66,7 +66,7 @@ def Xform "RouteLifecycleSource" (
     def Scope "Scenario"
     {
         def Scope "Test" (
-            prepend apiSchemas = "LunCoProgramAPI"
+            prepend apiSchemas = ["LunCoProgramAPI"]
         )
         {
             uniform token info:implementationSource = "sourceAsset"

@@ -24,7 +24,7 @@ def Scope "Route"
     {
         double3 xformOp:translate = (0.0, 1.0, -8.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        over "Trigger" { token lunco:triggerZone = "route_P0" }
+        over "Trigger" { token lunco:triggerZone = "route_P0"; }
     }
     def Xform "P1" (
         prepend references = @lunco://markers/route_point.usda@</RoutePoint>
@@ -32,7 +32,7 @@ def Scope "Route"
     {
         double3 xformOp:translate = (0.0, 1.0, -16.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        over "Trigger" { token lunco:triggerZone = "route_P1" }
+        over "Trigger" { token lunco:triggerZone = "route_P1"; }
     }
     def Xform "P2" (
         prepend references = @lunco://markers/route_point.usda@</RoutePoint>
@@ -40,6 +40,6 @@ def Scope "Route"
     {
         double3 xformOp:translate = (0.0, 1.0, -24.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
-        over "Trigger" { token lunco:triggerZone = "route_P2" }
+        over "Trigger" { token lunco:triggerZone = "route_P2"; }
     }
 }

@@ -33,6 +33,7 @@ def Xform "World" (
     {
         float physics:mass = 20.0
         float3 physics:diagonalInertia = (10.0, 10.0, 10.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         custom double3 xformOp:translate = (0.0, 1.1, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         def Cube "Lower" (

@@ -739,7 +739,7 @@ bevy_light = { git = "https://github.com/LunCoSim/bevy", rev = "b29550ff050b7355
 bevy_pbr = { git = "https://github.com/LunCoSim/bevy", rev = "994611cd8cf2d286958a14daa1047622fafa436f" }
 bevy_sprite_render = { git = "https://github.com/LunCoSim/bevy", rev = "4cea221a4792adb3922abffd522b5c779b5b5c0f" }
 # Native forward composition and demand-driven raytracing acceleration structures.
-bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "dcb56737908b63ea3f9e82bac06ca5ee862e555e" }
+bevy_solari = { git = "https://github.com/LunCoSim/bevy", rev = "ff86fa31d61feefd9beb6c147c761906ddbeca50" }
 # Orders the Flair style recalculation set after Bevy UI propagation; mixed-unit
 # `calc()`, `min()`, `max()` and `clamp()` lengths parse to `Val::Calc`.
 bevy_flair_style = { git = "https://github.com/LunCoSim/bevy_flair", rev = "9e8601ecbbee28b7b965400c2b7067a59aa87f57" }
@@ -749,5 +749,5 @@ bevy_flair_css_parser = { git = "https://github.com/LunCoSim/bevy_flair", rev = 
 # unroll by mobile rank, and coupled contacts keep exact graph rows. A diverged
 # drive budget reaches body state, where escape containment reports it, instead
 # of panicking. A revolute joint's armature is a rotor on its free-axis row.
-avian3d = { git = "https://github.com/LunCoSim/avian", rev = "2fd4c509c5bd914bcdfee23fbfc190e21765be88" }
+avian3d = { git = "https://github.com/LunCoSim/avian", rev = "d938ec2ddcccca9e26be48a933f9b52dc0029afd" }
 transform-gizmo-bevy = { git = "https://github.com/LunCoSim/mitchty-transform-gizmo", rev = "6d87d6c28ed1ad3bd134c444e8367ce8cf8d7e41" }

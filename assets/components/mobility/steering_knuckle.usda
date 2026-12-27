@@ -16,6 +16,7 @@ def Xform "SteeringKnuckle" (
 {
     float physics:mass = 18.0
     float3 physics:diagonalInertia = (0.35, 0.35, 0.35)
+    quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
 
     def Cube "Yoke" (
         prepend apiSchemas = ["PhysicsCollisionAPI"]

@@ -1,170 +1,8 @@
 {
  "rules": {
-  "layer:Unreadable": {
-   "status": "to-fix",
-   "reason": "Stock OpenUSD cannot parse the layer: an apiSchemas value without brackets, several properties on one line without a separator, or an attribute declared with two types. The LunCoSim parser accepts all three.",
-   "findings": {
-    "assets/components/gnc/position_pid_guidance.usda": [
-     "/"
-    ],
-    "assets/components/terrain/rocker_bogie_articulation_course.usda": [
-     "/"
-    ],
-    "assets/scenes/base/route_lifecycle_source.usda": [
-     "/"
-    ],
-    "assets/scenes/base/route_plan_lifecycle.usda": [
-     "/"
-    ],
-    "assets/scenes/celestial/artemis_2_review.usda": [
-     "/"
-    ],
-    "assets/scenes/luncosim/crater_cup_press.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/artemis_motion.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/assembly_joint_audit.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/camera_aimed.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/celestial_solar_source_lint.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/comms_wall.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/continuous_contacts.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/derived_primitive_collision.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/dynamic_reference_composition/allow.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/dynamic_reference_composition/reject.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/editor/assembly_document_audit/assembly_document_audit.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/editor/document_identity/document_identity.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/editor/route_interaction/route_interaction.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/editor/selection_ai_workflow/selection_ai_workflow.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/editor/usd_material_edit_projection/usd_material_edit_projection.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/invalid_joint_endpoints.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/invalid_physics_rotation.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/link.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/lint_selftest.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/modelica_observation_failure.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/modelica_variable_projection.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/modelica_variables_missing.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/multi_rover_stress_20.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/multi_rover_stress_4.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/multi_rover_stress_8.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/native_force_drives.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/prismatic_drive.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/rcs_feed_starvation.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/rocker_bogie.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/rocker_bogie_antenna_visual.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/rocker_bogie_drive.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/rocker_bogie_drive_nodiff.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/rocker_bogie_high_speed.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/scenario_source_failure.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/structural_limits.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/sysml_async_analysis/analysis.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/sysml_async_analysis/power_budget.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/telemetry_member_target_negative.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/terrain_solar_visibility_invalid_admission.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/terrain_solar_visibility_night.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/twin_search_paths/sim/scenes/search_paths.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/twin_session_retirement/twin_session_retirement.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/usd_query_api.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/wheel_attachment_contract.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/wheelie_check.usda": [
-     "/"
-    ],
-    "assets/vessels/balloons/modelica_balloon.usda": [
-     "/"
-    ],
-    "assets/vessels/spacecrafts/orion/orion.usda": [
-     "/"
-    ]
-   }
-  },
   "lunco:UndeclaredProperty": {
    "status": "open",
-   "reason": "No LunCo schema declares lunco:scenario, lunco:roverCount and lunco:landingLocation; the team decides whether to declare or remove them. The lunco_property_undeclared fixture authors its typo on purpose.",
+   "reason": "No LunCo schema declares lunco:scenario, lunco:roverCount and lunco:landingLocation; the team decides whether to declare or remove them. The lunco_property_undeclared fixture and lint_selftest author their typo on purpose.",
    "findings": {
     "assets/scenes/fixtures/lunco_property_undeclared.usda": [
      "/Properties/Typo.lunco:spawnabel"
@@ -184,11 +22,17 @@
     "assets/scenes/tests/antenna_mount.usda": [
      "/AntennaMountTest/Scenario.lunco:scenario"
     ],
+    "assets/scenes/tests/artemis_motion.usda": [
+     "/Artemis2Review/Scenario.lunco:scenario"
+    ],
     "assets/scenes/tests/assembly_clearance_builder.usda": [
      "/AssemblyClearanceBuilderTest/Scenario.lunco:scenario"
     ],
     "assets/scenes/tests/assembly_collision_clearance_builder.usda": [
      "/AssemblyCollisionClearanceBuilderTest/Scenario.lunco:scenario"
+    ],
+    "assets/scenes/tests/assembly_joint_audit.usda": [
+     "/JointAudit/Scenario.lunco:scenario"
     ],
     "assets/scenes/tests/assembly_layout_builder.usda": [
      "/AssemblyLayoutBuilderTest/Scenario.lunco:scenario"
@@ -226,6 +70,9 @@
     "assets/scenes/tests/body_drag.usda": [
      "/SandboxScene/Scenario.lunco:scenario"
     ],
+    "assets/scenes/tests/celestial_solar_source_lint.usda": [
+     "/World/Scenario.lunco:scenario"
+    ],
     "assets/scenes/tests/clean_start_warnings.usda": [
      "/CleanStart/Scenario.lunco:scenario"
     ],
@@ -234,6 +81,9 @@
     ],
     "assets/scenes/tests/comms_demo.usda": [
      "/CommsDemoScene/Scenario.lunco:scenario"
+    ],
+    "assets/scenes/tests/comms_wall.usda": [
+     "/CommsWallTest/Scenario.lunco:scenario"
     ],
     "assets/scenes/tests/component_detach.usda": [
      "/ComponentDetachTest/Scenario.lunco:scenario"
@@ -259,8 +109,14 @@
     "assets/scenes/tests/drivetrain_parity.usda": [
      "/DrivetrainParity/Scenario.lunco:scenario"
     ],
+    "assets/scenes/tests/editor/assembly_document_audit/assembly_document_audit.usda": [
+     "/DocumentAudit/Scenario.lunco:scenario"
+    ],
     "assets/scenes/tests/editor/assembly_editor_proposal/assembly_editor_proposal.usda": [
      "/AssemblyEditorProposalTest/Scenario.lunco:scenario"
+    ],
+    "assets/scenes/tests/editor/usd_material_edit_projection/usd_material_edit_projection.usda": [
+     "/UsdMaterialEditProjection/Scenario.lunco:scenario"
     ],
     "assets/scenes/tests/editor_workflow.usda": [
      "/EditorWorkflowTest/Scenario.lunco:scenario"
@@ -301,6 +157,13 @@
     "assets/scenes/tests/landing_legs.usda": [
      "/LandingLegsTest/Scenario.lunco:scenario"
     ],
+    "assets/scenes/tests/link.usda": [
+     "/LinkTest/Scenario.lunco:scenario"
+    ],
+    "assets/scenes/tests/lint_selftest.usda": [
+     "/LintSelftest/Anchor.lunco:spawnabel",
+     "/LintSelftest/Scenario.lunco:scenario"
+    ],
     "assets/scenes/tests/mixed_tire_parking.usda": [
      "/AckermannParity/Scenario.lunco:scenario"
     ],
@@ -312,6 +175,21 @@
     ],
     "assets/scenes/tests/modelica_lint.usda": [
      "/ModelicaLint/Scenario.lunco:scenario"
+    ],
+    "assets/scenes/tests/modelica_variable_projection.usda": [
+     "/RocketEngineObservables/Scenario.lunco:scenario"
+    ],
+    "assets/scenes/tests/modelica_variables_missing.usda": [
+     "/RocketEngineObservables/Scenario.lunco:scenario"
+    ],
+    "assets/scenes/tests/multi_rover_stress_20.usda": [
+     "/MultiRoverStress.lunco:roverCount"
+    ],
+    "assets/scenes/tests/multi_rover_stress_4.usda": [
+     "/MultiRoverStress.lunco:roverCount"
+    ],
+    "assets/scenes/tests/multi_rover_stress_8.usda": [
+     "/MultiRoverStress.lunco:roverCount"
     ],
     "assets/scenes/tests/multi_rover_stress_negative.usda": [
      "/MultiRoverStress.lunco:roverCount"
@@ -329,6 +207,9 @@
      "/SandboxScene/Scenario.lunco:scenario"
     ],
     "assets/scenes/tests/presentation_world.usda": [
+     "/SandboxScene/Scenario.lunco:scenario"
+    ],
+    "assets/scenes/tests/prismatic_drive.usda": [
      "/SandboxScene/Scenario.lunco:scenario"
     ],
     "assets/scenes/tests/prismatic_spring.usda": [
@@ -349,11 +230,23 @@
     "assets/scenes/tests/robotic_hand_controls.usda": [
      "/RoboticHandControls/Scenario.lunco:scenario"
     ],
+    "assets/scenes/tests/rocker_bogie.usda": [
+     "/RockerBogieTest/Scenario.lunco:scenario"
+    ],
     "assets/scenes/tests/rocker_bogie_antenna.usda": [
      "/RockerBogieAntennaTest/Scenario.lunco:scenario"
     ],
+    "assets/scenes/tests/rocker_bogie_drive.usda": [
+     "/RockerBogieDrive/Scenario.lunco:scenario"
+    ],
+    "assets/scenes/tests/rocker_bogie_drive_nodiff.usda": [
+     "/RockerBogieDrive/Scenario.lunco:scenario"
+    ],
     "assets/scenes/tests/rocker_bogie_flat.usda": [
      "/RockerBogieFlat/Scenario.lunco:scenario"
+    ],
+    "assets/scenes/tests/rocker_bogie_high_speed.usda": [
+     "/RockerBogieHighSpeed/Scenario.lunco:scenario"
     ],
     "assets/scenes/tests/rocker_bogie_nodiff.usda": [
      "/RockerBogieTest/Scenario.lunco:scenario"
@@ -435,6 +328,15 @@
     ],
     "assets/scenes/tests/tutorial_slopes_tipover.usda": [
      "/SlopeTest.lunco:scenario"
+    ],
+    "assets/scenes/tests/usd_query_api.usda": [
+     "/UsdQueryApi/Scenario.lunco:scenario"
+    ],
+    "assets/scenes/tests/wheel_attachment_contract.usda": [
+     "/WheelAttachmentContract/Scenario.lunco:scenario"
+    ],
+    "assets/scenes/tests/wheelie_check.usda": [
+     "/WheelieCheck/Scenario.lunco:scenario"
     ],
     "assets/scenes/tests/wifi_links.usda": [
      "/WifiLinksTest/Scenario.lunco:scenario"
@@ -555,6 +457,9 @@
     "assets/scenes/tests/follow_attached_parts.usda": [
      "/FollowAttachedParts/Lander/Beam"
     ],
+    "assets/scenes/tests/lint_selftest.usda": [
+     "/LintSelftest/NotABody/Inset"
+    ],
     "assets/scenes/tests/primitive_axis_frames.usda": [
      "/PrimitiveAxisFrames/Post/Band"
     ],
@@ -587,6 +492,18 @@
   },
   "usdGeomValidators:StageMetadataChecker.MissingMetersPerUnitMetadata": {
    "status": "by-design",
+   "reason": "The generated schema layer holds no geometry. lint_selftest omits the metadata so that the lint rule stage-meters-per-unit-missing has a finding.",
+   "findings": {
+    "assets/scenes/tests/lint_selftest.usda": [
+     "/"
+    ],
+    "assets/schemas/lunco/generatedSchema.usda": [
+     "/"
+    ]
+   }
+  },
+  "usdGeomValidators:StageMetadataChecker.MissingUpAxisMetadata": {
+   "status": "by-design",
    "reason": "The generated schema layer holds no geometry.",
    "findings": {
     "assets/schemas/lunco/generatedSchema.usda": [
@@ -594,30 +511,12 @@
     ]
    }
   },
-  "usdGeomValidators:StageMetadataChecker.MissingUpAxisMetadata": {
-   "status": "to-fix",
-   "reason": "The layer does not author upAxis.",
+  "usdPhysicsValidators:ArticulationChecker.ArticulationOnStaticBody": {
+   "status": "by-design",
+   "reason": "rocker_bogie_antenna_visual shows the rover for a picture and disables its rigid bodies.",
    "findings": {
-    "assets/components/cameras/lunar_surface_camera.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/rhai_lint_policy.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/scripting_asset_contracts.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/shader_asset_contracts.usda": [
-     "/"
-    ],
-    "assets/scenes/tests/tutorial_sandbox_intro.usda": [
-     "/"
-    ],
-    "assets/schemas/lunco/generatedSchema.usda": [
-     "/"
-    ],
-    "assets/vessels/control_profiles.usda": [
-     "/"
+    "assets/scenes/tests/rocker_bogie_antenna_visual.usda": [
+     "/RockerBogieAntennaVisual/Rover"
     ]
    }
   },
@@ -640,6 +539,17 @@
      "/World/Tanker/Payload/Head10",
      "/World/Tanker/Payload/Head12"
     ],
+    "assets/scenes/luncosim/crater_cup_press.usda": [
+     "/World/HopperLander/PressureVessel0",
+     "/World/HopperLander/PressureVessel1",
+     "/World/HopperLander/PressureVessel2",
+     "/World/HopperLander/PressureVessel3",
+     "/World/PolarWorks/RetortDome",
+     "/World/ProductTank0/Cap0",
+     "/World/ProductTank0/Cap2",
+     "/World/ProductTank1/Cap0",
+     "/World/ProductTank1/Cap2"
+    ],
     "assets/scenes/tests/rover_comparison.usda": [
      "/RoverComparison/Lanes/Ridge_Awful",
      "/RoverComparison/Lanes/Ridge_Easy",
@@ -654,41 +564,11 @@
    }
   },
   "usdPhysicsValidators:ColliderChecker.InertiaInvalidValues": {
-   "status": "to-fix",
-   "reason": "diagonalInertia is authored without principalAxes; the lint rule inertia-principal-axes-unpaired reports the same.",
+   "status": "by-design",
+   "reason": "diagonalInertia without principalAxes is the fault that these fixtures of the lint rule inertia-principal-axes-unpaired author.",
    "findings": {
-    "assets/scenes/tests/joint_armature.usda": [
-     "/JointArmature/Geared",
-     "/JointArmature/Plain"
-    ],
-    "assets/scenes/tests/loaded_slider_slope.usda": [
-     "/World/Control",
-     "/World/Foot"
-    ],
-    "assets/scenes/tests/lockstep_control.usda": [
-     "/LockstepControl/A",
-     "/LockstepControl/B"
-    ],
-    "assets/scenes/tests/simulation_core_contracts.usda": [
-     "/World/Target"
-    ],
-    "assets/scenes/tests/simulation_core_contracts_z_up.usda": [
-     "/World/Target"
-    ],
-    "assets/scenes/tests/simulation_core_mass_invalid.usda": [
-     "/World/Target"
-    ],
-    "assets/scenes/tests/simulation_core_mass_units_invalid.usda": [
-     "/World/Target"
-    ],
-    "assets/scenes/tests/simulation_rate.usda": [
-     "/SimulationRate/Body"
-    ],
-    "assets/scenes/tests/simulation_rate_disagree.usda": [
-     "/SimulationRateDisagree/Body"
-    ],
-    "assets/structures/solar_tower.usda": [
-     "/SolarTower/YawHead"
+    "assets/scenes/tests/lint_selftest.usda": [
+     "/LintSelftest/MountHost/Mount/Head"
     ]
    }
   },
@@ -710,7 +590,7 @@
   },
   "usdPhysicsValidators:PhysicsJointChecker.JointNoEnabledRigidBody": {
    "status": "by-design",
-   "reason": "physical_drivetrain.usda is an overlay: the vehicle that references it brings the bodies.",
+   "reason": "physical_drivetrain.usda is an overlay: the vehicle that references it brings the bodies. The joints of assembly_joint_audit and assembly_document_audit have no body, because these scenes test the audit of a joint and not its motion.",
    "findings": {
     "assets/components/mobility/physical_drivetrain.usda": [
      "/Drivetrain/Suspension_FL_Slider",
@@ -721,361 +601,41 @@
      "/Drivetrain/Wheel_FR_Hinge",
      "/Drivetrain/Wheel_RL_Hinge",
      "/Drivetrain/Wheel_RR_Hinge"
+    ],
+    "assets/scenes/tests/assembly_joint_audit.usda": [
+     "/JointAudit/BadAxis",
+     "/JointAudit/BadLimits",
+     "/JointAudit/Ball",
+     "/JointAudit/Generic",
+     "/JointAudit/Hinge",
+     "/JointAudit/PayloadAdapter",
+     "/JointAudit/Slide",
+     "/JointAudit/Tether"
+    ],
+    "assets/scenes/tests/editor/assembly_document_audit/assembly_document_audit.usda": [
+     "/DocumentAudit/Hinge"
+    ]
+   }
+  },
+  "usdPhysicsValidators:PhysicsJointChecker.JointRelNotXformable": {
+   "status": "by-design",
+   "reason": "invalid_joint_endpoints authors a joint whose second body is a Scope, for the lint rule that reports it.",
+   "findings": {
+    "assets/scenes/tests/invalid_joint_endpoints.usda": [
+     "/World/LintOnlySelf"
     ]
    }
   },
   "usdPhysicsValidators:RigidBodyChecker.InertiaInvalidValues": {
-   "status": "to-fix",
-   "reason": "diagonalInertia is authored without principalAxes; the lint rule inertia-principal-axes-unpaired reports the same.",
+   "status": "by-design",
+   "reason": "diagonalInertia without principalAxes is the fault that these fixtures of the lint rule inertia-principal-axes-unpaired author.",
    "findings": {
-    "assets/components/comms/antenna_tracking.usda": [
-     "/CommsAntenna/YawHead",
-     "/CommsAntenna/YawHead/DishGimbal"
-    ],
-    "assets/components/mobility/steering_knuckle.usda": [
-     "/SteeringKnuckle"
-    ],
-    "assets/scenes/fixtures/axle_inertia_too_small.usda": [
-     "/LightAxles/Jointed/Suspension_FL",
-     "/LightAxles/Jointed/Suspension_FR"
-    ],
     "assets/scenes/fixtures/inertia_principal_axes_unpaired.usda": [
      "/InertiaAxes/AxesOnly",
      "/InertiaAxes/InertiaOnly"
     ],
-    "assets/scenes/luncosim/crater_cup.usda": [
-     "/World/Comet",
-     "/World/Comet/Suspension_FL",
-     "/World/Comet/Suspension_FR",
-     "/World/Comet/Suspension_RL",
-     "/World/Comet/Suspension_RR",
-     "/World/HopperLander",
-     "/World/Miner/Payload",
-     "/World/Scout/Suspension_FL",
-     "/World/Scout/Suspension_FR",
-     "/World/Scout/Suspension_RL",
-     "/World/Scout/Suspension_RR",
-     "/World/Scout/Turret",
-     "/World/Scout/Turret/Head",
-     "/World/Tailings/Payload",
-     "/World/Tanker/Payload",
-     "/World/Works/Array",
-     "/World/Works/SealerArm",
-     "/World/Works/Shuttle"
-    ],
-    "assets/scenes/luncosim/lander_cinematic.usda": [
-     "/LanderTest/Lander"
-    ],
-    "assets/scenes/luncosim/lander_ops.usda": [
-     "/LanderTest/Lander"
-    ],
-    "assets/scenes/luncosim/solar_rover_demo.usda": [
-     "/SolarRoverTest/SolarRover/Comms/YawHead",
-     "/SolarRoverTest/SolarRover/Comms/YawHead/DishGimbal"
-    ],
-    "assets/scenes/luncosim/vehicle_gallery.usda": [
-     "/VehicleGallery/Lander"
-    ],
-    "assets/scenes/tests/antenna_mount.usda": [
-     "/AntennaMountTest/Bare/Antenna/YawHead",
-     "/AntennaMountTest/Bare/Antenna/YawHead/DishGimbal",
-     "/AntennaMountTest/Mast/Antenna/YawHead",
-     "/AntennaMountTest/Mast/Antenna/YawHead/DishGimbal",
-     "/AntennaMountTest/Rover/Comms/YawHead",
-     "/AntennaMountTest/Rover/Comms/YawHead/DishGimbal"
-    ],
-    "assets/scenes/tests/articulation_dynamics.usda": [
-     "/World/Carriage",
-     "/World/Free",
-     "/World/LoopA",
-     "/World/LoopB",
-     "/World/Lower",
-     "/World/Upper"
-    ],
-    "assets/scenes/tests/assembly_mount_frame_realign.usda": [
-     "/AssemblyMountFrameRealignTest/Chassis",
-     "/AssemblyMountFrameRealignTest/Chassis/BadPayload",
-     "/AssemblyMountFrameRealignTest/Chassis/Payload"
-    ],
-    "assets/scenes/tests/assembly_physics_builder.usda": [
-     "/AssemblyPhysicsBuilderTest/Host"
-    ],
-    "assets/scenes/tests/comms_demo.usda": [
-     "/CommsDemoScene/Rover/Comms/YawHead",
-     "/CommsDemoScene/Rover/Comms/YawHead/DishGimbal"
-    ],
-    "assets/scenes/tests/continuous_articulated_mass.usda": [
-     "/World/B",
-     "/World/Free"
-    ],
-    "assets/scenes/tests/crater_cup_comet_handling.usda": [
-     "/World/Comet"
-    ],
-    "assets/scenes/tests/crater_cup_comet_low_grip.usda": [
-     "/World/Comet",
-     "/World/Comet/Suspension_FL",
-     "/World/Comet/Suspension_FR",
-     "/World/Comet/Suspension_RL",
-     "/World/Comet/Suspension_RR"
-    ],
-    "assets/scenes/tests/differential_rig.usda": [
-     "/DiffRigTest/Rig"
-    ],
-    "assets/scenes/tests/differential_rig_nodiff.usda": [
-     "/DiffRigTest/Rig"
-    ],
-    "assets/scenes/tests/joint_armature.usda": [
-     "/JointArmature/Geared",
-     "/JointArmature/Plain"
-    ],
-    "assets/scenes/tests/lander_controls.usda": [
-     "/LanderControlsTest/Lander"
-    ],
-    "assets/scenes/tests/lander_plume_activity.usda": [
-     "/LanderPlumeActivity/Lander"
-    ],
-    "assets/scenes/tests/lander_plume_visual.usda": [
-     "/LanderPlumeVisual/Lander"
-    ],
-    "assets/scenes/tests/lander_rcs.usda": [
-     "/LanderRcsTest/Lander"
-    ],
-    "assets/scenes/tests/lander_rover_stack.usda": [
-     "/LanderRoverStack/Lander"
-    ],
-    "assets/scenes/tests/landing_legs.usda": [
-     "/LandingLegsTest/Lander"
-    ],
-    "assets/scenes/tests/loaded_slider_slope.usda": [
-     "/World/Control",
-     "/World/Foot",
-     "/World/Load"
-    ],
-    "assets/scenes/tests/lockstep_control.usda": [
-     "/LockstepControl/A",
-     "/LockstepControl/B"
-    ],
-    "assets/scenes/tests/mixed_tire_parking.usda": [
-     "/AckermannParity/RoverPhysical/Suspension_FL"
-    ],
-    "assets/scenes/tests/model_authoring.usda": [
-     "/ModelAuthoring/Chassis"
-    ],
-    "assets/scenes/tests/native_latched_motor_velocity.usda": [
-     "/World/Anchor",
-     "/World/Base",
-     "/World/Control",
-     "/World/ControlAnchor",
-     "/World/Middle",
-     "/World/Toe"
-    ],
-    "assets/scenes/tests/open_scene_start_values/open_scene_start_values.usda": [
-     "/World/Ship"
-    ],
-    "assets/scenes/tests/open_scene_start_values/second.usda": [
-     "/World/Carrier/Ship"
-    ],
-    "assets/scenes/tests/open_scene_start_values/ship.usda": [
-     "/Ship"
-    ],
-    "assets/scenes/tests/parametric_surface.usda": [
-     "/ParametricSurfaceTest"
-    ],
-    "assets/scenes/tests/part_contact_sources.usda": [
-     "/World/Body"
-    ],
-    "assets/scenes/tests/pendulum_reference/pendulum_8.usda": [
-     "/World/Chain1Link0",
-     "/World/Chain2Link0",
-     "/World/Chain2Link1",
-     "/World/Chain7Link0",
-     "/World/Chain7Link1",
-     "/World/Chain7Link2",
-     "/World/Chain7Link3",
-     "/World/Chain7Link4",
-     "/World/Chain7Link5",
-     "/World/Chain7Link6"
-    ],
-    "assets/scenes/tests/port_owner_collision.usda": [
-     "/PortOwnerCollision/CleanCase",
-     "/PortOwnerCollision/CollisionCase"
-    ],
-    "assets/scenes/tests/primitive_axis_frames.usda": [
-     "/PrimitiveAxisFrames/Rover"
-    ],
-    "assets/scenes/tests/simulation_core_contracts.usda": [
-     "/World/Target"
-    ],
-    "assets/scenes/tests/simulation_core_contracts_z_up.usda": [
-     "/World/Target"
-    ],
-    "assets/scenes/tests/simulation_core_mass_invalid.usda": [
-     "/World/Target"
-    ],
-    "assets/scenes/tests/simulation_core_mass_units_invalid.usda": [
-     "/World/Target"
-    ],
-    "assets/scenes/tests/simulation_core_third_physics.usda": [
-     "/World/DefaultFollower",
-     "/World/Follower",
-     "/World/Host",
-     "/World/Vehicle",
-     "/World/WorldFollower"
-    ],
-    "assets/scenes/tests/simulation_rate.usda": [
-     "/SimulationRate/Body"
-    ],
-    "assets/scenes/tests/simulation_rate_disagree.usda": [
-     "/SimulationRateDisagree/Body"
-    ],
-    "assets/scenes/tests/wheel_collider_lint.usda": [
-     "/WheelColliderLint/RoverPhysical/Suspension_FL"
-    ],
-    "assets/scenes/tests/wheel_render_root_invalid.usda": [
-     "/WheelRenderRoot/RoverPhysical/Suspension_FL"
-    ],
-    "assets/structures/solar_tower.usda": [
-     "/SolarTower/YawHead"
-    ],
-    "assets/vessels/landers/descent_lander.usda": [
-     "/DescentLander"
-    ],
-    "assets/vessels/rovers/ackermann_rover.usda": [
-     "/AckermannRover/Suspension_FL",
-     "/AckermannRover/Suspension_FR",
-     "/AckermannRover/Suspension_RL",
-     "/AckermannRover/Suspension_RR",
-     "/AckermannRover{drivetrain=physical}SteeringKnuckle_FL",
-     "/AckermannRover{drivetrain=physical}SteeringKnuckle_FR"
-    ],
-    "assets/vessels/rovers/differential_rig.usda": [
-     "/DiffRig",
-     "/DiffRig/RockerL",
-     "/DiffRig/RockerR"
-    ],
-    "assets/vessels/rovers/rocker_bogie.usda": [
-     "/RockerBogie/BogieL",
-     "/RockerBogie/BogieR",
-     "/RockerBogie/RockerL",
-     "/RockerBogie/RockerR"
-    ],
-    "assets/vessels/rovers/skid_rover.usda": [
-     "/SkidRover/Suspension_FL",
-     "/SkidRover/Suspension_FR",
-     "/SkidRover/Suspension_RL",
-     "/SkidRover/Suspension_RR"
-    ],
-    "assets/vessels/rovers/variants/rover_awful.usda": [
-     "/RoverAwful/BogieL",
-     "/RoverAwful/BogieR",
-     "/RoverAwful/RockerL",
-     "/RoverAwful/RockerR"
-    ],
-    "assets/vessels/rovers/variants/rover_easy.usda": [
-     "/RoverEasy/BogieL",
-     "/RoverEasy/BogieR",
-     "/RoverEasy/RockerL",
-     "/RoverEasy/RockerR"
-    ],
-    "assets/vessels/rovers/variants/rover_medium.usda": [
-     "/RoverMedium/BogieL",
-     "/RoverMedium/BogieR",
-     "/RoverMedium/RockerL",
-     "/RoverMedium/RockerR"
-    ]
-   }
-  },
-  "usdShadeValidators:MaterialBindingApiAppliedValidator.MissingMaterialBindingAPI": {
-   "status": "to-fix",
-   "reason": "The prim binds a material and does not apply MaterialBindingAPI.",
-   "findings": {
-    "assets/scenes/tests/loaded_slider_slope.usda": [
-     "/World/Control",
-     "/World/Foot",
-     "/World/Ground",
-     "/World/Load"
-    ],
-    "assets/scenes/tests/plume_depth_occlusion.usda": [
-     "/Engine/Occluder"
-    ],
-    "assets/scenes/tests/terrain_document_authoring.usdc": [
-     "/TerrainRocksTest/Terrain"
-    ],
-    "assets/scenes/tests/terrain_rocks.usda": [
-     "/TerrainRocksTest/Terrain"
-    ],
-    "assets/vessels/markers/predicted_landing.usda": [
-     "/PredictedLandingMarker/Brackets/NX",
-     "/PredictedLandingMarker/Brackets/NZ",
-     "/PredictedLandingMarker/Brackets/PX",
-     "/PredictedLandingMarker/Brackets/PZ"
-    ]
-   }
-  },
-  "usdShadeValidators:MaterialBindingCollectionValidator.InvalidMaterialCollection": {
-   "status": "to-fix",
-   "reason": "A scene references a part of the layer, and the bound material is outside that part, so the binding has no target there.",
-   "findings": {
-    "assets/components/comms/antenna.usda": [
-     "/CommsAntenna/YawHead/DishGimbal/DishHead/Reflector.material:binding"
-    ],
-    "assets/scenes/luncosim/crater_cup.usda": [
-     "/World/Comet/DiffuserFin0.material:binding",
-     "/World/Comet/DiffuserFin1.material:binding",
-     "/World/Comet/DiffuserFin2.material:binding",
-     "/World/Comet/DiffuserFin3.material:binding",
-     "/World/Comet/DiffuserFin4.material:binding",
-     "/World/Comet/RearBlade.material:binding",
-     "/World/Comet/RearLouvre0.material:binding",
-     "/World/Comet/RearLouvre1.material:binding",
-     "/World/Comet/RearLouvre2.material:binding",
-     "/World/Comet/RearValance.material:binding",
-     "/World/Works/PackingLine/DrumBand0.material:binding",
-     "/World/Works/PackingLine/DrumBand1.material:binding",
-     "/World/Works/PackingLine/Mixer.material:binding",
-     "/World/Works/PackingLine/MixerFoot.material:binding",
-     "/World/Works/PackingLine/Roller0.material:binding",
-     "/World/Works/PackingLine/Roller1.material:binding",
-     "/World/Works/PackingLine/Roller10.material:binding",
-     "/World/Works/PackingLine/Roller11.material:binding",
-     "/World/Works/PackingLine/Roller12.material:binding",
-     "/World/Works/PackingLine/Roller13.material:binding",
-     "/World/Works/PackingLine/Roller2.material:binding",
-     "/World/Works/PackingLine/Roller3.material:binding",
-     "/World/Works/PackingLine/Roller4.material:binding",
-     "/World/Works/PackingLine/Roller5.material:binding",
-     "/World/Works/PackingLine/Roller6.material:binding",
-     "/World/Works/PackingLine/Roller7.material:binding",
-     "/World/Works/PackingLine/Roller8.material:binding",
-     "/World/Works/PackingLine/Roller9.material:binding",
-     "/World/Works/PackingLine/RollerBed.material:binding",
-     "/World/Works/PackingLine/Sieve.material:binding",
-     "/World/Works/PackingLine/SieveRim.material:binding",
-     "/World/Works/SealerArm/Die.material:binding",
-     "/World/Works/SealerArm/Ram.material:binding",
-     "/World/Works/SealerColumn/Foot.material:binding",
-     "/World/Works/SealerColumn/Post.material:binding"
-    ],
-    "assets/vessels/landers/descent_lander.usda": [
-     "/DescentLander/Nozzle.material:binding"
-    ]
-   }
-  },
-  "usdShadeValidators:ShaderSdrCompliance.MismatchedPropertyType": {
-   "status": "to-fix",
-   "reason": "useSpecularWorkflow is authored as float; UsdPreviewSurface declares int.",
-   "findings": {
-    "assets/markers/route_point.usda": [
-     "/RoutePoint/Looks/Dome_Mat/Surface.inputs:useSpecularWorkflow"
-    ],
-    "assets/markers/route_ribbon.usda": [
-     "/RouteRibbon/Looks/RouteRibbon_Mat/Surface.inputs:useSpecularWorkflow"
-    ],
-    "assets/vessels/markers/landing_location.usda": [
-     "/LandingLocationMarker/Looks/Dome_Mat/Surface.inputs:useSpecularWorkflow"
-    ],
-    "assets/vessels/markers/predicted_landing.usda": [
-     "/PredictedLandingMarker/Looks/Marker_Mat/Surface.inputs:useSpecularWorkflow"
+    "assets/scenes/tests/lint_selftest.usda": [
+     "/LintSelftest/MountHost/Mount/Head"
     ]
    }
   },
@@ -1128,6 +688,18 @@
      "/World/Looks/Unbound/Surface.info:wesl:sourceAsset",
      "/World/Looks/WiredOnShader/Surface.info:wesl:sourceAsset"
     ],
+    "assets/scenes/luncosim/crater_cup_press.usda": [
+     "/World/PressFinishes/Finish02/Shader.info:wesl:sourceAsset",
+     "/World/PressFinishes/Finish03/Shader.info:wesl:sourceAsset",
+     "/World/PressFinishes/Finish04/Shader.info:wesl:sourceAsset",
+     "/World/PressFinishes/Finish09/Shader.info:wesl:sourceAsset",
+     "/World/PressFinishes/Finish12/Shader.info:wesl:sourceAsset",
+     "/World/PressFinishes/Finish13/Shader.info:wesl:sourceAsset",
+     "/World/PressFinishes/Finish15/Shader.info:wesl:sourceAsset",
+     "/World/PressFinishes/Finish22/Shader.info:wesl:sourceAsset",
+     "/World/PressFinishes/Finish23/Shader.info:wesl:sourceAsset",
+     "/World/PressFinishes/HullWhite/Shader.info:wesl:sourceAsset"
+    ],
     "assets/scenes/luncosim/sandbox_scene.usda": [
      "/SandboxScene/Looks/Blueprint_Ground/Shader.info:wesl:sourceAsset",
      "/SandboxScene/Looks/Blueprint_Ramp/Shader.info:wesl:sourceAsset",
@@ -1151,6 +723,22 @@
     ],
     "assets/scenes/tests/nozzle_wall_thermal.usda": [
      "/World/Looks/Thermal/Surface.info:wesl:sourceAsset"
+    ],
+    "assets/scenes/tests/path_traced_medium_refused/path_traced_medium_refused.usda": [
+     "/MediumRefused/Looks/Fine/Shader.info:wesl:sourceAsset",
+     "/MediumRefused/Looks/Foreign/Shader.info:wesl:sourceAsset",
+     "/MediumRefused/Looks/OnSurface/Shader.info:wesl:sourceAsset",
+     "/MediumRefused/Looks/Thick/Shader.info:wesl:sourceAsset",
+     "/MediumRefused/Looks/White/Shader.info:wesl:sourceAsset"
+    ],
+    "assets/scenes/tests/path_traced_uniform_medium/path_traced_uniform_medium.usda": [
+     "/UniformMedium/Looks/Absorb1/Shader.info:wesl:sourceAsset",
+     "/UniformMedium/Looks/Absorb2/Shader.info:wesl:sourceAsset",
+     "/UniformMedium/Looks/AbsorbHalf/Shader.info:wesl:sourceAsset",
+     "/UniformMedium/Looks/Glow/Shader.info:wesl:sourceAsset",
+     "/UniformMedium/Looks/Haze/Shader.info:wesl:sourceAsset",
+     "/UniformMedium/Looks/HazeBack/Shader.info:wesl:sourceAsset",
+     "/UniformMedium/Looks/Nothing/Shader.info:wesl:sourceAsset"
     ],
     "assets/scenes/tests/plume_depth_occlusion.usda": [
      "/Engine/Exhaust/Looks/Flame_Mat/Surface.info:wesl:sourceAsset",
@@ -1208,7 +796,7 @@
      "/DrawOrder/Looks/Flame/Shader.info:wesl:sourceAsset"
     ],
     "assets/scenes/tests/terrain_document_authoring.usdc": [
-     "/TerrainRocksTest/Looks/TerrainLook/Surface.info:wgsl:sourceAsset"
+     "/TerrainRocksTest/Looks/TerrainLook/Surface.info:wesl:sourceAsset"
     ],
     "assets/scenes/tests/terrain_normal_transform.usda": [
      "/World/Looks/Normal/Shader.info:wesl:sourceAsset"
@@ -1236,6 +824,9 @@
     "assets/structures/solar_tower.usda": [
      "/SolarTower/Looks/SolarPanel/Shader.info:wesl:sourceAsset"
     ],
+    "assets/vessels/balloons/modelica_balloon.usda": [
+     "/ModelicaBalloon/Looks/Envelope/Shader.info:wesl:sourceAsset"
+    ],
     "assets/vessels/landers/descent_lander.usda": [
      "/DescentLander/Looks/Flame_Mat/Surface.info:wesl:sourceAsset",
      "/DescentLander/Looks/RcsFlame_Mat/Surface.info:wesl:sourceAsset",
@@ -1245,7 +836,7 @@
   },
   "usdUtilsValidators:MissingReferenceValidator.UnresolvableDependency": {
    "status": "to-fix",
-   "reason": "model_authoring.usda names a model and terrain_document_authoring.usdc names two .wgsl shaders that assets/ does not hold. The others are by design: downloaded textures, twin:// addresses that only an open Twin resolves, and scenes that test a missing file.",
+   "reason": "model_authoring.usda names a model that assets/ does not hold. The others are by design: downloaded textures, twin:// addresses and Twin search paths that only an open Twin resolves, and scenes that test a missing file.",
    "findings": {
     "assets/components/environment/catalogue_sky.usda": [
      "lunco:/textures/stars.png"
@@ -1255,6 +846,12 @@
     ],
     "assets/scenes/fixtures/twin_verification_suite/scenes/passes.usda": [
      "twin:/twin_verification_suite/passes.rhai"
+    ],
+    "assets/scenes/luncosim/crater_cup_press.usda": [
+     "lunco:/textures/earth.png"
+    ],
+    "assets/scenes/luncosim/sandbox_scene.usda": [
+     "lunco:/textures/stars.png"
     ],
     "assets/scenes/tests/dynamic_reference_composition/initial_allow.usda": [
      "assets/scenes/tests/dynamic_reference_composition/missing.usda"
@@ -1278,125 +875,33 @@
      "twin:/presentation_readiness/probe/optional.png",
      "twin:/presentation_readiness/probe/required.png"
     ],
-    "assets/scenes/tests/terrain_document_authoring.usdc": [
-     "lunco:/shaders/terrain_geomorph.wgsl",
-     "lunco:/shaders/terrain_layered.wgsl"
+    "assets/scenes/tests/sandbox_ramp_placement.usda": [
+     "lunco:/textures/stars.png"
+    ],
+    "assets/scenes/tests/sandbox_smoke.usda": [
+     "lunco:/textures/stars.png"
     ],
     "assets/scenes/tests/terrain_start_gate_missing_dem.usda": [
      "fixtures/terrain_start_gate_absent"
+    ],
+    "assets/scenes/tests/twin_search_paths/sim/scenes/search_paths.usda": [
+     "scripts/search_root_probe.rhai"
     ]
    }
   },
   "usdValidation:AttributeTypeMismatch.AttributeTypeMismatch": {
-   "status": "to-fix",
-   "reason": "The authored type of the attribute is not the one that its schema declares.",
+   "status": "by-design",
+   "reason": "assembly_collision_clearance_builder authors a cube whose size is a string, to test the refusal of a malformed blocker.",
    "findings": {
-    "assets/components/power/battery.usda": [
-     "/",
-     "/Battery/ChargePowerTelemetry.lunco:telemetry:name",
-     "/Battery/ChargePowerTelemetry.lunco:telemetry:port",
-     "/Battery/ChargePowerTelemetry.lunco:telemetry:unit",
-     "/Battery/DischargePowerTelemetry.lunco:telemetry:name",
-     "/Battery/DischargePowerTelemetry.lunco:telemetry:port",
-     "/Battery/DischargePowerTelemetry.lunco:telemetry:unit",
-     "/Battery/NetPowerTelemetry.lunco:telemetry:name",
-     "/Battery/NetPowerTelemetry.lunco:telemetry:port",
-     "/Battery/NetPowerTelemetry.lunco:telemetry:unit",
-     "/Battery/SocTelemetry.lunco:telemetry:name",
-     "/Battery/SocTelemetry.lunco:telemetry:port",
-     "/Battery/SocTelemetry.lunco:telemetry:unit"
-    ],
-    "assets/components/power/solar_panel.usda": [
-     "/",
-     "/SolarPanel.lunco:telemetry:name",
-     "/SolarPanel.lunco:telemetry:port",
-     "/SolarPanel.lunco:telemetry:unit",
-     "/SolarPanel/AvailablePowerTelemetry.lunco:telemetry:name",
-     "/SolarPanel/AvailablePowerTelemetry.lunco:telemetry:port",
-     "/SolarPanel/AvailablePowerTelemetry.lunco:telemetry:unit",
-     "/SolarPanel/CurrentTelemetry.lunco:telemetry:name",
-     "/SolarPanel/CurrentTelemetry.lunco:telemetry:port",
-     "/SolarPanel/CurrentTelemetry.lunco:telemetry:unit",
-     "/SolarPanel/VoltageTelemetry.lunco:telemetry:name",
-     "/SolarPanel/VoltageTelemetry.lunco:telemetry:port",
-     "/SolarPanel/VoltageTelemetry.lunco:telemetry:unit"
-    ],
-    "assets/scenes/luncosim/lander_cinematic.usda": [
-     "/LanderTest/Lander.physics:velocity",
-     "/LanderTest/SkidRover.physics:velocity"
-    ],
-    "assets/scenes/luncosim/lander_ops.usda": [
-     "/LanderTest/Lander.physics:velocity",
-     "/LanderTest/SkidRover.physics:velocity"
-    ],
     "assets/scenes/tests/assembly_collision_clearance_builder.usda": [
      "/AssemblyCollisionClearanceBuilderTest/Assembly/MalformedBlocker/Shape.size"
-    ],
-    "assets/scenes/tests/editor/referenced_part_edit/panel.usda": [
-     "/",
-     "/SolarPanel.lunco:telemetry:name",
-     "/SolarPanel.lunco:telemetry:port",
-     "/SolarPanel.lunco:telemetry:unit",
-     "/SolarPanel/AvailablePowerTelemetry.lunco:telemetry:name",
-     "/SolarPanel/AvailablePowerTelemetry.lunco:telemetry:port",
-     "/SolarPanel/AvailablePowerTelemetry.lunco:telemetry:unit",
-     "/SolarPanel/CurrentTelemetry.lunco:telemetry:name",
-     "/SolarPanel/CurrentTelemetry.lunco:telemetry:port",
-     "/SolarPanel/CurrentTelemetry.lunco:telemetry:unit",
-     "/SolarPanel/VoltageTelemetry.lunco:telemetry:name",
-     "/SolarPanel/VoltageTelemetry.lunco:telemetry:port",
-     "/SolarPanel/VoltageTelemetry.lunco:telemetry:unit"
-    ],
-    "assets/scenes/tests/terrain_document_authoring.usdc": [
-     "/TerrainRocksTest/Terrain/Rocks.lunco:layer:seed"
-    ],
-    "assets/scenes/tests/terrain_rocks.usda": [
-     "/TerrainRocksTest/Terrain/Rocks.lunco:layer:seed"
-    ],
-    "assets/vessels/landers/descent_lander.usda": [
-     "/",
-     "/DescentLander.physics:centerOfMass",
-     "/DescentLander/LegNX.physics:centerOfMass",
-     "/DescentLander/LegNZ.physics:centerOfMass",
-     "/DescentLander/LegPX.physics:centerOfMass",
-     "/DescentLander/LegPZ.physics:centerOfMass",
-     "/DescentLander/MainPropulsion/FuelRemainingTelemetry.lunco:telemetry:name",
-     "/DescentLander/MainPropulsion/FuelRemainingTelemetry.lunco:telemetry:port",
-     "/DescentLander/MainPropulsion/FuelRemainingTelemetry.lunco:telemetry:unit",
-     "/DescentLander/MainPropulsion/MainThrustTelemetry.lunco:telemetry:name",
-     "/DescentLander/MainPropulsion/MainThrustTelemetry.lunco:telemetry:port",
-     "/DescentLander/MainPropulsion/MainThrustTelemetry.lunco:telemetry:unit"
     ]
    }
   },
   "usdValidation:CompositionErrorTest.CompositionError": {
-   "status": "to-fix",
-   "reason": "The stage references an unreadable layer (layer:Unreadable). The dynamic_reference_composition and initial_usd_composition_default scenes reference a missing layer on purpose.",
+   "status": "by-design",
+   "reason": "The dynamic_reference_composition and initial_usd_composition_default scenes reference a missing layer on purpose.",
    "findings": {
-    "assets/missions/artemis_2.usda": [
-     "/Artemis2/Orion"
-    ],
-    "assets/missions/artemis_2_mission.usda": [
-     "/Artemis2Mission/Orion"
-    ],
-    "assets/scenes/luncosim/crater_cup.usda": [
-     "/World/Sample1/Livery",
-     "/World/Sample2/Livery",
-     "/World/Sample3/Livery"
-    ],
-    "assets/scenes/luncosim/lander_cinematic.usda": [
-     "/LanderTest/Lander"
-    ],
-    "assets/scenes/luncosim/lander_ops.usda": [
-     "/LanderTest/Lander"
-    ],
-    "assets/scenes/luncosim/sandbox_scene.usda": [
-     "/SandboxScene/GreenBalloon",
-     "/SandboxScene/RedBalloon"
-    ],
-    "assets/scenes/tests/continuous_collision_filters.usda": [
-     "/World"
-    ],
     "assets/scenes/tests/dynamic_reference_composition/initial_allow.usda": [
      "/World/Partial"
     ],
@@ -1408,129 +913,15 @@
     ],
     "assets/scenes/tests/initial_usd_composition_default/partial.usda": [
      "/Partial"
-    ],
-    "assets/scenes/tests/modelica_balloon_earth.usda": [
-     "/ModelicaBalloonEarth/EarthBalloon"
-    ],
-    "assets/scenes/tests/route_lifecycle.usda": [
-     "/RouteLifecycle"
-    ],
-    "assets/scenes/tests/route_progress.usda": [
-     "/RouteProgress"
-    ],
-    "assets/scenes/tests/sandbox_ramp_placement.usda": [
-     "/SandboxRampPlacement/GreenBalloon",
-     "/SandboxRampPlacement/RedBalloon"
     ]
    }
   },
   "usdValidation:StageMetadataChecker.MissingDefaultPrim": {
-   "status": "to-fix",
-   "reason": "motor_thermal.usda authors no defaultPrim. The generated schema layer is no component and needs none.",
+   "status": "by-design",
+   "reason": "The generated schema layer is no component and needs no defaultPrim.",
    "findings": {
-    "assets/components/thermal/motor_thermal.usda": [
-     "/"
-    ],
     "assets/schemas/lunco/generatedSchema.usda": [
      "/"
-    ]
-   }
-  },
-  "validator:NotRun": {
-   "status": "to-fix",
-   "reason": "A layer that the stage references is unreadable (layer:Unreadable), and this validator stops at it.",
-   "findings": {
-    "assets/missions/artemis_2.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/missions/artemis_2_mission.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/luncosim/crater_cup.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/luncosim/lander_cinematic.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/luncosim/lander_ops.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/luncosim/regolith_haul.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/luncosim/sandbox_scene.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/tests/continuous_collision_filters.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/tests/crater_cup.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/tests/crater_cup_comet_handling.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/tests/crater_cup_comet_low_grip.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/tests/crater_cup_realtime.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/tests/crater_cup_scout_handling.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/tests/crater_relay.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/tests/descent_lander_runtime.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/tests/modelica_balloon_earth.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/tests/primitive_axis_frames.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/tests/route_lifecycle.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/tests/route_progress.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/tests/sandbox_ramp_placement.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/tests/sandbox_smoke.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/tests/tutorial_lander_mission.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
-    ],
-    "assets/scenes/tests/wheel_visual_orientation.usda": [
-     "usdUtilsValidators:MissingReferenceValidator",
-     "usdUtilsValidators:UsdzPackageValidator"
     ]
    }
   }

@@ -27,7 +27,9 @@ pub mod view;
 pub use asset::{UsdLoader, UsdStageAsset};
 pub use authoring::{DefaultPrim, layer_default_prim};
 pub use instance::{UsdInstanceMember, UsdInstanceRoot, UsdReferenceSnapshot};
-pub use material_binding::{MaterialPurpose, is_shading_network_property, parent_prim_path};
+pub use material_binding::{
+    BoundShader, MaterialPurpose, MaterialTerminal, is_shading_network_property, parent_prim_path,
+};
 pub use projection_plan::{UsdPrimProjectionPlan, UsdStageProjectionPlan};
 pub use purpose::{is_descendant_or_self, resolve_stage_prim_path, stage_default_prim};
 pub use read::{UsdRead, UsdReadObject, UsdReadPrimFacts, UsdReadSource};

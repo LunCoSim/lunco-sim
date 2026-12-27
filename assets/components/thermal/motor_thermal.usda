@@ -1,5 +1,7 @@
 #usda 1.0
 (
+    # Every arc names its part; this is the part of an arc that names none.
+    defaultPrim = "MotorHeatLoad"
     upAxis = "Y"
     metersPerUnit = 1.0
     doc = "Thermal parts catalogue: rover-agnostic Modelica parts for a dissipation network, with ports declared but unconnected. A vessel authors its own Thermal scope with CollectionAPI:components that includes one MotorHeatLoad per motor (heat_w wired from the motor outputs:heat), per-bank MotorThermalMass and MotorRadiator parts tied through connectors:port, a ThermalConductor between banks, and a LunarRadiativeSink fed by an environment probe whose sink_temperature_k drives each radiator. Cross-domain coupling is causal; acausal heat-port edges stay inside the thermal collection, so thermal compiles to its own generated DAE."

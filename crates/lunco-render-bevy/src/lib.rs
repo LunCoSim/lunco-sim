@@ -31,6 +31,7 @@ mod local_light_shadow_relevance;
 pub mod look_cache;
 mod planet_shadow;
 mod procedural_sky;
+mod ray_order;
 mod regolith_detail;
 mod scene_camera;
 mod scene_depth;
@@ -42,6 +43,7 @@ pub mod shader_material;
 mod shadow_range_fit;
 mod shadow_receiver_crop;
 mod shadow_view_schedule;
+mod traced_media;
 mod volume_resolution;
 
 mod world_label;

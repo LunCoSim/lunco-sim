@@ -29,7 +29,7 @@ def Xform "TerrainSolarVisibility" (
         }
     }
     def "Blocker" (
-        prepend apiSchemas = "MaterialBindingAPI"
+        prepend apiSchemas = ["MaterialBindingAPI"]
     )
     {
         custom rel material:binding = </TerrainSolarVisibility/Blocker/HullLook>

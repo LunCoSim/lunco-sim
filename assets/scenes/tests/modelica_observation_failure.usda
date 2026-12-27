@@ -8,7 +8,7 @@
 def Xform "World"
 {
     def Scope "Probe" (
-        prepend apiSchemas = "LunCoProgramAPI"
+        prepend apiSchemas = ["LunCoProgramAPI"]
     )
     {
         uniform token info:implementationSource = "sourceAsset"
@@ -17,7 +17,7 @@ def Xform "World"
         double outputs:observed = 0.0
     }
     def Scope "Test" (
-        prepend apiSchemas = "LunCoProgramAPI"
+        prepend apiSchemas = ["LunCoProgramAPI"]
     )
     {
         uniform token info:implementationSource = "sourceAsset"

@@ -9,7 +9,7 @@ def Xform "DocumentAudit"
 {
     double3 xformOp:translate = (10, 0, 0)
     uniform token[] xformOpOrder = ["xformOp:translate"]
-    def DistantLight "Light" { float intensity = 1 }
+    def DistantLight "Light" { float intensity = 1; }
     def Cube "Part"
     {
         double size = 1

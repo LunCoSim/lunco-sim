@@ -16,12 +16,14 @@ def Xform "CommsAntenna" (
     {
         float physics:mass = 0.800000011920929
         float3 physics:diagonalInertia = (0.003000000026077032, 0.004800000227987766, 0.003000000026077032)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         def Xform "DishGimbal" (
             prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
         )
         {
             float physics:mass = 0.6000000238418579
             float3 physics:diagonalInertia = (0.035999998450279236, 0.017999999225139618, 0.035999998450279236)
+            quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         }
     }
     def Xform "AntennaTrackerController" (

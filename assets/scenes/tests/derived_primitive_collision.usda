@@ -6,7 +6,7 @@
 )
 
 def Xform "World" (
-    prepend apiSchemas = "LunCoEpochAPI"
+    prepend apiSchemas = ["LunCoEpochAPI"]
 )
 {
     double lunco:time:epochJd = 2451545.0
@@ -38,7 +38,7 @@ def Xform "World" (
         }
     }
     def Scope "Observer" (
-        prepend apiSchemas = "LunCoProgramAPI"
+        prepend apiSchemas = ["LunCoProgramAPI"]
     )
     {
         uniform token info:implementationSource = "sourceAsset"

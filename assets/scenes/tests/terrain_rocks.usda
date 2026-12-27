@@ -26,7 +26,7 @@ def Xform "TerrainRocksTest" (
         uniform asset info:sourceAsset = @lunco://scenarios/tests/terrain_rocks.rhai@
     }
     def Xform "Terrain" (
-        prepend apiSchemas = ["LunCoTerrainAPI"]
+        prepend apiSchemas = ["LunCoTerrainAPI", "MaterialBindingAPI"]
     )
     {
         string lunco:assetMode = "layered"
@@ -55,7 +55,7 @@ def Xform "TerrainRocksTest" (
             float lunco:layer:sizeMin = 0.6000000238418579
             float lunco:layer:sizeMax = 3.5
             float lunco:layer:regionM = 0.0
-            int lunco:layer:seed = 27092026
+            int64 lunco:layer:seed = 27092026
         }
     }
     def Camera "VisualCamera" (

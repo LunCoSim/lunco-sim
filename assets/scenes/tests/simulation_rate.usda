@@ -21,6 +21,7 @@ def Xform "SimulationRate" (
         double radius = 0.5
         float physics:mass = 1.0
         float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         custom double3 xformOp:translate = (0.0, 0.0, 0.0)
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }

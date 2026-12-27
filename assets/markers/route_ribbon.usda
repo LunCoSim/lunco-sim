@@ -18,7 +18,7 @@ def Xform "RouteRibbon"
                 uniform token info:id = "UsdPreviewSurface"
                 color3f inputs:diffuseColor = (0.0, 0.0, 0.0)
                 color3f inputs:specularColor = (0.0, 0.0, 0.0)
-                float inputs:useSpecularWorkflow = 1.0
+                int inputs:useSpecularWorkflow = 1
                 float inputs:roughness = 1.0
                 color3f inputs:emissiveColor = (0.20000000298023224, 1.399999976158142, 0.550000011920929)
                 float inputs:opacity = 0.8500000238418579

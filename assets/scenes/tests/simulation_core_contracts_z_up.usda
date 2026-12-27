@@ -45,6 +45,7 @@ def Xform "World" (
         double inputs:position_y.connect = </World/Source.outputs:position_y>
         custom double inputs:mass = 5.0
         float3 physics:diagonalInertia = (10.0, 10.0, 10.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         point3f physics:centerOfMass = (0.0, 0.0, 0.0)
         def Xform "AuditMass" (
             prepend apiSchemas = ["PhysicsMassAPI", "LunCoMassContributionAPI"]
@@ -52,6 +53,7 @@ def Xform "World" (
         {
             float physics:mass = 1.0
             float3 physics:diagonalInertia = (1.0, 2.0, 3.0)
+            quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
             point3f physics:centerOfMass = (0.20000000298023224, 0.0, 0.0)
             custom double3 xformOp:rotateXYZ = (0.0, 0.0, 90.0)
             uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]

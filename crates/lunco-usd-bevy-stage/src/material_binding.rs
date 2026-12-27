@@ -29,6 +29,22 @@ impl MaterialPurpose {
     }
 }
 
+/// The universal output of a material that a shader draws through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaterialTerminal {
+    /// `outputs:surface`: the shader draws the boundary of the geometry.
+    Surface,
+    /// `outputs:volume`: the shader draws what fills the geometry.
+    Volume,
+}
+
+/// The first producing Shader of a bound material.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoundShader {
+    pub path: SdfPath,
+    pub terminal: MaterialTerminal,
+}
+
 /// Extract the owning prim from a USD property path.
 pub fn parent_prim_path(target: &str) -> Option<SdfPath> {
     Some(SdfPath::new(target).ok()?.prim_path())
@@ -67,11 +83,11 @@ pub(crate) fn resolve_bound_material(
     Ok(Some(path.clone()))
 }
 
-/// Resolve the universal surface terminal through native UsdShade graphs.
-pub(crate) fn resolve_surface_shader(
+/// Resolve the shader of a prim's render material through native UsdShade graphs.
+pub(crate) fn resolve_bound_shader(
     reader: &StageView<'_>,
     prim: &SdfPath,
-) -> Result<Option<SdfPath>, String> {
+) -> Result<Option<BoundShader>, String> {
     let Some(path) = resolve_bound_material(
         reader,
         prim,
@@ -81,30 +97,67 @@ pub(crate) fn resolve_surface_shader(
     else {
         return Ok(None);
     };
-    resolve_material_surface_shader(reader, &path)
+    resolve_material_shader(reader, &path)
 }
 
-/// Resolve a material's universal surface terminal after its binding is known.
-pub(crate) fn resolve_material_surface_shader(
+/// Resolve a material's universal surface or volume terminal after its binding
+/// is known. One geometry shows either its boundary or its filling, so a
+/// material that connects both is refused.
+pub(crate) fn resolve_material_shader(
     reader: &StageView<'_>,
     path: &SdfPath,
-) -> Result<Option<SdfPath>, String> {
+) -> Result<Option<BoundShader>, String> {
     let material = openusd_schemas::shade::Material::get(reader.stage(), path.clone())
         .map_err(|error| format!("{path}: {error}"))?
-        .ok_or_else(|| format!("{path}: surface terminal target is not a Material"))?;
-    let terminal = material
-        .surface_source(&[])
-        .map_err(|error| format!("{path}: {error}"))?;
-    let Some(terminal) = terminal else {
-        if !material
-            .surface_output()
+        .ok_or_else(|| format!("{path}: terminal target is not a Material"))?;
+    let surface = terminal_shader(
+        path,
+        "surface",
+        material.surface_source(&[]),
+        &material.surface_output(),
+    )?;
+    let volume = terminal_shader(
+        path,
+        "volume",
+        material.volume_source(&[]),
+        &material.volume_output(),
+    )?;
+    match (surface, volume) {
+        (Some(_), Some(_)) => Err(format!(
+            "{path}: outputs:surface and outputs:volume are both connected; give the surface and the medium their own geometry"
+        )),
+        (Some(path), None) => Ok(Some(BoundShader {
+            path,
+            terminal: MaterialTerminal::Surface,
+        })),
+        (None, Some(path)) => Ok(Some(BoundShader {
+            path,
+            terminal: MaterialTerminal::Volume,
+        })),
+        (None, None) => Ok(None),
+    }
+}
+
+/// The first Shader of one resolved terminal. A connection that leads to no
+/// Shader is an error.
+fn terminal_shader(
+    path: &SdfPath,
+    name: &str,
+    resolved: Result<
+        Option<openusd_schemas::shade::ResolvedTerminal>,
+        openusd_schemas::SchemaError,
+    >,
+    output: &openusd_schemas::shade::Output,
+) -> Result<Option<SdfPath>, String> {
+    let Some(terminal) = resolved.map_err(|error| format!("{path}: {error}"))? else {
+        if !output
             .attribute()
             .connections()
             .map_err(|error| format!("{path}: {error}"))?
             .is_empty()
         {
             return Err(format!(
-                "{path}: surface connections have no producing shader"
+                "{path}: {name} connections have no producing shader"
             ));
         }
         return Ok(None);
@@ -112,10 +165,10 @@ pub(crate) fn resolve_material_surface_shader(
     let source = terminal
         .sources()
         .first()
-        .ok_or_else(|| format!("{path}: native surface terminal has no source"))?;
+        .ok_or_else(|| format!("{path}: native {name} terminal has no source"))?;
     if source.shader().is_none() {
         return Err(format!(
-            "{path}: surface endpoint {} is not a Shader",
+            "{path}: {name} endpoint {} is not a Shader",
             source.attribute().path()
         ));
     }

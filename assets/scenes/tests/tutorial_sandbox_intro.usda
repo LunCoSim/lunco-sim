@@ -1,6 +1,7 @@
 #usda 1.0
 (
     defaultPrim = "TutorialSandboxIntro"
+    upAxis = "Y"
     metersPerUnit = 1
 )
 

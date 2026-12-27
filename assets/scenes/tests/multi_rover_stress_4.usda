@@ -9,7 +9,7 @@
 def Xform "MultiRoverStress" (
     prepend references = @lunco://scenes/base/lunar_surface.usda@</LunarSurface>
     kind = "assembly"
-    prepend apiSchemas = "LunCoCatalogAPI"
+    prepend apiSchemas = ["LunCoCatalogAPI"]
 )
 {
     custom int lunco:roverCount = 4
@@ -59,7 +59,7 @@ def Xform "MultiRoverStress" (
     def Scope "Scenario"
     {
         def Scope "Test" (
-            prepend apiSchemas = "LunCoProgramAPI"
+            prepend apiSchemas = ["LunCoProgramAPI"]
         )
         {
             uniform token info:implementationSource = "sourceAsset"

@@ -27,6 +27,7 @@ def Xform "World" (
         double radius = 0.08
         float physics:mass = 1.0
         float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def PhysicsRevoluteJoint "Chain1Joint0" (
         prepend apiSchemas = ["PhysicsDriveAPI:angular"]
@@ -50,6 +51,7 @@ def Xform "World" (
         double radius = 0.08
         float physics:mass = 1.0
         float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def PhysicsRevoluteJoint "Chain2Joint0" (
         prepend apiSchemas = ["PhysicsDriveAPI:angular"]
@@ -73,6 +75,7 @@ def Xform "World" (
         double radius = 0.08
         float physics:mass = 1.0
         float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def PhysicsRevoluteJoint "Chain2Joint1" (
         prepend apiSchemas = ["PhysicsDriveAPI:angular"]
@@ -97,6 +100,7 @@ def Xform "World" (
         double radius = 0.08
         float physics:mass = 1.0
         float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def PhysicsRevoluteJoint "Chain7Joint0" (
         prepend apiSchemas = ["PhysicsDriveAPI:angular"]
@@ -120,6 +124,7 @@ def Xform "World" (
         double radius = 0.08
         float physics:mass = 1.0
         float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def PhysicsRevoluteJoint "Chain7Joint1" (
         prepend apiSchemas = ["PhysicsDriveAPI:angular"]
@@ -144,6 +149,7 @@ def Xform "World" (
         double radius = 0.08
         float physics:mass = 1.0
         float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def PhysicsRevoluteJoint "Chain7Joint2" (
         prepend apiSchemas = ["PhysicsDriveAPI:angular"]
@@ -168,6 +174,7 @@ def Xform "World" (
         double radius = 0.08
         float physics:mass = 1.0
         float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def PhysicsRevoluteJoint "Chain7Joint3" (
         prepend apiSchemas = ["PhysicsDriveAPI:angular"]
@@ -192,6 +199,7 @@ def Xform "World" (
         double radius = 0.08
         float physics:mass = 1.0
         float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def PhysicsRevoluteJoint "Chain7Joint4" (
         prepend apiSchemas = ["PhysicsDriveAPI:angular"]
@@ -216,6 +224,7 @@ def Xform "World" (
         double radius = 0.08
         float physics:mass = 1.0
         float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def PhysicsRevoluteJoint "Chain7Joint5" (
         prepend apiSchemas = ["PhysicsDriveAPI:angular"]
@@ -240,6 +249,7 @@ def Xform "World" (
         double radius = 0.08
         float physics:mass = 1.0
         float3 physics:diagonalInertia = (0.009999999776482582, 0.009999999776482582, 0.009999999776482582)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
     }
     def PhysicsRevoluteJoint "Chain7Joint6" (
         prepend apiSchemas = ["PhysicsDriveAPI:angular"]

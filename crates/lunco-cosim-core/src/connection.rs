@@ -298,6 +298,19 @@ impl PortHolds {
 
     /// Controller levels owned by this endpoint, ordered by port name.
     pub fn control_levels(&self, entity: Entity) -> Vec<(String, f64)> {
+        self.levels(entity, |hold| hold.control)
+    }
+
+    /// Authored program setpoints of this endpoint, ordered by port name.
+    pub fn program_levels(&self, entity: Entity) -> Vec<(String, f64)> {
+        self.levels(entity, |hold| hold.program)
+    }
+
+    fn levels(
+        &self,
+        entity: Entity,
+        layer: impl Fn(&PortHold) -> Option<f64>,
+    ) -> Vec<(String, f64)> {
         let mut levels = self
             .holds
             .get(&entity)
@@ -305,7 +318,7 @@ impl PortHolds {
             .flat_map(|ports| {
                 ports
                     .iter()
-                    .filter_map(|(name, hold)| hold.control.map(|value| (name.clone(), value)))
+                    .filter_map(|(name, hold)| layer(hold).map(|value| (name.clone(), value)))
             })
             .collect::<Vec<_>>();
         levels.sort_by(|left, right| left.0.cmp(&right.0));

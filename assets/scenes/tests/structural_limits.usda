@@ -7,7 +7,7 @@
 
 def Xform "World" (
     documentation = "Bodies move into walls with no gravity. Faster than the crash speed, or beyond an authored structural limit, they crash; slower ones land. One lane caps contact impulses, one reports contact force, and one breaks a joint: the first hammer overloads it, and a second one, arriving after the break, knocks the freed body away."
-    prepend apiSchemas = "LunCoEpochAPI"
+    prepend apiSchemas = ["LunCoEpochAPI"]
 )
 {
     double lunco:time:epochJd = 2451545.0
@@ -45,7 +45,7 @@ def Xform "World" (
         quatf physics:localRot1 = (1.0, 0.0, 0.0, 0.0)
     }
     def Cube "CrashWall" (
-        prepend apiSchemas = "PhysicsCollisionAPI"
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
     )
     {
         double size = 1.0
@@ -63,7 +63,7 @@ def Xform "World" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
     def Cube "LanderWall" (
-        prepend apiSchemas = "PhysicsCollisionAPI"
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
     )
     {
         double size = 1.0
@@ -82,7 +82,7 @@ def Xform "World" (
         double lunco:structure:maxImpactSpeed = 3.0
     }
     def Cube "FragileWall" (
-        prepend apiSchemas = "PhysicsCollisionAPI"
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
     )
     {
         double size = 1.0
@@ -101,7 +101,7 @@ def Xform "World" (
         double lunco:structure:maxImpactEnergy = 10.0
     }
     def Cube "AbsorberWall" (
-        prepend apiSchemas = "PhysicsCollisionAPI"
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
     )
     {
         double size = 1.0
@@ -120,7 +120,7 @@ def Xform "World" (
         float physxContactReport:threshold = 100.0
     }
     def Cube "PressedWall" (
-        prepend apiSchemas = "PhysicsCollisionAPI"
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
     )
     {
         double size = 1.0
@@ -139,7 +139,7 @@ def Xform "World" (
         float physxRigidBody:maxContactImpulse = 0.5
     }
     def Cube "CappedWall" (
-        prepend apiSchemas = "PhysicsCollisionAPI"
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
     )
     {
         double size = 1.0
@@ -186,7 +186,7 @@ def Xform "World" (
         float physics:breakForce = 100.0
     }
     def Scope "Test" (
-        prepend apiSchemas = "LunCoProgramAPI"
+        prepend apiSchemas = ["LunCoProgramAPI"]
     )
     {
         uniform token info:implementationSource = "sourceAsset"

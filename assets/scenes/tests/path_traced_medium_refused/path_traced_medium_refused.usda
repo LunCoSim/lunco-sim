@@ -1,0 +1,339 @@
+#usda 1.0
+(
+    defaultPrim = "MediumRefused"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Media that the path tracer must refuse by name, and one that it draws."
+)
+
+def Xform "MediumRefused" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 9.0
+    }
+    def Scope "Looks"
+    {
+        def Material "Thick"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </MediumRefused/Looks/Thick/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                float inputs:extinction = 50
+                float inputs:asymmetry = 0
+                color3f inputs:albedo = (0.5, 0.5, 0.5)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:volume
+            }
+        }
+        def Material "White"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </MediumRefused/Looks/White/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                float inputs:extinction = 0.1
+                float inputs:asymmetry = 0
+                color3f inputs:albedo = (1.5, 1.5, 1.5)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:volume
+            }
+        }
+        def Material "OnSurface"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </MediumRefused/Looks/OnSurface/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                float inputs:extinction = 0.1
+                float inputs:asymmetry = 0
+                color3f inputs:albedo = (0.5, 0.5, 0.5)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:surface
+            }
+        }
+        def Material "Foreign"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </MediumRefused/Looks/Foreign/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/mist.wesl@
+                token outputs:volume
+            }
+        }
+        def Material "Fine"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </MediumRefused/Looks/Fine/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                float inputs:extinction = 0.1
+                float inputs:asymmetry = 0
+                color3f inputs:albedo = (0.5, 0.5, 0.5)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:volume
+            }
+        }
+    }
+    def DistantLight "Sun" (
+        prepend apiSchemas = ["ShadowAPI"]
+        doc = "Any light."
+    )
+    {
+        float inputs:intensity = 1000
+        float inputs:angle = 0.53
+        bool inputs:normalize = true
+        color3f inputs:color = (1.0, 1.0, 1.0)
+        double3 xformOp:translate = (0.0, 0.0, 10.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Sphere "Thick" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "4 m at 50 per metre: optical depth 200."
+    )
+    {
+        double radius = 2.0
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </MediumRefused/Looks/Thick>
+    }
+    def Sphere "White" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Scatters more light than it takes."
+    )
+    {
+        double radius = 2.0
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </MediumRefused/Looks/White>
+    }
+    def Sphere "OnSurface" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "A medium shader on the surface output."
+    )
+    {
+        double radius = 2.0
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </MediumRefused/Looks/OnSurface>
+    }
+    def Cylinder "Foreign" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "A volume shader that the path tracer has no rule for."
+    )
+    {
+        double radius = 2.0
+        double height = 2.0
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </MediumRefused/Looks/Foreign>
+    }
+    def Xform "Many" (
+        doc = "17 media, one more than the path tracer holds."
+    )
+    {
+        def Sphere "Ball00" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (-2, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball01" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (-1.75, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball02" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (-1.5, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball03" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (-1.25, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball04" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (-1, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball05" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (-0.75, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball06" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (-0.5, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball07" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (-0.25, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball08" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (0, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball09" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (0.25, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball10" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (0.5, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball11" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (0.75, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball12" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (1, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball13" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (1.25, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball14" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (1.5, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball15" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (1.75, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+        def Sphere "Ball16" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double radius = 0.1
+            double3 xformOp:translate = (2, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </MediumRefused/Looks/Fine>
+        }
+    }
+    def Sphere "Fine" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "4 m at 0.1 per metre."
+    )
+    {
+        double radius = 2.0
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </MediumRefused/Looks/Fine>
+    }
+    def Camera "Front" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0, 0, 8)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Front",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/path_traced_medium_refused.rhai@
+    }
+}

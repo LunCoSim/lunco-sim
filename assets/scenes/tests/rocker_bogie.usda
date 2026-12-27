@@ -67,7 +67,7 @@ def Xform "RockerBogieTest" (
     {
         custom string lunco:scenario = "rocker-bogie"
         def Scope "Test" (
-            prepend apiSchemas = "LunCoProgramAPI"
+            prepend apiSchemas = ["LunCoProgramAPI"]
         )
         {
             uniform token info:implementationSource = "sourceAsset"

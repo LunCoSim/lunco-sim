@@ -6,7 +6,7 @@
 )
 
 def Xform "Artemis2Review" (
-    prepend apiSchemas = "LunCoEpochAPI"
+    prepend apiSchemas = ["LunCoEpochAPI"]
 )
 {
     double lunco:time:epochJd = 2461132.5824799724

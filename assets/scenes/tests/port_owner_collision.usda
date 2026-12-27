@@ -20,6 +20,7 @@ def Xform "PortOwnerCollision" (
     {
         float physics:mass = 10.0
         float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         bool physics:kinematicEnabled = true
         # This boundary input is a Modelica owner of `mass`; the body exposes
         # the same public name through the Avian backend.
@@ -54,6 +55,7 @@ def Xform "PortOwnerCollision" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         float physics:mass = 10.0
         float3 physics:diagonalInertia = (1.0, 1.0, 1.0)
+        quatf physics:principalAxes = (1.0, 0.0, 0.0, 0.0)
         bool physics:kinematicEnabled = true
 
         def Cube "Body" (

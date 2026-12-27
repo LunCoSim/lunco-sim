@@ -138,7 +138,9 @@ def Xform "Engine"
             custom asset info:wesl:sourceAsset = @lunco://shaders/tests/opaque_depth_probe.wesl@
         }
     }
-    def Cube "Occluder"
+    def Cube "Occluder" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
     {
         double size = 2.0
         custom double3 xformOp:translate = (0.0, -2.0, 0.0)

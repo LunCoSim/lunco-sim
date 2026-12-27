@@ -18,9 +18,9 @@ def Xform "SolarPanel" (
     custom token connectors:p
     bool lunco:telemetry = true
     string ui:displayName = "Solar power"
-    token lunco:telemetry:port = "power_out"
-    token lunco:telemetry:name = "power.solar_power"
-    token lunco:telemetry:unit = "W"
+    string lunco:telemetry:port = "power_out"
+    string lunco:telemetry:name = "power.solar_power"
+    string lunco:telemetry:unit = "W"
     string lunco:telemetry:description = "Solved power delivered by the solar panel at its terminals."
     float physics:mass = 15.0
     custom double inputs:target_mount_x
@@ -128,9 +128,9 @@ def Xform "SolarPanel" (
     {
         bool lunco:telemetry = true
         string ui:displayName = "Solar voltage"
-        token lunco:telemetry:port = "terminal_voltage_v"
-        token lunco:telemetry:name = "power.solar_terminal_voltage_v"
-        token lunco:telemetry:unit = "V"
+        string lunco:telemetry:port = "terminal_voltage_v"
+        string lunco:telemetry:name = "power.solar_terminal_voltage_v"
+        string lunco:telemetry:unit = "V"
         string lunco:telemetry:description = "Solved voltage at the solar panel terminals on the electrical bus."
         rel lunco:telemetry:target = </SolarPanel>
     }
@@ -140,9 +140,9 @@ def Xform "SolarPanel" (
     {
         bool lunco:telemetry = true
         string ui:displayName = "Solar current"
-        token lunco:telemetry:port = "generated_current_a"
-        token lunco:telemetry:name = "power.solar_generated_current_a"
-        token lunco:telemetry:unit = "A"
+        string lunco:telemetry:port = "generated_current_a"
+        string lunco:telemetry:name = "power.solar_generated_current_a"
+        string lunco:telemetry:unit = "A"
         string lunco:telemetry:description = "Current delivered by the solar panel into the electrical bus."
         rel lunco:telemetry:target = </SolarPanel>
     }
@@ -152,9 +152,9 @@ def Xform "SolarPanel" (
     {
         bool lunco:telemetry = true
         string ui:displayName = "Available solar"
-        token lunco:telemetry:port = "available_power_w"
-        token lunco:telemetry:name = "power.solar_available_power_w"
-        token lunco:telemetry:unit = "W"
+        string lunco:telemetry:port = "available_power_w"
+        string lunco:telemetry:name = "power.solar_available_power_w"
+        string lunco:telemetry:unit = "W"
         string lunco:telemetry:description = "Solar electrical power available before bus loading."
         rel lunco:telemetry:target = </SolarPanel>
     }

@@ -699,9 +699,15 @@ pub trait UsdRead {
         prim: &SdfPath,
     ) -> Result<openusd_schemas::geom::PurposeVisibility, String>;
 
-    /// The native universal surface's first producing Shader, when bound.
-    /// Native failures and connected graphs without a producer remain errors.
-    fn bound_shader(&self, prim: &SdfPath) -> Result<Option<SdfPath>, String>;
+    /// The first producing Shader of the bound material's universal surface or
+    /// volume output. Native failures, connected graphs without a producer and a
+    /// material that connects both outputs are errors.
+    fn bound_terminal(&self, prim: &SdfPath) -> Result<Option<crate::BoundShader>, String>;
+
+    /// The Shader of [`Self::bound_terminal`], for readers of its inputs.
+    fn bound_shader(&self, prim: &SdfPath) -> Result<Option<SdfPath>, String> {
+        Ok(self.bound_terminal(prim)?.map(|bound| bound.path))
+    }
 
     /// Resolve the standard UsdShade material binding for a purpose. The
     /// returned path is owned so a worker-produced reader can cross the asset
@@ -901,6 +907,7 @@ pub trait UsdReadObject {
         &self,
         prim: &SdfPath,
     ) -> Result<openusd_schemas::geom::PurposeVisibility, String>;
+    fn bound_terminal(&self, prim: &SdfPath) -> Result<Option<crate::BoundShader>, String>;
     fn bound_shader(&self, prim: &SdfPath) -> Result<Option<SdfPath>, String>;
 
     fn bound_material(
@@ -1575,6 +1582,10 @@ impl<T: UsdRead + ?Sized> UsdReadObject for T {
         UsdRead::purpose(self, prim)
     }
 
+    fn bound_terminal(&self, prim: &SdfPath) -> Result<Option<crate::BoundShader>, String> {
+        UsdRead::bound_terminal(self, prim)
+    }
+
     fn bound_shader(&self, prim: &SdfPath) -> Result<Option<SdfPath>, String> {
         UsdRead::bound_shader(self, prim)
     }
@@ -1807,8 +1818,8 @@ impl UsdRead for StageView<'_> {
             .map_err(|error| format!("{prim}: {error}"))
     }
 
-    fn bound_shader(&self, prim: &SdfPath) -> Result<Option<SdfPath>, String> {
-        crate::material_binding::resolve_surface_shader(self, prim)
+    fn bound_terminal(&self, prim: &SdfPath) -> Result<Option<crate::BoundShader>, String> {
+        crate::material_binding::resolve_bound_shader(self, prim)
     }
 
     fn bound_material(
@@ -2434,10 +2445,10 @@ impl UsdRead for UsdReadSource<'_> {
         }
     }
 
-    fn bound_shader(&self, prim: &SdfPath) -> Result<Option<SdfPath>, String> {
+    fn bound_terminal(&self, prim: &SdfPath) -> Result<Option<crate::BoundShader>, String> {
         match self {
-            Self::Prepared(reader) => UsdRead::bound_shader(*reader, prim),
-            Self::Live(reader) => UsdRead::bound_shader(reader, prim),
+            Self::Prepared(reader) => UsdRead::bound_terminal(*reader, prim),
+            Self::Live(reader) => UsdRead::bound_terminal(reader, prim),
         }
     }
 

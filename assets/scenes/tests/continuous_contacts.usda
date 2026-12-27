@@ -6,7 +6,7 @@
 )
 
 def Xform "World" (
-    prepend apiSchemas = "LunCoEpochAPI"
+    prepend apiSchemas = ["LunCoEpochAPI"]
 )
 {
     double lunco:time:epochJd = 2451545.0
@@ -63,7 +63,7 @@ def Xform "World" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
     def Cube "Wall" (
-        prepend apiSchemas = "PhysicsCollisionAPI"
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
     )
     {
         double size = 1.0
@@ -72,7 +72,7 @@ def Xform "World" (
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
     }
     def Sphere "ArcObstacle" (
-        prepend apiSchemas = "PhysicsCollisionAPI"
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
     )
     {
         double radius = 0.15
@@ -87,7 +87,7 @@ def Xform "World" (
         point3f physics:localPos1 = (0.0, 0.0, 0.0)
     }
     def Scope "Observer" (
-        prepend apiSchemas = "LunCoProgramAPI"
+        prepend apiSchemas = ["LunCoProgramAPI"]
     )
     {
         uniform token info:implementationSource = "sourceAsset"
@@ -108,7 +108,7 @@ def Xform "World" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
     def Cube "TouchingWall" (
-        prepend apiSchemas = "PhysicsCollisionAPI"
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
     )
     {
         double size = 1.0
@@ -128,7 +128,7 @@ def Xform "World" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
     def Cube "OverlappingWall" (
-        prepend apiSchemas = "PhysicsCollisionAPI"
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
     )
     {
         double size = 1.0

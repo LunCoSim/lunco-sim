@@ -14,7 +14,7 @@ def Xform "RockerBogieDrive" (
     {
         custom string lunco:scenario = "rocker-bogie-drive"
         def Scope "Drive" (
-            prepend apiSchemas = "LunCoProgramAPI"
+            prepend apiSchemas = ["LunCoProgramAPI"]
         )
         {
             uniform token info:implementationSource = "sourceAsset"

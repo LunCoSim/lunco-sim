@@ -60,6 +60,7 @@ def Xform "World"
             prepend references = @lunco://components/comms/antenna.usda@</CommsAntenna/YawHead/DishGimbal/DishHead/Reflector>
         )
         {
+            rel material:binding = </World/Looks/Reflector>
         }
     }
     def Xform "Open"
@@ -95,6 +96,14 @@ def Xform "World"
             int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
             int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 3, 7, 6, 2, 0, 4, 7, 3, 1, 2, 6, 5]
             uniform token subdivisionScheme = "none"
+        }
+    }
+    def Scope "Looks"
+    {
+        def Material "Reflector" (
+            prepend references = @lunco://components/comms/antenna.usda@</CommsAntenna/Looks/CeramicWhite>
+        )
+        {
         }
     }
     def Scope "Test" (

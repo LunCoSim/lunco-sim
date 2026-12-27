@@ -44,7 +44,7 @@ def Xform "WheelAttachmentContract" (
     {
         custom string lunco:scenario = "wheel-attachment-contract"
         def Scope "Test" (
-            prepend apiSchemas = "LunCoProgramAPI"
+            prepend apiSchemas = ["LunCoProgramAPI"]
         )
         {
             uniform token info:implementationSource = "sourceAsset"

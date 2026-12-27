@@ -402,7 +402,7 @@ def Xform "LintSelftest" (
         }
 
         def PhysicsPrismaticJoint "Strut_NegativeForceLimit" (
-            prepend apiSchemas = "PhysicsDriveAPI:linear"
+            prepend apiSchemas = ["PhysicsDriveAPI:linear"]
         )
         {
             custom bool lunco:lintOnly = true
@@ -415,7 +415,7 @@ def Xform "LintSelftest" (
         }
 
         def PhysicsPrismaticJoint "Strut_InvalidTarget" (
-            prepend apiSchemas = "PhysicsDriveAPI:linear"
+            prepend apiSchemas = ["PhysicsDriveAPI:linear"]
         )
         {
             custom bool lunco:lintOnly = true
@@ -625,7 +625,7 @@ def Xform "LintSelftest" (
     )
     {
         bool lunco:telemetry = true
-        token lunco:telemetry:port = "ghost"
+        string lunco:telemetry:port = "ghost"
     }
 
     def Scope "Scenario"

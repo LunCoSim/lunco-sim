@@ -7,7 +7,7 @@
 
 def Xform "CameraAimed" (
     doc = "Aimed cameras around a target that drifts without gravity. Each camera states one way to keep the target in the picture: standing, framed, beside the target, rigid with a turned mount, level with the target's own up, level with the local vertical of a body, and at an offset in that body's local vertical frame. One camera names a target path without a prim."
-    prepend apiSchemas = "LunCoEpochAPI"
+    prepend apiSchemas = ["LunCoEpochAPI"]
 )
 {
     double lunco:time:epochJd = 2451545.0
@@ -165,7 +165,7 @@ def Xform "CameraAimed" (
         }
     }
     def Scope "Test" (
-        prepend apiSchemas = "LunCoProgramAPI"
+        prepend apiSchemas = ["LunCoProgramAPI"]
     )
     {
         uniform token info:implementationSource = "sourceAsset"
