@@ -1575,30 +1575,32 @@ fn instantiate_usd_prim_from_reader<R: UsdRead>(
             });
         }
 
-        let high_precision_grid_pose = if let Some(grid) = parent_grid {
-            match grid_translation_d_at(reader, &sdf_path, 0.0) {
-                Ok(Some(position)) => Some(grid.translation_to_grid(position)),
-                Ok(None) => None,
-                Err(error) => {
-                    error!(
-                        "[usd-bevy] {} has a double-precision translation that cannot be represented by its authored xform stack: {}",
-                        sdf_path.as_str(),
-                        error
-                    );
-                    commands.entity(entity).try_insert((
-                        UsdSceneProjectionFailed(error.to_string()),
-                        Visibility::Hidden,
-                    ));
-                    return;
-                }
+        // The authored f64 translation is rounded here, once, into the stored
+        // pair. Physics starts the body at the value kept beside that pair.
+        let exact_translation = match grid_translation_d_at(reader, &sdf_path, 0.0) {
+            Ok(translation) => translation,
+            Err(error) => {
+                error!(
+                    "[usd-bevy] {} has a double-precision translation that cannot be represented by its authored xform stack: {}",
+                    sdf_path.as_str(),
+                    error
+                );
+                commands.entity(entity).try_insert((
+                    UsdSceneProjectionFailed(error.to_string()),
+                    Visibility::Hidden,
+                ));
+                return;
             }
-        } else {
-            None
         };
         let mut cell = CellCoord::default();
-        if let Some((next_cell, local_translation)) = high_precision_grid_pose {
-            cell = next_cell;
-            transform.translation = local_translation;
+        if let Some(position) = exact_translation {
+            (cell, transform.translation) = match parent_grid {
+                Some(grid) => grid.translation_to_grid(position),
+                None => (cell, position.as_vec3()),
+            };
+            commands
+                .entity(entity)
+                .try_insert(lunco_spatial::ExactTranslation(position));
         }
         let spatial_projection = (
             transform,
@@ -3499,11 +3501,13 @@ fn read_standard_material(
         // roughness in green, metallic in blue. Any other wiring would draw a
         // different channel than the one authored, so it is refused.
         let wired = |input: &str| {
-            reader.connection_source(&shader_path, input).and_then(|source| {
-                source
-                    .rsplit_once('.')
-                    .map(|(prim, output)| (prim.to_owned(), output.to_owned()))
-            })
+            reader
+                .connection_source(&shader_path, input)
+                .and_then(|source| {
+                    source
+                        .rsplit_once('.')
+                        .map(|(prim, output)| (prim.to_owned(), output.to_owned()))
+                })
         };
         let roughness_wire = wired("inputs:roughness");
         let metallic_wire = wired("inputs:metallic");

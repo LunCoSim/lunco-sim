@@ -668,6 +668,7 @@ fn commit_runtime_spawn(
     };
     commands.entity(result.root_entity).insert((
         *spawned_root,
+        lunco_spatial::ExactTranslation(position),
         lunco_core_session::NetReplicate,
         lunco_core_session::NetSpawn {
             entry_id: entry_id.clone(),
@@ -1142,6 +1143,8 @@ pub(crate) struct PreparedRuntimePose {
     /// Channels written to `Transform`. A physics body writes both.
     translation: Option<Vec3>,
     rotation: Option<Quat>,
+    /// The f64 parent-local position `translation` and `cell` round.
+    exact_translation: Option<DVec3>,
     /// The body's active-frame pose after this write.
     native_pose: Option<(GridPos, GridRot)>,
     old_cell: Option<CellCoord>,
@@ -1286,6 +1289,7 @@ impl RuntimePosePreparation<'_, '_> {
             local_rotation: requested_rotation.map(|_| new_rotation),
             translation: new_translation,
             rotation: write_rotation.then(|| new_rotation.as_quat()),
+            exact_translation: write_position.then_some(local_position),
             native_pose: body.map(|_| (GridPos(target_position), GridRot(rotation))),
             old_cell: old_cell.copied(),
             cell,
@@ -1318,6 +1322,12 @@ impl PreparedRuntimePose {
                 && transform.rotation != rotation
             {
                 transform.rotation = rotation;
+            }
+        }
+        if let Some(position) = self.exact_translation {
+            let exact = lunco_spatial::ExactTranslation(position);
+            if entity.get::<lunco_spatial::ExactTranslation>() != Some(&exact) {
+                entity.insert(exact);
             }
         }
         if let Some(pulse) = self.linear_velocity {
@@ -1889,6 +1899,7 @@ mod tests {
             local_rotation: None,
             translation: Some(transform.translation),
             rotation: Some(transform.rotation),
+            exact_translation: None,
             native_pose: None,
             old_cell: Some(cell),
             cell: Some(cell),
@@ -1916,7 +1927,10 @@ mod tests {
         assert_ne!(after.0, spawned.0, "a new pose is written");
         assert_ne!(after.1, spawned.1, "a new cell is written");
         assert_eq!(*world.entity(target).get::<Transform>().unwrap(), moved);
-        assert_eq!(*world.entity(target).get::<CellCoord>().unwrap(), CellCoord::new(1, 2, 4));
+        assert_eq!(
+            *world.entity(target).get::<CellCoord>().unwrap(),
+            CellCoord::new(1, 2, 4)
+        );
     }
 
     #[test]

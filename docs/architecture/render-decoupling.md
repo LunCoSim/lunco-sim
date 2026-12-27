@@ -2,9 +2,10 @@
 
 > Status: Active · Audience: anyone adding a dependency to a domain crate, or touching rendering
 
-The `--no-ui` server links no GPU stack:
+The shipped `--no-ui` server links no GPU stack:
 
 ```
+$ alias cargo=crates/workspace-hack/shipping_cargo.sh
 $ cargo tree -e normal -p lunco-luncosim-server -i wgpu               # warning: nothing to print.
 $ cargo tree -e normal -p lunco-luncosim-server -i bevy_render        # warning: nothing to print.
 $ cargo tree -e normal -p lunco-luncosim-server -i bevy_pbr           # warning: nothing to print.
@@ -13,7 +14,22 @@ $ cargo tree -e normal -p lunco-luncosim-server -i egui               # warning:
 $ cargo tree -e normal -p lunco-luncosim-server -i winit              # warning: nothing to print.
 ```
 
-Both flags are load-bearing. Absence is reported as `warning: nothing to print.` on
+The statement is about shipped binaries. On Linux a developer's build of any crate also gets the
+shared feature list of `crates/workspace-hack`, so that builds of different crates reuse each other;
+that list links the whole graphics stack, into the server too. Every table of that crate is
+conditional on `not(lunco_shipping)`, and
+[`shipping_cargo.sh`](../../crates/workspace-hack/shipping_cargo.sh) runs cargo with that flag set.
+It adds the flag to the compiler flags already in force, so the linker settings of a cargo
+configuration stay, and `Cargo.lock` is the same in both modes. **Build every binary that leaves the
+developer's machine through it:**
+
+```
+crates/workspace-hack/shipping_cargo.sh build --locked --release -p lunco-luncosim-server --bin luncosim-server
+```
+
+`scripts/build_native.sh --release` does so itself.
+
+Both flags of `cargo tree` are load-bearing. Absence is reported as `warning: nothing to print.` on
 **stdout with exit code 0** — not a non-zero exit — so a check that keys on the exit
 status passes unconditionally. And without `-e normal`, `-i` also walks dev- and
 build-dependencies, where wgpu legitimately appears in visual examples,
@@ -27,7 +43,8 @@ retain native dependency handles before publication. GPU compilation and pipelin
 validation remain render-owned.
 
 [`scripts/check_render_decoupling.sh`](../../scripts/check_render_decoupling.sh) enforces all of the
-above. **Run it after any dependency change; do not delete it** — see
+above on the shipped graph; with `--developer` it reads the developers' graph and must fail, which
+shows that the check can. **Run it after any dependency change; do not delete it** — see
 [Why this needs a machine, not vigilance](#why-this-needs-a-machine-not-vigilance). The nightly
 tests workflow (`.github/workflows/tests.yml`, `checks` job) runs it once a night on `main`; no
 workflow runs it on a push or a pull request.

@@ -6,15 +6,16 @@
 // explicit release/CI contract for the same composed scene.
 //
 // It checks independent, observable invariants:
-//   * the Modelica oscillator compiled and published a real signal;
+//   * the Modelica oscillator compiled and published a real signal, and the
+//     Modelica amplifier wired to it published that signal times its gain;
+//   * both balloons run their Modelica plant, which gives no lift in vacuum;
 //   * the fixed-joint demo retained its authored separation;
 //   * the composed mount-frame demo and cosim sink have live world positions.
-// Python demos are not part of this contract because Python is an optional
-// runtime. A build without it skips those programs, logs one scene-level
-// "skipping N Python program(s)" warning, and opens no readiness wait for them,
-// so the gate neither passes falsely nor fails on the missing interpreter.
+// Every program of the arena is Modelica, so all of them run in every build.
 
 const WAIT_S = 30.0;
+// More than one period of the 1 Hz oscillator, so its peak is seen.
+const OBSERVE_S = 1.5;
 
 fn simulation_dependencies(me, ctx) {
     let rovers = [
@@ -37,6 +38,9 @@ fn simulation_dependencies(me, ctx) {
     #{
         modelica_entities: [
             find_path("/SandboxScene/Oscillator"),
+            find_path("/SandboxScene/Amplifier"),
+            find_path("/SandboxScene/RedBalloon/Plant"),
+            find_path("/SandboxScene/GreenBalloon/Plant"),
             find_path("/SandboxScene/Skid_Raycast_1"),
             find_path("/SandboxScene/Skid_Raycast_2"),
             find_path("/SandboxScene/Skid_Physical_1"),
@@ -347,6 +351,10 @@ fn on_start(me, ctx) {
     this.t = 0.0;
     this.done = false;
     this.osc = find_path("/SandboxScene/Oscillator");
+    this.amp = find_path("/SandboxScene/Amplifier");
+    this.red_plant = find_path("/SandboxScene/RedBalloon/Plant");
+    this.green_plant = find_path("/SandboxScene/GreenBalloon/Plant");
+    this.max_scaled = 0.0;
     this.target = find_path("/SandboxScene/CosimTarget");
     this.joint_a = find_path("/SandboxScene/JointTestA");
     this.joint_b = find_path("/SandboxScene/JointTestB");
@@ -365,7 +373,8 @@ fn on_tick(me, ctx) {
     if this.done { return; }
     this.t += dt();
 
-    if this.osc < 0 || this.target < 0 || this.joint_a < 0 ||
+    if this.osc < 0 || this.amp < 0 || this.red_plant < 0 || this.green_plant < 0 ||
+       this.target < 0 || this.joint_a < 0 ||
        this.joint_b < 0 || this.base < 0 || this.arm < 0 {
         fail("required composed prim missing from sandbox smoke scene");
         return;
@@ -378,11 +387,19 @@ fn on_tick(me, ctx) {
         }
         return;
     }
+    let scaled = get(this.amp, "scaled");
+    if scaled != () { this.max_scaled = max(this.max_scaled, scaled); }
+    if this.t < OBSERVE_S { return; }
 
     this.scene_checked = scene_contract();
     this.done = true;
     verdict(#{
         signal: signal,
+        max_scaled: this.max_scaled,
+        red_force: get(this.red_plant, "netForce"),
+        red_temperature: get(this.red_plant, "temperature"),
+        green_force: get(this.green_plant, "netForce"),
+        green_temperature: get(this.green_plant, "temperature"),
         target_pos: world_pos(this.target),
         joint_a_pos: world_pos(this.joint_a),
         joint_b_pos: world_pos(this.joint_b),
@@ -396,6 +413,16 @@ fn verdict(s) {
     let f = [];
     f.push(t_range(s.signal, -1.01, 1.01,
         "Modelica oscillator signal outside authored amplitude"));
+    f.push(t_range(s.max_scaled, 49.0, 51.0,
+        "Modelica amplifier peak is not its gain times the oscillator amplitude"));
+    f.push(t_range(s.red_force, 0.0, 0.0,
+        "RedBalloon lift in vacuum"));
+    f.push(t_range(s.red_temperature, 280.0, 289.0,
+        "RedBalloon plant did not solve its profile temperature"));
+    f.push(t_range(s.green_force, 0.0, 0.0,
+        "GreenBalloon lift in vacuum"));
+    f.push(t_range(s.green_temperature, 280.0, 289.0,
+        "GreenBalloon plant did not solve its profile temperature"));
     f.push(t_bounded(s.target_pos, 1000.0,
         "cosim target left the composed arena"));
     f.push(t_bounded(s.joint_a_pos, 1000.0,
@@ -412,6 +439,7 @@ fn verdict(s) {
 
     print("[sandbox-smoke] ── results ─────────────────────────────────");
     print("[sandbox-smoke]   oscillator signal = " + r4(s.signal));
+    print("[sandbox-smoke]   amplifier peak     = " + r4(s.max_scaled) + " N");
     print("[sandbox-smoke]   fixed-joint gap    = " + r4(s.joint_gap) + " m");
     report_verdict(f, "SANDBOX SMOKE", "SANDBOX_SMOKE");
 }

@@ -32,6 +32,7 @@ lunco-usd-bevy-mesh = { path = "../lunco-usd-bevy-mesh" }
 openusd = { workspace = true }
 openusd-schemas = { workspace = true }
 lunco-core = { path = "../lunco-core" }
+lunco-spatial = { path = "../lunco-spatial" }
 lunco-render = { path = "../lunco-render" }
 big_space = { workspace = true }
 web-time = { workspace = true }

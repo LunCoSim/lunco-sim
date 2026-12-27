@@ -2065,6 +2065,7 @@ fn default_plugins_with_profile(
         .set(bevy::log::LogPlugin {
             // Quieten third-party noise (rumoca JIT + diffsol per-step).
             filter: lunco_luncosim_core::default_log_filter(),
+            custom_layer: |_app| Some(Box::new(lunco_luncosim_core::log_record::RecordLayer)),
             fmt_layer: |_app| {
                 use bevy::log::tracing_subscriber::Layer;
                 let fmt = lunco_luncosim_core::console::console_layer()

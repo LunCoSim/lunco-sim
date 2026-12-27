@@ -1180,7 +1180,7 @@ same form serves within one prim (a model's output driving the body's force inpu
 
 ```usda
 def Scope "Amplifier" (prepend apiSchemas = ["LunCoProgramAPI"]) {
-    uniform asset info:sourceAsset = @models/Amplifier.py@
+    uniform asset info:sourceAsset = @models/Amplifier.mo@
     double inputs:signal.connect = </Scene/Oscillator.outputs:signal>
 }
 ```
@@ -1284,9 +1284,12 @@ output does not invalidate generated source metadata, and no per-update
 
 The result: a multi-component, multi-language cosim is a USD edit, not
 a Rust edit. `assets/scenes/tests/cosim_chain.usda` and its Rhai scenario
-exercise the canonical chain (Modelica oscillator → Python amplifier → Avian
-sphere) through the production runner. The scene requires the optional Python
-backend, so its acceptance command uses a binary built with `--features python`.
+exercise the canonical chain (Modelica oscillator → Modelica amplifier → Avian
+sphere) through the production runner in every build, beside a body without a
+wire as the control. `python_cosim_chain.usda` references that scene and
+replaces the amplifier with a Python program; it is the gate of the Python
+adapter. Its scenario declares `TEST_REQUIRES = "python"`, so a binary built
+without `--features python` skips it.
 
 ### Reference data as a participant
 

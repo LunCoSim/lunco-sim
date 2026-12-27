@@ -32,8 +32,8 @@ hardware and scene compatibility. Opaque standard materials are path traced;
 supported sorted transparent materials, including custom jet effects, are
 composited by Bevy's native forward pass before early post-processing. They do
 not enter path accumulation or secondary-ray reflections. Opaque custom shaders,
-alpha-tested surfaces, order-independent transparency and active local lights
-block capture with an explicit error. An error about a surface names its prim
+alpha-tested surfaces and order-independent transparency block capture with an
+explicit error. An error about a surface names its prim
 (`` `/World/Tower/Deck` has an opaque or alpha-tested custom shader surface ``).
 A material whose textures or shader source are still loading is waited for; one
 that failed to load ends the take with the failure's text. A triangle without
@@ -51,7 +51,8 @@ What the path tracer draws of a scene:
 | A see-through WESL surface (`lunco:surface:additive`, opacity) | drawn over the traced picture, stopped by the traced opaque surfaces. Rays do not see it: no reflection, no shadow, no light from it |
 | An opaque or alpha-tested WESL surface, also LunCoSim's own globe | refused with the prim's path and the way out: hide the prim for the take (`visibility = "invisible"`), or give it a standard (`UsdPreviewSurface`) material |
 | `DistantLight`, `DomeLight` with a latlong picture | traced. A WESL surface reads the same directional lights as under the rasterizer |
-| Point, spot and rectangle lights, order-independent transparency | refused |
+| `SphereLight` (with a cone: spot) and `RectLight` | traced, with the power, cone and `lunco:light:range` of the rasterizer: a surface gets the same light from either renderer. Every light casts a shadow, a `DistantLight` too: `inputs:shadow:enable = false` is not honoured. What stands nearer to a point or spot light than the quality profile's `local_shadow_map_near_z` casts none. The lamp itself is not visible to a ray. A `RectLight` texture is not drawn; the light keeps its flat colour and the finding `light-texture-unsupported` names it. A light with a value that is not finite is refused by name |
+| Order-independent transparency | refused |
 | Distance | rays reach 10^9 m, so the Moon is geometry like anything else. LunCoSim installs only the path tracer (`RaytracingScenePlugin` and `PathtracingPlugin`); the Bevy fork's realtime ray-traced passes are not installed and keep their own ray start offset and distances |
 | The camera's lens (`fStop`, `focusDistance`) | traced: camera rays leave from the lens opening and meet in the focus plane, so depth of field costs nothing extra and needs no depth picture. The blur of see-through WESL surfaces drawn over the traced picture is not included. The take's start line in the log names the lens effects of its camera in either renderer: `lens effects: depth of field (f/2.8, focus at 72.00 m)`, or `lens effects: none` |
 | A fine picture far away | sampled at full size (no mip levels yet), so it is grain until enough samples are gathered: raise `render.samples_per_pixel` |

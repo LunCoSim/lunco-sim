@@ -12,12 +12,15 @@ use bevy::prelude::*;
 /// Exit status returned by production runners.
 pub use bevy::app::AppExit;
 
-/// Collapse repeated WARN/ERROR lines into one line plus a count.
+/// The console log layer: one line per event.
 pub mod console;
 /// The launch options of `luncosim` and `luncosim-server`: one list, the check
 /// of a command line against it, and the `--help` text made from it.
 pub mod launch_options;
+/// Collapse repeated WARN/ERROR lines into one line plus a count.
 pub mod log_dedup;
+/// The WARN/ERROR events of this process, kept for a reader.
+pub mod log_record;
 
 /// SemVer2 product version stamped into this build.
 pub const PRODUCT_VERSION: &str = env!("LUNCO_RELEASE_VERSION");
@@ -116,6 +119,7 @@ pub fn default_plugins() -> std::io::Result<bevy::app::PluginGroupBuilder> {
         .add(bevy::app::PanicHandlerPlugin)
         .add(bevy::log::LogPlugin {
             filter: default_log_filter(),
+            custom_layer: |_app| Some(Box::new(log_record::RecordLayer)),
             fmt_layer: |_app| Some(Box::new(console::console_layer())),
             ..default()
         })

@@ -16,6 +16,7 @@ use lunco_usd_bevy_core::program::{
 use lunco_usd_bevy_stage::UsdStageAsset;
 use lunco_usd_bevy_stage::read::UsdReadObject;
 
+mod logged_warnings;
 mod presentation_world;
 mod simulation_thread;
 pub use simulation_thread::SimulationThread;
@@ -72,6 +73,7 @@ pub struct LunCoSimRuntimePlugin {
 impl Plugin for LunCoSimRuntimePlugin {
     fn build(&self, app: &mut App) {
         install_build_identity(app);
+        logged_warnings::register(app);
         save_scenario::register(app);
         // `--set` belongs to the World that opens the startup scene. The
         // application boundary has checked its form before building anything.

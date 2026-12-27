@@ -603,6 +603,15 @@ document-first mounting contract.
 `CaptureScreenshot` returns the PNG as the **response body**; write those bytes
 yourself rather than relying on `save_to_file`.
 
+### Read the logged warnings and errors
+
+`LoggedWarnings {after}` returns the warnings and errors the process logged, in
+both Worlds, headless or windowed: `cursor`, `warnings`, `errors`, `dropped`,
+`entries[]` with `sequence`, `level`, `target`, `message`. Pass `cursor` back as
+`after` to read only later lines. The newest 512 lines are kept; `dropped`
+counts the rest, so a quiet check also requires `dropped == 0`. Lines the log
+filter silences are not recorded, and every repeat is an entry of its own.
+
 ### Validate an asset without loading it
 
 `ValidateAsset` prepares fresh file facts without mounting a scene. Its initial

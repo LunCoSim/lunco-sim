@@ -23,6 +23,7 @@ mod gpu_culling;
 mod gpu_memory;
 mod horizon_cache;
 pub mod horizon_shade;
+mod light_texture;
 mod light_transform_safety;
 pub mod link_beams;
 mod link_markers;
@@ -238,6 +239,7 @@ impl Plugin for LuncoRenderPlugin {
         draw_order::build(app);
         volume_resolution::build(app);
         light_transform_safety::build(app);
+        light_texture::build(app);
         local_light_shadow_relevance::build(app);
         shadow_view_schedule::build(app);
         shadow_range_fit::build(app);

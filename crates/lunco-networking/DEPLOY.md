@@ -75,7 +75,9 @@ From a checkout of this repo (`networking` branch):
 
 ```bash
 # (a) headless server binary — native release. Runs headless by default (no winit/egui).
-cargo build --release --bin luncosim-server -p lunco-luncosim-server
+#     shipping_cargo.sh runs cargo without the shared feature list of developers'
+#     builds, which would link the graphics stack.
+crates/workspace-hack/shipping_cargo.sh build --release --bin luncosim-server -p lunco-luncosim-server
 #   -> target/release/luncosim-server
 
 # (b) wasm client bundle.

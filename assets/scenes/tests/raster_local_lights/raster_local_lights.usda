@@ -1,0 +1,13 @@
+#usda 1.0
+(
+    defaultPrim = "LocalLights"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The lamps of path_traced_local_lights, drawn by the rasterizer: its Twin selects the backend."
+)
+
+def Xform "LocalLights" (
+    prepend references = @lunco://scenes/tests/path_traced_local_lights/path_traced_local_lights.usda@</LocalLights>
+)
+{
+}

@@ -37,9 +37,6 @@
     "assets/scenes/tests/comms_wall.usda": [
      "/"
     ],
-    "assets/scenes/tests/contact_penetration_lint.usda": [
-     "/"
-    ],
     "assets/scenes/tests/continuous_contacts.usda": [
      "/"
     ],
@@ -160,9 +157,6 @@
     "assets/vessels/balloons/modelica_balloon.usda": [
      "/"
     ],
-    "assets/vessels/balloons/python_balloon.usda": [
-     "/"
-    ],
     "assets/vessels/spacecrafts/orion/orion.usda": [
      "/"
     ]
@@ -232,6 +226,9 @@
     "assets/scenes/tests/body_drag.usda": [
      "/SandboxScene/Scenario.lunco:scenario"
     ],
+    "assets/scenes/tests/clean_start_warnings.usda": [
+     "/CleanStart/Scenario.lunco:scenario"
+    ],
     "assets/scenes/tests/collision_groups.usda": [
      "/SandboxScene/Scenario.lunco:scenario"
     ],
@@ -273,6 +270,9 @@
     ],
     "assets/scenes/tests/escape_containment.usda": [
      "/EscapeContainmentTest/Scenario.lunco:scenario"
+    ],
+    "assets/scenes/tests/exact_body_position.usda": [
+     "/ExactBodyPosition/Scenario.lunco:scenario"
     ],
     "assets/scenes/tests/filtered_pairs.usda": [
      "/SandboxScene/Scenario.lunco:scenario"
@@ -333,6 +333,9 @@
     ],
     "assets/scenes/tests/prismatic_spring.usda": [
      "/PrismaticSpringTest/Scenario.lunco:scenario"
+    ],
+    "assets/scenes/tests/python_cosim_chain.usda": [
+     "/PythonCosimChain/Scenario.lunco:scenario"
     ],
     "assets/scenes/tests/revolute_motor.usda": [
      "/SandboxScene/Scenario.lunco:scenario"

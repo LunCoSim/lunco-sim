@@ -1,0 +1,271 @@
+#usda 1.0
+(
+    defaultPrim = "LocalLights"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A matte wall that every lamp lights with 1000 lx from 2 m, one lamp at a time. The scenario shows and hides the lamps."
+)
+
+def Xform "LocalLights" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 9.0
+    }
+    def Scope "Looks"
+    {
+        def Material "Matte"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </LocalLights/Looks/Matte/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.5, 0.5, 0.5)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        # The luminance of the matte wall under 1000 lx: 0.5 * 1000 / pi.
+        def Material "Glow"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </LocalLights/Looks/Glow/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.0, 0.0, 0.0)
+                color3f inputs:emissiveColor = (159.15494, 159.15494, 159.15494)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+    }
+    def Cube "Wall" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 0.0, -0.005)
+        float3 xformOp:scale = (2.0, 2.0, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </LocalLights/Looks/Matte>
+    }
+    def Cube "Card" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 0.0, -0.005)
+        float3 xformOp:scale = (2.0, 2.0, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </LocalLights/Looks/Glow>
+    }
+    def Cube "Plate" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 0.0, 1.5)
+        float3 xformOp:scale = (0.4, 0.4, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </LocalLights/Looks/Matte>
+    }
+    def Xform "Lamps"
+    {
+        def DistantLight "Reference" (
+            prepend apiSchemas = ["ShadowAPI"]
+            doc = "1000 lx on the wall."
+        )
+        {
+            float inputs:intensity = 1000.0
+            float inputs:angle = 0.53
+            bool inputs:normalize = true
+            color3f inputs:color = (1.0, 1.0, 1.0)
+            double3 xformOp:translate = (0.0, 0.0, 2.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+        def SphereLight "Point" (
+            prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+            doc = "4000 cd at 2 m: 1000 lx."
+        )
+        {
+            float inputs:intensity = 50265.482
+            float inputs:radius = 0.001
+            bool inputs:shadow:enable = true
+            float lunco:light:range = 1000.0
+            bool inputs:normalize = true
+            color3f inputs:color = (1.0, 1.0, 1.0)
+            double3 xformOp:translate = (0.0, 0.0, 2.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+        def SphereLight "PointWide" (
+            prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+            doc = "The same power from a sphere of 0.2 m: 1000 lx."
+        )
+        {
+            float inputs:intensity = 50265.482
+            float inputs:radius = 0.2
+            bool inputs:shadow:enable = true
+            float lunco:light:range = 1000.0
+            bool inputs:normalize = true
+            color3f inputs:color = (1.0, 1.0, 1.0)
+            double3 xformOp:translate = (0.0, 0.0, 2.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+        def SphereLight "PointRange" (
+            prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+            doc = "The wall is at half the squared range, where the window is (1 - 0.25)^2 = 0.5625 of 7111 cd: 1000 lx."
+        )
+        {
+            float inputs:intensity = 89360.857
+            float inputs:radius = 0.001
+            bool inputs:shadow:enable = true
+            float lunco:light:range = 2.8284271
+            bool inputs:normalize = true
+            color3f inputs:color = (1.0, 1.0, 1.0)
+            double3 xformOp:translate = (0.0, 0.0, 2.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+        def SphereLight "PointShort" (
+            prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+            doc = "The range ends before the wall."
+        )
+        {
+            float inputs:intensity = 50265.482
+            float inputs:radius = 0.001
+            bool inputs:shadow:enable = true
+            float lunco:light:range = 1.5
+            bool inputs:normalize = true
+            color3f inputs:color = (1.0, 1.0, 1.0)
+            double3 xformOp:translate = (0.0, 0.0, 2.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+        def SphereLight "PointUnshadowed" (
+            prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+            doc = "The point lamp without a shadow of its own."
+        )
+        {
+            float inputs:intensity = 50265.482
+            float inputs:radius = 0.001
+            bool inputs:shadow:enable = false
+            float lunco:light:range = 1000.0
+            bool inputs:normalize = true
+            color3f inputs:color = (1.0, 1.0, 1.0)
+            double3 xformOp:translate = (0.0, 0.0, 2.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+        def SphereLight "Spot" (
+            prepend apiSchemas = ["ShapingAPI", "ShadowAPI", "LunCoLightAPI"]
+            doc = "4000 cd inside its inner cone: 1000 lx."
+        )
+        {
+            float inputs:intensity = 50265.482
+            float inputs:radius = 0.001
+            float inputs:shaping:cone:angle = 10.0
+            float inputs:shaping:cone:softness = 0.5
+            bool inputs:shadow:enable = true
+            float lunco:light:range = 1000.0
+            bool inputs:normalize = true
+            color3f inputs:color = (1.0, 1.0, 1.0)
+            double3 xformOp:translate = (0.0, 0.0, 2.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+        def SphereLight "SpotAside" (
+            prepend apiSchemas = ["ShapingAPI", "ShadowAPI", "LunCoLightAPI"]
+            doc = "The spot lamp turned past its cone."
+        )
+        {
+            float inputs:intensity = 50265.482
+            float inputs:radius = 0.001
+            float inputs:shaping:cone:angle = 10.0
+            float inputs:shaping:cone:softness = 0.5
+            bool inputs:shadow:enable = true
+            float lunco:light:range = 1000.0
+            bool inputs:normalize = true
+            color3f inputs:color = (1.0, 1.0, 1.0)
+            double3 xformOp:translate = (0.0, 0.0, 2.0)
+            double3 xformOp:rotateXYZ = (0.0, 20.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+        def RectLight "Rect" (
+            prepend apiSchemas = ["LunCoLightAPI"]
+            doc = "12566 lm over 0.04 m2 and pi sr: 100000 cd/m2, 1000 lx at 2 m."
+        )
+        {
+            float inputs:intensity = 12566.371
+            float inputs:width = 0.2
+            float inputs:height = 0.2
+            float lunco:light:range = 1000.0
+            bool inputs:normalize = true
+            color3f inputs:color = (1.0, 1.0, 1.0)
+            double3 xformOp:translate = (0.0, 0.0, 2.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+        def RectLight "RectAway" (
+            prepend apiSchemas = ["LunCoLightAPI"]
+            doc = "The rectangle lamp seen from behind."
+        )
+        {
+            float inputs:intensity = 12566.371
+            float inputs:width = 0.2
+            float inputs:height = 0.2
+            float lunco:light:range = 1000.0
+            bool inputs:normalize = true
+            color3f inputs:color = (1.0, 1.0, 1.0)
+            double3 xformOp:translate = (0.0, 0.0, 2.0)
+            double3 xformOp:rotateXYZ = (0.0, 180.0, 0.0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+        def "Headlight" (
+            prepend references = @lunco://components/lights/headlight.usda@</Headlight>
+        )
+        {
+            double3 xformOp:translate = (0.0, 0.0, 2.0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+    def Camera "Near" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 3.0, 5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Camera "Back" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 3.02, 5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Back",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/path_traced_local_lights.rhai@
+    }
+}

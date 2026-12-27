@@ -1,0 +1,137 @@
+#usda 1.0
+(
+    defaultPrim = "DomeOnly"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "A mirror plate and a matte plate under a white sky, with no other light. A black ball stands where the mirror looks, outside the picture."
+)
+
+def Xform "DomeOnly" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 9.0
+    }
+    def DomeLight "Sky" (
+        prepend apiSchemas = ["LunCoDomeAPI"]
+    )
+    {
+        asset inputs:texture:file = @lunco://textures/tests/white_sky.png@
+        token inputs:texture:format = "latlong"
+        float inputs:intensity = 200.0
+        bool lunco:dome:skybox = true
+    }
+    def Scope "Looks"
+    {
+        def Material "Mirror"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </DomeOnly/Looks/Mirror/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.9, 0.9, 0.9)
+                float inputs:metallic = 1.0
+                float inputs:roughness = 0.0
+                float inputs:ior = 1.5
+                token outputs:surface
+            }
+        }
+        def Material "Matte"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </DomeOnly/Looks/Matte/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.8, 0.8, 0.8)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        def Material "Black"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </DomeOnly/Looks/Black/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.0, 0.0, 0.0)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+    }
+    def Cube "Mirror" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 0.0, -0.005)
+        float3 xformOp:scale = (2.0, 2.0, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </DomeOnly/Looks/Mirror>
+    }
+    def Cube "Matte" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 0.0, -0.005)
+        float3 xformOp:scale = (2.0, 2.0, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </DomeOnly/Looks/Matte>
+    }
+    def Sphere "Ball" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 2.5
+        double3 xformOp:translate = (0.0, -6.0, 10.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </DomeOnly/Looks/Black>
+    }
+    def Camera "Near" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 3.0, 5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Camera "Back" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 3.02, 5.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Back",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/path_traced_dome.rhai@
+    }
+}

@@ -95,7 +95,10 @@ fn changes_in_both_worlds_lose_no_section() {
 
 #[test]
 fn a_session_value_is_not_stored_until_the_user_changes_it() {
-    // In memory only: this test reads the document, not the file.
+    // This test reads the document, not the file. The configuration directory
+    // belongs to the process, so a handle that writes the file would replace the
+    // settings of the test above while that runs; a shared handle writes none.
+    let document = || Settings::default().shared();
     let register = |settings: Settings| {
         let mut app = App::new();
         app.insert_resource(settings);
@@ -115,7 +118,7 @@ fn a_session_value_is_not_stored_until_the_user_changes_it() {
     };
     let stored = |app: &App| app.world().resource::<Settings>().raw(SessionSection::KEY);
 
-    let mut window = register(Settings::default());
+    let mut window = register(document());
     let mut simulation = register(window.world().resource::<Settings>().shared());
     set(&mut window, 1);
     assert_eq!(stored(&window), Some(1.into()));
@@ -135,7 +138,7 @@ fn a_session_value_is_not_stored_until_the_user_changes_it() {
     assert_eq!(stored(&window), Some(7.into()));
 
     // A new document does not list a held value as the section's default.
-    let mut fresh = register(Settings::default());
+    let mut fresh = register(document());
     hold(&mut fresh, 7);
     assert_eq!(stored(&fresh), None);
 }

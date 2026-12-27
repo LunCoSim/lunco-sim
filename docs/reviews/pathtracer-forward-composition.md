@@ -31,11 +31,9 @@ remain forward-rendered and are not ray-traced volumes or secondary reflections.
 ## Remaining admission boundaries
 
 This patch alone does not qualify the Roadster film. Unsupported opaque custom
-shaders and local lights remain explicit errors. Only transparent surfaces that
-the native forward pass actually supports may enter the hybrid path. Point,
-spot and rectangle lighting require a supported implementation or deliberate
-authored emissive lighting; none may disappear silently. The default raster
-renderer remains unchanged.
+shaders remain explicit errors. Only transparent surfaces that
+the native forward pass actually supports may enter the hybrid path. The
+default raster renderer remains unchanged.
 
 ## Required proof before production capture
 
@@ -43,7 +41,7 @@ renderer remains unchanged.
 - Native fixture: opaque occluder, moving transparent effect, emissive source,
   and a path-traced reflection. Confirm occlusion, no double blending, and no
   effects left behind after reset or backend changes.
-- Negative fixtures: unsupported opaque shader and local light reject capture.
+- Negative fixture: an unsupported opaque shader rejects capture.
 - Check independent raster, preview and path-traced views and Twin replacement.
 - Verify native 60 Hz receipts and image sampling acknowledgements while one
   physical state is held for multiple render submissions.
