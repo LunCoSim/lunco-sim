@@ -582,6 +582,38 @@ impl TwinManifest {
         *self.uuid.get_or_insert_with(Uuid::new_v4)
     }
 
+    /// Give the manifest file at `path` a UUID and return it. A file that has
+    /// one is left alone. The UUID becomes the file's first entry; every other
+    /// line, including comments, stays as it is.
+    pub fn add_uuid_to_file(path: &Path) -> Result<Uuid, TwinError> {
+        let io = |error| TwinError::Io {
+            path: path.to_path_buf(),
+            source: storage_io(error),
+        };
+        let handle = StorageHandle::File(path.to_path_buf());
+        let bytes = FileStorage::new().read_sync(&handle).map_err(io)?;
+        let text = String::from_utf8(bytes).map_err(|error| TwinError::Io {
+            path: path.to_path_buf(),
+            source: std::io::Error::new(std::io::ErrorKind::InvalidData, error),
+        })?;
+        if let Some(uuid) = toml::from_str::<TwinManifest>(&text)?.uuid {
+            return Ok(uuid);
+        }
+        let uuid = Uuid::new_v4();
+        let first_entry: usize = text
+            .split_inclusive('\n')
+            .take_while(|line| line.trim().is_empty() || line.trim_start().starts_with('#'))
+            .map(str::len)
+            .sum();
+        let (head, entries) = text.split_at(first_entry);
+        let text = format!("{head}uuid = \"{uuid}\"\n{entries}");
+        toml::from_str::<TwinManifest>(&text)?;
+        FileStorage::new()
+            .write_sync(&handle, text.as_bytes())
+            .map_err(io)?;
+        Ok(uuid)
+    }
+
     /// Read and parse `twin.toml` from disk.
     pub fn read(path: &Path) -> Result<Self, TwinError> {
         Self::read_with_diagnostics(path).map(|(manifest, _)| manifest)
@@ -1078,6 +1110,30 @@ uuid = "{id}"
         assert!(m.uuid.is_some(), "new() must mint a uuid");
         // Two calls mint distinct ids.
         assert_ne!(TwinManifest::new("fresh").uuid, m.uuid);
+    }
+
+    #[test]
+    fn a_uuid_is_added_to_the_file_without_touching_its_other_lines() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(crate::MANIFEST_FILENAME);
+        let text = "# My rover\n\nname = \"x\" # keep\nversion = \"0.1.0\"\nlater = 1\n\n[usd]\ndefault_scene = \"a.usda\"\n";
+        lunco_storage::write_file_sync(&path, text.as_bytes()).unwrap();
+        let read = || {
+            String::from_utf8(
+                FileStorage::new()
+                    .read_sync(&StorageHandle::File(path.clone()))
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+
+        let uuid = TwinManifest::add_uuid_to_file(&path).unwrap();
+        let added = read();
+        assert_eq!(TwinManifest::read(&path).unwrap().uuid, Some(uuid));
+        assert_eq!(added.replace(&format!("uuid = \"{uuid}\"\n"), ""), text);
+
+        assert_eq!(TwinManifest::add_uuid_to_file(&path).unwrap(), uuid);
+        assert_eq!(read(), added);
     }
 
     #[test]

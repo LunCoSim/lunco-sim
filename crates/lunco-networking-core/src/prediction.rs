@@ -1194,6 +1194,44 @@ pub fn mirror_host_broken_joints(
     }
 }
 
+/// Client-only: show the command inputs of the host's vessels
+/// ([`crate::session::HostVesselInputs`]) on the vessels here. A port that this
+/// client holds itself keeps the held level, so of a vessel it drives only the
+/// ports it leaves alone follow the host: the brake of a parked vessel acts here
+/// as it does there. A vessel this client has not spawned yet takes them in the
+/// frame it appears.
+pub fn mirror_host_inputs(
+    role: Res<lunco_core_session::NetworkRole>,
+    host: Res<crate::session::HostVesselInputs>,
+    registry: Res<lunco_api::registry::ApiEntityRegistry>,
+    holds: Res<lunco_cosim_core::PortHolds>,
+    mut q_inputs: Query<&mut lunco_port_core::InputPorts>,
+) {
+    if !matches!(*role, lunco_core_session::NetworkRole::Client) {
+        return;
+    }
+    for (gid, values) in &host.0 {
+        let Some(vessel) = registry.resolve(&lunco_core::GlobalEntityId::from_raw(*gid)) else {
+            continue;
+        };
+        let Ok(mut inputs) = q_inputs.get_mut(vessel) else {
+            continue;
+        };
+        for (name, value) in values {
+            let differs = inputs
+                .values
+                .get(name.as_str())
+                .is_some_and(|present| present.to_bits() != value.to_bits());
+            if differs
+                && holds.get(vessel, name).is_none()
+                && let Some(present) = inputs.values.get_mut(name.as_str())
+            {
+                *present = *value;
+            }
+        }
+    }
+}
+
 /// Whether this client simulates a body ahead of the host at tick `now`: it owns
 /// the body, drove it within the grace window, the host has not paused it, and
 /// local prediction is on.
@@ -3061,6 +3099,7 @@ pub struct PredictionStateLifecycle<'w> {
     host_paused: Option<ResMut<'w, crate::session::HostPausedSystems>>,
     wheel_spins: Option<ResMut<'w, crate::wheel_spin::WheelSpinBuffers>>,
     broken_joints: Option<ResMut<'w, crate::session::HostBrokenJoints>>,
+    vessel_inputs: Option<ResMut<'w, crate::session::HostVesselInputs>>,
 }
 impl PredictionStateLifecycle<'_> {
     /// Take the wheel rates the host had at `host_secs`, as `(gid, rad/s)`.
@@ -3090,12 +3129,23 @@ impl PredictionStateLifecycle<'_> {
         }
     }
 
+    /// Take the command inputs of the vessels the host reports, for
+    /// [`mirror_host_inputs`]. The others keep what it reported before.
+    pub fn adopt_host_inputs(&mut self, vessels: Vec<crate::session::VesselInputs>) {
+        if let Some(value) = self.vessel_inputs.as_mut() {
+            value.0.extend(vessels);
+        }
+    }
+
     /// Drop what the host said for good about its scene, because this client
     /// leaves that scene. [`Self::reset`] keeps it: the host does not repeat it
     /// when the client reloads the same scene.
     pub fn forget_host_verdicts(&mut self) {
         self.adopt_host_pauses(Vec::new());
         self.adopt_host_broken_joints(Vec::new());
+        if let Some(value) = self.vessel_inputs.as_mut() {
+            value.0.clear();
+        }
     }
 
     pub fn reset(&mut self) {
@@ -3176,6 +3226,7 @@ impl Plugin for NetcodePredictionPlugin {
         app.init_resource::<FreePredictedStateLog>();
         app.init_resource::<crate::session::HostPausedSystems>();
         app.init_resource::<crate::session::HostBrokenJoints>();
+        app.init_resource::<crate::session::HostVesselInputs>();
         app.init_resource::<lunco_physics::JudgesStructure>();
         app.add_systems(
             PreUpdate,
@@ -3219,6 +3270,7 @@ impl Plugin for NetcodePredictionPlugin {
                 // paused body to the host.
                 mirror_host_pauses,
                 mirror_host_broken_joints,
+                mirror_host_inputs,
                 maintain_owned_locally,
                 // Mirror the root's `OwnedLocally` onto the owned vehicle's links
                 // so the rover you drive runs local physics on every body. After
@@ -5080,6 +5132,71 @@ mod pose_write_tests {
     /// A client that lost steps while an input is held is behind every snapshot.
     /// It skips the lost steps and seats its vehicle as far ahead of the host as
     /// it was before the loss.
+    #[test]
+    fn a_vessel_shows_the_hosts_inputs_on_ports_this_client_does_not_hold() {
+        let gid = 0xb7a;
+        let mut world = World::new();
+        world.insert_resource(lunco_core_session::NetworkRole::Client);
+        world.init_resource::<lunco_cosim_core::PortHolds>();
+        // One vessel this client has not spawned: no error.
+        world.insert_resource(crate::session::HostVesselInputs(
+            [gid, gid + 1]
+                .map(|gid| {
+                    (
+                        gid,
+                        vec![("brake".to_owned(), 1.0), ("throttle".to_owned(), 0.0)],
+                    )
+                })
+                .into(),
+        ));
+        let vessel = world
+            .spawn((
+                lunco_port_core::InputPorts::new(&["brake", "throttle"]),
+                lunco_core::GlobalEntityId::from_raw(gid),
+                lunco_core_session::NetReplicate,
+            ))
+            .id();
+        registry_with(&mut world, vessel, gid);
+        let drive = |world: &mut World, throttle: f64| {
+            world
+                .get_mut::<lunco_port_core::InputPorts>(vessel)
+                .unwrap()
+                .values
+                .get_mut("throttle")
+                .map(|value| *value = throttle)
+                .unwrap();
+            world
+                .resource_mut::<lunco_cosim_core::PortHolds>()
+                .hold(vessel, "throttle", throttle);
+        };
+        let shown = |world: &mut World| {
+            world.run_system_once(mirror_host_inputs).unwrap();
+            let inputs = world.get::<lunco_port_core::InputPorts>(vessel).unwrap();
+            (inputs.cmd("brake"), inputs.cmd("throttle"))
+        };
+        drive(&mut world, 0.4);
+        assert_eq!(shown(&mut world), (1.0, 0.4));
+
+        // Released: the host's report did not change, the port still returns to it.
+        world
+            .resource_mut::<lunco_cosim_core::PortHolds>()
+            .clear_control_entity(vessel);
+        assert_eq!(shown(&mut world), (1.0, 0.0));
+
+        let reported = world
+            .run_system_once(|vessels: crate::session::CommandedVessels| {
+                crate::session::vessel_inputs(&vessels)
+            })
+            .unwrap();
+        assert_eq!(
+            reported,
+            vec![(
+                gid,
+                vec![("brake".to_owned(), 1.0), ("throttle".to_owned(), 0.0)]
+            )]
+        );
+    }
+
     #[test]
     fn a_client_that_lost_steps_is_ahead_of_the_host_again() {
         let gid = 0x00DD_0003u64;

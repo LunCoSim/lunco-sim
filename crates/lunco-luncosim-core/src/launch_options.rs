@@ -350,6 +350,16 @@ pub static LAUNCH_OPTIONS: &[LaunchOption] = &[
                inside it, alone the Twin's `[usd] default_scene`.",
     },
     LaunchOption {
+        names: &["--add-twin-uuid"],
+        arity: Arity::Flag,
+        equals: false,
+        hosts: ALL,
+        needs: None,
+        section: Section::General,
+        help: "Add a UUID to the twin.toml of the --twin folder if it has\n\
+               none, then start. A Twin needs one to be hosted.",
+    },
+    LaunchOption {
         names: &["--load-default-scene"],
         arity: Arity::Flag,
         equals: false,

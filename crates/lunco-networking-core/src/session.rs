@@ -103,6 +103,44 @@ pub fn broken_joint_ids(broken: &BrokenJoints) -> Vec<u64> {
 #[derive(Resource, Default, Debug)]
 pub struct HostBrokenJoints(pub Vec<u64>);
 
+/// The replicated vessels of this world that accept commands.
+pub type CommandedVessels<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static lunco_core::GlobalEntityId,
+        &'static lunco_port_core::InputPorts,
+    ),
+    With<lunco_core_session::NetReplicate>,
+>;
+
+/// The stable identity of a vessel and the present value of each of its command
+/// inputs, ordered by port name.
+pub type VesselInputs = (u64, Vec<(String, f64)>);
+
+/// The command inputs of `vessels`, ordered by identity.
+pub fn vessel_inputs(vessels: &CommandedVessels) -> Vec<VesselInputs> {
+    let mut entries: Vec<_> = vessels
+        .iter()
+        .map(|(gid, inputs)| {
+            let mut values: Vec<_> = inputs
+                .values
+                .iter()
+                .map(|(name, value)| (name.to_string(), *value))
+                .collect();
+            values.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+            (gid.get(), values)
+        })
+        .collect();
+    entries.sort_unstable_by_key(|(gid, _)| *gid);
+    entries
+}
+
+/// Client-only: the command inputs of the host's vessels by stable identity, as
+/// it last reported them.
+#[derive(Resource, Default, Debug)]
+pub struct HostVesselInputs(pub std::collections::BTreeMap<u64, Vec<(String, f64)>>);
+
 /// Which prediction path a divergence sample came from (see [`DivergenceStats`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PredictionKind {

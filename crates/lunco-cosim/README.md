@@ -99,7 +99,9 @@ the admitted write. Simulation-clock Rhai and
 fixed-step controller writes keep their owning execution path. Explicit
 external `ReleasePort`/`ReleaseControl` commands share the admission queue and
 remove local input holds at their ordered commit without writing replacement
-values. A `ControlAuthorityChanged` event queues `ReleaseControlInputs` for each
+values, so `ReadPorts` keeps the last command of a port that nothing drives any
+more. The drivetrain of a rover then ignores it: without an operator's hold its
+drive outputs are zero. A `ControlAuthorityChanged` event queues `ReleaseControlInputs` for each
 released endpoint at the next fixed tick. This clears controller-owned holds
 and held semantic intents while preserving authored program setpoints and
 physics state. Connection loss uses the same lifecycle release.

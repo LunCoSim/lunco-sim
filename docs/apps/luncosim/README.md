@@ -235,6 +235,7 @@ arguments: `--camera Sweep`, not `"--camera Sweep"` (`--camera=Sweep` works too)
 | `--api [PORT]` | Enable the HTTP API server. Default port is 4101. **Not implied by `--no-ui`**: without this flag there is no API port at all. |
 | `--scene <PATH>` | Load a specific USD scene from a relative or absolute filesystem path. Startup resolves its owning root and mounts it through the canonical `twin://` address, and opens the simulator in the **View** perspective even if that Twin was last left in Design/Lunica. Without it, luncosim starts with an empty persistent world shell. |
 | `--twin <DIR>` | Open this Twin folder: with `--scene FILE` the scene `FILE` inside it, alone the Twin's `[usd] default_scene`. |
+| `--add-twin-uuid` | Add a UUID to the `twin.toml` of the `--twin` folder if it has none, then start. A Twin needs one to be hosted. |
 | `--camera <NAME>` | Show and record the scene through this camera: its full USD prim path or its leaf name. A name the startup scene does not have ends the run. |
 | `--set <PRIM.ATTRIBUTE=VALUE>` | Start the startup scene with another value of an attribute it authors, for this run only. May be given several times. |
 | `--no-load-default-scene` | Disable automatic default-scene loading for Twins opened in this run. An explicit `--scene` still opens. |

@@ -584,6 +584,7 @@ impl Plugin for LunCoSimUiPlugin {
                     .add_observer(forget_placeholder_twin)
                     .add_observer(on_scene_source_repair_ready)
                     .add_observer(on_scene_status_action)
+                    .add_observer(on_twin_uuid_action)
                     .add_systems(
                         Update,
                         (publish_scene_catalog_facts, sync_viewport_placeholder).chain(),
@@ -977,6 +978,41 @@ fn on_scene_status_action(
         return;
     };
     commands.trigger(lunco_usd_bevy_runtime_core::scene::LoadScene { path, root_prim });
+}
+
+/// Status source of the offer to add a UUID to the hosted Twin.
+const TWIN_UUID_STATUS_ACTION: &str = "Twin UUID";
+
+/// Follow the simulation's error about a hosted Twin without a UUID with an
+/// entry that adds one when it is clicked.
+pub(crate) fn offer_twin_uuid(
+    trigger: On<lunco_telemetry_core::StampedTelemetryEvent>,
+    mut commands: Commands,
+) {
+    if trigger.event().name != lunco_workspace::twin_findings::TWIN_UUID_MISSING {
+        return;
+    }
+    // Queued, so the offer follows the error the same event records.
+    commands.queue(|world: &mut World| {
+        if let Some(mut status) =
+            world.get_resource_mut::<lunco_status_core::status_bus::StatusBus>()
+        {
+            status.push(
+                TWIN_UUID_STATUS_ACTION,
+                lunco_status_core::status_bus::StatusLevel::Attention,
+                "Clients cannot receive this Twin: it has no UUID. Click to add one to twin.toml and reopen the Twin.",
+            );
+        }
+    });
+}
+
+fn on_twin_uuid_action(
+    trigger: On<lunco_status_core::status_bus::StatusBarAction>,
+    mut commands: Commands,
+) {
+    if trigger.event().source == TWIN_UUID_STATUS_ACTION {
+        commands.trigger(lunco_workspace::AddTwinUuid {});
+    }
 }
 
 fn runtime_focus_body(
@@ -1974,6 +2010,58 @@ mod tests {
             app.world().resource::<super::PendingSceneLoadAction>().0,
             None
         );
+    }
+
+    #[test]
+    fn a_missing_twin_uuid_is_an_error_with_an_entry_that_adds_it() {
+        use bevy::prelude::*;
+        use lunco_status_core::status_bus::{
+            StatusBarAction, StatusBus, StatusBusPlugin, StatusLevel,
+        };
+        use lunco_telemetry_core::{Severity, TelemetryEvent, TelemetryValue};
+
+        #[derive(Resource, Default)]
+        struct Added(u32);
+
+        let mut app = App::new();
+        app.add_plugins((
+            lunco_telemetry_core::LunCoTelemetryCorePlugin,
+            StatusBusPlugin,
+        ))
+        .init_resource::<Added>()
+        .add_observer(super::offer_twin_uuid)
+        .add_observer(super::on_twin_uuid_action)
+        .add_observer(|_: On<lunco_workspace::AddTwinUuid>, mut added: ResMut<Added>| added.0 += 1);
+        app.world_mut().trigger(TelemetryEvent {
+            name: lunco_workspace::twin_findings::TWIN_UUID_MISSING.into(),
+            source: 0,
+            severity: Severity::Error,
+            data: TelemetryValue::String("no UUID".into()),
+            timestamp: 0.0,
+            sim_secs: 0.0,
+            sim_tick: 0,
+        });
+        app.world_mut().flush();
+
+        let events: Vec<_> = app
+            .world()
+            .resource::<StatusBus>()
+            .history()
+            .map(|event| (event.source, event.level))
+            .collect();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].1, StatusLevel::Error);
+        assert_eq!(events[1].1, StatusLevel::Attention);
+        app.world_mut().trigger(StatusBarAction {
+            source: "USD scene",
+        });
+        app.world_mut().flush();
+        assert_eq!(app.world().resource::<Added>().0, 0);
+        app.world_mut().trigger(StatusBarAction {
+            source: events[1].0,
+        });
+        app.world_mut().flush();
+        assert_eq!(app.world().resource::<Added>().0, 1);
     }
 
     #[test]

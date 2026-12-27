@@ -842,6 +842,60 @@ fn on_close_twin(
     ))
 }
 
+/// Add a UUID to the active Twin's `twin.toml` and open the Twin again, which
+/// closes every other open folder like [`OpenTwin`].
+///
+/// The UUID is the Twin's identity for network clients, so a host needs one.
+/// The Twin is opened again because a mounted source keeps the identity it was
+/// opened with. Refused when the Twin has a UUID or a document has unsaved
+/// changes.
+#[Command(default, simulation)]
+pub struct AddTwinUuid {}
+
+#[on_command(AddTwinUuid)]
+fn on_add_twin_uuid(
+    _trigger: On<AddTwinUuid>,
+    workspace: Res<WorkspaceResource>,
+    mut pending: ResMut<PendingTwinOpens>,
+) -> Result<lunco_command_contracts::Ack, String> {
+    let (id, twin) = workspace
+        .active_twin
+        .and_then(|id| Some((id, workspace.twin(id)?)))
+        .ok_or("AddTwinUuid: no Twin is open")?;
+    let manifest = twin
+        .manifest
+        .as_ref()
+        .ok_or("AddTwinUuid: the open folder has no twin.toml")?;
+    if let Some(uuid) = manifest.uuid {
+        return Err(format!("AddTwinUuid: the Twin already has UUID {uuid}"));
+    }
+    if let Some(entry) = workspace
+        .documents()
+        .iter()
+        .find(|entry| entry.has_unsaved_changes())
+    {
+        return Err(format!(
+            "AddTwinUuid opens the Twin again; save `{}` first",
+            entry.title
+        ));
+    }
+    let path = twin.root.join(lunco_twin::MANIFEST_FILENAME);
+    let uuid = TwinManifest::add_uuid_to_file(&path)
+        .map_err(|error| format!("AddTwinUuid cannot change {}: {error}", path.display()))?;
+    info!("[AddTwinUuid] added UUID {uuid} to {}", path.display());
+    let scene = workspace.scene_override(id).map(str::to_owned);
+    spawn_twin_scan(
+        &twin.root,
+        &mut pending,
+        "AddTwinUuid",
+        scene,
+        TwinOpenMode::Replace,
+    );
+    Ok(lunco_command_contracts::Ack::new(
+        lunco_command_contracts::OpId::new(),
+    ))
+}
+
 /// Remove one folder/Twin and fire [`TwinClosed`] for it.
 fn close_open_folder(world: &mut World, id: crate::TwinId, log_tag: &str) {
     let workspace = world.resource::<WorkspaceResource>();
@@ -1423,6 +1477,7 @@ pub(crate) fn build(app: &mut App) {
 register_commands!(
     on_create_twin,
     on_close_twin,
+    on_add_twin_uuid,
     on_open_twin,
     on_open_folder,
     on_add_folder_to_workspace,
@@ -1937,6 +1992,59 @@ mod tests {
         assert_eq!(warnings[0].1, Severity::Warning);
         assert!(warnings[0].2.contains("downloads"));
         assert!(warnings[0].2.contains("not applied"));
+    }
+
+    #[test]
+    fn adding_a_uuid_waits_for_unsaved_documents_and_opens_the_twin_again() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(lunco_twin::MANIFEST_FILENAME);
+        lunco_storage::write_file_sync(&path, b"name = \"old\"\nversion = \"0.1.0\"\n").unwrap();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<lunco_core::ActiveCommandId>()
+            .init_resource::<lunco_core::CommandResults>()
+            .init_resource::<WorkspaceResource>()
+            .init_resource::<crate::SceneLoadingSettings>()
+            .init_resource::<crate::SceneLoadingCli>();
+        build(&mut app);
+        let TwinMode::Twin(twin) = TwinMode::open(root.path()).unwrap() else {
+            panic!("a folder with twin.toml is a Twin");
+        };
+        let unsaved = lunco_doc::DocumentId::new(7);
+        let old = {
+            let mut workspace = app.world_mut().resource_mut::<WorkspaceResource>();
+            workspace.add_document(crate::DocumentEntry {
+                id: unsaved,
+                kind: crate::DocumentKindId::new("text"),
+                origin: lunco_doc::DocumentOrigin::writable_file(root.path().join("notes.txt")),
+                runtime_context: crate::DocumentRuntimeOwner::Application,
+                title: "notes.txt".into(),
+                dirty: true,
+            });
+            workspace.add_twin(twin)
+        };
+
+        app.world_mut().trigger(AddTwinUuid {});
+        app.world_mut().flush();
+        assert_eq!(TwinManifest::read(&path).unwrap().uuid, None);
+
+        app.world_mut()
+            .resource_mut::<WorkspaceResource>()
+            .document_mut(unsaved)
+            .unwrap()
+            .dirty = false;
+        app.world_mut().trigger(AddTwinUuid {});
+        let uuid = TwinManifest::read(&path).unwrap().uuid;
+        assert!(uuid.is_some());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.world().resource::<WorkspaceResource>().active_twin == Some(old) {
+            assert!(std::time::Instant::now() < deadline, "reopening timed out");
+            app.update();
+            std::thread::yield_now();
+        }
+        let workspace = app.world().resource::<WorkspaceResource>();
+        let twin = workspace.twin(workspace.active_twin.unwrap()).unwrap();
+        assert_eq!(twin.manifest.as_ref().unwrap().uuid, uuid);
     }
 
     #[test]

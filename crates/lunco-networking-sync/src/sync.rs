@@ -237,7 +237,7 @@ pub struct DespawnReplicationMsg {
 /// Current positional codec and ordered-control contract.
 /// Bump for wire shape or semantics changes, including command input ordering.
 /// Only this exact version may enter a session.
-pub const WIRE_VERSION: u32 = 14;
+pub const WIRE_VERSION: u32 = 15;
 
 fn validate_wire_version(version: u32) -> Result<(), String> {
     if version != WIRE_VERSION {
@@ -649,6 +649,8 @@ pub enum SyncEnvelope {
     WheelSpins(WheelSpinMsg),
     /// Host → clients: the joints that broke on the host.
     BrokenJoints(BrokenJointsMsg),
+    /// Host → clients: the command inputs of the host's vessels.
+    VesselInputs(VesselInputsMsg),
 }
 
 /// Host → the client that sent a command: the host did not apply it, and why.
@@ -711,6 +713,15 @@ pub struct BrokenJointsMsg {
     pub scope: crate::scope::WireSceneScope,
     /// The joints' stable identities, in order.
     pub joints: Vec<u64>,
+}
+
+/// Host → clients: the present command inputs of replicated vessels, such as the
+/// brake of one its driver has left. A joining peer gets every vessel; after that
+/// each vessel is sent when an input of it changes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VesselInputsMsg {
+    pub scope: crate::scope::WireSceneScope,
+    pub vessels: Vec<lunco_networking_core::session::VesselInputs>,
 }
 
 /// Host → clients: whether the session's simulation is playing and at what
@@ -1635,6 +1646,8 @@ fn trigger_wire_command(
     reflect_event.trigger(world, reflected.as_ref(), &type_reg);
     world.resource_mut::<SyncApplyGuard>().0 = None;
     *world.resource_mut::<lunco_core::ActiveCommandId>() = previous_command;
+    // A handler may leave its work, and with it the outcome, to queued commands.
+    world.flush();
     // The handler's outcome is read here and nowhere else. A pending outcome
     // stays with the executor that settles it.
     let mut results = world.resource_mut::<lunco_core::CommandResults>();
@@ -1786,6 +1799,7 @@ pub fn drain_sync_inbox(
             SyncEnvelope::RunStatus(message) => Some(message.scope),
             SyncEnvelope::PausedSystems(message) => Some(message.scope),
             SyncEnvelope::BrokenJoints(message) => Some(message.scope),
+            SyncEnvelope::VesselInputs(message) => Some(message.scope),
             _ => None,
         };
         if *role == NetworkRole::Client {
@@ -2077,6 +2091,13 @@ pub fn drain_sync_inbox(
                 ctx.scenario
                     .prediction
                     .adopt_host_broken_joints(message.joints);
+            }
+            SyncEnvelope::VesselInputs(message) => {
+                // Authority: only the host commits a vessel's inputs.
+                if role.is_host() {
+                    continue;
+                }
+                ctx.scenario.prediction.adopt_host_inputs(message.vessels);
             }
             SyncEnvelope::TimeTransport(report) => {
                 // Authority: only the host reports the session transport.
@@ -4830,6 +4851,81 @@ mod codec_roundtrip {
         let bytes = serialize_env(&SyncEnvelope::BrokenJoints(message.clone())).unwrap();
         match deserialize_env(&bytes) {
             Some(SyncEnvelope::BrokenJoints(decoded)) => assert_eq!(decoded, message),
+            other => panic!("unexpected envelope {other:?}"),
+        }
+    }
+
+    /// Settles in its handler, or in the commands its handler queues.
+    #[derive(Event, bevy::reflect::Reflect, Clone, Default)]
+    #[reflect(Event, Default)]
+    struct SettlingProbe {
+        queued: bool,
+        fails: bool,
+    }
+
+    #[test]
+    fn network_commands_leave_no_outcome_in_the_result_store() {
+        use lunco_core::{ActiveCommandId, CommandOutcome, CommandResults};
+        let mut world = World::new();
+        world.init_resource::<AppTypeRegistry>();
+        world
+            .resource::<AppTypeRegistry>()
+            .write()
+            .register::<SettlingProbe>();
+        world.init_resource::<ApiEntityRegistry>();
+        world.init_resource::<ActiveCommandId>();
+        world.init_resource::<CommandResults>();
+        world.init_resource::<SyncApplyGuard>();
+        world.add_observer(
+            |probe: On<SettlingProbe>,
+             active: Res<ActiveCommandId>,
+             mut results: ResMut<CommandResults>,
+             mut commands: Commands| {
+                let id = active.get().unwrap();
+                let outcome = if probe.fails {
+                    CommandOutcome::Failed("no".to_owned())
+                } else {
+                    CommandOutcome::Succeeded(lunco_command_contracts::Ack::new(OpId(id)))
+                };
+                if probe.queued {
+                    results.insert(id, CommandOutcome::Pending);
+                    commands.queue(move |world: &mut World| {
+                        world.resource_mut::<CommandResults>().insert(id, outcome);
+                    });
+                } else {
+                    results.insert(id, outcome);
+                }
+            },
+        );
+        // An outcome a local caller has not read yet. The store keeps 1024.
+        let unread = u64::MAX;
+        world
+            .resource_mut::<CommandResults>()
+            .insert(unread, CommandOutcome::Failed("unread".to_owned()));
+        for n in 0..1200_u32 {
+            let fails = n % 3 == 0;
+            let params = ApiValue::map([
+                ("queued", ApiValue::Bool(n % 2 == 0)),
+                ("fails", ApiValue::Bool(fails)),
+            ]);
+            let applied = trigger_wire_command(&mut world, "SettlingProbe", params, SessionId(7));
+            assert_eq!(applied, if fails { Err("no".to_owned()) } else { Ok(()) });
+        }
+        assert!(
+            world.resource::<CommandResults>().get(unread).is_some(),
+            "outcomes of network commands displaced one a local caller still waits for"
+        );
+    }
+
+    #[test]
+    fn vessel_inputs_roundtrip() {
+        let message = VesselInputsMsg {
+            scope: crate::scope::WireSceneScope::Twin { mount_id: 3 },
+            vessels: vec![(2, vec![("brake".to_owned(), 1.0)]), (9, Vec::new())],
+        };
+        let bytes = serialize_env(&SyncEnvelope::VesselInputs(message.clone())).unwrap();
+        match deserialize_env(&bytes) {
+            Some(SyncEnvelope::VesselInputs(decoded)) => assert_eq!(decoded, message),
             other => panic!("unexpected envelope {other:?}"),
         }
     }

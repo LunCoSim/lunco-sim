@@ -22,6 +22,8 @@ The gate checks, through each peer's own API:
   rests, and a parked rover rests where the host has it;
 - a client that freezes for a moment while it holds the throttle is not left
   behind the host;
+- a rover its driver leaves is parked on both peers, and a client that takes it
+  back with the throttle alone knows that its brake is still on;
 - a loose rock the client's rover pushes gives way on the client as it does on
   the host: the rover comes no closer to the rock's centre than on the host,
   both peers have the rover at the same place afterwards, and the client then
@@ -42,6 +44,9 @@ The gate checks, through each peer's own API:
 - a client that exits gives its rover back at once;
 - a client that joins while the host is paused shows every rover where the
   host has it;
+- a headless host refuses to start with a Twin without a UUID; one that opens
+  such a Twin reports it as an error, and a client that is already connected
+  receives the scene once `AddTwinUuid` has added the UUID;
 - a client with another netcode key is not admitted (the negative fixture).
 
 Build first: `cargo build -p lunco-luncosim-server`.
@@ -54,12 +59,13 @@ import math
 import os
 import shutil
 import signal
+import subprocess
 import socket
 import time
 
 os.environ.setdefault("LUNCOSIM_BIN", "target/debug/luncosim-server")
 
-from runtime import ROOT, ProductionSession, get_json, wait_for_ready  # noqa: E402
+from runtime import ROOT, ProductionSession, get_json, port_is_open, wait_for_ready  # noqa: E402
 
 TWIN = ROOT / "assets" / "scenes" / "luncosim"
 WORK = ROOT / "target" / "network-session-test"
@@ -333,6 +339,38 @@ def freeze_while_driving(host: ProductionSession, client: ProductionSession, rov
         raise RuntimeError(f"after the freeze the rover rests at {on_host} on the host and {on_client} on the client")
 
 
+def command_inputs(session: ProductionSession, rover: int) -> dict[str, float]:
+    """The command inputs of a rover, without the ports of its controller."""
+    ports = execute(session, "ReadPorts", api_id=rover, port_names=["throttle", "brake"])["ports"]
+    return {port["name"]: port["value"] for port in ports if port["metadata"]["source"] == "input surface"}
+
+
+def leave_and_retake(host: ProductionSession, client: ProductionSession, rover: int, producer: int) -> None:
+    """The host parks a rover its driver leaves; the client knows its brake is on."""
+    drive(client, rover, producer, 0.3, 0.0)
+    time.sleep(1.0)
+    execute(client, "ReleaseControlClaim", target=rover)
+    parked = {"throttle": 0.0, "brake": 1.0}
+    for peer, session in (("host", host), ("client", client)):
+        wait_until(f"the rover its driver left to be parked on the {peer}",
+                   lambda: command_inputs(session, rover) == parked, 5)
+    settled_positions(host, client, rover)
+    execute(client, "AcquireControl", target=rover, bind_camera=False)
+    time.sleep(0.5)
+    before = position(client, rover)
+    execute(client, "SetPorts", target=rover, writes=[["throttle", 0.3]], producer_id=producer)
+    wait_until("the host to have the throttle", lambda: command_inputs(host, rover)["throttle"] == 0.3, 5)
+    furthest = 0.0
+    until = time.monotonic() + 1.5
+    while time.monotonic() < until:
+        furthest = max(furthest, math.dist(before, position(client, rover)))
+    on_client = command_inputs(client, rover)
+    print(f"  retaken with the throttle only: brake {on_client['brake']:g}, the client moves it {furthest * 1000:.1f} mm")
+    if on_client != {"throttle": 0.3, "brake": 1.0} or furthest > POSE_TOLERANCE_M:
+        raise RuntimeError(f"the client drives a rover whose brake the host holds: {on_client}, {furthest:.3f} m")
+    drive(client, rover, producer, 0.0, 1.0)
+
+
 def distance_between(session: ProductionSession, rover: int, rock: int) -> float:
     """Distance of the two bodies' origins at one simulation tick."""
     names = ["position_x", "position_y", "position_z"]
@@ -574,6 +612,54 @@ def check_breaking_joint(host_api: int, client_api: int, session_port: int, asse
             check(host, late, "late client")
 
 
+def check_twin_without_uuid(host_api: int, client_api: int, session_port: int, asset_port: int) -> None:
+    """A Twin without a UUID is refused, reported, and hosted once it has one."""
+    twin = WORK / "no-uuid-twin"
+    shutil.rmtree(twin, ignore_errors=True)
+    twin.mkdir(parents=True)
+    shutil.copy(BREAKING_SCENE, twin)
+    manifest = "".join(line for line in BREAKING_TWIN_MANIFEST.splitlines(keepends=True)
+                       if not line.startswith("uuid"))
+    (twin / "twin.toml").write_text(manifest, encoding="utf-8")
+    refused = subprocess.run(
+        [os.environ["LUNCOSIM_BIN"], "--twin", str(twin), "--host", str(session_port)],
+        cwd=ROOT, env=peer_env("host"), capture_output=True, text=True, timeout=60, check=False,
+    )
+    if refused.returncode != 1 or "has no UUID" not in refused.stderr:
+        raise RuntimeError(f"a host with a Twin without a UUID: exit {refused.returncode}, {refused.stderr!r}")
+    print("  the headless host refuses to start with it")
+
+    def finding(session: ProductionSession) -> list[str]:
+        findings = execute(session, "GetDiagnostics", scope="runtime")["diagnostics"]
+        return [entry["severity"] for entry in findings if entry["code"] == "twin-uuid-missing"]
+
+    cache = WORK / "no-uuid-client-cache"
+    shutil.rmtree(cache, ignore_errors=True)
+    cache.mkdir(parents=True)
+    with ProductionSession(
+        host_api, extra_args=["--host", str(session_port)], log_path=WORK / "host-no-uuid.log",
+        env=peer_env("host", LUNCO_ASSET_PORT=str(asset_port)), require_readiness=False,
+    ) as host, ProductionSession(
+        client_api, extra_args=["--no-load-default-scene", "--connect", f"127.0.0.1:{session_port}"],
+        log_path=WORK / "client-no-uuid.log", env=peer_env("client", LUNCOSIM_CACHE=str(cache)),
+        require_readiness=False,
+    ) as client:
+        wait_until("the client to connect",
+                   lambda: port_is_open(host_api) and port_is_open(client_api) and network(client)["connected"], 60)
+        execute(host, "OpenTwin", path=str(twin))
+        wait_until("the host to report the missing UUID as an error", lambda: finding(host) == ["error"], 30)
+        if "no UUID" not in network(host)["last_error"] or network(client)["scene_admitted"]:
+            raise RuntimeError(f"a Twin without a UUID is hosted: {network(host)} / {network(client)}")
+        execute(host, "AddTwinUuid")
+        wait_until("the connected client to admit the scene", lambda: network(client)["scene_admitted"], 60)
+        wait_until("the host to withdraw the error",
+                   lambda: not finding(host) and not network(host)["last_error"], 10)
+    added = (twin / "twin.toml").read_text(encoding="utf-8")
+    if "".join(line for line in added.splitlines(keepends=True) if not line.startswith("uuid")) != manifest:
+        raise RuntimeError(f"AddTwinUuid changed more than the UUID: {added}")
+    print("  reported as an error; the connected client has the scene once the UUID is added")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", type=int, default=4621,
@@ -661,6 +747,7 @@ def main() -> None:
             check_host_capture(host, comet, me)
             if os.name == "posix":
                 freeze_while_driving(host, client, comet, 7006)
+            leave_and_retake(host, client, comet, 7008)
             rock = entity_id(host, PUSHED_ROCK, "component")
             push_and_compare(host, client, comet, rock, 7004)
 
@@ -804,6 +891,8 @@ def main() -> None:
 
     print("breaking joint:")
     check_breaking_joint(host_api, client_api, session_port, asset_port)
+    print("Twin without a UUID:")
+    check_twin_without_uuid(host_api, client_api, session_port, asset_port)
     print("RESULT: PASS")
 
 

@@ -1,3 +1,4 @@
+uuid = "ec3a8202-4778-4409-ae61-c4b1f50f26af"
 name = "Lunar Rover Lab"
 version = "1.0.0"
 description = "A classroom practice project for driving, measurement, authoring, and comparison."

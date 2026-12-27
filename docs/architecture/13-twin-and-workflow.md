@@ -478,6 +478,26 @@ Both this check and the settings check below report through
 Recent Events, raises it again after a scene change clears that history, and
 keeps it in `GetDiagnostics` while it stands.
 
+#### UUID
+
+`uuid` is the Twin's identity for network clients: they store its files under it
+and recognize the Twin after a rename or a move. `CreateTwin` writes one. A Twin
+without one opens and runs, but cannot be hosted, and no identity is made up from
+its name or path:
+
+- a headless process with `--host` and `--twin` refuses to start;
+- a running host that opens such a Twin raises the error `TWIN_UUID_MISSING` in
+  Recent Events, keeps `twin-uuid-missing` in `GetDiagnostics`, and publishes no
+  scene. The window adds a Recent Events entry that adds the UUID when it is
+  clicked.
+
+`AddTwinUuid`, or `--add-twin-uuid` with `--twin` at launch, adds the line to
+`twin.toml` and changes nothing else in the file. The command then opens the Twin
+again, because a mounted source keeps the identity it was opened with, and it is
+refused while a document has unsaved changes. The file is never changed without
+that request: it may be shared, and two people must not mint different UUIDs for
+one Twin.
+
 #### Network hosts
 
 `[network]` lists the hosts the Twin's scripts may reach, as bare lower-case

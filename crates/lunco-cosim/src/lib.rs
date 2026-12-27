@@ -2143,7 +2143,7 @@ fn apply_control_release_policy(
     };
     use lunco_hooks::HookValue;
 
-    // A client receives the host's setpoints through replication.
+    // A client receives the resulting input values from the host.
     if world.get_resource::<lunco_core_session::NetworkRole>()
         == Some(&lunco_core_session::NetworkRole::Client)
     {

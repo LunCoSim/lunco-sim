@@ -340,6 +340,14 @@ Shape:
   change and to a joining peer, and `mirror_host_broken_joints` takes each one
   out of the client's solver. A client that leaves the host's scene drops this
   list and the paused systems (`forget_host_verdicts`).
+- **A vessel's command inputs are the host's.** `VesselInputsMsg` carries the
+  present value of every command input (`InputPorts`) of each replicated vessel:
+  all vessels to a joining peer, then a vessel when one of its inputs changes, at
+  most once per snapshot interval. `mirror_host_inputs` writes them on the client,
+  except to a port the client holds itself. A vessel its driver has left shows the
+  setpoints of the `control.input.release` policy on every peer, and a driver who
+  takes it over and presses only the throttle predicts it with the brake still on,
+  as the host simulates it.
 - **Correction = physics-space, never render-space.** A reconciler that diverges
   does **not** seat the pose or touch `Transform`. It parks the delta in a
   `PendingCorrection` component; `drain_pending_corrections` (FixedUpdate, pre-solve)
