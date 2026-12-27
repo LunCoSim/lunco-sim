@@ -3,7 +3,7 @@
 use super::*;
 
 /// Generic named visibility gates supplied by the host application.
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct RuntimeUiGates {
     pub(crate) values: HashMap<String, bool>,
 }

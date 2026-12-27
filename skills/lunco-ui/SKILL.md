@@ -115,7 +115,8 @@ time axis, the buttons, options, HUD size, refused requests and closing.
 
 The Signals panel (`telemetry_browser`, `assets/ui/signals.html`, owner
 `crates/lunco-viz/src/telemetry_browser.rs`) is a tree panel: read its rows,
-note and the chosen channel with `ReadExposures { surface: "telemetry_browser" }`,
+note and the chosen channel with `ReadExposures { surface: "telemetry_browser" }`
+(the live values of the rows in view are its `notes`, by row key),
 act on a row with `ActOnTreeRow { tree: "telemetry_browser", row, act }`
 (`press`, `open`, `drag`, `menu` with `plot` or `hud`), and type in its
 search with `TypeRuntimeUiNode`. A group's key starts with `>`, a channel's is
