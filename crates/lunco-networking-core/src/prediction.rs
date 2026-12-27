@@ -1473,14 +1473,17 @@ pub fn record_predicted_state(
         return;
     }
     step.0 += 1;
-    // A frame committed since the previous step was first integrated by this one.
-    for log in input_log.0.values_mut() {
-        let stamped = log.integrated.back().map_or(0, |(seq, _)| *seq);
-        for frame in log.frames.iter().filter(|frame| frame.seq > stamped) {
-            log.integrated.push_back((frame.seq, step.0));
-        }
-    }
     for (gid, tf, lin, ang, pending, sleeping) in q.iter() {
+        // A frame committed since the previous step was first integrated by
+        // this one. Only a step this peer simulated counts: a frame committed
+        // while the body still followed the host waits for the first step
+        // after the body was taken over.
+        if let Some(log) = input_log.0.get_mut(&gid.get()) {
+            let stamped = log.integrated.back().map_or(0, |(seq, _)| *seq);
+            for frame in log.frames.iter().filter(|frame| frame.seq > stamped) {
+                log.integrated.push_back((frame.seq, step.0));
+            }
+        }
         let pending = pending.copied().unwrap_or_default();
         let vlog = hist.0.entry(gid.get()).or_default();
         // A sleeping body keeps its last velocity in its components and does

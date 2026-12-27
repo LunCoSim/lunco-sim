@@ -335,7 +335,7 @@ that tick, and it does not start in a faulted simulation.
   does not retransmit. While a vessel is driven, each tick's action replaces the
   one before it. The last action of a burst has no successor, so the client keeps
   it (`UnackedControl`) and sends the same envelope again every
-  `NetworkConfig::control_resend_secs` until a snapshot's `last_input_seq`
+  `NetworkTimingSettings::control_resend_secs` until a snapshot's `last_input_seq`
   equals its sequence. The host's `SyncDedup` absorbs every copy after the
   first. The resend ends when the client no longer owns the vessel, when the
   connection changes, or after `control_resend_window_secs`, which is reported
@@ -356,7 +356,7 @@ that tick, and it does not start in a faulted simulation.
   stops part-way, and only on that client.
 - **Unchanged poses are refreshed.** The per-peer snapshot diff sends a body when
   its pose or acknowledgement changed, and again when
-  `NetworkConfig::snapshot_refresh_secs` (spread up to half longer per body) has
+  `NetworkTimingSettings::snapshot_refresh_secs` (spread up to half longer per body) has
   passed since that peer was last sent it. This delivers a resting body to a
   peer that lost its sample or dropped it while its scene was not ready. The
   host also runs the diff at the interest rate while it gathers no new

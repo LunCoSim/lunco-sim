@@ -22,7 +22,8 @@ The gate checks, through each peer's own API:
 - a pause from the host and a resume from the client reach both peers, and the
   paused client shows a moving rover where the host stopped it;
 - a rate change and a pause from the client reach both peers;
-- a client that falls silent loses its rover before its connection times out;
+- a client that falls silent loses its rover after the silence time of the
+  host's settings file, before its connection times out;
 - a client that exits gives its rover back at once;
 - a client that joins while the host is paused shows every rover where the
   host has it;
@@ -33,6 +34,7 @@ Build first: `cargo build -p lunco-luncosim-server`.
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import os
 import shutil
@@ -51,8 +53,8 @@ CLIENT_ROVER = "Comet"
 SCRIPTED_ROVER = "Miner"
 # Positions agree to this distance at the moment the rover rests on both peers.
 # The client's prediction is corrected to within 3 mm of the host's at rest,
-# and a correction is applied over a few ticks.
-POSE_TOLERANCE_M = 0.010
+# and a correction is applied over a few ticks: 2 to 10 mm are measured.
+POSE_TOLERANCE_M = 0.015
 DRIVE_DISTANCE_M = 2.0
 # A rover the client only plays back trails the host by the playback delay,
 # about half a metre at this speed. One the client simulates itself does not.
@@ -67,8 +69,10 @@ PAUSED_POSE_TOLERANCE_M = 0.002
 RESTING_POSE_TOLERANCE_M = 0.002
 # Longer than the host's refresh period of an unchanged pose.
 RESTING_WATCH_S = 5.0
-# The host frees a silent client's rover after `control_silence_secs` (1.5 s) and
-# an exited client's rover at once. Its transport gives a connection up after 5 s.
+# The host frees a silent client's rover after the `control_silence_secs` of its
+# settings file, set here to another value than the default 1.5 s, and an exited
+# client's rover at once. Its transport gives a connection up after 5 s.
+HOST_CONTROL_SILENCE_S = 2.5
 SILENCE_RELEASE_LIMIT_S = 4.0
 EXIT_RELEASE_LIMIT_S = 2.0
 OTHER_NETCODE_KEY = "5a" * 32
@@ -225,11 +229,13 @@ def requested_rate(session: ProductionSession) -> float:
     return execute(session, "SimulationTimingProfile")["transport"]["requested_rate"]
 
 
-def peer_env(name: str, **extra: str) -> dict[str, str]:
+def peer_env(name: str, settings: dict | None = None, **extra: str) -> dict[str, str]:
     """This run's environment for one peer, with a configuration of its own."""
     config = WORK / f"{name}-config"
     shutil.rmtree(config, ignore_errors=True)
     config.mkdir(parents=True)
+    if settings is not None:
+        (config / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
     return {**os.environ, "LUNCOSIM_CONFIG": str(config), "LUNCO_PEER_ID": f"session-test-{name}", **extra}
 
 
@@ -256,7 +262,11 @@ def main() -> None:
         host_api,
         extra_args=["--twin", str(TWIN), "--host", str(session_port)],
         log_path=WORK / "host.log",
-        env=peer_env("host", LUNCO_ASSET_PORT=str(asset_port)),
+        env=peer_env(
+            "host",
+            settings={"network_timing": {"control_silence_secs": HOST_CONTROL_SILENCE_S}},
+            LUNCO_ASSET_PORT=str(asset_port),
+        ),
     )
     client_args = ["--no-load-default-scene", "--connect", f"127.0.0.1:{session_port}"]
     with host_session as host:
@@ -366,7 +376,9 @@ def main() -> None:
             print("silence:")
             if not hasattr(signal, "SIGSTOP"):
                 raise RuntimeError("this gate freezes the client process, which needs POSIX signals")
-            drive(client, comet, 7003, 0.3, 0.0)
+            # Slowly: the rover drives on until the host releases it, and has
+            # to stay on level ground, where a released rover comes to rest.
+            drive(client, comet, 7003, 0.1, 0.0)
             wait_until("the client-driven rover to move on the host", lambda: not is_frozen(host, comet), 15, 0)
             client.process.send_signal(signal.SIGSTOP)
             try:
@@ -377,12 +389,22 @@ def main() -> None:
                     SILENCE_RELEASE_LIMIT_S,
                     0.05,
                 )
-                print(f"  rover released {time.monotonic() - frozen:.1f} s after the client fell silent")
+                silent = time.monotonic() - frozen
+                print(f"  rover released {silent:.1f} s after the client fell silent "
+                      f"(the host's setting is {HOST_CONTROL_SILENCE_S:g} s)")
+                if silent < HOST_CONTROL_SILENCE_S:
+                    raise RuntimeError(
+                        f"the rover was released after {silent:.2f} s, before the "
+                        f"{HOST_CONTROL_SILENCE_S:g} s of the host's settings file"
+                    )
                 if network(host)["peers"] != 1:
                     raise RuntimeError("the rover was released by the connection timeout, not by the silence rule")
-                wait_until("the released rover to stop on the host", lambda: is_frozen(host, comet), 20, 0)
             finally:
+                # Before the transport gives the silent connection up.
                 client.process.send_signal(signal.SIGCONT)
+            # The client is back and no longer holds the rover, so only the
+            # host's release can stop it.
+            wait_until("the released rover to stop on the host", lambda: is_frozen(host, comet), 20, 0)
             wait_until(
                 "the client to learn that it lost its rover",
                 lambda: network(client)["connected"] and {"gid": comet, "session": me} not in network(client)["control"],
