@@ -66,3 +66,6 @@ __pycache__/
 perf.data
 perf.data.*
 scripts/perf/captures/
+
+# Modelica run results written beside a test scene by a test run
+assets/scenes/tests/results/

@@ -178,6 +178,8 @@ pub(crate) fn command_parameters(
             given.push((field.to_owned(), value));
         }
     }
+    // Tags iterate in no fixed order; the command gets its fields by name.
+    given.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(HookValue::Map(given))
 }
 
