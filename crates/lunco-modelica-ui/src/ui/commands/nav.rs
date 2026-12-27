@@ -28,6 +28,8 @@ pub struct SetViewMode {
     /// One of `"text"`, `"diagram"`, `"icon"`, or `"docs"`. Anything else
     /// leaves the mode unchanged.
     pub mode: String,
+    /// Tab of the document to switch; `0` = the one that is looked at.
+    pub tab: u64,
 }
 
 /// Set the diagram canvas zoom factor directly, bypassing scroll-wheel steps —
@@ -131,6 +133,7 @@ pub fn on_focus_document_by_name(trigger: On<FocusDocumentByName>, mut commands:
 pub fn on_set_view_mode(trigger: On<SetViewMode>, mut commands: Commands) {
     let raw = trigger.event().doc_id;
     let mode_str = trigger.event().mode.clone();
+    let tab = trigger.event().tab;
     commands.queue(move |world: &mut World| {
         let Some(doc) = (if raw.is_unassigned() {
             super::resolve_active_doc(world)
@@ -152,7 +155,11 @@ pub fn on_set_view_mode(trigger: On<SetViewMode>, mut commands: Commands) {
                 return;
             }
         };
-        let Some(tab_id) = visible_tab_for_doc(world, doc) else {
+        let Some(tab_id) = (if tab == 0 {
+            visible_tab_for_doc(world, doc)
+        } else {
+            Some(tab)
+        }) else {
             return;
         };
         if let Some(mut tabs) = world.get_resource_mut::<crate::model_tabs::ModelTabs>() {

@@ -2,6 +2,7 @@
 
 pub mod context;
 pub mod render;
+pub(crate) mod toolbar;
 
 // Data types (`types`), the `ModelTabs` registry (`tabs`), the
 // documentation extractor (`parsing`), and the default-simulation-class

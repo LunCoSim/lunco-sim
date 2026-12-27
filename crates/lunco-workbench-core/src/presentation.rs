@@ -121,6 +121,13 @@ impl HelpAnchors {
             })
     }
 
+    /// The landmarks other than whole panels, by key.
+    pub fn landmarks(&self) -> impl Iterator<Item = (&str, Rect)> {
+        let fixed = self.static_rects.iter().map(|(key, rect)| (*key, *rect));
+        let named = self.rects.iter().map(|(key, rect)| (key.as_str(), *rect));
+        fixed.chain(named)
+    }
+
     /// The area that shows the scene and nothing else: the docked viewport
     /// panel, or everything between the menu and the status bar in a
     /// perspective without docked panels.

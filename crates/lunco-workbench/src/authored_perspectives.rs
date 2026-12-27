@@ -855,9 +855,15 @@ impl lunco_api::ApiQueryProvider for InspectWorkbench {
             ),
         ));
         let mut rendered = Vec::new();
+        let mut landmarks = Vec::new();
         if let Some(anchors) =
             world.get_resource::<lunco_workbench_core::presentation::HelpAnchors>()
         {
+            for (key, rect) in anchors.landmarks() {
+                let sides = [rect.left(), rect.top(), rect.width(), rect.height()];
+                let sides = sides.map(|side| HookValue::Float(f64::from(side)));
+                landmarks.push((key.to_owned(), HookValue::Array(sides.into())));
+            }
             for id in layout.panels.keys().chain(layout.instance_panels.keys()) {
                 if let Some(rect) = anchors.get(&format!("panel.{}", id.as_str())) {
                     rendered.push(HookValue::map([
@@ -871,6 +877,7 @@ impl lunco_api::ApiQueryProvider for InspectWorkbench {
             }
         }
         values.push(("rendered_panels".into(), HookValue::Array(rendered)));
+        values.push(("landmarks".into(), HookValue::map(landmarks)));
         values.push((
             "active_perspective".into(),
             layout

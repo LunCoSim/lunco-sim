@@ -17,8 +17,7 @@ pub mod tree;
 
 pub use empty_state::{EmptyAction, action_row, empty_state};
 pub use icons::{
-    UiIcon, icon_button, icon_button_sized, icon_label, icon_text_button, paint_icon,
-    selectable_icon_button, selectable_icon_text_button,
+    UiIcon, icon_button, icon_button_sized, icon_text_button, paint_icon,
 };
 
 /// Edit an optional photographic exposure, starting from or resetting to the inherited EV100.

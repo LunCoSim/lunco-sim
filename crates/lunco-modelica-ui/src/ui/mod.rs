@@ -461,6 +461,7 @@ impl Plugin for ModelicaUiPlugin {
         panels::telemetry::install(app);
         panels::experiment_setup::install(app);
         panels::documentation::install(app);
+        panels::model_view::toolbar::install(app);
         panels::icon_view::install(app);
         panels::code_editor::install(app);
         panels::canvas_diagram::install(app);

@@ -6,7 +6,7 @@ use lunco_doc::DocumentId;
 use lunco_ui::tab_page;
 use lunco_workbench_core::PanelCtx;
 
-pub(crate) use lunco_ui::tab_page::reserve_backdrop;
+pub(crate) use lunco_ui::tab_page::{Backdrop, leave_strip, reserve_backdrop};
 
 use crate::model_tabs_types::{TabId, TabRenderContext};
 
@@ -23,7 +23,7 @@ pub(crate) fn leave_room(
     ui: &mut egui::Ui,
     ctx: &mut PanelCtx,
     surface: &'static str,
-    backdrop: egui::layers::ShapeIdx,
+    backdrop: Backdrop,
 ) -> Option<egui::Rect> {
     let tab = ctx.resource::<TabRenderContext>()?.clone();
     let active = ctx

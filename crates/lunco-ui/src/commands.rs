@@ -78,7 +78,9 @@ fn field_kind(type_name: &str) -> Option<(FieldKind, bool)> {
         .filter(|(path, _)| path.is_empty() || path.ends_with("::"))
         .map(|(_, inner)| inner);
     let kind = match inner.unwrap_or(&name).rsplit("::").next()? {
-        "u8" | "u16" | "u32" | "u64" | "usize" | "GlobalEntityId" => FieldKind::Unsigned,
+        "u8" | "u16" | "u32" | "u64" | "usize" | "GlobalEntityId" | "DocumentId" => {
+            FieldKind::Unsigned
+        }
         "i8" | "i16" | "i32" | "i64" | "isize" => FieldKind::Signed,
         "f32" | "f64" => FieldKind::Float,
         "bool" => FieldKind::Bool,

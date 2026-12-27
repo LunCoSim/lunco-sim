@@ -530,7 +530,9 @@ impl Scene {
                     return Some((*id, NodeHitKind::Port(port.id.clone())));
                 }
             }
-            if node.rect.contains(world_pos) {
+            // A node without an area has no body to hit.
+            let rect = node.rect;
+            if rect.width() > 0.0 && rect.height() > 0.0 && rect.contains(world_pos) {
                 return Some((*id, NodeHitKind::Body));
             }
         }
@@ -725,6 +727,18 @@ mod tests {
             waypoints_authored: false,
         });
         id
+    }
+
+    #[test]
+    fn a_node_without_an_area_leaves_its_point_to_the_node_below() {
+        let mut scene = Scene::new();
+        let part = mk_node(&mut scene, 0.0, 0.0);
+        let mark = mk_node(&mut scene, 20.0, 15.0);
+        let node = scene.node_mut(mark).unwrap();
+        node.rect = Rect::from_min_size(Pos::new(20.0, 15.0), 0.0, 0.0);
+        node.ports.clear();
+        let hit = scene.hit_node(Pos::new(20.0, 15.0), 1.0);
+        assert!(matches!(hit, Some((id, NodeHitKind::Body)) if id == part));
     }
 
     #[test]
