@@ -51,8 +51,9 @@ repository's dev profile on a desktop PC:
 
 `scenes/tests/interface_cost/runner.usda` measures it; run it alone. An open HTML
 panel costs mostly for the nodes it has built, whether or not its values change:
-build a long list lazily with `row_height`. The Inspector (about 0.5) and
-Environment (about 0.6) are above the budget; the test holds them where they are. Systems of one
+build a long list lazily with `row_height`. Environment (about 0.35) is
+above the budget. Signals takes about 0.2 with 700 channels and 0.26 with 3,000. The
+test holds a panel that is at or above the budget near where it is. Systems of one
 schedule run in parallel, so the time a profiler gives one system is not what a
 frame saves without it; compare whole frames.
 
@@ -566,8 +567,15 @@ spans `frame_pacing` and `workbench_*`, so it works in every build.
 
 `scenes/tests/interface_cost/runner.usda` is the regression gate. It measures
 every compiled perspective beside three rovers, then the Joint State panel, an
-HTML table of live joints, against a blank panel in the same dock slot. Run it
-alone: other work on the machine raises every number.
+HTML table of live joints, against a blank panel in the same dock slot. Its last
+stage attaches `models/tests/ManyChannels.mo`, whose 3,000 variables are channels,
+and measures the Signals panel over them. Run it alone: other work on the machine
+raises every number.
+
+A measured panel must be off the screen in its baseline, so both share one dock
+slot; the test fails when the panel's surface took values during the baseline. A
+measurement covers a number of frames at normal speed: a scene test runner sets a
+fast clock, which makes every frame longer and every panel look dearer.
 
 Measured on a desktop PC in the dev profile, in milliseconds:
 

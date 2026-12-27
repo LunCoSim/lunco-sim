@@ -13,6 +13,19 @@
         "slot": "bottom",
         "group": "analysis"
       }
+    },
+    {
+      "id": "blank_left",
+      "title": "Blank left",
+      "namespace": "blank_left",
+      "template": "ui/blank.html",
+      "stylesheet": "ui/blank.css",
+      "bindings": {},
+      "placement": {
+        "mode": "panel",
+        "slot": "left",
+        "group": "analysis"
+      }
     }
   ]
 }

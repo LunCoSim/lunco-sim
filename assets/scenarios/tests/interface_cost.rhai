@@ -5,10 +5,12 @@
 // Joint State panel, an HTML table of live joints, in alternating rounds with a
 // blank panel in the same dock slot, and measures the frame time it adds. A plot
 // tab that charts a rover's speed is measured in that slot too. The
-// Ports panel with its live values, the Signals panel as it opens and with a
-// search that opens every group, the Environment panel, whose animation clock
+// Ports panel with its live values, the Environment panel, whose animation clock
 // runs, and the Inspector of a selected rover are measured against the Command
-// Deck they share their slot with. The limits below hold for the repository's dev
+// Deck they share their slot with. The Signals panel, as it opens and with a
+// search that opens every group, is measured against a blank panel in its slot. Last, a model that publishes thousands of
+// values is attached, and the Signals panel is measured with a search that lists
+// as many of them as it lists at once. The limits below hold for the repository's dev
 // profile on a desktop PC. Every measured number is printed as an
 // `INTERFACE COST` line, so runs can be compared. Other work on the machine
 // makes the numbers worse: run it alone.
@@ -26,13 +28,18 @@ const PANEL_FIRST_DRAW_LIMIT = 10.0;
 const SURFACE_PROJECTION_LIMIT = 0.25;
 const HTML_PANELS = [["joints", "Joint State", 0.35], ["environment", "Environment", 0.65], ["inspector", "Inspector", 0.55],
     ["ports", "Ports", 0.25], ["signals", "Signals", 0.25], ["signals_all", "Signals with a search that opens every group", 0.25], ["plot", "A plot tab", 0.25],
-    ["guidance", "A guidance card over the scene", 0.25]];
+    ["guidance", "A guidance card over the scene", 0.25],
+    ["signals_many", "Signals over thousands of channels", 0.35]];
+// A model whose every variable is a channel, and how many it must add.
+const MANY_MODEL = "lunco://models/tests/ManyChannels.mo";
+const MANY_CHANNELS = 3000;
 // The signal grid that makes the measured plot.
 const GRID = 77;
 
 const PERSPECTIVES = ["sandbox_view", "analysis", "rover_build", "editor", "systems", "modelica_analyze"];
 const SETTLE_S = 2.0;
-const MEASURE_TICKS = 240;
+// Frames of one measurement, enough to tell a panel from the noise.
+const MEASURE_FRAMES = 300;
 const ROUNDS = 3;
 const ROVERS = 3;
 // The joints of the selected rovers.
@@ -40,7 +47,7 @@ const JOINTS = 12;
 
 fn simulation_dependencies(me, ctx) {
     #{ modelica_entities: [], entity_reads: [], entity_writes: [],
-       query_reads: ["GetReadiness", "InspectSignalGrid", "ListSpawnCatalog", "ListTelemetryChannels", "InterfaceTimings", "ReadExposures"], required_inputs: [] }
+       query_reads: ["GetReadiness", "InspectSignalGrid", "ListOpenDocuments", "ListSpawnCatalog", "ListTelemetryChannels", "InterfaceTimings", "ReadExposures"], required_inputs: [] }
 }
 
 fn dec(digits) {
@@ -57,30 +64,29 @@ fn act(name, params) {
     })
 }
 
-// The timings since the last reset, by name, kept under `key`.
-fn read(key) {
-    wait_until(|m| {
-        let data = this.window_query("timings", "InterfaceTimings", #{});
-        if data == () { return false; }
-        if data.ok == false { throw "InterfaceTimings failed: " + data; }
-        let out = #{ slowest: data.slowest_passes };
-        for row in data.timings { out[row.name] = row; }
-        if !(key in this.read) { this.read[key] = []; }
-        this.read[key].push(out);
-        true
-    })
+// The timings since the last reset, by name, kept under `key` once they cover
+// `frames` frames.
+fn read(key, frames) {
+    seq([
+        once(|m| { this.pause = 0; }),
+        wait_until(|m| {
+            // Asking on every tick would be part of what is measured.
+            if this.pause > 0 { this.pause -= 1; return false; }
+            let data = this.window_query("timings", "InterfaceTimings", #{});
+            if data == () { return false; }
+            if data.ok == false { throw "InterfaceTimings failed: " + data; }
+            let out = #{ slowest: data.slowest_passes };
+            for row in data.timings { out[row.name] = row; }
+            if frames > 0 && (!("frame" in out) || out.frame.count < frames) { this.pause = 120; return false; }
+            if !(key in this.read) { this.read[key] = []; }
+            this.read[key].push(out);
+            true
+        }),
+    ])
 }
 
 fn measure(key) {
-    seq([
-        once(|m| { this.ticks = 0; }),
-        act("ResetInterfaceTimings", #{}),
-        wait_until(|m| {
-            this.ticks += 1;
-            this.ticks >= MEASURE_TICKS
-        }),
-        read(key),
-    ])
+    seq([ act("ResetInterfaceTimings", #{}), read(key, MEASURE_FRAMES) ])
 }
 
 fn show(panel) {
@@ -168,7 +174,7 @@ fn perspective(id) {
         act("ResetInterfaceTimings", #{}),
         act("ActivatePerspective", #{ id: id }),
         wait(SETTLE_S),
-        read("open " + id),
+        read("open " + id, 0),
         measure(id),
     ])
 }
@@ -191,6 +197,7 @@ fn compare() {
     steps.push(show("blank"));
     for round in 0..ROUNDS {
         steps += [ show("command_deck"), measure("deck"), show("port_inspector"), measure("ports"),
+                   show("blank_left"), measure("left"),
                    show("telemetry_browser"), signals_shown(), measure("signals"),
                    // A search opens every group: every channel with an "e" in its name is listed.
                    act("SetTelemetryBrowserView", #{ filter: "e" }), wait(SETTLE_S), measure("signals_all"),
@@ -198,6 +205,80 @@ fn compare() {
                    show("sandbox_environment"), measure("environment"),
                    show("sandbox_inspector"), measure("inspector") ];
     }
+    seq(steps)
+}
+
+fn scene_document() {
+    for document in query("ListOpenDocuments").open_documents {
+        if document.kind != "usd" || document.origin.kind != "file" { continue; }
+        let path = document.origin.path;
+        path.replace("\\", "/");
+        if path.ends_with("interface_cost/runner.usda") { return document.doc_id; }
+    }
+    ()
+}
+
+// The number of channels the Signals panel says it found, 0 while it says none.
+fn channels_found(note) {
+    let words = note.split(" ");
+    let at = words.index_of(|word| word == "channels" || word == "channels;");
+    if at < 1 { return 0; }
+    parse_int(words[at - 1])
+}
+
+// Attach the model, list its values in the Signals panel and measure the panel
+// against the Command Deck in the same slot, with the model running for both.
+fn many_channels() {
+    let steps = [
+        once(|m| {
+            let doc = scene_document();
+            if doc == () { throw "the scene document is not open"; }
+            this.polls = 0;
+            this.attach_cmd = assembly_edit::attach_program(doc, #{ edit_target: "@runtime@", host_path: "/RuntimeUiTable", name: "ManyChannels",
+                source_asset: MANY_MODEL, realtime_safe: false, inputs: [],
+                outputs: [#{ name: "total", type_name: "double", connections: [] }] });
+        }),
+        wait_until(|m| {
+            let result = command_result(this.attach_cmd.id);
+            if result.status == "pending" { return false; }
+            if !result.ok { throw "the model was not attached: " + result; }
+            true
+        }),
+        // Without a selection the panel lists the channels of the whole scene.
+        act("SelectEntities", #{ entity_ids: [], gizmo: false }),
+        show("telemetry_browser"),
+        act("SetTelemetryBrowserView", #{ filter: "value" }),
+        // The rows are too many for one answer to a script, so read what is on
+        // the screen: the note over the list and the rows in view.
+        wait_until(|m| {
+            let view = this.window_command("nodes", "InspectRuntimeUiNodes", #{ surface: "telemetry_browser" });
+            if view == () { return false; }
+            this.note = "";
+            if view.ok == true {
+                for node in view.data.nodes {
+                    if node.visible && channels_found(node.text) > 0 { this.note = node.text; }
+                }
+            }
+            this.polls += 1;
+            if channels_found(this.note) >= MANY_CHANNELS { return true; }
+            if this.polls > 900 { throw "the Signals panel never listed the model's channels: " + this.note; }
+            false
+        }),
+        wait(SETTLE_S),
+        wait_until(|m| {
+            let view = this.window_command("tables", "InspectRuntimeUiTables", #{ surface: "telemetry_browser" });
+            if view == () { return false; }
+            this.many = view.data.tables[0];
+            say("Signals over many channels | " + this.many.row_count + " rows listed, " + this.many.mounted_rows.len() + " mounted | "
+                + this.note + " | " + this.many.visible_cells);
+            true
+        }),
+        act("CaptureScreenshot", #{ save_to_file: true, path: "target/scene-tests/interface_cost_many.png" }),
+    ];
+    for round in 0..ROUNDS {
+        steps += [ show("blank_left"), measure("left_many"), show("telemetry_browser"), measure("signals_many") ];
+    }
+    steps.push(act("SetTelemetryBrowserView", #{ filter: "" }));
     seq(steps)
 }
 
@@ -216,6 +297,18 @@ fn say(line) { print("INTERFACE COST: " + line); }
 
 fn numbers(row) {
     "median " + row.median_ms.dec(2) + ", p95 " + row.p95_ms.dec(2) + ", max " + row.max_ms.dec(2) + " ms, " + row.count + " times"
+}
+
+// The surface of a measured dock panel, which its baseline must cover.
+fn panel_surface(key) {
+    switch key {
+        "joints" => "sandbox_joint_state",
+        "environment" => "sandbox_environment",
+        "inspector" => "sandbox_inspector",
+        "ports" => "port_inspector",
+        "signals" | "signals_all" | "signals_many" => "telemetry_browser",
+        _ => "",
+    }
 }
 
 fn verdict() {
@@ -239,14 +332,24 @@ fn verdict() {
             id + ": opening it takes no pass longer than " + PANEL_FIRST_DRAW_LIMIT + " ms: " + opening.ms));
     }
     let added = #{};
-    for pair in [["blank", "blank"], ["guidance", "blank"], ["joints", "blank"], ["plot", "blank"], ["deck", "deck"], ["ports", "deck"], ["signals", "deck"], ["signals_all", "deck"], ["environment", "deck"], ["inspector", "deck"]] {
+    for pair in [["blank", "blank"], ["guidance", "blank"], ["joints", "blank"], ["plot", "blank"], ["deck", "deck"], ["ports", "deck"], ["left", "left"], ["signals", "left"], ["signals_all", "left"], ["environment", "deck"], ["inspector", "deck"], ["left_many", "left_many"], ["signals_many", "left_many"]] {
         let key = pair[0];
         let mean = this.typical(key, "frame", "mean_ms");
         added[key] = mean - this.typical(pair[1], "frame", "mean_ms");
         say("dock slot, " + key + " | frame mean " + mean.dec(3) + " ms (" + added[key].dec(3) + " more than " + pair[1] + "), p95 "
             + this.typical(key, "frame", "p95_ms").dec(3) + " | egui pass mean " + this.typical(key, "pass", "mean_ms").dec(3)
             + " | rounds " + this.read[key].map(|round| round.frame.mean_ms));
+        // A panel that is still on the screen in its baseline measures nothing.
+        let surface = panel_surface(key);
+        if surface != "" {
+            let row = "surface " + surface;
+            checks.push(t_true(!this.read[pair[1]].some(|round| row in round),
+                surface + " is off the screen while " + pair[1] + " is measured"));
+        }
     }
+    let channels = this.many.visible_cells.filter(|cells| cells[0].starts_with("value"));
+    checks.push(t_true(!channels.is_empty() && channels.all(|cells| cells[1] != "" && cells[1] != "—"),
+        "every channel in view shows its value: " + this.many.visible_cells));
     let heaviest_panel = 0.0;
     for panel in HTML_PANELS {
         let cost = added[panel[0]];
@@ -319,8 +422,12 @@ fn task(me, ctx) {
             selected != () && selected.ok == true
         }),
         wait_until(|m| query("GetReadiness").ready),
+        // The runner makes the clock fast while the scene opens, which may come
+        // after the first request above. A fast clock makes every frame longer.
+        once(|m| { cmd("SetTimeTransport", #{ playing: true, rate: 1.0 }); }),
+        wait(SETTLE_S),
     ];
     for id in PERSPECTIVES { steps.push(perspective(id)); }
-    steps += [ compare(), once(|m| this.verdict()) ];
+    steps += [ compare(), many_channels(), once(|m| this.verdict()) ];
     seq(steps)
 }

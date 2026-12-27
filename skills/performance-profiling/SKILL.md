@@ -2095,7 +2095,9 @@ For the cost of the interface, send `ResetInterfaceTimings`, let the window run,
 query `InterfaceTimings`: window frame work, egui passes, each panel, and the slowest
 passes with their parts. `scenes/tests/interface_cost/runner.usda` is its regression
 gate; run it alone. HTML panels appear only in `frame`, so compare it with the panel
-shown and with a blank panel in the same slot.
+shown and with a blank panel in the same slot, over at least 300 frames each. A
+baseline whose timings hold a `surface <id>` row of the panel still shows it and
+measures nothing.
 
 For frame distributions, query `EnginePerformance` after a quiet measurement
 window. It reads the core health owner's chronological raw frame history, including
