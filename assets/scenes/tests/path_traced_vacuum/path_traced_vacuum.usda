@@ -1,0 +1,248 @@
+#usda 1.0
+(
+    defaultPrim = "AirTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "Black boards at 1, 10 and 50 km, a mirror, smoke and a board in the light of a lamp 10 km away, in a vacuum: there is no sky and nothing lies between a board and the camera. The scenes path_traced_air and path_traced_air_no_site add a sky."
+)
+
+def Xform "AirTest" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2460483.0841340744
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 14.0
+    }
+    def DistantLight "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+    }
+    def Scope "Looks"
+    {
+        def Material "Black"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </AirTest/Looks/Black/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.0, 0.0, 0.0)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        def Material "Mirror"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </AirTest/Looks/Mirror/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (1.0, 1.0, 1.0)
+                float inputs:metallic = 1.0
+                float inputs:roughness = 0.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        def Material "Dark"
+        {
+            token outputs:surface
+            token outputs:surface.connect = </AirTest/Looks/Dark/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.002, 0.002, 0.002)
+                float inputs:metallic = 0.0
+                float inputs:roughness = 1.0
+                float inputs:ior = 1.0
+                token outputs:surface
+            }
+        }
+        def Material "Smoke"
+        {
+            token outputs:volume
+            token outputs:volume.connect = </AirTest/Looks/Smoke/Shader.outputs:volume>
+            def Shader "Shader"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:wesl:sourceAsset = @lunco://shaders/uniform_medium.wesl@
+                float inputs:extinction = 0.125
+                float inputs:asymmetry = 0
+                color3f inputs:albedo = (0, 0, 0)
+                color3f inputs:emission = (0, 0, 0)
+                token outputs:volume
+            }
+        }
+    }
+    def Cube "Board1" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "1 km away, 3 degrees wide."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (-87.489, 2.0, -1000.0)
+        float3 xformOp:scale = (52.0, 52.0, 10.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </AirTest/Looks/Black>
+    }
+    def Cube "Board10" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "10 km away, 3 degrees wide."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 2.0, -10000.0)
+        float3 xformOp:scale = (520.0, 520.0, 100.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </AirTest/Looks/Black>
+    }
+    def Cube "Board50" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "50 km away, 3 degrees high."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (6582.625, 2.0, -50000.0)
+        float3 xformOp:scale = (8700.0, 2600.0, 500.0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </AirTest/Looks/Black>
+    }
+    def Cube "Mirror" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Behind the cameras. It shows Board10."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 2.0, 10.0)
+        float3 xformOp:scale = (4.0, 4.0, 0.1)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </AirTest/Looks/Mirror>
+    }
+    def Sphere "Smoke" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Black smoke before Board50, of optical depth 1 through the middle."
+    )
+    {
+        double radius = 4.0
+        double3 xformOp:translate = (17.633, 2.0, -100.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </AirTest/Looks/Smoke>
+    }
+    def Cube "LitBoard" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+        doc = "Lit by the lamp."
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (-5.359, 2.0, -20.0)
+        float3 xformOp:scale = (2.0, 2.0, 0.1)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </AirTest/Looks/Dark>
+    }
+    def SphereLight "Lamp" (
+        prepend apiSchemas = ["ShadowAPI", "LunCoLightAPI"]
+        doc = "White, 3.0e14 cd, 10 km behind the cameras. It gives 2.8 million lx on LitBoard without air, much more than daylight."
+    )
+    {
+        float inputs:intensity = 3.77e15
+        float inputs:radius = 0.5
+        bool inputs:normalize = true
+        color3f inputs:color = (1.0, 1.0, 1.0)
+        bool inputs:shadow:enable = false
+        float lunco:light:range = 1000000.0
+        double3 xformOp:translate = (3000.0, 2.0, 9500.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Camera "Near" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (-8.749, 2.0, -100.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.1, 200000.0)
+    }
+    def Camera "Mid" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 2.0, -100.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.1, 200000.0)
+    }
+    def Camera "Far" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (8.749, 2.0, -100.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.1, 200000.0)
+    }
+    def Camera "Horizon" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (8.749, 6.208, -100.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.1, 200000.0)
+    }
+    def Camera "Reflection" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 2.0, 100.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.1, 200000.0)
+    }
+    def Camera "ThroughSmoke" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (17.633, 2.0, -100.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.1, 200000.0)
+    }
+    def Camera "Lit" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 2.0, 0.0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (-26.795, 2.0, -100.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.1, 200000.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Near",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/path_traced_air.rhai@
+    }
+}

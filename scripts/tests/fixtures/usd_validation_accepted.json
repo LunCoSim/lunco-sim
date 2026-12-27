@@ -392,6 +392,9 @@
      "/SurfaceTest/Looks/GlowBall/Shader.info:wesl:sourceAsset",
      "/SurfaceTest/Looks/Holed/Shader.info:wesl:sourceAsset"
     ],
+    "assets/scenes/tests/path_traced_vacuum/path_traced_vacuum.usda": [
+     "/AirTest/Looks/Smoke/Shader.info:wesl:sourceAsset"
+    ],
     "assets/scenes/tests/path_traced_surface_refused/path_traced_surface_refused.usda": [
      "/SurfaceRefused/Looks/BlockReader/Shader.info:wesl:sourceAsset",
      "/SurfaceRefused/Looks/Fine/Shader.info:wesl:sourceAsset",

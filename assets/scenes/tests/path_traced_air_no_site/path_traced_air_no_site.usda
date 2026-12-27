@@ -1,0 +1,21 @@
+#usda 1.0
+(
+    defaultPrim = "AirTest"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The scene of path_traced_vacuum with the sky of the Earth, but without a site: there is no air."
+)
+
+def Xform "AirTest" (
+    prepend references = @lunco://scenes/tests/path_traced_vacuum/path_traced_vacuum.usda@</AirTest>
+)
+{
+    def DomeLight "Sky" (
+        prepend references = @lunco://lighting/earth_sky.usda@</EarthSky>
+    )
+    {
+    }
+    def Xform "WithoutSite"
+    {
+    }
+}

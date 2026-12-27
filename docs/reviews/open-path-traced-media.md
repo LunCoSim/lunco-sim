@@ -3,9 +3,10 @@
 The path tracer draws flames, smoke and dust as forward shaders over the
 finished picture. Rays do not see them: such a medium has no reflection, casts and
 receives no traced shadow, and lights nothing. This page gives the design that
-closes the gap, in steps 3 to 5 that each land on `main` alone. Done are step 1, point,
-spot and rectangle lights; step 2, even media (`uniform_medium.wesl`); and the
-mechanism of step 3, media given as functions. `docs/offline-recording.md` and
+closes the gap, in steps that each land on `main` alone. Done are step 1, point,
+spot and rectangle lights; step 2, even media (`uniform_medium.wesl`); the
+mechanism of step 3, media given as functions; and step 5, the air between the camera
+and what is far away. `docs/offline-recording.md` and
 [Media given as functions](../architecture/50-usd-driven-visuals.md#media-given-as-functions)
 state their contract. Engine flames use it; smoke, mist and entry glow do not yet.
 
@@ -204,6 +205,7 @@ Every loop is a `for` with a constant limit.
 | Backs passed by the camera ray | 64 | the path ends black; counted (`PathtracerStatus`), fails the take |
 | Media on a ray | 32 | none: more than 32 are refused before the trace |
 | Tracking steps in one medium and segment | 512 | counted, fails the take |
+| Steps through the air on a ray | 16 | none: that is all of them |
 | Field evaluations in one path | 4096 | the path ends; counted, fails the take |
 
 A ray whose `majorant * length` in a medium is above 256 does not follow it; it is counted,
@@ -277,9 +279,12 @@ The path tracer works in `f32` render space.
   local position from the interval's entry point.
 - `world_to_local` is computed on the CPU in `f64` and narrowed once, at the
   buffer write.
-- Air needs height above a datum with a planet-sized radius. Use the
-  `site_frame_*` inputs (`docs/architecture/50-usd-driven-visuals.md`) and
-  `h = up . (p - origin) + horizontal^2 / 2R`; never subtract two radii.
+- The air needs a height above a datum with a planet-sized radius. It is
+  `h = eye_height + rise + across^2 / (radius + R + eye_height + rise)` from the camera,
+  exact for any distance, and two radii are never subtracted. Its error is that of an
+  `f32` distance from the camera: 4 mm at 50 km, 3 cm from an orbit at 400 km, and 32 m
+  from the Moon, where the thinnest layer has a scale height of 1200 m. The camera is near
+  the origin of the render world, so its own position adds nothing.
 
 ## Failure
 
@@ -293,6 +298,7 @@ Nothing is skipped silently. `RendererStatus.error` names the prim;
 | more than 32 media | error with the number |
 | Counter non-zero after the samples of an image | error; the image is not acknowledged |
 | Field module or pipeline still compiling | pending |
+| A surface that is not on the graphics card yet | pending with the prim path, in a window as in a take. After 300 frames in which nothing more of the scene arrives, a window warns in the log and draws without it, and a take ends with an error |
 | Field module failed to compile | error with file and line from `ShaderLibrary` |
 | Grid field before a reader exists | error |
 | See-through WESL **surface** that is not a medium | drawn over the picture as today, and documented so |
@@ -333,26 +339,42 @@ lit without light samples and all of it with them.
   every fog and idle thruster would take samples from the Sun. If scenes get many flames, pick a
   light by its power.
 
-## Step 5: aerial perspective
+## Step 5: aerial perspective (done)
 
-- **Medium:** an unbounded kind, "exponential air": scale height, extinction at
-  the datum per colour channel, asymmetry, site frame. The optical depth along a
-  ray has a closed form for a flat datum; for long rays use the curved height
-  formula with tracking. Extinction per channel needs one channel picked per
-  sample and the balance weight over the three.
-- **Files:** the kind in `S/scene/media.wesl`; its projection from the owner of
-  the sky; document 50 and `docs/offline-recording.md`.
-- **Test** `path_traced_air`: black boards at 1, 10 and 50 km show inscattered
-  light that grows with distance and stays below the horizon sky; a mirror shows
-  the same haze.
-- **Negative:** the airless Moon scene is unchanged; air without a site frame is
-  an error.
-- **Risk:** a dome picture or `sky_view.wesl` already holds the scattered light
-  of the whole atmosphere. A ray that misses all geometry must not add the air's
-  light a second time: it takes the sky only.
+- **Not a medium of the list.** The air has no bound and is thin, so it is not
+  tracked. Every ray that ends at a surface or at a collision in a medium gets the
+  light that the air scatters into it and is dimmed per colour channel
+  (`S/scene/air.wesl`, `go_through_air` in `S/pathtracer/pathtracer.wesl`). Rays to lamps,
+  emissive meshes and flames are dimmed too.
+- **Once only.** A ray that leaves the scene takes the environment map alone, which is
+  the light of the whole air. With media this stays exact on average: a ray that a medium
+  ends has the air up to there, and one that passes has the sky.
+- **The Sun.** `SunThroughAir` has dimmed the `DirectionalLight` for the camera's height,
+  so rays from surfaces to the Sun are dimmed by media only. The light that the air
+  scatters starts from the illuminance outside the air and is dimmed for the height
+  of each point.
 - **Owner:** `lunco_environment::air::Air`, authored by `LunCoAtmosphereAPI` on the
-  sky's `DomeLight` ([the sky](open-daytime-sky.md)). It has a gas, an aerosol and an
-  ozone layer, each with its own height profile.
+  sky's `DomeLight` ([the sky](open-daytime-sky.md)). The dome publishes the parameters,
+  the tables and the Sun of the sky that it shows (`SunlitAir`);
+  `crates/lunco-render-bevy/src/traced_air.rs` narrows them to `f32` for the graphics card.
+- **Method:** eight steps to each side of the lowest point of a ray, one for rays
+  under 2 km. A step has the exact column of an exponential layer. One shadow ray per
+  segment goes to the Sun from a step chosen by its light. Light that was scattered
+  before comes from the table of the sky, without shadows.
+- **Accuracy:** against 2000 steps, computed outside the engine for the Sun at 37
+  degrees, the light before a surface up to 50 km away differs by less than 0.2 %, and
+  at 200 km by less than 1 %. The sky itself is 0.3 % from it near the horizon. Rays of
+  over 1000 km through the limb are up to 3 % off.
+- **Cost:** a scene without air pays one comparison per ray.
+- **Tests:** `path_traced_air`: black boards at 1, 10 and 50 km get brighter with
+  distance and stay below the sky; a mirror shows the same; smoke before a board dims
+  the haze behind it; a white lamp 10 km away is reddish.
+- **Negative:** `path_traced_vacuum`, the same scene without a sky, and
+  `path_traced_air_no_site`, a sky without a site, which `ReadSky` names: black boards
+  and a white lamp.
+- **Limits:** the light of lamps and flames is not scattered by the air. Flames are dimmed
+  as if all of a flame were at its near side. Surfaces far above or below the camera, and
+  far away along the ground, get the Sun and the sky of the camera.
 
 Grids (`OpenVDBAsset`) are a sixth step after these. A field module samples a 3D
 texture and the majorant is the grid's largest value. It needs a pure-Rust

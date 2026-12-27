@@ -44,6 +44,7 @@ pub mod shader_material;
 mod shadow_range_fit;
 mod shadow_receiver_crop;
 mod shadow_view_schedule;
+mod traced_air;
 mod traced_functions;
 mod traced_media;
 mod traced_surfaces;

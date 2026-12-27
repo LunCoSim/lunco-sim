@@ -10,6 +10,7 @@ use bevy::core_pipeline::{
     tonemapping::tonemapping,
 };
 use bevy::light::{PointLightTexture, RectLight, SpotLightTexture};
+use bevy::material::descriptor::PipelineDescriptor;
 use bevy::math::DVec3;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
@@ -40,7 +41,8 @@ use lunco_render::{
 use lunco_settings::AppSettingsExt;
 use std::collections::HashMap;
 
-use crate::sample_ack::{ImageProblem, Missing, SampleAck};
+use crate::sample_ack::{ImageProblem, Missing, SampleAck, Waiting};
+use crate::traced_air::extract_traced_air;
 use crate::traced_functions::{Media, Surfaces, TracedFunctions, update_traced_functions};
 use crate::traced_media::{
     MediumAdmission, TracedMedia, admit_medium, extract_traced_media, kept_ranges, overrun_problem,
@@ -84,7 +86,7 @@ pub(crate) fn build(app: &mut App) {
         .init_resource::<TwinRendererOverride>()
         .init_scene_resource::<OfflineImageSampling>()
         .init_resource::<RendererStatus>()
-        .init_resource::<PipelinesCompile>()
+        .init_resource::<TracerWaits>()
         .init_scene_resource::<RayMeshCache>();
     if app.get_sub_app(RenderApp).is_none() {
         return;
@@ -112,7 +114,8 @@ pub(crate) fn build(app: &mut App) {
             (
                 extract_sample_request,
                 extract_traced_media,
-                report_waiting_pipelines,
+                extract_traced_air,
+                report_what_the_tracer_lacks,
             ),
         )
         .add_systems(Render, check_finished_image.in_set(RenderSystems::Cleanup))
@@ -125,16 +128,91 @@ pub(crate) fn build(app: &mut App) {
         .add_systems(Core3d, acknowledge_path_sample.after(tonemapping));
 }
 
-/// Whether the render World compiles pipelines. Until it has them, the path
-/// tracer draws nothing.
-#[derive(Resource, Default, PartialEq)]
-struct PipelinesCompile(bool);
+/// The label of Solari's pipeline.
+const PATH_TRACER_PIPELINE: &str = "pathtracer_pipeline";
 
-fn report_waiting_pipelines(mut main: ResMut<MainWorld>, pipelines: Res<PipelineCache>) {
-    main.resource_mut::<PipelinesCompile>()
-        .set_if_neq(PipelinesCompile(
-            pipelines.waiting_pipelines().next().is_some(),
-        ));
+/// What the last frame of the render World lacked, in a window as in a take.
+/// Without a pipeline the path tracer draws nothing, and a surface that is still
+/// on its way is not in the picture.
+#[derive(Resource, Default, PartialEq)]
+enum TracerWaits {
+    #[default]
+    Nothing,
+    For(Missing),
+    /// This part of the scene does not come. The picture is drawn without it, and a
+    /// take, which must not lack it, ends by its own ticket.
+    GaveUp(ImageProblem),
+    /// Nothing is drawn.
+    Failed(ImageProblem),
+}
+
+fn report_what_the_tracer_lacks(
+    mut main: ResMut<MainWorld>,
+    pipelines: Res<PipelineCache>,
+    bindings: Option<Res<RaytracingSceneBindings>>,
+    main_entities: Query<&MainEntity>,
+    mut waiting: Local<Waiting>,
+) {
+    let requested = main.resource::<RendererStatus>().requested;
+    let missing = (requested == RenderingBackend::PathTracer)
+        .then(|| missing_part(&pipelines, bindings.as_deref(), &main_entities))
+        .flatten();
+    let given_up = waiting.note(missing);
+    // A pipeline that waits for its shader is in an error state until it comes.
+    let failure = (missing != Some(Missing::Pipelines))
+        .then(|| path_tracer_failure(&pipelines))
+        .flatten();
+    main.resource_mut::<TracerWaits>()
+        .set_if_neq(match (failure, given_up, missing) {
+            (Some(failure), ..) => TracerWaits::Failed(failure),
+            (None, Some(problem), _) => TracerWaits::GaveUp(problem),
+            (None, None, Some(missing)) => TracerWaits::For(missing),
+            (None, None, None) => TracerWaits::Nothing,
+        });
+}
+
+/// Why the path tracer's own shader does not compile, if it does not.
+fn path_tracer_failure(pipelines: &PipelineCache) -> Option<ImageProblem> {
+    pipelines
+        .pipelines()
+        .find_map(|pipeline| match (&pipeline.descriptor, &pipeline.state) {
+            (
+                PipelineDescriptor::ComputePipelineDescriptor(descriptor),
+                CachedPipelineState::Err(error),
+            ) if descriptor.label.as_deref() == Some(PATH_TRACER_PIPELINE) => {
+                Some(ImageProblem::Other(format!(
+                    "The path tracer's shader does not compile: {error}"
+                )))
+            }
+            _ => None,
+        })
+}
+
+/// The part of the scene that a frame of the path tracer lacks, if any.
+fn missing_part(
+    pipelines: &PipelineCache,
+    bindings: Option<&RaytracingSceneBindings>,
+    main_entities: &Query<&MainEntity>,
+) -> Option<Missing> {
+    if pipelines.waiting_pipelines().next().is_some() {
+        return Some(Missing::Pipelines);
+    }
+    let Some(bindings) = bindings else {
+        return Some(Missing::Scene);
+    };
+    let unresolved: Vec<_> = bindings
+        .unresolved_instances()
+        .map(|(entity, reason)| (main_entities.get(entity).ok().map(MainEntity::id), reason))
+        .collect();
+    unresolved
+        .iter()
+        .min_by_key(|(entity, _)| (entity.is_none(), *entity))
+        .map(|&(entity, reason)| Missing::Surfaces {
+            count: unresolved.len(),
+            entity,
+            reason,
+        })
+        .or_else(|| bindings.bind_group.is_none().then_some(Missing::Scene))
 }
 
 fn path_tracer_requested(status: Res<RendererStatus>) -> bool {
@@ -488,7 +566,7 @@ fn bind_backend(
         parents,
         local_lights,
         looks,
-        (media_functions, surface_functions, pipelines_compile),
+        (media_functions, surface_functions, tracer_waits),
         (provenance, global_ids, instance_roots),
     ): (
         Query<(
@@ -537,7 +615,7 @@ fn bind_backend(
         (
             Res<TracedFunctions<Media>>,
             Res<TracedFunctions<Surfaces>>,
-            Res<PipelinesCompile>,
+            Res<TracerWaits>,
         ),
         (
             Query<&lunco_core::Provenance>,
@@ -575,9 +653,10 @@ fn bind_backend(
         Query<&lunco_render::CameraLens>,
     ),
     sampling: Res<OfflineImageSampling>,
-    (mut last_request, mut last_environment): (
+    (mut last_request, mut last_environment, mut lacked_a_part): (
         Local<Option<u64>>,
         Local<Option<(AssetId<Image>, f32)>>,
+        Local<bool>,
     ),
     mut commands: Commands,
 ) {
@@ -901,7 +980,16 @@ fn bind_backend(
         let wanted = function_surfaces.get(&entity).filter(|_| trace);
         set_traced(&mut commands, entity, surface, wanted);
     }
-    let reset = sampling.requested && *last_request != Some(sampling.revision());
+    // Frames that lacked a surface are no samples of the complete scene.
+    let completed = match &*tracer_waits {
+        TracerWaits::For(Missing::Surfaces { .. } | Missing::Scene) => {
+            *lacked_a_part = true;
+            false
+        }
+        TracerWaits::Nothing => std::mem::take(&mut *lacked_a_part),
+        _ => false,
+    };
+    let reset = completed || sampling.requested && *last_request != Some(sampling.revision());
     if sampling.requested {
         *last_request = Some(sampling.revision());
     }
@@ -984,9 +1072,19 @@ fn bind_backend(
             }
         }
     }
-    // The camera keeps its path tracer, which asks for the pipelines.
-    if trace && pipelines_compile.0 {
-        next.pending_reason = Some("The path tracer compiles its shaders".into());
+    // The camera keeps its path tracer, which asks for the pipelines, and the
+    // surfaces stay with it.
+    if trace && next.error.is_none() {
+        match &*tracer_waits {
+            TracerWaits::Nothing => {}
+            TracerWaits::For(missing) => next.pending_reason = Some(missing.describe(named)),
+            TracerWaits::GaveUp(problem) => {
+                if tracer_waits.is_changed() {
+                    warn!("[renderer] {}", problem.describe(named));
+                }
+            }
+            TracerWaits::Failed(problem) => next.error = Some(problem.describe(named)),
+        }
     }
     if next.error != status.error
         && let Some(error) = &next.error
@@ -1100,18 +1198,15 @@ fn extract_sample_request(mut main: ResMut<MainWorld>, mut ack: ResMut<SampleAck
         sampling.error = Some(error);
         return;
     }
-    if settings.pending_reason.is_some() {
-        return;
-    }
     if let Some(problem) = problem.filter(|_| !new_ticket) {
         sampling.error = Some(problem);
         return;
     }
-    if settings.requested == RenderingBackend::Raster {
+    // The render World may have what it waited for before the status says so.
+    ack.required = settings.samples_per_pixel;
+    if settings.requested == RenderingBackend::Raster && settings.pending_reason.is_none() {
         let revision = sampling.revision();
         sampling.acknowledge(revision, 1, 1);
-    } else {
-        ack.required = settings.samples_per_pixel;
     }
 }
 
@@ -1140,25 +1235,7 @@ fn acknowledge_path_sample(
         ack.problem = Some(ImageProblem::Other(error));
         return;
     }
-    let missing = if pipelines.waiting_pipelines().next().is_some() {
-        Some(Missing::Pipelines)
-    } else if let Some(bindings) = bindings {
-        let unresolved: Vec<_> = bindings
-            .unresolved_instances()
-            .map(|(entity, reason)| (main_entities.get(entity).ok().map(MainEntity::id), reason))
-            .collect();
-        unresolved
-            .iter()
-            .min_by_key(|(entity, _)| (entity.is_none(), *entity))
-            .map(|&(entity, reason)| Missing::Surfaces {
-                count: unresolved.len(),
-                entity,
-                reason,
-            })
-            .or_else(|| bindings.bind_group.is_none().then_some(Missing::Scene))
-    } else {
-        Some(Missing::Scene)
-    };
+    let missing = missing_part(&pipelines, bindings.as_deref(), &main_entities);
     if ack.note_frame(missing, pathtracer.reset, camera.id()) {
         ack.status = Some(status.clone());
     }

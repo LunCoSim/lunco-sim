@@ -21,6 +21,12 @@
 //! state alone, so the same moment gives the same picture in a window and in a
 //! recording; the recorder waits for [`SkyProjection::is_settled`].
 //!
+//! # Haze
+//!
+//! The dome carries the [`SunlitAir`] of the picture that the cameras show. A
+//! renderer that draws the air in front of distant objects reads it, so its haze
+//! and the sky have one light.
+//!
 //! # Units
 //!
 //! The Sun's `DistantLight` states the illuminance outside the air. The dome
@@ -30,7 +36,7 @@
 
 use crate::dome::{DomeBoundCamera, DomeCubemap, DomePicture, UsdDomeEnvironment};
 use crate::light::LightReadError;
-use bevy::ecs::system::SystemParam;
+use bevy::ecs::{lifecycle::HookContext, system::SystemParam, world::DeferredWorld};
 use bevy::image::Image;
 use bevy::light::{EnvironmentMapLight, GeneratedEnvironmentMapLight, Skybox};
 use bevy::math::{DMat3, DVec3};
@@ -38,7 +44,7 @@ use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use lunco_celestial::{CelestialBodyRegistry, GeodeticAnchor, SiteAnchor};
 use lunco_core::{RuntimeDiagnostic, RuntimeDiagnostics, SunAngularDiameter};
-use lunco_environment::air::{Air, AirError, AirTables, SkyView, sky_direction};
+use lunco_environment::air::{Air, AirError, AirTables, SkyView, SunlitAir, sky_direction};
 use lunco_environment::sky::{SkyProblem, SkyReading, SkyState};
 use lunco_environment::{SunRenderState, solar::MountedDirectionalLights};
 use lunco_render::{EnvironmentFiltered, SceneCamera};
@@ -216,8 +222,10 @@ fn stepped(value: f64, step: f64) -> f64 {
     (value / step).round() * step
 }
 
-/// The sky that a dome shows and the one that it is making.
+/// The sky that a dome shows and the one that it is making. Its [`SunlitAir`]
+/// goes with it.
 #[derive(Component, Default)]
+#[component(on_remove = retire_sunlit_air)]
 pub struct SkyProjection {
     wanted: Option<SkyInputs>,
     held: Option<SkyInputs>,
@@ -234,10 +242,32 @@ pub struct SkyProjection {
     judged: bool,
 }
 
+fn retire_sunlit_air(mut world: DeferredWorld, context: HookContext) {
+    world
+        .commands()
+        .entity(context.entity)
+        .try_remove::<SunlitAir>();
+}
+
 impl SkyProjection {
     /// The cameras show the sky of the present moment, or the scene has none.
     pub fn is_settled(&self) -> bool {
         self.judged && self.wanted == self.held && (self.held.is_none() || self.filtered)
+    }
+
+    /// The air of the picture that the cameras show, around the camera of now.
+    fn sunlit_air(&self, seen: &Observation, intensity: f64) -> Option<SunlitAir> {
+        let held = self.held?;
+        let tables = self.tables.as_ref().filter(|tables| held.fits(tables))?;
+        let zenith_angle = core::f64::consts::FRAC_PI_2 - held.sun_elevation_rad;
+        Some(SunlitAir {
+            tables: tables.clone(),
+            solar_illuminance: held.illuminance * intensity,
+            eye: seen.eye,
+            eye_height_m: seen.eye_height_m,
+            up: self.rotation * Vec3::Y,
+            toward_sun: self.rotation * sky_direction(zenith_angle, 0.0).as_vec3(),
+        })
     }
 
     /// Rotation from the axes of the picture to the render world.
@@ -537,6 +567,9 @@ type SunQuery<'w, 's> = Query<
 struct Observation {
     inputs: SkyInputs,
     rotation: Quat,
+    /// The camera in the render world, and its height above the datum.
+    eye: Vec3,
+    eye_height_m: f64,
     sun: SunLight,
     /// Height and Sun elevation in the finer steps of the direct light.
     sun_light_height_m: f64,
@@ -649,6 +682,8 @@ fn observe(
     Ok(Some(Observation {
         inputs,
         rotation: bevy::math::DQuat::from_mat3(&axes).normalize().as_quat(),
+        eye: camera.translation(),
+        eye_height_m: height,
         sun,
         sun_light_height_m: stepped_height(
             height,
@@ -669,6 +704,7 @@ type SkyDomes<'w, 's> = Query<
         Option<&'static UsdPrimPath>,
         Option<&'static mut SkyProjection>,
         Option<&'static EnvironmentFiltered>,
+        Option<&'static SunlitAir>,
     ),
 >;
 
@@ -698,7 +734,7 @@ pub(crate) fn project_air_domes(
     };
     let mut lit = None;
     let mut subject = String::new();
-    for (entity, dome, prim, projection, filtered) in &mut domes {
+    for (entity, dome, prim, projection, filtered, sunlit) in &mut domes {
         let DomePicture::Air(picture) = &dome.picture else {
             continue;
         };
@@ -771,6 +807,13 @@ pub(crate) fn project_air_domes(
                 AsyncComputeTaskPool::get().spawn(bake(seen.inputs, sky.tables.clone())),
             ));
         }
+        let next_sunlit = sky.sunlit_air(&seen, f64::from(dome.intensity));
+        if next_sunlit.as_ref() != sunlit {
+            match next_sunlit {
+                Some(air) => commands.entity(entity).try_insert(air),
+                None => commands.entity(entity).try_remove::<SunlitAir>(),
+            };
+        }
         for (skybox, light) in &mut views {
             if let Some(mut skybox) = skybox
                 && skybox.rotation != sky.rotation
@@ -837,6 +880,7 @@ fn withdraw(commands: &mut Commands, dome: Entity) {
         GeneratedEnvironmentMapLight,
         EnvironmentMapLight,
         EnvironmentFiltered,
+        SunlitAir,
     )>();
 }
 

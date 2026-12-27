@@ -64,11 +64,11 @@ With 32 steps per ray the luminance is within 2.5 % of 800 steps.
 
 ## Limits
 
-- **No haze on distant ground.** The dome shows the light of the air behind the
-  scene, not between the camera and a hill. Haze in the raster picture alone would
-  make the renderers differ. It is step 5 of
-  [media under the path tracer](open-path-traced-media.md#step-5-aerial-perspective),
-  which reads its parameters from `Air`.
+- **Haze under the path tracer only.** It draws the air between the camera and a
+  hill from the same `Air` and tables
+  ([aerial perspective](open-path-traced-media.md#step-5-aerial-perspective-done)). The
+  rasterizer shows the air behind the scene alone, so distant ground is too dark and
+  too clear there.
 - One sky for all cameras of a scene: that of the active camera drawn first.
 - One Sun for the scene, dimmed for that camera. Objects at another height get the
   same light.
@@ -87,11 +87,16 @@ With 32 steps per ray the luminance is within 2.5 % of 800 steps.
 
 ## Decisions for the owner
 
-1. **Real stars.** Recommended: keep the synthetic field until a scene needs
+1. **Haze in the raster picture.** Recommended, as a step of its own: a volume of
+   about 32³ cells along the camera's view, filled on the GPU from the tables of
+   `AirTables`, which opaque and see-through surfaces read by their depth. A pass over
+   the depth picture alone is smaller but leaves see-through surfaces without haze.
+   Neither shows shadows in the air.
+2. **Real stars.** Recommended: keep the synthetic field until a scene needs
    constellations, then bake the bright stars of a public catalogue through the
    asset pipeline.
-2. **Star brightness.** Recommended: keep `starGain` 1. A night shot sets its
+3. **Star brightness.** Recommended: keep `starGain` 1. A night shot sets its
    exposure; a picture with a lit planet and stars together authors a larger gain
    and is then not photometric.
-3. **Sunlight for power models.** Recommended: publish the air's transmittance to
+4. **Sunlight for power models.** Recommended: publish the air's transmittance to
    cosimulation as its own signal, when a twin needs solar power on the Earth.

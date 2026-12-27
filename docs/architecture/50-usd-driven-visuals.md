@@ -266,7 +266,16 @@ parameters; the body registry owns the radius.
 - **Below the horizon** the dome shows lit ground of `groundAlbedo`, so the horizon
   has no gap behind the last terrain.
 - **Haze** is `turbidity`: 1 is pure air, 2 clear, 3 and more hazy. It acts on the
-  sky and the Sun, not on ground at a distance.
+  sky, the Sun and, under the path tracer, on what is far away.
+- **Between surfaces** the path tracer sends its rays through the same air: distant
+  ground is dimmed and gets the light that the air scatters, per colour, and fades
+  into the horizon. Mirrors show the same, and lamps and flames far away are dimmed. Objects throw
+  shadows into the air. A ray that leaves the scene takes the sky, which has this
+  light already, and the Sun's light on surfaces is dimmed once, for the height of
+  the camera. The rasterizer draws no haze. The dome publishes `SunlitAir`
+  (`lunco_environment::air`), and `lunco-render-bevy` hands it to the path tracer
+  (`traced_air.rs`). A scene without a computed sky has no air. The light of lamps
+  is not seen in the air: put a `uniform_medium.wesl` volume around them.
 - **Exposure:** luminance is in cd/m². EV100 14 to 15 suits the day. The stars are
   photometric and need a night exposure or `starGain`.
 - **No sky** is named, not hidden: `sky-without-site`, `sky-of-another-body` (a site
@@ -279,7 +288,7 @@ parameters; the body registry owns the radius.
 A new picture is made off the frame when the height or the Sun moves by a step
 (`crates/lunco-usd-bevy-light/src/air_dome.rs`). A recording waits for it, so each
 image has its own sky. Tests: `sky_raster`, `sky_path_traced`, `sky_moon`,
-`sky_lint`. Model, sources and limits: [`open-daytime-sky`](../reviews/open-daytime-sky.md).
+`sky_lint`, `path_traced_air`, `path_traced_air_no_site`, `path_traced_vacuum`. Model, sources and limits: [`open-daytime-sky`](../reviews/open-daytime-sky.md).
 
 ## Why not gizmos
 

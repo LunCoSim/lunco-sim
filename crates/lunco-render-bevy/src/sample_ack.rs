@@ -32,6 +32,50 @@ pub(crate) enum Missing {
     Scene,
 }
 
+/// What the render World lacks, and for how many frames nothing of it arrived.
+#[derive(Default)]
+pub(crate) struct Waiting(Option<(Missing, u32)>);
+
+impl Waiting {
+    /// Take account of a frame. Returns the problem when the rest does not come.
+    pub(crate) fn note(&mut self, missing: Option<Missing>) -> Option<ImageProblem> {
+        let Some(missing) = missing else {
+            self.0 = None;
+            return None;
+        };
+        let amount = |missing: &Missing| match missing {
+            Missing::Surfaces { count, .. } => *count,
+            Missing::Pipelines | Missing::Scene => 0,
+        };
+        let frames = match &self.0 {
+            Some((before, frames))
+                if std::mem::discriminant(before) == std::mem::discriminant(&missing)
+                    && amount(before) == amount(&missing) =>
+            {
+                frames.saturating_add(1)
+            }
+            _ => 1,
+        };
+        self.0 = Some((missing, frames));
+        (missing != Missing::Pipelines && frames >= MAX_FRAMES_WITHOUT_PROGRESS)
+            .then_some(ImageProblem::Missing(missing))
+    }
+}
+
+impl Missing {
+    /// What the renderer waits for. `name` names an entity.
+    pub(crate) fn describe(&self, name: impl Fn(Entity) -> String) -> String {
+        match self {
+            Self::Pipelines => "The path tracer compiles its shaders".to_owned(),
+            Self::Surfaces { count, entity, .. } => format!(
+                "The path tracer waits for {} to reach the graphics card ({count} missing)",
+                entity.map_or_else(|| "a surface".to_owned(), name)
+            ),
+            Self::Scene => "The path tracer sets up the ray tracing scene".to_owned(),
+        }
+    }
+}
+
 /// Why an image cannot be finished. The entities are those of the main World.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ImageProblem {
@@ -114,8 +158,7 @@ pub(crate) struct SampleAck {
     incomplete: bool,
     /// The path tracer has started the image of this ticket.
     started: bool,
-    /// What the last frame lacked, and for how many frames nothing arrived.
-    waiting: Option<(Missing, u32)>,
+    waiting: Waiting,
 }
 
 impl SampleAck {
@@ -139,12 +182,13 @@ impl SampleAck {
         camera: Entity,
     ) -> bool {
         self.drawn = true;
-        if let Some(missing) = missing {
+        if let Some(problem) = self.waiting.note(missing) {
+            self.problem = Some(problem);
+        }
+        if missing.is_some() {
             self.incomplete = true;
-            self.wait_for(missing);
             return false;
         }
-        self.waiting = None;
         if self.incomplete {
             self.begins_again = true;
             return false;
@@ -168,26 +212,6 @@ impl SampleAck {
         self.samples = self.samples.saturating_add(1);
         self.submitted = Some((revision, self.samples, self.required));
         self.samples >= self.required
-    }
-
-    fn wait_for(&mut self, missing: Missing) {
-        let amount = |missing: &Missing| match missing {
-            Missing::Surfaces { count, .. } => *count,
-            Missing::Pipelines | Missing::Scene => 0,
-        };
-        let frames = match &self.waiting {
-            Some((before, frames))
-                if std::mem::discriminant(before) == std::mem::discriminant(&missing)
-                    && amount(before) == amount(&missing) =>
-            {
-                frames.saturating_add(1)
-            }
-            _ => 1,
-        };
-        self.waiting = Some((missing, frames));
-        if missing != Missing::Pipelines && frames >= MAX_FRAMES_WITHOUT_PROGRESS {
-            self.problem = Some(ImageProblem::Missing(missing));
-        }
     }
 }
 
@@ -275,6 +299,21 @@ mod tests {
             }
             assert_eq!(ack.problem.is_some(), ends, "{missing:?}");
         }
+    }
+
+    #[test]
+    fn a_wait_names_what_it_waits_for() {
+        let mut waiting = Waiting::default();
+        let missing = lacks(2).expect("two surfaces");
+        assert_eq!(waiting.note(Some(missing)), None);
+        let text = missing.describe(|named| {
+            assert_eq!(named, entity(7));
+            "`/World/Wall`".into()
+        });
+        assert!(
+            text.contains("`/World/Wall`") && text.contains("2 missing"),
+            "{text}"
+        );
     }
 
     #[test]

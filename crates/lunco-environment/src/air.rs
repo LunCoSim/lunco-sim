@@ -2,8 +2,8 @@
 //!
 //! [`Air`] is the one owner of the parameters of an atmosphere: scale heights,
 //! molecular (Rayleigh), aerosol (Mie) and ozone coefficients, and the height
-//! where the air ends. The sky reads them here, and so does any other consumer,
-//! such as haze along a line of sight. USD authors them on a `DomeLight` with
+//! where the air ends. The sky reads them here, and so does the haze between the
+//! camera and what it sees, through [`SunlitAir`]. USD authors them on a `DomeLight` with
 //! `LunCoAtmosphereAPI`; the radius of the planet belongs to the body registry.
 //!
 //! # Model
@@ -25,8 +25,10 @@
 //! luminance in cd/m². Refraction, polarization, airglow and moonlight are not
 //! part of the model.
 
-use bevy::math::DVec3;
+use bevy::math::{DVec3, UVec2};
+use bevy::prelude::{Component, Vec3};
 use core::f64::consts::{PI, TAU};
+use std::sync::Arc;
 
 /// Wavelengths of the red, green and blue channel, nm.
 const WAVELENGTHS_NM: DVec3 = DVec3::new(680.0, 550.0, 440.0);
@@ -305,6 +307,23 @@ impl AirTables {
 
     pub fn sun_angular_radius_rad(&self) -> f64 {
         self.sun_angular_radius_rad
+    }
+
+    /// Fraction of light that passes from outside the air: columns and rows, and
+    /// the values row by row. With `H` for the top and `R` for the ground, the
+    /// columns run evenly from the shortest way to the top to the way along the
+    /// horizon, and the rows over `sqrt(h (2 R + h))` from the ground to the top.
+    pub fn transmittance_table(&self) -> (UVec2, &[DVec3]) {
+        let size = UVec2::new(TRANSMITTANCE_DISTANCES as u32, TRANSMITTANCE_HEIGHTS as u32);
+        (size, &self.transmittance)
+    }
+
+    /// Radiance of light that has been scattered before, per unit of solar
+    /// illuminance: columns and rows, and the values row by row. The columns run
+    /// evenly over `(sign(c) sqrt(|c|) + 1) / 2` of the cosine `c` of the Sun's
+    /// zenith angle, and the rows over `sqrt(h / H)`.
+    pub fn multiple_scattering_table(&self) -> (UVec2, &[DVec3]) {
+        (UVec2::splat(MULTIPLE_SIDE as u32), &self.multiple)
     }
 
     /// Cosine of the zenith angle of the horizon, seen from `radius` metres from
@@ -752,6 +771,40 @@ pub fn sky_direction(zenith_rad: f64, azimuth_rad: f64) -> DVec3 {
     DVec3::new(sine * x, cosine, sine * z)
 }
 
+/// The air whose sky the cameras of a scene show, as it lies in the render world.
+/// The dome's owner keeps it on the dome while there is such a sky, so a renderer
+/// that draws haze uses the light and the parameters of the sky and has none of
+/// its own.
+///
+/// Positions and directions are those of the render world, in its `f32`. Heights
+/// are `f64` and never the difference of two radii.
+#[derive(Component, Clone)]
+pub struct SunlitAir {
+    pub tables: Arc<AirTables>,
+    /// Solar illuminance outside the air for which the sky is drawn, lux per
+    /// channel.
+    pub solar_illuminance: DVec3,
+    /// The camera for whose height the sky is drawn.
+    pub eye: Vec3,
+    /// Height of `eye` above the datum, metres.
+    pub eye_height_m: f64,
+    /// The vertical at `eye`.
+    pub up: Vec3,
+    pub toward_sun: Vec3,
+}
+
+impl PartialEq for SunlitAir {
+    /// Tables are equal when they are the same ones.
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.tables, &other.tables)
+            && self.solar_illuminance == other.solar_illuminance
+            && self.eye == other.eye
+            && self.eye_height_m == other.eye_height_m
+            && self.up == other.up
+            && self.toward_sun == other.toward_sun
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -831,6 +884,32 @@ mod tests {
         assert!(total(-12.0) < 0.1);
         assert!(total(-18.0) < 1e-3);
         assert_eq!(tables.sunlight(2.0, -0.02), DVec3::ZERO);
+    }
+
+    /// The path tracer reads the tables by the coordinates that their
+    /// documentation gives.
+    #[test]
+    fn the_tables_are_read_by_their_documented_coordinates() {
+        let tables = tables();
+        let (ground, top) = (EARTH_RADIUS_M, tables.air().top_height_m);
+        let (size, values) = tables.transmittance_table();
+        assert_eq!(values.len(), (size.x * size.y) as usize);
+        let at = |i: u32, j: u32| values[(j * size.x + i) as usize];
+        // The first column looks straight up, and the last along the horizon.
+        let row = 20;
+        let part = f64::from(row) / f64::from(size.y - 1);
+        let height = (part * part * top * (2.0 * ground + top) + ground * ground).sqrt() - ground;
+        let horizon = -(height * (2.0 * ground + height)).sqrt() / (ground + height);
+        assert!((at(0, row) - tables.transmittance(height, 1.0)).length() < 1e-6);
+        assert!((at(size.x - 1, row) - tables.transmittance(height, horizon)).length() < 1e-6);
+
+        let (size, values) = tables.multiple_scattering_table();
+        assert_eq!(values.len(), (size.x * size.y) as usize);
+        let (column, row) = (25, 9);
+        let x = 2.0 * f64::from(column) / f64::from(size.x - 1) - 1.0;
+        let y = f64::from(row) / f64::from(size.y - 1);
+        let read = tables.multiple_at(ground + y * y * top, x * x.abs());
+        assert!((values[(row * size.x + column) as usize] / read - DVec3::ONE).length() < 1e-6);
     }
 
     #[test]
