@@ -204,20 +204,19 @@ then uploads and publishes meshes in stable coordinate order under a per-frame
 budget. Camera, generation, and surface changes withdraw queued work; already
 running work can finish but its stale result is discarded. Removing the terrain
 owner cancels its queued visualization preparation and retires queued results.
-Browser builds keep their async cache path until a Web Worker transport exists.
+A page bakes tiles through its own browser cache path.
 These CPU jobs no longer enter the frame's Bevy task queue directly. Selection,
 mesh upload, visibility, and residency changes still use the `Update`
 visualization cycle.
 
 Active Twin policy manifest and source reads use the shared bounded admission
-queue on native hosts. Only immutable indexed paths cross to the worker; the
+queue. Only immutable indexed paths cross to the worker; the
 scripting lifecycle owner validates Twin identity, root, and operation before
 committing the typed result. The active Twin's `assets_mounted` policy plan
 waits for activation, while `TwinAssetMounted` remains immediate for other
 consumers. A `TwinPolicyPreparation` progress hold prevents the first
 authoritative tick and full-readiness result from racing ahead of that commit;
-the app/UI schedule continues. Browser builds retain the WebStorage read path
-until a browser worker transport is available; see
+the app/UI schedule continues. See
 [`hook-policies.md`](hook-policies.md).
 
 Native application policy discovery, manifest/source reads, and Rhai hook
@@ -664,10 +663,27 @@ A network session runs scripts by whom they serve:
   every peer that has a user, and command what that user could command by hand.
 - **A scene program** runs on the host unless it declares `@peer client|both`.
   On a client it serves that peer's user: it may issue window-owned commands
-  (`#[Command(window)]`), ask for control of an endpoint or give it back, and
-  drive the endpoints its session owns. Any other command is dropped and
+  (`#[Command(window)]`), ask for control of an endpoint or give it back,
+  drive the endpoints its session owns, draw runtime objects without colliders,
+  and ask the host for a scene action with `ask_host`. Any other command is dropped and
   reported as a warning of the document.
 - **No script writes the world of a client directly**: the host owns it.
+
+A scene action that every user may start and all see, such as sending a rover,
+runs as one program on every peer (`@peer both`):
+
+1. A user's click calls `ask_host(action, value)` on any peer. The host's program
+   gets a `host.request` event with `action`, `value` and `peer`, the session of
+   the user who asked (absent on the host's own window).
+2. The host's program decides and acts. It answers a request it does not grant
+   with `refuse_request(peer, action, reason)`; that user reads the reason in the
+   status bar.
+3. The host's program calls `publish_session_value(key, value)`. Every peer, and
+   each one that joins later, gets the newest value as a `session.value` event and
+   from `session_value(key)`, and draws its presentation from it.
+
+The scene's end clears the published values. `twin_navigation.rhai` is the
+reference program.
 
 What a command may do on a client follows from its declared owner and
 `CommandPolicyRegistry`; there is no separate list to keep.
@@ -948,8 +964,7 @@ facts. Later generations retain the last committed index while replacement
 facts are prepared; existing simulation keeps advancing and new or reprojected
 simulation prims stay queued until commit. Results are accepted only when the
 stage-asset plan identity and canonical generation still match. A current
-primary-stage preparation failure, including an unavailable worker transport
-on browser hosts, faults and safety-holds that scene; scene teardown releases
+primary-stage preparation failure faults and safety-holds that scene; scene teardown releases
 the initial progress key.
 
 Independent preparation runs in parallel through one shared bounded admission
@@ -1012,8 +1027,13 @@ source parse results are checked against the current asset text before the
 registry applies path identity and dirty-document policy. Persistent snapshots
 are cloned after runtime-overlay restoration and serialized away from the main
 schedule; the owner commits the Twin overlay only if the document generation
-still matches. Runtime sidecar reads/parsing remain synchronous, and this USD
-path reports the missing worker transport on wasm rather than blocking the page.
+still matches. Runtime sidecar reads/parsing remain synchronous.
+
+A page has one thread, and the queue is the same there: admission, priorities,
+fences and commits do not change. Its jobs run on the page's thread between two
+frames, and a finished job leaves the next ones to the next frame, so the page
+keeps drawing. One long job still delays the frame it runs in. Modelica
+compilation and stepping run in Web Workers.
 Modelica parsing derives simulation demand from exact document-registry links
 to non-editor participants. Those documents use `SimulationRequired`, the
 focused editor document uses `Interactive`, and other documents use
@@ -1095,9 +1115,9 @@ the original Step resumes only after the matching session and library
 generation commit. Step-triggered rebuilds share the bounded admission count,
 so a scene with many models cannot overfill the pipeline. Root discovery
 enumerates bundled filenames without loading their text; a load reads only the
-selected flat model or package. For wasm, the host reads storage-backed roots
-and sends text to the Modelica Web Worker, where preparation and installation
-run; that storage read remains synchronous at the browser host boundary.
+selected flat model or package. A page finds the packages in the files it was
+shipped with and sends their text to the Modelica Web Worker, where preparation
+and installation run.
 First-compile intent is admitted by `request_modelica_compiles` in
 `ModelicaSet::AdmitCompileRequests`, inside the application lifecycle cycle.
 `ModelicaExecutionPlugin` consumes the typed `CompileRequested` intent and the
@@ -1198,10 +1218,8 @@ shared admission. Editor-requested Modelica roots use the existing ordered
 source-root worker pipeline and typed lifecycle events; their browser
 authoring-session mirror remains a cooperative page task as described above.
 Other USD preparation keeps its current owner-specific transport or explicit
-synchronous host path. On wasm, native admission rejects CPU work until a Web
-Worker transport exists; terrain cover preparation remains explicit and
-synchronous on that host, and tile bakes retain their explicit browser cache
-path.
+synchronous host path. A page runs its admitted jobs on its own thread, and tile
+bakes there use the browser cache path.
 
 Results are committed only by their owner at a named cycle boundary. Results
 for presentation may be adopted when current and useful. Results that change

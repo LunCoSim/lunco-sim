@@ -378,7 +378,10 @@ fn report_covered_view(
 /// Install first-frame readiness for the windowed application.
 pub(crate) fn install(app: &mut App) {
     use lunco_core::AppSceneExt;
-    app.init_resource::<WindowRenderReceipt>()
+    // The split application also reports these two to its simulation World.
+    app.init_resource::<SceneFrameWait>()
+        .init_resource::<InterfaceDrawn>()
+        .init_resource::<WindowRenderReceipt>()
         .init_scene_resource::<FirstFramePresented>()
         .init_resource::<CoveredViewStallLimit>()
         .add_systems(

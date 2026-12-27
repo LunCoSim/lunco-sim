@@ -1402,7 +1402,6 @@ fn build_world_engine_base(
 ) -> Engine {
     let mut engine = Engine::new();
     engine.on_print(route_world_rhai_print);
-    #[cfg(not(target_arch = "wasm32"))]
     crate::http::register(&mut engine);
     crate::twin_files::register(&mut engine);
     crate::period_totals::register(&mut engine);
@@ -3083,29 +3082,16 @@ fn install_prepared_prelude_on_engine(engine: &mut Engine, prelude: AST) -> Resu
 
 /// Build a complete world engine from the external runtime asset tree.
 ///
-/// Native callers read the same asset paths used by Bevy. Browser callers must
-/// first publish the loaded prelude sources into `ScriptSources`; if they have
-/// not arrived yet this returns a diagnostic instead of evaluating a partial
-/// engine.
+/// The sources are the same files Bevy serves, read through storage.
 pub fn build_world_engine(
     hooks: &lunco_hooks::HookRegistry,
     tools: &lunco_tools::ToolRegistry,
     sources: lunco_assets_runtime::script_source::ScriptSources,
 ) -> Result<Engine, String> {
-    let files = {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let authored = lunco_assets_runtime::scripting::rhai_sources()?;
-            for (id, source) in &authored {
-                sources.insert(id.clone(), source.clone());
-            }
-            prelude_files_from_sources(hooks, &sources)?
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            prelude_files_from_sources(hooks, &sources)?
-        }
-    };
+    for (id, source) in lunco_assets_runtime::scripting::rhai_sources()? {
+        sources.insert(id, source);
+    }
+    let files = prelude_files_from_sources(hooks, &sources)?;
     let mut engine = build_world_engine_base(
         tools,
         sources,

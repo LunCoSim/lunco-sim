@@ -67,6 +67,7 @@ pub struct ExportedTwin {
 struct PendingExports(Vec<Task<Vec<TelemetryEvent>>>);
 
 /// `relative` with `/` separators, as zip entry names and reports use.
+#[cfg(not(target_arch = "wasm32"))]
 fn slashed(relative: &Path) -> String {
     relative
         .components()
@@ -76,6 +77,7 @@ fn slashed(relative: &Path) -> String {
 }
 
 /// Left out of every archive: local state and version control.
+#[cfg(not(target_arch = "wasm32"))]
 fn is_dot_entry(relative: &Path) -> bool {
     relative
         .file_name()
@@ -84,6 +86,7 @@ fn is_dot_entry(relative: &Path) -> bool {
 }
 
 /// The Twin's `.gitignore`, if it has one.
+#[cfg(not(target_arch = "wasm32"))]
 fn twin_gitignore(root: &Path) -> Result<ignore::gitignore::Gitignore, String> {
     let mut builder = ignore::gitignore::GitignoreBuilder::new(root);
     let file = root.join(".gitignore");
@@ -99,6 +102,7 @@ fn twin_gitignore(root: &Path) -> Result<ignore::gitignore::Gitignore, String> {
 
 /// `twin.toml` with each missing `[requires]` entry of `versions` added; the
 /// author's text, comments and entries are kept.
+#[cfg(not(target_arch = "wasm32"))]
 fn with_requires(manifest: &str, versions: &BTreeMap<String, String>) -> Result<String, String> {
     let mut document = manifest
         .parse::<toml_edit::DocumentMut>()
@@ -117,6 +121,7 @@ fn with_requires(manifest: &str, versions: &BTreeMap<String, String>) -> Result<
 }
 
 /// Pack `root` into a zip archive. Entries sit under `folder/`.
+#[cfg(not(target_arch = "wasm32"))]
 fn pack(
     root: &Path,
     folder: &str,
@@ -181,6 +186,17 @@ fn pack(
             excluded,
         },
     ))
+}
+
+/// The browser has no Twin folder to pack.
+#[cfg(target_arch = "wasm32")]
+fn pack(
+    _root: &Path,
+    _folder: &str,
+    _archive: &Path,
+    _versions: &BTreeMap<String, String>,
+) -> Result<(Vec<u8>, ExportedTwin), String> {
+    Err("exporting a Twin needs the desktop app".to_owned())
 }
 
 fn export_warning(name: &str, detail: String) -> TelemetryEvent {

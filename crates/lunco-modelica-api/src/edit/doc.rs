@@ -396,7 +396,7 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn scratch_test_root() -> std::path::PathBuf {
-        use std::time::{SystemTime, UNIX_EPOCH};
+        use web_time::{SystemTime, UNIX_EPOCH};
 
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)

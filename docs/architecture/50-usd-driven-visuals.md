@@ -662,6 +662,11 @@ the depth or look at the face.
 `solid_samples(ray)` gives `solid_m` for each covered sample. A thin, bright volume that ends at a solid
 edge takes the mean over them; `plume.wesl` does.
 
+A browser page draws with WebGL, whose shaders cannot load the scene's depth. There `solid_m` is always
+1e30, the near side of the geometry draws the volume and the depth test hides it behind a solid part. A
+solid part inside the volume does not cut it, a camera inside the volume sees none of it, and
+`volumeResolution` is always full.
+
 Refused, with prim, file and remedy, as `render-shader-stage`: a shader on `outputs:volume` with its own
 `@fragment` or without `light_along`, a shader with `light_along` on `outputs:surface`, and a shader on
 `outputs:surface` that reads the scene's depth. The rule is `validate_shader_stage` in

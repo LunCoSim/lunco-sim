@@ -308,7 +308,9 @@ impl FileStorage {
                 _ => StorageError::Io(error),
             })? {
                 let entry = entry.map_err(StorageError::Io)?;
-                if !entry.file_type().map_err(StorageError::Io)?.is_file() {
+                if is_staging_name(&entry.file_name())
+                    || !entry.file_type().map_err(StorageError::Io)?.is_file()
+                {
                     continue;
                 }
                 let path = entry.path();
@@ -354,6 +356,9 @@ impl FileStorage {
                 _ => StorageError::Io(error),
             })? {
                 let entry = entry.map_err(StorageError::Io)?;
+                if is_staging_name(&entry.file_name()) {
+                    continue;
+                }
                 if cap.is_some() && !entry.file_type().map_err(StorageError::Io)?.is_file() {
                     continue;
                 }
@@ -492,6 +497,25 @@ fn atomic_write_new(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
     commit?;
     cleanup?;
     Ok(())
+}
+
+/// Whether a name is one [`stage_atomic_write`] gives to an unfinished write. A
+/// directory listing leaves these out: such a file is no entry of the store yet,
+/// and its writer, which may be another process, renames it away at any moment.
+#[cfg(not(target_arch = "wasm32"))]
+fn is_staging_name(name: &std::ffi::OsStr) -> bool {
+    let number = |part: Option<&str>| {
+        part.is_some_and(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let Some(name) = name
+        .to_str()
+        .and_then(|name| name.strip_prefix('.'))
+        .and_then(|name| name.strip_suffix(".tmp"))
+    else {
+        return false;
+    };
+    let mut parts = name.rsplitn(3, '.');
+    number(parts.next()) && number(parts.next()) && parts.next().is_some_and(|n| !n.is_empty())
 }
 
 /// Reserve one unique sibling per write and finish its bytes before publishing.
@@ -1284,6 +1308,27 @@ mod tests {
             .read_directory_sync(&StorageHandle::File(root.path().to_path_buf()))
             .unwrap();
         assert_eq!(entries, vec![handle]);
+    }
+
+    /// Another process may be writing into a folder that this one lists.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_listing_leaves_out_unfinished_writes() {
+        let root = tempdir().unwrap();
+        let folder = StorageHandle::File(root.path().to_path_buf());
+        let storage = FileStorage::new();
+        let kept = [".lunco.tmp", ".notes.v2.tmp", "scene.usda"].map(|name| {
+            let path = root.path().join(name);
+            std::fs::write(&path, b"kept").unwrap();
+            StorageHandle::File(path)
+        });
+        stage_atomic_write(&root.path().join("scene.usda"), b"unfinished").unwrap();
+
+        assert_eq!(storage.read_directory_sync(&folder).unwrap(), kept);
+        let bounded = block_on(storage.read_directory_bounded(&folder, 8)).unwrap();
+        assert_eq!(bounded.entries.len(), kept.len());
+        let newest = block_on(storage.read_directory_newest_bounded(&folder, 8)).unwrap();
+        assert_eq!(newest.entries.len(), kept.len());
     }
 
     #[test]

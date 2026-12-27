@@ -10,7 +10,7 @@
 //!   [`LaunchOutcome::Forwarded`] (the caller exits);
 //! - otherwise → bind the socket, become the primary, and report
 //!   [`LaunchOutcome::Primary`] with a [`DeepLinkInbox`] that a Bevy system
-//!   drains into [`PendingConnect`](crate::connection_state::PendingConnect).
+//!   drains into [`NetStatus::link_request`](lunco_core_session::NetStatus::link_request).
 //!
 //! The link is always *staged for confirmation*, never auto-dialed — the prompt
 //! is the user's gate against a planted link (mirrors the in-app native arg path).
@@ -125,13 +125,12 @@ fn primary_inbox(url: Option<String>) -> DeepLinkInbox {
     DeepLinkInbox(Arc::new(Mutex::new(q)))
 }
 
-/// Drain queued deep-link URLs into [`PendingConnect`](crate::connection_state::PendingConnect)
-/// (confirm-gated). Each
-/// parses to an address+digest; the newest wins if several arrive at once. Runs
-/// only when a [`DeepLinkInbox`] was inserted (i.e. [`acquire`] ran).
+/// Drain queued deep-link URLs into the user's confirmation; the newest wins if
+/// several arrive at once. Runs only when a [`DeepLinkInbox`] was inserted (i.e.
+/// [`acquire`] ran).
 pub fn drain_deep_link_inbox(
     inbox: Option<Res<DeepLinkInbox>>,
-    mut pending: ResMut<crate::connection_state::PendingConnect>,
+    mut status: ResMut<lunco_core_session::NetStatus>,
 ) {
     let Some(inbox) = inbox else {
         return;
@@ -140,15 +139,21 @@ pub fn drain_deep_link_inbox(
         return;
     };
     while let Some(url) = q.pop_front() {
-        if let Some(link) = crate::connect_link::parse_native(&url) {
-            info!(
-                "[net] deep link → pending connect to {} (awaiting confirm)",
-                link.address
-            );
-            pending.request = Some(crate::connection_state::PendingConnectRequest {
-                address: link.address,
-                digest: link.digest,
-            });
-        }
+        stage_deep_link(&url, &mut status);
     }
+}
+
+/// Ask this computer's user whether to join what `url` names. A link that names
+/// no server is reported and asks nothing.
+pub(crate) fn stage_deep_link(url: &str, status: &mut lunco_core_session::NetStatus) {
+    let Some(link) = crate::connect_link::parse_native(url) else {
+        warn!("[net] not a connect link: {url}");
+        status.last_error = "The link that was opened names no server to join".to_owned();
+        return;
+    };
+    info!("[net] deep link → asking whether to join {}", link.address);
+    status.link_request = Some(lunco_core_session::ConnectLinkRequest {
+        address: link.address,
+        digest: link.digest,
+    });
 }

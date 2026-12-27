@@ -16,9 +16,11 @@ pub fn run() -> AppExit {
 
     #[cfg(feature = "ui")]
     {
-        let headless = std::env::args().any(|arg| arg == "--no-ui")
-            || std::env::var("LUNCO_NO_UI").is_ok_and(|value| !value.is_empty() && value != "0");
-        if headless {
+        // A browser page always has its window.
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::env::args().any(|arg| arg == "--no-ui")
+            || std::env::var("LUNCO_NO_UI").is_ok_and(|value| !value.is_empty() && value != "0")
+        {
             return lunco_luncosim_runtime::run_headless();
         }
         lunco_luncosim_ui::run_gui()

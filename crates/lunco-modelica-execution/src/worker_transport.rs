@@ -293,6 +293,14 @@ enum LibraryState {
     Ready,
 }
 
+impl LibraryState {
+    /// Whether a worker in this state can compile, given that the page has
+    /// (`retained`) or has not fetched the library.
+    fn compiles(self, retained: bool) -> bool {
+        self == Self::Ready || !retained
+    }
+}
+
 /// Hard ceiling on pool size. Each worker is a full wasm instance + ~source library
 /// copy, so a runaway `max_parallel` setting can't exhaust browser memory.
 const MAX_WORKERS: usize = 8;
@@ -385,12 +393,16 @@ fn post_bytes_to(idx: usize, bytes: &[u8], label: &str) -> Result<(), String> {
 /// `Cargo.lock` + this crate's `src/`). The `lunica_worker` binary links this
 /// same crate, so a worker built from identical source carries an identical id.
 /// A stale worker carries a different one — caught by the boot handshake below.
-pub const WIRE_BUILD_ID: &str = env!("LUNCO_WIRE_BUILD_ID");
+pub const WIRE_BUILD_ID: &str = WIRE_ANNOUNCEMENT.split_at(WIRE_HANDSHAKE_PREFIX.len()).1;
 
-/// Prefix of the plain-string message the worker posts once on boot
-/// (`"LUNCO_WIRE:<id>"`). Deliberately NOT bincode: its framing must survive
-/// the exact `WireMessage` layout drift it exists to detect.
+/// Prefix of [`WIRE_ANNOUNCEMENT`].
 pub const WIRE_HANDSHAKE_PREFIX: &str = "LUNCO_WIRE:";
+
+/// The plain-string message the worker posts once on boot. Deliberately NOT
+/// bincode: its framing must survive the exact `WireMessage` layout drift it
+/// exists to detect. One literal, so `scripts/build_web.sh` can read the id in
+/// both binaries and refuse to ship a mismatched pair.
+pub const WIRE_ANNOUNCEMENT: &str = concat!("LUNCO_WIRE:", env!("LUNCO_WIRE_BUILD_ID"));
 
 thread_local! {
     /// Set true if any worker announced a `WIRE_BUILD_ID` that disagrees with
@@ -1119,9 +1131,10 @@ pub fn pump_commands_to_worker(channels: Res<ModelicaChannels>) {
 /// it — or re-queue it when that worker can't serve it yet.
 ///
 /// The gate is worker 0's OWN [`LibraryState`], mirroring the Fast Run dispatch in
-/// [`assign_and_post_run_fast`]: readiness is a per-worker fact. A command is
-/// sent only when the primary worker has its source library session populated, so a
-/// crash-respawn cannot expose an empty session to Compile or UpdateParameters.
+/// [`assign_and_post_run_fast`]: readiness is a per-worker fact. Once the page has
+/// fetched the source library, a command is sent only when the primary worker has it
+/// in its session, so a crash-respawn cannot expose an empty session to Compile or
+/// UpdateParameters. Until then the library is not needed and nothing waits.
 /// Commands that need no source library (Step / Reset / Despawn) pass through while the
 /// worker is healthy.
 ///
@@ -1149,7 +1162,7 @@ fn post_command_or_queue(cmd: ModelicaCommand) {
         send_command_failure(&cmd, &format!("Modelica worker pipeline failed: {error}"));
         return;
     }
-    if command_needs_library(&cmd) && !primary_library_ready() {
+    if command_needs_library(&cmd) && !primary_can_compile() {
         bevy::log::debug!(
             "[worker_transport] primary worker source library not Ready — queued compile-path command"
         );
@@ -1167,16 +1180,26 @@ fn post_command_or_queue(cmd: ModelicaCommand) {
     }
 }
 
-/// Whether worker 0 — the only worker compile-path traffic is posted to — has
-/// the source library bundle live in its session *right now*.
-fn primary_library_ready() -> bool {
-    let p = pool().lock_or_recover();
-    p.worker_count() > 0 && matches!(p.library.first(), Some(LibraryState::Ready))
+/// Whether the page has fetched the source library, which every worker that
+/// compiles then needs in its session. Without it the source-root registry has
+/// admitted only models that use none of its packages.
+fn library_retained() -> bool {
+    SOURCE_BUNDLE_WIRE.with(|wire| wire.borrow().is_some())
 }
 
-/// Post a Fast Run request to the pool. Gated behind source library install just like
-/// compiles — without source library the worker's compile would emit silent
-/// "unresolved Modelica.*" failures. Once source library is up, the run is assigned to
+/// Whether worker 0 — the only worker compile-path traffic is posted to — can
+/// compile *right now*.
+fn primary_can_compile() -> bool {
+    let retained = library_retained();
+    let p = pool().lock_or_recover();
+    p.worker_count() > 0
+        && p.library
+            .first()
+            .is_some_and(|library| library.compiles(retained))
+}
+
+/// Post a Fast Run request to the pool. Like a compile it waits for the source
+/// library once the page has fetched it. The run is assigned to
 /// a free worker (see [`assign_and_post_run_fast`]).
 pub fn dispatch_run_fast(
     run_id: lunco_experiments::ExperimentId,
@@ -1217,7 +1240,7 @@ pub fn dispatch_run_fast(
         bounds,
         result_limits,
     };
-    if !primary_library_ready() {
+    if !primary_can_compile() {
         // Queue whole-message; worker assignment happens at flush time.
         PENDING_RUN_FAST.with(|q| q.borrow_mut().push(msg));
         return true;
@@ -1240,6 +1263,7 @@ fn assign_and_post_run_fast(run_id: lunco_experiments::ExperimentId, msg: WireMe
             return;
         }
     };
+    let retained = library_retained();
     let mut p = pool().lock_or_recover();
     let n = p.worker_count();
     if n == 0 {
@@ -1248,7 +1272,8 @@ fn assign_and_post_run_fast(run_id: lunco_experiments::ExperimentId, msg: WireMe
         return;
     }
     // Prefer a free, source library-`Ready` worker that isn't the primary (1..n), else the
-    // primary. A worker is eligible only when its source library is `Ready`: that skips
+    // primary. Once the page has the library, a worker is eligible only when
+    // its own copy is `Ready`: that skips
     // `Absent`/`Decoding` secondaries (seeded only after worker 0 finishes the
     // boot decode — until then their session is empty and a compile/run would
     // fail with unresolved `Modelica.*`) AND recycle-respawn re-seeds (a
@@ -1258,12 +1283,12 @@ fn assign_and_post_run_fast(run_id: lunco_experiments::ExperimentId, msg: WireMe
     let ready_free = |p: &WorkerPool| {
         (1..n)
             .chain(std::iter::once(0))
-            .find(|&i| p.running[i].is_none() && p.library[i] == LibraryState::Ready)
+            .find(|&i| p.running[i].is_none() && p.library[i].compiles(retained))
     };
     let chosen = ready_free(&p).or_else(|| {
         (1..n)
             .chain(std::iter::once(0))
-            .find(|&i| p.library[i] == LibraryState::Ready)
+            .find(|&i| p.library[i].compiles(retained))
     });
     let Some(idx) = chosen else {
         // No source library-`Ready` worker right now — e.g. worker 0 mid-recycle re-decode.
@@ -1413,8 +1438,8 @@ thread_local! {
     /// visible error instead of being retried or silently reparsed.
     static PIPELINE_FAILURE: std::cell::RefCell<Option<String>> =
         const { std::cell::RefCell::new(None) };
-    // Commands that need source library resolved (Compile and UpdateParameters) queue
-    // until the primary worker is Ready.
+    // Compile-path commands queue until the primary worker has the source
+    // library the page fetched.
     static PENDING_COMMANDS: std::cell::RefCell<Vec<ModelicaCommand>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -1458,9 +1483,8 @@ fn fail_preparation_requests(error: &str) {
     }
 }
 
-/// Commands that depend on a populated source library index in the worker (compile-path
-/// commands). Sent before source library install lands → silent "unresolved Modelica.*"
-/// failures. Gate them; drain on the worker's source library-ready event.
+/// Compile-path commands, which read the source library in the worker's session.
+/// A page that fetched it holds them until the worker reports it ready.
 fn command_needs_library(cmd: &ModelicaCommand) -> bool {
     matches!(
         cmd,

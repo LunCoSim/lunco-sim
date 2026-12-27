@@ -505,10 +505,12 @@ impl Plugin for LunCoSimSimulationPlugin {
             lunco_modelica_execution::ModelicaExecutionPlugin,
             lunco_fmi::FmiPlugin,
         ));
-        // The native source library is provisioned beside the engine that
-        // compiles from it.
+        // The source library is provisioned beside the engine that compiles
+        // from it.
         #[cfg(not(target_arch = "wasm32"))]
         app.add_plugins(lunco_modelica_assets::native_library::NativeLibraryIndexerPlugin);
+        #[cfg(target_arch = "wasm32")]
+        app.add_plugins(lunco_modelica_assets::web_library::WebLibraryPlugin);
         // Both native hosts service receipt owners in this explicit order.
         // Readiness wakes the host; each owner still validates its transaction.
         #[cfg(not(target_arch = "wasm32"))]
@@ -722,7 +724,10 @@ mod host_service_tests {
     /// host's service, and the lease that keeps the worker registered.
     fn host(
         serviced: bool,
-    ) -> (App, lunco_core_runtime::completion_readiness::SimulationCompletionLease) {
+    ) -> (
+        App,
+        lunco_core_runtime::completion_readiness::SimulationCompletionLease,
+    ) {
         let (ask_tx, ask_rx) = crossbeam_channel::unbounded::<()>();
         let (answer_tx, answer_rx) = crossbeam_channel::unbounded::<()>();
         std::thread::spawn(move || {
@@ -768,11 +773,15 @@ mod host_service_tests {
     }
 
     fn awaits_its_model(app: &App) -> bool {
-        app.world().resource::<lunco_core_runtime::SimulationBarrier>().held
+        app.world()
+            .resource::<lunco_core_runtime::SimulationBarrier>()
+            .held
     }
 
     /// The cycles one update runs of a grant of three under a held clock.
-    fn cycles_in_the_update_after_a_grant(serviced: bool) -> (u32, lunco_time::RecordingClockState) {
+    fn cycles_in_the_update_after_a_grant(
+        serviced: bool,
+    ) -> (u32, lunco_time::RecordingClockState) {
         let (mut app, _lease) = host(serviced);
         app.world_mut()
             .trigger(lunco_time::HoldRecordingClock { held: true });
@@ -785,14 +794,19 @@ mod host_service_tests {
         app.update();
         (
             asked(&app) - before,
-            app.world().resource::<lunco_time::RecordingClockState>().clone(),
+            app.world()
+                .resource::<lunco_time::RecordingClockState>()
+                .clone(),
         )
     }
 
     #[test]
     fn a_granted_interval_is_stepped_and_settled_in_one_update_while_a_model_answers() {
         let (cycles, state) = cycles_in_the_update_after_a_grant(false);
-        assert_eq!(cycles, 1, "the fixed runner stops at the first step that awaits its model");
+        assert_eq!(
+            cycles, 1,
+            "the fixed runner stops at the first step that awaits its model"
+        );
         assert_eq!(
             state.waits_for,
             Some(lunco_time::RecordingClockWait::Participant)
@@ -1102,6 +1116,7 @@ mod ground_collider_gate_tests {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct LunCoSimHeadlessPlugin {
     /// Host execution policy. Max-speed mode uses an explicit fixed duration
     /// and a zero-wait runner; realtime mode remains wall-clock paced.
@@ -1116,6 +1131,7 @@ pub struct LunCoSimHeadlessPlugin {
 /// clock. In headless max-speed mode this runner also installs the fixed
 /// duration that the mode promises. Realtime restores automatic wall-clock
 /// sampling when a live command switches back.
+#[cfg(not(target_arch = "wasm32"))]
 fn install_dynamic_headless_runner(app: &mut App) {
     // A headless host waits for receipts within the ordinary service deadline
     // (`service_admitted_simulation`), without repeating lifecycle and UI-free
@@ -1201,6 +1217,7 @@ fn install_dynamic_headless_runner(app: &mut App) {
 /// is also the simulation thread of a windowed run, and the offscreen
 /// recorder. A World that draws an interactive window does not set it; its
 /// main thread services ready work only.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Resource, Default)]
 pub struct HostAwaitsReceipts;
 
@@ -1216,6 +1233,7 @@ pub struct HostAwaitsReceipts;
 /// schedules and its publication to the window, and an update ends settled
 /// or at its deadline. A recorder's grant of the held clock is stepped and
 /// settled in the update that applies it, with no rule of its own.
+#[cfg(not(target_arch = "wasm32"))]
 fn service_admitted_simulation(world: &mut World) {
     if !world.contains_resource::<HostAwaitsReceipts>() {
         return;
@@ -1249,6 +1267,7 @@ fn service_admitted_simulation(world: &mut World) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for LunCoSimHeadlessPlugin {
     fn default() -> Self {
         Self {
@@ -1257,6 +1276,7 @@ impl Default for LunCoSimHeadlessPlugin {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Plugin for LunCoSimHeadlessPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(self.execution_mode);

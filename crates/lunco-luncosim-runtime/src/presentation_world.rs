@@ -52,9 +52,10 @@
 //!   messages before the snapshot ring. A tick of a scene generation not yet
 //!   followed is skipped, never presented on the previous scene.
 
+use bevy::platform::time::Instant;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use crossbeam_queue::ArrayQueue;
@@ -3076,6 +3077,10 @@ fn report_presentation_status(world: &mut World) {
 /// it: whichever thread steps this App, the GUI's main loop or the scene-test
 /// presentation thread, blocks for the stall. The status reports the stall
 /// while it lasts.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "only the desktop application splits its Worlds"
+)]
 fn serve_requested_stall(world: &mut World) {
     let Some(stall) = world.resource_mut::<RequestedStall>().0.take() else {
         return;
@@ -3571,11 +3576,13 @@ impl FeedFollower {
 
 /// A [`PresentationWorld`] stepped on its own thread at a fixed wall-clock
 /// cadence. Dropping it stops and joins the thread.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct PresentationThread {
     stop: Option<Sender<()>>,
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl PresentationThread {
     /// Build the presentation World on a new thread and step it once per
     /// `update_duration` of wall-clock time until the feed closes or the
@@ -3629,6 +3636,7 @@ impl PresentationThread {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for PresentationThread {
     fn drop(&mut self) {
         drop(self.stop.take());

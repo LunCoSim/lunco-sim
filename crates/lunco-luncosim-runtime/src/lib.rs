@@ -18,16 +18,19 @@ use lunco_usd_bevy_stage::read::UsdReadObject;
 
 mod logged_warnings;
 mod presentation_world;
+#[cfg(not(target_arch = "wasm32"))]
 mod simulation_thread;
+#[cfg(not(target_arch = "wasm32"))]
 pub use simulation_thread::SimulationThread;
 mod save_scenario;
+#[cfg(not(target_arch = "wasm32"))]
+pub use presentation_world::PresentationThread;
 pub use presentation_world::{
     InterfaceDrawn, LivePose, MirroredBody, PresentationFeed, PresentationLink, PresentationPlugin,
-    PresentationStep, PresentationThread, PresentationWorld, PresentationWorldStatus,
-    ProjectedBodyPoses, SceneFrameWait, SignalDemandSettings, SimulationEnd, SimulationReady,
-    StallPresentationWorld, add_presentation, forward_event_projection_to_presentation,
-    forward_event_to_presentation, forward_live_pose_to_presentation,
-    forward_message_to_presentation, install_presentation_feed,
+    PresentationStep, PresentationWorld, PresentationWorldStatus, ProjectedBodyPoses,
+    SceneFrameWait, SignalDemandSettings, SimulationEnd, SimulationReady, StallPresentationWorld,
+    add_presentation, forward_event_projection_to_presentation, forward_event_to_presentation,
+    forward_live_pose_to_presentation, forward_message_to_presentation, install_presentation_feed,
     mirror_component_copy_to_presentation, mirror_component_to_presentation,
     mirror_documents_to_presentation, mirror_exposures_to_presentation,
     mirror_modelica_rows_to_presentation, mirror_ports_to_presentation,
@@ -553,6 +556,7 @@ fn require_hosted_twin_uuid(args: &[String]) -> Result<(), String> {
 
 /// Build the production headless simulation app with an optional fixed
 /// compute-pool size and an explicit startup scene.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn build_headless_app_with_scene(
     compute_threads: Option<usize>,
     startup_scene: Option<String>,
@@ -566,6 +570,7 @@ pub fn build_headless_app_with_scene(
 /// owns the logger, the panic hook, the task pools and the Twin mount
 /// registry `twin_roots`, and presents it. `settings` is the window's
 /// [`lunco_settings::Settings::shared`] handle.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn build_secondary_headless_app(
     startup_scene: Option<String>,
     twin_roots: lunco_assets_core::TwinRoots,
@@ -577,6 +582,7 @@ pub fn build_secondary_headless_app(
     Ok(app)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn add_headless_simulation(
     app: &mut App,
     startup_scene: Option<String>,
@@ -593,6 +599,7 @@ fn add_headless_simulation(
 /// Build the production headless app with an optional fixed compute-pool size.
 /// The returned app has no schedule runner, allowing deterministic scene tests
 /// to install their own clock and loop.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn build_headless_app_with_threads(compute_threads: Option<usize>) -> std::io::Result<App> {
     let args: Vec<String> = std::env::args().collect();
     let scene_loading_cli = lunco_workspace::scene_settings::parse_scene_loading_cli(&args)
@@ -608,6 +615,7 @@ pub fn build_headless_app_with_threads(compute_threads: Option<usize>) -> std::i
 }
 
 /// Build the normal headless app with the production schedule runner.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn build_headless_app() -> std::io::Result<App> {
     let mut app = build_headless_app_with_threads(Some(1))?;
     app.add_plugins(lunco_luncosim_simulation::LunCoSimHeadlessPlugin::default());
@@ -664,6 +672,7 @@ pub fn launch_build() -> lunco_luncosim_core::launch_options::Build {
 
 /// Run the production headless server. The launcher has checked the command
 /// line and answered `--help` and `--version` before it calls this.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_headless() -> lunco_luncosim_core::AppExit {
     let args: Vec<String> = std::env::args().collect();
     let mode = if args.iter().any(|arg| arg == "--headless-max-speed") {

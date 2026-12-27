@@ -18,13 +18,11 @@ use lunco_assets_runtime::library::{LibraryLoadPhase, LibraryLoadState};
 use lunco_core::{Command, on_command, register_commands};
 use lunco_modelica_index::visual_diagram::LIBRARY_INDEX_FILE_NAME;
 use lunco_modelica_library::source_library::PARSED_LIBRARY_BUNDLE_FILE_NAME;
-use lunco_modelica_source_roots::{
-    LIBRARY_ROOT_ID, LibraryEditorIndexState, LibraryInventory, SourceRootRegistry,
-};
+use lunco_modelica_source_roots::{LibraryEditorIndexState, LibraryInventory, SourceRootRegistry};
+
+use crate::inventory::{provided_packages, requested_library};
 
 const NATIVE_LIBRARY_DATASET_ID: &str = "engine/modelica/library";
-/// Manifest key that lists the top-level packages a library dataset installs.
-const PROVIDED_PACKAGES_KEY: &str = "provides";
 
 /// Whether the parsed sources, which the compiler reads, are present in their
 /// current layout.
@@ -394,38 +392,29 @@ fn publish_library_inventory(
     let dataset = registry
         .as_ref()
         .and_then(|registry| registry.entry(NATIVE_LIBRARY_DATASET_ID));
-    let library = match &*state {
-        LibraryLoadState::Failed(error) => LibraryInventory::Failed(error.clone()),
-        LibraryLoadState::Ready { .. } if roots.roots.contains_key(LIBRARY_ROOT_ID) => {
+    let library = requested_library(&state, &roots).unwrap_or_else(|| match (&registry, dataset) {
+        (None, _) => LibraryInventory::Settled,
+        (Some(registry), None) if registry.is_scope_scanned(&DatasetScope::Engine) => {
             LibraryInventory::Settled
         }
-        LibraryLoadState::Ready { .. } | LibraryLoadState::Loading { .. } => {
-            LibraryInventory::Pending
+        (_, Some(entry)) if matches!(entry.state, DatasetState::Cancelled) => {
+            LibraryInventory::Failed("its download was cancelled".to_owned())
         }
-        LibraryLoadState::NotStarted => match (&registry, dataset) {
-            (None, _) => LibraryInventory::Settled,
-            (Some(registry), None) if registry.is_scope_scanned(&DatasetScope::Engine) => {
-                LibraryInventory::Settled
-            }
-            (_, Some(entry)) if matches!(entry.state, DatasetState::Cancelled) => {
-                LibraryInventory::Failed("its download was cancelled".to_owned())
-            }
-            (_, Some(entry))
-                if matches!(entry.state, DatasetState::Missing) && provisioning.is_none() =>
-            {
-                LibraryInventory::Failed(
-                    "it is not on this computer and this run may not download it; \
-                     add --datasets to allow that"
-                        .to_owned(),
-                )
-            }
-            (_, Some(entry)) if matches!(entry.state, DatasetState::Missing) => {
-                LibraryInventory::Installable(provided_packages(entry))
-            }
-            // Its declaration or its new state arrives in a later update.
-            _ => LibraryInventory::Pending,
-        },
-    };
+        (_, Some(entry))
+            if matches!(entry.state, DatasetState::Missing) && provisioning.is_none() =>
+        {
+            LibraryInventory::Failed(
+                "it is not on this computer and this run may not download it; \
+                 add --datasets to allow that"
+                    .to_owned(),
+            )
+        }
+        (_, Some(entry)) if matches!(entry.state, DatasetState::Missing) => {
+            LibraryInventory::Installable(provided_packages(&entry.spec))
+        }
+        // Its declaration or its new state arrives in a later update.
+        _ => LibraryInventory::Pending,
+    });
     if *roots.library() != library {
         roots.set_library(library);
     }
@@ -446,20 +435,6 @@ fn publish_library_inventory(
             ));
         }
     }
-}
-
-fn provided_packages(
-    entry: &lunco_assets_datasets::DatasetEntry,
-) -> std::collections::BTreeSet<String> {
-    entry
-        .spec
-        .extra
-        .get(PROVIDED_PACKAGES_KEY)
-        .and_then(|value| value.as_array())
-        .into_iter()
-        .flatten()
-        .filter_map(|value| value.as_str().map(str::to_owned))
-        .collect()
 }
 
 register_commands!(on_rebuild_modelica_library_index);

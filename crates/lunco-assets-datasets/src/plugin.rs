@@ -383,7 +383,6 @@ fn on_twin_closed(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn live_dataset_scopes(
     roots: &lunco_assets_core::TwinRoots,
     workspace: Option<&lunco_workspace::WorkspaceResource>,

@@ -14,6 +14,10 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher;
 use std::path::Path;
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a build script runs on the build machine"
+)]
 fn hash_file(path: &Path, hasher: &mut DefaultHasher) {
     println!("cargo:rerun-if-changed={}", path.display());
     let bytes = std::fs::read(path)

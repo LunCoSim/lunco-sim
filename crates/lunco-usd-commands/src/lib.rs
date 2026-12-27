@@ -2791,7 +2791,6 @@ fn validate_view_attribute_types(document: &UsdDocument, ops: &[UsdOp]) -> Resul
     Ok(())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn document_composition_context(
     world: &World,
     doc: DocumentId,
@@ -2822,7 +2821,6 @@ fn document_composition_context(
 
 /// The identity and asset roots the layer file at `absolute_path` composes
 /// with, inside `twin` when that Twin owns the file.
-#[cfg(not(target_arch = "wasm32"))]
 fn file_composition_context(
     world: &World,
     twin: Option<&lunco_twin::Twin>,
@@ -4263,7 +4261,7 @@ mod tests {
 /// document is composed again at most every few seconds, so a source that keeps changing cannot stall every frame.
 fn warm_authoring_stages(
     world: &mut World,
-    mut attempts: Local<HashMap<DocumentId, std::time::Instant>>,
+    mut attempts: Local<HashMap<DocumentId, bevy::platform::time::Instant>>,
 ) {
     const RETRY: std::time::Duration = std::time::Duration::from_secs(5);
     let Some(scenes) = world.get_resource::<lunco_usd_bevy_twin::DocBackedTwinScenes>() else {
@@ -4281,7 +4279,7 @@ fn warm_authoring_stages(
         }
         if let Err(error) = refresh_authoring_recipe(world, doc) {
             bevy::log::warn!("[usd] document {doc} is not composed ahead of edits: {error}");
-            attempts.insert(doc, std::time::Instant::now());
+            attempts.insert(doc, bevy::platform::time::Instant::now());
             continue;
         }
         let Some(host) = world.resource::<DocumentRegistry<UsdDocument>>().host(doc) else {
@@ -4290,7 +4288,7 @@ fn warm_authoring_stages(
         if host.document().authoring_stage_is_warm() {
             continue;
         }
-        attempts.insert(doc, std::time::Instant::now());
+        attempts.insert(doc, bevy::platform::time::Instant::now());
         let _span = bevy::log::info_span!("usd_warm_authoring_stage").entered();
         if let Err(error) = host.document().with_authoring_stage(|_| ()) {
             bevy::log::warn!("[usd] document {doc} is not composed ahead of edits: {error}");

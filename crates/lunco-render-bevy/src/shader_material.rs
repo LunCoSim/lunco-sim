@@ -349,8 +349,10 @@ pub struct ShaderKey {
 
 impl From<&ShaderMaterial> for ShaderKey {
     fn from(m: &ShaderMaterial) -> Self {
-        // Only the sorted transparent phase has a place for the small image.
-        let reducible = m.volume_stage.is_some()
+        // Only the sorted transparent phase has a place for the small image. It has
+        // no depth to test, which a page needs (see `WEBGL`).
+        let reducible = !WEBGL
+            && m.volume_stage.is_some()
             && matches!(
                 m.alpha_mode,
                 AlphaMode::Blend | AlphaMode::Premultiplied | AlphaMode::Add
@@ -402,25 +404,34 @@ fn validate_filterable_image(
     Ok(())
 }
 
+/// A page draws with WebGL, and Bevy defines `WEBGL2` for its shaders. One draw
+/// gets sixteen textures there, of which Bevy's view uses up to six, so a page
+/// leaves out the maps marked `true` in the last column of [`material_textures`]
+/// and `WEBGL2` removes the layers that read them. A shader cannot load the
+/// scene's depth either, so there the near side of a volume draws it and the depth
+/// test decides: a solid part inside does not cut it, and a camera inside sees none.
+const WEBGL: bool = cfg!(target_arch = "wasm32");
+
 // One table supplies both the layout and the texture resources.
+// Binding, material field, filterable, left out with WebGL.
 macro_rules! material_textures {
     ($visit:ident) => {
         $visit! {
-            (1, height_map, false),
-            (2, albedo_map, true),
-            (4, mineral_map, true),
-            (6, surface_map, true),
-            (8, normal_map, true),
-            (10, shadow_cache, true),
-            (12, continuation_albedo_map, true),
-            (14, continuation_surface_map, true),
-            (16, surface_annotations, false),
-            (17, detail_albedo_map, true),
-            (19, detail_normal_map, true),
-            (21, detail_surface_map, true),
-            (23, displacement_map, true),
-            (25, regional_albedo_map, true),
-            (27, terrain_relief_map, true),
+            (1, height_map, false, false),
+            (2, albedo_map, true, false),
+            (4, mineral_map, true, true),
+            (6, surface_map, true, false),
+            (8, normal_map, true, false),
+            (10, shadow_cache, true, false),
+            (12, continuation_albedo_map, true, true),
+            (14, continuation_surface_map, true, true),
+            (16, surface_annotations, false, false),
+            (17, detail_albedo_map, true, false),
+            (19, detail_normal_map, true, false),
+            (21, detail_surface_map, true, false),
+            (23, displacement_map, true, false),
+            (25, regional_albedo_map, true, true),
+            (27, terrain_relief_map, true, true),
         }
     };
 }
@@ -484,19 +495,21 @@ impl AsBindGroup for ShaderMaterial {
         output: &mut BindGroupBuilder,
     ) -> Result<(), AsBindGroupError> {
         macro_rules! bind_textures {
-            ($(($binding:literal, $field:ident, $filterable:literal),)*) => {
+            ($(($binding:literal, $field:ident, $filterable:literal, $optional:literal),)*) => {
                 $(
-                    let image = image_for_binding(self.$field.as_ref(), images, &fallback.d2)?;
-                    if $filterable {
-                        validate_filterable_image(image, $binding, render_device)?;
+                    if !(WEBGL && $optional) {
+                        let image = image_for_binding(self.$field.as_ref(), images, &fallback.d2)?;
+                        if $filterable {
+                            validate_filterable_image(image, $binding, render_device)?;
+                        }
+                        output.binding_resources.push((
+                            $binding,
+                            UnpreparedBindingResource::TextureView(
+                                TextureViewDimension::D2,
+                                image.texture_view.clone(),
+                            ),
+                        ));
                     }
-                    output.binding_resources.push((
-                        $binding,
-                        UnpreparedBindingResource::TextureView(
-                            TextureViewDimension::D2,
-                            image.texture_view.clone(),
-                        ),
-                    ));
                 )*
             };
         }
@@ -557,18 +570,20 @@ impl AsBindGroup for ShaderMaterial {
             count: None,
         }];
         macro_rules! texture_layout {
-            ($(($binding:literal, $field:ident, $filterable:literal),)*) => {
+            ($(($binding:literal, $field:ident, $filterable:literal, $optional:literal),)*) => {
                 $(
-                    entries.push(BindGroupLayoutEntry {
-                        binding: $binding,
-                        visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
-                        ty: BindingType::Texture {
-                            sample_type: TextureSampleType::Float { filterable: $filterable },
-                            view_dimension: TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: None,
-                    });
+                    if !(WEBGL && $optional) {
+                        entries.push(BindGroupLayoutEntry {
+                            binding: $binding,
+                            visibility: ShaderStages::VERTEX | ShaderStages::FRAGMENT,
+                            ty: BindingType::Texture {
+                                sample_type: TextureSampleType::Float { filterable: $filterable },
+                                view_dimension: TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        });
+                    }
                 )*
             };
         }
@@ -619,7 +634,11 @@ impl Material for ShaderMaterial {
             descriptor.primitive.cull_mode = None;
         }
         if !is_prepass {
-            if key.bind_group_data.volume {
+            if key.bind_group_data.volume && WEBGL {
+                if let Some(depth) = descriptor.depth_stencil.as_mut() {
+                    depth.depth_write_enabled = Some(false);
+                }
+            } else if key.bind_group_data.volume {
                 // The far side of the geometry draws the volume, once for each
                 // pixel, also with the camera inside. It can lie behind a solid
                 // part that the volume is in front of, so the ray ends at the

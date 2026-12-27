@@ -88,7 +88,10 @@ pub fn present_runtime_objects(world: &mut World, presented: PresentedRuntimeObj
     if presented.drawn.is_empty() {
         return;
     }
-    let Some(root) = world.resource::<ApiEntityRegistry>().resolve(&presented.root) else {
+    let Some(root) = world
+        .resource::<ApiEntityRegistry>()
+        .resolve(&presented.root)
+    else {
         warn!(
             "Runtime objects cannot be drawn: their scene root {:?} is not presented",
             presented.root
@@ -170,7 +173,8 @@ struct PreparedObject {
     gid: GlobalEntityId,
 }
 
-fn root_for_document(world: &World, doc: DocumentId) -> Result<Entity, String> {
+/// The mounted scene root of `doc`, or the only mounted one without a document.
+fn mounted_root(world: &World, doc: Option<DocumentId>) -> Result<Entity, String> {
     let roots = world
         .get_resource::<SceneMountState>()
         .ok_or("Scene mount state unavailable")?;
@@ -179,14 +183,16 @@ fn root_for_document(world: &World, doc: DocumentId) -> Result<Entity, String> {
         .ok_or("Scene document ownership unavailable")?;
     let mut matching = roots.roots().filter(|root| {
         world.get::<UsdPrimPath>(*root).is_some_and(|prim| {
-            lunco_usd_bevy_twin::scene_document_for(backed, prim.stage_handle.id()) == Some(doc)
+            doc.is_none_or(|doc| {
+                lunco_usd_bevy_twin::scene_document_for(backed, prim.stage_handle.id()) == Some(doc)
+            })
         })
     });
     let root = matching
         .next()
-        .ok_or("Document has no current mounted scene")?;
+        .ok_or("No scene is mounted for these runtime objects")?;
     if matching.next().is_some() {
-        return Err("Document has ambiguous mounted roots".into());
+        return Err("Several mounted scenes match these runtime objects".into());
     }
     Ok(root)
 }
@@ -240,17 +246,18 @@ fn prepare(
         .ok_or("Mounted root has no USD source")?
         .stage_handle
         .id();
-    let doc = DocumentId::new(command.doc_id);
-    let generation = world.get_resource::<lunco_doc_bevy::DocumentRegistry<lunco_usd_document::document::UsdDocument>>()
+    if let Some(doc) = command.doc_id.map(DocumentId::new) {
+        let generation = world.get_resource::<lunco_doc_bevy::DocumentRegistry<lunco_usd_document::document::UsdDocument>>()
         .and_then(|registry| registry.host(doc)).ok_or("Runtime object source document is closed")?.generation();
-    if world
-        .resource::<DocBackedTwinScenes>()
-        .applied_stage_generation(doc, stage)
-        != Some(generation)
-    {
-        return Err(
-            "Runtime object preparation requires the current mounted document revision".into(),
-        );
+        if world
+            .resource::<DocBackedTwinScenes>()
+            .applied_stage_generation(doc, stage)
+            != Some(generation)
+        {
+            return Err(
+                "Runtime object preparation requires the current mounted document revision".into(),
+            );
+        }
     }
     let mut spatial: SystemState<(
         Query<&ChildOf>,
@@ -399,15 +406,16 @@ fn replace(world: &mut World, command: ReplaceRuntimeObjects) -> Result<Ack, Str
     if !valid_key(&command.group) || command.objects.len() > 4096 {
         return Err("Invalid runtime object group or object count".into());
     }
-    if world
-        .resource::<lunco_core_session::NetworkRole>()
-        .is_networked()
+    // Objects without physics are this computer's drawing; bodies would differ
+    // between the peers of a session.
+    if command.objects.iter().any(|object| object.collider)
+        && world
+            .resource::<lunco_core_session::NetworkRole>()
+            .is_networked()
     {
-        return Err(
-            "Generated runtime object groups currently require a standalone session".into(),
-        );
+        return Err("Runtime objects with physics require a standalone session".into());
     }
-    let root = root_for_document(world, DocumentId::new(command.doc_id))?;
+    let root = mounted_root(world, command.doc_id.map(DocumentId::new))?;
     let sequence = next_sequence(world)?;
     let prepared = prepare(world, root, &command, sequence)?;
     let existing = group_members(world, root, &command.group);
@@ -579,7 +587,7 @@ impl ApiQueryProvider for RuntimeObjectsQuery {
             name: self.name().into(),
             description: Some("Read the current live objects and full dimensions of a mounted document's named runtime group.".into()),
             parameters: Some(vec![
-                ApiQueryParameterSchema { name: "doc_id".into(), type_name: "u64".into(), required: true, description: "Owning mounted USD document identity".into(), allowed_values: None },
+                ApiQueryParameterSchema { name: "doc_id".into(), type_name: "u64".into(), required: false, description: "Owning mounted USD document identity; without one, the scene mounted now".into(), allowed_values: None },
                 ApiQueryParameterSchema { name: "group".into(), type_name: "string".into(), required: true, description: "Runtime object group key".into(), allowed_values: None },
             ]),
             exactly_one_of: vec![],
@@ -587,12 +595,7 @@ impl ApiQueryProvider for RuntimeObjectsQuery {
         }
     }
     fn execute(&self, world: &World, params: &ApiValue) -> lunco_api::ApiQueryResult {
-        let doc = api_param_u64(params, "doc_id").ok_or_else(|| {
-            lunco_api::ApiQueryError::new(
-                ApiErrorCode::DeserializationError,
-                "QueryRuntimeObjects requires doc_id",
-            )
-        })?;
+        let doc = api_param_u64(params, "doc_id").map(DocumentId::new);
         let group = api_param_str(params, "group")
             .filter(|name| valid_key(name))
             .ok_or_else(|| {
@@ -601,7 +604,7 @@ impl ApiQueryProvider for RuntimeObjectsQuery {
                     "QueryRuntimeObjects requires a valid group",
                 )
             })?;
-        let root = root_for_document(world, DocumentId::new(doc))
+        let root = mounted_root(world, doc)
             .map_err(|error| lunco_api::ApiQueryError::new(ApiErrorCode::CommandRejected, error))?;
         let members = group_members(world, root, group);
         let entities = ApiValue::map(

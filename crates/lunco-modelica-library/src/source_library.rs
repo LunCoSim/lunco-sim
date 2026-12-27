@@ -704,7 +704,7 @@ fn drive_web_library_index(mut state: ResMut<LibraryEditorIndexState>) {
     }
 }
 
-/// Web: a Settings action requests one explicit async source library fetch.
+/// Web: a request starts one async source library fetch.
 #[cfg(target_arch = "wasm32")]
 fn kick_web_library_fetcher(
     slot: Res<LibraryLoadSlot>,
@@ -732,8 +732,8 @@ fn kick_web_library_fetcher(
 /// Plugin that owns source-library asset loading. Add once during app build.
 pub struct SourceLibraryPlugin;
 
-/// Web-only user intent for the source library bundle fetcher. Native download
-/// requests remain owned by the generic dataset registry and data panel.
+/// Web-only request to fetch the source library bundle, from the user or for a
+/// model that needs it. Native download requests remain owned by the generic dataset registry and data panel.
 #[cfg(target_arch = "wasm32")]
 #[derive(Event, Clone, Copy, Debug)]
 pub enum LibraryInstallAction {
@@ -886,8 +886,8 @@ impl Plugin for SourceLibraryPlugin {
             // Modelica in it. `parsed_source_bundle` loads lazily at first lookup.
         }
 
-        // Web: create the dormant fetch slot. The Settings menu inserts an
-        // explicit request; until then no network task is started.
+        // Web: create the dormant fetch slot. No network task starts before a
+        // `LibraryInstallAction`.
         #[cfg(target_arch = "wasm32")]
         {
             let slot: SharedSlot = Arc::new(Mutex::new(SlotInner::default()));

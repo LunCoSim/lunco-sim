@@ -12,8 +12,8 @@
 # `.github/workflows/tests.yml`. The wasm-portability bans (`std::fs::*`,
 # `std::thread::spawn`, `std::time::Instant::now`) live in
 # `ci/wasm-lint/clippy.toml`, for a clippy run with
-# `CLIPPY_CONF_DIR=ci/wasm-lint` and `--target wasm32-unknown-unknown`. No
-# workflow makes that run while the web target is deferred.
+# `CLIPPY_CONF_DIR=ci/wasm-lint` and `--target wasm32-unknown-unknown`:
+# `scripts/check_wasm.sh`, every night in the `browser-build` job.
 #
 # Why the split — this is the whole reason clippy was unusable here. Those three
 # bans exist to catch code that compiles on native and then no-ops or panics in

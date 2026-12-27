@@ -26,6 +26,8 @@ The gate checks, through each peer's own API:
   behind the host;
 - a rover its driver leaves is parked on both peers, and a client that takes it
   back with the throttle alone knows that its brake is still on;
+- an input the client sends before the host has confirmed its control is refused
+  with that reason, or acts; it is never accepted and lost;
 - a loose rock the client's rover pushes gives way on the client as it does on
   the host: the rover comes no closer to the rock's centre than on the host,
   both peers have the rover at the same place afterwards, and the client then
@@ -708,6 +710,27 @@ def check_twin_without_uuid(host_api: int, client_api: int, session_port: int, a
     print("  reported as an error; the connected client has the scene once the UUID is added")
 
 
+def early_input_is_refused(client: ProductionSession, rover: int, producer: int) -> None:
+    """An input sent before the host has confirmed the control it needs is refused, not lost."""
+    answers = []
+    for attempt in range(5):
+        execute(client, "AcquireControl", target=rover, bind_camera=False)
+        try:
+            execute(client, "SetPorts", target=rover, writes=[["brake", 0.0], ["throttle", 0.2]], producer_id=producer)
+            refused = False
+        except RuntimeError as error:
+            if "has not confirmed" not in str(error):
+                raise RuntimeError("an early input was refused for another reason") from error
+            refused = True
+        if not refused:
+            wait_until("the accepted input to act on the client",
+                       lambda: command_inputs(client, rover)["throttle"] == 0.2, 2)
+        answers.append("refused" if refused else "acts")
+        execute(client, "ReleaseControlClaim", target=rover)
+        time.sleep(0.7)
+    print(f"  an input sent at once after the request for control: {', '.join(answers)}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", type=int, default=4621,
@@ -796,6 +819,11 @@ def main() -> None:
             if os.name == "posix":
                 freeze_while_driving(host, client, comet, 7006)
             leave_and_retake(host, client, comet, 7008)
+            execute(client, "ReleaseControlClaim", target=comet)
+            time.sleep(0.5)
+            early_input_is_refused(client, comet, 7009)
+            execute(client, "AcquireControl", target=comet, bind_camera=False)
+            time.sleep(0.5)
             rock = entity_id(host, PUSHED_ROCK, "component")
             push_and_compare(host, client, comet, rock, 7004)
 

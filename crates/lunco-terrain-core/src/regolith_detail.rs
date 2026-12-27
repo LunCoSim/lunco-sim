@@ -539,6 +539,10 @@ fn horizon_fields(height: &[f64], n: usize, texel: f64) -> Vec<[f64; 3]> {
         return out;
     }
     let rows_per_worker = n.div_ceil(workers);
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a page has one worker and returned above"
+    )]
     std::thread::scope(|scope| {
         for (index, chunk) in out.chunks_mut(rows_per_worker * n).enumerate() {
             let occlude_rows = &occlude_rows;

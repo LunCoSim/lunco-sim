@@ -16,11 +16,23 @@ struct SceneSun {
     light: u32,
 }
 
+/// The Sun's place in the view's directional lights. Ask only in a view that has a
+/// Sun: `lights.material_response_light_mask` is then not zero. WebGL has no
+/// `firstTrailingBit`, so the lights are looked through.
+fn scene_sun_light() -> u32 {
+    var light = 0u;
+    while light + 1u < lights.n_directional_lights
+        && (lights.material_response_light_mask & (1u << light)) == 0u {
+        light += 1u;
+    }
+    return light;
+}
+
 fn scene_sun() -> SceneSun {
     if lights.material_response_light_mask == 0u {
         return SceneSun(vec3<f32>(0.0), vec3<f32>(0.0), 0u);
     }
-    let light = firstTrailingBit(lights.material_response_light_mask);
+    let light = scene_sun_light();
     return SceneSun(normalize(lights.directional_lights[light].direction_to_light),
         lights.directional_lights[light].color.rgb, light);
 }

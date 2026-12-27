@@ -12,10 +12,12 @@ pub mod archive;
 pub mod authority;
 pub mod commands;
 pub mod session;
+pub mod shared;
 
 pub use archive::*;
 pub use authority::*;
 pub use session::*;
+pub use shared::*;
 
 /// Installs the always-on session substrate and the systems that connect it to
 /// core identity and scene-lifecycle mechanisms.
@@ -62,6 +64,7 @@ impl Plugin for LunCoCoreSessionPlugin {
             .add_observer(end_deleted_endpoint_stream)
             .add_observer(session::publish_external_event);
         commands::register_all_commands(app);
+        shared::install(app);
     }
 }
 
@@ -72,7 +75,9 @@ fn reset_session_scene_state(
     mut local_drive: ResMut<LocalDriveInput>,
     mut applied: ResMut<AppliedInputSeq>,
     mut pending_session_inputs: ResMut<PendingSessionInputs>,
+    mut values: ResMut<SessionValues>,
 ) {
+    values.0.clear();
     owned.0.clear();
     buffered.clear();
     local_drive.0.clear();

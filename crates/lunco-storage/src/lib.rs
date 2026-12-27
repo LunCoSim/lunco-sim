@@ -41,6 +41,12 @@ pub use file_storage::FileStorage;
 
 /// Browser-`localStorage` backend. Only built for wasm targets — the
 /// native build has no `localStorage` and uses [`FileStorage`] instead.
+#[cfg(any(target_arch = "wasm32", test))]
+mod shipped_files;
+
+#[cfg(target_arch = "wasm32")]
+pub use shipped_files::install_shipped_files;
+
 #[cfg(target_arch = "wasm32")]
 pub mod web_storage;
 
@@ -735,14 +741,18 @@ pub fn read_directory_sync(path: &Path) -> StorageResult<Vec<PathBuf>> {
         })
 }
 
-/// Browser counterpart of [`read_directory_sync`]. Browser local storage has
-/// no native directory tree, so callers must use a backend with directory
-/// semantics when one is available.
+/// Browser counterpart of [`read_directory_sync`]: it lists the directories of
+/// the [shipped files](install_shipped_files). Local storage has no directories.
 #[cfg(target_arch = "wasm32")]
-pub fn read_directory_sync(_path: &Path) -> StorageResult<Vec<PathBuf>> {
-    Err(StorageError::Unsupported(
-        "WebStorage has no directory listing".into(),
-    ))
+pub fn read_directory_sync(path: &Path) -> StorageResult<Vec<PathBuf>> {
+    shipped_files::shipped_files()
+        .and_then(|files| files.list(path))
+        .ok_or_else(|| {
+            StorageError::Unsupported(format!(
+                "a browser lists only the directories it was shipped, not {}",
+                path.display()
+            ))
+        })
 }
 
 /// Identify a path through the platform's default file backend.

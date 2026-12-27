@@ -65,7 +65,6 @@ bevy = { workspace = true, features = [
     "bevy_winit",
     "bevy_picking",
     "bevy_input_focus",
-    "accesskit_unix",
     "mesh_picking",
     "bevy_ui_render",
     "bevy_post_process",
@@ -200,6 +199,10 @@ serde_json = { workspace = true }
 resvg = { workspace = true, optional = true }
 usvg = { workspace = true, optional = true }
 image = { workspace = true, features = ["ico"], optional = true }
+
+# The AT-SPI bridge talks to D-Bus over native async I/O, which no browser has.
+[target.'cfg(target_os = "linux")'.dependencies]
+bevy = { workspace = true, features = ["accesskit_unix"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_UI_WindowsAndMessaging"] }

@@ -649,7 +649,6 @@ fn capture(
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn submit(
     world: &mut World,
     doc: DocumentId,
@@ -739,18 +738,6 @@ fn submit(
     Ok(())
 }
 
-#[cfg(target_arch = "wasm32")]
-fn submit(
-    _world: &mut World,
-    _doc: DocumentId,
-    _document: UsdDocument,
-    _root_id: String,
-    _missing: BTreeSet<String>,
-    _request: EditRequest,
-) -> Result<(), String> {
-    Err("USD dependency preparation requires the native worker transport".into())
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 fn prepare(
     mut recipe: StageRecipe,
@@ -792,6 +779,21 @@ fn prepare(
     let recipe = lunco_usd_compose::fetch_recipe_with_roots(recipe, assets_root, twin_root, limits)
         .map_err(|error| error.to_string())?;
     Ok(recipe)
+}
+
+/// A page holds the layers of its open stages, but cannot read another file at
+/// the moment an edit names it.
+#[cfg(target_arch = "wasm32")]
+fn prepare(
+    _recipe: StageRecipe,
+    missing: BTreeSet<String>,
+    _assets_root: Option<&Path>,
+    _twin_root: Option<&lunco_assets_core::TwinReadScope>,
+) -> Result<StageRecipe, String> {
+    let missing = missing.into_iter().collect::<Vec<_>>().join(", ");
+    Err(format!(
+        "an edit that brings in {missing} needs the desktop app"
+    ))
 }
 
 #[cfg(test)]

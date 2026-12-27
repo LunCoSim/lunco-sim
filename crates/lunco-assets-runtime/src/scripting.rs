@@ -11,13 +11,12 @@
 //! selected by the application policy layer, so this crate does not encode a
 //! prelude or tool directory layout.
 
-// Sources are loaded from the runtime asset tree. The Bevy-facing asset
-// loaders handle wasm; these synchronous helpers are for native discovery.
+// Sources are read from the runtime asset tree: the installed files, or the
+// files a web page fetched before it started (`crate::web_sources`).
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
-#[cfg(not(target_arch = "wasm32"))]
 use lunco_assets_core::lunco_source::ASSETS_DIR_NAME;
 
 /// Marker that distinguishes a scripting policy manifest from other authored
@@ -36,8 +35,7 @@ pub enum PolicyScope {
 }
 
 // The runtime asset tree is the only source of these authored files. The
-// directories are discovered by `AssetManifest`/Bevy on web and by the storage
-// backend in the synchronous native helpers below.
+// storage backend lists its directories.
 
 fn relative_asset_path(path: &Path, root: &Path) -> Result<String, String> {
     path.strip_prefix(root)
@@ -392,7 +390,6 @@ fn qualified_asset_path(prefix: &str, source: &str) -> String {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn require_application_startup(
     bundle: LoadedPolicyBundle,
     location: &Path,
@@ -472,7 +469,6 @@ fn relative_asset_prefix(root: &Path, path: &Path) -> Result<String, String> {
     Ok(parent)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn asset_prefix(root: &Path, path: &Path) -> Result<String, String> {
     let parent = relative_asset_prefix(root, path)?;
     Ok(if parent.is_empty() {
@@ -484,58 +480,48 @@ fn asset_prefix(root: &Path, path: &Path) -> Result<String, String> {
 
 /// Load the application policy set and its authored startup function at sim startup.
 ///
-/// The native synchronous path discovers the uniquely marked
-/// `scope = "application"` policy manifest from the runtime asset tree and
-/// reads its sources through storage.
-/// Web startup uses the asset pipeline and must not call this synchronous helper.
+/// The uniquely marked `scope = "application"` policy manifest is found in the
+/// runtime asset tree, and its sources are read through storage.
 pub fn active_policy_set() -> Result<Vec<LoadedPolicy>, String> {
     Ok(active_policy_bundle()?.policies)
 }
 
 /// Load the application startup function and its manifest-selected policies.
 pub fn active_policy_bundle() -> Result<LoadedPolicyBundle, String> {
-    #[cfg(not(target_arch = "wasm32"))]
     let assets_root = lunco_assets_core::assets_dir_abs().map_err(|error| error.to_string())?;
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let mut files = Vec::new();
-        collect_toml_sources(&assets_root, &mut files)?;
-        let mut candidates = Vec::new();
-        for (path, text) in files {
-            if policy_manifest_scope(&text, &path)? == Some(PolicyScope::Application) {
-                candidates.push((path, text));
-            }
+    let mut files = Vec::new();
+    collect_toml_sources(&assets_root, &mut files)?;
+    let mut candidates = Vec::new();
+    for (path, text) in files {
+        if policy_manifest_scope(&text, &path)? == Some(PolicyScope::Application) {
+            candidates.push((path, text));
         }
-        if candidates.len() != 1 {
-            return Err(match candidates.len() {
-                0 => format!(
-                    "runtime asset tree {} contains no policy manifest marked kind '{}' with scope 'application'",
-                    assets_root.display(),
-                    POLICY_MANIFEST_KIND
-                ),
-                count => format!(
-                    "runtime asset tree {} contains {count} application policy manifests; exactly one is required",
-                    assets_root.display()
-                ),
-            });
-        }
-        let (manifest_path, text) = candidates
-            .pop()
-            .ok_or_else(|| "application policy manifest candidate disappeared".to_owned())?;
-        let manifest = parse_policy_manifest(&text, &manifest_path)?;
-        let policy_root = manifest_path
-            .parent()
-            .ok_or_else(|| format!("policy manifest {} has no parent", manifest_path.display()))?;
-        let prefix = asset_prefix(&assets_root, &manifest_path)?;
-        return require_application_startup(
-            load_policy_bundle(manifest, Some(policy_root), &manifest_path, &prefix)?,
-            &manifest_path,
-        );
     }
-    #[cfg(target_arch = "wasm32")]
-    {
-        Err("application policy assets are not available through the synchronous loader on this platform".into())
+    if candidates.len() != 1 {
+        return Err(match candidates.len() {
+            0 => format!(
+                "runtime asset tree {} contains no policy manifest marked kind '{}' with scope 'application'",
+                assets_root.display(),
+                POLICY_MANIFEST_KIND
+            ),
+            count => format!(
+                "runtime asset tree {} contains {count} application policy manifests; exactly one is required",
+                assets_root.display()
+            ),
+        });
     }
+    let (manifest_path, text) = candidates
+        .pop()
+        .ok_or_else(|| "application policy manifest candidate disappeared".to_owned())?;
+    let manifest = parse_policy_manifest(&text, &manifest_path)?;
+    let policy_root = manifest_path
+        .parent()
+        .ok_or_else(|| format!("policy manifest {} has no parent", manifest_path.display()))?;
+    let prefix = asset_prefix(&assets_root, &manifest_path)?;
+    require_application_startup(
+        load_policy_bundle(manifest, Some(policy_root), &manifest_path, &prefix)?,
+        &manifest_path,
+    )
 }
 
 /// Indexed paths needed to prepare an active Twin's optional policy set.

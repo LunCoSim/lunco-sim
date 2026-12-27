@@ -140,11 +140,9 @@ pub(crate) fn peer_to_session(peer: PeerId) -> SessionId {
 pub(crate) fn build_networking(app: &mut App, mode: &Option<NetworkMode>) {
     // Wire-fed session state (review C7: moved out of the always-on
     // always-on set — every reader/writer lives in this crate, behind this
-    // feature). Initialized up front so every registration below — client
-    // deep-link seeding, the ui confirm modal, net-diag's divergence report —
-    // can take `Res`/`ResMut` without ordering worries. The always-on session
+    // feature). Initialized up front so every registration below, such as
+    // net-diag's divergence report, can take `Res`/`ResMut` without ordering worries. The always-on session
     // substrate itself is installed by `LunCoCoreSessionPlugin` at the host.
-    app.init_resource::<crate::connection_state::PendingConnect>();
     app.init_resource::<lunco_networking_core::session::IncomingSnapshots>();
     app.init_resource::<lunco_networking_core::session::DivergenceStats>();
 
@@ -266,6 +264,8 @@ fn add_protocol(app: &mut App) {
         SyncChannel::CommandBus,
     );
     app.declare_channel::<lunco_core_session::commands::UpdateProfile>(SyncChannel::CommandBus);
+    // A request to the host's programs, which decide on it.
+    app.declare_channel::<lunco_core_session::AskHost>(SyncChannel::CommandBus);
     // Pause, play and rate are one session-wide state the host owns: a client's
     // request rides the bus and the host reports the result to every peer.
     app.declare_channel::<lunco_time::SetTimeTransport>(SyncChannel::CommandBus);

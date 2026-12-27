@@ -18,7 +18,7 @@
 #
 # Profile:
 #     default          fast dev build
-#     --release        optimized build (web: fat LTO + wasm-opt; native: release)
+#     --release        optimized build (web: thin LTO + wasm-opt; native: release)
 #
 # Examples:
 #     ./scripts/build.sh luncosim --release          # optimized web client
@@ -118,6 +118,7 @@ case "$TARGET" in
             \( -name '.lunco' -o -name 'history' -o -name '.cache' \) -prune \
             -exec rm -rf {} +
         cp -f "$SCRIPT_DIR/deploy/"* "$DIST/deploy/"
+        cp -f "$PROJECT_DIR/crates/lunco-networking/keys/public-server.key" "$DIST/deploy/"
         cp -f "$PROJECT_DIR/crates/lunco-networking/DEPLOY.md" "$DIST/DEPLOY.md"
         success "server bundle: $DIST ($(du -sh "$DIST/luncosim" | cut -f1) binary + assets + deploy kit)"
         [ "$RELEASE" -eq 0 ] && warn "dev build (opt-level 1). For deploy use --release (faster + smaller)."

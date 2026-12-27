@@ -67,9 +67,15 @@ replication runtime; the deployment guide owns service and TLS facts.
   is the gate for a user at a client's window: it joins from the running
   application and uses pointer and key input to select a rover, take it with a
   double click, drive it on the host and give it back, and checks a refused
-  takeover, that leaving closes the host's scene without an error, and the reason
-  of a failed connection. It needs both
+  takeover, a rover sent to a destination and stopped, that leaving closes the
+  host's scene without an error, and the reason of a failed connection. It needs both
   `luncosim-server` and a networking build of `luncosim`.
+- [`scripts/api/test_network_browser_client.py`](../../scripts/api/test_network_browser_client.py)
+  is the gate for a page and a desktop client in one session: Chrome opens the
+  web build, which joins the server of its deployment and takes the files from
+  the host; then each client drives a rover that the other one sees, and closing
+  the page frees its rover. It needs `luncosim-server`, Chrome and
+  `./scripts/build_web.sh build luncosim`.
 - The status bar and **File → Network** show `NetStatus`, which the simulation
   mirrors to the window. **Connect to the global server** dials
   `PUBLIC_SERVER_ADDRESS` with the key published in
@@ -125,8 +131,9 @@ replication runtime; the deployment guide owns service and TLS facts.
 - A client takes the host's simulation tick at the handshake and from later
   snapshots; Modelica and FMI participants stay frozen across that move
   (`SimulationTimeline::adopt_tick`).
-- The current wire handshake is version 10 and the session-input archive is
-  version 9; mismatched versions reject. Writes and releases use one per-vessel sequence.
+- The wire handshake carries `WIRE_VERSION` (`lunco-networking-sync`) and the
+  session-input archive `ARCHIVE_VERSION`; mismatched versions reject, so the
+  host, the desktop apps and the browser build are updated together. Writes and releases use one per-vessel sequence.
   Incoming packets only buffer; the fixed co-simulation owner commits the earliest
   action once and acknowledges after success. Prediction and wire capture consume
   committed receipts. Replay requires the enrolled control surface to match and

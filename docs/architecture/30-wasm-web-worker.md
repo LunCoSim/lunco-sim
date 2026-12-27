@@ -55,7 +55,10 @@ a transport layer that bridges the channels to the worker over
 3. **Worker init.** Inside the Worker, `lunco-modelica-execution/src/bin/lunica_worker.rs::run()` runs
    under `wasm_bindgen(start)`. It installs `self.onmessage`, posts back
    `WireResult::Log("ready")`, and parks.
-4. **Source-library handoff.** The main page's source-library fetcher keeps the downloaded
+4. **Source-library handoff.** A page fetches the Modelica Standard Library only
+   when a model or a person asks for it (`WebLibraryPlugin` in
+   `lunco-modelica-assets`); `manifests/modelica.toml` names what it provides.
+   A compile waits for the library only once that fetch has started. The main page's source-library fetcher keeps the downloaded
    `parsed-*.bin.zst` or `sources-*.tar.zst` bytes compressed and gives them to
    `source_library::drain_library_load_slot`. The transport posts the compressed parsed
    bundle to the worker as `InstallParsedLibraryCompressed`; the worker owns
@@ -383,7 +386,7 @@ Three levers, wired into the build + page:
    `wasm-opt -Oz --converge --strip-debug` if binaryen is on PATH (`-Oz`
    size-first, `--converge` re-runs to fixpoint). Typical: 103.9 MB →
    ~60 MB. The Rust side also contributes — `[profile.web-release]` sets
-   `opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`, `strip = true`,
+   `opt-level = "s"`, `lto = "thin"`, `codegen-units = 1`, `strip = true`,
    `panic = "abort"`.
 2. **Streaming compile (page-side, free).** `crates/lunco-web/web/index.html`
    fetches the wasm via a `TransformStream` and hands the live `Response`
@@ -485,7 +488,7 @@ or remove the `brotli_static on;` line and rely on gzip.
 | Blank/dark canvas, no UI                    | wasm loaded, Bevy not painted yet           | check console for plugin-build panics; loader hides on first egui frame |
 | 404 on `lunica.js`                          | stale `dist/` after a layout change         | re-run `./scripts/build_web.sh build …`                   |
 | `[source library] failed: …` in status bar  | `dist/<bin>/library/manifest.json` missing/corrupt | re-run `cargo run -p lunco-modelica-assets --bin build_modelica_library_assets` |
-| Model errors `unresolved type reference: Modelica.*` | compile fired before source-library ready | wait for the source-library ready state, then compile again |
+| Model errors `unresolved type reference: Modelica.*` | the library fetch failed, or the page was built without `library/` | read the library's state in the status bar and the fetch's network response; rebuild with `./scripts/build_web.sh build …` |
 | `wasm-opt` step says `not installed`        | binaryen not on PATH                        | see Prerequisites; install or skip                        |
 | Compile spinner forever, no `[worker]` logs | worker bundle didn't init                   | missing/broken `worker_bootstrap.js` (see Bootstrap)      |
 | `br` missing on the wire                    | `libnginx-mod-http-brotli` not loaded       | install it or drop `brotli_static on;`                    |

@@ -69,6 +69,8 @@ use std::sync::Arc;
 mod accessibility;
 mod authored_panels;
 mod authored_perspectives;
+mod connect_link;
+#[cfg(not(target_arch = "wasm32"))]
 mod frame_pacing;
 mod interface_scale;
 mod keybindings;
@@ -618,6 +620,7 @@ register_commands!(on_focus_panel, on_open_tab, on_close_tab);
 
 // The session binding (WorkspaceResource, WorkspacePlugin, add/close events)
 // and recents persistence live in `lunco-workspace`.
+#[cfg(not(target_arch = "wasm32"))]
 pub use frame_pacing::{FRAME_RATE_CHOICES, FRAME_RATE_RANGE, FramePace, FramePacingSettings};
 use lunco_workspace::WorkspaceResource;
 pub use ui_refresh::{
@@ -801,15 +804,17 @@ impl Plugin for WorkbenchPlugin {
         accessibility::install(app);
         // The workbench owns the primary egui pass and runs it on demand.
         ui_refresh::install(app);
-        frame_pacing::install(app);
-        app.add_systems(
-            Startup,
-            (
-                frame_pacing::register_settings_submenu,
-                ui_refresh::register_settings_submenu,
-            )
-                .chain(),
-        );
+        app.add_systems(Startup, ui_refresh::register_settings_submenu);
+        // A page draws when its browser asks for a frame.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            frame_pacing::install(app);
+            app.add_systems(
+                Startup,
+                frame_pacing::register_settings_submenu
+                    .before(ui_refresh::register_settings_submenu),
+            );
+        }
         if !app.is_plugin_added::<bevy_egui::EguiPlugin>() {
             app.add_plugins(bevy_egui::EguiPlugin {
                 // egui owns the workbench chrome and its transient surfaces:
@@ -851,6 +856,7 @@ impl Plugin for WorkbenchPlugin {
             app.add_plugins(lunco_theme::ThemePlugin);
         }
         resource_preview::install(app);
+        connect_link::install(app);
         app.register_settings_section::<WorkbenchAppearanceSettings>();
         interface_scale::install(app);
         #[cfg(debug_assertions)]

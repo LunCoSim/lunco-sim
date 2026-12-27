@@ -160,6 +160,9 @@ export async function boot({ init, wasmUrl, wasmSize = 0, title = 'LunCoSim', ac
         fillE.style.width = '100%';
     };
 
+    // Called by the wasm side when it cannot start.
+    window.__lc_app_failed = setError;
+
     // NOTE: no JS canvas-resize handler. Bevy's `fit_canvas_to_parent`
     // owns the canvas drawing-buffer size and writes it every frame; a JS
     // handler setting `canvas.width/height` fights the engine on every

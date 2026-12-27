@@ -241,55 +241,6 @@ else
 fi
 
 if [ "$TYPE" != "server" ]; then
-    # ── nginx configuration hint ──────────────────────────────────────────
-    cat <<'EOF'
-
-Reminder — make sure your nginx site is configured to use the
-pre-compressed `.gz` siblings (otherwise nginx compresses on-the-fly
-on every request, or not at all):
-
-    # /etc/nginx/sites-available/lunco
-    server {
-        listen 443 ssl http2;
-        server_name lunco.example;
-        root /var/www/lunco;
-
-        # Make sure WASM has the right MIME type so the browser uses
-        # streaming compile (`WebAssembly.instantiateStreaming`) — most
-        # nginx installs don't ship a `application/wasm` mapping.
-        types {
-            application/wasm        wasm;
-            application/javascript  js mjs;
-        }
-
-        # Serve pre-compressed siblings directly. brotli_static requires
-        # ngx_brotli (apt install libnginx-mod-http-brotli on Debian/Ubuntu,
-        # or nginx-extras). If brotli_static isn't available, drop the
-        # line — gzip_static alone still works.
-        brotli_static on;        # serve `<file>.br` for `Accept-Encoding: br`
-        gzip_static on;          # serve `<file>.gz` for `Accept-Encoding: gzip`
-
-        # Long cache for hashed source bundles (library/sources-<sha>.tar.zst etc).
-        # The wasm filename isn't hashed by default — if you want
-        # immutable caching for it too, mention it and we can add a
-        # post-build step to inject a content hash.
-        location ~* \.(?:wasm|js|css|tar\.zst|bin\.zst)$ {
-            add_header Cache-Control "public, max-age=31536000, immutable";
-        }
-        location = /index.html {
-            add_header Cache-Control "no-cache";
-        }
-
-        # Serve the SPA's wasm-bindgen entrypoint by default.
-        index index.html;
-    }
-
-After config change: `sudo nginx -t && sudo systemctl reload nginx`.
-
-Verify the pre-compressed sibling is actually served:
-    curl -I -H "Accept-Encoding: br" https://lunco.example/lunica_bg.wasm
-    # expect:  Content-Encoding: br
-    curl -I -H "Accept-Encoding: gzip" https://lunco.example/lunica_bg.wasm
-    # expect:  Content-Encoding: gzip
-EOF
+    info "nginx settings for a web bundle: scripts/deploy/nginx-sandbox.lunco.space.conf"
+    info "(gzip_static, the cache rule for hashed names, the isolation headers)"
 fi

@@ -334,9 +334,9 @@ var displacement_tex: texture_2d<f32>;
     return disc_above_skyline(atan2(sin_elevation, horizontal), atan(mat.sun_tan_radius), atan(skyline));
 }
 
-@group(constants::MATERIAL_BIND_GROUP) @binding(12)
+@if(!WEBGL2) @group(constants::MATERIAL_BIND_GROUP) @binding(12)
 var continuation_albedo_tex: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(14)
+@if(!WEBGL2) @group(constants::MATERIAL_BIND_GROUP) @binding(14)
 var continuation_surface_tex: texture_2d<f32>;
 
 @if((LUNCO_GLOBE_DIRECTION)) fn equirectangular_uv(@if((LUNCO_GLOBE_DIRECTION)) d: vec3<f32>) -> vec2<f32> {
@@ -437,13 +437,13 @@ fn shade(in: VertexOutput, is_front: bool, globe_direction: vec3<f32>, surface_n
     @if((VERTEX_UVS_A)) let site_grad = terrain_continuation_gradients(in.uv);
     @if((VERTEX_UVS_A)) let site_uv = clamp(in.uv, vec2(0.0), vec2(1.0));
     @if((VERTEX_UVS_A)) var continuation_color = mat.site_base_color.rgb;
-    @if((VERTEX_UVS_A)) if (mat.site_weight_albedo > 0.0) {
+    @if((VERTEX_UVS_A && !WEBGL2)) if (mat.site_weight_albedo > 0.0) {
         let site_albedo = textureSampleGrad(
             continuation_albedo_tex, layer_sampler, site_uv, site_grad[0], site_grad[1]).rgb;
         continuation_color = mix(continuation_color, site_albedo, clamp(mat.site_weight_albedo, 0.0, 1.0));
     }
     @if((VERTEX_UVS_A)) albedo = mix(albedo, continuation_color, mat.site_base_color.a * site_weight);
-    @if((VERTEX_UVS_A)) if (mat.site_weight_rough > 0.0 || mat.site_weight_ao > 0.0) {
+    @if((VERTEX_UVS_A && !WEBGL2)) if (mat.site_weight_rough > 0.0 || mat.site_weight_ao > 0.0) {
         let site_surface = textureSampleGrad(
             continuation_surface_tex, layer_sampler, site_uv, site_grad[0], site_grad[1]);
         roughness = mix(

@@ -8,9 +8,10 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+use bevy::platform::time::Instant;
 use bevy::prelude::{Resource, World};
 
 /// How long an unpolled result is kept.
@@ -72,13 +73,18 @@ pub(crate) fn calling_twin(noun: &str) -> Result<u64, String> {
         .ok_or_else(|| format!("{noun} requires a Twin-scoped invocation"))
 }
 
-/// Run `work` on a worker thread for `twin` and return its handle.
+/// Run `work` on a worker thread for `twin` and return its handle. A browser
+/// page has no threads to run it on.
+#[allow(clippy::disallowed_methods, reason = "a page is refused above")]
 pub(crate) fn start<R: Send + Sync + 'static>(
     world: &mut World,
     twin: u64,
     limits: &JobLimits,
     work: impl FnOnce() -> R + Send + 'static,
 ) -> Result<i64, String> {
+    if cfg!(target_arch = "wasm32") {
+        return Err(format!("A {} needs the desktop app", limits.noun));
+    }
     let mut jobs = world.get_resource_or_init::<Jobs<R>>();
     jobs.pending
         .retain(|_, job| job.started.elapsed() < EXPIRY || !job.done());

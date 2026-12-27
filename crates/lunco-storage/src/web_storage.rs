@@ -9,6 +9,9 @@
 //!   * [`StorageHandle::File`]   → key `lunco-fs:<path>`
 //!   * [`StorageHandle::Memory`] → key `lunco-mem:<key>`
 //!
+//! The files the page [shipped](crate::install_shipped_files) come first: they
+//! are read from memory and take no writes.
+//!
 //! Bytes are hex-encoded because `localStorage` only stores DOMStrings.
 //! That doubles the on-disk size, so this backend is intended for the
 //! document-sized payloads the workbench actually persists (Modelica
@@ -28,6 +31,7 @@
 
 use async_trait::async_trait;
 
+use crate::shipped_files::{ShippedFiles, shipped_files};
 use crate::{Storage, StorageEntryKind, StorageError, StorageHandle, StorageResult};
 
 /// Browser-`localStorage` backend. Zero-sized — all state lives in the
@@ -75,11 +79,38 @@ impl WebStorage {
         self.read_contents(handle, Some(max_bytes))
     }
 
+    fn shipped(handle: &StorageHandle) -> Option<(&'static ShippedFiles, &std::path::Path)> {
+        Some((shipped_files()?, handle.as_file_path()?))
+    }
+
+    fn shipped_kind(handle: &StorageHandle) -> Option<StorageEntryKind> {
+        Self::shipped(handle).and_then(|(files, path)| files.kind(path))
+    }
+
+    /// The key to change, unless the page shipped the file.
+    fn writable_key(handle: &StorageHandle) -> StorageResult<String> {
+        if Self::shipped_kind(handle).is_some() {
+            return Err(StorageError::Io(std::io::Error::new(
+                std::io::ErrorKind::ReadOnlyFilesystem,
+                "the files of the web page are read-only",
+            )));
+        }
+        Self::key(handle)
+    }
+
     fn read_contents(
         &self,
         handle: &StorageHandle,
         max_bytes: Option<usize>,
     ) -> StorageResult<Vec<u8>> {
+        if let Some(bytes) = Self::shipped(handle).and_then(|(files, path)| files.read(path)) {
+            if max_bytes.is_some_and(|limit| bytes.len() > limit) {
+                return Err(StorageError::Io(std::io::Error::other(
+                    "shipped source exceeds byte budget",
+                )));
+            }
+            return Ok(bytes.to_vec());
+        }
         let key = Self::key(handle)?;
         let hex = Self::local_storage()?
             .get_item(&key)
@@ -100,7 +131,7 @@ impl Storage for WebStorage {
     }
 
     async fn write(&self, handle: &StorageHandle, bytes: &[u8]) -> StorageResult<()> {
-        let key = Self::key(handle)?;
+        let key = Self::writable_key(handle)?;
         let ls = Self::local_storage()?;
         ls.set_item(&key, &to_hex(bytes)).map_err(|_| {
             // The common failure is `QuotaExceededError`; localStorage
@@ -110,7 +141,7 @@ impl Storage for WebStorage {
     }
 
     async fn delete(&self, handle: &StorageHandle) -> StorageResult<()> {
-        let key = Self::key(handle)?;
+        let key = Self::writable_key(handle)?;
         let ls = Self::local_storage()?;
         if ls.get_item(&key).ok().flatten().is_none() {
             return Err(StorageError::NotFound);
@@ -120,6 +151,9 @@ impl Storage for WebStorage {
     }
 
     async fn entry_kind(&self, handle: &StorageHandle) -> StorageResult<StorageEntryKind> {
+        if let Some(kind) = Self::shipped_kind(handle) {
+            return Ok(kind);
+        }
         if !self.exists(handle).await {
             return Err(StorageError::NotFound);
         }
@@ -131,15 +165,19 @@ impl Storage for WebStorage {
         Ok(())
     }
 
-    async fn read_directory(&self, _handle: &StorageHandle) -> StorageResult<Vec<StorageHandle>> {
-        Err(StorageError::Unsupported(
-            "WebStorage has no directory listing".into(),
-        ))
+    async fn read_directory(&self, handle: &StorageHandle) -> StorageResult<Vec<StorageHandle>> {
+        let path = handle.as_file_path().ok_or_else(|| {
+            StorageError::Unsupported("only a File handle names a directory".into())
+        })?;
+        Ok(crate::read_directory_sync(path)?
+            .into_iter()
+            .map(StorageHandle::File)
+            .collect())
     }
 
     async fn rename(&self, from: &StorageHandle, to: &StorageHandle) -> StorageResult<()> {
-        let from_key = Self::key(from)?;
-        let to_key = Self::key(to)?;
+        let from_key = Self::writable_key(from)?;
+        let to_key = Self::writable_key(to)?;
         let ls = Self::local_storage()?;
         let Some(value) = ls.get_item(&from_key).ok().flatten() else {
             return Err(StorageError::NotFound);
@@ -154,6 +192,9 @@ impl Storage for WebStorage {
     }
 
     async fn exists(&self, handle: &StorageHandle) -> bool {
+        if Self::shipped_kind(handle).is_some() {
+            return true;
+        }
         let Ok(key) = Self::key(handle) else {
             return false;
         };
@@ -165,8 +206,8 @@ impl Storage for WebStorage {
 
     async fn is_writable(&self, handle: &StorageHandle) -> bool {
         // Anything we can address is writable until the quota is hit
-        // (which a real `write` reports). Unaddressable handles are not.
-        Self::key(handle).is_ok()
+        // (which a real `write` reports), except what the page shipped.
+        Self::writable_key(handle).is_ok()
     }
 }
 

@@ -2,7 +2,7 @@
 # ============================================================================
 # LunCoSim — wasm build gate
 # ============================================================================
-# Compile every wasm32 binary the workspace ships, with the same flags the
+# Lint and compile every wasm32 binary the workspace ships, with the same flags the
 # release pipeline uses. Runs against the workspace as a CI step (and on
 # demand locally) to catch wasm-incompatible dependencies / std API usage
 # at PR time — well before they show up as a silent runtime failure in
@@ -48,6 +48,8 @@ if ! rustup target list --installed | grep -q '^wasm32-unknown-unknown$'; then
     rustup target add wasm32-unknown-unknown
 fi
 
+BASE_RUSTFLAGS="${RUSTFLAGS:-}"
+
 build_one() {
     local bin="$1"
     local crate="$2"
@@ -56,13 +58,18 @@ build_one() {
     echo "── building $bin ($crate) ─────────────────────────"
     # --cfg=web_sys_unstable_apis is required for wgpu's WebGPU backend
     # bindings; see build_web.sh for the long-form rationale.
-    RUSTFLAGS="${RUSTFLAGS:-} --cfg=web_sys_unstable_apis --cfg=getrandom_backend=\"wasm_js\"" \
-        cargo build \
-            --profile web-dev \
-            --target wasm32-unknown-unknown \
-            --bin "$bin" \
-            -p "$crate" \
-            --no-default-features ${features:+--features "$features"}
+    local flags=(
+        --profile web-dev
+        --target wasm32-unknown-unknown
+        --bin "$bin"
+        -p "$crate"
+        --no-default-features ${features:+--features "$features"}
+    )
+    export RUSTFLAGS="$BASE_RUSTFLAGS --cfg=web_sys_unstable_apis --cfg=getrandom_backend=\"wasm_js\""
+    # Calls that compile and then panic in a page: the ban list of ci/wasm-lint.
+    CLIPPY_CONF_DIR="$PROJECT_DIR/ci/wasm-lint" cargo clippy "${flags[@]}" \
+        -- -A clippy::all -D clippy::disallowed_methods
+    cargo build "${flags[@]}"
 }
 
 # Build both browser applications. Failure short-circuits via `set -e`.

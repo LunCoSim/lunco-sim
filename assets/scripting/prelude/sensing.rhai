@@ -87,6 +87,48 @@ fn is_network_client() {
     query("NetworkStatus").role == "client"
 }
 
+/// Ask the session's host for something only it may do. The host's programs, on
+/// this computer when it is the host or alone, get the event `host.request` with
+/// the `action`, the `value` and, when another computer asked, the session of its
+/// user as `peer`; they act on it or answer with `refuse_request`.
+fn ask_host(action, value) {
+    cmd("AskHost", #{ action: action, value: typed_value(value) })
+}
+
+/// Host: tell the user of `peer` that their request is not met. Without a peer
+/// the request came from this computer, whose program shows the reason itself.
+fn refuse_request(peer, action, reason) {
+    cmd("RefuseRequest", #{ peer: peer, action: action, reason: reason })
+}
+
+/// Host: publish `value` under `key` to every peer. Each peer's programs get the
+/// event `session.value` with the `key` when it changes.
+fn publish_session_value(key, value) {
+    cmd("PublishSessionValue", #{ key: key, value: typed_value(value) })
+}
+
+/// The value the host published under `key`, or () if there is none.
+fn session_value(key) {
+    query("SessionValue", #{ key: key }).value
+}
+
+/// `value` in the form a command field that takes any event value reads.
+fn typed_value(value) {
+    switch type_of(value) {
+        "f64" => #{ F64: value },
+        "i64" => #{ I64: value },
+        "bool" => #{ Bool: value },
+        "string" => #{ String: value },
+        "array" => #{ Array: value.map(|item| typed_value(item)) },
+        "map" => {
+            let entries = #{};
+            for key in value.keys() { entries[key] = typed_value(value[key]); }
+            #{ Map: entries }
+        }
+        _ => throw "A shared value cannot hold a " + type_of(value)
+    }
+}
+
 /// Nearest registered entity id to a world point, or () if none. Pass `me` as
 /// `self_id` to exclude yourself.
 fn nearest(point, self_id) {

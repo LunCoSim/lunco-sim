@@ -750,17 +750,6 @@ fn prepare_ready_sysml_analyses(
             Err(lunco_core_runtime::AsyncWorkRejection::QueueFull) => {
                 pending.capacity_revision = Some(capacity_revision);
             }
-            Err(lunco_core_runtime::AsyncWorkRejection::NativeDispatcherUnavailable) => {
-                state_updates.push((
-                    pending.authority.clone(),
-                    pending.source_identity.clone(),
-                    pending.operation,
-                    TwinSysmlAnalysisState::Failed(vec![
-                        format!("Twin `{}` SysML analysis requires a native worker; this host has no Web Worker transport", pending.display_name),
-                    ]),
-                ));
-                terminal_pending_ids.push(raw_id);
-            }
         }
     }
     for (authority, source_identity, operation, state) in state_updates {

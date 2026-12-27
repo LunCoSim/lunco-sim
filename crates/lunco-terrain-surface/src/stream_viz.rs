@@ -6731,32 +6731,25 @@ pub fn update_lod_tiles(
                                 operation,
                             );
                             match cover_work.admission.submit(
-                            lunco_core_runtime::AsyncWorkPriority::Interactive,
-                            key,
-                            job,
-                        ) {
-                            Ok(()) => {
-                                tiles.pending_cover = Some((cur_gen, sig, oracle_key, operation, admission_sig));
+                                lunco_core_runtime::AsyncWorkPriority::Interactive,
+                                key,
+                                job,
+                            ) {
+                                Ok(()) => {
+                                    tiles.pending_cover =
+                                        Some((cur_gen, sig, oracle_key, operation, admission_sig));
+                                }
+                                Err(lunco_core_runtime::AsyncWorkRejection::DuplicateKey) => {
+                                    bevy::log::error_once!(
+                                        "terrain cover operation identity was already admitted"
+                                    );
+                                }
+                                Err(lunco_core_runtime::AsyncWorkRejection::QueueFull) => {
+                                    bevy::log::warn_once!(
+                                        "terrain cover preparation is waiting for shared async capacity"
+                                    );
+                                }
                             }
-                            Err(lunco_core_runtime::AsyncWorkRejection::DuplicateKey) => {
-                                bevy::log::error_once!("terrain cover operation identity was already admitted");
-                            }
-                            Err(lunco_core_runtime::AsyncWorkRejection::QueueFull) => {
-                                bevy::log::warn_once!(
-                                    "terrain cover preparation is waiting for shared async capacity"
-                                );
-                            }
-                            Err(
-                                lunco_core_runtime::AsyncWorkRejection::NativeDispatcherUnavailable,
-                            ) => {
-                                bevy::log::error!(
-                                    target: "terrain_stream",
-                                    entity = ?terrain,
-                                    "native cover preparation was rejected by the shared dispatcher"
-                                );
-                                tiles.failed_cover_signature = Some(sig);
-                            }
-                        }
                         }
                         #[cfg(target_arch = "wasm32")]
                         {

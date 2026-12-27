@@ -19,13 +19,8 @@
 
 use bevy::prelude::*;
 
-#[cfg(feature = "networking")]
-pub(crate) mod connection_state;
-
-/// Connect deep-link URL format (`luncosim://connect?address=…&digest=…` and the
-/// web `?connect=…#digest` form) — pure, always compiled so the host's invite
-/// link builder and the native arg parser work regardless of the `networking`
-/// feature.
+/// The `luncosim://connect?address=…&digest=…` link: always compiled, since the
+/// URL scheme is registered with the OS regardless of the `networking` feature.
 pub mod connect_link;
 mod endpoint;
 pub use endpoint::{ConnectEndpoint, NetworkConfigError};
@@ -50,13 +45,8 @@ mod shared;
 /// app crate `lunco-luncosim`, not here — this crate only parses + dials.)
 #[cfg(all(feature = "networking", not(target_family = "wasm")))]
 pub mod single_instance;
-/// Layer-4 UI: the egui presence-cursor / tutorial overlays and the deep-link
-/// confirmation, which dispatches `JoinServer`. Behind the `ui` feature (which implies
-/// `networking`) so headless servers never link egui (CQ-601).
-#[cfg(feature = "ui")]
-pub mod ui;
 /// Browser-only WebTransport client IO that dials a **hostname URL**
-/// (`https://lunica.lunco.space:5888`) so a real CA cert validates with no
+/// (`https://sandbox.lunco.space:5888`) so a real CA cert validates with no
 /// digest — lightyear's built-in `WebTransportClientIo` only dials
 /// `https://{SocketAddr}` (IP-only). Native keeps lightyear's IO.
 #[cfg(feature = "networking")]
@@ -69,7 +59,7 @@ pub enum NetworkMode {
     /// clients on `port`. (Native only.)
     Host { port: u16 },
     /// Pure client: connect to `server` (a validated hostname or IP authority,
-    /// such as `lunica.lunco.space:5888`) over WebTransport,
+    /// such as `sandbox.lunco.space:5888`) over WebTransport,
     /// identifying as `client_id` (must be distinct per client). Kept as a
     /// validated endpoint so a DNS name survives to the browser, which resolves
     /// it when it dials the WebTransport URL.

@@ -53,7 +53,7 @@ Use `ApplyUsdTransientOps` when an actual composed `@view@` prim or opinion
 is required.
 For generated simulation runs and replay geometry, use `ReplaceRuntimeObjects`
 and `QueryRuntimeObjects` to admit or retire native objects by mounted document
-and group, then act on their stable live IDs. Use `SetRuntimeMarker` and
+and group (without `doc_id`, in the scene mounted now), then act on their stable live IDs. Use `SetRuntimeMarker` and
 `QueryRuntimeMarkers` for individually keyed native visual markers and overlap
 sensors. The active route policy uses those operations without USD changes.
 Only explicitly authored waypoint actions use the document journal. Physical groups require paused

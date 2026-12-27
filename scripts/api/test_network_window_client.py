@@ -7,6 +7,7 @@ an authored Rhai test runs inside one process and cannot observe two.
 
 The gate checks, with ordinary pointer and key input in the client's window:
 
+- a clicked connect link asks first and can be dismissed;
 - a single click in the plan view selects the rover and takes no control;
 - a double click takes control of it, and the host records the client as its
   driver;
@@ -98,10 +99,19 @@ def main() -> None:
         runtime.BINARY = WINDOW
         client = ProductionSession(
             client_api, windowed=True, require_readiness=False, log_path=WORK / "client.log",
-            extra_args=["--no-load-default-scene", "--window-pos", "1280x720+0+0"],
+            extra_args=["--no-load-default-scene", "--window-pos", "1280x720+0+0",
+                        f"luncosim://connect?address=127.0.0.1:{session_port}"],
             env=gate.peer_env("client", LUNCOSIM_CACHE=str(cache)))
         with client:
             wait_until("the client's API", lambda: runtime.port_is_open(client_api), 60)
+            wait_until("the clicked link to ask", lambda: network(client)["link_request"], 30)
+            time.sleep(1.0)
+            if network(client)["role"] != "standalone":
+                raise RuntimeError("a clicked link joined a server without asking")
+            client.capture_screenshot(WORK / "link.png")
+            execute(client, "DismissConnectLink")
+            wait_until("the link to be dismissed", lambda: not network(client)["link_request"], 5)
+            print("  a clicked link asks before it joins, and can be dismissed")
             execute(client, "JoinServer", address=f"127.0.0.1:{session_port}")
             wait_until("the client to admit the scene", lambda: network(client)["scene_admitted"], 120)
             wait_for_ready(client_api)
@@ -141,6 +151,29 @@ def main() -> None:
             wait_until("the rover to be given back", lambda: driver(rover) is None, 10)
             print("  the cancel key gives it back")
 
+            def orders(peer: ProductionSession) -> list[dict]:
+                return execute(peer, "SessionValue", key="navigation.orders").get("value") or []
+
+            def send(vehicle: int, x: float, z: float) -> None:
+                rhai(client, f'emit("runtime.ui.action", #{{action: "navigation.send", '
+                             f'parameters: #{{vehicle: {vehicle}, x: {x:.3f}, z: {z:.3f}}}}});')
+
+            start = position(host, rover)
+            send(rover, start[0] + 12.0, start[2])
+            for name, peer in (("host", host), ("client", client)):
+                wait_until(f"the order on the {name}", lambda: [row["vehicle"] for row in orders(peer)] == [rover], 10)
+            for name, peer in (("host", host), ("client", client)):
+                wait_until(f"the destination post on the {name}",
+                           lambda: list(execute(peer, "QueryRuntimeObjects", group="navigation-orders")["entities"])
+                           == [str(rover)], 10)
+            wait_until("the sent rover to move on the host",
+                       lambda: math.dist(start, position(host, rover)) > MOVED_M, 30)
+            client.capture_screenshot(WORK / "sent.png")
+            rhai(client, 'emit("runtime.ui.action", #{action: "navigation.stop", parameters: #{}});')
+            for name, peer in (("host", host), ("client", client)):
+                wait_until(f"the stopped order to go on the {name}", lambda: orders(peer) == [], 10)
+            print("  the client sends the rover and stops it; both peers list the order")
+
             execute(host, "ClaimControl", target=held)
             wait_until("the host to hold its rover", lambda: driver(held) is not None, 5)
             refused = network(client)["refused_total"]
@@ -150,6 +183,14 @@ def main() -> None:
             if driver(held) == session:
                 raise RuntimeError("the client took a rover the host holds")
             print("  a rover the host holds is not taken, and the client is told")
+            refused = network(client)["refused_total"]
+            at = position(host, held)
+            send(held, at[0] + 5.0, at[2])
+            wait_until("the refused order to be answered", lambda: network(client)["refused_total"] > refused, 10)
+            answer = network(client)["refused"][-1]
+            if answer["command"] != "navigation.send" or "being driven" not in answer["reason"] or orders(host):
+                raise RuntimeError(f"the host did not explain why it sends no driven rover: {answer}")
+            print(f"  an order for it is refused: {answer['reason']}")
 
             execute(client, "LeaveServer")
             wait_until("the client to be local", lambda: network(client)["role"] == "standalone", 10)
@@ -166,6 +207,11 @@ def main() -> None:
                        lambda: "did not admit" in network(client)["last_error"], 60)
             print("  a server that does not answer is reported")
             client.capture_screenshot(WORK / "not-connected.png")
+    for name in ("host", "client"):
+        failed = [line for line in (WORK / f"{name}.log").read_text(errors="replace").splitlines()
+                  if " ERROR " in line and "rhai" in line or "refused SetPorts" in line]
+        if failed:
+            raise RuntimeError(f"errors on the {name}:\n" + "\n".join(failed[:5]))
     print("PASS: a user at a client's window drives a rover of the host")
 
 

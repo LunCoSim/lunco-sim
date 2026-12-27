@@ -221,6 +221,10 @@ pub struct PendingApplicationPolicyPreparation(
 );
 
 impl PendingApplicationPolicyPreparation {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a page prepared the bundle before this reads it"
+    )]
     fn receive(&self) -> Result<PreparedApplicationPolicyBundle, String> {
         let receiver = self
             .0
@@ -2524,9 +2528,8 @@ fn prepare_application_policies_offthread(app: &mut App) {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = sender.send(Err(
-            "application policy preparation requires native async asset access".into(),
-        ));
+        // A page has one thread, and its engine sources are in memory.
+        let _ = sender.send(prepare_application_policy_bundle());
     }
     app.insert_resource(PendingApplicationPolicyPreparation(Mutex::new(Some(
         receiver,
@@ -3388,9 +3391,6 @@ fn submit_twin_policy_load(
                 }
                 lunco_core_runtime::AsyncWorkRejection::QueueFull => {
                     "Twin policy preparation queue is full"
-                }
-                lunco_core_runtime::AsyncWorkRejection::NativeDispatcherUnavailable => {
-                    "Twin policy preparation requires a worker transport on this host"
                 }
             };
             completions

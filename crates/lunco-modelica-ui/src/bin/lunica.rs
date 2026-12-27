@@ -37,6 +37,13 @@ use std::path::{Path, PathBuf};
 
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
+    run();
+    #[cfg(target_arch = "wasm32")]
+    lunco_assets_runtime::web_sources::start_with_engine_sources(run);
+}
+
+fn run() {
+    #[cfg(not(target_arch = "wasm32"))]
     install_panic_hook();
 
     // ── Native-only: cap rumoca's compiler parallelism ──────────────
@@ -117,6 +124,8 @@ fn main() {
     ));
     #[cfg(all(feature = "ui", not(target_arch = "wasm32")))]
     app.add_plugins(lunco_modelica_assets::native_library::NativeLibraryIndexerPlugin);
+    #[cfg(all(feature = "ui", target_arch = "wasm32"))]
+    app.add_plugins(lunco_modelica_assets::web_library::WebLibraryPlugin);
     // The windowed workbench's in-app Rhai runtime: scenarios, hot reload and
     // the `cmd()` bridge.
     #[cfg(all(feature = "ui", feature = "scripting"))]

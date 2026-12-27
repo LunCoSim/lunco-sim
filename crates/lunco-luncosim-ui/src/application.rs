@@ -711,7 +711,10 @@ pub fn run_gui() -> AppExit {
     #[cfg(target_family = "wasm")]
     {
         let () = deeplink_inbox;
-        run_single_world(false, options)
+        lunco_assets_runtime::web_sources::start_with_engine_sources(move || {
+            run_single_world(false, options);
+        });
+        AppExit::Success
     }
 }
 
@@ -2121,7 +2124,8 @@ fn default_plugins_with_profile(
 /// adds no layer.
 mod slow_spans {
     use bevy::log::tracing_subscriber::{Layer, layer::Context, registry::LookupSpan};
-    use std::time::{Duration, Instant};
+    use bevy::platform::time::Instant;
+    use std::time::Duration;
 
     pub(super) fn threshold() -> Option<Duration> {
         let ms: f64 = std::env::var("LUNCO_SLOW_SPANS_MS").ok()?.parse().ok()?;

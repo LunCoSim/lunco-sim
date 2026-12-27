@@ -394,7 +394,7 @@ pub(super) fn submit_preparation(
             });
         let _ = sender.send(result);
     };
-    let admitted = submit_job(&mut admission, key, job);
+    let admitted = admission.submit(AsyncWorkPriority::Interactive, key, job);
     if let Err(error) = admitted {
         drop(admitted_inputs);
         let inputs = payload
@@ -427,29 +427,6 @@ pub(super) fn submit_preparation(
         identities,
         receiver: Mutex::new(receiver),
     });
-}
-
-fn submit_job(
-    admission: &mut AsyncWorkAdmission,
-    key: AsyncWorkKey,
-    job: impl FnOnce() + Send + 'static,
-) -> Result<(), lunco_core_runtime::AsyncWorkRejection> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        admission.submit(AsyncWorkPriority::Interactive, key, job)
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let pool = bevy::tasks::AsyncComputeTaskPool::try_get()
-            .ok_or(lunco_core_runtime::AsyncWorkRejection::NativeDispatcherUnavailable)?;
-        let permit = admission.admit_external(AsyncWorkPriority::Interactive, key)?;
-        pool.spawn_local(async move {
-            job();
-            drop(permit);
-        })
-        .detach();
-        Ok(())
-    }
 }
 
 fn invoke(

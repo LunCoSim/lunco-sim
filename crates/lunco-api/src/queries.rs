@@ -891,6 +891,13 @@ impl ApiQueryProvider for NetworkStatusProvider {
             ("peers", api_value_from_u64(u64::from(status.peers))),
             ("last_error", ApiValue::str(&status.last_error)),
             ("invite_hint", ApiValue::str(&status.invite_hint)),
+            (
+                "link_request",
+                status
+                    .link_request
+                    .as_ref()
+                    .map_or(ApiValue::Unit, |link| ApiValue::str(&link.address)),
+            ),
             ("local_session", api_value_from_u64(local.0.0)),
             ("scene_admitted", ApiValue::Bool(scene_admitted)),
             ("sessions", ApiValue::Array(sessions)),
@@ -898,6 +905,61 @@ impl ApiQueryProvider for NetworkStatusProvider {
             ("refused_total", api_value_from_u64(refused.total)),
             ("refused", ApiValue::Array(refused_commands)),
         ])))
+    }
+}
+
+/// `SessionValue` reads what the host's programs published under a `key` with
+/// `PublishSessionValue`, on any peer. A key nobody published has no value.
+pub struct SessionValueProvider;
+
+impl ApiQueryProvider for SessionValueProvider {
+    fn owner(&self) -> crate::WorldOwner {
+        crate::WorldOwner::Simulation
+    }
+
+    fn name(&self) -> &'static str {
+        "SessionValue"
+    }
+
+    fn schema(&self) -> lunco_api_core::ApiQuerySchema {
+        lunco_api_core::ApiQuerySchema {
+            name: self.name().into(),
+            description: Some(
+                "Read a value the session host's programs published for every peer.".into(),
+            ),
+            parameters: Some(vec![lunco_api_core::ApiQueryParameterSchema {
+                name: "key".into(),
+                type_name: "string".into(),
+                required: true,
+                description: "Key given to PublishSessionValue".into(),
+                allowed_values: None,
+            }]),
+            exactly_one_of: vec![],
+            response: Some("{ value: the published value, absent when the key has none }".into()),
+        }
+    }
+
+    fn execute(&self, world: &World, params: &ApiValue) -> ApiQueryResult {
+        let key = api_param_str(params, "key").ok_or_else(|| {
+            ApiQueryError::new(
+                ApiErrorCode::DeserializationError,
+                "SessionValue requires key",
+            )
+        })?;
+        let values = world
+            .get_resource::<lunco_core_session::SessionValues>()
+            .ok_or_else(|| {
+                ApiQueryError::new(
+                    ApiErrorCode::InternalError,
+                    "SessionValue: SessionValues resource is not present",
+                )
+            })?;
+        Ok(Some(match values.0.get(key) {
+            Some(value) => {
+                ApiValue::map([("value", lunco_api_core::telemetry_value_to_api_value(value))])
+            }
+            None => ApiValue::Map(Vec::new()),
+        }))
     }
 }
 
@@ -1091,6 +1153,7 @@ pub fn register_builtin_queries(registry: &mut ApiQueryRegistry) {
     registry.register(ReadSessionInputStreamProvider);
     registry.register(ReadSessionInputArchiveExportProvider);
     registry.register(NetworkStatusProvider);
+    registry.register(SessionValueProvider);
     registry.register(ReadExposuresProvider);
     registry.register(EnginePerformanceProvider);
     registry.register(ScheduleInventoryProvider);

@@ -1153,25 +1153,6 @@ fn queue_domain_projection_work(
                 completed: None,
             });
         }
-        Err(lunco_core_runtime::AsyncWorkRejection::NativeDispatcherUnavailable) => {
-            pending.tasks.push_back(PendingDomainProjection {
-                runtime_owner: runtime_owner.clone(),
-                entity,
-                stage_id,
-                stage_generation,
-                scene_generation,
-                root_path: root_path.clone(),
-                model_name,
-                requested,
-                plan,
-                work_key: None,
-                completion,
-                completed: Some(Err(vec![DomainProjectionError {
-                    path: root_path,
-                    message: "domain synthesis requires a worker transport on this host".into(),
-                }])),
-            });
-        }
         Err(error) => return Err(error),
     }
     Ok(())

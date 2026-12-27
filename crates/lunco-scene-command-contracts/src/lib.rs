@@ -189,7 +189,11 @@ pub struct RuntimeObjectSpec {
 /// written. Physical groups are prepared between simulation runs.
 #[Command(simulation)]
 pub struct ReplaceRuntimeObjects {
-    pub doc_id: u64,
+    /// The open document whose mounted scene gets the objects. Without one, the
+    /// scene mounted now: a scene that a host sent has no open document.
+    #[serde(default)]
+    #[reflect(default)]
+    pub doc_id: Option<u64>,
     pub group: String,
     pub objects: Vec<RuntimeObjectSpec>,
 }

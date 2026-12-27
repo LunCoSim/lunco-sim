@@ -1,4 +1,5 @@
-//! Writes the engine-library `manifest.json` the **web build** ships.
+//! Writes the engine-library `manifest.json` and `sources.json` the **web build**
+//! ships.
 //!
 //! ```text
 //! cargo run -p lunco-assets-runtime --bin build_asset_manifest -- <dist>/assets
@@ -8,6 +9,9 @@
 //! contents. This produces it — from the staged tree itself, at packaging time, so
 //! the listing describes the bundle that actually shipped rather than one someone
 //! compiled against.
+//!
+//! `sources.json` carries the text of the files the program reads synchronously
+//! while it starts ([`lunco_assets_core::ENGINE_SOURCE_EXTENSIONS`]).
 //!
 //! [`lunco_assets_runtime::discovery::scan_library`] owns catalog selection,
 //! containment and diagnostics. Inventory failure exits before writing a manifest.
@@ -68,6 +72,49 @@ fn main() {
     }
 
     println!("{} asset(s) → {}", rels.len(), out.display());
+
+    let sources = match engine_sources(&dir) {
+        Ok(sources) => sources,
+        Err(error) => {
+            eprintln!("build_asset_manifest: {error}");
+            std::process::exit(1);
+        }
+    };
+    let out = dir.join(lunco_assets_core::ENGINE_SOURCES_FILE_NAME);
+    let written = serde_json::to_vec(&sources)
+        .map_err(std::io::Error::other)
+        .and_then(|json| std::fs::write(&out, json));
+    if let Err(error) = written {
+        eprintln!(
+            "build_asset_manifest: could not write {}: {error}",
+            out.display()
+        );
+        std::process::exit(1);
+    }
+    println!("{} source(s) → {}", sources.len(), out.display());
+}
+
+/// Every engine source below `dir` as library-relative path to text.
+#[cfg(not(target_arch = "wasm32"))]
+fn engine_sources(
+    dir: &std::path::Path,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let root = std::fs::canonicalize(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+    let mut sources = std::collections::BTreeMap::new();
+    for extension in lunco_assets_core::ENGINE_SOURCE_EXTENSIONS {
+        let (files, diagnostics) =
+            lunco_assets_runtime::discovery::read_files_with_extension(&root, extension);
+        if !diagnostics.is_empty() {
+            return Err(diagnostics.join("\n"));
+        }
+        for (path, text) in files {
+            let relative = std::path::Path::new(&path)
+                .strip_prefix(&root)
+                .map_err(|error| format!("{path}: {error}"))?;
+            sources.insert(lunco_assets_path::slashed(relative), text);
+        }
+    }
+    Ok(sources)
 }
 
 #[cfg(target_arch = "wasm32")]

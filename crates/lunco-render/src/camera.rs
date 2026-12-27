@@ -31,7 +31,7 @@
 //!    `Msaa`. So Bevy's default `Sample4` was on *everywhere*, including WebGL2,
 //!    where a 4× multisampled colour+depth target for a full-screen terrain is the
 //!    single most expensive default in the build. The balanced Graphics profile
-//!    requests `X2` explicitly; it is not changed by the target platform.
+//!    requests `X2` explicitly; the binder draws one sample per pixel in a page.
 //! 2. **Bloom was configured on non-HDR cameras** in four crates. Bloom is now an
 //!    explicit Graphics setting or an authored environment override. The camera
 //!    intent makes HDR a consequence of an enabled bloom look, and the binder

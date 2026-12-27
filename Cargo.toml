@@ -385,21 +385,21 @@ lunco-readiness = { path = "crates/lunco-readiness" }
 lunco-web = { path = "crates/lunco-web" }
 
 # The Modelica compiler, editor, and runtime share one upstream Rumoca revision.
-rumoca-core = { git = "https://github.com/CogniPilot/rumoca", rev = "11a579f9554a5c85f9324f9c9c8c72c75e2c1801" }
-rumoca-ir-ast = { git = "https://github.com/CogniPilot/rumoca", rev = "11a579f9554a5c85f9324f9c9c8c72c75e2c1801" }
-rumoca-ir-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "11a579f9554a5c85f9324f9c9c8c72c75e2c1801" }
-rumoca-eval-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "11a579f9554a5c85f9324f9c9c8c72c75e2c1801" }
-rumoca-ir-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "11a579f9554a5c85f9324f9c9c8c72c75e2c1801" }
-rumoca-phase-parse = { git = "https://github.com/CogniPilot/rumoca", rev = "11a579f9554a5c85f9324f9c9c8c72c75e2c1801" }
-rumoca-compile = { git = "https://github.com/CogniPilot/rumoca", rev = "11a579f9554a5c85f9324f9c9c8c72c75e2c1801" }
-rumoca-sim = { git = "https://github.com/CogniPilot/rumoca", rev = "11a579f9554a5c85f9324f9c9c8c72c75e2c1801" }
-rumoca-solver-rk45 = { git = "https://github.com/CogniPilot/rumoca", rev = "11a579f9554a5c85f9324f9c9c8c72c75e2c1801" }
+rumoca-core = { git = "https://github.com/CogniPilot/rumoca", rev = "141e54bdec6fee209959c161a5d85881513dab38" }
+rumoca-ir-ast = { git = "https://github.com/CogniPilot/rumoca", rev = "141e54bdec6fee209959c161a5d85881513dab38" }
+rumoca-ir-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "141e54bdec6fee209959c161a5d85881513dab38" }
+rumoca-eval-dae = { git = "https://github.com/CogniPilot/rumoca", rev = "141e54bdec6fee209959c161a5d85881513dab38" }
+rumoca-ir-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "141e54bdec6fee209959c161a5d85881513dab38" }
+rumoca-phase-parse = { git = "https://github.com/CogniPilot/rumoca", rev = "141e54bdec6fee209959c161a5d85881513dab38" }
+rumoca-compile = { git = "https://github.com/CogniPilot/rumoca", rev = "141e54bdec6fee209959c161a5d85881513dab38" }
+rumoca-sim = { git = "https://github.com/CogniPilot/rumoca", rev = "141e54bdec6fee209959c161a5d85881513dab38" }
+rumoca-solver-rk45 = { git = "https://github.com/CogniPilot/rumoca", rev = "141e54bdec6fee209959c161a5d85881513dab38" }
 # Structural diagnostics need rumoca-sim's analysis API but not its native solver backends.
-rumoca-solver = { git = "https://github.com/CogniPilot/rumoca", rev = "11a579f9554a5c85f9324f9c9c8c72c75e2c1801" }
-rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "11a579f9554a5c85f9324f9c9c8c72c75e2c1801" }
-rumoca-tool-build-info = { git = "https://github.com/CogniPilot/rumoca", rev = "11a579f9554a5c85f9324f9c9c8c72c75e2c1801" }
-rumoca-tool-fmt = { git = "https://github.com/CogniPilot/rumoca", rev = "11a579f9554a5c85f9324f9c9c8c72c75e2c1801" }
-rumoca-tool-lint = { git = "https://github.com/CogniPilot/rumoca", rev = "11a579f9554a5c85f9324f9c9c8c72c75e2c1801" }
+rumoca-solver = { git = "https://github.com/CogniPilot/rumoca", rev = "141e54bdec6fee209959c161a5d85881513dab38" }
+rumoca-eval-solve = { git = "https://github.com/CogniPilot/rumoca", rev = "141e54bdec6fee209959c161a5d85881513dab38" }
+rumoca-tool-build-info = { git = "https://github.com/CogniPilot/rumoca", rev = "141e54bdec6fee209959c161a5d85881513dab38" }
+rumoca-tool-fmt = { git = "https://github.com/CogniPilot/rumoca", rev = "141e54bdec6fee209959c161a5d85881513dab38" }
+rumoca-tool-lint = { git = "https://github.com/CogniPilot/rumoca", rev = "141e54bdec6fee209959c161a5d85881513dab38" }
 
 # Centralised here so version drift across crates is visible in one
 # place. Each crate opts in via `dep = { workspace = true }`.
@@ -414,7 +414,9 @@ anyhow = "1.0"
 # `wasm32-unknown-unknown` (our wasm-bindgen target) with no C/C++ toolchain.
 # Sandboxed (op/depth/size caps) and deterministic — fits the FixedUpdate sync
 # path used by cosim + networking.
-rhai = { version = "1", features = ["sync", "serde"] }
+# `metadata` is on everywhere: rhai's macro crate is built once for the computer
+# that compiles, and the code it writes must fit the engine of every target.
+rhai = { version = "1", features = ["sync", "serde", "metadata"] }
 toml = "1.1"
 uuid = { version = "1", features = ["v4", "serde"] }
 indexmap = { version = "2.14", features = ["serde"] }
@@ -669,11 +671,8 @@ overflow-checks = true
 
 # ── Release profile (native, speed-first) ────────────────────────────
 # Default `cargo build --release` targets native binaries. Wants runtime
-# speed, not binary size. Earlier this profile was tuned for the wasm web
-# build (`opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`) which
-# pessimised native — every native release ran with shrink-first codegen
-# and the link took minutes due to fat LTO. The wasm tuning now lives in
-# `[profile.web-release]` below; the wasm build scripts use that.
+# speed, not binary size. The wasm tuning lives in `[profile.web-release]`
+# below; the wasm build scripts use that.
 [profile.release]
 opt-level = 3
 lto = "thin"
@@ -683,14 +682,14 @@ strip = true
 # `scripts/build_web.sh` and `scripts/build_rover.sh` via `--profile
 # web-release`. Output lands in `target/wasm32-unknown-unknown/web-release/`.
 #
-# - opt-level = "z": shrink-first (default "3" favours runtime speed).
-#   Typical wasm gain: 5–15 %.
-# - lto = "fat": cross-crate inlining + DCE across the whole workspace.
-# - codegen-units = 1: whole-crate codegen, slightly smaller output.
+# - opt-level = "s": small code that still inlines. A browser refuses a module
+#   of more than a million functions, and "z" leaves the simulator above that.
+# - codegen-units = 1: each crate holds one copy of a generic function.
+# - lto = "thin" (from `release`): removes dead code across crates. The page
+#   holds the whole application, and one "fat" link of it needs more than 15 GB.
 [profile.web-release]
 inherits = "release"
-opt-level = "z"
-lto = "fat"
+opt-level = "s"
 codegen-units = 1
 strip = true
 # `panic = "abort"` drops the unwinding tables and panic-formatting
@@ -702,16 +701,18 @@ panic = "abort"
 # Wasm web build, fast-iteration variant. Used by `scripts/build_web.sh
 # build <bin> --dev` for inner-loop development — produces a larger
 # wasm but compiles+links in a fraction of the time of `web-release`
-# (no fat LTO, no shrink-first codegen, parallel codegen units). The
+# (no LTO, parallel codegen units). The
 # build script also skips the `wasm-opt` post-pass when this profile
 # is selected. Use `web-release` for what users actually load.
 [profile.web-dev]
 inherits = "release"
-opt-level = 1
+# A browser refuses a module of more than a million functions. `opt-level = 1`
+# hardly inlines, which leaves the simulator above that.
+opt-level = "s"
 lto = false
 codegen-units = 16
 strip = false
-debug = "line-tables-only"
+debug = false
 incremental = true
 
 # Profile for samply / perf — release codegen with line-table debug info so

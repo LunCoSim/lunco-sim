@@ -1213,10 +1213,8 @@ live in the transport-independent `lunco-networking-core` package. The
 WebTransport adapter feeds its snapshot inbox and owns lightyear/server
 connection setup, so transport changes do not rebuild the prediction package.
 
-Its optional `layout-sync` feature carries `WorkbenchSnapshot` and perspective
-command payloads through `lunco-workbench-core` only; it does not depend on the
-concrete egui docking shell. The `ui` feature enables that contract layer for
-the in-sim overlays and menu bridge.
+The crate has no UI: `lunco-workbench` shows its `NetStatus` and sends
+`JoinServer`, `LeaveServer` and `DismissConnectLink`.
 
 **`lunco-networking-core`**
 Transport-independent client netcode. Owns snapshot interpolation, local

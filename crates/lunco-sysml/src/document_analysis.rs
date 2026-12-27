@@ -346,7 +346,6 @@ fn prepare_document_analyses(
     let doc_ids: Vec<_> = analyses.pending.keys().copied().collect();
     let mut terminal = Vec::new();
     let completion_sender = Arc::clone(&analyses.completions);
-    let mut state_updates = Vec::new();
     for doc_id in doc_ids {
         let Some(host) = registry.host(doc_id) else {
             terminal.push(doc_id);
@@ -396,27 +395,7 @@ fn prepare_document_analyses(
             Err(lunco_core_runtime::AsyncWorkRejection::QueueFull) => {
                 pending.capacity_revision = Some(capacity_revision);
             }
-            Err(lunco_core_runtime::AsyncWorkRejection::NativeDispatcherUnavailable) => {
-                state_updates.push((
-                    doc_id,
-                    pending.generation,
-                    pending.origin_uri.clone(),
-                    "SysML document analysis requires a native worker; this host has no Web Worker transport".to_owned(),
-                ));
-                terminal.push(doc_id);
-            }
         }
-    }
-    for (doc_id, generation, origin_uri, error) in state_updates {
-        analyses.states.insert(
-            doc_id,
-            SysmlDocumentAnalysisState::Failed {
-                generation,
-                origin_uri,
-                error,
-            },
-        );
-        publish_current_analysis(doc_id, &registry, &analyses, &mut diagnostics);
     }
     terminal.sort_unstable();
     terminal.dedup();

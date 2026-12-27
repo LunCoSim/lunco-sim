@@ -691,8 +691,8 @@ Tile bakes use `Interactive` priority and a stable owner-selected nearest-first
 rank; the terrain owner fences completions by operation key and publishes meshes
 in stable coordinate order under its frame budget. Surface changes and owner
 removal withdraw queued work, and already-running stale results are discarded.
-Keep the browser tile-cache path explicit until Web Worker transport is
-available.
+Keep the browser tile-cache path explicit: a page has one thread, and the shared
+queue runs its jobs there between two frames.
 Serialize each Modelica step's input assignments in variable-name order;
 never let hash-map iteration choose a worker command's observable order.
 File-backed Rhai source assets are parsed and const-folded by the asynchronous

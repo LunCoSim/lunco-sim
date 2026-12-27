@@ -12,7 +12,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use lunco_command_contracts::{SessionId, SyncChannel};
 use lunco_core_session::{
     ClientConnection, LocalSession, NetStatus, NetworkRole,
-    commands::{JoinServer, LeaveServer},
+    commands::{DismissConnectLink, JoinServer, LeaveServer},
 };
 
 use crate::protocol::{BulkChannel, CmdChannel, Frame, SnapChannel};
@@ -63,7 +63,7 @@ pub(crate) fn register_client_systems(app: &mut App) {
 
     // Native deep-link plumbing. A clicked `luncosim://connect?…` link is always
     // *staged for confirmation* (never auto-dialed) — a planted link must not
-    // silently redirect the session. Two sources feed the same `PendingConnect`:
+    // silently redirect the session. Two sources feed `NetStatus::link_request`:
     //   - the single-instance IPC inbox (forwarded links + the launch arg), when
     //     the binary wired `single_instance::acquire`; and
     //   - a fallback argv scan for builds that didn't wire the IPC.
@@ -88,28 +88,19 @@ pub(crate) fn register_client_systems(app: &mut App) {
 }
 
 /// Fallback (no IPC wired): scan argv once for a `luncosim:` deep link and stage
-/// it in [`PendingConnect`](crate::connection_state::PendingConnect). Skipped when a
+/// it for the user's confirmation. Skipped when a
 /// [`DeepLinkInbox`](crate::single_instance::DeepLinkInbox)
 /// exists — the IPC path already carries the launch arg, so this avoids a double
 /// prompt. The once-only latch and the inbox check are `run_if` conditions at
 /// the registration site — the system body runs at most once per process.
 #[cfg(not(target_family = "wasm"))]
-fn seed_pending_from_deep_link_arg(mut pending: ResMut<crate::connection_state::PendingConnect>) {
-    let Some(link) = std::env::args_os()
+fn seed_pending_from_deep_link_arg(mut status: ResMut<NetStatus>) {
+    let link = std::env::args_os()
         .filter_map(|arg| arg.into_string().ok())
-        .find(|a| a.starts_with(&format!("{}:", crate::connect_link::SCHEME)))
-        .and_then(|a| crate::connect_link::parse_native(&a))
-    else {
-        return;
-    };
-    info!(
-        "[net] deep link → pending connect to {} (awaiting confirm)",
-        link.address
-    );
-    pending.request = Some(crate::connection_state::PendingConnectRequest {
-        address: link.address,
-        digest: link.digest,
-    });
+        .find(|a| a.starts_with(&format!("{}:", crate::connect_link::SCHEME)));
+    if let Some(link) = link {
+        crate::single_instance::stage_deep_link(&link, &mut status);
+    }
 }
 
 /// Prepare a client for an admitted endpoint before changing session state.
@@ -206,6 +197,7 @@ fn on_join_server(
     }
     let entity = spawn_client(&mut commands, prepared);
     status.last_error.clear();
+    status.link_request = None;
     connection.0 = Some(entity);
     // Standalone→Client: authority follows the role automatically
     // (`is_authoritative()` is now false), so a joined client stops minting ids —
@@ -229,6 +221,11 @@ fn on_join_server(
     Ok(lunco_command_contracts::Ack::new(
         lunco_command_contracts::OpId::new(),
     ))
+}
+
+#[lunco_core::on_command(DismissConnectLink)]
+fn on_dismiss_connect_link(trigger: On<DismissConnectLink>, mut status: ResMut<NetStatus>) {
+    status.link_request = None;
 }
 
 #[lunco_core::on_command(LeaveServer)]
@@ -263,7 +260,7 @@ fn on_leave_server(
     info!("[net] left session — back to local");
 }
 
-lunco_core::register_commands!(on_join_server, on_leave_server);
+lunco_core::register_commands!(on_dismiss_connect_link, on_join_server, on_leave_server);
 
 /// Close a client's connection on this peer's own decision. The netcode
 /// disconnect and the transport close tell the host, which frees the session at

@@ -11,9 +11,10 @@
 //! next: all the work of a frame of this World, HTML and egui interface included,
 //! without the limiter's own wait.
 
+use bevy::platform::time::Instant;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bevy::log::tracing::{self, span};
 use bevy::log::tracing_subscriber::{Layer, layer::Context, registry::LookupSpan};

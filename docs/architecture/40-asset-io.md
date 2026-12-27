@@ -418,8 +418,8 @@ trail.
 | Layer | Catches | Where |
 |---|---|---|
 | `clippy.toml` at the repo root — **run every night** by the `lints` job of `.github/workflows/tests.yml` through `scripts/check_lints.sh` (`cargo clippy --workspace --all-targets -- -D warnings`) | Everything that is genuinely wrong *on native* too: the `big_space` re-parenting atomicity contract (`add_child` / `set_parent_in_place` → `migrate_to_grid`) and deferred writes to entities that may already be gone | `clippy.toml` |
-| `ci/wasm-lint/clippy.toml` — **config only; no workflow invokes it** while the web target is deferred | The wasm-portability bans — `std::fs::*`, `std::thread::spawn`, `std::time::Instant::now` — for a clippy run with `--target wasm32-unknown-unknown` and `CLIPPY_CONF_DIR=ci/wasm-lint` on the crates that ship to the browser | `ci/wasm-lint/clippy.toml` |
-| `scripts/check_wasm.sh` — **run by hand; left out of the nightly workflow** while the web target is deferred | **Anything** that breaks the wasm *link*, including transitive deps that pull `mio`/`tokio-fs`/`std::thread`. | `scripts/check_wasm.sh` |
+| `ci/wasm-lint/clippy.toml` — **config only; no workflow invokes it** | The wasm-portability bans — `std::fs::*`, `std::thread::spawn`, `std::time::Instant::now` — for a clippy run with `--target wasm32-unknown-unknown` and `CLIPPY_CONF_DIR=ci/wasm-lint` on the crates that ship to the browser | `ci/wasm-lint/clippy.toml` |
+| `scripts/check_wasm.sh` — **run every night** by the `browser-build` job of `.github/workflows/tests.yml` | **Anything** that breaks the wasm *link*, including transitive deps that pull `mio`/`tokio-fs`/`std::thread`. | `scripts/check_wasm.sh` |
 | This file | Human awareness | here |
 
 > ### Why the portability bans do NOT run on native
@@ -467,6 +467,7 @@ no manual hunt.
 | `lunco-usd-commands/src/lib.rs` usd document load | ✅ reads through the storage abstraction |
 | Modelica source-root admission | ✅ `lunco-modelica-source-roots` owns Application/Twin registration, manifest-aware Twin resolution, ordered `TwinClosed` unloads, and stale-preparation fences; filesystem enumeration is delegated to `lunco-assets-runtime`, and the compiler host installs/removes the returned source sets |
 | `lunco-modelica-library/source_library.rs` source-library fetch | ✅ owns source-library admission and browser fetch state; the wasm worker handoff is a typed bridge implemented by `lunco-modelica-execution`, so compiler-only consumers do not own the fetch implementation |
+| Files a page is shipped with | ✅ the page starts by reading `assets/sources.json`, which `scripts/build_web.sh` writes; `lunco-storage::shipped_files` answers the reads and directory listings of those files |
 | `lunco-assets-runtime::models` runtime inventory | ✅ reads the authored `assets/models/` tree through `lunco-storage`; no compiled snapshot or embedded fallback |
 
 ## Related foot-guns (same rule applies)

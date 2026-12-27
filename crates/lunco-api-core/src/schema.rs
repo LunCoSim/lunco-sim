@@ -164,7 +164,8 @@ impl TelemetryResponse {
     }
 }
 
-fn telemetry_value_to_api_value(value: &lunco_telemetry_core::TelemetryValue) -> ApiValue {
+/// The owned API form of a telemetry value.
+pub fn telemetry_value_to_api_value(value: &lunco_telemetry_core::TelemetryValue) -> ApiValue {
     match value {
         lunco_telemetry_core::TelemetryValue::F64(v) => ApiValue::Float(*v),
         lunco_telemetry_core::TelemetryValue::I64(v) => ApiValue::Int(*v),

@@ -108,6 +108,19 @@ const TWIN_CACHE_DIR_NAME: &str = ".cache";
 /// Filename of the runtime asset table of contents.
 pub const ASSET_MANIFEST_FILE_NAME: &str = "manifest.json";
 
+/// Filename of the engine's text sources in a web bundle: one JSON object of
+/// library-relative path to text, which a page fetches before it starts.
+pub const ENGINE_SOURCES_FILE_NAME: &str = "sources.json";
+
+/// Kinds of engine files the program reads synchronously while it starts:
+/// scripts, their manifests and the Modelica library.
+pub const ENGINE_SOURCE_EXTENSIONS: [&str; 3] = ["mo", "rhai", "toml"];
+
+/// Return the URL path of the engine's text sources.
+pub fn engine_sources_url() -> String {
+    format!("{ASSETS_DIR_NAME}/{ENGINE_SOURCES_FILE_NAME}")
+}
+
 /// Return the runtime asset table-of-contents path below root.
 pub fn asset_manifest_path(root: impl AsRef<Path>) -> PathBuf {
     root.as_ref().join(ASSET_MANIFEST_FILE_NAME)
@@ -522,8 +535,7 @@ fn find_assets_dir(base: &Path) -> Option<PathBuf> {
 
 /// On-disk root of a shipped Modelica package under `assets/models/` — the
 /// MODELICAPATH entry for a top-level library name (`"LunCo"` →
-/// `<assets>/models/LunCo`). `None` when it is not a structured package on this
-/// filesystem, which is the normal case on wasm.
+/// `<assets>/models/LunCo`). `None` when it is not a structured package here.
 ///
 /// Anchored on [`assets_dir_abs`], the SAME path Bevy's `AssetPlugin.file_path`
 /// serves, and that parity is the whole point. A `.mo` named by
@@ -569,11 +581,21 @@ pub fn models_package_root_path(package: &str) -> std::io::Result<Option<PathBuf
     Ok(Some(root))
 }
 
-/// wasm has no filesystem to put a library on, so there is no MODELICAPATH entry;
-/// browser consumers use the Bevy `ModelicaSource` asset loader.
+/// A page keeps the library in its shipped files ([`ENGINE_SOURCES_FILE_NAME`]).
 #[cfg(target_arch = "wasm32")]
-pub fn models_package_root_path(_package: &str) -> std::io::Result<Option<PathBuf>> {
-    Ok(None)
+pub fn models_package_root_path(package: &str) -> std::io::Result<Option<PathBuf>> {
+    if !asset_path::is_safe_relative_path(package) || package.contains('/') {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("unsafe Modelica package name `{package}`"),
+        ));
+    }
+    let root = engine_models_root()?.join(package);
+    match lunco_storage::entry_kind_file_sync(&root.join("package.mo")) {
+        Ok(lunco_storage::StorageEntryKind::File) => Ok(Some(root)),
+        Ok(_) | Err(lunco_storage::StorageError::NotFound) => Ok(None),
+        Err(error) => Err(std::io::Error::other(error)),
+    }
 }
 
 /// Cache `scenarios/` directory — where a downloaded scenario's files are

@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 const REQUEST_LIMIT: u64 = 60 * 1024;
 /// Largest response a script may receive.
 const RESPONSE_LIMIT: u64 = 1024 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
 static CLIENT: LazyLock<lunco_assets_transport::HttpClient> =
     LazyLock::new(|| lunco_assets_transport::HttpClient::new(Duration::from_secs(20), 0));
 
@@ -78,6 +79,7 @@ fn target() -> Result<u64, String> {
     crate::worker_jobs::calling_twin("HTTP")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn transfer(call: Call) -> Reply {
     use lunco_assets_transport::HttpError;
     let mut headers = vec![("Accept".to_owned(), "application/json".to_owned())];
@@ -107,6 +109,12 @@ fn transfer(call: Call) -> Reply {
         status: response.status,
         text: String::from_utf8(response.body).map_err(|_| "Expected a UTF-8 response")?,
     })
+}
+
+/// Unreachable in practice: `worker_jobs::start` refuses the work first.
+#[cfg(target_arch = "wasm32")]
+fn transfer(_call: Call) -> Reply {
+    Err("HTTP requests from scripts need the desktop app".into())
 }
 
 fn get(url: ImmutableString) -> Result<i64, Box<EvalAltResult>> {

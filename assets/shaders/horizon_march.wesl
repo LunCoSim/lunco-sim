@@ -2,6 +2,7 @@ import bevy_pbr::render::view_transformations::position_world_to_view;
 import bevy_pbr::render::{mesh_view_bindings::lights, mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT};
 import super::heightfield_sun::sun_visibility;
 import super::solar_disc::disc_above_skyline;
+import super::sun_direction::scene_sun_light;
 
 fn horizon_shadow_blend(view_depth: f32, csm_far: f32) -> f32 {
     if (csm_far <= 0.0) { return 1.0; }
@@ -42,7 +43,7 @@ fn terrain_horizon_visibility(world_position: vec3<f32>, csm_far: f32,
     march: vec4<f32>, size: vec2<f32>, res: f32) -> f32 {
     var far = 0.0;
     if (csm_far > 0.0 && lights.material_response_light_mask != 0u) {
-        let light = &lights.directional_lights[firstTrailingBit(lights.material_response_light_mask)];
+        let light = &lights.directional_lights[scene_sun_light()];
         if (((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u && (*light).num_cascades > 0u) {
             far = (*light).cascades[(*light).num_cascades - 1u].far_bound;
         }

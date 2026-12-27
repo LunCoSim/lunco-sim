@@ -110,10 +110,11 @@ Re-reads the cert only at startup — restart the process after a renewal.
 
 ### Browser
 1. Open `https://<your-web-host>/` in a WebGPU-capable browser.
-2. **File → Network → Connect** (pre-fills the page origin `:5888`), or deep-link:
-   `https://<your-web-host>/?connect=<server-host>`
-3. The browser standalone luncosim also runs fully offline (WASM does the sim) —
-   the server is only needed for networked/multiplayer.
+2. The page joins the server on port 5888 of the host it came from, and gets
+   the scene and its files from that server. `?connect=<server-host>` joins
+   another one.
+3. `?scene=<path>` opens a scene alone, without a server. A bundle built with
+   `LC_CONNECT=none` always starts alone, with its demo scene.
 
 ### Native
 **File → Network → Connect to the global server** joins `sandbox.lunco.space`;

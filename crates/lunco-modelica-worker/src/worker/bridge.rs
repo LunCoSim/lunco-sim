@@ -1285,30 +1285,33 @@ pub fn handle_modelica_responses(
                             );
                             continue;
                         };
-                        let admitted = if let Some(admission) = admission.as_deref_mut() {
+                        let admitted = admission.as_deref_mut().map(|admission| {
                             handle.update_admitted_source_root_async(
                                 lease.clone(),
                                 update.clone(),
                                 admission,
                             )
-                        } else {
-                            Err(lunco_core_runtime::AsyncWorkRejection::NativeDispatcherUnavailable)
+                        });
+                        if admitted == Some(Err(lunco_core_runtime::AsyncWorkRejection::QueueFull))
+                        {
+                            response_backlog.pending_source_root = Some(DeferredSourceRootResult {
+                                result,
+                                lease: Some(lease),
+                                update,
+                                capacity_revision,
+                                operation_revision: handle.source_operation_revision(),
+                                wait_for_capacity: true,
+                            });
+                            break;
+                        }
+                        let refusal = match admitted {
+                            Some(Ok(())) => None,
+                            Some(Err(error)) => Some(format!("{error:?}")),
+                            None => Some("shared async admission is unavailable".to_owned()),
                         };
-                        if let Err(error) = admitted {
-                            if error == lunco_core_runtime::AsyncWorkRejection::QueueFull {
-                                response_backlog.pending_source_root =
-                                    Some(DeferredSourceRootResult {
-                                        result,
-                                        lease: Some(lease),
-                                        update,
-                                        capacity_revision,
-                                        operation_revision: handle.source_operation_revision(),
-                                        wait_for_capacity: true,
-                                    });
-                                break;
-                            }
+                        if let Some(refusal) = refusal {
                             let detail = format!(
-                                "Modelica authoring source mirror `{root_id}` was not admitted: {error:?}"
+                                "Modelica authoring source mirror `{root_id}` was not admitted: {refusal}"
                             );
                             result.error = Some(detail.clone());
                             handle.fail_admitted_source_root(&lease, detail.clone());

@@ -22,10 +22,8 @@
 //! `lunco-networking` and `lunco-avatar` are both reachable from
 //! `lunco-luncosim-server` (verified with
 //! `cargo tree -p lunco-luncosim-server -i <crate> -e normal`). Neither may take
-//! a plain dependency on this crate. If they need tokens, the dep must be
-//! **optional and behind their existing `ui` feature** — which is already how
-//! `lunco-networking` gates egui
-//! (`ui = ["networking", "dep:bevy_egui", "layout-sync"]`, CQ-601).
+//! a dependency on this crate: what they show belongs to a UI crate such as
+//! `lunco-workbench`.
 //! The application scenario catalog menu keeps this dependency on its UI path, so
 //! headless scenario execution does not pull the render stack.
 //!

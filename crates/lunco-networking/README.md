@@ -470,7 +470,7 @@ Current shipped-versus-planned capability status:
 | **8. Dynamic USD Support** | ❌ **PLANNED** — not built |
 | **9. Space Standards Bridge** (CCSDS/PUS/XTCE/YAMCS) | ❌ **PLANNED** — no code in `src/` |
 | **10. ROS/DDS Bridge** | ❌ **PLANNED** — no ros2/dds code in `src/` (design in [ROS2_BRIDGE.md](./ROS2_BRIDGE.md)) |
-| **11. UI Plugin** | ⚠️ **PARTIAL** — in-sim Connect panel + presence cursors shipped (`mod ui`); authority/peer-list/interest-debug panels not built |
+| **11. UI** | ⚠️ **PARTIAL** — the workbench owns the Network menu, the connection status and the connect-link prompt (`lunco-workbench`); this crate has no UI. Peer-list and interest-debug panels are not built |
 
 ---
 
@@ -505,11 +505,6 @@ single transport is WebTransport; prediction runs client-side only (the server i
 authoritative and never predicts). The richer per-transport feature matrix
 (`transport-udp/-ws/-wt/-server`) was part of the aspirational multi-transport plan and is not
 how the crate is gated today.
-
-The optional `layout-sync` feature carries perspective state and typed
-perspective commands through `lunco-workbench-core`. It intentionally does not
-depend on `lunco-workbench` or `egui_dock`; the concrete shell is only needed
-by a rendered host that installs the workbench plugin.
 
 ---
 

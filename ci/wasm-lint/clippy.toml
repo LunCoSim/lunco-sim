@@ -3,8 +3,8 @@
 # ─────────────────────────────────────────────────────────────────────
 #
 # Selected via `CLIPPY_CONF_DIR=ci/wasm-lint` for a clippy run with
-# `--target wasm32-unknown-unknown`. No workflow makes that run while the web
-# target is deferred. It is NOT used by the normal native run
+# `--target wasm32-unknown-unknown`: `scripts/check_wasm.sh`, every night in the
+# `browser-build` job. It is NOT used by the normal native run
 # (`scripts/check_lints.sh`), which reads the workspace-root `clippy.toml`.
 #
 # Why a second config: the `std::time::Instant::now` ban is *unenforceable on
@@ -21,7 +21,7 @@
 # `pub mod` and therefore ships to the web), and here it reports it with no noise.
 #
 # Keep this list in sync with the root `clippy.toml`; this file is the root list
-# PLUS the time entry.
+# PLUS the time entries.
 
 disallowed-methods = [
     # ── Filesystem I/O ────────────────────────────────────────────────
@@ -32,10 +32,20 @@ disallowed-methods = [
 
     # ── Threading ────────────────────────────────────────────────────
     { path = "std::thread::spawn",       reason = "Use AsyncComputeTaskPool / Web Worker — std::thread panics on wasm" },
+    { path = "std::thread::sleep", reason = "A page has one thread, which may not wait" },
+    { path = "std::thread::scope", reason = "A page has one thread, which may not wait" },
+    { path = "std::thread::park", reason = "A page has one thread, which may not wait" },
+    { path = "std::thread::Builder::spawn", reason = "A page has one thread, which may not wait" },
+    { path = "std::sync::Condvar::wait", reason = "A page has one thread, which may not wait" },
+    { path = "std::sync::Condvar::wait_timeout", reason = "A page has one thread, which may not wait" },
+    { path = "std::sync::mpsc::Receiver::recv", reason = "A page has one thread, which may not wait" },
+    { path = "std::sync::mpsc::Receiver::recv_timeout", reason = "A page has one thread, which may not wait" },
+    { path = "std::thread::JoinHandle::join", reason = "A page has one thread, which may not wait" },
 
     # ── Time — THE REASON THIS FILE EXISTS ────────────────────────────
     # Meaningful only here. See the header.
     { path = "std::time::Instant::now",  reason = "Use web_time::Instant — std::time::Instant::now() PANICS on wasm32-unknown-unknown" },
+    { path = "std::time::SystemTime::now", reason = "Use web_time::SystemTime — std::time::SystemTime::now() PANICS on wasm32-unknown-unknown" },
 
     # ── Atomic re-parenting of big_space `GridAnchor` entities ─────────
     { path = "bevy_ecs::system::EntityCommands::add_child", reason = "Re-parenting a GridAnchor must use lunco_spatial::attach::migrate_to_grid for atomic (ChildOf, CellCoord, Transform) writes." },

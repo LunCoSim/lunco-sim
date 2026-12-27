@@ -31,6 +31,10 @@ pub struct JoinServer {
 #[Command(default, simulation)]
 pub struct LeaveServer {}
 
+/// Forget the server a connect link asks to join, without joining it.
+#[Command(default, simulation)]
+pub struct DismissConnectLink {}
+
 /// Claim a stable control endpoint for the originating session.
 ///
 /// The command only changes session authority. Embodiment camera binding and

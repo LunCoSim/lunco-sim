@@ -121,8 +121,14 @@ fn stamp_event(
 }
 
 fn project_command_occurrence(trigger: On<lunco_core::CommandOccurred>, mut commands: Commands) {
+    let event = trigger.event();
+    let peer = match event.origin {
+        Some(lunco_core::CommandOrigin::Network { session_id }) => Some(session_id.0),
+        _ => None,
+    };
     commands.trigger(OrderedTelemetryEvent(telemetry::command_telemetry_event(
-        trigger.event().name.clone(),
+        &event.name,
+        peer,
     )));
 }
 
@@ -170,7 +176,9 @@ mod tests {
 
         app.world_mut().trigger(lunco_core::CommandOccurred {
             name: "SetValue".into(),
-            origin: None,
+            origin: Some(lunco_core::CommandOrigin::Network {
+                session_id: lunco_command_contracts::SessionId(7),
+            }),
         });
         app.world_mut().trigger(lunco_core::RuntimeError {
             name: "load-failed".into(),
@@ -185,6 +193,16 @@ mod tests {
         let events = &app.world().resource::<Seen>().0;
         assert_eq!(events.len(), 3);
         assert_eq!(events[0].name, "cmd:SetValue");
+        assert_eq!(
+            events[0].data,
+            TelemetryValue::Map(
+                [
+                    ("command".into(), TelemetryValue::String("SetValue".into())),
+                    ("peer".into(), TelemetryValue::U64(7)),
+                ]
+                .into()
+            )
+        );
         assert_eq!(events[1].name, "load-failed");
         assert_eq!(events[2].name, "subsystem:thermal");
     }

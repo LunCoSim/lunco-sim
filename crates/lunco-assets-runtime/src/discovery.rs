@@ -353,20 +353,49 @@ pub fn read_files_with_extension(
     (files, diagnostics)
 }
 
-/// A filesystem source root is unavailable on wasm. Callers receive a
-/// terminal diagnostic rather than entering a native filesystem path.
+/// The same over the files a page keeps in memory, whose tree has no links.
 #[cfg(target_arch = "wasm32")]
 pub fn read_files_with_extension(
     root: &Path,
-    _extension: &str,
+    extension: &str,
 ) -> (Vec<(String, String)>, Vec<String>) {
-    (
-        Vec::new(),
-        vec![format!(
-            "cannot read source root {} on wasm",
-            root.display()
-        )],
-    )
+    let mut files = Vec::new();
+    let mut diagnostics = Vec::new();
+    let mut directories = vec![root.to_path_buf()];
+    while let Some(directory) = directories.pop() {
+        let entries = match lunco_storage::read_directory_sync(&directory) {
+            Ok(entries) => entries,
+            Err(error) => {
+                diagnostics.push(format!("cannot read {}: {error}", directory.display()));
+                continue;
+            }
+        };
+        for path in entries {
+            match lunco_storage::entry_kind_file_sync(&path) {
+                Ok(lunco_storage::StorageEntryKind::Directory) => directories.push(path),
+                Ok(_) => {
+                    if !path
+                        .extension()
+                        .is_some_and(|value| value.eq_ignore_ascii_case(extension))
+                    {
+                        continue;
+                    }
+                    match lunco_storage::read_text_file_sync(&path) {
+                        Ok(source) => files.push((path.to_string_lossy().into_owned(), source)),
+                        Err(error) => {
+                            diagnostics.push(format!("cannot read {}: {error}", path.display()));
+                        }
+                    }
+                }
+                Err(error) => {
+                    diagnostics.push(format!("cannot inspect {}: {error}", path.display()));
+                }
+            }
+        }
+    }
+    files.sort();
+    diagnostics.sort();
+    (files, diagnostics)
 }
 
 /// Web: fetch the manifest the bundle ships alongside the assets it describes.

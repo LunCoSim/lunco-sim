@@ -3259,37 +3259,6 @@ fn submit_scenario_compile<R: ScenarioRuntime>(
                 pending.capacity_revision = capacity_revision;
             }
         }
-        Err(lunco_core_runtime::AsyncWorkRejection::NativeDispatcherUnavailable) => {
-            if let Some(pending) = driver
-                .fsm
-                .get_mut(&entity)
-                .and_then(|state| state.pending_compile.as_mut())
-            {
-                pending.queued = false;
-                pending.result_ready = true;
-                pending.capacity_revision = capacity_revision;
-            }
-            driver
-                .ready_compiles
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .push(CompileCompletion {
-                    key,
-                    entity,
-                    document_id,
-                    gid,
-                    generation,
-                    parameters_revision,
-                    lease,
-                    runtime_revision,
-                    source_dependency_revision,
-                    result: Err(Diagnostic::error(
-                        "scenario compilation requires a host worker transport",
-                        None,
-                        None,
-                    )),
-                });
-        }
     }
 }
 

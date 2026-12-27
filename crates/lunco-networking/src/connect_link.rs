@@ -1,29 +1,15 @@
-//! Connect deep-links — the single source of truth for the two URL forms that
-//! carry a `JoinServer` (address + optional self-signed cert digest):
+//! The native connect link `luncosim://connect?address=HOST:PORT&digest=HEX`:
+//! what the OS hands a registered handler when such a link is clicked (Telegram,
+//! a browser, a file manager). `digest` pins a self-signed certificate.
 //!
-//! - **Native scheme** `luncosim://connect?address=HOST:PORT&digest=HEX` — what
-//!   the OS hands a registered handler when a `luncosim://` link is clicked
-//!   (Telegram, a browser, a file manager). Parsed by [`parse_native`] at
-//!   startup / over the single-instance IPC, routed to a *confirmed* connect.
-//! - **Web URL** `https://lunica.lunco.space/?connect=HOST:PORT#HEX` — a plain
-//!   https link that the wasm build already auto-connects from
-//!   ([`crate::NetworkMode::from_url`] reads `?connect=`, the digest rides the
-//!   `#hash` via `client_cert_digest`). Built here so the host's *Copy invite
-//!   link* button and the web path agree on the format.
-//!
-//! Both forms decode to the same [`ConnectLink`], which the UI turns into the
-//! typed [`JoinServer`](lunco_core_session::commands::JoinServer) command — after a user
-//! confirm, since an unsolicited link must not silently redirect a session.
-//!
-//! Pure module (no bevy, no I/O) so it unit-tests in isolation and is reused by
-//! the clipboard command, the native arg parser, and (later) the IPC forwarder.
+//! [`parse_native`] decodes it to a [`ConnectLink`] at startup and over the
+//! single-instance IPC. The window asks the user before it sends
+//! [`JoinServer`](lunco_core_session::commands::JoinServer), since an unsolicited
+//! link must not silently redirect a session. A web page takes the same facts as
+//! `?connect=HOST:PORT#HEX` ([`crate::NetworkMode::from_url`]).
 
 /// Custom URL scheme registered with the OS for native deep-links.
 pub const SCHEME: &str = "luncosim";
-
-/// Default public web origin for an invite link built off-host (no live
-/// `window.location`). Mirrors `model_share::PUBLIC_BASE`.
-pub const PUBLIC_BASE: &str = "https://lunica.lunco.space/";
 
 /// A decoded connect request: where to dial and (optionally) which self-signed
 /// cert digest to pin. Mirrors the fields of [`lunco_core_session::commands::JoinServer`].
@@ -33,33 +19,6 @@ pub struct ConnectLink {
     pub address: String,
     /// Self-signed cert SHA-256 digest (bare/colon hex), or empty for CA.
     pub digest: String,
-}
-
-/// Build the **native scheme** link `luncosim://connect?address=…&digest=…`.
-/// The digest is omitted when empty (CA-cert / native bare-IP host).
-pub fn native_url(address: &str, digest: &str) -> String {
-    let mut url = format!("{SCHEME}://connect?address={}", encode_component(address));
-    if !digest.is_empty() {
-        url.push_str("&digest=");
-        url.push_str(&encode_component(digest));
-    }
-    url
-}
-
-/// Build the **web** invite link `<base>?connect=ADDR#DIGEST`. `base` is the
-/// live page origin on wasm, else [`PUBLIC_BASE`]. The digest rides the URL
-/// fragment (never sent to the server) so the browser pins a self-signed host.
-pub fn web_url(base: &str, address: &str, digest: &str) -> String {
-    let base = if base.is_empty() { PUBLIC_BASE } else { base };
-    // Strip any existing query/fragment so re-building off the live location is
-    // idempotent.
-    let base = base.split(['?', '#']).next().unwrap_or(base);
-    let mut url = format!("{base}?connect={}", encode_component(address));
-    if !digest.is_empty() {
-        url.push('#');
-        url.push_str(&encode_component(digest));
-    }
-    url
 }
 
 /// Parse a native `luncosim://connect?address=…&digest=…` link. Returns `None`
@@ -106,24 +65,7 @@ fn is_hex_digest(s: &str) -> bool {
     !s.contains("::") && s.chars().all(|c| c.is_ascii_hexdigit() || c == ':')
 }
 
-/// Minimal percent-encoder for the handful of characters that actually need it
-/// in our values (`host:port` and hex digests are otherwise URL-safe). Avoids a
-/// urlencoding dependency for two tiny fields. `:` is left as-is — it's legal in
-/// a query component and keeps `host:port` readable.
-fn encode_component(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b':' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
-/// Inverse of [`encode_component`]: decode `%XX` escapes, leave everything else.
+/// Decode `%XX` escapes, leave everything else.
 fn decode_component(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -149,22 +91,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_round_trip_with_digest() {
-        let url = native_url("192.168.10.91:5888", "ab12cd");
-        assert_eq!(
-            url,
-            "luncosim://connect?address=192.168.10.91:5888&digest=ab12cd"
-        );
-        let link = parse_native(&url).unwrap();
+    fn parse_reads_the_address_and_the_digest() {
+        let link =
+            parse_native("luncosim://connect?address=192.168.10.91%3A5888&digest=ab12cd").unwrap();
         assert_eq!(link.address, "192.168.10.91:5888");
         assert_eq!(link.digest, "ab12cd");
     }
 
     #[test]
-    fn native_no_digest() {
-        let url = native_url("host.example:5888", "");
-        assert_eq!(url, "luncosim://connect?address=host.example:5888");
-        let link = parse_native(&url).unwrap();
+    fn parse_accepts_a_link_without_a_digest() {
+        let link = parse_native("luncosim://connect?address=host.example:5888").unwrap();
         assert_eq!(link.address, "host.example:5888");
         assert!(link.digest.is_empty());
     }
@@ -189,27 +125,5 @@ mod tests {
         assert!(parse_native("https://lunica.lunco.space/?connect=x").is_none());
         assert!(parse_native("luncosim://host?address=x").is_none()); // wrong action
         assert!(parse_native("luncosim://connect?digest=ab").is_none()); // no address
-    }
-
-    #[test]
-    fn web_url_idempotent_and_fragments_digest() {
-        let u = web_url("https://lunica.lunco.space/", "192.168.10.91:5888", "ab12");
-        assert_eq!(
-            u,
-            "https://lunica.lunco.space/?connect=192.168.10.91:5888#ab12"
-        );
-        // Re-building off a live location that already carries query/fragment.
-        let u2 = web_url(
-            "https://lunica.lunco.space/?connect=old#deadbeef",
-            "h:1",
-            "",
-        );
-        assert_eq!(u2, "https://lunica.lunco.space/?connect=h:1");
-    }
-
-    #[test]
-    fn empty_base_falls_back_to_public() {
-        let u = web_url("", "h:5888", "");
-        assert!(u.starts_with(PUBLIC_BASE));
     }
 }

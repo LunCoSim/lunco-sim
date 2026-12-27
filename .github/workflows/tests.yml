@@ -3,15 +3,12 @@
 #   source checks  the structural rules in scripts/check_*.sh that read the source;
 #                  render_decoupling reads the crate graph of a shipped server
 #   lints          clippy over every workspace package, with the ban list of clippy.toml
+#   browser build  both web applications and their workers, compiled for wasm
 #   feature list   whether crates/workspace-hack is up to date
 #   schema plugin  the shipped USD schema plugin, loaded by stock OpenUSD
 #   USD layers     every layer of assets/, checked by the validators of stock OpenUSD
 #   unit tests     every workspace package, divided over several machines
 #   scene tests    every headless scene, on the newest public nightly build
-#
-# The browser build (scripts/check_wasm.sh) is left out: the web target is
-# deferred (TODO-only since 2026-12-08), so the check would only report known
-# breakage.
 #
 # The scenes run at the commit that build was made from, so the program and the
 # scenes always belong together. Graphics, render-contract and editor scenes need
@@ -83,6 +80,24 @@ jobs:
           sudo apt-get -o Acquire::Retries=5 update -qq
           sudo apt-get -o Acquire::Retries=5 install -y -qq $LINUX_PACKAGES
       - run: ./scripts/check_lints.sh
+
+  browser-build:
+    name: Browser build
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      CARGO_PROFILE_WEB_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v4
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: browser-build
+      - run: ./scripts/check_wasm.sh --quick
 
   feature-list:
     name: Shared feature list

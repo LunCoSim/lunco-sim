@@ -8299,6 +8299,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml 1.1.2+spec-1.1.0",
+ "wasm-bindgen",
  "wasm-bindgen-futures",
  "workspace-hack",
 ]
@@ -9777,6 +9778,7 @@ dependencies = [
  "lunco-modelica-index",
  "lunco-modelica-library",
  "lunco-modelica-source-roots",
+ "lunco-storage",
  "rayon",
  "regex",
  "rumoca-compile",
@@ -9789,6 +9791,7 @@ dependencies = [
  "sha2 0.11.0",
  "tar",
  "tempfile",
+ "toml 1.1.2+spec-1.1.0",
  "web-time",
  "workspace-hack",
  "zstd 0.13.3",
@@ -10249,7 +10252,6 @@ dependencies = [
  "aeronet_webtransport",
  "avian3d",
  "bevy",
- "bevy_egui",
  "getrandom 0.2.17",
  "getrandom 0.4.3",
  "interprocess",
@@ -10270,12 +10272,10 @@ dependencies = [
  "lunco-networking-scenario",
  "lunco-networking-sync",
  "lunco-storage",
- "lunco-theme",
  "lunco-time",
  "lunco-twin",
  "lunco-twin-journal",
  "lunco-usd-compose",
- "lunco-workbench-core",
  "lunco-workspace",
  "rustls-pemfile",
  "serde",
@@ -10353,6 +10353,7 @@ dependencies = [
  "lunco-settings",
  "lunco-spatial",
  "lunco-storage",
+ "lunco-telemetry-core",
  "lunco-time",
  "lunco-twin",
  "lunco-twin-journal",
@@ -11286,6 +11287,7 @@ version = "0.1.0-dev"
 dependencies = [
  "bevy",
  "log",
+ "lunco-command-contracts",
  "lunco-core",
  "lunco-core-runtime",
  "lunco-time",
@@ -15919,7 +15921,7 @@ dependencies = [
 [[package]]
 name = "rumoca-compile"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "anyhow",
  "bincode 1.3.3",
@@ -15950,7 +15952,7 @@ dependencies = [
 [[package]]
 name = "rumoca-core"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "indexmap",
  "miette",
@@ -15961,7 +15963,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-ast"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-ast",
@@ -15971,18 +15973,19 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-dae"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-dae",
  "rustc-hash 2.1.3",
+ "smallvec",
  "thiserror 2.0.18",
 ]
 
 [[package]]
 name = "rumoca-eval-flat"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -15995,7 +15998,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-galec"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-galec",
@@ -16005,7 +16008,7 @@ dependencies = [
 [[package]]
 name = "rumoca-eval-solve"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "faer",
  "indexmap",
@@ -16019,7 +16022,7 @@ dependencies = [
 [[package]]
 name = "rumoca-exec-cranelift"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -16037,7 +16040,7 @@ dependencies = [
 [[package]]
 name = "rumoca-exec-wasm"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "js-sys",
  "libm",
@@ -16047,12 +16050,13 @@ dependencies = [
  "rumoca-ir-solve",
  "wasm-bindgen",
  "wasm-encoder",
+ "wasmparser",
 ]
 
 [[package]]
 name = "rumoca-ir-ast"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -16063,7 +16067,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-dae"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "rumoca-core",
  "rustc-hash 2.1.3",
@@ -16074,7 +16078,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-flat"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -16086,7 +16090,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-galec"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "rumoca-core",
  "rustc-hash 2.1.3",
@@ -16097,7 +16101,7 @@ dependencies = [
 [[package]]
 name = "rumoca-ir-solve"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "bincode 1.3.3",
  "blake3",
@@ -16113,7 +16117,7 @@ dependencies = [
 [[package]]
 name = "rumoca-mat"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "flate2",
 ]
@@ -16121,7 +16125,7 @@ dependencies = [
 [[package]]
 name = "rumoca-pass-workspace"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "rumoca-ir-solve",
 ]
@@ -16129,7 +16133,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-autodiff"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "rumoca-core",
  "rumoca-ir-ast",
@@ -16139,7 +16143,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-codegen"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "indexmap",
  "miette",
@@ -16164,7 +16168,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-dae"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "miette",
  "rumoca-core",
@@ -16178,7 +16182,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-flatten"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "indexmap",
  "miette",
@@ -16194,7 +16198,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-instantiate"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "indexmap",
  "miette",
@@ -16209,7 +16213,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-parse"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "anyhow",
  "indexmap",
@@ -16224,7 +16228,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-resolve"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "indexmap",
  "miette",
@@ -16236,7 +16240,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-solve"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "indexmap",
  "rayon",
@@ -16256,7 +16260,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-structural"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "indexmap",
  "rumoca-core",
@@ -16269,7 +16273,7 @@ dependencies = [
 [[package]]
 name = "rumoca-phase-typecheck"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "rumoca-core",
  "rumoca-eval-ast",
@@ -16282,7 +16286,7 @@ dependencies = [
 [[package]]
 name = "rumoca-sim"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "indexmap",
  "libc",
@@ -16309,7 +16313,7 @@ dependencies = [
 [[package]]
 name = "rumoca-solver"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "faer",
  "indexmap",
@@ -16329,7 +16333,7 @@ dependencies = [
 [[package]]
 name = "rumoca-solver-diffsol"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "diffsol",
  "rumoca-solver",
@@ -16339,7 +16343,7 @@ dependencies = [
 [[package]]
 name = "rumoca-solver-rk45"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "rumoca-solver",
 ]
@@ -16347,7 +16351,7 @@ dependencies = [
 [[package]]
 name = "rumoca-solver-velimplicit"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "rumoca-solver",
 ]
@@ -16355,12 +16359,12 @@ dependencies = [
 [[package]]
 name = "rumoca-tool-build-info"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 
 [[package]]
 name = "rumoca-tool-fmt"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "rumoca-compile",
  "rumoca-core",
@@ -16371,7 +16375,7 @@ dependencies = [
 [[package]]
 name = "rumoca-tool-lint"
 version = "0.11.1"
-source = "git+https://github.com/CogniPilot/rumoca?rev=11a579f9554a5c85f9324f9c9c8c72c75e2c1801#11a579f9554a5c85f9324f9c9c8c72c75e2c1801"
+source = "git+https://github.com/CogniPilot/rumoca?rev=141e54bdec6fee209959c161a5d85881513dab38#141e54bdec6fee209959c161a5d85881513dab38"
 dependencies = [
  "rumoca-compile",
  "rumoca-core",
@@ -20194,7 +20198,6 @@ dependencies = [
  "regex-automata",
  "regex-syntax",
  "rhai",
- "rhai_codegen",
  "rumoca-eval-solve",
  "rustc-hash 1.1.0",
  "rustix 1.1.4",

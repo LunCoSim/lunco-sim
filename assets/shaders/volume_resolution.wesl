@@ -1,5 +1,5 @@
 import bevy_pbr::render::mesh_view_bindings::view;
-@if((DEPTH_PREPASS))
+@if((DEPTH_PREPASS && !WEBGL2))
 import bevy_pbr::prepass::utils::prepass_depth;
 @if((DEPTH_PREPASS && VOLUME_BLOCK))
 import super::volume_block::{volume_block_corner, volume_block_depth};
@@ -26,12 +26,15 @@ fn volume_reduced_size() -> vec2<f32> {
     return ceil(view.viewport.zw/f32(constants::VOLUME_BLOCK));
 }
 
-/// Depth of the opaque scene at the fragment; zero is clear sky.
-@if((DEPTH_PREPASS && !VOLUME_BLOCK))
+/// Depth of the opaque scene at the fragment; zero is clear sky. WebGL cannot load it:
+/// there every volume has a clear sky behind it, and the depth test hides a covered one.
+@if((DEPTH_PREPASS && WEBGL2))
+fn volume_scene_depth(position: vec4<f32>, sample_index: u32) -> f32 { return 0.0; }
+@if((DEPTH_PREPASS && !VOLUME_BLOCK && !WEBGL2))
 fn volume_scene_depth(position: vec4<f32>, sample_index: u32) -> f32 {
     return prepass_depth(position, sample_index);
 }
-@if((DEPTH_PREPASS && VOLUME_BLOCK))
+@if((DEPTH_PREPASS && VOLUME_BLOCK && !WEBGL2))
 fn volume_scene_depth(position: vec4<f32>, sample_index: u32) -> f32 {
     let texel = floor(position.xy); let block = f32(constants::VOLUME_BLOCK);
     let size = view.viewport.zw; let reduced = volume_reduced_size();

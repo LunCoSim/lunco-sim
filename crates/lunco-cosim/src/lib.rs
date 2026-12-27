@@ -1701,6 +1701,20 @@ fn admit_port_inputs(
             ));
         }
     }
+    // A client's input is a prediction of what the host will apply, so it is
+    // refused here, where its sender still hears of it, and not at its tick. A
+    // program of the scene writes its own setpoints on every peer.
+    if world.get_resource::<lunco_core_session::NetworkRole>()
+        == Some(&lunco_core_session::NetworkRole::Client)
+        && !authored_twin_program_producer(producer)
+    {
+        for (target, target_gid) in targets.iter().zip(&target_gids) {
+            if !local_embodiment_port_input(world, *target) {
+                control_frames::require_local_control(world, *target_gid)
+                    .map_err(|message| (message, lunco_api_core::ApiErrorCode::CommandRejected))?;
+            }
+        }
+    }
     let target_gid = target_gids[0];
     if let lunco_core_session::SessionInputPayload::PortInputTransaction { batches, .. } = &payload
         && batches.first().map(|batch| batch.target) != Some(target_gid)

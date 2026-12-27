@@ -237,7 +237,7 @@ pub struct DespawnReplicationMsg {
 /// Current positional codec and ordered-control contract.
 /// Bump for wire shape or semantics changes, including command input ordering.
 /// Only this exact version may enter a session.
-pub const WIRE_VERSION: u32 = 15;
+pub const WIRE_VERSION: u32 = 16;
 
 fn validate_wire_version(version: u32) -> Result<(), String> {
     if version != WIRE_VERSION {
@@ -294,6 +294,8 @@ pub struct InboundClientCtx<'w, 's> {
     connection: Res<'w, lunco_core_session::ClientConnection>,
     // Client: records each host tick taken as the local simulation tick.
     timeline: ResMut<'w, lunco_core_runtime::SimulationTimeline>,
+    // Client: what the host's programs published.
+    session_values: ResMut<'w, lunco_core_session::SessionValues>,
     // Client: control actions awaiting the acknowledgement snapshots carry.
     unacked_control: ResMut<'w, UnackedControl>,
     // Client: the host's reported transport, followed by the time owner.
@@ -651,6 +653,8 @@ pub enum SyncEnvelope {
     BrokenJoints(BrokenJointsMsg),
     /// Host → clients: the command inputs of the host's vessels.
     VesselInputs(VesselInputsMsg),
+    /// Host → clients: the values the host's programs published.
+    SessionValues(SessionValuesMsg),
 }
 
 /// Host → the client that sent a command: the host did not apply it, and why.
@@ -704,6 +708,14 @@ pub fn paused_system_entries(
             }
         })
         .collect()
+}
+
+/// Host → clients: every value the host's programs published for this scene. The
+/// whole set, sent to a joining peer and on every change.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionValuesMsg {
+    pub scope: crate::scope::WireSceneScope,
+    pub values: std::collections::BTreeMap<String, lunco_telemetry_core::TelemetryValue>,
 }
 
 /// Host → clients: every joint that broke on the host. The whole list, sent to a
@@ -1511,6 +1523,20 @@ pub fn apply_sync_command(
             })
         };
         if let Err(reject) = authorization {
+            // Inputs and the release of a vehicle travel on different channels, so
+            // the last inputs may arrive after the sender's control has ended.
+            // They act on nothing and are no refusal of anything the user asked.
+            if channels.0.get(&ev.type_name) == Some(&SyncChannel::ControlStream)
+                && target_gids
+                    .iter()
+                    .any(|gid| !session_registry.owns(ev.origin, *gid))
+            {
+                debug!(
+                    "[sync] dropped {} from {}: it no longer controls {target_gids:?}",
+                    ev.type_name, ev.origin
+                );
+                return;
+            }
             // Diagnostic: show the gid the command targets, who (if anyone) the
             // host thinks owns it, and the full ownership table — so a drive
             // rejected despite a successful possession reveals whether it's a
@@ -1581,6 +1607,20 @@ fn report_refused_command(
         kind: "warn".to_owned(),
         secs: 0.0,
     });
+}
+
+/// Host: answer the session whose request a program of the host refused.
+fn answer_refused_request(
+    trigger: On<lunco_core_session::PeerRequestRefused>,
+    mut direct: ResMut<SyncDirectOutbox>,
+) {
+    let refused = trigger.event();
+    direct.0.push(command_refusal(
+        refused.session,
+        OpId::new(),
+        &refused.action,
+        refused.reason.clone(),
+    ));
 }
 
 /// The host's answer to the session whose command it did not apply.
@@ -1800,6 +1840,7 @@ pub fn drain_sync_inbox(
             SyncEnvelope::PausedSystems(message) => Some(message.scope),
             SyncEnvelope::BrokenJoints(message) => Some(message.scope),
             SyncEnvelope::VesselInputs(message) => Some(message.scope),
+            SyncEnvelope::SessionValues(message) => Some(message.scope),
             _ => None,
         };
         if *role == NetworkRole::Client {
@@ -2098,6 +2139,15 @@ pub fn drain_sync_inbox(
                     continue;
                 }
                 ctx.scenario.prediction.adopt_host_inputs(message.vessels);
+            }
+            SyncEnvelope::SessionValues(message) => {
+                // Authority: only the host publishes session values.
+                if role.is_host() {
+                    continue;
+                }
+                for changed in ctx.session_values.adopt(message.values) {
+                    commands.trigger(changed);
+                }
             }
             SyncEnvelope::TimeTransport(report) => {
                 // Authority: only the host reports the session transport.
@@ -4462,6 +4512,7 @@ impl Plugin for SyncPlugin {
             .init_resource::<SyncChannelRegistry>()
             .add_observer(apply_sync_command)
             .add_observer(report_refused_command)
+            .add_observer(answer_refused_request)
             .add_observer(on_update_profile_rbac)
             .add_observer(crate::scenario_sync::on_twin_closed_client)
             .add_observer(crate::journal_plane::on_replication_owner_retired)
@@ -4798,6 +4849,24 @@ mod codec_roundtrip {
         let bytes = serialize_env(&SyncEnvelope::BrokenJoints(message.clone())).unwrap();
         match deserialize_env(&bytes) {
             Some(SyncEnvelope::BrokenJoints(decoded)) => assert_eq!(decoded, message),
+            other => panic!("unexpected envelope {other:?}"),
+        }
+    }
+
+    #[test]
+    fn session_values_roundtrip() {
+        use lunco_telemetry_core::TelemetryValue;
+        let message = SessionValuesMsg {
+            scope: crate::scope::WireSceneScope::Twin { mount_id: 3 },
+            values: [(
+                "navigation.orders".to_owned(),
+                TelemetryValue::Array(vec![TelemetryValue::F64(1.5), TelemetryValue::I64(9)]),
+            )]
+            .into(),
+        };
+        let bytes = serialize_env(&SyncEnvelope::SessionValues(message.clone())).unwrap();
+        match deserialize_env(&bytes) {
+            Some(SyncEnvelope::SessionValues(decoded)) => assert_eq!(decoded, message),
             other => panic!("unexpected envelope {other:?}"),
         }
     }

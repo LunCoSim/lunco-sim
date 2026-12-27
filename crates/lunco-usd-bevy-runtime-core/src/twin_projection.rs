@@ -1286,16 +1286,6 @@ pub(crate) fn drain_pending_twin_docs(
                     Err(lunco_core_runtime::AsyncWorkRejection::QueueFull) => {
                         item.capacity_revision = Some(capacity_revision);
                     }
-                    Err(lunco_core_runtime::AsyncWorkRejection::NativeDispatcherUnavailable) => {
-                        report_twin_doc_load_failed(
-                            &mut empty_reason,
-                            &mut commands,
-                            &twin_roots,
-                            &twin_path,
-                            "USD source preparation requires a worker transport on this host",
-                        );
-                        continue;
-                    }
                 }
                 still.push(item);
             }
@@ -1368,16 +1358,6 @@ pub(crate) fn drain_pending_twin_docs(
                         item.capacity_revision = Some(capacity_revision);
                         item.stage =
                             TwinDocPreparationStage::AwaitingStageInput { doc, generation };
-                    }
-                    Err(lunco_core_runtime::AsyncWorkRejection::NativeDispatcherUnavailable) => {
-                        report_twin_doc_load_failed(
-                            &mut empty_reason,
-                            &mut commands,
-                            &twin_roots,
-                            &twin_path,
-                            "USD source serialization requires a worker transport on this host",
-                        );
-                        item.stage = TwinDocPreparationStage::Failed;
                     }
                 }
                 still.push(item);
@@ -3079,27 +3059,6 @@ fn submit_pending_dependent_stage_refreshes(world: &mut World) {
                     pending.submitted_revision = None;
                     pending.capacity_revision = Some(capacity_revision);
                 }
-            }
-            Err(lunco_core_runtime::AsyncWorkRejection::NativeDispatcherUnavailable) => {
-                let error =
-                    "dependent USD stage preparation requires a worker transport".to_owned();
-                let kind = if phase == DependentStageRefreshPhase::Patch {
-                    DependentStageRefreshCompletionKind::Patch(Err(error))
-                } else {
-                    DependentStageRefreshCompletionKind::Plan(Err(error))
-                };
-                world
-                    .resource::<PendingDependentStageRefreshes>()
-                    .completions
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(DependentStageRefreshCompletion {
-                        stage,
-                        operation,
-                        revision,
-                        kind,
-                    });
-                world.resource::<TwinProjectionWake>().wake();
             }
         }
     }

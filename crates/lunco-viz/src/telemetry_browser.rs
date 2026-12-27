@@ -993,7 +993,7 @@ pub(crate) fn prepare_telemetry_catalog(
     if build.task.is_some() || build.pending.is_empty() {
         return;
     }
-    let started = std::time::Instant::now();
+    let started = bevy::platform::time::Instant::now();
     let _span = bevy::log::info_span!(
         "telemetry_catalog_patch_capture",
         pending = build.pending.len()
@@ -1060,7 +1060,7 @@ pub(crate) fn prepare_telemetry_catalog(
         .max_capture_ms
         .max(build.metrics.last_capture_ms);
     build.task = Some(AsyncComputeTaskPool::get().spawn(async move {
-        let started = std::time::Instant::now();
+        let started = bevy::platform::time::Instant::now();
         let _span = bevy::log::info_span!("telemetry_catalog_patch_worker", channels = rows.len())
             .entered();
         let rows = rows
@@ -1096,7 +1096,7 @@ pub(crate) fn poll_telemetry_catalog(mut build: ResMut<TelemetryCatalogBuildStat
     let Some(batch) = completed else {
         return;
     };
-    let started = std::time::Instant::now();
+    let started = bevy::platform::time::Instant::now();
     let _span = bevy::log::info_span!(
         "telemetry_catalog_patch_commit",
         channels = batch.rows.len()

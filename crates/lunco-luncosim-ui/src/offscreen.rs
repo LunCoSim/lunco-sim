@@ -108,6 +108,7 @@ impl Plugin for LunCoSimOffscreenPlugin {
 
         // Nothing interactive is drawn here: an update may wait for a
         // co-simulated model's receipt.
+        #[cfg(not(target_arch = "wasm32"))]
         app.init_resource::<lunco_luncosim_simulation::HostAwaitsReceipts>();
 
         app.add_systems(Startup, setup_offscreen_target);

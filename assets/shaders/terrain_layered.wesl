@@ -208,9 +208,9 @@ var detail_normal_tex: texture_2d<f32>;
 var detail_surface_tex: texture_2d<f32>;
 // Regional reference-geometry reflectance: RGB is coverage-premultiplied in
 // linear light and alpha carries the measured-coverage fraction.
-@group(constants::MATERIAL_BIND_GROUP) @binding(25)
+@if(!WEBGL2) @group(constants::MATERIAL_BIND_GROUP) @binding(25)
 var regional_albedo_tex: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(27)
+@if(!WEBGL2) @group(constants::MATERIAL_BIND_GROUP) @binding(27)
 var terrain_relief_tex: texture_2d<f32>;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0)
@@ -233,7 +233,7 @@ var shadow_sampler: sampler;
 var albedo_tex: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3)
 var layer_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(4)
+@if(!WEBGL2) @group(constants::MATERIAL_BIND_GROUP) @binding(4)
 var mineral_tex: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(6)
 var surface_tex: texture_2d<f32>;
@@ -241,9 +241,9 @@ var surface_tex: texture_2d<f32>;
 var normal_tex: texture_2d<f32>;
 // Site maps are independent from the body-wide Albedo/Surface layers. The
 // collar blends these local DEM inputs into the material selected for the body.
-@group(constants::MATERIAL_BIND_GROUP) @binding(12)
+@if(!WEBGL2) @group(constants::MATERIAL_BIND_GROUP) @binding(12)
 var continuation_albedo_tex: texture_2d<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(14)
+@if(!WEBGL2) @group(constants::MATERIAL_BIND_GROUP) @binding(14)
 var continuation_surface_tex: texture_2d<f32>;
 
 @fragment
@@ -265,7 +265,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         finite_detail_weight = terrain_finite_detail_weight(in.uv);
     }
     var regional_sample = vec4(0.0);
-    @if((VERTEX_UVS_A)) if (mat.regional_albedo_on > 0.5) {
+    @if((VERTEX_UVS_A && !WEBGL2)) if (mat.regional_albedo_on > 0.5) {
         let regional_uv = (in.uv - vec2(0.5)) * mat.regional_uv_scale + vec2(0.5);
         regional_sample = textureSample(regional_albedo_tex, layer_sampler, regional_uv);
     }
@@ -329,7 +329,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         albedo = mix(albedo, a, authored_albedo_weight);
     }
     @if((VERTEX_UVS_A)) var continuation_color = mat.site_base_color.rgb;
-    @if((VERTEX_UVS_A)) if (mat.site_weight_albedo > 0.0) {
+    @if((VERTEX_UVS_A && !WEBGL2)) if (mat.site_weight_albedo > 0.0) {
         let site_uv = clamp(uv, vec2(0.0), vec2(1.0));
         let site_albedo = textureSampleGrad(
             continuation_albedo_tex, layer_sampler, site_uv, site_grad[0], site_grad[1]).rgb;
@@ -347,7 +347,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         map_ao = terrain_surface_occlusion(
             map_s, map_weight_ao, mat.authored_surface_on);
     }
-    @if((VERTEX_UVS_A)) if (mat.site_weight_rough > 0.0 || mat.site_weight_ao > 0.0) {
+    @if((VERTEX_UVS_A && !WEBGL2)) if (mat.site_weight_rough > 0.0 || mat.site_weight_ao > 0.0) {
         let site_uv = clamp(uv, vec2(0.0), vec2(1.0));
         let site_surface = textureSampleGrad(
             continuation_surface_tex, layer_sampler, site_uv, site_grad[0], site_grad[1]);
@@ -387,7 +387,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         let atlas_uv = page_uv + mat.relief_phase;
         let page_dx = dpdx(atlas_uv);
         let page_dy = dpdy(atlas_uv);
-        if (mat.relief_page.z > 0.0) {
+        @if(!WEBGL2) if (mat.relief_page.z > 0.0) {
             let distance_from_center = max(abs(page_uv.x - 0.5), abs(page_uv.y - 0.5));
             let edge_weight = 1.0 - smoothstep(0.375, 0.5, distance_from_center);
             let texel = max(mat.relief_page.w, 1e-6);
@@ -514,7 +514,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     // its whole job is to stay readable where the light does not reach. The
     // drape's alpha is coverage: transparent texels (masked or outside the
     // source) leave the lit terrain visible.
-    @if((VERTEX_UVS_A)) if (mat.weight_mineral > 0.0) {
+    @if((VERTEX_UVS_A && !WEBGL2)) if (mat.weight_mineral > 0.0) {
         let m = textureSample(mineral_tex, layer_sampler, uv);
         color = vec4(mix(color.rgb, m.rgb, mat.weight_mineral * m.a * local_map_weight), color.a);
     }

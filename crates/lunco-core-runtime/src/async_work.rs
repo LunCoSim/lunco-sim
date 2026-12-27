@@ -13,10 +13,7 @@ use std::{
 };
 
 use bevy::prelude::*;
-#[cfg(not(target_arch = "wasm32"))]
-use bevy::tasks::{AsyncComputeTaskPool, TaskPool, TaskPoolBuilder};
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::OnceLock;
+use bevy::tasks::{AsyncComputeTaskPool, TaskPool};
 
 /// Semantic priority for a queued preparation request.
 ///
@@ -116,8 +113,6 @@ pub enum AsyncWorkRejection {
     QueueFull,
     /// The same stable operation identity is queued or already running.
     DuplicateKey,
-    /// This host needs an explicit Web Worker transport for CPU preparation.
-    NativeDispatcherUnavailable,
 }
 
 /// Why new shared admission limits were rejected.
@@ -140,7 +135,7 @@ pub struct AsyncWorkSnapshot {
     pub submitted: u64,
     /// Total jobs that finished since this resource was created.
     pub finished: u64,
-    /// Total requests rejected by capacity, duplicate-key, or platform checks.
+    /// Total requests rejected by capacity or duplicate-key checks.
     pub rejected: u64,
     /// Queued requests withdrawn by their owner before dispatch.
     pub cancelled: u64,
@@ -184,9 +179,7 @@ struct QueuedWorkState {
     stopped: bool,
     jobs: BTreeMap<QueueKey, QueuedWork>,
     keys: HashSet<AsyncWorkKey>,
-    #[cfg(not(target_arch = "wasm32"))]
     required_streak: u8,
-    #[cfg(not(target_arch = "wasm32"))]
     admissions_since_background: u8,
 }
 
@@ -198,9 +191,7 @@ impl Default for QueuedWorkState {
             max_queued: 256,
             max_in_flight: 4,
             stopped: false,
-            #[cfg(not(target_arch = "wasm32"))]
             required_streak: 0,
-            #[cfg(not(target_arch = "wasm32"))]
             admissions_since_background: 0,
         }
     }
@@ -257,7 +248,6 @@ impl Drop for AsyncWorkAdmission {
 impl AsyncWorkAdmission {
     /// Reserve shared capacity for an existing async reader or task transport.
     /// The owner retains this permit through preparation and unconsumed results.
-    /// On wasm this admits cooperative page-executor work, not a Web Worker.
     pub fn admit_external(
         &self,
         priority: AsyncWorkPriority,
@@ -327,10 +317,9 @@ impl AsyncWorkAdmission {
         })
     }
 
-    /// Queue a native transport whose capacity remains owned after its start
+    /// Queue a transport whose capacity remains owned after its start
     /// callback returns. Keep the request until consumption or retirement, and
     /// transfer the permit through running work and its unconsumed result.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn submit_transport(
         &self,
         priority: AsyncWorkPriority,
@@ -355,70 +344,59 @@ impl AsyncWorkAdmission {
         request: Option<Arc<()>>,
         job: impl FnOnce(ExternalWorkPermit) + Send + 'static,
     ) -> Result<(), AsyncWorkRejection> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (priority, key, order, request, job);
+        let mut queued = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        let active = self
+            .shared
+            .active_keys
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if queued.keys.contains(&key) || active.contains(&key) {
             self.shared.rejected.fetch_add(1, Ordering::Relaxed);
             self.shared.revision.fetch_add(1, Ordering::Release);
-            return Err(AsyncWorkRejection::NativeDispatcherUnavailable);
+            return Err(AsyncWorkRejection::DuplicateKey);
         }
+        drop(active);
 
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let mut queued = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
-            let active = self
-                .shared
-                .active_keys
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            if queued.keys.contains(&key) || active.contains(&key) {
-                self.shared.rejected.fetch_add(1, Ordering::Relaxed);
-                self.shared.revision.fetch_add(1, Ordering::Release);
-                return Err(AsyncWorkRejection::DuplicateKey);
-            }
-            drop(active);
-
-            if queued.jobs.len() >= queued.max_queued {
-                self.shared.rejected.fetch_add(1, Ordering::Relaxed);
-                self.shared.revision.fetch_add(1, Ordering::Release);
-                return Err(AsyncWorkRejection::QueueFull);
-            }
-
-            let queued_at = bevy::log::tracing::enabled!(bevy::log::Level::DEBUG)
-                .then(bevy::platform::time::Instant::now);
-            queued.jobs.insert(
-                QueueKey {
-                    priority,
-                    order,
-                    key,
-                },
-                QueuedWork {
-                    request,
-                    job: Box::new(move |permit| {
-                        let _span = bevy::log::debug_span!(
-                            "async_preparation_job",
-                            kind = ?key.kind,
-                            priority = ?priority
-                        )
-                        .entered();
-                        if let Some(queued_at) = queued_at {
-                            bevy::log::debug!(
-                                kind = ?key.kind,
-                                priority = ?priority,
-                                key = ?key,
-                                queue_wait_ms = queued_at.elapsed().as_secs_f64() * 1000.0,
-                                "[async-work] preparation started"
-                            );
-                        }
-                        job(permit);
-                    }),
-                },
-            );
-            queued.keys.insert(key);
-            self.shared.submitted.fetch_add(1, Ordering::Relaxed);
+        if queued.jobs.len() >= queued.max_queued {
+            self.shared.rejected.fetch_add(1, Ordering::Relaxed);
             self.shared.revision.fetch_add(1, Ordering::Release);
-            Ok(())
+            return Err(AsyncWorkRejection::QueueFull);
         }
+
+        let queued_at = bevy::log::tracing::enabled!(bevy::log::Level::DEBUG)
+            .then(bevy::platform::time::Instant::now);
+        queued.jobs.insert(
+            QueueKey {
+                priority,
+                order,
+                key,
+            },
+            QueuedWork {
+                request,
+                job: Box::new(move |permit| {
+                    let _span = bevy::log::debug_span!(
+                        "async_preparation_job",
+                        kind = ?key.kind,
+                        priority = ?priority
+                    )
+                    .entered();
+                    if let Some(queued_at) = queued_at {
+                        bevy::log::debug!(
+                            kind = ?key.kind,
+                            priority = ?priority,
+                            key = ?key,
+                            queue_wait_ms = queued_at.elapsed().as_secs_f64() * 1000.0,
+                            "[async-work] preparation started"
+                        );
+                    }
+                    job(permit);
+                }),
+            },
+        );
+        queued.keys.insert(key);
+        self.shared.submitted.fetch_add(1, Ordering::Relaxed);
+        self.shared.revision.fetch_add(1, Ordering::Release);
+        Ok(())
     }
 
     /// Set queue and worker limits. Zero limits and shrinking below queued work
@@ -451,16 +429,7 @@ impl AsyncWorkAdmission {
     /// to a worker remains owned by that worker; its owner must reject a stale
     /// result at the commit boundary.
     pub fn cancel_queued(&mut self, key: AsyncWorkKey) -> bool {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = key;
-            false
-        }
-
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            cancel_queued_work(&self.queued, &self.shared, key, None)
-        }
+        cancel_queued_work(&self.queued, &self.shared, key, None)
     }
 
     /// Withdraw every queued request for one owner identity. Work already
@@ -471,43 +440,34 @@ impl AsyncWorkAdmission {
         scope_generation: u64,
         identity: u128,
     ) -> usize {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (kind, scope_generation, identity);
-            0
+        let mut queued = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        let keys = queued
+            .jobs
+            .keys()
+            .filter(|queue_key| {
+                queue_key.key.kind == kind
+                    && queue_key.key.scope_generation == scope_generation
+                    && queue_key.key.identity == identity
+            })
+            .copied()
+            .collect::<Vec<_>>();
+        let mut abandoned = Vec::with_capacity(keys.len());
+        for queue_key in &keys {
+            abandoned.extend(queued.jobs.remove(queue_key));
+            queued.keys.remove(&queue_key.key);
         }
-
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let mut queued = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
-            let keys = queued
-                .jobs
-                .keys()
-                .filter(|queue_key| {
-                    queue_key.key.kind == kind
-                        && queue_key.key.scope_generation == scope_generation
-                        && queue_key.key.identity == identity
-                })
-                .copied()
-                .collect::<Vec<_>>();
-            let mut abandoned = Vec::with_capacity(keys.len());
-            for queue_key in &keys {
-                abandoned.extend(queued.jobs.remove(queue_key));
-                queued.keys.remove(&queue_key.key);
-            }
-            if !keys.is_empty() {
-                self.shared
-                    .cancelled
-                    .fetch_add(keys.len() as u64, Ordering::Relaxed);
-                self.shared.revision.fetch_add(1, Ordering::Release);
-                self.shared
-                    .capacity_revision
-                    .fetch_add(1, Ordering::Release);
-            }
-            drop(queued);
-            drop(abandoned);
-            keys.len()
+        if !keys.is_empty() {
+            self.shared
+                .cancelled
+                .fetch_add(keys.len() as u64, Ordering::Relaxed);
+            self.shared.revision.fetch_add(1, Ordering::Release);
+            self.shared
+                .capacity_revision
+                .fetch_add(1, Ordering::Release);
         }
+        drop(queued);
+        drop(abandoned);
+        keys.len()
     }
 
     /// Current queue, worker, rejection, and revision counters.
@@ -537,7 +497,6 @@ impl AsyncWorkAdmission {
         self.shared.capacity_revision.load(Ordering::Acquire)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn has_queued(&self) -> bool {
         !self
             .queued
@@ -547,14 +506,13 @@ impl AsyncWorkAdmission {
             .is_empty()
     }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
     fn pop_next(&self) -> Option<(AsyncWorkPriority, AsyncWorkKey, AsyncWork)> {
         let mut queued = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
         pop_next_queued(&self.shared, &mut queued)
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn pop_next_queued(
     shared: &SharedWorkState,
     queued: &mut QueuedWorkState,
@@ -638,6 +596,7 @@ impl Drop for WorkCompletionGuard {
             .capacity_revision
             .fetch_add(1, Ordering::Release);
         drop(active);
+        // A page starts the next jobs with its next frame, so it keeps drawing.
         #[cfg(not(target_arch = "wasm32"))]
         refill_async_work(&self.shared);
     }
@@ -648,9 +607,8 @@ pub struct ExternalWorkPermit {
     _completion: WorkCompletionGuard,
 }
 
-/// Owns one queued native transport request. Dropping it withdraws work that
+/// Owns one queued transport request. Dropping it withdraws work that
 /// has not dispatched. Running immutable work remains fenced by its domain.
-#[cfg(not(target_arch = "wasm32"))]
 #[must_use = "retain the request until its result is consumed or retired"]
 pub struct QueuedWorkRequest {
     key: AsyncWorkKey,
@@ -659,7 +617,6 @@ pub struct QueuedWorkRequest {
     shared: Arc<SharedWorkState>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl Drop for QueuedWorkRequest {
     fn drop(&mut self) {
         if let Some(queued) = self.queued.upgrade() {
@@ -668,7 +625,6 @@ impl Drop for QueuedWorkRequest {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn cancel_queued_work(
     state: &Mutex<QueuedWorkState>,
     shared: &SharedWorkState,
@@ -707,17 +663,14 @@ pub struct AsyncWorkAdmissionPlugin;
 impl Plugin for AsyncWorkAdmissionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AsyncWorkAdmission>();
-        #[cfg(not(target_arch = "wasm32"))]
         app.add_systems(PostUpdate, dispatch_async_work.run_if(async_work_is_queued));
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn async_work_is_queued(admission: Res<AsyncWorkAdmission>) -> bool {
     admission.has_queued()
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn dispatch_async_work(admission: Res<AsyncWorkAdmission>) {
     refill_async_work(&admission.shared);
 }
@@ -727,7 +680,8 @@ fn dispatch_async_work(admission: Res<AsyncWorkAdmission>) {
 /// independent owner lifetimes; the host's async width bounds this one pool.
 #[cfg(not(target_arch = "wasm32"))]
 fn preparation_pool() -> Option<&'static TaskPool> {
-    static POOL: OnceLock<TaskPool> = OnceLock::new();
+    use bevy::tasks::TaskPoolBuilder;
+    static POOL: std::sync::OnceLock<TaskPool> = std::sync::OnceLock::new();
     let host_pool = AsyncComputeTaskPool::try_get()?;
     Some(POOL.get_or_init(|| {
         TaskPoolBuilder::new()
@@ -737,7 +691,12 @@ fn preparation_pool() -> Option<&'static TaskPool> {
     }))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+/// A page has one thread: its jobs run there, between two frames.
+#[cfg(target_arch = "wasm32")]
+fn preparation_pool() -> Option<&'static TaskPool> {
+    AsyncComputeTaskPool::try_get().map(|pool| &**pool)
+}
+
 fn refill_async_work(shared: &Arc<SharedWorkState>) {
     let Some(queued_state) = shared.queued.upgrade() else {
         return;

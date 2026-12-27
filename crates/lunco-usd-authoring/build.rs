@@ -1,5 +1,9 @@
 use std::{env, fs, path::PathBuf};
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a build script runs on the build machine"
+)]
 fn main() {
     openusd_build::configure()
         .search_path("schema/bases")

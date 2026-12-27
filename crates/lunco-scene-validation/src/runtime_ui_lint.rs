@@ -41,8 +41,7 @@ pub(crate) fn manifest_path(stylesheet: &str) -> String {
 }
 
 /// A boxed read of one companion document.
-pub(crate) type CompanionRead =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, String>> + Send>>;
+pub(crate) type CompanionRead = bevy::tasks::BoxedFuture<'static, Result<Vec<u8>, String>>;
 
 /// Whether `path` is a runtime UI stylesheet.
 pub(crate) fn is_stylesheet(path: &std::path::Path) -> bool {

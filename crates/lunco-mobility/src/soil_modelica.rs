@@ -112,10 +112,14 @@ impl SoilModelica {
         }
         let params = model.parameters.to_vec();
         // The axle solver queries this law many times per wheel and tick, so
-        // the runtime executes Rumoca's native compilation of the same rows.
-        let backend = rumoca_sim::native_execution_backend(&model)?;
-        let runtime = SolveRuntime::new_with_execution_backend(&model, Some(backend))
-            .map_err(|e| e.to_string())?;
+        // the runtime executes Rumoca's native compilation of the same rows. A
+        // browser cannot run native code: Rumoca's interpreter evaluates them.
+        #[cfg(not(target_arch = "wasm32"))]
+        let backend = Some(rumoca_sim::native_execution_backend(&model)?);
+        #[cfg(target_arch = "wasm32")]
+        let backend = None;
+        let runtime =
+            SolveRuntime::new_with_execution_backend(&model, backend).map_err(|e| e.to_string())?;
         Ok(Self {
             runtime,
             inputs,

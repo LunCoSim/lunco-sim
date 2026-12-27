@@ -50,8 +50,13 @@ fn model_entry(
         .map_err(|error| source_error(&root.join(relative), error));
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = (root, relative, expected);
-        Err("native Modelica inventory requires a filesystem source".into())
+        let path = root.join(relative);
+        match lunco_storage::entry_kind_file_sync(&path) {
+            Ok(kind) if expected.is_none_or(|expected| expected == kind) => Ok(Some(path)),
+            Ok(kind) => Err(source_error(&path, format!("it is a {kind:?}"))),
+            Err(lunco_storage::StorageError::NotFound) => Ok(None),
+            Err(error) => Err(source_error(&path, error)),
+        }
     }
 }
 

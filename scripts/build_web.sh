@@ -13,7 +13,7 @@
 #   help              Show this help message
 #
 # Profile: default is a fast dev build (no wasm-opt). Pass --release for
-#   a shippable build (fat LTO + wasm-opt size pass).
+#   a shippable build (thin LTO + wasm-opt size pass).
 #
 # Available binaries:
 #   lunica   - Modelica Workbench IDE
@@ -160,21 +160,21 @@ stage_twins() {
         done
     fi
 
+    # The page joins this server unless its link asks for something else. A bare
+    # `:port` is a port on the host that serves the page; LC_CONNECT=none makes a
+    # page that starts alone with its default scene.
+    local connect="${LC_CONNECT:-:5888}" connect_entry=""
+    [ "$connect" = none ] || connect_entry="$(printf '"connect":"%s",' "$connect")"
+
+    # Without a baked Twin the page that starts alone shows the demo scene staged
+    # under assets/scenes/luncosim/. A first Twin that failed to pack leaves none.
     if [ -z "$entries" ]; then
-        # No twin baked in → boot the lightweight demo scene (staged under
-        # assets/scenes/luncosim/). The moonbase arrives from the server on connect.
-        printf '{"default":"lunco://scenes/luncosim/crater_cup.usda","scenes":[]}\n' > "$dist/scenes.json"
-        info "Wrote scenes.json (default: lightweight demo; moonbase via server)"
-        return 0
+        default_path="lunco://scenes/luncosim/crater_cup.usda"
     fi
-    # Default is the first staged twin unless it failed (then no autoload key).
-    if [ -n "$default_path" ]; then
-        printf '{"default":"%s","scenes":[%s]}\n' "$default_path" "$entries" > "$dist/scenes.json"
-        info "Wrote scenes.json (default: $default_path)"
-    else
-        printf '{"scenes":[%s]}\n' "$entries" > "$dist/scenes.json"
-        info "Wrote scenes.json (no default — first twin failed to pack)"
-    fi
+    local default_entry=""
+    [ -z "$default_path" ] || default_entry="$(printf '"default":"%s",' "$default_path")"
+    printf '{%s%s"scenes":[%s]}\n' "$connect_entry" "$default_entry" "$entries" > "$dist/scenes.json"
+    info "Wrote scenes.json (server: $connect; default scene: ${default_path:-none})"
 }
 
 # Check prerequisites
@@ -278,7 +278,7 @@ build_wasm() {
     local crate="$2"
 
     # `BUILD_PROFILE` is exported by `main` once the CLI args are
-    # parsed. Defaults to the fast web-dev profile (no fat LTO, parallel
+    # parsed. Defaults to the fast web-dev profile (no LTO, parallel
     # codegen units, incremental); `--release` flips it to web-release
     # for a shippable build. The `wasm-opt` post-pass is skipped in dev
     # mode too — see `generate_bindings`.
@@ -308,8 +308,9 @@ build_wasm() {
     # enables its explicit `ui` feature here.
     #
     # luncosim carries the optional multiplayer wire (lightyear WebTransport,
-    # client-only on wasm); lunica does not. Browser join is URL-driven
-    # (`?connect=host#<digest>`), see `NetworkMode::from_url`.
+    # client-only on wasm); lunica does not. The page joins the server
+    # that `scenes.json` names (`stage_twins`), or the one its link names
+    # (`?connect=host#<digest>`, see `NetworkMode::from_url`).
     local wasm_features="api,ui"
     # LunCoSim enables its API bridge and networking feature. Celestial data is never compiled
     # into the wasm; the browser loads scene assets and declared datasets through
@@ -569,7 +570,7 @@ generate_bindings() {
         # the same scanner as native discovery, including runtime-state and
         # hidden-directory exclusions.
         info "Writing $dist_dir/assets/manifest.json"
-        cargo run --release -q -p lunco-assets-runtime --bin build_asset_manifest -- \
+        cargo run -q -p lunco-assets-runtime --bin build_asset_manifest -- \
             "$dist_dir/assets" || {
             # Without the manifest the browser cannot enumerate anything: the spawn
             # palette and the shader catalog come up empty. Fail the build rather
@@ -605,16 +606,64 @@ generate_bindings() {
     info "Bundle sizes: WASM=${WASM_SIZE}, JS=${JS_SIZE}"
     info "Bundle ready: $dist_dir"
 
+    case "$binary" in
+        lunica|luncosim) staged_worker=1 ;;
+        *) staged_worker=0 ;;
+    esac
+
+    # ── DEM bake worker bundle (lunica + luncosim) ─────────────
+    # A companion worker (independent of the Modelica one below): the off-thread
+    # DEM bake. Staged under `dist/<bin>/dem-worker/` so the page can
+    # `new Worker('./dem-worker/dem_worker_bootstrap.js', { type: 'module' })`.
+    # Its protocol is self-contained (bytes in → heightfield out) and built from
+    # the same tree, so it needs no wire-id lockstep guard. Absent → the terrain
+    # code falls back to the inline (main-thread) bake automatically.
+    if [ "$staged_worker" = "1" ]; then
+        local dw_bin="dem_worker"
+        local dw_bindgen_dir="$base_target_dir/web/$dw_bin"
+        local dw_dist_dir="$dist_dir/dem-worker"
+        local dw_wasm_src="$cargo_out_dir/${dw_bin}.wasm"
+        if [ -f "$dw_wasm_src" ]; then
+            info "Generating bindings for worker bundle: $dw_bin"
+            mkdir -p "$dw_bindgen_dir"
+            $wasm_bindgen_cmd "$dw_wasm_src" --out-dir "$dw_bindgen_dir" --target web
+            if [ $? -ne 0 ]; then
+                error "DEM worker binding generation failed"
+                exit 1
+            fi
+            local dw_wasm_in="$dw_bindgen_dir/${dw_bin}_bg.wasm"
+            if [ "${BUILD_PROFILE:-web-dev}" != "web-dev" ] && [ -f "$dw_wasm_in" ] \
+                && command -v wasm-opt &> /dev/null; then
+                local tmp="$dw_wasm_in.opt.tmp"
+                if wasm-opt -Oz --converge --strip-debug -o "$tmp" "$dw_wasm_in"; then
+                    mv "$tmp" "$dw_wasm_in"
+                else
+                    rm -f "$tmp"
+                fi
+            fi
+            rm -rf "$dw_dist_dir"
+            mkdir -p "$dw_dist_dir"
+            cp -r "$dw_bindgen_dir"/. "$dw_dist_dir/"
+            local dw_bootstrap="$PROJECT_DIR/crates/lunco-terrain-bake/web/dem_worker_bootstrap.js"
+            if [ -f "$dw_bootstrap" ]; then
+                cp "$dw_bootstrap" "$dw_dist_dir/dem_worker_bootstrap.js"
+            else
+                warn "No dem_worker_bootstrap.js at $dw_bootstrap — DEM worker won't init"
+            fi
+            local dw_size
+            dw_size=$(du -h "$dw_dist_dir/${dw_bin}_bg.wasm" 2>/dev/null | cut -f1)
+            info "DEM worker bundle: $dw_size at $dw_dist_dir"
+        else
+            warn "dem_worker wasm not found at $dw_wasm_src — DEM offload disabled (inline fallback)"
+        fi
+    fi
+
     # ── Worker bundle (lunica + luncosim) ──────────────────────
     # Generate bindings for the off-thread Modelica worker and place its
     # output under `dist/<bin>/worker/` so the main page can
     # `new Worker('./worker/worker_bootstrap.js', { type: 'module' })`. The
     # worker bundle is a SECOND wasm instance — it has its own memory and
     # state — and there is no way to share Rust globals or `Arc`s with it.
-    case "$binary" in
-        lunica|luncosim) staged_worker=1 ;;
-        *) staged_worker=0 ;;
-    esac
     if [ "$staged_worker" = "1" ]; then
         local worker_bin="lunica_worker"
         local worker_bindgen_dir="$base_target_dir/web/$worker_bin"
@@ -744,53 +793,6 @@ generate_bindings() {
             "$(ls "$worker_dist_dir/${worker_bin}_bg"*.wasm 2>/dev/null | head -1)" \
             "$binary"
     fi
-
-    # ── DEM bake worker bundle (lunica + luncosim) ─────────────
-    # A SECOND companion worker (independent of the Modelica one): the off-thread
-    # DEM bake. Staged under `dist/<bin>/dem-worker/` so the page can
-    # `new Worker('./dem-worker/dem_worker_bootstrap.js', { type: 'module' })`.
-    # Its protocol is self-contained (bytes in → heightfield out) and built from
-    # the same tree, so it needs no wire-id lockstep guard. Absent → the terrain
-    # code falls back to the inline (main-thread) bake automatically.
-    if [ "$staged_worker" = "1" ]; then
-        local dw_bin="dem_worker"
-        local dw_bindgen_dir="$base_target_dir/web/$dw_bin"
-        local dw_dist_dir="$dist_dir/dem-worker"
-        local dw_wasm_src="$cargo_out_dir/${dw_bin}.wasm"
-        if [ -f "$dw_wasm_src" ]; then
-            info "Generating bindings for worker bundle: $dw_bin"
-            mkdir -p "$dw_bindgen_dir"
-            $wasm_bindgen_cmd "$dw_wasm_src" --out-dir "$dw_bindgen_dir" --target web
-            if [ $? -ne 0 ]; then
-                error "DEM worker binding generation failed"
-                exit 1
-            fi
-            local dw_wasm_in="$dw_bindgen_dir/${dw_bin}_bg.wasm"
-            if [ "${BUILD_PROFILE:-web-dev}" != "web-dev" ] && [ -f "$dw_wasm_in" ] \
-                && command -v wasm-opt &> /dev/null; then
-                local tmp="$dw_wasm_in.opt.tmp"
-                if wasm-opt -Oz --converge --strip-debug -o "$tmp" "$dw_wasm_in"; then
-                    mv "$tmp" "$dw_wasm_in"
-                else
-                    rm -f "$tmp"
-                fi
-            fi
-            rm -rf "$dw_dist_dir"
-            mkdir -p "$dw_dist_dir"
-            cp -r "$dw_bindgen_dir"/. "$dw_dist_dir/"
-            local dw_bootstrap="$PROJECT_DIR/crates/lunco-terrain-bake/web/dem_worker_bootstrap.js"
-            if [ -f "$dw_bootstrap" ]; then
-                cp "$dw_bootstrap" "$dw_dist_dir/dem_worker_bootstrap.js"
-            else
-                warn "No dem_worker_bootstrap.js at $dw_bootstrap — DEM worker won't init"
-            fi
-            local dw_size
-            dw_size=$(du -h "$dw_dist_dir/${dw_bin}_bg.wasm" 2>/dev/null | cut -f1)
-            info "DEM worker bundle: $dw_size at $dw_dist_dir"
-        else
-            warn "dem_worker wasm not found at $dw_wasm_src — DEM offload disabled (inline fallback)"
-        fi
-    fi
 }
 
 # Pack the source library into a versioned, compressed bundle and place it
@@ -808,15 +810,15 @@ generate_bindings() {
 # compile/run is broken. The staleness heuristics in generate_bindings are
 # best-effort; this is the backstop that makes a mismatched pair impossible to
 # ship: it reads the id baked into each wasm and exits non-zero on mismatch.
-# Degrades to a warning (never a false failure) when the id can't be extracted.
+# A main bundle without a readable id is refused as well.
 assert_wire_lockstep() {
     local main_wasm="$1" worker_wasm="$2" bin="${3:-lunica}"
     local id
     id=$(strings "$main_wasm" 2>/dev/null \
         | grep -oE 'LUNCO_WIRE:[0-9a-f]{16}' | head -1 | sed 's/LUNCO_WIRE://')
     if [ -z "$id" ]; then
-        warn "wire-lockstep guard: could not read main wire id from $(basename "$main_wasm" 2>/dev/null) — skipping check"
-        return 0
+        error "WIRE LOCKSTEP FAILED: $(basename "$main_wasm") bakes no wire id (WIRE_ANNOUNCEMENT)."
+        exit 1
     fi
     if [ -z "$worker_wasm" ] || ! strings "$worker_wasm" 2>/dev/null | grep -q "$id"; then
         error "WIRE LOCKSTEP FAILED: shipped worker does not bake main wire id $id."
@@ -867,7 +869,7 @@ build_source_library_index() {
         return 0
     fi
     info "Reindexing source library → library_index.json (set SOURCE_LIBRARY_REINDEX=force to always run)..."
-    cargo run --release -q -p lunco-modelica-assets --bin modelica_library_indexer -- -v
+    cargo run -q -p lunco-modelica-assets --bin modelica_library_indexer -- -v
     if [ $? -ne 0 ]; then
         error "Source-library indexing failed"
         exit 1
@@ -942,7 +944,7 @@ build_source_library_bundle() {
 
     rm -rf "$library_dir"
     mkdir -p "$library_dir"
-    cargo run --release -q -p lunco-modelica-assets --bin build_modelica_library_assets -- \
+    cargo run -q -p lunco-modelica-assets --bin build_modelica_library_assets -- \
         --out "$library_dir" "${extra_args[@]}"
 
     if [ $? -ne 0 ]; then
@@ -1010,7 +1012,7 @@ show_help() {
     echo "  help              Show this help message"
     echo ""
     echo "Profile (default: fast dev build, no wasm-opt):"
-    echo "  --release              Shippable build (fat LTO + wasm-opt size pass)"
+    echo "  --release              Shippable build (thin LTO + wasm-opt size pass)"
     echo ""
     echo "Twin packing (luncosim only — CLI flags override LC_TWIN_* env vars):"
     echo "  --twin-src <path>      Twin folder to pack (default: ~/Documents/lunco/moonbase/twin)"

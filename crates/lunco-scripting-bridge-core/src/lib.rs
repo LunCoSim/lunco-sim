@@ -1225,7 +1225,8 @@ pub fn cmd_value(name: &str, params: ApiValue) -> ApiValue {
 
         // A program on a client serves that peer's user. It may:
         // 1. change the user's own window (a window-owned command);
-        // 2. ask the host for control of an endpoint, or give it back;
+        // 2. ask the host for control of an endpoint, give it back, ask the
+        //    host's programs for something, or draw markers on this computer;
         // 3. drive what its session owns: an ownership-gated command (such as
         //    `SetPorts`) applies here at once as a prediction and is
         //    re-authorized by the host under the same gate.
@@ -1234,7 +1235,7 @@ pub fn cmd_value(name: &str, params: ApiValue) -> ApiValue {
         if script_is_client_local() {
             let policies = world.get_resource::<CommandPolicyRegistry>();
             let allowed =
-                window_owned || policies.is_some_and(|registry| registry.requests_control(name));
+                window_owned || policies.is_some_and(|registry| registry.serves_client_user(name));
             let owns_target = !allowed
                 && policies.is_some_and(|reg| reg.policy_for(name).ownership_gated)
                 && !target_gids.is_empty()

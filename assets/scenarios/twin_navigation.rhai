@@ -19,7 +19,8 @@
 // by the generic navigation bridge (nav_to) each tick. A vehicle with neither takes no orders and says so.
 //
 // In a network session every computer runs this program for its own user: the view, the selection and driving are
-// theirs. Sending is the host's: an order needs the vehicle's ports, which a client may write only while it drives.
+// theirs. Orders are the host's: a program asks it (navigation.send, navigation.stop), the host's copy steers the
+// vehicle or refuses with a reason, and publishes the orders, from which every computer draws the destinations.
 //
 // A Twin turns this on with an owner scope that applies LunCoNavigationAPI, carries its settings and has a program
 // child that references this file and sets its surface (a prim owns one program, so navigation has an owner of its own):
@@ -57,7 +58,7 @@ fn order_colour() {[0.98,0.55,0.08]}
 
 fn on_start(me,ctx) {
     for e in ["scene.drag","scene.activate","runtime.ui.action","cmd:AcquireControl","cmd:ReleaseControlSource",
-              "cmd:ReleaseControlClaim"] {subscribe(e);}
+              "cmd:ReleaseControlClaim","host.request","session.value"] {subscribe(e);}
     this.me=me;
     let path=usd_path(me);
     let names=settings().map(|s| s[1]);
@@ -72,12 +73,13 @@ fn on_start(me,ctx) {
     let focus=r.relationships["lunco:navigation:focus"];
     if focus.len()>1 {throw "lunco:navigation:focus on "+path+" names more than one prim";}
     this.focus=if focus.len()==1 {focus[0]} else {()};
-    this.cfg=cfg; this.doc=r.doc_id;
-    this.tool="move"; this.drag=(); this.unit=(); this.orders=#{}; this.marked=false;
+    this.cfg=cfg;
+    this.tool="move"; this.drag=(); this.unit=(); this.orders=#{}; this.sent=[]; this.marked=false; this.asked=();
     this.driving=(); this.message=""; this.plan=false;
     // Without a window there is no view to move: orders still work (navigation.send).
     if !is_unattended() {this.enter_plan(this.start_pivot());}
     this.show();
+    this.orders_changed();
 }
 
 // The ground below the focus prim, or () when the Twin names no focus. The terrain height field comes first: a ray
@@ -219,7 +221,7 @@ fn select(vehicle) {
 
 // ── Driving ────────────────────────────────────────────────────────────────────────────────────────────────────────
 fn drive(vehicle) {
-    this.cancel(vehicle);
+    if this.sent_to(vehicle)!=() {this.ask("navigation.stop",#{vehicle:vehicle});}
     // The vehicle's camera takes the plan view's place; a refusal leaves the view as it is.
     let r=cmd("AcquireControl",#{target:vehicle,bind_camera:true});
     if r.ok!=true {
@@ -246,20 +248,84 @@ fn order_kind(vehicle) {
     if nav_command(vehicle,[0.0,0.0,0.0],this.cfg.throttle,this.cfg.radius)!=() {return "steer";}
     ()
 }
+// An order goes to the host, which on a computer of its own is this program.
+fn ask(action,value) {
+    let r=ask_host(action,value);
+    if cmd_refused(r) {this.say("The host could not be asked: "+r.to_string());}
+}
 fn send(vehicle,at) {
-    if is_network_client() {this.say("Only the host can send vehicles. Double click "+this.name_of(vehicle)+" to drive it."); return;}
+    this.asked=vehicle;
+    this.ask("navigation.send",#{vehicle:vehicle,target:at});
+}
+fn stop_selected() {
+    if this.unit==() {this.say("Select a vehicle first: click it."); return;}
+    if this.sent_to(this.unit)==() {this.say(this.name_of(this.unit)+" has no order."); return;}
+    this.ask("navigation.stop",#{vehicle:this.unit});
+    this.say(this.name_of(this.unit)+" stopped.");
+}
+
+// Every computer: the orders the host published, as a list of #{vehicle,target}.
+fn sent_to(vehicle) {
+    for o in this.sent {if o.vehicle==vehicle {return o;}}
+    ()
+}
+fn orders_changed() {
+    let before=this.sent;
+    this.sent=session_value("navigation.orders") ?? [];
+    for o in before {
+        if this.sent_to(o.vehicle)==() && arrived(o.vehicle,o.target,this.cfg.radius) {
+            notify_kind(this.name_of(o.vehicle)+" arrived","success");
+        }
+    }
+    this.mark();
+    if this.asked!=() && this.sent_to(this.asked)!=() {
+        this.say(this.name_of(this.asked)+" is on its way.");
+        this.asked=();
+    } else {
+        this.show();
+    }
+}
+// One post at each vehicle's destination.
+fn mark() {
+    let objects=[];
+    for o in this.sent {
+        let t=o.target;
+        objects.push(#{key:o.vehicle.to_string(),translation:[t[0],t[1]+1.0,t[2]],size:[0.25,2.0,0.25],color:order_colour(),
+            mass:(),collider:false,active:true,visible:true});
+    }
+    if objects.is_empty() && !this.marked {return;}
+    let r=cmd("ReplaceRuntimeObjects",#{group:"navigation-orders",objects:objects});
+    if r.ok!=true {throw "The destinations could not be shown: "+r.to_string();}
+    this.marked=!objects.is_empty();
+}
+
+// The host: decide on a request and steer what was sent.
+fn handle_request(request) {
+    let peer=request.peer; let v=request.value;
+    if request.action=="navigation.stop" {this.cancel(v.vehicle); return;}
+    if request.action!="navigation.send" {return;}
+    let refusal=this.start_order(v.vehicle,v.target);
+    if refusal=="" {return;}
+    if peer==() {this.asked=(); this.say(refusal); return;}
+    let r=refuse_request(peer,request.action,refusal);
+    if cmd_refused(r) {throw "A request could not be answered: "+r.to_string();}
+}
+// Why the order is not taken, or "" once the vehicle has it.
+fn start_order(vehicle,at) {
+    for c in query("NetworkStatus").control {
+        if c.gid==vehicle {return this.name_of(vehicle)+" is being driven.";}
+    }
     let kind=this.order_kind(vehicle);
-    if kind==() {this.say(this.name_of(vehicle)+" takes no orders: it has no autopilot or steering ports."); return;}
-    let key=vehicle.to_string();
+    if kind==() {return this.name_of(vehicle)+" takes no orders: it has no autopilot or steering ports.";}
     if kind=="autopilot" {
         // The guidance brakes to a halt on the edge of the circle it is given, so it is given half the accepted one:
         // the vehicle comes to rest inside the circle the order is judged by (as crater_relay.rhai does).
         let r=modelica_waypoint(vehicle,at,this.cfg.throttle,this.cfg.radius*0.5,0.0);
-        if cmd_refused(r) {this.say(this.name_of(vehicle)+" refused the order: "+r.to_string()); return;}
+        if cmd_refused(r) {return this.name_of(vehicle)+" refused the order: "+r.to_string();}
     }
-    this.orders[key]=#{vehicle:vehicle,target:at,kind:kind};
-    this.mark();
-    this.say(this.name_of(vehicle)+" is on its way.");
+    this.orders[vehicle.to_string()]=#{vehicle:vehicle,target:at,kind:kind};
+    this.publish();
+    ""
 }
 fn cancel(vehicle) {
     let key=vehicle.to_string();
@@ -267,32 +333,17 @@ fn cancel(vehicle) {
     if order==() {return;}
     if order.kind=="autopilot" {modelica_waypoint_stop(vehicle);} else {brake(vehicle);}
     this.orders.remove(key);
-    this.mark();
+    this.publish();
 }
-fn stop_selected() {
-    if this.unit==() {this.say("Select a vehicle first: click it."); return;}
-    if this.orders[this.unit.to_string()]==() {this.say(this.name_of(this.unit)+" has no order."); return;}
-    this.cancel(this.unit);
-    this.say(this.name_of(this.unit)+" stopped.");
-}
-// One post at each vehicle's destination.
-fn mark() {
-    let objects=[];
-    for key in this.orders.keys() {
-        let t=this.orders[key].target;
-        objects.push(#{key:key,translation:[t[0],t[1]+1.0,t[2]],size:[0.25,2.0,0.25],color:order_colour(),mass:(),
-            collider:false,active:true,visible:true});
-    }
-    if objects.is_empty() && !this.marked {return;}
-    let r=cmd("ReplaceRuntimeObjects",#{doc_id:this.doc,group:"navigation-orders",objects:objects});
-    if r.ok!=true {throw "The destinations could not be shown: "+r.to_string();}
-    this.marked=!objects.is_empty();
+fn publish() {
+    let list=this.orders.values().map(|o| #{vehicle:o.vehicle,target:o.target});
+    let r=publish_session_value("navigation.orders",list);
+    if cmd_refused(r) {throw "The orders could not be published: "+r.to_string();}
 }
 fn follow_orders() {
     let done=[];
     for key in this.orders.keys() {
         let o=this.orders[key];
-        if this.driving!=() && this.driving.vehicle==o.vehicle {continue;}
         if o.kind=="steer" {
             if nav_to(o.vehicle,o.target,this.cfg.throttle,this.cfg.radius) {done.push(key);}
         } else if arrived(o.vehicle,o.target,this.cfg.radius) {
@@ -300,12 +351,8 @@ fn follow_orders() {
             done.push(key);
         }
     }
-    for key in done {
-        let v=this.orders[key].vehicle;
-        this.orders.remove(key);
-        notify_kind(this.name_of(v)+" arrived","success");
-    }
-    if !done.is_empty() {this.mark();}
+    for key in done {this.orders.remove(key);}
+    if !done.is_empty() {this.publish();}
 }
 
 // ── The panel ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -317,7 +364,7 @@ fn show() {
         items.push(#{id:t[0],label:t[1]+" ("+t[2]+")",fill:if plan && this.tool==t[0] {"var(--button-border)"} else {"var(--button-background)"}});
     }
     cmd("SetRuntimeUiDataSource",#{namespace:"twin-navigation",source:"tools",items:items});
-    let unit=if this.unit==() {"No vehicle selected"} else {this.name_of(this.unit)+(if this.orders[this.unit.to_string()]!=() {" · on its way"} else {""})};
+    let unit=if this.unit==() {"No vehicle selected"} else {this.name_of(this.unit)+(if this.sent_to(this.unit)!=() {" · on its way"} else {""})};
     cmd("SetRuntimeUiFormValues",#{form_id:"twin_navigation",values:#{
         view:if this.driving!=() {"Driving"} else if plan {"3D view (C)"} else {"Plan view (C)"},
         hint:if this.message!="" {this.message} else if plan {tool_hint(this.tool)} else {"Free flight: W A S D move, right drag looks. C returns to the plan view."},
@@ -332,7 +379,13 @@ fn on_event(me,evt,ctx) {
     }
     if evt.name=="scene.activate" {this.handle_click(evt.value); return;}
     if evt.name=="cmd:AcquireControl" {return;}
-    if evt.name=="cmd:ReleaseControlSource" || evt.name=="cmd:ReleaseControlClaim" {this.released(); return;}
+    if evt.name=="cmd:ReleaseControlSource" || evt.name=="cmd:ReleaseControlClaim" {
+        // One that names a peer is another user's.
+        if evt.value.peer==() {this.released();}
+        return;
+    }
+    if evt.name=="host.request" {this.handle_request(evt.value); return;}
+    if evt.name=="session.value" {if evt.value.key=="navigation.orders" {this.orders_changed();} return;}
     if evt.name!="runtime.ui.action" {return;}
     let a=evt.value.action;
     let p=evt.value.parameters ?? #{};

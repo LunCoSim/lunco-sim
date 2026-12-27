@@ -54,8 +54,10 @@
 //! See `docs/architecture/telemetry-subsystem.md`.
 
 mod api;
+#[cfg(not(target_arch = "wasm32"))]
 mod jsonl;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub use jsonl::{BlackboxJsonlPlugin, BlackboxSettings};
 
 use bevy::prelude::*;
@@ -909,6 +911,7 @@ impl Plugin for LunCoTelemetryPlugin {
         );
         // Opt-in lossless JSONL recording of black-box events (default off).
         // Separate from the console summary so the two never interfere.
+        #[cfg(not(target_arch = "wasm32"))]
         app.add_plugins(BlackboxJsonlPlugin);
         register_all_commands(app);
         // Engine health (FPS, frame time) as real telemetry channels — see

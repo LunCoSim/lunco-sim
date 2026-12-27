@@ -111,19 +111,22 @@ pub struct TelemetryEvent {
     pub sim_tick: u64,
 }
 
-/// Project a typed command occurrence onto the shared script event bus.
-///
-/// Commands that can originate outside the API dispatcher (viewport input,
-/// native panels, or typed observers) use this same representation as the API
-/// projector. Scenario and mission policy can therefore consume the command
-/// name without importing the command's owning crate.
-pub(crate) fn command_telemetry_event(name: impl Into<String>) -> TelemetryEvent {
-    let name = name.into();
+/// The event `cmd:<name>` of a dispatched command. Its value has the `command`
+/// and, for one the user of another computer sent, that user's session as `peer`.
+/// A program that serves this computer's user passes over events with a `peer`.
+pub(crate) fn command_telemetry_event(name: &str, peer: Option<u64>) -> TelemetryEvent {
+    let mut data = BTreeMap::from([(
+        "command".to_owned(),
+        TelemetryValue::String(name.to_owned()),
+    )]);
+    if let Some(peer) = peer {
+        data.insert("peer".to_owned(), TelemetryValue::U64(peer));
+    }
     TelemetryEvent {
         name: format!("cmd:{name}"),
         source: 0,
         severity: Severity::Info,
-        data: TelemetryValue::String(name),
+        data: TelemetryValue::Map(data),
         timestamp: 0.0,
         sim_secs: 0.0,
         sim_tick: 0,

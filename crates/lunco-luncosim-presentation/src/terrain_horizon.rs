@@ -164,7 +164,7 @@ pub(crate) fn start_streamed_horizon_bakes(
         let cancelled = Arc::new(AtomicBool::new(false));
         let cancellation = cancelled.clone();
         let task = AsyncComputeTaskPool::get().spawn(async move {
-            let start = std::time::Instant::now();
+            let start = bevy::platform::time::Instant::now();
             let half = oracle.half_extent() as f64;
             let size = 2.0 * half;
             let step = size / (res as f64 - 1.0);

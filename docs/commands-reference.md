@@ -13,7 +13,7 @@ actually call, with the fields the deserializer actually accepts. See the
 [Scripting Guide](scripting-guide.md) §3 for the rhai `cmd()`/`query()` bridge and the
 [API doc](architecture/12-api.md) for the HTTP contract.
 
-**477 commands** across **66** crates. All documented.
+**482 commands** across **65** crates. All documented.
 
 > **Regenerate:** dump schemas from the running app(s), then
 > `cargo run -p gen-command-docs -- --schema <gui.json> [--schema <headless.json> ...]` (see the tool's `--help`).
@@ -34,7 +34,7 @@ actually call, with the fields the deserializer actually accepts. See the
 **Modelica modeling & simulation**
 
 - [`lunco-modelica-core`](#lunco-modelica-core) (1 command)
-- [`lunco-modelica-ui`](#lunco-modelica-ui) (45 commands)
+- [`lunco-modelica-ui`](#lunco-modelica-ui) (46 commands)
 
 **Co-simulation**
 
@@ -94,7 +94,7 @@ actually call, with the fields the deserializer actually accepts. See the
 - [`lunco-celestial-spatial`](#lunco-celestial-spatial) (4 commands)
 - [`lunco-control-core`](#lunco-control-core) (2 commands)
 - [`lunco-core-runtime`](#lunco-core-runtime) (1 command)
-- [`lunco-core-session`](#lunco-core-session) (9 commands)
+- [`lunco-core-session`](#lunco-core-session) (13 commands)
 - [`lunco-cosim-core`](#lunco-cosim-core) (4 commands)
 - [`lunco-fmi`](#lunco-fmi) (2 commands)
 - [`lunco-input-ui`](#lunco-input-ui) (1 command)
@@ -1007,6 +1007,16 @@ actually call, with the fields the deserializer actually accepts. See the
 | `nodes` | `Vec < String >` |   |
 | `wires` | `Vec < String >` |   |
 
+#### `DismissCompileError`
+
+ Forget why a model does not compile. The next compilation reports again.
+
+- *defined in:* `crates/lunco-modelica-ui/src/ui/panels/model_view/toolbar.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `doc_id` | `DocumentId` |  Document whose error to dismiss. |
+
 #### `DragLibraryComponent`
 
  Start dragging a library component to a diagram, which inserts it where the
@@ -1307,6 +1317,7 @@ actually call, with the fields the deserializer actually accepts. See the
 |---|---|---|
 | `doc_id` | `DocumentId` |  Document to switch; unassigned (`0` over the API) = active. |
 | `mode` | `String` |  One of `"text"`, `"diagram"`, `"icon"`, or `"docs"`. Anything else  leaves the mode unchanged. |
+| `tab` | `u64` |  Tab of the document to switch; `0` = the one that is looked at. |
 
 #### `SetZoom`
 
@@ -3173,7 +3184,8 @@ actually call, with the fields the deserializer actually accepts. See the
  The frame is read back from the GPU after this command returns. The result
  arrives as the event `viewport.image.measured` with `request`, `width`,
  `height`, `mean_luma`, `mean_rgb` (`[r, g, b]` of the sRGB-encoded
- channels), `max_luma`, `lit_count`, `lit_fraction` and, when any pixel is lit, `lit_bbox` (`[x, y, w, h]` within the region). A failed
+ channels), `max_luma`, `lit_count`, `lit_fraction` and, when any pixel is
+ lit, `lit_bbox` (`[x, y, w, h]` within the region). A failed
  measurement publishes `viewport.image.failed` with `request` and `error`.
  Luma is display-referred Rec. 709 of the sRGB-encoded pixels, in `0..=1`.
  One capture of the window runs at a time; a request made while another is
@@ -3365,6 +3377,18 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ### `lunco-core-session` <a id="lunco-core-session"></a>
 
+#### `AskHost`
+
+ Ask the host's programs for something. The session's host raises it as the
+ event `host.request`.
+
+- *defined in:* `crates/lunco-core-session/src/shared.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `action` | `String` |  What is asked for, for example `navigation.send`. |
+| `value` | `TelemetryValue` |   |
+
 #### `ClaimControl`
 
  Claim a stable control endpoint for the originating session.
@@ -3386,6 +3410,13 @@ actually call, with the fields the deserializer actually accepts. See the
 - *defined in:* `crates/lunco-core-session/src/commands.rs`
 - *fields:* none — call with `ClearSessionInputCapture` (no params)
 
+#### `DismissConnectLink`
+
+ Forget the server a connect link asks to join, without joining it.
+
+- *defined in:* `crates/lunco-core-session/src/commands.rs`
+- *fields:* none — call with `DismissConnectLink` (no params)
+
 #### `JoinServer`
 
  Join a networked session at `address` (`host:port` — a hostname like
@@ -3406,6 +3437,31 @@ actually call, with the fields the deserializer actually accepts. See the
 
 - *defined in:* `crates/lunco-core-session/src/commands.rs`
 - *fields:* none — call with `LeaveServer` (no params)
+
+#### `PublishSessionValue`
+
+ Host: publish a value to every peer of the session, in place of the one the
+ key had. It lasts as long as the scene.
+
+- *defined in:* `crates/lunco-core-session/src/shared.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `key` | `String` |   |
+| `value` | `TelemetryValue` |   |
+
+#### `RefuseRequest`
+
+ Host: tell the user of another computer that a request they made with
+ [`AskHost`] is not met, and why.
+
+- *defined in:* `crates/lunco-core-session/src/shared.rs`
+
+| Field | Type | Description |
+|---|---|---|
+| `peer` | `u64` |  The `peer` of the request. |
+| `action` | `String` |  The `action` of the request. |
+| `reason` | `String` |   |
 
 #### `ReleaseControlClaim`
 
@@ -4711,7 +4767,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 | Field | Type | Description |
 |---|---|---|
-| `doc_id` | `u64` |   |
+| `doc_id` | `Option < u64 >` |  The open document whose mounted scene gets the objects. Without one, the  scene mounted now: a scene that a host sent has no open document. |
 | `group` | `String` |   |
 | `objects` | `Vec < RuntimeObjectSpec >` |   |
 
@@ -6693,7 +6749,7 @@ actually call, with the fields the deserializer actually accepts. See the
 
 ---
 
-<!-- 476 commands from the runtime schema; scanned 1355 .rs files for docs (0 parse failure(s) skipped).
+<!-- 482 commands from the runtime schema; scanned 1364 .rs files for docs (0 parse failure(s) skipped).
      `#[Command]` in source but NOT in the runtime schema — test fixtures, hidden
-     (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, DeferredProbe, HiddenCommand, InternalEvent, LocalProbe, PluginCommand, ReflectedEvent, RoutedProbe, RunPython, ScriptOpenCommand, ScriptOwnedCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestLater, TestNestedCommand, TestNumericCommand, TickProbe, WindowOnlyProbe
+     (`ApiVisibility::hide`), or never registered; deliberately not documented: Collision, DeferredProbe, HiddenCommand, InternalEvent, LocalProbe, PluginCommand, ReflectedEvent, RoutedProbe, RunPython, ScriptOpenCommand, ScriptOwnedCommand, SettlingProbe, SharedStateCommand, TestDeferred, TestEcho, TestImmediateDeferred, TestLater, TestNestedCommand, TestNumericCommand, TickProbe, ViewCommand, WindowOnlyProbe
 -->

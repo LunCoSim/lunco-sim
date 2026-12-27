@@ -377,9 +377,9 @@ impl SourceRootRegistry {
             );
         }
 
-        // Structured packages — keyed by their Modelica root segment. On
-        // native, prefer the live package directory so editor changes are
-        // visible without rebuilding; browser consumers use the Bevy asset path.
+        // Structured packages — keyed by their Modelica root segment. A
+        // desktop program reads the live package directory, so editor changes
+        // are visible without rebuilding.
         // This is the standard root-segment search-path inventory, not a
         // library-specific registration.
         let package_roots = match lunco_assets_runtime::models::package_roots() {
@@ -394,6 +394,11 @@ impl SourceRootRegistry {
                 continue;
             }
             let kind = match lunco_assets_core::models_package_root_path(&root_name) {
+                // The worker of a page has none of the page's files, so the
+                // load sends it the package.
+                Ok(Some(_)) if cfg!(target_arch = "wasm32") => SourceRootKind::BundledPackage {
+                    root: root_name.clone(),
+                },
                 Ok(Some(root_dir)) => SourceRootKind::Disk { root_dir },
                 Ok(None) => SourceRootKind::BundledPackage {
                     root: root_name.clone(),

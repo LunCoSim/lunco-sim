@@ -12,10 +12,9 @@ use std::sync::mpsc::{Receiver, Sender};
 /// Dataset registry identity for the shared application fallback font.
 pub const DEJAVU_ASSET_ID: &str = "engine/fonts/dejavu_sans";
 
-/// URL the web bundle serves the DejaVu Sans TTF at. `scripts/build_web.sh`
-/// copies `<cache>/fonts/DejaVuSans.ttf` to `dist/<bin>/fonts/DejaVuSans.ttf`,
-/// i.e. site-root `/fonts/DejaVuSans.ttf`.
-pub const DEJAVU_WEB_URL: &str = "/fonts/DejaVuSans.ttf";
+/// Address of the DejaVu Sans TTF beside the page: `scripts/build_web.sh`
+/// stages it with the engine assets.
+pub const DEJAVU_WEB_URL: &str = "assets/fonts/DejaVuSans.ttf";
 
 /// Start loading the DejaVu Sans TTF bytes, returning a receiver that yields
 /// them exactly once.

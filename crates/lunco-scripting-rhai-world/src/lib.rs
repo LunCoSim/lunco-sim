@@ -6,7 +6,6 @@
 //! composition, command registration, tools, and timeline persistence remain
 //! in [`lunco-scripting-rhai-runtime`](../lunco-scripting-rhai-runtime).
 
-#[cfg(not(target_arch = "wasm32"))]
 mod celestial;
 #[cfg(not(target_arch = "wasm32"))]
 mod datasets;

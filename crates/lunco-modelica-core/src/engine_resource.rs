@@ -354,32 +354,13 @@ impl ModelicaEngineHandle {
             }
             handle.wake_sync();
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            admission.submit(
-                lunco_core_runtime::AsyncWorkPriority::Interactive,
-                key,
-                work,
-            )
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            // TODO(wasm): move this authoring-session commit and its readers to
-            // the Modelica Web Worker. AsyncComputeTaskPool is cooperative on
-            // the page thread; shared admission bounds ownership but does not
-            // offload update_admitted_source_set.
-            let permit = admission
-                .admit_external(lunco_core_runtime::AsyncWorkPriority::Interactive, key)?;
-            let Some(pool) = bevy::tasks::AsyncComputeTaskPool::try_get() else {
-                return Err(lunco_core_runtime::AsyncWorkRejection::NativeDispatcherUnavailable);
-            };
-            pool.spawn(async move {
-                let _permit = permit;
-                work();
-            })
-            .detach();
-            Ok(())
-        }
+        // TODO(wasm): move this authoring-session commit and its readers to the
+        // Modelica Web Worker. In a page the job runs on the page's thread.
+        admission.submit(
+            lunco_core_runtime::AsyncWorkPriority::Interactive,
+            key,
+            work,
+        )
     }
 
     /// Queue a terminal authoring mirror failure for the engine sync owner.

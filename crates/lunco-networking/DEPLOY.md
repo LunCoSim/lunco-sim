@@ -28,17 +28,18 @@ do under the hood.
 ./scripts/build.sh luncosim-server --release
 ./scripts/build_web.sh build luncosim --release
 
-# Redeploy (certs already managed by Let's Encrypt — the common case):
-# 1. Deploy native server (binary + assets):
-./scripts/deploy_luncosim_server.sh deploy@sandbox.lunco.space
-# 2. Deploy web client (WASM):
-./scripts/deploy_luncosim_web.sh deploy@sandbox.lunco.space
+# Upload both to a folder of yours on the server; no root needed:
+./scripts/deploy_luncosim_server.sh deploy@sandbox.lunco.space:~/lunco-release
+./scripts/deploy_luncosim_web.sh    deploy@sandbox.lunco.space:~/lunco-release/web
 
-# First-time provisioning only (installs apt deps, systemd unit, nginx, certbot):
-./scripts/deploy_server.sh deploy@sandbox.lunco.space --provision --email you@lunco.space
+# On the server, install them and start the service. The first run also sets up
+# the service account, the certificate copy and nginx; each update repeats it.
+sudo bash ~/lunco-release/deploy/server-bootstrap.sh --src ~/lunco-release --web --public
 ```
 
-`deploy_server.sh` is retained for bootstrap/provisioning and supports the flags: `--prefix`, `--ssh-port`, `--no-restart`, `--dry-run`, `--provision` (sub-flags: `--domain`, `--email`, `--self-signed`, `--no-cert`, `--stage`).
+`--public` installs the published session key, so anyone can join. Without it the
+server gets a private key of its own. The other options are listed at the top of
+[`server-bootstrap.sh`](../../scripts/deploy/server-bootstrap.sh).
 
 ---
 
@@ -71,7 +72,7 @@ DNS: an `A`/`AAAA` record for `sandbox.lunco.space` → this box's public IP.
 
 ## 1. Build the artifacts
 
-From a checkout of this repo (`networking` branch):
+From a checkout of this repo:
 
 ```bash
 # (a) headless server binary — native release. Runs headless by default (no winit/egui).
@@ -180,9 +181,9 @@ ls -l /opt/lunco/certs/          # fullchain.pem + privkey.pem, owned by lunco
 
 ```bash
 sudo cp /opt/lunco/deploy/nginx-sandbox.lunco.space.conf \
-        /etc/nginx/sites-available/sandbox.lunco.space
-sudo ln -sf /etc/nginx/sites-available/sandbox.lunco.space \
-            /etc/nginx/sites-enabled/sandbox.lunco.space
+        /etc/nginx/sites-available/sandbox.lunco.space.conf
+sudo ln -sf /etc/nginx/sites-available/sandbox.lunco.space.conf \
+            /etc/nginx/sites-enabled/sandbox.lunco.space.conf
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
@@ -261,10 +262,25 @@ the proxy leaves `LUNCO_ASSET_BASE_URL` and `LUNCO_ASSET_BIND` unset, advertises
 
 ## 9. Verify from a browser
 
-Open `https://sandbox.lunco.space/`, then choose **File → Network → Connect**
-(the address pre-fills the page origin → `sandbox.lunco.space:5888`). The
+Open `https://sandbox.lunco.space/`. The page joins the server by itself: its
+`scenes.json` has `"connect": ":5888"`, a port on the host that serves the page.
+The scene and its files come from the server through `/scenario-assets/`. The
 journal should log `New connection on netcode … sent N-entity state baseline …
 client connected`, and the replicated scene appears.
+
+| Address | What the page opens |
+|---|---|
+| `/` | the server named by `connect` in `scenes.json`; without that entry its `default` scene |
+| `/?connect=<host[:port]>` | that server |
+| `/?scene=<path>` | that scene, alone |
+| `/?scene=none` | nothing |
+
+`scenes.json` can be edited on the box without a rebuild. `LC_CONNECT=<address>`
+sets the entry at build time, and `LC_CONNECT=none` leaves it out. The status
+bar shows why a connection failed.
+
+The page and the server must be the same build: the handshake refuses another
+wire version. Deploy both together.
 
 ---
 
@@ -312,11 +328,11 @@ rsync -av --delete dist/luncosim/ $DEST:/opt/lunco/web/luncosim/   # no restart 
 |---|---|
 | Journal reports `host startup rejected`; no network listener | Fix the named TLS/bind/key configuration. Both TLS env paths must be supplied, PEM/key must be valid and match, and the key must be PKCS#8. Restart after fixing it. |
 | Service refuses a public bind | The development netcode key is active. Set `LUNCO_NETCODE_KEY` or `LUNCO_NETCODE_KEY_FILE` to a non-zero 32-byte key before setting `LUNCO_NET_BIND`. |
-| Browser connects to the page but File → Network → Connect hangs / `WebTransport` error | UDP 5888 not open (`ufw allow 5888/udp`), or a NAT/cloud security-group UDP rule missing. |
+| The page loads but does not connect, or reports a `WebTransport` error | UDP 5888 not open (`ufw allow 5888/udp`), or a NAT/cloud security-group UDP rule missing. |
 | `host listening` but baseline is `0-entity` | scene loaded but no dynamic bodies tagged — check the scene actually spawns rovers/props. |
 | Cert renewed but browser still sees the old expiry | deploy hook didn't run/restart — check `/etc/letsencrypt/renewal-hooks/deploy/lunco-server.sh` is executable and `journalctl -u lunco-server` shows a restart at renew time. |
 | Native client connects but never admits the scene; its log says `giving up on scenario asset` | The advertised scene-file address is not reachable from the client: the nginx `/scenario-assets/` proxy is missing, the client connected by IP while the host advertises a path, or TCP 5889 is closed on a host without the proxy. |
-| `wasm` 404 / wrong MIME | nginx `types { application/wasm wasm; }` missing or bundle not under `/opt/lunco/web/luncosim`. |
+| `wasm` 404 / wrong MIME | `/etc/nginx/mime.types` has no `application/wasm` line, or bundle not under `/opt/lunco/web/luncosim`. |
 
 See also: `src/server.rs` (cert handling),
 `../lunco-luncosim/src/bin/luncosim.rs` (`--no-ui` headless wiring).

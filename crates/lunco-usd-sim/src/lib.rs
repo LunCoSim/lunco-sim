@@ -820,9 +820,6 @@ fn submit_joint_topology_preparation(
                     lunco_core_runtime::AsyncWorkRejection::DuplicateKey => {
                         "shared USD topology admission rejected a duplicate operation key"
                     }
-                    lunco_core_runtime::AsyncWorkRejection::NativeDispatcherUnavailable => {
-                        "USD simulation topology preparation requires a native worker transport"
-                    }
                     lunco_core_runtime::AsyncWorkRejection::QueueFull => unreachable!(),
                 };
                 *completion.lock().unwrap_or_else(PoisonError::into_inner) =

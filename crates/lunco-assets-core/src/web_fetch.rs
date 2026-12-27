@@ -59,7 +59,7 @@ use web_sys::{Request, Response};
         let lastError = null;
         for (let attempt = 1; attempt <= attempts; attempt++) {
             try {
-                const init = { method: 'GET', mode: 'same-origin' };
+                const init = { method: 'GET', mode: 'cors' };
                 if (headerName && headerValue) {
                     init.headers = { [headerName]: headerValue };
                 }
@@ -93,7 +93,7 @@ use web_sys::{Request, Response};
         let responseForCache = null;
         for (let attempt = 1; attempt <= attempts; attempt++) {
             try {
-                const init = { method: 'GET', mode: 'same-origin' };
+                const init = { method: 'GET', mode: 'cors' };
                 if (receivedLength > 0) {
                     init.headers = { Range: 'bytes=' + receivedLength + '-' };
                 }

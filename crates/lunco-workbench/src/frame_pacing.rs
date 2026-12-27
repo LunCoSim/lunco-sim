@@ -18,7 +18,8 @@
 //! processor to the scene load. Unfocused windows keep the reactive update modes chosen by the
 //! host's pacing owner.
 
-use std::time::{Duration, Instant};
+use bevy::platform::time::Instant;
+use std::time::Duration;
 
 use bevy::prelude::*;
 use bevy_egui::egui;
@@ -230,7 +231,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(frame_interval(target, Some(&viewport)), target);
-        viewport.loading_since = Some(bevy::platform::time::Instant::now());
+        viewport.loading_since = Some(Instant::now());
         for user_target in [target, None] {
             assert_eq!(
                 frame_interval(user_target, Some(&viewport)),

@@ -580,11 +580,19 @@ fn msaa_of(m: MsaaLevel) -> Msaa {
 /// when the finished picture is copied to it. Every camera that shares the
 /// texture needs the same values, and each combination has its own render
 /// pipelines.
+///
+/// A page draws one sample per pixel: WebGL has no multisampled texture that a
+/// shader can read, which is what the scene's depth would need.
 pub fn scene_camera_format(cam: &SceneCamera, profile: RenderProfile) -> (Msaa, bool) {
     if profile.is_fast() {
         (Msaa::Off, false)
     } else {
-        (msaa_of(cam.msaa), cam.hdr)
+        let msaa = if cfg!(target_arch = "wasm32") {
+            Msaa::Off
+        } else {
+            msaa_of(cam.msaa)
+        };
+        (msaa, cam.hdr)
     }
 }
 

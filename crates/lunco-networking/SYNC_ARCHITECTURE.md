@@ -476,6 +476,16 @@ capture alone reproduces what remote controllers did to the endpoint.
   command is declared on the reliable command bus, so the host authorizes it
   through `CommandPolicyRegistry`, applies it, and reports the result to every
   peer. See [DECISIONS.md D5](./DECISIONS.md).
+- **What a scene program shares.** The `AskHost` command carries a user's scene
+  action to the host on the reliable command bus. The host's program decides and
+  publishes results as `SessionValues`; the host sends all of them in one
+  `SyncEnvelope::SessionValues` to a joining peer and after each change, so the
+  newest message is always complete. Clients never write them. The Rhai side is in
+  [62-deterministic-runtime](../../docs/architecture/62-deterministic-runtime-and-async-boundaries.md).
+- **An input needs confirmed control.** A client's control request takes a round
+  trip. Until the host's answer arrives, `SetPorts` on that endpoint is refused at
+  admission with that reason; an accepted input is never dropped later for lack of
+  ownership.
 
 ---
 

@@ -456,11 +456,9 @@ mod wasm {
         // this worker wasm is stale relative to the main bundle and is reported
         // loudly there. Plain string (not bincode) so the framing can't itself be a
         // victim of the layout drift it detects.
-        let _ = scope.post_message(&JsValue::from_str(&format!(
-            "{}{}",
-            lunco_modelica_execution::worker_transport::WIRE_HANDSHAKE_PREFIX,
-            lunco_modelica_execution::worker_transport::WIRE_BUILD_ID,
-        )));
+        let _ = scope.post_message(&JsValue::from_str(
+            lunco_modelica_execution::worker_transport::WIRE_ANNOUNCEMENT,
+        ));
 
         let onmessage = Closure::wrap(Box::new(move |event: MessageEvent| {
             if js_sys::Array::is_array(&event.data()) {

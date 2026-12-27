@@ -864,14 +864,18 @@ pub(crate) fn render_network_menu(ui: &mut egui::Ui, world: &mut World) {
             };
             let a = invite_addr.trim();
             let enabled = !a.is_empty();
+            // The public server's host also serves the browser application.
+            let site = PUBLIC_SERVER_ADDRESS
+                .rsplit_once(':')
+                .map_or(PUBLIC_SERVER_ADDRESS, |(host, _)| host);
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(enabled, egui::Button::new("Copy web link"))
-                    .on_hover_text("https://lunica.lunco.space/?connect=… — opens in a browser")
+                    .on_hover_text(format!("https://{site}/?connect=… — opens in a browser"))
                     .on_disabled_hover_text("Enter the address guests should dial first")
                     .clicked()
                 {
-                    let link = format!("https://lunica.lunco.space/?connect={a}{frag}");
+                    let link = format!("https://{site}/?connect={a}{frag}");
                     ui.ctx().copy_text(link);
                 }
                 let app_q = if digest.is_empty() {

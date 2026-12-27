@@ -19,6 +19,8 @@ pub mod script_source;
 pub mod scripting;
 pub mod text_asset;
 pub mod time_series_asset;
+#[cfg(target_arch = "wasm32")]
+pub mod web_sources;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use asset_read::read_asset_text;

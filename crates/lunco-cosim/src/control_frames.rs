@@ -108,6 +108,28 @@ fn commit_action(
     }
 }
 
+/// The session of this client, which must control `gid`: the host confirms a
+/// request for control, so a client does not have it in the moment it asks.
+pub(super) fn require_local_control(
+    world: &World,
+    gid: GlobalEntityId,
+) -> Result<SessionId, String> {
+    let session = world
+        .get_resource::<lunco_core_session::LocalSession>()
+        .ok_or("client control requires its session owner")?
+        .0;
+    if world
+        .get_resource::<lunco_core_session::SessionRegistry>()
+        .is_some_and(|sessions| sessions.owns(session, gid.get()))
+    {
+        Ok(session)
+    } else {
+        Err(format!(
+            "this session does not control {gid}: the host has not confirmed it"
+        ))
+    }
+}
+
 /// Apply an admitted local action. Prediction and the wire observe only its
 /// successfully committed receipt; requested input cannot advance their logs.
 pub(super) fn commit_local_action(
@@ -128,16 +150,7 @@ pub(super) fn commit_local_action(
     let prepared_action = prepare_action(world, registry, target, &action)?;
     let prepared_frame = if predicted {
         let gid = stable_target_id(world, target, "client control frame")?;
-        let producer = world
-            .get_resource::<lunco_core_session::LocalSession>()
-            .ok_or("client control frame requires its session owner")?
-            .0;
-        if !world
-            .get_resource::<lunco_core_session::SessionRegistry>()
-            .is_some_and(|sessions| sessions.owns(producer, gid.get()))
-        {
-            return Err("client control frame requires ownership by its local session".into());
-        }
+        let producer = require_local_control(world, gid)?;
         let log = world
             .get_resource::<lunco_core_session::OwnedInputLog>()
             .ok_or("client control frame requires its input log")?;

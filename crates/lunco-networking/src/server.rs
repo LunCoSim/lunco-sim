@@ -25,8 +25,8 @@ use lunco_networking_sync::scenario_sync::ScenarioManifestResource;
 use lunco_networking_sync::sync::{
     BrokenJointsMsg, HandshakeMsg, MAX_SNAPSHOT_ENTRIES, MAX_WHEEL_SPIN_ENTRIES, NetworkConfig,
     NetworkTimingSettings, OwnershipMsg, PausedSystemsMsg, PeerInterest, ProfilesMsg,
-    ReplicationState, SnapshotMsg, SyncEnvelope, SyncInbox, SyncOutbox, TimeTransportMsg,
-    VesselInputsMsg, ViewCenters, WheelSpinMsg, paused_system_entries,
+    ReplicationState, SessionValuesMsg, SnapshotMsg, SyncEnvelope, SyncInbox, SyncOutbox,
+    TimeTransportMsg, VesselInputsMsg, ViewCenters, WheelSpinMsg, paused_system_entries,
 };
 use lunco_workspace::twin_findings::{TwinFinding, TwinFindings};
 use lunco_workspace::{Twin, TwinAdded, WorkspaceResource};
@@ -540,6 +540,8 @@ pub(crate) fn setup_host(app: &mut App, prepared: PreparedHost) {
                 broadcast_paused_systems,
                 broadcast_broken_joints,
                 broadcast_vessel_inputs,
+                broadcast_session_values
+                    .run_if(resource_exists_and_changed::<lunco_core_session::SessionValues>),
                 broadcast_profiles,
                 broadcast_time_transport
                     .run_if(resource_exists_and_changed::<lunco_time::TimeTransport>),
@@ -644,6 +646,29 @@ fn broadcast_broken_joints(
     outbox
         .0
         .push((SyncChannel::CommandBus, SyncEnvelope::BrokenJoints(report)));
+}
+
+/// Broadcast the values the host's programs published whenever one changes.
+/// Reliable channel. Host-only (registered in `setup_host`). A client drops them
+/// with the scene, so a scene without values needs no message.
+fn broadcast_session_values(
+    values: Res<lunco_core_session::SessionValues>,
+    facts: lunco_networking_sync::scope::SceneScopeFacts,
+    mut outbox: ResMut<SyncOutbox>,
+) {
+    if values.0.is_empty() {
+        return;
+    }
+    let Some(scope) = facts.host_scene_scope() else {
+        return;
+    };
+    outbox.0.push((
+        SyncChannel::CommandBus,
+        SyncEnvelope::SessionValues(SessionValuesMsg {
+            scope: lunco_networking_sync::scope::wire_scope(scope),
+            values: values.0.clone(),
+        }),
+    ));
 }
 
 /// Broadcast the command inputs of each replicated vessel when one of them
@@ -812,8 +837,9 @@ fn on_server_connected(
     facts: lunco_networking_sync::scope::SceneScopeFacts,
     application: Res<lunco_networking_sync::scope::ApplicationJournalBinding>,
     // Bundled: an observer takes at most 16 parameters.
-    (registry, paused, broken, vessels): (
+    (registry, values, paused, broken, vessels): (
         Res<SessionRegistry>,
+        Res<lunco_core_session::SessionValues>,
         Query<(
             &lunco_core::GlobalEntityId,
             &lunco_core::SimulationObjectPaused,
@@ -922,6 +948,16 @@ fn on_server_connected(
             &SyncEnvelope::VesselInputs(VesselInputsMsg {
                 scope: lunco_networking_sync::scope::wire_scope(scope),
                 vessels: vessel_inputs(&vessels),
+            }),
+        );
+        server_send(
+            &mut sender,
+            server,
+            &target,
+            SyncChannel::CommandBus,
+            &SyncEnvelope::SessionValues(SessionValuesMsg {
+                scope: lunco_networking_sync::scope::wire_scope(scope),
+                values: values.0.clone(),
             }),
         );
     }

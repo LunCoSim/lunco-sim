@@ -4,15 +4,15 @@
 # ============================================================================
 # Idempotent provisioner: installs runtime deps, the service account + layout,
 # the systemd unit, firewall rules, and (by default) a Let's Encrypt cert, then
-# starts the headless server. Normally invoked for you by deploy_server.sh,
-# which rsyncs the artifacts to a staging dir and runs this with --src.
+# starts the headless server. First upload dist/server and dist/luncosim to a
+# staging dir; see DEPLOY.md.
 #
 # Usage (on the box):
 #     sudo bash server-bootstrap.sh --src <staging-dir> --domain <d> [options]
 #
 # Options:
 #     --src <dir>      staging dir holding `luncosim`, `assets/`, `deploy/`,
-#                      `DEPLOY.md` (rsync'd by deploy_server.sh). Required.
+#                      `DEPLOY.md` (dist/server, plus dist/luncosim as `web/`). Required.
 #     --domain <d>     TLS / vhost domain         (default: sandbox.lunco.space)
 #     --prefix <dir>   install root               (default: /opt/lunco)
 #     --email <addr>   certbot registration email (recommended for Let's Encrypt)
@@ -20,6 +20,8 @@
 #                      self-signed cert + digest (browsers need the #digest pin).
 #     --web            also install nginx + serve the wasm bundle from
 #                      <src>/web on 443 (needs <src>/web present).
+#     --public         the public server: use the published netcode key every
+#                      LunCoSim has, so anyone can join.
 #     --no-cert        skip cert provisioning entirely (you manage certs).
 # ============================================================================
 set -euo pipefail
@@ -31,7 +33,7 @@ warn()    { echo -e "${YELLOW}[WARN]${NC} $*"; }
 error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; }
 
 SRC=""; DOMAIN="sandbox.lunco.space"; PREFIX="/opt/lunco"; EMAIL=""
-SELF_SIGNED=0; WEB=0; NO_CERT=0
+SELF_SIGNED=0; WEB=0; NO_CERT=0; PUBLIC=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --src)         SRC="$2"; shift 2 ;;
@@ -41,6 +43,7 @@ while [ $# -gt 0 ]; do
         --self-signed) SELF_SIGNED=1; shift ;;
         --web)         WEB=1; shift ;;
         --no-cert)     NO_CERT=1; shift ;;
+        --public)      PUBLIC=1; shift ;;
         *) error "unknown arg: $1"; exit 2 ;;
     esac
 done
@@ -92,10 +95,13 @@ fi
 
 # Without a key of its own the server accepts loopback clients only.
 KEY_FILE="$PREFIX/netcode.key"
-if [ ! -s "$KEY_FILE" ]; then
+if [ "$PUBLIC" -eq 1 ]; then
+    info "installing the published netcode key → $KEY_FILE"
+    install -m 0600 "$PREFIX/deploy/public-server.key" "$KEY_FILE"
+elif [ ! -s "$KEY_FILE" ]; then
     info "creating a private netcode key → $KEY_FILE"
     (umask 077; openssl rand -hex 32 > "$KEY_FILE")
-    warn "clients need this key; the public server uses crates/lunco-networking/keys/public-server.key instead"
+    warn "clients need this key; run with --public for a server anyone can join"
 fi
 chown lunco:lunco "$KEY_FILE"; chmod 0600 "$KEY_FILE"
 
@@ -116,6 +122,13 @@ else
         echo "LUNCO_NETCODE_KEY_FILE=$KEY_FILE"
         echo "RUST_LOG=info"
     } > "$ENV_FILE"
+fi
+if [ "$WEB" -eq 1 ]; then
+    # An https page cannot fetch http://host:5889, so nginx passes scene files on.
+    {
+        echo "LUNCO_ASSET_BIND=127.0.0.1"
+        echo "LUNCO_ASSET_BASE_URL=/scenario-assets/"
+    } >> "$ENV_FILE"
 fi
 chown root:lunco "$ENV_FILE"; chmod 0640 "$ENV_FILE"
 systemctl daemon-reload
@@ -160,10 +173,24 @@ if [ "$WEB" -eq 1 ]; then
         info "installing wasm bundle → $PREFIX/web/luncosim + nginx vhost"
         install -d -o lunco -g lunco "$PREFIX/web/luncosim"
         rsync -a --delete "$SRC/web/" "$PREFIX/web/luncosim/"; chown -R lunco:lunco "$PREFIX/web"
-        install -m 0644 "$PREFIX/deploy/nginx-sandbox.lunco.space.conf" \
-            /etc/nginx/sites-available/"$DOMAIN"
-        ln -sf /etc/nginx/sites-available/"$DOMAIN" /etc/nginx/sites-enabled/"$DOMAIN"
-        nginx -t && systemctl reload nginx
+        SITE="/etc/nginx/sites-available/$DOMAIN.conf"
+        ENABLED="/etc/nginx/sites-enabled/$DOMAIN.conf"
+        PREVIOUS="$(mktemp -d "$PREFIX/deploy/nginx-previous.XXXXXX")"
+        for file in "$SITE" "$ENABLED"; do
+            [ ! -e "$file" ] || cp -aL "$file" "$PREVIOUS/$(basename "$(dirname "$file")").conf"
+        done
+        install -m 0644 "$PREFIX/deploy/nginx-sandbox.lunco.space.conf" "$SITE"
+        ln -sfn "$SITE" "$ENABLED"
+        if ! nginx -t; then
+            # Other sites share this nginx: never leave it with a broken file.
+            rm -f "$ENABLED"
+            [ ! -f "$PREVIOUS/sites-available.conf" ] || cp -a "$PREVIOUS/sites-available.conf" "$SITE"
+            [ ! -f "$PREVIOUS/sites-enabled.conf" ] || cp -a "$PREVIOUS/sites-enabled.conf" "$ENABLED"
+            error "nginx refused the new site; the previous one is back"
+            exit 1
+        fi
+        systemctl reload nginx
+        info "the previous nginx site, if any, is kept in $PREVIOUS"
     else
         warn "--web set but no <src>/web bundle present — skipping nginx. Deploy the client with deploy_web.sh."
     fi

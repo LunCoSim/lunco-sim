@@ -25,7 +25,7 @@
 //! [`SkipContentStamp`], [`NetSpawn`], [`PendingReplicatedSpawns`]) are stamped
 //! or read by `lunco-usd-sim` / `lunco-scene-commands` / `lunco-cosim` /
 //! `lunco-mobility` and friends. Types whose only producer AND consumer is the
-//! wire layer itself (the deep-link `PendingConnect` gate, the wire
+//! wire layer itself (the wire
 //! `SnapshotSample`/`IncomingSnapshots`, the `DivergenceStats` desync gauge,
 //! `PendingCorrection`, `ContactPredictable`) moved to
 //! `lunco-networking-core/src/session.rs` — new net-only state belongs there, not here.
@@ -123,6 +123,18 @@ pub struct NetStatus {
     /// Why the last session could not start, or why it ended. Empty = no error.
     /// Cleared when a new connect attempt starts.
     pub last_error: String,
+    /// The server a clicked connect link asks to join, until this computer's
+    /// user joins it or dismisses the link. A link never joins by itself.
+    pub link_request: Option<ConnectLinkRequest>,
+}
+
+/// What a connect link asks this computer to join.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectLinkRequest {
+    /// `host:port`: a hostname or `ip:port`.
+    pub address: String,
+    /// Self-signed certificate digest to pin, or empty for CA validation.
+    pub digest: String,
 }
 
 impl NetStatus {
@@ -2707,7 +2719,7 @@ impl ControlPathRegistry {
 #[derive(Resource, Debug, Clone)]
 pub struct CommandPolicyRegistry {
     base: HashMap<&'static str, CommandPolicy>,
-    control_requests: HashSet<&'static str>,
+    client_requests: HashSet<&'static str>,
     overrides: HashMap<String, CommandPolicy>,
 }
 
@@ -2734,11 +2746,13 @@ impl Default for CommandPolicyRegistry {
         );
         Self {
             base,
-            control_requests: HashSet::from([
+            client_requests: HashSet::from([
                 "AcquireControl",
                 "ReleaseControlSource",
                 "ClaimControl",
                 "ReleaseControlClaim",
+                "AskHost",
+                "ReplaceRuntimeObjects",
             ]),
             overrides: HashMap::new(),
         }
@@ -2754,11 +2768,10 @@ impl CommandPolicyRegistry {
         self.base.get(type_name).copied().unwrap_or_default()
     }
 
-    /// Whether a command only asks for, or gives back, the caller's own control
-    /// of an endpoint. The host decides such a request, so a program on a
-    /// client may make it for the user it serves.
-    pub fn requests_control(&self, type_name: &str) -> bool {
-        self.control_requests.contains(type_name)
+    /// Whether a program on a client may send a command for the user it serves:
+    /// it asks the host, which decides, or it draws on this computer only.
+    pub fn serves_client_user(&self, type_name: &str) -> bool {
+        self.client_requests.contains(type_name)
     }
 
     /// Declare a command's compile-time policy (the future `#[Command]`-derive seam).

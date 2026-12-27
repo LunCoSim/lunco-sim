@@ -33,11 +33,12 @@
 //! their fields as a prefix on every console line buries the message. DEBUG and
 //! TRACE spans keep their console context when enabled.
 
+use bevy::platform::time::Instant;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bevy::log::tracing::field::{Field, Visit};
 use bevy::log::tracing::{Event, Level, Metadata};

@@ -250,6 +250,8 @@ fn restore_from_localstorage(world: &mut World) {
                 doc: doc_id,
                 source,
                 origin: restored,
+                // Browser storage belongs to the page, not to a Twin.
+                owner: lunco_workspace::restored::RestoredOwner::Application,
                 dirty: true,
             });
         // Remember the full key so a later close can clear localStorage

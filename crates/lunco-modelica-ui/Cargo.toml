@@ -95,6 +95,7 @@ path = "src/bin/lunica.rs"
 # API, no egui/winit). `lunica.rs` cfg-gates the UI paths, so no required-features.
 
 [dependencies]
+lunco-modelica-assets = { path = "../lunco-modelica-assets", optional = true }
 rumoca-phase-parse.workspace = true
 lunco-assets-runtime = { path = "../lunco-assets-runtime" }
 lunco-core-runtime = { path = "../lunco-core-runtime" }
@@ -214,7 +215,6 @@ log = { version = "0.4", features = ["max_level_debug", "release_max_level_info"
 # Enable with `cargo run --features tracy --bin lunica` when profiling.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 mimalloc = { version = "0.1", optional = true }
-lunco-modelica-assets = { path = "../lunco-modelica-assets", optional = true }
 # Copies share links and diagnostics to the OS clipboard.
 arboard = { version = "3", optional = true }
 

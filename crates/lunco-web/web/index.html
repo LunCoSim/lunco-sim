@@ -54,41 +54,51 @@
         }
         window.lunco_mount_rhai_tool = mountRhaiTool;
 
-        // Autoload the deploy's default scene once the app is live.
+        // Join the deploy's server, or load its default scene, once the app is
+        // live.
         //
         // Fully dynamic — NOT compiled in. `scenes.json` is a plain file next
         // to the wasm, written by scripts/build_web.sh and editable after
-        // deploy: add/remove scenes or repoint `default` with no rebuild.
+        // deploy: add/remove scenes, or change `connect` or `default` with no
+        // rebuild. A page with `connect` gets its scene and files from that
+        // server; `default` is for one without.
         // Absent (e.g. lunica, or a sandbox deploy that wants the built-in
         // scene) → 404 → this is a no-op. Shape:
-        //   { "default": "lunco://twins/moonbase/moonbase_scene.usda",
+        //   { "connect": ":5888",
+        //     "default": "lunco://twins/moonbase/moonbase_scene.usda",
         //     "scenes": [ { "name": "Moonbase",
         //                   "path": "lunco://twins/moonbase/moonbase_scene.usda" } ] }
-        async function autoloadDefaultScene() {
+        async function openStart() {
             if (typeof window.lunco_api !== 'function') return;   // app w/o API bridge
-            // A ?scene=<path> deep-link (or ?scene=none to opt out) wins over
-            // the deploy default, so shared links keep pointing where they aim.
-            const q = new URL(location.href).searchParams.get('scene');
-            if (q === 'none') return;
-            let path = q;
-            if (!path) {
-                let cfg;
+            const send = async (command, params) => {
                 try {
-                    const r = await fetch('./scenes.json', { cache: 'no-cache' });
-                    if (!r.ok) return;                            // no config for this deploy
-                    cfg = await r.json();
-                } catch { return; }
-                path = cfg && cfg.default;
-            }
-            if (!path) return;
+                    const res = await window.lunco_api(JSON.stringify({ type: 'ExecuteCommand', command, params }));
+                    console.log('[start]', command, params, res);
+                } catch (e) {
+                    console.error('[start]', command, 'failed', params, e);
+                }
+            };
+            // What the link asks for wins over the deploy's start, so shared
+            // links keep pointing where they aim. The app itself joins ?connect=.
+            const query = new URL(location.href).searchParams;
+            const scene = query.get('scene');
+            if (scene === 'none' || query.has('connect')) return;
+            if (scene) return send('LoadScene', { path: scene });
+            let cfg;
             try {
-                const res = await window.lunco_api(JSON.stringify({
-                    command: 'LoadScene', params: { path },
-                }));
-                console.log('[autoload] default scene', path, res);
+                const r = await fetch('./scenes.json', { cache: 'no-cache' });
+                if (!r.ok) return;                                // no config for this deploy
+                cfg = await r.json();
             } catch (e) {
-                console.error('[autoload] LoadScene failed', path, e);
+                console.error('[start] scenes.json cannot be read', e);
+                return;
             }
+            if (cfg.connect) {
+                // ":5888" is a port on the host that serves this page.
+                const address = cfg.connect.startsWith(':') ? location.hostname + cfg.connect : cfg.connect;
+                return send('JoinServer', { address });
+            }
+            if (cfg.default) return send('LoadScene', { path: cfg.default });
         }
 
         boot({
@@ -96,7 +106,7 @@
             wasmUrl: './__LC_BUNDLE___bg.wasm',
             wasmSize: __LC_WASM_SIZE__,
             title: '__LC_NAME__',
-            onReady: autoloadDefaultScene,
+            onReady: openStart,
         });
     </script>
 </body>

@@ -484,13 +484,28 @@ fn file_stem(path: &Path) -> String {
         .to_string()
 }
 
+/// Composing a Twin's layers from its folder reads files synchronously, which a
+/// browser has no way to do.
+#[cfg(target_arch = "wasm32")]
+fn inspect_usd_file(
+    _twin: &lunco_workspace::Twin,
+    rel: &Path,
+    _entries: &mut Vec<NamespaceEntry>,
+    read_errors: &mut Vec<String>,
+) {
+    read_errors.push(format!(
+        "{}: checking the names of a USD file needs the desktop app",
+        slashed(rel)
+    ));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn inspect_usd_file(
     twin: &lunco_workspace::Twin,
     rel: &Path,
     entries: &mut Vec<NamespaceEntry>,
     read_errors: &mut Vec<String>,
 ) {
-    #[cfg(not(target_arch = "wasm32"))]
     let path = match lunco_assets_core::existing_path_within_root(&twin.root, rel) {
         Ok(Some(path)) => path,
         Ok(None) => {
@@ -505,8 +520,6 @@ fn inspect_usd_file(
             return;
         }
     };
-    #[cfg(target_arch = "wasm32")]
-    let path = twin.root.join(rel);
     let engine_root = match crate::validate::engine_assets_root() {
         Ok(root) => root,
         Err(error) => {
