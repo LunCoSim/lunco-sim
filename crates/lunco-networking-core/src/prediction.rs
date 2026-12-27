@@ -769,14 +769,21 @@ pub fn drive_kinematic_proxies(
     }
 }
 
-/// Client, while the simulation is stopped: no fixed tick drives the proxies,
-/// so seat each kinematic proxy on the newest pose the host sent. The host
-/// gathers a snapshot when it stops, so that pose is where its body came to
-/// rest. The render instant moves to the same sample and stays there after a
-/// resume until the playback clock reaches it, so no proxy steps back.
+/// Client, while the transport has stopped an admitted scene: no fixed tick
+/// drives the proxies, so seat each kinematic proxy on the newest pose the host
+/// sent. The host gathers a snapshot when it stops, so that pose is where its
+/// body came to rest. A running playback clock moves its render instant to the
+/// same sample and stays there after a resume until it reaches it, so no proxy
+/// steps back. A client that joined a stopped host has no running clock yet:
+/// its first fixed tick starts the clock from the samples it holds.
+///
+/// A scene that is still being prepared is stopped too, and keeps its authored
+/// poses: its initialization samples them, and a proxy that moved under it
+/// would supersede every solve.
 fn settle_proxies_while_stopped(
     registry: Res<lunco_api::registry::ApiEntityRegistry>,
     buffers: Res<InterpBuffers>,
+    progress: Res<lunco_core_runtime::SimulationProgress>,
     mut clock: ResMut<ProxyPlaybackClock>,
     q_local_sim: Query<
         (),
@@ -795,7 +802,7 @@ fn settle_proxies_while_stopped(
         With<RigidBody>,
     >,
 ) {
-    if !clock.init {
+    if progress.is_held() {
         return;
     }
     let mut newest = clock.t;
@@ -826,7 +833,7 @@ fn settle_proxies_while_stopped(
             ang.0 = Vec3::ZERO;
         }
     }
-    if newest > clock.t {
+    if clock.init && newest > clock.t {
         clock.t = newest;
     }
 }

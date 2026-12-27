@@ -9,6 +9,8 @@ The gate checks, through each peer's own API:
 
 - the client downloads and admits the host's scene, and both peers stay ready
   and free of runtime faults;
+- rovers that nobody drives rest on the client where the host has them, also
+  across a refresh of their pose;
 - a rover driven by the host and a rover driven by the client end at the same
   position on both peers;
 - the client simulates the rover it drives itself, so its copy does not trail
@@ -19,8 +21,11 @@ The gate checks, through each peer's own API:
   told when the host refuses its request;
 - a pause from the host and a resume from the client reach both peers, and the
   paused client shows a moving rover where the host stopped it;
+- a rate change and a pause from the client reach both peers;
 - a client that falls silent loses its rover before its connection times out;
 - a client that exits gives its rover back at once;
+- a client that joins while the host is paused shows every rover where the
+  host has it;
 - a client with another netcode key is not admitted (the negative fixture).
 
 Build first: `cargo build -p lunco-luncosim-server`.
@@ -56,6 +61,10 @@ PARKED_POSE_TOLERANCE_M = 0.005
 PARKED_AFTER_S = 6.0
 # A paused client shows a rover within this distance of where the host stopped it.
 PAUSED_POSE_TOLERANCE_M = 0.002
+# Furthest a rover at rest may be from the host's position at any moment.
+RESTING_POSE_TOLERANCE_M = 0.002
+# Longer than the host's refresh period of an unchanged pose.
+RESTING_WATCH_S = 5.0
 # The host frees a silent client's rover after `control_silence_secs` (1.5 s) and
 # an exited client's rover at once. Its transport gives a connection up after 5 s.
 SILENCE_RELEASE_LIMIT_S = 4.0
@@ -200,6 +209,20 @@ def is_frozen(session: ProductionSession, rover: int) -> bool:
     return math.dist(before, position(session, rover)) < 0.001
 
 
+def resting_gap(host: ProductionSession, client: ProductionSession, rovers) -> float:
+    """Furthest any of `rovers` gets from the host's position while watched."""
+    furthest = 0.0
+    until = time.monotonic() + RESTING_WATCH_S
+    while time.monotonic() < until:
+        furthest = max(furthest, *(math.dist(position(host, rover), position(client, rover)) for rover in rovers))
+        time.sleep(0.2)
+    return furthest
+
+
+def requested_rate(session: ProductionSession) -> float:
+    return execute(session, "SimulationTimingProfile")["transport"]["requested_rate"]
+
+
 def peer_env(name: str, **extra: str) -> dict[str, str]:
     """This run's environment for one peer, with a configuration of its own."""
     config = WORK / f"{name}-config"
@@ -268,6 +291,14 @@ def main() -> None:
             if [rover_id(client, name) for name in (HOST_ROVER, CLIENT_ROVER, SCRIPTED_ROVER)] != [scout, comet, miner]:
                 raise RuntimeError("the peers disagree on rover identities")
 
+            gaps = []
+            wait_until(
+                "the undriven rovers to rest on the client where the host has them",
+                lambda: gaps.append(resting_gap(host, client, (scout, comet))) or gaps[-1] <= RESTING_POSE_TOLERANCE_M,
+                40, 0,
+            )
+            print(f"rest: undriven rovers stay within {gaps[-1] * 1000:.1f} mm of the host's for {RESTING_WATCH_S:g} s")
+
             print("drive:")
             execute(host, "AcquireControl", target=scout, bind_camera=False)
             drive_and_compare(host, host, client, scout, 7001, "host-driven rover")
@@ -317,6 +348,17 @@ def main() -> None:
             wait_until("the resume to reach both peers",
                        lambda: not is_frozen(host, scout) and not is_frozen(client, scout), 15, 0)
             print("  resume from the client releases both peers")
+            execute(client, "SetTimeTransport", rate=2.0)
+            wait_until("the client's rate to reach both peers",
+                       lambda: requested_rate(host) == 2.0 and requested_rate(client) == 2.0, 15)
+            execute(client, "SetTimeTransport", playing=False)
+            wait_until("the client's pause to reach both peers",
+                       lambda: is_frozen(host, scout) and is_frozen(client, scout), 15, 0)
+            execute(host, "SetTimeTransport", playing=True, rate=1.0)
+            wait_until("the host's resume to reach both peers",
+                       lambda: not is_frozen(host, scout) and not is_frozen(client, scout)
+                       and requested_rate(host) == 1.0 and requested_rate(client) == 1.0, 15, 0)
+            print("  a rate change and a pause from the client reach both peers")
             drive(host, scout, 7001, 0.0, 1.0)
 
             print("silence:")
@@ -363,6 +405,29 @@ def main() -> None:
                 0.05,
             )
             print(f"client left: its rover is released {time.monotonic() - leaving:.1f} s after the exit request")
+
+        print("paused join:")
+        execute(host, "SetTimeTransport", playing=False)
+        wait_until("the paused host's rovers to hold",
+                   lambda: all(is_frozen(host, rover) for rover in (scout, comet, miner)), 20, 0)
+        with ProductionSession(
+            client_api, extra_args=client_args, log_path=WORK / "client-paused-join.log",
+            env=peer_env("client", LUNCOSIM_CACHE=str(client_cache)),
+        ) as late:
+            wait_until("the late client to admit the host's scene", lambda: network(late)["scene_admitted"], 120)
+            wait_for_ready(client_api)
+
+            def furthest() -> float:
+                return max(math.dist(position(host, rover), position(late, rover)) for rover in (scout, comet, miner))
+
+            wait_until("the late client to show every rover where the paused host has it",
+                       lambda: furthest() <= PAUSED_POSE_TOLERANCE_M, 20)
+            print(f"  every rover at most {furthest() * 1000:.1f} mm from the paused host's")
+            execute(host, "SetTimeTransport", playing=True)
+            wait_until("the resume to reach the late client",
+                       lambda: not is_frozen(host, miner) and not is_frozen(late, miner), 60, 0)
+            print("  the scripted rover moves on both peers after the resume")
+            require_healthy(late, "late client")
         require_healthy(host, "host")
     print("RESULT: PASS")
 

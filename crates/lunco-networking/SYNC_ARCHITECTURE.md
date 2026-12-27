@@ -345,6 +345,19 @@ that tick, and it does not start in a faulted simulation.
   host also runs the diff at the interest rate while it gathers no new
   generation, so a peer that joins a paused host receives its baseline. Interest
   sets are recomputed on real time for the same reason.
+- **A body at rest is sent as at rest.** A sleeping body keeps its last
+  velocity in its components, and the solver does not integrate it. Its snapshot
+  carries zero velocity, and the change key (`pose_digest`) includes whether the
+  body is at rest, so a body that falls asleep at an unchanged pose is sent once
+  more. A client extrapolates the newest sample of a body by that sample's
+  velocity; without this it would show a parked rover a few millimetres off and
+  step back on every refresh.
+- **A stopped client seats proxies on the newest pose.** While the transport is
+  paused no fixed tick drives the proxies, so the client writes each proxy's
+  newest sample directly. This includes a client that joined a paused host and
+  has not run a tick yet. A scene that is still being prepared
+  (`SimulationProgress::is_held`) keeps its authored poses until preparation
+  ends: its coupled initialization samples them.
 - **One transport for the session.** The host's `TimeTransport` (play, pause,
   rate) is the session's. The host sends `SyncEnvelope::TimeTransport` to a
   joining peer and on every change. A client holds

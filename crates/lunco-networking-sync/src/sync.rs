@@ -108,10 +108,23 @@ pub struct SnapshotEntry {
 }
 
 /// The per-body pose fingerprint used for change detection and per-peer send
-/// diffing: `(position_bits, rot_packed, last_input_seq)`. One alias so
-/// `gather_snapshot`'s change key and [`diff_peer_batch`]'s digest cannot
-/// drift apart (a field missing from one of them = silently unsent updates).
-pub type PoseDigest = ([u64; 3], u32, u32);
+/// diffing: `(position_bits, rot_packed, last_input_seq, at_rest)`. One
+/// constructor, [`pose_digest`], so `gather_snapshot`'s change key and
+/// [`diff_peer_batch`]'s digest cannot drift apart (a field missing from one of
+/// them = silently unsent updates).
+pub type PoseDigest = ([u64; 3], u32, u32, bool);
+
+/// The fingerprint of one snapshot entry. Of the velocity it keeps only whether
+/// the body is at rest: a body that comes to rest is sent once more, so no peer
+/// keeps extrapolating its last moving sample.
+pub fn pose_digest(entry: &SnapshotEntry) -> PoseDigest {
+    (
+        entry.position_m.map(f64::to_bits),
+        entry.rot_packed,
+        entry.last_input_seq,
+        entry.lv == [0.0; 3] && entry.av == [0.0; 3],
+    )
+}
 
 /// One body's last send to one peer: its pose fingerprint and the host's real
 /// time, in seconds, when it left.
@@ -2467,6 +2480,7 @@ pub fn gather_snapshot(
             Option<&AngularVelocity>,
             Option<&Position>,
             Option<&Rotation>,
+            Has<avian3d::prelude::Sleeping>,
         ),
         With<NetReplicate>,
     >,
@@ -2554,7 +2568,7 @@ pub fn gather_snapshot(
     repl.tick = tick.0;
 
     let mut live: HashSet<u64> = HashSet::with_capacity(last_sent.len());
-    for (gid, lin, ang, position, rotation) in q.iter() {
+    for (gid, lin, ang, position, rotation, sleeping) in q.iter() {
         let key = gid.get();
         live.insert(key);
         let (Some(position), Some(rotation)) = (position, rotation) else {
@@ -2572,8 +2586,13 @@ pub fn gather_snapshot(
         // client dead-reckoning (`pos += lv*dt` → ±inf), so drop the whole sample.
         // Check all four and drop the entry so the proxy latches its last good pose.
         // Warn once per gid (cleared on recovery) to avoid per-tick spam.
-        let lv = frame_transform.transform_vector(lin.map_or(DVec3::ZERO, |v| v.0.as_dvec3()));
-        let av = frame_transform.transform_vector(ang.map_or(DVec3::ZERO, |v| v.0.as_dvec3()));
+        // A sleeping body is at rest: the solver does not integrate the velocity
+        // its components retain, so a peer must not extrapolate with it.
+        let awake = |velocity: DVec3| if sleeping { DVec3::ZERO } else { velocity };
+        let linear = awake(lin.map_or(DVec3::ZERO, |v| v.0.as_dvec3()));
+        let angular = awake(ang.map_or(DVec3::ZERO, |v| v.0.as_dvec3()));
+        let lv = frame_transform.transform_vector(linear);
+        let av = frame_transform.transform_vector(angular);
         if !pos.is_finite() || !rot.is_finite() || !lv.is_finite() || !av.is_finite() {
             if nonfinite_warned.insert(key) {
                 warn!(
@@ -2583,9 +2602,6 @@ pub fn gather_snapshot(
             continue;
         }
         nonfinite_warned.remove(&key);
-        let position_m = pos.to_array();
-        let position_bits = position_m.map(f64::to_bits);
-        let rot_packed = encode_quat(rot);
         // Fold the reconcile ack into the change key. An owned body that is
         // quantize-stationary (pushing an obstacle, brake+throttle, steering in
         // place) keeps advancing its applied input seq host-side, but the client's
@@ -2598,8 +2614,8 @@ pub fn gather_snapshot(
             key,
             position.0,
             rotation.0.as_dquat(),
-            lin.map_or(DVec3::ZERO, |v| v.0.as_dvec3()),
-            ang.map_or(DVec3::ZERO, |v| v.0.as_dvec3()),
+            linear,
+            angular,
             last_input_seq,
             applied.input_steps(key, tick.0),
             frame_transform,
@@ -2607,12 +2623,10 @@ pub fn gather_snapshot(
         // Did this entity change since its last *sent* state? (the existing
         // `only_if_changed` diff). Computed before we move `entry` into the
         // persistent store below.
-        let changed = !config.only_if_changed
-            || last_sent.get(&key).is_none_or(|&(lp, lr, ls)| {
-                lp != position_bits || lr != rot_packed || ls != last_input_seq
-            });
+        let digest = pose_digest(&entry);
+        let changed = !config.only_if_changed || last_sent.get(&key) != Some(&digest);
         if changed {
-            last_sent.insert(key, (position_bits, rot_packed, last_input_seq));
+            last_sent.insert(key, digest);
             repl.changed_this_tick.insert(key);
         }
         // Persist the latest entry for EVERY live gid (not just changed ones), so the
@@ -2741,12 +2755,12 @@ pub(crate) fn compute_interest_sets(
 /// Pure per-peer snapshot diff — the send decision of `assemble_and_send_snapshots`,
 /// extracted for testability (no `ServerMultiMessageSender`). Given a peer's interest
 /// `set`, the latest `entries`, and that peer's `digest` of last-sent
-/// `(position_bits, rot_packed, last_input_seq)` per gid, returns the batch to send and
+/// [`PoseDigest`] per gid, returns the batch to send and
 /// updates `digest` in place. A body is sent if the peer lacks it (soft-enter
 /// baseline), holds a stale pose/ack, or was last sent its unchanged pose a refresh
 /// period before `now_secs`; out-of-interest gids are evicted so a later re-entry
-/// re-baselines (soft exit). Velocity is intentionally excluded from the key
-/// (matches `gather_snapshot`'s change test).
+/// re-baselines (soft exit). Of the velocity the key holds only whether the body
+/// is at rest (see [`pose_digest`]).
 pub fn diff_peer_batch(
     set: &HashSet<u64>,
     entries: &HashMap<u64, SnapshotEntry>,
@@ -2759,11 +2773,7 @@ pub fn diff_peer_batch(
         let Some(entry) = entries.get(&gid) else {
             continue;
         };
-        let key = (
-            entry.position_m.map(f64::to_bits),
-            entry.rot_packed,
-            entry.last_input_seq,
-        );
+        let key = pose_digest(entry);
         let current = digest.get(&gid).is_some_and(|&(sent, sent_at)| {
             sent == key && now_secs - sent_at < snapshot_refresh_period(gid, refresh_secs)
         });
@@ -5333,6 +5343,35 @@ mod aoi {
         );
 
         // Stable again → quiet.
+        assert!(diff_peer_batch(&set, &entries, &mut digest, 0.0, 2.0).is_empty());
+    }
+
+    #[test]
+    fn diff_resends_a_body_that_comes_to_rest_at_an_unchanged_pose() {
+        let moving = SnapshotEntry {
+            lv: [0.0, 0.04, 0.0],
+            ..entry(1, 10, 0)
+        };
+        let mut entries = HashMap::from([(1u64, moving.clone())]);
+        let set = HashSet::from([1u64]);
+        let mut digest = HashMap::new();
+        let _ = diff_peer_batch(&set, &entries, &mut digest, 0.0, 2.0); // prime
+
+        // Another velocity at the same pose is not a change.
+        entries.insert(
+            1,
+            SnapshotEntry {
+                lv: [0.0, 0.02, 0.0],
+                ..moving
+            },
+        );
+        assert!(diff_peer_batch(&set, &entries, &mut digest, 0.0, 2.0).is_empty());
+
+        // Coming to rest is: the peer would extrapolate the moving sample.
+        entries.insert(1, entry(1, 10, 0));
+        let batch = diff_peer_batch(&set, &entries, &mut digest, 0.0, 2.0);
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].lv, [0.0; 3]);
         assert!(diff_peer_batch(&set, &entries, &mut digest, 0.0, 2.0).is_empty());
     }
 

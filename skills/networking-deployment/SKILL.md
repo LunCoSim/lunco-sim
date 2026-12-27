@@ -53,11 +53,13 @@ replication runtime; the deployment guide owns service and TLS facts.
 - [`scripts/api/test_network_session.py`](../../scripts/api/test_network_session.py)
   is the real-scene gate for the headless server: a host and a client process
   share the bundled Twin, and the gate checks scene download and admission,
-  fault-free readiness, host-driven and client-driven rovers ending at one
-  position on both peers, the host capture of the client's writes, refused
-  takeover and the client's notice of a refusal, pause and resume with the paused pose, release of a silent client's
-  rover and of an exited client's rover, and that a client with another netcode
-  key is not admitted. Build
+  fault-free readiness, undriven rovers resting where the host has them,
+  host-driven and client-driven rovers ending at one position on both peers,
+  the host capture of the client's writes, refused takeover and the client's
+  notice of a refusal, pause, resume and rate changes from either peer with the
+  paused pose, release of a silent client's rover and of an exited client's
+  rover, a client that joins a paused host, and that a client with another
+  netcode key is not admitted. Build
   `lunco-luncosim-server` first; `--port` chooses the four ports it uses.
 - Start a headless host with its Twin: `luncosim-server --twin DIR --host PORT
   --api PORT`. Without `--twin` or `--scene` the server has no scene and
