@@ -56,8 +56,8 @@ poses, the `torque` ports within 0.06 %. The error is the solver's. With
 sleeping on, a chain can fall asleep during a swing. Its angle and torque then
 stay those of that moment.
 
-The Avian fork sizes a position drive from the two bodies of its joint
-(`motor_lagrange`). The implicit spring-damper then resists a motion that the
+`motor_lagrange` in the Avian fork sizes a position drive from the two bodies of
+its joint. Slider drives still use it. The implicit spring-damper then resists a motion that the
 joint pins prevent, and a drive at rest holds
 
 `stiffness × angle / (1 + h·w·(damping + h·stiffness))`
@@ -67,15 +67,14 @@ hinge axis, each about its own center of mass. The formula gives the measured
 root factors within 0.05 %. It has no term for chain length: the chains soften
 with length because their authored damping grows with the load they carry.
 
-## Fix in the fork, not adopted
+## Hinge drives
 
-Branch `fix/joint-motor-convergence` of the Avian fork, commit `d938ec2`, not
-pushed and not pinned here. It solves every mechanism with a hinge position
+The pinned Avian fork (`d938ec2`) solves every mechanism with a hinge position
 drive as one system before positions are integrated, with the hard joint rows,
 drives, armatures, torque limits and hard stops together. Measured in the
 fork's own tests, on chains with the same parameters:
 
-| Links | Substeps | Pinned revision | Branch | Exact sag |
+| Links | Substeps | Two-body sizing | Pinned fork | Exact sag |
 |---|---|---|---|---|
 | 1 | 8 | 1.242 (35.09 mrad) | 1.000 (28.26 mrad) | 28.26 mrad |
 | 1 | 64 | 1.030 (29.11 mrad) | 1.000 (28.26 mrad) | 28.26 mrad |
@@ -87,12 +86,12 @@ fork's own tests, on chains with the same parameters:
 The remaining sag is the authored spring's own. An arm meets the 2 mrad target
 only if its gains or a gravity feedforward ask for it.
 
-Open before adoption:
+It costs about 45 µs per rover and step. In 55 vehicle and joint scenes run with
+both sizings, 36 give identical results and the others move by about 1 %; no
+scene changes its verdict.
 
-- Slider drives keep the two-body sizing. An offset sprung slider is 1.16 times
-  too soft at 8 substeps, and a hinge drive riding on it 1.10 times.
-- Vehicles steered through a hinge `angle` port, and hinge gains tuned against
-  the soft drives, need requalification on the production binary.
+Open: slider drives keep the two-body sizing. An offset sprung slider is 1.16
+times too soft at 8 substeps, and a hinge drive riding on it 1.10 times.
 
 ## Reference method
 
@@ -196,8 +195,8 @@ Constant targets need no resampling.
    have not run it.
 2. **Benchmarks.** The exact-answer tests and the five arm tests, as Rhai scene
    tests with negative cases. Python only produces the MuJoCo reference.
-3. **Solver.** Armature is authored from `physxJoint:armature`. Qualify and
-   adopt the fork's fix for the soft joints.
+3. **Solver.** Armature is authored from `physxJoint:armature`, and hinge drives
+   hold their exact angle. Slider drives are left.
 4. **Gate.** Proposed targets at 8 substeps: sag under 2 mrad, gravity torque
    error under 1 %, placement under 1 mm. The baseline comparison confirms or
    revises them.
