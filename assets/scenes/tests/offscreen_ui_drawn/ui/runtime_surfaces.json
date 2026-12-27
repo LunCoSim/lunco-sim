@@ -1,0 +1,20 @@
+{
+  "kind": "lunco.runtime-ui-manifest.v1",
+  "surfaces": [
+    {
+      "id": "take-panel",
+      "title": "take-panel",
+      "namespace": "take-panel",
+      "template": "ui/panel.html",
+      "stylesheet": "ui/panel.css",
+      "interactive": true,
+      "placement": {
+        "mode": "window",
+        "anchor": "top_left",
+        "offset": [20, 80],
+        "width": 320,
+        "height": 120
+      }
+    }
+  ]
+}

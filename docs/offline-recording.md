@@ -48,11 +48,12 @@ What the path tracer draws of a scene:
 | `UsdPreviewSurface`: colour, roughness, metallic, emission, normal, as values or as `UsdUVTexture` pictures | traced. Roughness and metallic come from one picture, green and blue (the glTF packing); other wiring is refused when the scene loads |
 | `doubleSided` | traced on both sides. A camera ray passes through the back of a one-sided surface, as the rasterizer culls it; any other ray that meets a back is shaded with the normal turned round |
 | `primvars:st` | USD's: `t = 0` is the bottom row of the picture |
-| A `Sphere`, `Cylinder` or `Cube` whose material connects `outputs:volume` to `lunco://shaders/uniform_medium.wesl` | traced as an even medium: `inputs:extinction` (1/m), `inputs:albedo` (0 to 1), `inputs:asymmetry` (-0.95 to 0.95), `inputs:emission` (cd/m2 per metre), in metres of the world. It dims, scatters and emits light, casts a shadow, shows in mirrors, may overlap others and may hold the camera. Refused by prim path: a value out of range, a flattened bound, `extinction` times the longest line inside over 128, another WESL shader on `outputs:volume`, this shader on `outputs:surface`. More than 16 visible media are refused with their number |
-| A see-through WESL surface on `outputs:surface` (`lunco:surface:additive`, opacity): clouds, flames, glows | drawn over the traced picture, stopped by the traced opaque surfaces. Rays do not see it: no reflection, no shadow, no light from it |
+| A `Sphere`, `Cylinder` or `Cube` whose material connects `outputs:volume` to `lunco://shaders/uniform_medium.wesl` | traced as an even medium: `inputs:extinction` (1/m), `inputs:albedo` (0 to 1), `inputs:asymmetry` (-0.95 to 0.95), `inputs:emission` (cd/m2 per metre), in metres of the world. It dims, scatters and emits light, casts a shadow, shows in mirrors, may overlap others and may hold the camera. Refused by prim path: a value out of range, a flattened bound, `extinction` times the longest line inside over 128, a volume shader without a medium capability, this shader on `outputs:surface`. More than 32 visible media are refused with their number |
+| The same with a volume shader that declares `lunco.medium.v1` ([Media given as functions](architecture/50-usd-driven-visuals.md#media-given-as-functions)) | traced like an even medium, with extinction, albedo, asymmetry and emission from its functions. Engine flames (`plume.wesl`) are such media: they emit only, so a mirror shows them and they light what is near. Fog of a cold tank, and dust and steam (`mist.wesl`, `smoke.wesl`) are such media too: they scatter light many times and throw shadows. The rays of the fog may cross `fog_per_m` times their length up to 256, which is 2.6 per metre in the bound of `tank_fog.usda`. The take waits while they compile; one that does not compile is refused with the prim, file and line. A geometry flattened to nothing holds no medium. A take ends with the prim path when a path met an extinction above the majorant, a value that is not a number or not allowed, a majorant times length over 256, or more than 512 steps in one medium, and when a path called the functions of all media 4096 times: the image would lack light |
+| A see-through WESL surface on `outputs:surface` (`lunco:surface:additive`, opacity): glows | drawn over the traced picture, stopped by the traced opaque surfaces. Rays do not see it: no reflection, no shadow, no light from it |
 | An opaque or alpha-tested WESL surface, also LunCoSim's own globe | refused with the prim's path and the way out: hide the prim for the take (`visibility = "invisible"`), or give it a standard (`UsdPreviewSurface`) material |
 | `DistantLight`, `DomeLight` with a latlong picture | traced. A WESL surface reads the same directional lights as under the rasterizer |
-| `SphereLight` (with a cone: spot) and `RectLight` | traced, with the power, cone and `lunco:light:range` of the rasterizer: a surface gets the same light from either renderer. Every light casts a shadow, a `DistantLight` too: `inputs:shadow:enable = false` is not honoured. What stands nearer to a point or spot light than the quality profile's `local_shadow_map_near_z` casts none. The lamp itself is not visible to a ray. A `RectLight` texture is not drawn; the light keeps its flat colour and the finding `light-texture-unsupported` names it. A light with a value that is not finite is refused by name |
+| `SphereLight` (with a cone: spot) and `RectLight` | traced, with the power, cone and `lunco:light:range` of the rasterizer: a surface gets the same light from either renderer. Every light casts a shadow, a `DistantLight` too: `inputs:shadow:enable = false` is not honoured. What stands nearer to a point or spot light than the quality profile's `local_shadow_map_near_z` casts none. The lamp itself is not visible to a ray. A lamp with `rel lunco:light:standsFor` gives the light of the volume it names: while that volume is traced its own emission lights the scene and the lamp is left out; while it is hidden the lamp is traced. A `RectLight` texture is not drawn; the light keeps its flat colour and the finding `light-texture-unsupported` names it. A light with a value that is not finite is refused by name |
 | Order-independent transparency | refused |
 | Distance | rays reach 10^9 m, so the Moon is geometry like anything else. LunCoSim installs only the path tracer (`RaytracingScenePlugin` and `PathtracingPlugin`); the Bevy fork's realtime ray-traced passes are not installed and keep their own ray start offset and distances |
 | The camera's lens (`fStop`, `focusDistance`) | traced: camera rays leave from the lens opening and meet in the focus plane, so depth of field costs nothing extra and needs no depth picture. The blur of see-through WESL surfaces drawn over the traced picture is not included. The take's start line in the log names the lens effects of its camera in either renderer: `lens effects: depth of field (f/2.8, focus at 72.00 m)`, or `lens effects: none` |
@@ -70,8 +71,8 @@ and sample settings, and `GetOfflineRecordingStatus` exposes progress and the
 latest saved image's sample count. More samples cost wall time, never physics
 steps. Lights and media are ordered by prim path, so two runs of a take have the
 same noise. A picture whose camera rays end behind more than 64 backs of
-one-sided surfaces lacks light: the renderer counts those rays, and a count ends
-the take with that reason. See the [qualification review](reviews/offline-path-tracing-2026-10-23.md)
+one-sided surfaces lacks light: the renderer counts those rays, and the paths that
+met a limit or a wrong value in a medium, and a count ends the take with that reason. See the [qualification review](reviews/offline-path-tracing-2026-10-23.md)
 for current runtime evidence and film compatibility limits.
 
 Recording off the wall clock drops and duplicates frames: the renderer is at the mercy of
@@ -117,7 +118,7 @@ late image cannot advance or write into a later take.
 # Windowed: record the live window once the scene's visuals are ready
 luncosim --record-offline take.mp4 --record-fps 30
 
-# Windowless (offscreen): full GPU render stack, NO window/egui; renders into an
+# Windowless (offscreen): full GPU render stack, NO window or workbench; renders into an
 # offscreen target and EXITS BY ITSELF when the take drains
 luncosim --api 4101 --offscreen --render-quality high \
   --record-offline take.mp4 --record-fps 30 --record-frames 300
@@ -184,10 +185,12 @@ selection and authored presentation policy. The capture image stands in for
 the window: each authored presentation camera holds a lease on it
 (`OffscreenPresentationLease`), and the selected one draws it itself, with its
 own planetary LOD, floating render origin, projection, exposure, tonemapping,
-MSAA and environment. There is no second camera. Ordinary image cameras hold
-no lease and are not eligible for selection. The image of a take is 8-bit and
-is drawn without the HDR intermediate and the bloom of the window's look; the
-path tracer integrates in HDR and owns the format of the camera it traces.
+MSAA, HDR, bloom and environment. There is no second camera. Ordinary image
+cameras hold no lease and are not eligible for selection. The camera's format
+comes from its look (`scene_camera_format`), as in a window; only the finished
+picture is converted to the 8-bit capture image. Labels authored with
+`lunco:billboard` are painted on the same camera, over the runtime UI's free
+area (`lunco_luncosim_ui::offscreen_labels`).
 Selection is never by entity order. A scene with no valid presentation camera fails the recording readiness contract
 and reports the exact camera diagnostic instead of producing an incorrectly framed or
 graded take.
@@ -366,8 +369,8 @@ luncosim --offscreen --scene scene.usda --record-offline out.mp4 \
   lens and image effects, and its own terrain detail. Each further camera costs
   its render targets, its images on the way to the disk and its draw; the scene
   is loaded and simulated once.
-- **What follows the first camera only:** the HUD (runtime UI surfaces are drawn
-  into its picture and no other), the level of detail of a planet's globe, the
+- **What follows the first camera only:** the HUD and the billboard labels (they
+  are drawn into its picture and no other), the level of detail of a planet's globe, the
   planet's shadow edge and the orbit marks. The render origin follows it too, so
   a camera very far from it is drawn with less position precision. The shadow
   maps' range is fitted to what all cameras of the take see. Put the camera that

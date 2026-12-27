@@ -39,7 +39,7 @@ renderer settings fixed throughout a take. The current compatibility boundary
 is documented in [Offline Recording](../../docs/offline-recording.md).
 
 ```sh
-# Windowless: no window/egui, renders offscreen, EXITS BY ITSELF when done
+# Windowless: no window or workbench, renders offscreen, EXITS BY ITSELF when done
 "$LUNCOSIM_BIN" --api 4101 \
   --offscreen --render-quality high \
   --record-offline ~/.cache/take.mp4 --record-fps 30 --record-frames 300
@@ -171,17 +171,15 @@ is documented in [Offline Recording](../../docs/offline-recording.md).
   camera fails the camera contract rather than capturing black frames.
 - The selected authored camera draws the capture image itself, as it would draw a
   window: same transform, projection, exposure, tonemapping, MSAA and DomeLight
-  background. The image is 8-bit and is drawn without the HDR intermediate and the
-  bloom of the window's look (the path tracer integrates in HDR).
+  background, HDR and bloom. Only the finished picture is converted to 8 bits.
 - `--offscreen --api PORT` (without `--record-offline`) gives a windowless
   interactive instance: `StartOfflineRecording` / `CaptureScreenshot` work over
   HTTP and read the offscreen target.
-- What a still or a take in `--offscreen` does not show: labels authored with
-  `lunco:billboard` (the window paints them with egui, which this mode does not
-  have), and HTML surfaces that need the workbench, which are those with
+- A still or a take in `--offscreen` shows the labels authored with
+  `lunco:billboard` and a Twin's own HTML surfaces. It does not show surfaces
+  that need the workbench, which are those with
   `"gate": "interactive_scene_view"` or `visible_in_perspective` in their
-  manifest. A Twin's own surface without these fields is drawn into the
-  picture. For billboard labels, record the window.
+  manifest.
 - Terrain appearance fixtures keep the DEM's authored elevation datum. Author
   the presentation camera near that datum; a camera aimed at elevation zero can
   validly cull every terrain tile. The terrain graphics gate also checks the

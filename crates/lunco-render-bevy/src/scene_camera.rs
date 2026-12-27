@@ -573,10 +573,13 @@ fn msaa_of(m: MsaaLevel) -> Msaa {
     }
 }
 
-/// Samples and HDR of the image a camera with this look draws into.
+/// Samples and HDR of the texture a camera with this look draws into.
 ///
-/// Every camera that shares the window's image needs the same values, and each
-/// combination has its own render pipelines.
+/// The look alone decides: a camera that draws the window and one that draws a
+/// capture image have the same format, and the output's own format is applied
+/// when the finished picture is copied to it. Every camera that shares the
+/// texture needs the same values, and each combination has its own render
+/// pipelines.
 pub fn scene_camera_format(cam: &SceneCamera, profile: RenderProfile) -> (Msaa, bool) {
     if profile.is_fast() {
         (Msaa::Off, false)

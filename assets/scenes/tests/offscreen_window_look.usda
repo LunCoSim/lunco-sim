@@ -1,0 +1,57 @@
+#usda 1.0
+(
+    defaultPrim = "OffscreenWindowLook"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "An overexposed block before a black sky. The picture beside it is black unless the camera draws bloom."
+)
+
+def Xform "OffscreenWindowLook" (
+    prepend apiSchemas = ["LunCoEpochAPI"]
+)
+{
+    double lunco:time:epochJd = 2461396.0
+    def LunCoEnvironment "Environment"
+    {
+        float lunco:env:exposureEv100 = 11.5
+    }
+    def "Sun" (
+        prepend references = @lunco://lighting/sun.usda@</Sun>
+    )
+    {
+        double3 xformOp:rotateXYZ = (0.0, 20.0, 0.0)
+    }
+    def Cube "Block"
+    {
+        double size = 1.0
+        color3f[] primvars:displayColor = [(0.8, 0.8, 0.8)]
+        double3 xformOp:scale = (0.4, 0.4, 0.01)
+        uniform token[] xformOpOrder = ["xformOp:scale"]
+    }
+    def Camera "Camera" (
+        prepend apiSchemas = ["LunCoCameraAPI"]
+    )
+    {
+        double3 xformOp:translate = (0.0, 0.0, 1.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        double3 lunco:cameraLookAt = (0.0, 0.0, 0.0)
+        float focalLength = 35.0
+        float2 clippingRange = (0.01, 100.0)
+    }
+    def Scope "CameraTrack" (
+        prepend apiSchemas = ["LunCoCameraTrackAPI"]
+    )
+    {
+        token lunco:activeCamera
+        token lunco:activeCamera.timeSamples = {
+            0.0: "Camera",
+        }
+    }
+    def Scope "Scenario" (
+        prepend apiSchemas = ["LunCoProgramAPI"]
+    )
+    {
+        uniform token info:implementationSource = "sourceAsset"
+        uniform asset info:sourceAsset = @lunco://scenarios/tests/offscreen_window_look.rhai@
+    }
+}

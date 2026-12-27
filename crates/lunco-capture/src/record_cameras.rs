@@ -316,13 +316,7 @@ fn wanted_view(world: &World, path: &str) -> Result<WantedView, String> {
     Ok(WantedView {
         name: leaf(path).to_owned(),
         source,
-        // The images of a take are 8-bit, without the HDR intermediate and
-        // the bloom of the window's look.
-        look: SceneCamera {
-            hdr: false,
-            bloom: None,
-            ..*look
-        },
+        look: *look,
         projection: projection.clone(),
         exposure: world.get::<Exposure>(source).copied().unwrap_or_default(),
         layers: world

@@ -59,22 +59,24 @@ impl Plugin for LunCoSimOffscreenPlugin {
         app.insert_resource(lunco_celestial_spatial::cadence::CelestialCadenceSettings::default());
 
         // Presentation commands remain part of the scenario command surface
-        // without requiring the egui workbench in an offscreen run.
+        // without the egui workbench.
         app.add_plugins(lunco_theme::ThemePlugin);
         app.add_plugins(lunco_workbench::theme_command::ThemeCommandPlugin);
         lunco_input_ui::register_input_overlay_commands(app);
 
-        // The recorder has no OS window and therefore no egui host. It still
-        // renders Bevy UI into the same image as the authored scene camera;
+        // There is no workbench. The runtime UI is Bevy UI, drawn into the
+        // same image as the authored scene camera;
         // install the shared HUI/Flair exposure layer so film HUDs are
         // captured as pixels rather than remaining editor-only overlays.
         // Offscreen has no WorkbenchPlugin to install the shared pointer gate,
         // but the generic runtime-UI bridge still records authored hit regions.
         app.init_resource::<lunco_workbench_core::scene_pick::ScenePickGate>();
         crate::add_runtime_ui_layer(app);
+        // Labels authored on prims (`lunco:billboard`), in stills and takes.
+        crate::offscreen_labels::install(app);
 
-        // The offline recorder itself — normally added by `WorkbenchPlugin`,
-        // which this mode skips (egui needs a window).
+        // The offline recorder itself. The window gets it from
+        // `WorkbenchPlugin`, which this mode does not have.
         app.add_plugins(lunco_status_core::status_bus::StatusBusPlugin);
         app.add_plugins(lunco_capture::screenshot::ScreenshotPlugin);
 
@@ -256,10 +258,11 @@ fn setup_offscreen_target(
 /// (`SceneViewDemand` of the main viewport). The lease on the exact image
 /// keeps ordinary observation images out of this presentation contract.
 ///
-/// The image of a take is 8-bit and is drawn without the HDR intermediate and
-/// the bloom of the window's look, as takes always were. The path tracer
-/// integrates in HDR and owns the format of the camera it traces
-/// (`lunco_render_bevy`'s backend saves and restores the raster format).
+/// This host changes only where a camera draws. The camera's format (samples,
+/// HDR, bloom, tone mapping) is that of its look, which
+/// `lunco_render_bevy::scene_camera` owns, so a take looks as the window does:
+/// the camera draws its own HDR texture and Bevy's upscaling pass converts the
+/// finished picture to the 8-bit capture image, as it does for a window.
 #[cfg(feature = "api-transport")]
 fn retarget_cameras_to_offscreen(
     target: Option<Res<lunco_capture::screenshot::OfflineCaptureTarget>>,
@@ -269,20 +272,15 @@ fn retarget_cameras_to_offscreen(
             &bevy::camera::RenderTarget,
             Option<&mut bevy::camera::Projection>,
             Option<&lunco_usd_bevy_camera::camera_switch::OffscreenPresentationLease>,
-            Has<bevy::camera::Hdr>,
-            Has<bevy::post_process::bloom::Bloom>,
         ),
         With<lunco_render::SceneCamera>,
     >,
-    renderer: Option<Res<lunco_render::RendererStatus>>,
     mut commands: Commands,
 ) {
     use lunco_usd_bevy_camera::camera_switch::OffscreenPresentationLease;
     let Some(target) = target else { return };
-    let traced = renderer
-        .is_some_and(|renderer| renderer.requested == lunco_render::RenderingBackend::PathTracer);
     let lease = OffscreenPresentationLease(target.0.clone().into());
-    for (entity, rt, projection, previous, hdr, bloom) in &mut cameras {
+    for (entity, rt, projection, previous) in &mut cameras {
         let owned = previous.is_some_and(|owner| owner.matches_target(rt));
         if !matches!(*rt, bevy::camera::RenderTarget::Window(_)) && !owned {
             if previous.is_some() {
@@ -291,14 +289,6 @@ fn retarget_cameras_to_offscreen(
                     .try_remove::<OffscreenPresentationLease>();
             }
             continue;
-        }
-        if hdr && !traced {
-            commands.entity(entity).try_remove::<bevy::camera::Hdr>();
-        }
-        if bloom {
-            commands
-                .entity(entity)
-                .try_remove::<bevy::post_process::bloom::Bloom>();
         }
         if previous != Some(&lease) || !lease.matches_target(rt) {
             commands.entity(entity).try_insert((
@@ -352,7 +342,42 @@ pub(crate) fn parse_record_size(args: &[String]) -> Result<(u32, u32), String> {
 
 #[cfg(all(test, feature = "api-transport"))]
 mod tests {
-    use super::parse_record_size;
+    use super::{parse_record_size, retarget_cameras_to_offscreen};
+    use bevy::camera::{Camera3d, Hdr, RenderTarget};
+    use bevy::post_process::bloom::Bloom;
+    use bevy::prelude::*;
+
+    /// The host moves a window camera to the capture image and leaves the
+    /// format of its look alone.
+    #[test]
+    fn a_retargeted_camera_keeps_the_format_of_its_look() {
+        let mut app = App::new();
+        let image = Handle::<Image>::default();
+        app.insert_resource(lunco_capture::screenshot::OfflineCaptureTarget(
+            image.clone(),
+        ))
+        .add_systems(Update, retarget_cameras_to_offscreen);
+        let camera = app
+            .world_mut()
+            .spawn((
+                Camera3d::default(),
+                lunco_render::SceneCamera::default(),
+                RenderTarget::default(),
+                Msaa::Sample4,
+                Hdr,
+                Bloom::NATURAL,
+            ))
+            .id();
+        app.update();
+        app.update();
+        let camera = app.world().entity(camera);
+        assert!(matches!(
+            camera.get::<RenderTarget>(),
+            Some(RenderTarget::Image(target)) if target.handle == image
+        ));
+        assert!(camera.contains::<Hdr>() && camera.contains::<Bloom>());
+        assert_eq!(camera.get::<Msaa>(), Some(&Msaa::Sample4));
+    }
 
     fn args(args: &[&str]) -> Vec<String> {
         args.iter().map(|arg| arg.to_string()).collect()

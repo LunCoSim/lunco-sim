@@ -1,0 +1,7 @@
+<template>
+  <property name="caption"></property>
+  <node id="take-root">
+    <button id="take-ready" on_press="runtime_ui_authored_action" tag:action="take.noop"><text>{caption}</text></button>
+    <button id="take-hidden" on_press="runtime_ui_authored_action" tag:action="take.noop"><text>Hidden</text></button>
+  </node>
+</template>

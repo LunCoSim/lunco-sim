@@ -16,6 +16,8 @@ mod interface_format;
 mod interface_timings;
 #[cfg(feature = "api-transport")]
 mod offscreen;
+#[cfg(feature = "api-transport")]
+mod offscreen_labels;
 mod render_settings;
 mod render_shutdown;
 mod ui;

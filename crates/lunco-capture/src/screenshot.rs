@@ -1909,9 +1909,8 @@ fn on_capture_from_camera(
         },
         // Capture the exact target selected by the camera. A primary-window substitute would
         // silently return a different camera's pixels, and would make offscreen captures fail
-        // even though the selected camera is valid. Read the already-rendered image directly;
-        // replacing the image's output attachment with Screenshot's intermediate target loses
-        // HDR camera output on the windowless path.
+        // even though the selected camera is valid. The image already holds the finished
+        // picture, so it is read directly.
         bevy::camera::RenderTarget::Image(image) => {
             queue_texture_readback(&mut commands, image.handle.clone(), request);
             return;

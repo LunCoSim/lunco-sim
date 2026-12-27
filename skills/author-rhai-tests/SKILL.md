@@ -449,8 +449,15 @@ in `0..=1`. Compare two measurements that differ only in the subject, for
 example shown and hidden through `SetSceneView`, so window chrome and the
 background cancel. One window capture runs at a time and a second request is
 refused while one is pending; the offline recorder owns the target during a
-`graphics` run, so pixel gates use `TEST_KIND = "editor"`. The orbit camera
-gate `orbit_follow.rhai` is the reference.
+`graphics` run, so pixel gates use `TEST_KIND = "editor"`, or
+`"render-contract"` when they need no window. The orbit camera gate
+`orbit_follow.rhai` is the reference.
+
+To assert that a named control is drawn, and not only laid out, find it by
+element id with `InspectRuntimeUiNodes`, measure its own `rect`, close the
+surface and measure the same rectangle again: it must be lit first and dark
+afterwards. `offscreen_ui_drawn.rhai` is the reference, for a button and for a
+billboard label.
 
 ## Production commands
 
