@@ -274,8 +274,11 @@ Shape:
     the `InputLead`: how far ahead the host is when it takes one of this
     client's inputs, measured from the newest acknowledged input frame. The
     host keeps this client's spacing between inputs, so it takes the next one
-    as far ahead as the last. A vehicle at rest is seated where it is; one
-    taken over while it rolls at 0.5 m/s starts within 2 mm of the host's
+    as far ahead as the last. Every link also takes the chassis' acceleration
+    along its travel over that time, from the chassis' two newest snapshots
+    (`travel_acceleration`), so a vehicle that speeds up or slows down starts
+    at the host's speed. A vehicle at rest is seated where it is; one taken
+    over while it rolls at 0.25 to 0.65 m/s starts within 1 mm of the host's
     state instead of 12 mm behind it. Until an input has been acknowledged a
     link takes its snapshot as sent. A wheel the host does not replicate keeps
     its place on the link that carries it and the roll it had as a follower.
