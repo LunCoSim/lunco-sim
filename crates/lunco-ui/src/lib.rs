@@ -84,6 +84,7 @@ pub mod tab_page;
 mod table;
 mod text_input;
 mod tooltip;
+mod anchors;
 mod tree_panel;
 mod ui_probe;
 mod values;

@@ -382,6 +382,53 @@
       "placement": { "mode": "dock_panel", "panel": "modelica_icon" }
     },
     {
+      "id": "modelica_toolbar",
+      "requires": "modelica",
+      "owner": "application",
+      "namespace": "modelica_toolbar",
+      "instances": true,
+      "template": "ui/modelica_toolbar.html",
+      "stylesheet": "ui/modelica_toolbar.css",
+      "interactive": true,
+      "bindings": {
+        "tab": { "source": "tab" },
+        "document": { "source": "document" },
+        "class_name": { "source": "class_name" },
+        "status": { "source": "status" },
+        "status_hint": { "source": "status_hint" },
+        "time": { "source": "time" },
+        "undo_hint": { "source": "undo_hint" },
+        "redo_hint": { "source": "redo_hint" },
+        "read_only_note": { "source": "read_only_note" },
+        "status_color": {
+          "source": "status_tone",
+          "css": true,
+          "map": { "danger": "var(--danger-color)", "caution": "var(--caution-color)", "ok": "var(--ok-color)", "muted": "var(--muted-color)" }
+        },
+        "text_fill": {
+          "source": "view",
+          "css": true,
+          "map": { "text": "var(--highlight-color)", "diagram": "var(--button-background)", "icon": "var(--button-background)", "docs": "var(--button-background)" }
+        },
+        "diagram_fill": {
+          "source": "view",
+          "css": true,
+          "map": { "text": "var(--button-background)", "diagram": "var(--highlight-color)", "icon": "var(--button-background)", "docs": "var(--button-background)" }
+        },
+        "icon_fill": {
+          "source": "view",
+          "css": true,
+          "map": { "text": "var(--button-background)", "diagram": "var(--button-background)", "icon": "var(--highlight-color)", "docs": "var(--button-background)" }
+        },
+        "docs_fill": {
+          "source": "view",
+          "css": true,
+          "map": { "text": "var(--button-background)", "diagram": "var(--button-background)", "icon": "var(--button-background)", "docs": "var(--highlight-color)" }
+        }
+      },
+      "placement": { "mode": "dock_panel", "panel": "modelica_toolbar" }
+    },
+    {
       "id": "modelica_code",
       "requires": "modelica",
       "owner": "application",

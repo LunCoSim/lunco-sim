@@ -1,0 +1,79 @@
+<template>
+  <!-- The toolbar of one model tab (crates/lunco-modelica-ui/src/ui/panels/model_view/toolbar.rs). -->
+  <property name="tab">0</property>
+  <property name="document">0</property>
+  <property name="class_name">—</property>
+  <property name="status">—</property>
+  <property name="status_hint">—</property>
+  <property name="time">—</property>
+  <property name="undo_hint">Undo</property>
+  <property name="redo_hint">Redo</property>
+  <property name="read_only_note">—</property>
+  <property name="status_color">var(--muted-color)</property>
+  <property name="text_fill">var(--button-background)</property>
+  <property name="diagram_fill">var(--button-background)</property>
+  <property name="icon_fill">var(--button-background)</property>
+  <property name="docs_fill">var(--button-background)</property>
+  <node id="toolbar">
+    <node id="toolbar-content" tag:ui_tab_strip="true">
+      <node id="toolbar-row">
+        <node id="toolbar-views" tag:class="toolbar-group" tag:ui_anchor="model_view.view_toggles">
+          <button id="toolbar-text" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="SetViewMode" tag:arg_doc_id="{document}"
+                  tag:arg_tab="{tab}" tag:arg_mode="text" tag:ui_tooltip="Edit the Modelica source"><text>Text</text></button>
+          <button id="toolbar-diagram" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="SetViewMode" tag:arg_doc_id="{document}"
+                  tag:arg_tab="{tab}" tag:arg_mode="diagram" tag:ui_tooltip="Place and connect components"><text>Diagram</text></button>
+          <button id="toolbar-icon" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="SetViewMode" tag:arg_doc_id="{document}"
+                  tag:arg_tab="{tab}" tag:arg_mode="icon" tag:ui_tooltip="Show the icon of the class"><text>Icon</text></button>
+          <button id="toolbar-docs" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="SetViewMode" tag:arg_doc_id="{document}"
+                  tag:arg_tab="{tab}" tag:arg_mode="docs" tag:ui_tooltip="Read the documentation"><text>Docs</text></button>
+        </node>
+        <text id="toolbar-status" tag:class="toolbar-status" tag:ui_show="!has_error" tag:ui_tooltip="{status_hint}">{status}</text>
+        <node tag:class="toolbar-group" tag:ui_show="has_error">
+          <button id="toolbar-error" tag:class="panel-button toolbar-status" on_press="runtime_ui_authored_action" tag:command="FocusPanel"
+                  tag:arg_id="modelica_diagnostics" tag:ui_tooltip="{status_hint}"><text>Error</text></button>
+          <button id="toolbar-dismiss" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="DismissCompileError"
+                  tag:arg_doc_id="{document}" tag:ui_tooltip="Dismiss the error"><text>Dismiss</text></button>
+        </node>
+        <node tag:class="toolbar-group">
+          <button id="toolbar-undo" tag:class="panel-button" tag:ui_show="can_undo" on_press="runtime_ui_authored_action" tag:command="UndoDocument"
+                  tag:arg_doc_id="{document}" tag:ui_tooltip="{undo_hint}"><text>Undo</text></button>
+          <text tag:class="panel-button toolbar-off" tag:ui_show="!can_undo" tag:ui_tooltip="Nothing to undo">Undo</text>
+          <button id="toolbar-redo" tag:class="panel-button" tag:ui_show="can_redo" on_press="runtime_ui_authored_action" tag:command="RedoDocument"
+                  tag:arg_doc_id="{document}" tag:ui_tooltip="{redo_hint}"><text>Redo</text></button>
+          <text tag:class="panel-button toolbar-off" tag:ui_show="!can_redo" tag:ui_tooltip="Nothing to redo">Redo</text>
+        </node>
+        <node tag:class="toolbar-group" tag:ui_anchor="model_view.compile_buttons">
+          <button id="toolbar-compile" tag:class="panel-button" tag:ui_show="can_compile" on_press="runtime_ui_authored_action" tag:command="CompileFromView"
+                  tag:arg_doc_id="{document}" tag:arg_class="{class_name}" tag:arg_run="false"
+                  tag:ui_tooltip="Build and check the model without running it"><text>Compile</text></button>
+          <text tag:class="panel-button toolbar-off" tag:ui_show="!can_compile" tag:ui_tooltip="Wait until the model is built and its runs are finished">Compile</text>
+          <button id="toolbar-run" tag:class="panel-button" tag:ui_show="can_run" on_press="runtime_ui_authored_action" tag:command="CompileFromView"
+                  tag:arg_doc_id="{document}" tag:arg_class="{class_name}" tag:arg_run="true"
+                  tag:ui_tooltip="Compile if needed, then step in real time and drive the 3D view"><text>Run</text></button>
+          <button id="toolbar-pause" tag:class="panel-button" tag:ui_show="can_pause" on_press="runtime_ui_authored_action" tag:command="PauseActiveModel"
+                  tag:arg_doc_id="{document}" tag:ui_tooltip="Stop stepping and keep the state"><text>Pause</text></button>
+          <button id="toolbar-fast-run" tag:class="panel-button" tag:ui_show="!compiling" on_press="runtime_ui_authored_action" tag:command="OpenFastRunSetup"
+                  tag:arg_doc_id="{document}" tag:ui_tooltip="Simulate to the end in the background and plot the result"><text>Fast Run</text></button>
+          <text tag:class="panel-button toolbar-off" tag:ui_show="compiling" tag:ui_tooltip="Wait until the model is built">Run</text>
+          <text tag:class="panel-button toolbar-off" tag:ui_show="compiling" tag:ui_tooltip="Wait until the model is built">Fast Run</text>
+        </node>
+        <button id="toolbar-graphs" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="OpenTab" tag:arg_kind="modelica_plot"
+                tag:arg_instance="1" tag:ui_tooltip="Plot this model's results and live signals"><text>Graphs</text></button>
+        <node tag:class="toolbar-group" tag:ui_show="can_rewind">
+          <button id="toolbar-reset" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="ResetActiveModel"
+                  tag:arg_doc_id="{document}" tag:ui_tooltip="Go back to t = 0 and stay paused"><text>Reset</text></button>
+          <button id="toolbar-restart" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="RestartActiveModel"
+                  tag:arg_doc_id="{document}" tag:ui_tooltip="Go back to t = 0 and run again"><text>Restart</text></button>
+        </node>
+        <text id="toolbar-time" tag:class="panel-note" tag:ui_show="has_time">{time}</text>
+        <button id="toolbar-arrange" tag:class="panel-button" tag:ui_show="can_arrange" on_press="runtime_ui_authored_action" tag:command="AutoArrangeDiagram"
+                tag:arg_doc_id="{document}" tag:ui_tooltip="Lay the diagram out automatically"><text>Arrange</text></button>
+      </node>
+      <node id="toolbar-read-only" tag:ui_show="read_only">
+        <button id="toolbar-duplicate" tag:class="panel-button" on_press="runtime_ui_authored_action" tag:command="DuplicateModelFromReadOnly"
+                tag:arg_source_doc_id="{document}" tag:ui_tooltip="Make a copy that can be edited"><text>Duplicate to edit</text></button>
+        <text tag:class="panel-note">{read_only_note}</text>
+      </node>
+    </node>
+  </node>
+</template>
