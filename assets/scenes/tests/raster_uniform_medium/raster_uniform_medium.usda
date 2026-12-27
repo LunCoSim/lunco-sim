@@ -1,0 +1,13 @@
+#usda 1.0
+(
+    defaultPrim = "UniformMedium"
+    upAxis = "Y"
+    metersPerUnit = 1.0
+    doc = "The media of path_traced_uniform_medium, drawn by the rasterizer: its Twin selects the backend."
+)
+
+def Xform "UniformMedium" (
+    prepend references = @lunco://scenes/tests/path_traced_uniform_medium/path_traced_uniform_medium.usda@</UniformMedium>
+)
+{
+}
